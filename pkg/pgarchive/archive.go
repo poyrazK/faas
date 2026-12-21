@@ -59,26 +59,39 @@ func (m Manifest) Copy(dst io.Writer, r io.Reader) error {
 	if !m.Valid() {
 		return ErrArchive
 	}
-	var magic [5]byte
-	if _, err := io.ReadFull(r, magic[:]); err != nil || !bytes.Equal(magic[:], []byte("PGDMP")) {
+	const header = "PGDMP"
+	var magic bytes.Buffer
+	if _, err := io.CopyN(&magic, r, int64(len(header))); err != nil {
+		return archiveReadError(err)
+	}
+	if magic.String() != header {
 		return ErrArchive
 	}
 	digest := sha256.New()
 	out := io.MultiWriter(dst, digest)
-	if _, err := out.Write(magic[:]); err != nil {
+	if _, err := out.Write(magic.Bytes()); err != nil {
 		return err
 	}
-	if _, err := io.CopyN(out, r, m.SizeBytes-int64(len(magic))); err != nil {
-		if errors.Is(err, io.EOF) {
-			return ErrArchive
-		}
-		return err
+	if _, err := io.CopyN(out, r, m.SizeBytes-int64(len(header))); err != nil {
+		return archiveReadError(err)
 	}
 	// Read to EOF: neither an overlong body nor a truncated stream can
 	// authorize the restore. Limited readers stop at their own boundary.
 	var extra [1]byte
-	if _, err := io.ReadFull(r, extra[:]); err != io.EOF || hex.EncodeToString(digest.Sum(nil)) != m.SHA256 {
+	if count, err := io.ReadFull(r, extra[:]); count != 0 {
+		return ErrArchive
+	} else if !errors.Is(err, io.EOF) {
+		return err
+	}
+	if hex.EncodeToString(digest.Sum(nil)) != m.SHA256 {
 		return ErrArchive
 	}
 	return nil
+}
+
+func archiveReadError(err error) error {
+	if errors.Is(err, io.EOF) {
+		return errors.Join(ErrArchive, err)
+	}
+	return err
 }

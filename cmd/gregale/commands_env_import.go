@@ -267,8 +267,21 @@ func newEnvImportReceipt(opts envImportOptions, target importTarget, plan secret
 		Target: target.describe(), TargetKind: target.kind(), Result: "applied", DryRun: opts.dryRun,
 		Created: secretimport.Keys(plan.Create), Overwritten: secretimport.Keys(plan.Overwrite),
 		SkippedExisting: plan.SkippedExisting, SkippedInvalid: plan.SkippedInvalid, SkippedEmpty: plan.SkippedEmpty,
-		Written: []string{},
+		Written: []string{}, Warnings: platformOwnedImportNotes(plan),
 	}
+}
+
+// platformOwnedImportNotes lists, for the keys an import writes, those the
+// app never receives as set (PORT, the FAAS_* identity variables). The plan
+// shows them in a dry run too, not only after the write.
+func platformOwnedImportNotes(plan secretimport.Plan) []string {
+	var notes []string
+	for _, p := range plan.Writes() {
+		if note := platformOwnedEnvKeyNote(p.Key); note != "" {
+			notes = append(notes, note)
+		}
+	}
+	return notes
 }
 
 func finishEnvImportDryRun(receipt envImportReceipt) int {
@@ -298,7 +311,11 @@ func printEnvImportPlan(r envImportReceipt) {
 	}
 	for _, row := range rows {
 		for _, k := range row.keys {
-			_, _ = fmt.Fprintf(osStdout, "  %-9s  %s%s\n", row.label, k, row.note)
+			note := row.note
+			if row.label != "skip" && platformOwnedEnvKeyNote(k) != "" {
+				note += " (saved, but Gregale sets it at runtime)"
+			}
+			_, _ = fmt.Fprintf(osStdout, "  %-9s  %s%s\n", row.label, k, note)
 		}
 	}
 }
@@ -317,9 +334,6 @@ func applyEnvImport(ctx context.Context, target importTarget, plan secretimport.
 			break
 		}
 		receipt.Written = append(receipt.Written, p.Key)
-		if !jsonOutput {
-			warnPlatformOwnedEnvKey(p.Key)
-		}
 	}
 	// Overwritten keys sealed so far lose their plain copies even when a
 	// later write failed, so no key is left as both kinds.
@@ -467,7 +481,7 @@ func (t *appImportTarget) finish(ctx context.Context, _ []string, restart bool, 
 	// Same as `env push --restart`: a fresh restart (a snapshot one would keep
 	// the old environment in process memory), success for a parked app, and a
 	// wait until the rolling refresh is done.
-	wakeID, parked, err := restartAfterSecretChange(ctx, t.client, t.app)
+	wakeID, parked, err := restartAfterSecretChange(ctx, t.client, t.app, t.scope)
 	if err != nil {
 		return fmt.Errorf("restart %s: %w", t.app, err)
 	}

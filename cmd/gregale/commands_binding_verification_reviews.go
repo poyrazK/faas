@@ -11,12 +11,12 @@ import (
 	"time"
 )
 
-func fetchBindingVerificationReview(ctx context.Context, client *api.Client, app, ref string, targets map[string]string) (api.BindingVerificationReview, error) {
+func fetchBindingVerificationReview(ctx context.Context, client *api.Client, app, ref string, targets map[string]string, probes map[string]api.RestoredObjectProbe) (api.BindingVerificationReview, error) {
 	id, err := resolveBindingDeployment(ctx, client, app, ref)
 	if err != nil {
 		return api.BindingVerificationReview{}, err
 	}
-	review, err := client.ReviewBindingVerification(ctx, app, api.ReviewBindingVerificationRequest{DeploymentID: id, ServiceTargets: targets})
+	review, err := client.ReviewBindingVerification(ctx, app, api.ReviewBindingVerificationRequest{DeploymentID: id, ServiceTargets: targets, ObjectStorageProbes: probes})
 	if err != nil {
 		return review, err
 	}
@@ -56,7 +56,7 @@ func executeServerBindingReview(ctx context.Context, client *api.Client, app, re
 	if len(targets) > 0 {
 		selected = targets[0]
 	}
-	review, err := fetchBindingVerificationReview(ctx, client, app, ref, selected)
+	review, err := fetchBindingVerificationReview(ctx, client, app, ref, selected, nil)
 	if err != nil {
 		return bindingPolicyVerificationFailed(bindingPolicyVerificationReport{App: app, DryRun: true, Status: "blocked", Plan: []bindingPolicyProbePlan{}, Probes: []bindingPolicyProbeResult{}}, "review_unavailable", err)
 	}

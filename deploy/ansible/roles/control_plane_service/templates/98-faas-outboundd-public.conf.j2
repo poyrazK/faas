@@ -1,0 +1,6 @@
+[Service]
+# ADR-1431: outboundd's public listener for AI access tokens, behind the
+# control plane's Caddy (public_edge role, same switch). Set from
+# faas_ai_gateway_public_enabled (manifest ai_gateway.public_host). Empty keeps
+# public_listen_addr from outboundd.toml.
+Environment=FAAS_OUTBOUNDD_PUBLIC_LISTEN_ADDR={{ (faas_ai_gateway_public_enabled | default(false) | bool) | ternary(faas_ai_gateway_public_upstream | default('127.0.0.1:8097'), '') }}

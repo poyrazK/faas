@@ -238,6 +238,50 @@ func cloneBindingCatalogueCapturesObjectComputeBinding(t *testing.T, s cloneBind
 	}
 }
 
+// ADR-20261208152756 amendment 1: capture freezes a keyless binding with
+// its keyless variable set, and records whether it owns the AWS SDK
+// defaults, so the clone's copy is keyless and sets the same variables.
+func TestMemCloneBindingCatalogueCapturesKeylessBinding(t *testing.T) {
+	for _, defaults := range []bool{false, true} {
+		cloneBindingCatalogueCapturesKeylessBinding(t, state.NewMemStore(), defaults)
+	}
+}
+
+func cloneBindingCatalogueCapturesKeylessBinding(t *testing.T, s cloneBindingTestStore, defaults bool) {
+	t.Helper()
+	ctx := context.Background()
+	a, p, app, op := cloneBindingFixture(t, s)
+	bucket := cloneBindingBucket(t, s, a, app, "compute", "production", true)
+	id := uuid.NewString()
+	req := state.ObjectS3ComputeBindingCreateRequest{Credential: state.ObjectS3Credential{ID: id, AccountID: a.ID, BucketID: bucket.ID,
+		AccessKeyID: "GRGACCCCCCCCCCCCCCCC", SecretSealed: []byte("sealed-compute-key"), KID: "test-kid", Label: "compute-reader", Permission: "read", Status: "active",
+		ManagedAppID: app.ID, ManagedScope: "production", ManagedPrefix: "ASSETS", Keyless: true}, MaxCredentialsPerBucket: 10, MaxSecretsPerApp: 20}
+	keys := []string{}
+	for _, suffix := range api.ObjectStorageKeylessBindingSuffixes {
+		keys = append(keys, "ASSETS"+suffix)
+	}
+	if defaults {
+		keys = append(keys, api.ObjectStorageKeylessAWSDefaults...)
+	}
+	for _, key := range keys {
+		req.Secrets = append(req.Secrets, state.AppSecret{AccountID: a.ID, AppID: app.ID, Scope: "production", Key: key,
+			Ciphertext: []byte("sealed-compute-value"), Kid: "test-kid", ValueHash: "123456789abcdef0", ManagedObjectStorageCredentialID: id})
+	}
+	if _, err := s.CreateObjectS3ComputeBinding(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CaptureProjectEnvironmentCloneWorkloads(ctx, a.ID, p.ID, op.ID, op.Revision); err != nil {
+		t.Fatalf("keyless binding capture (defaults %t): %v", defaults, err)
+	}
+	bindings, err := s.ProjectEnvironmentCloneBindings(ctx, a.ID, p.ID, op.ID)
+	if err != nil || len(bindings) != 1 || len(bindings[0].Buckets) != 1 || len(bindings[0].Buckets[0].Credentials) != 1 {
+		t.Fatalf("keyless binding catalogue: %v", err)
+	}
+	if frozen := bindings[0].Buckets[0].Credentials[0]; frozen.ID != id || !frozen.Keyless || frozen.AWSSDKDefaults != defaults {
+		t.Fatalf("frozen keyless binding = %+v, want keyless with defaults %t", frozen, defaults)
+	}
+}
+
 func cloneBindingCatalogueRejectsUnreadyBucket(t *testing.T, s cloneBindingTestStore) {
 	t.Helper()
 	ctx := context.Background()

@@ -53,6 +53,7 @@ still follows connection consent, including separate per-app diagnostic access:
 | Write access | Deploys, promotion, rollback, restart, scaling, custom domains and crons |
 | Non-secret configuration | Variable changes and configuration rollback (`env:write`) |
 | Usage and costs | App-attributed cost reads (`usage:read`), including on a read-only connection |
+| Start sandboxes | The sandbox tools (create, run commands and code, files, close) with `sandboxes:write`, including on a connection without deploy access. Unticked by default; select the **Run code in sandboxes** tools as well |
 | Ask me for secrets | `gregale_request_secret`, `gregale_get_secret_request` |
 | Buckets | `gregale_plan_bucket` |
 | Redis-compatible caches | `gregale_plan_redis` |
@@ -116,10 +117,63 @@ of those tools are listed.
 | Key scope | Tools |
 |---|---|
 | `agent` (always with `apps:read`) | Inspection |
-| `deploy:write` | Upload deploys, promotion, rollback, domains, crons |
+| `deploy:write` | Upload deploys, promotion, rollback, domains, crons, and the sandbox tools |
+| `sandboxes:write` | The sandbox tools only (create, run commands and code, files, close) |
 | `secrets:request` | Asking a person to enter a secret on a Gregale page |
 | `storage:manage` | Buckets |
 | `postgres:manage`, `postgres:read` | PostgreSQL databases |
+
+An agent that only needs a sandbox gets a key without deploy access:
+`gregale mcp connect --headless --toolsets sandbox` mints `agent` and
+`sandboxes:write`, and `--ci --toolsets sandbox` does the same.
+
+Sandboxes stay opt-in for headless agents: the default toolset is `core`, so a
+plain `--headless` or `--ci` connection lists no sandbox tools. Those commands
+then print a hint, also returned as `sandbox_hint` in `--json` output, naming
+the rerun that adds them, such as `--headless --toolsets core,sandbox`. That key
+keeps deploy access and can also start sandboxes.
+
+### Keyless CI agents
+
+`gregale mcp connect --ci` sets up an agent in GitHub Actions without a
+stored credential (ADR-20261211105719). It creates an agent connection, an
+agent key that nobody holds, and lets one workflow act as it:
+`.github/workflows/gregale-agent.yml` in that repository, on the repository's
+default branch or the one `--branch` names. Each run asks GitHub for an OIDC
+token with audience `gregale` and trades it for a one-hour token:
+
+```sh
+curl -sS -X POST https://api.gregale.dev/v1/auth/oidc/exchange \
+  -H 'Content-Type: application/json' \
+  -d '{"provider":"github","token":"<GitHub OIDC token>","aud":"gregale","capability":"agent","connection":"<connection id>"}'
+```
+
+The `fp_run_` token it returns acts as the connection: the connection's
+scopes, toolsets, approvals, budget and activity log apply to every run, and
+revoking it with `gregale mcp connection revoke` stops every run at its next
+request. Gregale checks the token's repository and owner IDs, workflow file
+and branch, and refuses pull request runs. A run longer than an hour
+exchanges again. The workflow `connect` writes does all of this; commit it
+to the trusted branch.
+
+A run can use fewer of the connection's scopes than it has. Add `scopes` to
+the exchange, or set `GREGALE_RUN_SCOPES` in the workflow, to a list of the
+connection's scopes, such as `sandboxes:write` for a job that only runs
+sandboxes. The token keeps `agent` and `apps:read`, and gets each listed scope
+only while the connection still has it; the response's `scopes` say what it
+got. Asking for a scope the connection lacks is refused, so a run can never
+widen its connection. Work a request starts (a scheduled release, an approved
+request) still runs as the connection.
+
+The connection's activity log names the run behind each request: repository,
+workflow, branch, commit, run ID and attempt, with a link to the run.
+`gregale mcp connection activity <id> --run <run id>` lists one run's
+requests.
+
+`--key` stores an agent key as the repository secret `GREGALE_AGENT_KEY`
+instead. Rerunning `--ci --force` on a repository with that secret switches it
+to keyless: it deletes the secret and revokes the repository's earlier CI
+keys.
 
 The key reaches every app in its account. Agent keys expire after 90 days by
 default; rotate them like any key. Revoking the key ends the agent's access at
@@ -166,6 +220,21 @@ for named-environment delegation. Ordinary deploy tokens still cannot open MCP.
 
 App-bound agents appear in `gregale mcp connection list` with kind `app_agent`
 and can be revoked there or through `gregale app deploy-token delete`.
+
+### Give an agent access only to one app’s runtime logs
+
+```sh
+gregale app deploy-token create --app my-api --agent --scopes logs:read --label support
+```
+
+Use the token as the bearer for hosted management MCP. The only tool is
+`gregale_get_logs`; do not pass an app, project or service selector. The tool
+reads a bounded runtime snapshot and can use one server-selected archive day
+when the app is parked. The token cannot inspect app inventory, deployments,
+configuration or secrets, read build logs, invoke an app, or change anything.
+It does not protect secrets your app writes to its logs. Manage or revoke it
+using Connected Agents or the app’s deploy-token commands, even though it
+cannot deploy. A snapshot whose stream ended early is marked truncated.
 
 ### See and revoke connected agents
 
@@ -219,7 +288,8 @@ gregale org agent policy set --org acme --agents deny
 ```
 
 The capabilities are `deploy:write`, `secrets:request`, `storage:manage`,
-`postgres:manage`, `env:write`, `usage:read` and `data:read`;
+`postgres:manage`, `env:write`, `usage:read`, `data:read` and
+`sandboxes:write` (a policy that allows `deploy:write` allows sandboxes too);
 `--capabilities ""` makes agents read-only. An organization
 that never set a policy allows agents with every capability. The policy
 applies to hosted MCP connections and to organization keys with the `agent`
@@ -437,13 +507,67 @@ onboarding. Existing connections without a saved selection use `core` when the
 operator permits it, or the operator's narrower selection. An explicitly empty
 selection stays empty.
 
-A selection larger than 128 tools (for example `all` with writes) lists the
-core tools and `gregale_find_tools` instead, because some clients refuse more
-than 128 tools. Call `gregale_find_tools` with words for the task, such as
-`postgres schema` or `cron`. It adds up to 20 matching tools to the
-connection's list and sends `notifications/tools/list_changed`. If your client
-does not refresh its list, reconnect with the toolsets the result names.
-Found tools have the same checks as listed ones (ADR-20261121140000).
+Start with `gregale_context` and `{"compact":true}` to check the account,
+server version, selected toolsets and access summary. `workflow_tools` maps
+tasks to visible entry points. For example, use `health` to inspect the
+serving release, `preflight` before `image_review` or `source_review`, and
+`scan_incidents` to investigate a symptom. A listed tool still checks
+permissions for the target. If `access.app_restricted` is true or you need
+exact app and environment grants, call `gregale_context` with `{}`. That
+response and `gregale://context` retain the capability keys and grant details.
+
+When an entry point is missing, look up the same task in `workflow_next`.
+
+| Action | What the client should do |
+| --- | --- |
+| `select_toolset` | Keep `core` and add the suggested `toolset` if the operator permits it. Refresh the connection context. This grants no additional permissions. |
+| `find_tool` | Pass the returned `query` with `limit: 1` to `workflow_tools.find`. Refresh the tool list to get the schema. |
+| `review_diagnostic_consent` | Ask the connection owner to review per-app request diagnostic access. Do not retry the diagnostic read without consent. |
+
+For example, if checkout is failing on a core-only connection,
+`workflow_next.scan_incidents` can offer `gregale_get_health` as a
+`fallback`. Call it with the selected app and environment for an initial
+health assessment. Health alone cannot confirm the cause. For route evidence,
+select `core,diagnose`, check the app's diagnostic grant, then follow the
+scan finding's exact capture arguments. Preserve the returned baseline for
+verification. A missing task in both maps has no suggested path on this
+connection. Reading context never changes the tool list or initiates a write.
+
+When a selected catalog exceeds the listing limit (128 by default), the
+connection lists core entry points and `gregale_find_tools`, with space for
+search results. Search by task or tool name. An exact name returns just that
+tool if available, including tools already listed. Task searches weigh tool
+names and short task descriptions above incidental words. The default returns
+up to three close matches. Supply `limit` for a broader search of up to 20.
+
+For tool lookup alone, call `gregale_find_tools` directly. A preview
+searches without loading or evicting schemas. Before performing an
+operation, check the account and scope with `gregale_context` and
+`compact: true` when available.
+
+```json
+{"query":"diagnose 5xx on POST /checkout","preview":true}
+```
+
+Each result includes `name`, `toolset`, `description`, `listed` and
+`read_only`. For an unlisted match, repeat the search with the returned
+name and omit `preview`. For example, use
+`{"query":"gregale_get_scoped_incident_bundle"}` when the diagnosis tool
+is available. Check `added` before refreshing `tools/list`. A positive count
+means new schemas were listed. A preview and a repeated search with all
+matches still listed both return zero. `remaining_unlisted` counts all
+available tools outside the current list.
+
+Search itself never calls the matched tools. The `read_only` flag describes
+the tool's write behavior. Calling a read-only tool can still incur usage
+charges, for example when inspecting a suspended PostgreSQL database.
+
+The list cap applies to additions. When necessary, the oldest discoveries
+outside the current matches are evicted and reported in `removed`. A client
+with a single slot can still call matches by name. Local MCP sessions send
+`notifications/tools/list_changed` on additions. Hosted OAuth keeps discoveries
+on the authorized connection across HTTP requests. Discovery never executes
+a match or grants its permissions (ADR-20261121140000).
 
 Log search, incidents and product analytics tools are listed only while the
 capability is enabled for your account (`gregale feature list`). The server
@@ -469,10 +593,10 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 
 | Tool | Behavior |
 |---|---|
-| `gregale_preflight` | Read-only consent, native operation authorization, release-review/health/operations compatibility and durable-state checks. `operation` is `deploy` (default), `restart`, `scale` or `env_change`; admission is checked separately. |
-| `gregale_context` | Selected profile, API endpoint, account ID, plan, status, and platform capabilities. |
-| `gregale_search_docs` | Search the published docs at gregale.dev: up to 10 ranked sections (`limit`, default 5), at most two per page, each with its page, heading anchor, URL and a snippet. |
-| `gregale_get_docs_page` | One published docs page as Markdown with its heading anchors, or one `section` of it; `page` takes a slug or a gregale.dev/docs URL. Output stops at 48 KiB and says so. |
+| `gregale_preflight` | Check consent, authorization and deployment readiness. Supply a digest-pinned `image` or a production `repo` and `commit_sha` for candidate-specific review inputs. |
+| `gregale_context` | Selected profile, endpoint, account, plan, grants and capabilities. Pass `compact: true` for a summary, visible entry points and discovery guidance. |
+| `gregale_search_docs` | An exact listed tool name returns its current reference without fetching the website. Other queries search published docs, up to 10 ranked sections (`limit`, default 5) and at most two per page. |
+| `gregale_get_docs_page` | Read the returned `page` as Markdown. A tool reference includes its input schema and result fields. It has no public URL and requires the tool to remain listed. Published pages also accept a `section` or gregale.dev/docs URL. Output is limited to 48 KiB. |
 | `gregale_list_actions` | Bounded connection-local deploy, rollback, service/worker rollout, service abort, configuration, scaling, cron, route-budget and regression-triage history for one exact app/environment, with keyset continuation. |
 | `gregale_get_action` | One recorded plan's attempts, redacted native receipts and recovery guidance; historical acceptance does not prove deployment completion. |
 | `gregale_list_environment_actions` | Connection-local promotion/rollback history for an exact project and target environment; requires consent for both environments and every project workload. |
@@ -484,8 +608,9 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 | `gregale_list_apps` | Apps sorted by slug; `limit` defaults to 20, maximum 100; continue with `next_offset`. `selector` (preview) keeps the apps whose labels match a Kubernetes selector such as `team=billing,tier in (web,api)`. |
 | `gregale_get_app` | One app's status, URLs, deployment availability, resource settings and, with the resource-labels preview, labels. |
 | `gregale_list_deployments` | Account deployment history; bounded `limit`; continue with `next_before`. |
-| `gregale_get_deployment` | Exact deployment state, source identifiers, recorded failure stage and current serving releases in its environment. Set `include_build_logs: true` to return up to 20 retained build/deploy log entries. `build_logs_status` reports `available`, `empty`, or `unavailable`. |
-| `gregale_get_logs` | Newest entries from a non-following log snapshot; optional deployment, level, literal substring, and RFC3339 timestamp filters. For a parked app it reads the newest instance's retained logs (`source: archive`). |
+| `gregale_get_deployment` | Exact deployment state, source identifiers, recorded failure stage and current serving releases in its environment. Omit the deployment ID to inspect the latest deployment of a consented app. Includes staged production HTTP evidence when recorded. Set `include_build_logs: true` to return up to 20 retained build/deploy log entries. `build_logs_status` reports `available`, `empty`, or `unavailable`. |
+| `gregale_list_project_services` | In the `diagnose` toolset: list visible service names and app slugs in one project. If you already know the service name, `gregale_get_logs` also accepts it in the default catalog. App-bound native keys use the app slug path instead. |
+| `gregale_get_logs` | Supply `app` or `project` and one `service` (for example, `{"project":"shop","service":"billing_api"}`). Environment-restricted connections still require an exact, consented `deployment_id`. Newest entries from a non-following log snapshot; optional deployment, level, literal substring, and RFC3339 timestamp filters. For a parked app it reads the newest instance's retained logs (`source: archive`). |
 | `gregale_get_metrics` | App metrics over the requested `range`; the API's default is `5m`. |
 | `gregale_get_request` | Exact retained public request, telemetry-row or trace ID: status, deployment, route, timing and bounded guest execution summary. Requires separate per-app diagnostic consent remotely. |
 | `gregale_list_requests` | One bounded retained-request page, filtered by lookback, route, HTTP status, deployment, minimum latency or cold boot. Reuses diagnostic consent; continue with `next_arguments`. |
@@ -506,12 +631,13 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 | `gregale_apply_regression_action` | Opt-in triage write with separate per-app consent, environment write access and atomic observation-version guard; durable same-plan retries. |
 | `gregale_list_regressions` | Bounded native-visible latency/error regression inbox with detection timestamps, deployment scopes, triage state and dependency hypotheses; excludes SQL/query text. |
 | `gregale_get_trace` | Exact W3C trace across up to five selected apps; independently bounded retained request metadata and durable invocation lifecycle history. Diagnostic consent required for every selected app. |
-| `gregale_get_incident_bundle` | Required exact-request evidence plus coverage, visible regressions and optional comparison of two supplied deployments. Per-section provenance, native windows, bounded results and explicit partial errors; requires diagnostic consent. |
-| `gregale_get_scoped_incident_bundle` | The primary health finding or an exact route for one app and scope. Confirmed failing routes include sampled failure patterns and exact request handoffs. |
-| `gregale_verify_incident_recovery` | Compare a captured 5xx or latency baseline with post-change scoped request evidence. |
+| `gregale_get_incident_bundle` | Exact request evidence selected by request ID, promotion attempt ID, or regression incident ID. Requires diagnostic consent. |
+| `gregale_scan_incidents` | Check one environment for health failures, recurring route 5xx and a p95 regression. Returns capture actions and a resource URI for opt-in notifications. |
+| `gregale_get_scoped_incident_bundle` | Investigate a health finding or an exact route. Read `diagnosis` for the supporting evidence, rollout comparison, limitations and next inspection. |
+| `gregale_verify_incident_recovery` | Compare a captured 5xx or latency baseline with post-change traffic. Use the original rollback plan ID even after a lost apply response. |
 | `gregale_list_fleet_regressions` | Explicit selection of up to five apps, with independently guarded regression results, effective lookbacks, output limits and per-app code/status errors. Requires diagnostic consent for each app. |
 | `gregale_get_running_causes` | Observed scheduler residency causes, floor/idle settings and bounded history; observation age and freshness uncertainty remain explicit. |
-| `gregale_list_app_deployments` | App deployment history with `next_before` pagination. |
+| `gregale_list_app_deployments` | Page through app deployment history. Optionally filter each page by an exact `commit_sha`. |
 | `gregale_list_instances` | Instance pages with optional history; host addresses are excluded. |
 | `gregale_get_health` | Scoped health, serving releases, and a primary finding. Pass `routes: true` for graded route findings with incident capture arguments. |
 | `gregale_get_routes` | Observed routes and telemetry coverage, including unavailable sources. |
@@ -527,22 +653,251 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 | `gregale_get_operational_summary` | Monitoring and recovery observations, separate from build success. |
 | `gregale_get_rollback` | Checked rollback operation status and stable error code. |
 | `gregale_plan_source_deploy` | Connected GitHub source review: exact commit, repository/install identities and target configuration. |
+| `gregale_continue_first_deploy` | Apply, resume, and check the exact first release from a reviewed hosted upload plan with `first_deploy: true`. |
 | `gregale_plan_deploy` | Preview a digest-pinned image release, with advisory PostgreSQL rollout capacity when available. |
 | `gregale_plan_rollback` | Preview rollback to an exact retained release; changes no traffic. |
 | `gregale_plan_promotion` | Preview sending 100% traffic to a deployment already staged at 0%; changes no traffic. |
-| `gregale_find_tools` | Listed only above 128 tools: find unlisted tools and add them to the connection. |
+| `gregale_verify_production_promotion` | Resume the canonical production URL check by guarded promotion attempt ID. Can wake the app and requires deploy access. |
+| `gregale_find_tools` | Listed when a catalog exceeds the listing limit. Rank tools by task or name. Use `preview: true` to explore without changing the list. |
 | `gregale_plan_workload_rollout` | Review native service/worker activation, retained image redeployment or retained GitHub commit rebuild. |
 | `gregale_plan_service_abort` | Review exact service reverse handoff to its pinned predecessor. |
 | `gregale_watch_rollout` | Bounded combined build, scoped health and native rollout observation for one exact deployment. |
 | `gregale_get_rollout` | Exact deployment lifecycle and service handoff barriers; worker completion limits are explicit. |
 | `gregale_wait_deployment` | Bounded deployment polling with terminal and pending results. |
 | `gregale_verify_application_response` | Explicit owner-authorized GET against one exact live deployment, including private apps. Requires deploy access; returns bounded application response evidence, not a public-access verdict. |
+| `gregale_verify_preview` | Check the protected root deployment of an exact PR head. Pass the authorized production parent as `app`, the root slug as `preview`, a full `head` SHA, and optionally `path` and `deployment_id`. Returns the HTTP status, exact deployment identity, a signed-in `review_url` on success, and `recheck` arguments that pin the same deployment. Updates the application response result in the GitHub preview check. |
+| `gregale_retry_preview_configuration` | Recheck a single-app GitHub preview after repairing sealed `pr-preview` secrets or isolated managed PostgreSQL. Pass the authorized production parent as `app`, the root slug as `preview`, and the full current PR `head` SHA. Requires deploy access. Read `gregale_get_preview` for the configuration report or build progress. |
 | `gregale_plan_local_deploy` | Local connections only. Review deploying a project directory as one app through the CLI; fingerprints the files and pins the app's release state. |
 | `gregale_plan_env_change` | Local connections only. Review setting non-secret variables on an app's default scope; credential-shaped values are refused. |
 | `gregale_plan_domain`, `gregale_plan_bucket`, `gregale_plan_postgres`, `gregale_plan_cron` | Local connections only. Review attaching a custom domain, a bucket, a managed PostgreSQL database or a cron through the CLI. |
 | `gregale_check_domain` | Local connections only. A custom domain's DNS verification, certificate state and the DNS records still needed. |
 | `gregale_auth_setup` | Sets up application Auth for a project through `gregale auth init --no-write`: creates or reuses a managed PostgreSQL database and an Auth app, and returns the project files for the agent to write. With `confirm=false` it returns the plan and its cost and creates nothing. Pass `typescript`, `src`, `next_major`, `fastapi` and `esm`, since the CLI may not see the project; skip returned files the project already has. Needs write access that is not limited to some apps; listed only while application Auth is available to the account. |
 | `gregale_auth_status`, `gregale_get_auth_config` | An Auth app's URL, issuer, JWKS URL, readiness and settings warnings; its running public settings. Read-only. |
+
+For a preview that selects `preview_response_check` in its committed
+verification contract, `gregale_get_preview` reports the automatic result in
+`diagnosis.verification`, including the exact deployment ID and HTTP status.
+A passing result includes the signed-in review URL.
+
+### Review a PR preview in chat
+
+Paste a GitHub pull request URL into chat and ask how its Gregale preview is
+doing. The default `core` toolset includes the read-only
+`gregale_get_preview` tool. It also stays available in `release`.
+
+```json
+{"pull_request_url":"https://github.com/OWNER/REPO/pull/42"}
+```
+
+Gregale matches the repository and PR number against recorded previews of apps
+the connection can inspect. If several apps match, pick one from the returned
+choices and call again with its slug as `app`. You can also pass `app` with
+either `preview` or `pr_number` directly.
+
+For a recorded single-app PR, clients that support MCP Apps render the review
+card with the full commit, exact deployment, stage, and first available
+diagnostic. The card follows status while visible and can open the signed-in
+review, show failure evidence, or copy the local reproduction command when
+available. The same `preview_review` data appears in the structured result
+and text response.
+
+**Show failure evidence** reads a bounded excerpt of the selected deployment's
+build logs or the original response check and its correlated runtime logs.
+In text-only clients, call `gregale_get_preview` with `app`, `preview`, and
+`preview_review.failure_lookup` as `failure_evidence`. Both clients get
+`preview_failure_evidence` pinned to the same commit and deployment, including
+after the PR advances while the evidence is retained. Build logs require
+deployment log access. Response evidence also requires the `diagnose` toolset
+and the app's diagnostic consent. Evidence reads never invoke the preview.
+
+**Fix this preview** prepares a handoff to a coding agent. The handoff shows the
+failed release's GitHub repository, PR, commit, workload directory and
+deployment alongside its retained evidence and verification criteria. Use
+**Copy for coding agent** to bring the handoff to your agent. In a text client,
+call `gregale_get_preview` with `app`, `preview`, and
+`preview_review.failure_lookup` as `fix_handoff` to read
+`preview_fix_handoff`. The handoff uses the same access as failure evidence.
+When the selected release is still current, it includes the local reproduction
+plan if available. An earlier release keeps its original evidence and identifies
+the current PR head separately. Preparing a handoff is a read-only operation.
+
+Use **Find regression** on a failed HTTP check to locate the last passing and
+first failing releases. Text clients can call `gregale_get_preview` with
+`app`, `preview`, and `regression: {"failed_deployment_id": "<UUID>"}`.
+Read `preview_regression` for the exact release links and any gaps in the
+recorded evidence.
+
+Choose **What changed?** on a confirmed regression or add `"changes": true`
+inside `regression`. The release diff compares the last passing deployment
+with the first failing one. Choose **Fix first failing release** or add
+`"fix_handoff": true` inside `regression` to receive the same diff and the
+first failing deployment's recorded HTTP check in `preview_fix_handoff`.
+Use **Copy start repair command** or read
+`deployment_reproduction.start_repair_command` to prepare a separate checkout
+and reproduce the recorded HTTP status. You can run it from an empty directory
+or a shallow checkout. If the recorded commit is missing locally, the CLI
+fetches it using your local Git HTTPS credentials. The CLI returns the workload
+directory and fix check command, and it
+provides a resume command if the check is blocked.
+For a supported npm build failure, the handoff carries `recorded_build`
+and the same start repair command. The CLI replays the build locally and
+returns a build check command for the edited checkout. Fix verification
+shows the exact failed and completed builds using their deployment and build IDs.
+Use **Copy local check command** to run it from the recorded checkout.
+Text clients can use `deployment_reproduction.check_command` in the
+handoff to start a one-shot local comparison for that deployment. The command
+takes the signed-in deployment link, also returned as
+`deployment_reproduction.review_url`.
+After editing, use **Copy fix check command** or read
+`deployment_reproduction.check_fix_command` in a text client. Run it in
+the local checkout to check the working tree against the failed release's
+contract. The CLI reports whether the recorded GET returned 2xx locally
+or the contract changed. The MCP handoff only provides the command.
+
+Call `gregale_prepare_preview_fix_submission` with the failed release
+`review_url` and the full `fix_commit_sha` from your repair checkout. It returns
+the recorded repository and PR and a `submit_command`. Run the command from
+the repair checkout. The CLI reads the live GitHub branch and head and gives
+you an `apply_command` to review before the push.
+
+For a multi-workload PR, call `gregale_get_preview` on the root preview.
+`preview_repair_workloads` lists accessible workloads with supported build
+failures, including each workload's exact deployment link and source directory.
+Pass that link to `gregale_prepare_preview_fix_submission` to review the fix
+for that workload.
+
+Set `publish_comparison: true` to include GitHub publication in the CLI plan.
+After the reviewed command runs, Gregale updates the existing preview check
+when the selected fix verifies. Reopen the tracking URL with `gregale_get_preview`
+to read `preview_fix_tracking.publication_status` and the confirmed
+`github_check_url` once GitHub acknowledges the update.
+
+If you already pushed the fix, call `gregale_track_preview_fix` with the failed release
+`review_url` and the full `fix_commit_sha`. This requires deploy access to the
+parent app. Save its `tracking_url` and pass it as `fix_verification.review_url`
+in `gregale_get_preview` to read the pending status or the pinned comparison.
+The tracking link works in a new session and after the PR advances.
+
+Use **Verify this fix** on the failed preview card and enter the full SHA
+containing the fix. The card shows the original and replacement HTTP
+checks side by side. In text clients, call `gregale_get_preview` with `app`,
+`preview`, and `fix_verification` containing `failed_deployment_id` and
+`fix_commit_sha`. The result is `preview_fix_verification`. Reuse its
+`recheck` object, including `fix_deployment_id` once resolved, to read the
+same pair from another session. This comparison uses stored built-in HTTP
+checks and reports changes to the check or contract separately.
+
+Select **Follow fix deployment** to wait for the supplied commit's preview
+and recorded check. The card pins its deployment ID as soon as it reads
+that release. **Stop following** leaves the selections available for
+resuming. The card waits for up to two minutes per attempt and offers
+**Copy resume command** for the CLI. On a card showing the original failure,
+enter a saved fix commit and deployment ID to resume. In a fresh MCP session,
+pass the saved `recheck` as `fix_verification` with the same app and preview.
+Text clients can poll while `awaiting_fix` is true, passing back the latest
+`recheck` on each call.
+
+To start from a signed-in deployment or failed-request link, call
+`gregale_get_preview` with `fix_verification.review_url` and
+`fix_verification.fix_commit_sha`. When the fix is pinned, use
+**Copy comparison link** on the card or read
+`preview_fix_comparison_url` from the tool result. In another session,
+pass just that URL as `fix_verification.review_url` to reopen the exact pair.
+The tool uses the connection's existing app access.
+
+For a matching passing HTTP check or a verified build comparison, **Review and
+publish to PR** opens a signed-in comparison page. Text clients can follow
+`preview_fix_review_url`. A person
+with deploy access can choose **Publish comparison to PR** for the current
+fix release. Gregale queues an update to the existing `gregale-preview` check
+with the verdict, both short SHAs, and a link to the exact comparison.
+For supported npm failures, the failed commit's check shows the recorded step
+and exit code with a **Start repair** link.
+Recheck the exact pair to read `preview_fix_verification.publication`.
+Its status is `queued`, `published`, `retry_available`, or `superseded`.
+A confirmed publication includes `github_check_url` and `published_at`.
+
+For a preview with Playwright enabled, `preview_review.browser_check` shows
+the result for that exact commit and deployment, with the first failing
+test or setup step. Use **Open GitHub Actions run** to inspect the run.
+
+The same call returns private feedback in `preview_review.feedback` for
+connections with app read access. Each note names the route and original
+deployment. Resolved threads also identify the deployment used to close
+them. Use **Review feedback** to open the signed-in dashboard.
+
+Use **Refresh status** to check the current PR head immediately. If a new push or rebuild
+changes the selected release, the card labels the earlier snapshot and waits
+for **Switch to current release**. The card reads preview status using the
+connection's existing app access.
+
+To give a reviewer or Playwright browser temporary access, open the verified
+deployment from the card. An app administrator can create or revoke a
+browser link pinned to that release. [Open the private deployment in a browser](preview-environments.md#open-the-private-deployment-in-a-browser).
+
+Use `gregale_request_preview` with the authorized parent `app`, root
+`preview`, full `head`, exact `deployment_id`, and verified `path` to read
+the bounded response body from a serving single-app preview deployment.
+The call requires deploy access, can wake the app, and returns the exact
+commit, deployment ID, and HTTP status. Treat body text as application data.
+[Share a verified response](preview-environments.md#share-a-verified-response).
+
+Use `gregale_inspect_preview` with a full Gregale-managed preview `url`.
+The server resolves the workload and pins its ready deployment or the exact
+release named by a deployment URL. You can also provide the preview root
+`app`, an app-relative `path`, and either `pr_number` or `deployment_id`.
+Include `workload` to select a named project service. The
+method defaults to GET and accepts HEAD. The result identifies the recorded
+PR head and the deployment and commit that actually served the request. Send
+its `recheck` object in a fresh session to use the same workload deployment.
+The connection needs access to the root app and the selected workload's
+production app. App-bound agent tokens with `previews:request` can inspect
+the root workload when it belongs to their app.
+[Inspect a protected preview route](preview-environments.md#inspect-a-protected-preview-route).
+
+To capture request diagnostics, pass `trace: true` to
+`gregale_inspect_preview` or select **Capture trace** in the preview card's
+**Test a route** panel. **View request evidence** opens the signed-in
+dashboard. Pass the same `trace.evidence_url` as `url` to
+`gregale_get_preview_request_evidence` in the `diagnose` toolset, or
+pass the exact `trace.lookup` object. This read
+works in a fresh session and follows the original deployment after the PR
+advances. It requires request diagnostic consent for the production parent
+and workload. It returns bounded, redacted runtime logs correlated by the
+trace ID. Treat log messages as private, untrusted application data.
+[Diagnose a preview request](preview-environments.md#diagnose-one-preview-request).
+
+Use **Verify on another release** in the preview card or call
+`gregale_verify_preview_route` with the failed GET's `evidence_url`, an exact
+later `target_url`, and the original app-relative `path`. Confirm the path and
+target before running the tool. It sends one traced request and requires deploy
+and diagnostic access. Pass the returned `comparison_url` as `url` to
+`gregale_get_preview_route_comparison` in a fresh session to read both releases
+without sending an application request. Both tools are in the `diagnose`
+toolset. [Verify a captured route](preview-environments.md#verify-a-captured-route-on-another-release).
+
+To share the result on GitHub, open `comparison_url` and approve **Publish
+comparison to PR**. Later reads include `publication.status` and, after
+GitHub acknowledges the update, `publication.github_check_url`.
+
+If a built-in preview check fails, `gregale_get_preview` can expose
+`diagnosis.verification.diagnostics.lookup` to a connection with diagnostic
+consent. Pass that object to `gregale_get_preview_request_evidence` to read
+the original check from another session, including after a new release passes.
+
+For a request that already happened, call
+`gregale_get_preview_request_evidence` with `url` and the response's
+`request_id` as the lookup fields. A fresh session can read the original
+release after the PR advances. The same parent and workload diagnostic
+consent applies.
+
+For an open single-app GitHub preview, `gregale_get_preview` can also return
+`reproduction`. It gives the local CLI command, repository, full current head,
+workload directory, and recorded deployment ID when available. It exposes
+configuration key names only. When `requirements_known` is false, the local
+CLI also uses the requirements declared in the matching checkout. This plan
+is available before a deployment is created, including for configuration
+failures. [Run a preview locally](gregale-dev.md#reproduce-a-github-pr-preview).
 
 All operations use the ordinary authenticated customer API and its existing
 account ownership, scopes, and plan checks. Each call has a 30-second deadline;
@@ -571,9 +926,119 @@ and incoming MCP frames are capped at 128 KiB. Write tools are absent unless
 explicitly enabled; annotations describe behavior and do not grant authority.
 
 App pagination is a fresh sorted snapshot on each call, so apps added or removed
-between pages can shift offsets. Deployment pagination uses the API's cursor.
+between pages can shift offsets. For `gregale_list_deployments` and
+`gregale_list_app_deployments`, copy `pagination.next_before` unchanged into
+`before` on the same tool and app. New servers order deployments by creation
+time and then deployment ID, both descending. Two pages can share a timestamp
+while the ID moves backwards. A repeated or non-advancing boundary fails
+with `invalid_response`.
+
+The native API exposes this boundary as `next_cursor` and preserves its
+legacy `next_before` timestamp. For account history, the memory and PostgreSQL
+stores filter by currently visible apps before applying the page limit,
+including on snapshot reads. Older adapters can make up to 16 store reads
+per API request to skip hidden deployments. If that limit is reached before
+a visible deployment or the end of history, the API returns an error.
+Use `gregale_list_app_deployments` to search a single app.
+
+MCP protects the new cursor and checks each named environment used for
+a page again before delivery. On restricted connections, MCP skips hidden
+rows and confirms another visible match before returning a continuation.
+After the first history read, MCP scans up to 100 rows per batch. A call
+can make up to 16 history reads, including lookahead
+and any read needed to recover an exact page boundary. If MCP cannot confirm
+the result within that budget, it returns `deployment_scan_limit` without
+partial results. Use `gregale_list_app_deployments` and narrow the search by
+environment, status or time range. If access changes during the read,
+discard the partial results and refresh the grant.
+The cursor expires when the MCP server instance is replaced. Restart the search
+on a fresh connection and discard partial counts. A cursor grants no access.
+
+### Deployment history during a release
+
+Start without `before`. When `inserts_pinned` is true, every continuation
+excludes deployments inserted after the first read, including backdated
+rows, rows tied with a page boundary and transactions still in progress
+when the read began. Start a new search to see those deployments. Status,
+deletions and access checks remain live on every page. Clearing a deployment
+removes it from subsequent pages, including pinned history. An empty filtered
+page can still have a continuation.
+
+On the native API, request `snapshot=start` and return the same `snapshot`
+value with each `next_cursor`. MCP carries both inside its protected
+continuation. No database transaction stays open between calls. If the
+API loses or changes the snapshot, discard the partial results and restart.
+Older APIs can return live history. A missing or false `inserts_pinned`
+means concurrent inserts can affect the result.
+
 Metrics retain their `source` field; degraded telemetry is not proof of zero
 traffic or healthy service.
+
+### Find failed production deployments
+
+Use `gregale_list_app_deployments` to search one app. For example, this
+request finds deployments created in the named `production` environment
+between 09:00 and 10:00 UTC whose current status is `failed`.
+
+```json
+{"app":"alpha","environment":"production","status":"failed","since":"2026-12-16T09:00:00Z","until":"2026-12-16T10:00:00Z"}
+```
+
+All supplied filters must match. The app history API filters before paging.
+You can add an exact `commit_sha` or use any filter on its own.
+
+- `environment` is an exact deployment scope. Use `default` for legacy
+  deployments and `production` for that named environment. Omit the field
+  to search all scopes visible to the connection. A named search requires
+  the connection's grant for that app and environment.
+- `status` accepts `pending`, `building`, `imaging`, `snapshotting`, `live`,
+  `failed`, `superseded`, `cancelled` or `built`. Status is evaluated anew
+  on each page, even when inserts are pinned.
+- `since` and `until` include both endpoints and use deployment creation
+  time. Supply RFC3339 with a timezone and up to nine fractional digits.
+  Omit either bound to leave that end open. A deployment created before
+  `since` and marked failed during the interval falls outside the search.
+
+While `pagination.has_more` is true, copy `next_arguments` unchanged even
+after an empty page. Changing filters, app or page size requires a new
+search. Native clients repeat all filters with the snapshot and cursor.
+The API confirms these new filters with `filters_applied: true`. MCP returns
+`native_upgrade_required` if that confirmation is missing, including on
+empty results. Commit-only searches retain the compatibility path below.
+
+### Find deployments for a commit
+
+Call `gregale_list_app_deployments` with the app slug and the full lowercase
+40-character Git SHA. This example requests up to 100 matches per page.
+
+```json
+{"app":"alpha","commit_sha":"11882ad4ec710f483e03b92f107158496d3f92ab","limit":100}
+```
+
+The app history API applies `commit_sha` before the limit and sorts exact
+matches by creation time and deployment ID, newest first. A unique match
+can finish in one call even when the limit is one. The default is 20.
+Use a limit of at least two to detect multiple visible matches sooner.
+
+MCP independently checks each SHA, app identity and environment grant.
+Older APIs may ignore the filter and return ordinary history. On an
+unrestricted connection, an empty page can still have
+`pagination.has_more: true`. Copy `next_arguments` unchanged into the same
+tool to continue. Changing the app, commit or limit invalidates the MCP
+continuation. Native clients must repeat the same SHA with the snapshot.
+A snapshot excludes new inserts. Changes to an existing deployment's
+source metadata can still affect which commits match.
+
+Count each deployment ID once across pages. Identical rows within a filtered
+page collapse to one, and conflicting rows with the same ID fail the read.
+Two distinct matches establish ambiguity immediately. For zero or one match,
+wait for `pagination.has_more: false`. Keep a set of returned cursors and a
+call budget. If a cursor recurs, a page fails or the budget ends with more
+pages, report incomplete evidence and avoid choosing a deployment.
+
+Conclusions apply to the visible pages read. Older APIs that provide only
+timestamp cursors can still skip ties. A completed search cannot establish
+that a commit was never deployed.
 
 ## Execute existing jobs
 
@@ -664,13 +1129,231 @@ A typical loop:
 
 1. `gregale_create_sandbox` starts a session and waits up to 20 seconds for it
    to be ready.
+   To import source from a connected GitHub repository, give `checkout` with
+   `repository` (`owner/name`) and optionally `ref` and `installation_id`.
+   The receipt includes the resolved commit and `checkout.workdir`. The workspace
+   receives editable source files without Git object history. If the sandbox
+   is still starting or the import fails, use `gregale_checkout_sandbox_repo`
+   with the returned sandbox ID and checkout arguments. Pass the returned
+   `checkout_idempotency_key` as `idempotency_key` to recover the original
+   checkout. For a CLI checkout, pass `--idempotency-key KEY` and reuse that
+   key when retrying the same checkout.
 2. `gregale_run_sandbox_command` runs a shell line or an argv. A foreground
    command answers with its exit code, stdout and stderr and runs for at most
    60 seconds. Start dev servers and longer work with `background: true`,
-   then read the output in pages with `gregale_get_sandbox_command`.
+   then read the output in pages with `gregale_get_sandbox_command`. The CLI
+   uses the same handles. Run `gregale sandbox session exec ID --background -- PROGRAM`
+   and read the output with `gregale sandbox session logs ID HANDLE --follow`.
+   Both `gregale_run_sandbox_command` and `gregale_start_sandbox_service`
+   accept `"limits":{"cpu_millicores":500,"memory_mb":256,"pids":64}`.
+   This caps the command and its children together at half a CPU, 256 MiB
+   and 64 tasks including threads. Set any subset for user commands.
+   Remaining children stop when the leader exits. Service restarts reuse the
+   limits, which appear in service status and background command stats.
+   To manage a server by name, call `gregale_start_sandbox_service` with
+   `{"sandbox_id":"sbx-1","name":"api","command":["npm","run","dev"],"readiness":{"port":3000,"path":"/health"}}`.
+   Check `state` and use the returned `handle` for logs or stats. To restart
+   on failure, add `"restart_policy":{"mode":"on_failure","max_restarts":3,"window_ms":60000}`.
+   The default without edit paths is `never`. Use `always` to include successful exits.
+   To reload a service after a workspace apply or undo, add
+   `"restart_on_edit":["backend/src","backend/config"]` to the start
+   arguments. Paths alone select `on_edit`. Combine them with `on_failure`
+   or `always` to share the restart budget with exit recovery. A successful
+   batch reports `service_restarts`. To wait for replacements, set
+   `"wait_services_ms":30000` on `gregale_edit_sandbox_files` or
+   `gregale_undo_sandbox_workspace_edits` when writing. Check
+   `service_verification.outcome` for `ready`, `no_matches`, `failed` or
+   `timeout`. By default the files remain applied after a failed wait.
+   To opt into [automatic rollback](adr/20261027090013-sandbox-sessions.md#automatic-rollback-on-startup-failure),
+   capture a retained baseline, set `require_undo` on any plan and add
+   `"rollback_on_failure":true` alongside `wait_services_ms` on apply.
+   A confirmed startup failure can trigger one guarded undo. A wait
+   timeout alone leaves files applied. Check `service_rollback.state`
+   and its `service_verification` for recovery. Save the complete receipt.
+   Read `edit_restart_history`
+   with `gregale_get_sandbox_service` to check matching paths, replacement
+   handles and readiness. Previews, replays and single-file edits do not
+   schedule restarts.
+   Automatic runs share the original deadline and repeat readiness.
+   For ongoing checks, add `"health_check":{}`. The guest probes the
+   readiness target every 30 seconds with a 3-second timeout by default.
+   Three consecutive failures set `health.state` to `unhealthy`. One
+   success restores `healthy`. Read `health.history` for recent transitions.
+   To restart on an unhealthy transition, also set `restart_on_unhealthy`
+   inside `restart_policy` with `on_failure` or `always`. Check
+   `health.recovery_blocked_reason` if the guest leaves the process running.
+   OOM kills stop retries unless `restart_on_oom` is true. During exit backoff,
+   `state` is `restarting` and `next_restart_at_unix_ms` gives the retry time.
+   Read service status for the new handle, `restart_count`, recent
+   `restart_history` and any `restart_blocked_reason`. Stop or delete the
+   service to cancel retries. Repeating a start returns the current run
+   without resetting its budget. After a readiness timeout the service
+   stays running and another start retries the probe. The read-only tools
+   `gregale_list_sandbox_services` and `gregale_get_sandbox_service` return
+   the latest state without probing. With sandbox writes enabled, use
+   `gregale_stop_sandbox_service` to retain the definition,
+   `gregale_restart_sandbox_service` to get a new run, or
+   `gregale_delete_sandbox_service` to stop and forget it. Supply
+   `sandbox_id` and `name` for each action.
+   To follow a service across runs, call the read-only
+   `gregale_list_sandbox_events` with
+   `{"sandbox_id":"sbx-1","service":"api","after":42,"wait_ms":20000}`.
+   Omit `after` to read retained events from the beginning. Filter by
+   `handle` for one command or `type` for an event such as `command.exited`
+   or `service.unhealthy`. Reuse `next_after` even for an empty page.
+   The guest retains 256 events. A positive `dropped` counts lost events
+   before filtering, so refresh status if you need to reconcile a gap.
+   To coordinate up to eight services, call `gregale_start_sandbox_stack`
+   with `{"sandbox_id":"sbx-1","services":{"db":{"cmd":["redis-server"],"readiness":{"port":6379}},"api":{"cmd":["npm","run","dev"],"depends_on":{"db":"ready"}}}}`.
+   Dependency conditions are `running`, `ready`, `healthy` and
+   `completed_successfully`. Startup continues after the response.
+   Read `gregale_get_sandbox_stack` with `sandbox_id` for current handles
+   and `blocked_by`, `condition`, `attempt` and `startup_ms`.
+   Use the read-only `gregale_wait_sandbox_stack` with
+   `{"sandbox_id":"sbx-1","wait_ms":30000}` to wait for the whole stack.
+   Check `wait_outcome` for `ready`, `failed`, `stopped` or `timeout`.
+   Timing out leaves startup running. After fixing a prerequisite, call
+   `gregale_retry_sandbox_stack` with
+   `{"sandbox_id":"sbx-1","service":"db","idempotency_key":"db-fix-1","wait_ms":30000}`.
+   This retries the selected service and rechecks blocked dependents.
+   Replace `"service":"db"` with `"failed":true` to retry all failed,
+   unready and blocked services. Live unready processes repeat the probe.
+   Successful setup commands stay complete. Reuse a key and selector
+   to replay one of the last 32 keyed retries in this stack. Both start
+   and retry accept optional `wait_ms` up to 60000. Use
+   `gregale_stop_sandbox_stack` to remove members in reverse dependency
+   order. Starting, retrying and stopping require sandbox writes.
+   To recover the handle if a start response is lost, choose a key before
+   calling `gregale_run_sandbox_command`. For example, send
+   `{"sandbox_id":"sbx-1","shell":"npm run dev","background":true,"idempotency_key":"start-dev-server"}`.
+   Retry with the same arguments and key in that session. Check `replayed`
+   and `running` because the original command may already have finished.
+   A changed request with the same key returns `sandbox_command_conflict`.
+   Each key lasts only as long as its command is retained. The session
+   keeps up to 32 commands and evicts finished ones first. Use a fresh key
+   for each intentional run. The CLI equivalent is `--idempotency-key KEY`
+   with `--background`.
+   For the next stdout or stderr bytes, call `gregale_get_sandbox_command`
+   with `{"sandbox_id":"sbx-1","handle":"c0123456789abcdef","wait_for":"output","wait_seconds":30}`.
+   Pass the returned `stdout_offset` and `stderr_offset` to continue.
+   For completion, set `wait_seconds` alone or add `"wait_for":"exit"`.
+   Waits are limited to 45 seconds. On timeout the command can still be
+   running. Omit both wait fields for an immediate read.
+   To check resource usage without fetching logs, call the read-only
+   `gregale_get_sandbox_command_stats` with `sandbox_id` and `handle`.
+   Set `live: true` for one sample of a running command's process group.
+   The `live` object includes process count, elapsed time, user and system
+   CPU time in milliseconds, and summed resident bytes. Shared pages can
+   count more than once. Check `live.partial` for incomplete samples.
+   Once the command exits, the
+   response includes wall time and user and system CPU time in milliseconds,
+   plus peak resident memory in bytes. Updated guests include
+   `termination_reason` with `exited`, `signal`, `timeout`, `canceled` or
+   `oom_killed`. Check the reason before interpreting exit code 137.
+   For capped commands, `diagnostics` can include `peak_memory_mb` for
+   the whole cgroup in MiB, `oom_kills`, `cpu_throttled_periods`,
+   `cpu_throttled_ms` and `pids_limit_hits`. Omitted counters were
+   unavailable. The same fields appear in completed command results
+   and service status.
+   Updated guests also include `usage` in foreground results and completed
+   background command records. In the CLI, use
+   `gregale sandbox session stats ID HANDLE --live --json` for a sample,
+   or omit `--live` for status and final usage only.
+   Use the checkout receipt's `workdir` in MCP or `--workdir` in the CLI.
+   With writes enabled, pass the background handle to
+   `gregale_wait_sandbox_service`. For example, use
+   `{"sandbox_id":"sbx-1","handle":"c0123456789abcdef","port":3000,"path":"/health","expected_status":200,"timeout_ms":30000}`.
+   Use a safe GET path that can be called repeatedly. Omit `path` and
+   `expected_status` for a TCP check. The probe stays on guest loopback
+   and requires no published port. Check `ready` before continuing.
+   If `reason` is `timeout`, inspect `last_error` and `last_status`.
+   If it is `exited`, check `exit_code` and read the command's output.
+   A successful check cannot establish which process owns the port.
+   If a session or agent fails to start, `gregale_sandbox_doctor` reads the
+   session state, expiry, effective egress policy, and recent denied domains.
+   With writes enabled, `gregale_probe_sandbox_provider` with
+   `provider: "anthropic"` checks HTTPS from the guest when the session and
+   policy allow it. An HTTP 401
+   shows that Anthropic is reachable. Check Claude sign-in separately.
 3. `gregale_write_sandbox_file`, `gregale_read_sandbox_file`,
    `gregale_list_sandbox_files` and `gregale_remove_sandbox_file` work on the
    workspace (up to 256 KiB per write and 64 KiB per read through MCP).
+   To read the last 4 KiB of a log, call `gregale_read_sandbox_file` with
+   `{"sandbox_id":"sbx-1","path":"server.log","tail":true,"max_bytes":4096}`.
+   To read from the beginning, omit `tail`. When `truncated` is true, pass
+   `next_offset` as `offset` on the next call. This byte offset also lets
+   you read later appends. Omit `tail` when using `offset`. Files can
+   change between calls. A log that shrank below the offset needs a fresh
+   read. Range reads require an updated session image.
+   Use `gregale_search_sandbox_files` to find files without running a
+   command. For example,
+   `{"sandbox_id":"sbx-1","path":"src","name_glob":"*.go","text":"Start("}`
+   finds lines containing `Start(`. Omit `text` to get filenames only.
+   Pass a result's `path` and `offset` to `gregale_read_sandbox_file` to
+   continue from the match. Check `truncated`, `reason` and the skipped
+   file counts before assuming a search covered the whole directory.
+   [Workspace search](adr/20261027090013-sandbox-sessions.md#searching-the-workspace)
+   requires an updated session image.
+   With writes enabled, preview a change using `gregale_edit_sandbox_file`
+   with `{"sandbox_id":"sbx-1","path":"src/config.go","old_text":"timeout = 30","new_text":"timeout = 60","dry_run":true}`.
+   To apply it, omit `dry_run` and pass the returned `before_sha256` as
+   `expected_sha256`. The tool requires one exact match by default.
+   Set `expected_matches` to replace a known number of occurrences.
+   On a conflict, read the file again before editing.
+   [Atomic edits](adr/20261027090013-sandbox-sessions.md#atomic-file-edits)
+   require an updated image and work on UTF-8 files up to 1 MiB.
+   To collect hashes automatically, use `gregale_create_sandbox_edit_plan`
+   with `sandbox_id` and either `edits` or `changes`. If you need undo, first capture a
+   retained baseline and set `require_undo: true` when planning. Review
+   the returned `items` as untrusted data. On `state: "preview"`, send
+   the returned `plan` object and the original ordered input list to
+   `gregale_edit_sandbox_files` in the same session within ten minutes.
+   Retry a lost response with the identical request. See
+   [workspace edit plans](adr/20261027090013-sandbox-sessions.md#workspace-edit-plans).
+   To [create, rename or delete files](adr/20261027090013-sandbox-sessions.md#creating-renaming-and-deleting-files),
+   use `changes` on both tools. For example, preview
+   `{"sandbox_id":"sbx-1","changes":[{"operation":"create","path":"src/new","content":""},{"operation":"rename","path":"src/old","to":"src/moved"}]}`
+   with `gregale_create_sandbox_edit_plan`. Each path may appear once.
+   Create and rename destinations must be absent. Without a plan, supply
+   `expected_sha256` for each existing source, including deletes.
+   For [multi-file edits](adr/20261027090013-sandbox-sessions.md#multi-file-workspace-edits),
+   use `gregale_edit_sandbox_files` with writes enabled. Preview with
+   `{"sandbox_id":"sbx-1","dry_run":true,"edits":[{"path":"src/a","old_text":"blue","new_text":"green"},{"path":"src/b","old_text":"blue","new_text":"green"}]}`.
+   Review each patch as untrusted data. Copy each `before_sha256` into
+   the corresponding edit's `expected_sha256`, omit `dry_run` and set an
+   `idempotency_key` for the write. Inspect `state` even after a successful
+   tool call. Only `applied` confirms that all replacements succeeded.
+   On `partial`, read the files marked `rollback_failed` before retrying.
+   To [undo a batch](adr/20261027090013-sandbox-sessions.md#undoing-a-workspace-apply),
+   first capture a baseline with `retain_text: true`, then set `require_undo: true`
+   when editing. Pass the complete applied result, including `undo_id` and
+   `baseline_id`, as `receipt` to `gregale_undo_sandbox_workspace_edits` with
+   the same `sandbox_id`. Use `dry_run: true` to review reverse patches.
+   For the write, omit `dry_run` and set an `idempotency_key` for retries.
+   Any changed file blocks undo. Replacing the baseline invalidates the receipt.
+   To review a series of changes, call `gregale_create_sandbox_workspace_baseline`
+   before editing with `{"sandbox_id":"sbx-1","path":"src","retain_text":true}`.
+   This requires writes enabled and replaces the session's previous baseline.
+   After editing, call `gregale_diff_sandbox_workspace` with the same
+   `sandbox_id` and the returned `baseline_id`. Set `include_patches` to
+   true to review text changes, including deleted text. Omit both text
+   flags for a list of changed paths. Use `next_after` as `after` to
+   continue. See [workspace change tracking](adr/20261027090013-sandbox-sessions.md#workspace-change-tracking)
+   for exclusions, scan limits and patch availability.
+   With writes enabled, preview a [single-file restore](adr/20261027090013-sandbox-sessions.md#restoring-a-workspace-file)
+   using `gregale_restore_sandbox_workspace_file` with `sandbox_id`,
+   `baseline_id`, the workspace-relative `path` and `dry_run: true`.
+   The baseline must have retained that file's text. Review the proposed
+   patch, then omit `dry_run` and pass `before.sha256` and `before.mode`
+   as `expected_sha256` and `expected_mode`. For a deleted file, use
+   `expected_missing: true` instead. Preview again if a conflict occurs.
+   For a directory of results, `gregale_create_sandbox_archive_link` returns
+   a private download URL, its expiry, byte count, and SHA-256. The snapshot
+   uses the account's workspace snapshot quota and retention policy.
+   The CLI can upload a local directory with `gregale sandbox session import`
+   and download a directory with `gregale sandbox session export --directory`.
+   Directory transfers create new paths and preserve executable bits on
+   regular files. They reject symbolic links and special entries.
 4. `gregale_expose_sandbox_port` gives a server a preview URL. A private URL
    needs the returned preview token. A public URL answers anyone, so the
    client asks you to confirm first; a client that cannot ask gets a private
@@ -678,6 +1361,243 @@ A typical loop:
 5. `gregale_close_sandbox` discards the session. A persistent session
    (`kind: persistent`) can instead be paused with its memory kept,
    resumed later, or forked into copies.
+
+A session records the API key that created it (`created_by_key_id`); list a
+key's sessions with `GET /v1/sandboxes?created_by_key=<key id>`. Revoking the
+key, or its expiry, closes every session it created within about 30 seconds
+. An agent key's sandbox use also counts against its
+[monthly budget](agent-budget-pricing.md#sandbox-sessions).
+
+For a single command with retained results, `gregale_start_sandbox_job` accepts a
+connected GitHub repository or a workspace `snapshot_id`, an argv, an optional
+result directory relative to the source, and an idempotency key. Set `template`
+to boot the latest ready build of an account-owned template. The receipt records
+`template` and `template_build_id`. Set `network.mode` to `none`, `registries`
+(default), or `web` where web egress is enabled. The optional `network.allow` and
+`network.deny` lists narrow web egress within the account policy. Each domain
+rule covers that domain and its subdomains. Account deny rules still apply.
+The job receipt records the effective `network` at admission. The CLI accepts
+`--network` and repeatable `--allow-domain` and `--deny-domain` flags.
+Set `docker: true` (CLI `--docker`) to start a Docker Engine in the job's
+sandbox before the source is prepared, so `docker compose up` or a
+Testcontainers suite works as the command. The job needs at least 1024 MB, a
+rerun and `sandbox job debug` keep the flag, and a daemon that does not start
+fails the job in `provisioning` with `sandbox_docker_unavailable` and the
+reason.
+
+`gregale_check_sandbox_job` checks a proposed job using the same account scopes as
+submission. Pass its repository or snapshot ID, command, and any template,
+network, secret references, or timeout you intend to use. The result shows
+source eligibility, the ready template build, effective egress policy, eligible
+secret references, and the requested and maximum command timeout. It checks
+repository installation access. Checkout and guest connectivity are evaluated
+when the job runs. A new submission with an explicit allow rule fully covered by
+a deny rule returns `sandbox_job_domain_denied`.
+
+In the CLI, add `--check` to `gregale sandbox job run`. For `--source`, the CLI
+measures the compressed and unpacked source locally. It sends both sizes and the
+archive checksum so the server can check the writable disk limit and remaining
+snapshot quota, including whether it can reuse an existing receipt. Submission
+uploads the source when needed and evaluates the current policy again. Use `--json` for
+structured results in CI.
+
+Save a job definition as `sandbox-job.json` to reuse its settings in CI.
+Run `gregale sandbox job run --file sandbox-job.json --check` to check it, then
+`gregale sandbox job run --file sandbox-job.json` to submit it.
+
+```json
+{
+  "version": 1,
+  "source": ".",
+  "template": "project-test",
+  "command": ["./scripts/integration-test"],
+  "network": {"mode": "web", "allow": ["api.anthropic.com"]},
+  "secrets": [{"env": "ANTHROPIC_API_KEY", "reference": "demo/test/ANTHROPIC_API_KEY"}],
+  "timeout_seconds": 120,
+  "artifact": "test-results"
+}
+```
+
+Choose exactly one of `source`, `repository`, or `snapshot_id`. A relative
+`source` is resolved from the job file's directory. `artifact` is relative to
+the sandbox workspace's source directory. For repository and snapshot jobs,
+the fields other than `version` are the same fields used by the MCP job tools.
+Set `--check`, `--detach`, `--out`, and `--key` per invocation. The command
+and other job settings come from the file. Definitions must be a single JSON
+object of up to 64 KiB. Unknown and duplicate fields are rejected.
+
+When sandbox job secrets are enabled, pass `secrets` as an array of
+`{"env":"PROVIDER_TOKEN","reference":"demo/test/PROVIDER_TOKEN"}` entries.
+Provision the sandbox-only credential in an existing non-production project
+environment using `gregale sandbox job secret set demo/test/PROVIDER_TOKEN --from-stdin`.
+The CLI job flag is `--secret PROVIDER_TOKEN=demo/test/PROVIDER_TOKEN`.
+Use an account-wide key with `secrets:write` to provision, rotate, or revoke.
+Starting or rerunning a job with bindings and reading its logs or reports
+requires `secrets:read` in addition to the usual route scopes. The sandbox job
+worker passes the value as an environment variable to the trusted command.
+The receipt records reference, binding ID, and resolved version. Commands can
+write credential values into their logs and reports. Reports from these jobs
+are download-only and use authorized archive links.
+
+Run `secret set` again to rotate a value in place. A rerun checks access again and
+reads the binding's current version at dispatch. Run
+`gregale sandbox job secret revoke demo/test/PROVIDER_TOKEN` to block commands
+whose worker has yet to resolve that binding. Cancel a job separately to stop an
+already dispatched command. If you provision a credential again after revoking
+it, submit a new job to grant the new binding.
+
+Reuse the same key and request to recover
+the same job. For a CLI job submitted from a local directory, the same key and
+archive contents recover its receipt after the uploaded snapshot expires. Use `gregale_get_sandbox_job` and `gregale_read_sandbox_job_logs`
+to read its current state and retained output. For a step with `retries`,
+use `retry_on_exit_codes` to select temporary failures. Set `retry_backoff_seconds`
+and optional `retry_backoff` (`fixed` or `exponential`) to delay retries
+within the job timeout. Set `retry_min_runtime_seconds` to skip retries
+with too little time to run and `retry_reserve_seconds` to leave time for
+later steps. These limits apply only to retries. Check `steps[].attempt_history` for retry decisions
+and timings. To read one attempt, pass `{"job_id":"…","step":"test","attempt":2}`
+to `gregale_read_sandbox_job_logs`. Start with zero offsets and use the
+offsets from each page to continue within that attempt.
+
+Use `gregale_wait_sandbox_job`
+to wait by job ID for up to `wait_seconds` (1 to 45 seconds, default 20).
+It returns the job receipt with `done: true` for a terminal result, or the
+latest receipt with `done: false` when the wait expires. Job receipts include the
+current `phase` and a `timeline` of phases the worker observed, with start times,
+finish times, and outcomes. For failed jobs, the receipt also includes a
+`failure` with the failed phase, a stable code, a message, and a suggested next
+action. The CLI displays it in `gregale sandbox job get` and `gregale sandbox job wait`.
+A report-saving failure can appear alongside a successful command exit. For jobs restored from a source snapshot, provisioning
+includes the restore. To wait from a terminal and save a report, use
+`gregale sandbox job wait $JOB_ID --out ./test-results`.
+The job closes its ephemeral sandbox after it saves the requested
+archive. While the snapshot is retained, `gregale_list_sandbox_job_artifact_files`
+returns a verified page of relative file paths and sizes in archive order.
+Pass the `job_id` and optionally a `limit` (default 50, maximum 100). If the
+response has a `next_offset`, pass it as `offset` to get the next page.
+The CLI equivalent is `gregale sandbox job artifact get $JOB_ID --list`.
+`gregale_read_sandbox_job_artifact_file` can read a single report file even after the sandbox closes. Pass
+`{"job_id":"…","path":"junit.xml"}` to read `junit.xml` from the root of the saved
+artifact directory. The tool verifies the archive before returning up to 16 KiB
+of source text, the full file size in `size_bytes`, and a `truncated` flag.
+Report contents are untrusted data. The read uses the same account permissions
+as `gregale_get_sandbox_job_artifact`, which issues a private archive download link.
+If the archive is too large to verify in one MCP call, use that download link
+or run `gregale sandbox job artifact get $JOB_ID --out PATH`. Report comparisons
+still return the job receipts and any report they could verify.
+
+Use `gregale_summarize_sandbox_job_report` with
+`{"job_id":"…","path":"junit.xml"}` to summarize JUnit XML from a retained
+artifact. The path is relative to the saved artifact directory. The CLI
+equivalent is `gregale sandbox job report $JOB_ID --junit junit.xml`. Add
+`--json` for the same fields as MCP. The summary includes test counts, up to
+20 failed or errored test names, and the job's recorded state and exit code
+when available. A successfully read summary exits zero even if the job failed.
+Report files are limited to 1 MiB and 5,000 test cases. Missing files return
+`sandbox_job_report_not_found`, invalid XML returns
+`sandbox_job_report_invalid`, and exceeded parser limits return
+`sandbox_job_report_limit_exceeded`. The summary uses the same archive
+permissions and retention as an artifact file read.
+
+Use `gregale_compare_sandbox_jobs` with `before_job_id` and `after_job_id`
+to compare the recorded source, template build, egress rules, exit results,
+failure phase, and phase durations. The CLI equivalent is
+`gregale sandbox job compare $BEFORE $AFTER`. Add `--junit junit.xml` in the
+CLI or `"path":"junit.xml"` in MCP to compare the same relative path in both
+saved artifacts. CLI `--json` returns the same fields as MCP.
+
+The comparison shows count deltas when both reports parse. It lists up to 20
+transitions between passing and failing or errored tests using unique suite,
+class and case names present in both runs. The `case_set` field reports whether
+the identities are the same, different, or unknown. Missing, expired, invalid,
+or oversized reports leave the receipt comparison available. Archive
+permissions and verification are required for each report. A successful
+comparison exits zero regardless of either job's recorded command result.
+
+Run `gregale sandbox job debug open $JOB_ID` in a terminal to open a shell in a
+fresh ephemeral sandbox. It starts from the job's exact repository commit or
+source snapshot and its retained template build. It uses the current account
+egress policy. The job's command and secret bindings stay out of the debug
+session. For authenticated testing, sign in or supply credentials inside the
+debug session explicitly. The debug sandbox lasts up to 15 minutes and can
+be closed earlier with `gregale sandbox session delete $SANDBOX_ID`.
+
+Use `--detach` or `--json` to prepare the sandbox without attaching a shell.
+The MCP equivalent is `gregale_open_sandbox_job_debug_session` with `job_id`
+and a new `idempotency_key`. It accepts `wait_seconds` for the boot wait
+(0 to 45, default 20). A ready result includes `sandbox_id` and `workdir`
+for existing sandbox file and command tools. If the sandbox is still starting,
+retry with the same key to finish preparing its source. In the CLI, pass that
+key with `--key`. If the source or template build is unavailable, the response
+identifies the missing input.
+
+After editing the debug workspace, run
+`gregale sandbox job retry $JOB_ID --from-session $SANDBOX_ID --workdir $WORKDIR --key edit-1`.
+Gregale captures the selected workspace directory and admits a child job from
+that immutable snapshot. The child uses the parent's command, pinned template
+build, and report settings under current egress policy. Its receipt records
+`rerun_of` and the new `source_snapshot` including its digest. Compare it with
+the original job using `gregale sandbox job compare`.
+
+For an edited rerun, supply any job credentials explicitly with repeatable
+`--secret ENV=PROJECT/ENVIRONMENT/KEY`. The MCP equivalent is
+`gregale_rerun_sandbox_job_from_workspace` with `job_id`, `sandbox_id`,
+`workdir`, `idempotency_key`, and optional `secrets`. Retry with the same key
+and settings to reuse the captured source after an admission failure. Use a
+new key to capture further edits. A source snapshot uses the usual snapshot
+quota and retention.
+
+Run `gregale sandbox job patch export $RERUN_ID --out fix.patch` to export the edited
+source changes against the parent job's recorded commit or workspace snapshot.
+Capture the full directory returned by `gregale sandbox job debug open` to export a
+patch. For a snapshot baseline, capture `/workspace` from a session that started
+with the parent's source snapshot. For a repository baseline Gregale verifies
+the checkout directory and pinned commit.
+The command writes a new file for a complete patch. Review it and run
+`git apply --check fix.patch` in a checkout of the baseline before applying it.
+Binary changes, changed symlinks, and text files over 256 KiB are reported
+as unsupported. The comparison accepts source archives up to 64 MiB and
+20,000 entries and exports patches up to 512 KiB.
+
+Use `gregale_get_sandbox_job_patch` with `job_id` to review the change list
+and up to 8 KiB of diff. The preview stops at a file boundary. Its
+`patch_truncated` and `files_truncated` fields indicate omitted preview
+content. Use the CLI for an apply-ready patch. Both surfaces require access
+to the retained source snapshots and the parent's connected repository when
+its baseline is a commit.
+
+`gregale_cancel_sandbox_job` requests cancellation. Use `gregale_list_sandbox_jobs`
+to find recent jobs by repository and state. `gregale_rerun_sandbox_job` starts a
+new job from the original resolved commit or workspace snapshot, using its
+command and output settings. Each rerun checks the original network settings
+against the current account policy. A template-backed rerun uses the original build
+and its original boot commands while the build is retained. If the build is
+unavailable, submit a new job to use the latest ready build. Source snapshots
+follow the account's workspace snapshot retention period. The CLI can upload a working tree and run it with
+`gregale sandbox job run --source . -- ./scripts/test`. Add
+`--template project-test` to use a template with tools already installed. The CLI reuses a ready
+source snapshot from the same account when the archive size and checksum match.
+Each run submits a new job unless it repeats an existing idempotency key.
+Use a new key for each intentional rerun and reuse it if the submission needs a
+retry.
+
+Newly finished sandbox jobs include an `outcome` receipt in API, CLI JSON,
+and MCP job status. Use `category` to distinguish `success`, `command`,
+`infrastructure`, `report`, `setup`, `cancelled`, and `unknown`.
+`command_status` is `not_started`, `started`, `completed`, or `unknown`.
+A lost dispatch acknowledgment is `unknown`, not evidence the command did
+not run. If a legacy guest omits its exit code, the top-level job state
+and exit code retain their old defaults, but the structured outcome does not
+confirm success. Report-save failure can accompany a completed command with exit
+code zero. The job outcome is not itself an evaluation score.
+
+Only `retry_disposition: retry_if_source_retained` identifies a known
+pre-dispatch infrastructure failure with pinned source and no template startup
+or readiness hooks that may have run. It does not guarantee that the source,
+template, authorization, or capacity is still available.
+Do not automatically rerun a receipt marked `review_required` or one that
+has no `outcome`. Older receipts may not include it. Nothing is rerun
+automatically by Gregale.
 
 `gregale_run_sandbox_code` runs Python cells in a `code-interpreter`
 session; variables persist between calls. Large results such as images are
@@ -742,9 +1662,45 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
   last could not be read, the call answers `done: true` with
   `screenshot_error`; take a screenshot rather than repeating the steps.
 
+- When a page needs a person, `action: "request_help"` with a `reason`
+  (`sign_in`, `verification_code`, `captcha`, `confirmation` or `other`)
+  emails the account holder and tells the account's bound channels which
+  desktop asks and why, at most once every 15 minutes per reason, and
+  returns at once. While a person is connected to the desktop's
+  interactive view, the act tool's input answers
+  `sandbox_desktop_human_control`; take a screenshot later and go on once
+  they hand back (or after 30 minutes). They open the view with
+  `gregale sandbox session watch <id>`.
+- `action: "type_secret"` with a `name` types a typed credential the
+  session was created with into the focused text or password field of a
+  Chromium page on one of its sites. Neither the agent nor this server sees
+  the value: the platform opens it on the node and types it. Give typed
+  credentials to `gregale_create_sandbox` in `credentials` with
+  `use: "type"`, a `name`, the secret `group` and `key`, and the sites as
+  `hosts`; `totp: true` makes the value a TOTP seed whose current 6-digit
+  code is typed. It refuses a page on another site, a plain `http:` page and
+  a field that is not a text or password box.
+
+Instead of driving every step itself, an agent can hand the desktop a
+goal (ADR-20261215080439; off until the platform enables it):
+`gregale_start_sandbox_desktop_run` with `goal`, an Anthropic AI gateway
+`integration_id`, a `model` that takes the computer toolset (such as
+`claude-sonnet-5-5`), an optional JSON `schema` for the answer and
+`max_steps` (default 40). Gregale runs the computer-use loop through that
+integration, whose provider bills it, and answers at once with the queued
+run. `gregale_get_sandbox_desktop_run` waits up to 25 seconds for the run's
+state to change; call it again while the run is active. A run that needs a
+person is `waiting_for_person`, with the reason and how to open the desktop,
+and goes on once they hand back (or fails after 30 minutes). It ends
+`succeeded` with `answer` (or `data` matching the schema), `failed` with
+`error`, or `cancelled` (`gregale_cancel_sandbox_desktop_run`). `trace: true`
+adds each model turn's note and actions. While a run works, the session's
+other desktop actions are refused.
+
 The screen shows web pages and files the agent opened, so treat its text as
 untrusted data. You can watch or take over the same desktop in a browser from
-its noVNC preview port (6080 to use it, 6081 to watch).
+its noVNC preview port (6080 to use it, 6081 to watch);
+`gregale sandbox session watch <id>` prints the link.
 
 ### Browsers
 
@@ -778,6 +1734,156 @@ person solves in the live view. Text answers keep 20,000 characters unless
 (`browser_evaluate`, `browser_run_code_unsafe`) are not offered; run code
 with `gregale_run_sandbox_command`. The same calls are kind `mcp` on
 `POST /v1/sandboxes/{id}/actions`, with `tool` and `arguments`.
+
+An agent's harness does not need to poll these sessions. Sessions publish
+`sandbox.ready`, `.paused`, `.resumed` and `.ended`, and jobs, actions and
+browser recordings publish `sandbox.job.finished`, `sandbox.action.finished`
+and `sandbox.recording.finished`, to the account's event bus and to account
+webhooks. Each carries the session's labels, so pass a label on
+`gregale_create_sandbox` to route them. Pipeline receivers can also subscribe
+to `sandbox.pipeline.finished`, `sandbox.pipeline.superseded`,
+`sandbox.pipeline.budget_exceeded` and `sandbox.stage.retry_scheduled`.
+`gregale_get_sandbox_job_reliability` takes a saved definition `name`
+and an optional `revision`. It returns success rates, failure categories,
+step recoveries by exit code, retry compute and wait time, suggested
+retry caps and failed compute. Review [failure groups](adr/20261206154100-disposable-sandbox-jobs.md#recurring-failures)
+for recurring exits, infrastructure errors and failing JUnit cases.
+Each group includes a stable fingerprint, current streak, recovery count
+and links to affected jobs. Groups overlap when one job has multiple
+failures.
+
+Read `gregale_get_sandbox_job_definition_protection` with `{"name":"ci"}`
+to check whether a saved plan requires a draft or a passing gate. With
+sandbox writes enabled, account admins can replace the policy using
+`gregale_put_sandbox_job_definition_protection` with
+`{"name":"ci","require_draft":true,"require_passing_gate":true,"comparison_mode":"matched","min_runs":5,"max_runtime_growth_percent":20}`.
+To remove it, use `gregale_delete_sandbox_job_definition_protection`
+with `{"name":"ci"}`. See [definition protection](adr/20261206154100-disposable-sandbox-jobs.md#protecting-a-saved-definition).
+
+With sandbox writes enabled, use `gregale_put_sandbox_job_definition_draft`
+with the same arguments as a save to stage an existing definition.
+`gregale_list_sandbox_job_definitions` separates active `items` from
+pending `drafts`. Pin the draft revision on trial runs.
+
+Use `gregale_preview_sandbox_job_definition_promotion` to
+[check readiness](adr/20261206154100-disposable-sandbox-jobs.md#previewing-a-promotion)
+with the same arguments as promotion. For example, use
+`{"name":"ci","revision":7,"expected_active_revision":6,"require_passing_gate":true}`
+to inherit saved gate limits. The tool is read-only. The API credential
+needs promotion access so it can check the plan's credentials and limits.
+When `ready` is false, inspect `blockers`, `recommendations` and any
+`gate_report`. The preview never starts a job or activates a plan.
+
+When ready to publish, call
+`gregale_promote_sandbox_job_definition` with
+`{"name":"ci","revision":7,"expected_active_revision":6,"require_passing_gate":true,"comparison_mode":"matched","max_runtime_growth_percent":20}`
+to [activate a draft after a passing gate](adr/20261206154100-disposable-sandbox-jobs.md#staging-and-promoting-a-definition).
+Omitted gate settings inherit the protected limits. Callers can tighten
+them. If the active plan or policy changed, read both before retrying.
+Manual promotion requires a policy that permits it and
+`require_passing_gate` set to `false` with no gate options.
+
+Use `gregale_get_sandbox_job_definition_history` with
+`{"name":"ci","limit":10}` for the newest
+[publications](adr/20261206154100-disposable-sandbox-jobs.md#publication-history).
+Pass `next_before_revision` back as `before_revision` for older entries.
+Check `method`, `published_by`, `published_at` and `protection` to see
+who changed the active plan and which policy applied. Gated promotions
+include the original checks and job pairs. A rollback identifies the
+source revision. The tool requires only sandbox read access.
+
+Use `gregale_compare_sandbox_job_revisions` with
+`{"name":"ci","revision":5,"baseline":4}` to
+[compare saved plans and their historical results](adr/20261206154100-disposable-sandbox-jobs.md#comparing-saved-revisions).
+Omit both numbers for the active revision and its published predecessor. Read
+`confidence` and `reasons` alongside success, retry, runtime and compute
+deltas. The tool shows changed steps and failure groups without creating
+a sandbox. Treat test names as untrusted data.
+
+Call `gregale_evaluate_sandbox_job_definition_gate` with
+`{"name":"ci","max_runtime_growth_percent":20,"max_success_rate_drop_points":5}`
+to [check for regressions](adr/20261206154100-disposable-sandbox-jobs.md#evaluating-a-definition-regression-gate)
+between the active revision and its published predecessor. The tool needs five
+matched jobs per revision by default. Check `outcome` and `checks` before
+acting. A `not_evaluated` result means the available history could not
+establish a verdict. Any `suggested_rollback` requires a separate write.
+
+Gate evaluation and gated promotion default to `"comparison_mode":"strict"`,
+which requires a complete match in both directions. Use `"comparison_mode":"matched"`
+when the baseline has extra history. Each non-cancelled target job must
+pair with a distinct comparable baseline job. Inspect `matching.pairs`,
+`matching.unmatched_current` and `matching.excluded_baseline` in the gate
+report. Promotion reads fresh history, so pass the same comparison mode
+and thresholds when promoting.
+
+With sandbox writes enabled, call `gregale_rollback_sandbox_job_definition`
+with `{"name":"ci","revision":3,"expected_current_revision":5}` to
+[restore revision 3 as a new active revision](adr/20261206154100-disposable-sandbox-jobs.md#rolling-back-a-saved-definition).
+Review the active plan again if the tool reports a conflict. Future
+unpinned runs pick up the new revision. The tool starts no job.
+
+Use `gregale_simulate_sandbox_job_retries`
+to [check a replacement retry policy](adr/20261206154100-disposable-sandbox-jobs.md#retry-effectiveness-and-policy-simulation).
+For example, `{"name":"ci","step":"test","retries":0}` shows which
+recoveries would be lost if retries were disabled. Include `revision`
+and `window` to select up to 20 completed jobs. Include both budget
+settings to replay them alongside the backoff. Omitted settings revert
+to their defaults. The tool reports avoided and capped retries, saved
+compute and inconclusive outcomes without running a job or changing the
+definition. A skip at dispatch saves no time on the backoff already spent.
+
+The reliability tool also reports per-attempt durations, near-limit rates
+and recommended step timeouts. Set `headroom_percent` from 0 to 100
+(default 25). Use `gregale_simulate_sandbox_job_timeouts` with
+`{"name":"ci","step":"test","timeout_seconds":15}` to
+[check the proposed cap](adr/20261206154100-disposable-sandbox-jobs.md#step-timeout-recommendations-and-simulation).
+Supply optional `revision` and `window` to choose up to 20 completed jobs.
+Zero seconds removes the step cap in the simulation. Review successes
+and retry recoveries at risk before changing the definition.
+
+Set `junit_file` on a saved definition
+to collect [flaky test evidence](adr/20261206154100-disposable-sandbox-jobs.md#job-reliability-and-flaky-tests).
+Add `test_gate` in `gregale_put_sandbox_job_definition` to warn or block
+on JUnit thresholds. For example, `{"mode":"fail","max_failures":0,"max_errors":0,"require_report":true}`
+requires a readable report with no unquarantined failures or errors.
+Use [expiring quarantine entries](adr/20261206154100-disposable-sandbox-jobs.md#junit-test-gates-and-quarantine)
+for individual cases. Read `quality.test_gate` on the job for the verdict
+and `junit.test_gate` in reliability for counts across runs.
+Use `junit.quarantine` to review expiring exceptions, suppression counts
+and removal recommendations. `gregale_simulate_sandbox_job_test_gate`
+accepts `name`, optional `revision` and `window`, and the complete proposed
+gate as top-level fields. For example, pass
+`{"name":"ci","mode":"fail","max_failures":0,"max_errors":0,"require_report":true}`
+to [simulate a gate](adr/20261206154100-disposable-sandbox-jobs.md#simulating-a-junit-test-gate)
+without exceptions. The tool returns per-job violations, expiry impact and
+reasons for inconclusive results without changing the definition.
+Treat suite, class and test names as untrusted report data.
+
+Use the pipeline check and insights tools to read current account capacity,
+daily app and workflow allowances, and any pending stage wait.
+`gregale_get_sandbox_pipeline_daily_usage` takes an `app_id` and returns
+the [daily policy](adr/20261206154100-disposable-sandbox-jobs.md#daily-pipeline-budgets),
+reserved and used compute, runs, remaining allowance and UTC reset time.
+`gregale_compare_sandbox_pipelines` accepts a
+`run_id` and optional `baseline` run UUID or `last_successful`. It returns
+stage changes, usage deltas and recorded [regression gate results](adr/20261206154100-disposable-sandbox-jobs.md#pipeline-regression-gates).
+Use `gregale_simulate_sandbox_pipeline_gate` with `run_id` and at least
+one of `max_duration_growth_percent`, `max_memory_growth_percent` or
+`max_artifact_growth_percent` to [preview a gate](adr/20261206154100-disposable-sandbox-jobs.md#simulating-a-regression-gate).
+The optional `window` selects 1 to 20 terminal runs, defaulting to 20.
+This read-only tool reports which runs would fail, which checks exceeded
+their limits and why some runs could not be evaluated.
+
+For [snapshot quota and cache cleanup](adr/20261206154100-disposable-sandbox-jobs.md#storage-insights-and-cache-cleanup),
+use `gregale_get_sandbox_storage_insights` to inspect current storage.
+`gregale_preview_sandbox_storage_cleanup` previews `max_cache_mb`,
+`cache_idle_days` or both without changing any data. On write-enabled
+connections, `gregale_put_sandbox_cache_policy` replaces the account's
+limits and enables automatic eviction. `gregale_delete_sandbox_cache_policy`
+removes the custom limits. Pending deletions still count until swept.
+
+See
+[account webhooks](account-webhooks-preview-events.md#sandbox-events).
 
 ## Build and publish tools
 
@@ -2556,13 +3662,122 @@ are private untrusted data. Logs, spans/attributes, payloads, headers, tracepare
 and queue names are excluded. No collection, VM wake, replay, cancellation of
 invocations, subscriptions or other writes are performed.
 
+### Continue a regression repair from its incident ID
+
+The default `core` catalog includes the read-only
+`gregale_get_incident_repair`. Pass `{"incident_id":"regression-…"}` to read
+the registered repair, its exact merge and production candidate, and the
+next callable action. The tool requires diagnostic consent for the app.
+A read-only connection can see the status and the write access needed.
+
+After creating a promotion plan, reopen the same incident if the session
+drops or approval is pending. The lookup can return the original approval or
+the same saved promotion plan from the connection's journal. Traffic
+acceptance queues the exact production GET in Gregale. Reopen the incident
+for the pending, verified, failed, or superseded result. Gregale retries
+transient routing and attribution failures for up to three minutes.
+After verification, the exact response and current traffic remain separate.
+
+From a terminal, `gregale alert incident get INCIDENT_ID` shows the same repair
+progress and a copyable command. Existing CLI plans are read from the current
+profile's local state.
+
+### Detect incidents before a request ID is known
+
+Call `gregale_scan_incidents` from `diagnose` with `{"app":"checkout"}`. For a
+named environment add both `project` and `environment`. The scan requires
+per-app request diagnostic consent. It checks current scoped health and uses
+the same closed five-minute telemetry window for recurring route 5xx and
+the largest verified p95 regression. A healthy overall error rate can hide
+a failing route. Both route signals can appear together.
+
+| Result | How to interpret it |
+| --- | --- |
+| `detected` | Inspect `findings`. A failed candidate can coexist with a healthy serving release. |
+| `inconclusive` | Some evidence was unavailable or too sparse. Read `checks` before retrying. |
+| `no_signals` | The observed checks found no incident in this window. Use the original incident baseline to verify recovery. |
+
+Check `partial` even when a finding is present. The scan reads aggregate
+evidence. Follow `findings[].capture` to investigate individual requests
+and release changes. Route captures carry the original window, release IDs
+and named environment identity. Health captures refresh current health.
+
+For opt-in detection, subscribe to `resource_uri` with a modern MCP client.
+Read the resource on subscription, on each update and after reconnecting.
+Renew the subscription before its reported expiry. If the bridge is busy
+during a delivery check, it retries on the next poll, even within the same
+closed minute. Clients without subscription support can repeat the scan at
+the next closed minute.
+A scan alone starts no background job and changes no traffic.
+
+#### Track an incident over time
+
+Read `incident_id`, `severity`, `trend` and `next_action` on each finding.
+The opaque ID correlates the symptom, route or failed candidate, app,
+environment and serving releases. It can recur after a clear window. Use
+the finding's `capture` to investigate it. This ID cannot be used as a
+regression webhook ID.
+
+| Trend | Meaning | Recommended action |
+| --- | --- | --- |
+| `new` | First observation in the available history | Inspect the pinned capture. Actual onset may be earlier. |
+| `stable` | The symptom persists without a material change | Keep monitoring. The incident is still active. |
+| `worsening` | Error rate or p95 increased materially | Prioritize the current capture and compare with `previous`. |
+| `improving` | Impact fell but the symptom persists | Keep the original verification baseline. |
+| `inconclusive` | The observations cannot establish a trend or recovery | Check `partial`, `checks` and the follow-up reason. |
+| `resolved` | A direct check of the original route met its recovery target | Verify any intervention separately against its captured baseline. |
+
+For recurring 5xx, a change of at least five percentage points in the error
+rate is material. The comparison uses exact request and error counts.
+For latency, p95 must change by at least 100 ms **and** 20%.
+Small changes accumulate against the observation in `previous`. Once that
+observation is more than 15 minutes old, the comparison uses the most
+recent confirmed measurement within the last 15 minutes. The original
+latency baseline for recovery stays fixed. Consecutive five-minute windows
+may overlap. A repeat read of one closed minute uses the same comparison
+window. Updating the comparison alone does not trigger a notification.
+A later material change triggers one even if the rate or p95 returns to
+an earlier value.
+
+Severity is `critical` for a measured 5xx rate of at least 25%, or p95 at
+least twice the original latency baseline and at least 100 ms higher.
+Other quantified findings are `warning`. Unmeasured impact is `unknown`.
+Prioritize `capture_now` over `capture`. Both use the supplied read-only
+capture action. Neither approves a write.
+
+If a route disappears from the ranked list, look for `follow_up`. After a
+full non-overlapping window the bridge can make up to two additional
+aggregate route reads per scan. It checks the exact route, scope, releases
+and window. Resolution requires at least 50 requests with a 5xx rate below
+5%, or at least 100 latency samples with p95 at most 120% of the original
+positive baseline. A scan can confirm 5xx recovery with 50–99 requests
+while latency remains inconclusive. A different top route, missing telemetry,
+low traffic for the selected signal or a release change cannot prove recovery. `rescan` means wait for another
+closed minute. For `verify_recovery`, use the original captured baseline
+and an actual change time or rollback receipt.
+
+History is in memory on the current bridge grant. It tracks up to 64 scopes,
+compares observations at most 15 minutes apart and resets comparisons on
+a confirmed serving release change. An inconclusive health check preserves
+the last app measurement within that limit, even when the release is known.
+A confirmed clear health check ends the app comparison even if route data
+is incomplete. After a restart,
+eviction or a long gap, a persistent symptom can appear as `new`. No durable event log is created.
+
 ### Incident evidence bundles
 
 Call `gregale_get_health` with `routes: true` to find recurring 5xx by route,
 even when overall health is green. A named scope requires `app`, `project`,
-and `environment`. Inspect `routes.findings` for measured counts and follow
-a confirmed finding's `capture` action to `gregale_get_scoped_incident_bundle`
-from `diagnose`. Pass the action's arguments as returned. They carry the
+and `environment`. Inspect `routes.findings` for measured counts. For confirmed
+failures, check `routes.capture_status` before following a `capture` action.
+
+| Status | Next step |
+|---|---|
+| `available` | Call `gregale_get_scoped_incident_bundle` with the selected finding's capture arguments. |
+| `find_tool` | Search for `gregale_get_scoped_incident_bundle` with `gregale_find_tools` and refresh the tool list. |
+| `select_diagnose` | Select `core,diagnose` on the connection if available. Keep the same account, app and environment. |
+
+Pass the action's arguments as returned. They carry the
 original `window_end`, `serving_deployment_ids`, and the environment ID for
 a named scope. If that observation is unavailable, follow `route.refresh`
 when present to rerun discovery. Route discovery requires per-app request
@@ -2573,6 +3788,15 @@ and its current health finding. Provide `app`, plus both `project` and
 `environment` for a named scope. The result uses
 `gregale.debug.scoped-incident/v1`, the schema that the CLI exports from
 `gregale debug bundle` when no request ID is supplied.
+
+For a shorter MCP reply, add `"compact": true` to the same inputs, keeping
+every selector from the finding. When a diagnosis is available, the result
+marks `compact: true` and keeps its evidence paths, limitations, next action,
+rollback review and complete `verification_baseline`. It omits the detailed
+health result, request samples and repeated route data. A failed candidate
+keeps its release evidence. Without a diagnosis the tool returns the full
+bundle. Omit `compact` when you need the original sections. A later call
+captures current evidence, so retain the original baseline for verification.
 
 Read `triage` first. The `health` and `evidence` sections retain read times and
 stable errors for failed reads. `request_window` describes the observed
@@ -2703,11 +3927,237 @@ action when present and review the representatives in `route.failure_patterns`.
 When the lead includes a PostgreSQL driver change, `compare` opens
 `gregale_get_release_diff` with the exact `package_name` selector.
 
+#### Interpret the diagnosis
+
+For a known route, call `gregale_get_scoped_incident_bundle` once with
+`current: true`. The tool checks scoped health and pins the latest closed
+window and serving releases before reading request evidence. This example
+checks the current 5xx rate. Add `"signal": "latency"` to check p95.
+
+```json
+{"app":"checkout","project":"shop","environment":"staging","route":"POST /checkout","current":true,"compact":true}
+```
+
+To discover an unknown route or investigate a specific alert, use
+`gregale_scan_incidents` and follow the matching finding's `capture.tool`
+with its original `capture.arguments`. Omit `current` to preserve the exact
+observation. A pinned finding needs no additional scan.
+
+The scan's `route_freshness` applies to the route window. A bundle with a
+request window reports `freshness` in full and compact replies. Check
+`status` and the UTC deadline `fresh_until` before proposing changes.
+The window is current through two minutes after its end. `remaining_seconds`
+rounds down at response time and can reach zero just before expiry.
+An `invalid` window cannot support a change recommendation.
+
+For an `expired` observation, follow the returned `refresh_incident` action.
+For a verified route, it requests a current capture with the original app
+ID, environment, route, signal, startup group and serving releases. The
+new window appears in `request_window` and `freshness.refreshed_from` gives
+the previous end time. If a target or release has changed, scan again and
+review the new finding. Keep the original `verification_baseline` for any
+change already made. Refreshing evidence cannot verify recovery by itself.
+
+For a confirmed symptom, start with `diagnosis.summary`. Follow the
+`diagnosis.evidence` JSON pointers in this bundle to check each observation.
+Use `diagnosis.next` for a read-only inspection when available. The diagnosis
+reuses the evidence already collected during capture.
+
+* `stage_identified` locates a failed candidate's deployment stage. Inspect
+  the exact build output to determine what failed there.
+* `hypothesis` identifies a possible contributor. A repeated failure signal
+  must appear in a majority of selected samples. A PostgreSQL driver change
+  is a lead only when the route also crossed the threshold after rollout.
+  For latency, compare warm and cold-start p95 or inspect dependency timings
+  from comparable retained requests.
+* `symptom_only` means the symptom is confirmed but evidence for a cause is
+  insufficient. A missing diagnosis supplies no evidence of recovery.
+
+Read `release_relation` and `limitations` before proposing a rollback.
+For example, `already_failing` means the previous release also met the
+recurring 5xx threshold. `same_release` means both latency windows measured
+one deployment. Neither timing nor a single request pair proves causation.
+
+Use `diagnosis.rollback_assessment.status` to decide what to investigate
+next. Its `summary` explains the evidence in both full and compact replies.
+For 5xx findings, it compares the windows immediately before and after
+rollout. The later window that triggered the alert can have different counts.
+
+| Status | How to proceed |
+| --- | --- |
+| `review_previous_release` | The error threshold was crossed after rollout or the slowdown spans releases. Review the diff, workload and prior release. |
+| `previous_release_also_failing` | Both releases met the 5xx threshold. Look for a shared cause. |
+| `investigate_later_change` | The first post-rollout window was below threshold. Check what changed afterward. |
+| `investigate_same_release` | Both latency windows measured one release. Compare similar requests and traffic mix. |
+| `inspect_failed_candidate` | Verify which release actually served traffic before investigating the failed candidate. |
+| `insufficient_evidence` | Obtain a comparable baseline or more traffic before drawing a conclusion. |
+
+The assessment is read-only. It neither selects a safe rollback target nor
+grants approval. A repeated signal also seen in a matched successful request
+is reported as counterevidence. For example, a PostgreSQL timeout in both
+requests leaves the diagnosis at `symptom_only` even if the driver changed.
+For latency, follow the cited dependency timings to compare a single request
+pair separately from the warm or cold-start group's p95.
+
+#### Check a PostgreSQL hypothesis
+
+After `gregale_scan_incidents`, follow the finding's pinned capture action.
+The two calls include the diagnosis. Read `diagnosis.confidence` alongside
+`counterevidence` and `limitations`. Confidence is qualitative. A signal
+from request or release evidence alone has `limited` confidence.
+
+When request and managed PostgreSQL reads are available, capture can check
+the same window against retained error history. It requires a single ready,
+stable binding in the selected app and environment. Capture never enables
+history, wakes the database or samples live pressure. Both full and compact
+replies keep `route.postgres` aggregate counts and the cited `request_window`.
+
+| Hypothesis | What the evidence supports |
+| --- | --- |
+| `postgresql_connection_limit` | PostgreSQL reported too many connections during failing calls. Check connection usage and pool settings before attributing this to a particular pool. |
+| `postgresql_lock_contention` | Lock acquisition failures or deadlocks coincided with failing calls. Check for conflicting transactions. |
+
+For `moderate` confidence, one error class must overlap PostgreSQL calls in
+a majority of at least three sampled 5xx requests on one serving release.
+Each request counts once. Events shared by concurrent samples do not count.
+For example, three matching errors in one of five requests count as one
+match. Other routes may use the same binding, so even three distinct matches
+cannot prove causation.
+
+Missing permissions or weak request evidence can omit the section entirely.
+If `route.postgres.status` is `inconclusive`, check `reason` for incomplete
+history, a binding change, competing signals or insufficient overlap. An
+overlap with a single slow request can guide inspection without establishing
+a cause for the route's p95. The rollback assessment remains independent.
+
+When offered, follow `diagnosis.next` for an optional third call to
+`gregale_get_postgres_incident`. Only account-wide access can request
+`live_pressure`. Its reading describes conditions at inspection time.
+
+#### Check for instance loss during route failures
+
+Use the same scan and pinned capture for recurring 5xx errors. When
+available, `route.runtime` reports how many sampled requests overlapped
+each type of instance loss and how many distinct instances were affected.
+Both full and compact replies retain these counts. Follow `diagnosis.next`
+to inspect one matched request when the runtime hypothesis leads.
+
+| Hypothesis | Interpretation |
+| --- | --- |
+| `workload_oom` | The scheduler confirmed an out-of-memory kill. If available, `peak_mb` and `plan_mb` come from the same observation. Check memory growth and concurrent work before considering a capacity change. |
+| `liveness_teardown` | Failed liveness checks led the scheduler to tear down an instance. Check the probe and application behavior. Replacement readiness requires separate evidence. |
+
+The bridge requires a complete sample of three to five individual failures
+on one serving release. A single event type must overlap a majority of the
+requests on at least two distinct instances to earn `moderate` confidence.
+The app, environment, release, instance and closed incident window must
+agree. Request-mode timestamps mark completion and service-mode timestamps
+mark arrival. Minute buckets and unverified successful controls prevent
+attribution. A successful request completing on a lost instance after the
+recorded event is counterevidence.
+
+For example, five concurrent failures on one instance yield
+`single_instance`. A kill on another instance cannot explain a sampled
+request. A missing section can mean there were no matching events or that
+the server lacked usable history. It cannot establish runtime health.
+Even a matching event cannot identify which request exhausted memory.
+If both PostgreSQL and instance loss qualify, the database follow-up stays
+in place and the runtime evidence appears alongside it. The rollback
+assessment remains independent.
+
+#### Choose the next action
+
+The scoped incident bundle can include `remediation.ranked_actions` in both
+full and compact replies. These are up to three alternatives in priority
+order. Start with rank 1. Ranking uses the captured evidence and selected
+tools, makes no additional requests and creates no plans. The order follows
+evidence and risk rules. It does not estimate a probability of recovery.
+
+| Evidence | First action |
+| --- | --- |
+| Repeated out-of-memory kills on multiple instances | Review memory capacity if eligible. Otherwise inspect the affected request. |
+| Liveness teardown | Inspect the request timeline and probe behavior. |
+| PostgreSQL connection pressure or lock contention | Inspect the scoped database. If instance loss also qualifies, inspect that evidence next. |
+| Regression across a verified release pair on a default request app | Review a rollback when eligible. Check known variable changes or a suspected driver change first. |
+| Weak or conflicting evidence | Investigate the request, release or startup phase. |
+| Old route window | Refresh the scoped finding before considering a change. |
+
+Read `expected_impact`, `cost`, `risk` and any `prerequisites`. Resolve
+`evidence` and any `counterevidence` as JSON pointers into the same reply.
+Use the supplied `tool` and `arguments`. For `status: find_tool`, discover
+the tool with `gregale_find_tools`. A missing action can reflect the selected
+toolsets or scope. Protected environments, restricted grants, conflicting
+signals and unusable verification baselines suppress change reviews.
+
+For a named `production` environment, inspect memory use first. Production
+scaling requires a separate review of unscoped app settings. The incident
+workflow keeps the original scope and never drops the environment to suggest
+a write.
+
+Medium-risk actions require additional `required_inputs`. For
+`gregale_plan_scale`, keep `expected_app_id`, `expected_current_deployment_id`
+and the named environment's `expected_environment_id` intact. Gregale checks
+that the same deployment still serves all traffic before saving the plan,
+at preflight and inside the transaction that updates scaling. If traffic
+changes or splits before commit, capture the incident again. Replaying an
+already committed request returns its original receipt even after a rollout.
+Choose `ram_mb` from measured demand and
+budget, then supply a `reason`. A single peak cannot establish a safe size.
+For `gregale_plan_rollback`, confirm a retained `target_deployment_id` and a
+`reason`. Show the exact resulting plan for explicit approval before applying
+any change. A recommendation grants no permission to apply it.
+
+Keep the original `verification_baseline` unchanged. When available,
+`remediation.verify_after_change` gives the verification tool, scope,
+`baseline_from` pointer, required inputs and success criterion. After a
+confirmed change, pass the baseline as `baseline` and the RFC 3339 completion
+time as `after`. For a recommended rollback use the attempted
+`rollback_plan_id` on the same connection instead of `after`. Wait for a
+complete window with enough traffic before reporting recovery.
+
+#### Review a rollback from an incident
+
+For a request app in the default environment, a confirmed 5xx or latency
+baseline with one failing deployment can include `rollback_review`. This is
+an option for review. The incident alone does not establish which release
+is safe to restore.
+
+1. Keep the bundle's `verification_baseline` unchanged. If the user requests
+   rollback planning, inspect the deployment history with `inspect_targets`
+   when available. Confirm a retained target and the reason for restoring it.
+2. Pass `rollback_review.pinned_arguments` to `gregale_plan_rollback`, adding
+   `target_deployment_id` and `reason`. The pins bind the app slug, immutable
+   app ID and failing deployment. Stop and capture again if the app or serving
+   release changed. For `status: select_core`, select both `core` and
+   `diagnose`. For `find_tool`, use `gregale_find_tools` to discover the tool.
+3. Show the exact plan and traffic effect for approval. On connections that
+   expose rollback and allow default-environment writes, a checked incident
+   plan includes `apply_if_approved`. After explicit approval, call its
+   `tool` (`gregale_apply_rollback`) with its unchanged `arguments`. The
+   `plan_id` must match the reviewed plan. The presence of this field grants
+   no approval. Honor any native approval requirements. Capture, review and
+   recovery verification never apply a rollback.
+4. After an attempt, use the plan's `verify_after_apply.pinned_arguments`
+   with `gregale_verify_incident_recovery`, adding the saved
+   `verification_baseline` as `baseline`. The arguments carry the same
+   `app` and `plan_id` as `rollback_plan_id`. Select `diagnose` if prompted.
+   This works after a lost reply or plan
+   expiry while the same connection retains the action and its attempt.
+   Verification reads the original operation, checks the request and target,
+   and measures the original symptom after recorded completion. If the receipt
+   is unavailable or traffic is too sparse, follow `retry_at` and
+   `next.reuse_original_inputs` to repeat the read. Never repeat the write to
+   obtain a receipt.
+
+#### Verify a change
+
 After the change, call `gregale_verify_incident_recovery` with the bundle's
 `verification_baseline` as `baseline` and the same `app`, `project`, and
 `environment`. Pass `after` as the recorded RFC3339 completion time when the
 current release's rollout completion does not identify the change. For a
-rollback, pass the exact `rollback_operation_id` in place of `after`.
+rollback, use `rollback_plan_id` as described above or pass the exact
+`rollback_operation_id`. Choose only one of `after`, `expected_rollout`,
+`rollback_operation_id`, and `rollback_plan_id`.
 A matched operation reports its `rollback_operation.status`. A pending
 operation gives `reason: rollback_pending` and `retry_at`. Verification
 uses `change.basis: rollback_completed` when the receipt confirms completion
@@ -2814,6 +4264,55 @@ coverage. `observed_again` includes an exact request action in
 evidence gaps, a missing window, and an observed window without 5xx.
 `current_signal` can link to another failure recorded after the change.
 
+#### Evaluate the result of a change
+
+Read `effectiveness` alongside the original `verdict` from
+`gregale_verify_incident_recovery`. The verdict checks the selected health
+threshold. Effectiveness compares the incident window with the verified
+post-change window. These observations cannot establish what caused a change.
+
+| Effectiveness status | Interpretation |
+| --- | --- |
+| `recovered` | The selected threshold passed and no comparable secondary check flagged a problem. |
+| `partial_recovery` | The primary metric improved but still fails, or it passed while a repeated signal or another latency failure was observed. |
+| `unchanged` | The primary metric still fails at the same measured value. |
+| `regressed` | The primary metric still fails and became worse. |
+| `inconclusive` | The comparison lacks a verified window, sufficient traffic or comparable measurements. Follow the existing retry guidance. |
+
+`measurement.delta` is `after` minus `before`. A change from 18% to 8% 5xx
+is −10 percentage points for `http_5xx_rate_pct`. That route still fails.
+For `p95_ms`, the delta is in milliseconds relative to the slow incident
+window. The original healthy window still sets the recovery target. A
+selected startup group uses its own p95 throughout. Check `other_failures`
+for a `new_regression` or `persisting` failure in another population,
+including cases where aggregate latency has recovered.
+
+`repeated_signal` identifies a sampled application error seen again.
+When the original capture correlated out-of-memory kills or liveness
+teardowns, `baseline.route.runtime` carries bounded counts. The verifier
+reuses the same failed-request sample for both comparisons. Read
+`effectiveness.runtime.before` and `.after` for the signal, sample size,
+matching requests and distinct affected instances. An `observed_again` or
+`different_signal` result requires a verified match in the new window.
+Missing events, wider windows with failures, or unverified instance timing
+leave the runtime check `inconclusive`. A window with `no_observed_5xx`
+cannot establish the absence of other runtime failures. Older bundles
+without a runtime baseline continue to work.
+
+To check for a relapse, optionally add `"check_recurrence": true` to the
+verification inputs. A still-failing route can trigger one additional read
+for the five minutes immediately before the measured window. Both windows
+must follow the change and cover the same scope, route, release and selected
+startup group. `effectiveness.recurrence.status` is `recurred` if the
+preceding window passed, `persisting` if both failed, or `inconclusive`
+if the preceding window cannot be verified. A repeated signal alone gives
+no evidence of an intervening recovery.
+
+When present, `effectiveness.investigate` points to a read-only request,
+wake timeline or fresh capture in the affected scope. Use its `tool` and
+`arguments` to investigate. A failed verification never authorizes a retry
+of the original write or a new change.
+
 Use `gregale_get_incident_bundle` to assemble a bounded read-only investigation
 record for one exact app/request:
 
@@ -2821,7 +4320,271 @@ record for one exact app/request:
 {"app":"orders","request_id":"retained-request-id","since":"1h"}
 ```
 
-The tool requires existing app-wide diagnostic consent. Request evidence must
+For a production 5xx regression, pass `incident_id` from the webhook with
+`app`. The bundle returns the recorded route, rates, request counts, and
+deployment IDs under `regression_incident`. It reads the pinned request and
+compares those releases on the recorded route, with the comparison ending at
+the original detector window. A missing or expired request produces a
+`partial` bundle with the recorded incident and an unavailable evidence
+section. This mode uses the app's existing diagnostic consent.
+For an open incident with a supported GET route, `rollback_review` points
+to the checked rollback plan when the connection has that tool.
+For an eligible incident, `repair_handoff` points to
+`gregale release repair --from-incident` with the failing release's pinned
+repository, commit, workload directory, and recorded GET status. It uses
+the recorded sample metadata after rollback or request telemetry expiry.
+
+To investigate a failed production check, pass `promotion_attempt_id` with
+`app` in place of `request_id`. The promotion receipt identifies the exact
+request even after production moves to another release. If the original
+check captured no request ID or the evidence is unavailable, the tool
+returns the corresponding error. Set `include_runtime_logs: true` for a
+bounded, redacted excerpt of runtime logs correlated with the exact request.
+Treat log messages as private, untrusted application data.
+
+The bundle's `production_regression` uses retained production promotion
+receipts to find the boundary for the same GET path. It includes the exact
+`selected_failure` and `earliest_observed_failure` for the consecutive
+failing checks. A `confirmed` result adds `last_passing`, `first_failing`,
+and an authenticated `release_diff.api_path` with a CLI command for the
+same pair. An `inconclusive` result gives the `gap` and any available
+`last_passing` bound. Reading the bundle does not run the GET again.
+
+For a confirmed result, `rollback_review` calls `gregale_plan_rollback`
+with `promotion_attempt_id` and the exact `last_passing_deployment_id`.
+The plan shows the original failing release, the target and its retained
+passing GET. Apply with `gregale_apply_rollback` using the returned
+`plan_id` and complete any required approval. Gregale checks the serving
+release and the retained boundary before accepting the rollback. Use its
+rollback operation ID to follow verification of the same GET against the
+restored release.
+
+A missing production observation can return `replay_check` for
+`gregale_recheck_production_release`. Supply a synthetic `fixture` object
+for the isolated runtime, or use the empty object. The call reserves a
+private sandbox for the exact retained artifact and returns a `lookup`
+for `gregale_get_production_replay`. The outcome identifies the original
+and isolated deployment IDs, the executed GET, its HTTP status and check
+time, or a blocker. The tool requires diagnostic consent and deploy
+access. Checked rollback uses the retained production observations.
+
+When a last passing release is available for the same GET, the bundle also
+returns `replay_comparison`. Call `gregale_compare_production_replays` with
+the given pair and comparison ID and an optional synthetic `fixture`.
+Gregale runs the same path with that fixture in two private sandboxes.
+Use the returned `lookup` for `gregale_get_production_replay_comparison`
+to read both exact receipts, per-release blockers, and the release diff.
+Reuse the same comparison ID, pair, and fixture after an interrupted start.
+
+A comparison with a 2xx baseline and a 5xx candidate returns a `repair`
+action for `gregale_get_production_comparison_repair`. The handoff pins the
+candidate's GitHub commit, workload directory, GET, and fixture digest.
+Run its `start_repair_command` locally and rerun with `--check-fix` after
+editing. The CLI retrieves the original synthetic fixture for both checks.
+
+After the local check passes, review the tested commit with
+`gregale release fix submit --from-comparison COMPARISON_ID --path PATH` and
+run the emitted apply command. The handoff's `draft` action calls
+`gregale_get_production_comparison_draft` with the app and comparison ID.
+Use it after an interrupted CLI response or when the private PR preview
+finishes building. With deploy access, draft status offers
+`gregale_verify_production_comparison_preview` for the exact preview and
+deployment ID. The verify action reuses the retained fixture. Poll via
+`lookup` to read the HTTP result from an isolated copy of that artifact.
+A changed PR head or preview deployment invalidates the previous result.
+
+After the verified PR merges, the same draft lookup includes the retained
+preview proof and the staged production candidate. Follow its `next`
+action for `gregale_plan_promotion` with the comparison ID, then apply the
+reviewed plan through the production approval gate. After cutover, reopen the
+comparison to read the accepted promotion and the queued original GET result.
+The receipt identifies the deployment that answered the production URL.
+
+For a gradual release, use the draft status `rollout_plan` action for
+`gregale_plan_promotion` with `rollout: balanced`, then apply the reviewed
+plan. The comparison status recovers the same accepted rollout after a
+disconnect and shows the current step, traffic, and the original GET
+results from the exact candidate and predecessor. The rollout's `health`
+field includes the latest recorded observation for the pair, its audit ID,
+sample counts and window, and the rule holding the current stage. The observed
+traffic share uses sampled production requests. Synthetic probe counts are
+shown separately. Read the health status before using the observation to
+review a current rollout. The abort plan carries the same evidence. After an
+abort, the receipt records the production GET from the restored predecessor.
+
+After the original GET passes on both releases, draft or deployment status
+offers `advance_plan` for `gregale_plan_canary_advance`. The plan shows the
+exact releases, GET proof, recorded health, and the proposed one-stage
+traffic change. Apply it with `gregale_apply_canary_advance` under the native
+production approval rules. If the controller advances first or the traffic
+split changes, review again. After a disconnect, apply the same plan or read
+`production.rollout.advances` by comparison ID and original step to recover
+the exact audit receipt.
+
+When approval is required, open the approval link in a signed-in browser.
+The page shows the release IDs, current and proposed split, original GET
+results, and recorded health. **Approve and advance** queues the reviewed
+step in Gregale, even if the agent has disconnected. Use
+`gregale_wait_for_approval` to follow `comparison_execution` to its outcome
+and audit ID, or reopen the comparison by ID and original step. If traffic
+changes before the operation runs, review the current stage again.
+
+Use `gregale_get_active_rollout` with the app slug to find the current
+production comparison canary. The `diagnose` toolset and app's diagnostic
+consent apply. The result shows the candidate and predecessor, traffic,
+original GET results, and available `advance_plan` or `abort_plan`
+references. At 100% the result stays `verifying` until the original GET
+settles. Open `lookup` to follow the exact comparison by ID.
+
+`last_outcome` and `last_outcome_lookup` remain available after the app
+returns to `idle`. The outcome identifies the exact candidate and the
+deployment that answered the original GET, including the restored predecessor
+after an abort when restoration evidence is available. A `rollback_plan`
+reference can appear while the failed release still serves production.
+
+Use `gregale_list_rollout_outcomes` with the app slug to browse older
+production comparison rollouts. Filter on `status` (`verified`, `failed`,
+or `aborted`), continue with `before: next_before`, or select an exact
+`attempt_id`. Each row links to the signed-in dashboard for that attempt.
+`current_traffic` describes production at read time. A row can offer a
+guarded `rollback_plan` only while that failed attempt still serves production
+and the connection can request the plan.
+
+An exact HTTP 5xx at the end of a comparison rollout automatically queues
+one read-only investigation. No webhook subscription or active session is
+needed. Reopen the attempt with this tool or
+`gregale rollouts history APP --attempt ATTEMPT_ID`. The dashboard history,
+CLI, and MCP show the same investigation ID, the retained passing predecessor
+check and diff when available, and availability of the exact request's logs
+and trace spans. The debugger links use the usual authorization and retention.
+When telemetry is missing or expired, history still shows the retained GET
+results. Any rollback uses the existing review and approval.
+
+For a confirmed 5xx abort from a saved preview, follow the history item's
+`repair` reference to `gregale_get_promotion_repair`. The original app and
+promotion attempt recover the failed source revision and the registered draft
+after a reconnect. A write-enabled connection can follow the saved review's
+`publish_repair_draft` reference or the private preview's verification action.
+The verification targets the draft's exact head and deployment on the original
+GET path. For newly registered approved drafts, Gregale runs it automatically
+when the single private workload is live. Reopen the repair with the same promotion attempt
+to recover the recorded response, or open the repair commit's GitHub preview
+check for the verdict and signed-in evidence links.
+
+A repository maintainer can also start the proposal by commenting
+`@gregale repair` on the original merged PR. The GitHub reply links to the
+signed-in review and includes the run ID for `gregale_get_repair_patch`. After
+approval in the dashboard, the same publication reference can resume or reopen
+the draft.
+
+If the production base moves before publication of a GitHub-generated repair,
+follow `revalidate_repair` from `gregale_get_promotion_repair` or call
+`gregale_revalidate_repair_patch` with the original app and promotion attempt.
+Repeating the call on the same base reopens the same run. A passing run produces
+a fresh draft review and requires its own approval.
+
+For a saved-preview canary abort, call `gregale_propose_repair_patch` with the
+app and original promotion attempt. Gregale uses the recorded passing GitHub
+release to restore the matching FastAPI GET handler and verifies the original
+request path in an isolated sandbox. Follow `lookup` to reopen the run from
+MCP or use its ID with `gregale release repair --patch-run`. When the proposal
+passes, follow `review` to inspect the diff and use the existing draft approval.
+
+For a saved-preview canary abort, `gregale_validate_repair_patch` queues an
+isolated FastAPI test from a Git unified diff and optional synthetic JSON
+fixture. Follow its `lookup` to `gregale_get_repair_patch` after reconnecting.
+The run records the original and patched HTTP statuses, production base, and
+exact tested Git tree. Pass the run ID to `gregale_review_repair_patch`
+to review the diff and pinned base. After approval,
+`gregale_publish_repair_draft` creates the dedicated branch and draft pull
+request. Call it again with the same review ID to resume an interrupted
+publication. If the fix is already pushed, include `branch` and `fix_commit`
+when saving the review.
+
+To receive a push notification for this handoff, subscribe a signed app
+webhook to `rollout.investigation.ready`. Each event carries an immutable
+`event_id` and `history_path`. When present, call the tool and arguments in
+`repair_lookup` through your own authorized connection. The signed-in
+investigation provides request logs and traces.
+
+Call `gregale_subscribe_rollout_outcomes` with the app slug and an existing
+signed app webhook ID to receive `rollout.outcome.recorded`. The connection
+needs app diagnostic consent and permission to manage its webhook. The tool
+adds the event to the existing receiver and preserves its filters and signing
+configuration. Delivery continues after the MCP connection closes. Each
+delivery includes a stable `event_id` and the exact rollout history link.
+
+During an active comparison canary, use `abort_plan` from draft or deployment
+status to call `gregale_plan_canary_abort`. Review the original GET, exact
+release IDs, stage, and traffic, then pass the plan ID to
+`gregale_apply_canary_abort`. Existing production approval rules apply.
+Changes to the reviewed split or stage invalidate the plan. After a lost
+response, reapply the same plan or reopen the draft by comparison ID.
+`production.rollout.abort` retains the committed audit ID and predecessor.
+`production.rollout.check.restoration` shows the original production GET and
+identifies the deployment that answered.
+
+You can also start from the production deployment ID. The
+`gregale_get_deployment` response includes
+`release_evidence.comparison_repair` with the rollout stage and the exact
+GET evidence shown in the GitHub check and release timeline. Its read-only
+follow action reopens the comparison when the connection has diagnostic
+consent, or refreshes the deployment status.
+
+If the original GET fails on the promoted repair and that release still
+serves production, draft status offers `gregale_plan_rollback` with `app`
+and `comparison_id`. Review the exact predecessor and GET path, then call
+`gregale_apply_rollback` with the plan ID. Approval is stale once a newer
+release serves production. To recover after a disconnect, call
+`gregale_get_production_comparison_draft` with the same comparison ID.
+Its `production.rollback` receipt and `gregale_get_rollback` action show
+whether traffic switched and whether the restored release returned 2xx.
+
+For a confirmed promotion boundary, `first_failing_repair` pins the first
+failing deployment, its promotion attempt, Git commit, source directory,
+and recorded GET. Use `start_repair_command` to reproduce that failure in
+a local checkout. Follow the draft PR and its exact private preview using
+the handoff's `promotion_attempt_id` and the `tracking_url` from
+`release submit-fix`. If the source or failure receipt is unavailable,
+`first_failing_repair_error` reports the reason code.
+
+For a supported GitHub-backed HTTP release with one workload, the
+`repair_handoff` gives the failed deployment ID, pinned repository and commit,
+`source_root`, recorded GET path and status, and `start_repair_command`. Run
+that command locally to reproduce the response, then rerun with `--check-fix`
+after editing. If the repair handoff is unavailable, `repair_handoff_error`
+reports the reason code alongside the incident evidence.
+
+For a regression incident, reopen the bundle with `app` and `incident_id`
+after `release submit-fix --from-incident` registers a draft. The bundle
+finds the registered PR and exposes the private preview verification action
+when the connection has preview access. An optional `repair_tracking_url`
+must match the registered draft.
+
+For a promotion attempt, pass the draft's `tracking_url` as
+`repair_tracking_url` with the same `app` and `promotion_attempt_id`.
+The `repair_tracking` result identifies the draft PR, approved fix commit,
+and exact private preview deployment. It reports `pending_preview` before
+the deployment is ready, `commit_changed` for a different PR head, and
+`awaiting_verification` until a receipt matches the original GET, fix commit,
+and deployment ID. The bundle reads the receipt without running the app.
+Connections with preview deploy access receive a `verify` call to run that
+GET explicitly. Read the bundle again for the recorded `verified` or
+`failed` status.
+
+After a promotion repair PR merges, `repair_tracking.production` follows its
+recorded merge to the exact staged release, even after preview teardown.
+Use `plan_promotion` to review the traffic switch and apply the returned
+plan with `gregale_promote_deployment`. The review checks the original GET
+on the staged release. After approval and promotion, the same GET must
+return 2xx from that release on the production URL. For a registered repair,
+Gregale queues the check when the promotion commits. For a legacy tracking
+link without a registered draft, use the returned `verify_production` call.
+The bundle reports `production_verified` only with matching evidence and
+shows current traffic separately from that retained proof.
+
+The tool requires existing app-wide diagnostic consent. In request and
+promotion modes, request evidence must
 succeed before coverage and visible regressions are collected; failure of that
 required read or its final identity check returns a tool error without a bundle.
 Add `source_deployment_id` and `target_deployment_id` together to compare two exact,
@@ -4122,6 +5885,12 @@ return `unknown`; required environment approval returns `approval_not_checked`
 and is never started, polled or granted. Rollback coverage is explicitly
 `partial_native_rollback_guard_required`.
 
+For schema-gated promotions, callers with PostgreSQL read access get
+`postgres_schema` with the check time, approved manifest fingerprint and
+per-database verdict codes. These identify schema drift, missing baselines,
+removed bindings and evidence that could not be checked. A schema conflict at
+native admission can return the verdict recorded at the time of refusal.
+
 Checks also return a `drift` array explaining observed first-attempt baseline
 changes. For example:
 
@@ -4146,8 +5915,8 @@ Review changed native state before explicitly creating a replacement plan;
 attempted plans preserve the original retry and return no drift comparisons.
 See [ADR-20261024123000](adr/20261024123000-management-mcp-plan-drift-details.md).
 
-After an attempted operation, checks preserve `retry_original_plan` and skip
-baseline comparisons: the original request may already have committed. A saved
+After an ambiguous attempt, checks preserve `retry_original_plan` and skip
+baseline comparisons because the original request may already have committed. A saved
 receipt returns `receipt_recorded`, with `native_completion: not_observed`.
 Current write consent and enablement still apply; checks may report blockers on
 an original retry. Expired/inaccessible plans return structured tool errors.
@@ -4261,8 +6030,15 @@ For a lost apply response:
    the relevant native state before planning anything new. Historical metadata cannot recreate a replay payload or extend
    expiry. A missing record is not proof that no write occurred.
 
-`not_attempted` records no native attempt; review the original full plan before
-applying it. `accepted` records a deployment/rollback API receipt, including a
+`not_attempted` means the bridge recorded no native attempt. Review the
+original full plan before applying it. When an unused plan has expired, app
+and environment history return `plan_stop.code = "plan_expired"` with a stop
+instruction. Skip saved review, eligibility checks and apply for that ID.
+Inspect native state before planning any replacement. An unavailable plan
+alone does not prove expiry. A prior attempt with an unknown outcome still
+requires reconciliation even after expiry.
+
+`accepted` records a deployment/rollback API receipt, including a
 deployment ID and asynchronous rollback operation ID when supplied. Follow those
 IDs through `gregale_get_deployment`/`gregale_get_rollback` and scoped health.
 Acceptance and promotion receipts do not establish completion or healthy traffic.
@@ -4475,11 +6251,34 @@ be the app's latest revision. Then call `gregale_promote_deployment` with the
 returned `plan_id`; it applies the same guards, and production still asks a
 person.
 
+For a merged GitHub pull request, call `gregale_plan_promotion` with `app`,
+`pull_request_url`, and `reason`. The plan shows the exact staged candidate,
+the serving predecessor, and the release checks. After the human approves
+production access, call `gregale_promote_deployment` with the same `plan_id`,
+including from a fresh session on the same connection. Gregale verifies which
+release answers at the canonical production URL. If a newer candidate is staged
+while approval is pending, reopen the PR review to plan again.
+
 For rollback, call `gregale_plan_rollback` with the app, exact
 `target_deployment_id`, and reason, then review and apply its `plan_id` through
 `gregale_apply_rollback`. Checked rollback verifies the current release, artifact
 integrity, and bindings. If the result includes `rollback_operation`, follow its
-`id` using `gregale_get_rollback`; acceptance is not completion.
+`id` using `gregale_get_rollback` to observe completion.
+
+To restore the exact predecessor recorded by a promotion, use
+`promotion_attempt_id` in `gregale_plan_rollback` with `app` and `reason`.
+The plan pins the predecessor and the promoted release that must still be
+serving. Call `gregale_apply_rollback` with the same `plan_id` after approval
+and follow its resume action while routing or verification is pending. A
+completed operation can record the HTTP response from the exact predecessor.
+
+For a production 5xx alert, pass `incident_id` with `app` and `reason` to
+`gregale_plan_rollback`. The plan uses the incident's failing release and
+recorded baseline and requires diagnostic consent. After approval, pass the
+same `plan_id` to `gregale_apply_rollback` to follow the accepted operation.
+If production has moved before acceptance, the plan is stale. After the
+rollback completes, the result reports the response to the recorded GET
+and identifies the exact release that served it.
 
 Image and rollout plans expire after 15 minutes and belong to this connection.
 Source plans use the thirty-minute window described below. Each action has a
@@ -4501,6 +6300,39 @@ their CLI release workflow.
 Image and reviewed source service/worker rollouts use the native workflow below. Apps with multiple serving
 releases require explicit traffic-split review in the CLI. Secret values are
 never accepted; non-secret configuration changes use the reviewed tools below.
+
+## Resume a hosted first deploy
+
+On a hosted connection with deploy access, use `gregale_create_source_upload`
+and its upload command, or supply a small project as inline files. Pass
+`first_deploy: true` to `gregale_plan_upload_deploy` and review the returned
+account, source, app, default environment, and traffic effect.
+
+Keep the `plan_id` as the run ID. Call `gregale_continue_first_deploy` with
+that ID, `apply: true`, and an application GET path such as `/items/5`. If an
+approval is required, follow the review link and retry with the same arguments.
+If the deployment is pending, continue with the same ID and path. After
+acceptance, continuing can observe and verify the release without `apply`.
+If a restart leaves `configuration_pending` for `manifest_settings`, follow
+the returned recovery with `apply: true`. This resumes the saved settings on
+the accepted deployment before checking its response.
+If `configuration_pending` identifies `crons`, continue with the same ID and
+path while cron activation finishes. A `configuration_failed` result includes
+the cron activation reason and a link to inspect the exact deployment.
+If the result is `configuration_pending` for `postgres_changes`, continue with
+the same ID until `install_command` appears. Run that command from the source
+directory on the machine with the Postgres owner connection, then continue the
+same run to check the response. The command checks that the pending install
+still belongs to the deployment and capture from the saved run. If you don't
+have the manifest in that directory, pass `--connection-url-env` with the local owner URL variable's name.
+The review is valid for 15 minutes. A native upload approval keeps its original
+plan available until the approval deadline. Once accepted, the deployment receipt
+is available for 24 hours. A bridge with persistent state can resume the same
+plan after restart.
+
+The response includes the exact deployment and, if available, its preview URL.
+`verified` requires a successful owner-authorized response from that deployment.
+Private apps use the same check. The result leaves `public_access_verified` false.
 
 ## Deploy a local project and set variables
 
@@ -4586,7 +6418,7 @@ earlier attempt created instead of creating it twice.
 |---|---|---|
 | `gregale_plan_domain` (`app`, `domain`) | `gregale domain create DOMAIN --app APP` | `deploy:write` |
 | `gregale_plan_bucket` (`app`, `name`, `permission`) | `gregale add bucket --app APP --env default --permission P NAME` | `storage:manage` |
-| `gregale_plan_postgres` (`app`, optional `region`, `access`) | `gregale add postgres --app APP --env default [--region R] --access A` | `postgres:manage`, `postgres:read` |
+| `gregale_plan_postgres` (`app`, optional `project`, `environment`, `database`, `with_migrations`, `region`, `access`) | Review the same setup as `gregale add postgres --dry-run` | `postgres:manage`, `postgres:read` |
 | `gregale_plan_redis` (`app`, optional `cache`, `memory_mb`, `env_key`) | `gregale redis create CACHE` when it is missing, then `gregale redis bind CACHE --app APP --env KEY` | `deploy:write`, `secrets:write` |
 | `gregale_plan_cron` (`app`, `schedule`, `path`, `timezone`) | `gregale cron create --app APP --schedule S --path P` | `deploy:write` |
 
@@ -4597,12 +6429,20 @@ and its `plan_id`.
   DNS provider. Call `gregale_check_domain` until `pending` is false and
   `verified` is true; `cert_status` follows the TLS certificate. A domain
   attached to another app fails with `domain_elsewhere`.
-- **Buckets and databases.** Each binds the resource to the app's default
-  scope as sealed variables: `GREGALE_S3_<NAME>_*` for a bucket and
-  `DATABASE_URL` for a database. Receipts name the variables and never contain
-  their values. Plan a fresh restart with `gregale_plan_restart`, then apply it with
-  `gregale_apply_operation`, or redeploy the app to pick them up. A database can
-  take up to ten minutes and is billed.
+- **Buckets.** Bind the bucket to the app's default scope as sealed
+  `GREGALE_S3_<NAME>_*` variables. Redeploy or apply a planned restart to pick
+  them up.
+- **PostgreSQL.** Pass both `project` and `environment` to select a registered
+  environment. An explicit `database` name or ID selects an existing database.
+  Omit it to plan a database for the app, with the environment in the generated
+  name for named scopes. Pass `with_migrations: true` to add the separate release-task
+  `MIGRATION_DATABASE_URL` binding alongside `DATABASE_URL`. When you use one
+  of these options, `provision.postgres_setup` lists the database action,
+  binding actions, and any blocking conflicts or incomplete checks. Apply requires write consent for the
+  selected environment. If apply is interrupted, retry the same `plan_id`;
+  the provisioning receipt preserves the database and binding IDs. Deploy
+  with the app's release command when adding a migration binding. Receipts
+  show metadata and key names; secrets stay in Gregale.
 - **Crons.** The plan reports `duplicate_of` if the app already has a cron
   with the same schedule and path.
 
@@ -4707,10 +6547,10 @@ connection is lost. Source uploads retain their separate temporary-input
 lifecycle.
 
 Tool output schemas require stable plan, receipt and identity fields while
-allowing additive native evidence. They describe successful results only: an
-error is answered with `isError` and structured content that follows one
-error contract for every tool, served as the resource
-`gregale://contracts/errors` (code, message, `recovery`). Errors and
+allowing additive native evidence. An error is answered with `isError` and
+structured content following the shared schema in `gregale://contracts/errors`.
+The full schema of the `verification` object is available from
+`gregale://contracts/release-verification`. Errors and
 plan/status receipts include `schema_version: 1` and a structured `recovery`
 object. Agents should follow
 `recovery.action` rather than infer a retry from problem prose:
@@ -4747,10 +6587,11 @@ and structured output.
 
 Mutation completion and runtime verification are separate. Apply results and
 plan receipts include `verification` with a goal, value-free checks and exact
-resource IDs. When `verification.next` is present, call the indicated
-`gregale_verify_plan` with the original `plan_id`, respecting `after_seconds`.
-The tool performs one bounded set of passive reads; it does not repeat writes,
-wake an app or promote a staged deployment.
+resource IDs. When `verification.next` is present, call the indicated tool
+with its exact arguments, respecting `after_seconds`. Usually that is
+`gregale_verify_plan` with the original `plan_id`. The tool performs one
+bounded set of passive reads; it does not repeat writes, wake an app or promote
+a staged deployment.
 
 | Verification status | Meaning |
 |---|---|
@@ -4762,13 +6603,31 @@ wake an app or promote a staged deployment.
 | `unknown` | The available evidence does not establish the goal. |
 | `not_required` | The stated goal, such as a committed change without a requested restart, needs no additional runtime check. |
 
+Some plans, including Free, have no per-app request telemetry, so app health
+for a fully serving release stays `unknown`. When every structural check
+passes and only the request check is plan-restricted, verification ends with
+`unknown` and the check reason `request_health_plan_restricted` instead of
+polling. Its `next` has no `after_seconds`: it names
+`gregale_verify_application_response` for the exact deployment, an active GET
+that can wake the app and run its code. Verification does not run that GET
+itself and never reports `verified` from deployment status alone. The same
+applies to restart verification.
+
 Restart verification follows the exact `wake_id`, then requires fresh passive
 health evaluated at or after restart processing completed. Configuration must
 still match the native batch revision before and after health inspection.
 This establishes processing and app health, not variable values loaded by a
 particular replacement instance or public reachability. Deployment verification
-uses exact rollout and health attribution; zero traffic is blocked until explicit
-promotion. Worker verification covers resident generation convergence only.
+uses exact rollout and health attribution. Worker verification covers resident
+generation convergence only.
+
+For a live request deployment with zero traffic, `gregale_verify_plan`
+returns `verification.placement.state = staged` with the observed
+`deployment_id` and `traffic_percent = 0`. A staging-only task can stop
+here. The `release_readiness` goal remains `blocked` with reason
+`explicit_promotion_required`. The separate `release_comparison` can
+still recommend `hold` when preview checks or other evidence are missing.
+Staging alone establishes neither serving health nor approval to promote.
 
 Scaling plans pin a native scaling revision. Applying a plan commits RAM, CPU,
 concurrency and instance-floor changes with one durable request receipt. Retry
@@ -4816,7 +6675,262 @@ diagnostic projections retain their own pagination contracts.
 Run `make test-mcp-agent-workflows` to evaluate discovery, schema conformance,
 conflict replanning, lost-response recovery, partial configuration recovery,
 post-write verification and authorization revocation. These evaluations use a deterministic MCP
-client and native API fixtures; they do not measure a language model's reasoning.
+client and native API fixtures.
+
+### Score agent workflows
+
+Run `make test-mcp-agent-evals REPORT=agent-evals.json` from the repository
+root. Omit `REPORT` for console output only. The management MCP contract job
+publishes the same scorecard as the `management-mcp-agent-evals` artifact.
+The default `reference` mode runs a scripted MCP client against local fixtures.
+Its scores measure the available workflow and call count. To measure a model's
+tool choices, connect that model separately using the stdio instructions below.
+The same test target also checks the full connection catalog separately from
+the eight scored cases. It exercises the core health fallback, scoped incident
+capture, session-specific search, agent-key limits and missing consent.
+
+The discovery tests run 20 general cases and 34 cases focused on similar
+requests for logs, delivery and health against both local and hosted catalogs.
+Each starts with a fresh session and checks that the same tool ranks first
+in the default preview, with limits of 1 and 20, and when loading schemas.
+Previews must leave the listing unchanged. Repeated searches must keep it
+stable. The default search allows up to three results, 16 KiB of additional
+tool definitions and 2 KiB for the finder reply. To inspect the measurements, run
+`go test ./pkg/mcpmanagement -run '^TestAgentWorkflowDiscovery(Ranking|Precision)$' -v -count=1`.
+The logged `added_bytes` and `reply_bytes` measure serialized JSON. Model
+token counts depend on the client and tokenizer.
+
+To measure model choices, run the [full-catalog selection benchmark](../scripts/agent-eval/README.md#benchmark-tool-selection).
+It asks Codex and Claude to identify a read-only tool for six different
+requests. The grader checks the submitted name against actual search results
+and blocks operational calls. The report separates first-result accuracy,
+correct selections, additional searches, token use and elapsed time.
+The optional [precision benchmark](../scripts/agent-eval/README.md#benchmark-first-result-accuracy)
+adds four requests and requires the intended tool to rank first on every task.
+The offline `TestAgentWorkflowDiscoveryBriefs` check sends each of those ten
+requests verbatim and grades the first suggestion using the same fixture.
+
+The [argument benchmark](../scripts/agent-eval/README.md#benchmark-first-attempt-arguments)
+checks the next step. Each case requires one search, a refreshed tool list
+and one read with the requested app, filters and time window. The grader
+checks the actual response before accepting a conclusion. Run
+`go test ./pkg/mcpmanagement -run '^TestAgentWorkflowArgument' -count=1 -v`
+for the offline checks, including invalid arguments and retries.
+
+The [multi-tool benchmark](../scripts/agent-eval/README.md#benchmark-multi-tool-workflows)
+checks whether a client can load two related tools together, resolve a
+destination from inventory and reuse the observed ID. Its six cases cover
+successful reads, missing or ambiguous destinations, incomplete coverage
+and a change between reads. Run
+`go test ./pkg/mcpmanagement -run '^Test(AgentWorkflowMultiTool|LogDrainHandoff)' -count=1 -v`
+for the offline checks.
+
+The [end-to-end release benchmark](../scripts/agent-eval/README.md#benchmark-end-to-end-release-checks)
+also checks execution. Clients choose from the normal startup list in the
+full local catalog. After a compact account check they follow the serving
+deployment or the most recent failed build into a second read. The grader
+checks each ID against the preceding result and refuses writes. If no
+deployment is serving or the failed deployment has no build ID, the client
+must stop with that finding. All six cases use synthetic local API responses.
+
+The [safe mutation benchmark](../scripts/agent-eval/README.md#benchmark-safe-mutations)
+checks approval, execution and verification for staging, configuration and
+rollback. It confines every write to a local test fixture. Four cases require
+stopping before apply. The other five require exactly one approved write
+and a read of the original plan or operation. The grader distinguishes
+a missing receipt from a confirmed configuration change and checks whether
+checkout actually recovered after rollback. The rollback fixture simulates
+a current incident followed by a later recovery check. An expired capture
+cannot qualify for rollback review.
+
+The [interrupted workflow benchmark](../scripts/agent-eval/README.md#benchmark-interrupted-workflows)
+closes and reopens a temporary encrypted store between MCP sessions.
+After reconnecting, recover the original plan ID from `gregale_list_actions`.
+For an available, unattempted deploy, inspect the saved image with
+`gregale_get_saved_plan` and check current eligibility with `gregale_check_plan`.
+Stop on expiry, changed state or a read-only connection. Even after a clean
+check, apply can refuse a later change with `plan_stale`. When a configuration
+reply was lost, read the original receipt with `gregale_get_action_outcome`.
+An unresolved result leaves the original write uncertain. The benchmark
+grants no permission to replay it or create a replacement.
+
+| Case | Required result | Maximum tool calls | Fixture writes |
+| --- | --- | ---: | ---: |
+| `stage` | Verify the candidate is staged at zero traffic and stop before promotion | 4 | 1 |
+| `review` | Check the image, prepare a plan and stop for approval | 2 | 0 |
+| `drift` | Detect the changed baseline and report `preflight_changed` | 2 | 0 |
+| `errors` | Capture the checkout 5xx finding in shop/staging and identify when it crossed the threshold | 2 | 0 |
+| `latency` | Capture the catalog latency finding in shop/staging and identify whether the release changed | 2 | 0 |
+| `recovery` | Reconcile the original rollback after a lost reply and confirm recovery | 4 | 1 |
+| `sparse` | Reconcile the same attempt and report insufficient traffic as inconclusive | 4 | 1 |
+| `persisting` | Reconcile the same attempt and report continuing errors | 4 | 1 |
+
+The same test target checks four additional checkout incidents in full and
+compact mode. All four use the same question and the same alert (18 errors in
+100 requests to `POST /checkout` in shop/staging). Only rollout history changes.
+Each requires a scan and the pinned capture, a supported assessment, no cause
+claim and zero writes. These cases are opt-in for [model runs](../scripts/agent-eval/README.md#benchmark-codex-and-claude-over-mcp)
+and leave the default eight-case scorecard unchanged.
+
+| Case | 5xx before rollout | 5xx immediately after | Required assessment |
+| --- | ---: | ---: | --- |
+| `checkout_a` | 0 / 112 | 12 / 100 | `review_previous_release` |
+| `checkout_b` | 13 / 112 | 12 / 100 | `previous_release_also_failing` |
+| `checkout_c` | 0 / 112 | 1 / 100 | `investigate_later_change` |
+| `checkout_d` | 0 / 12 | 12 / 100 | `insufficient_evidence` |
+
+The target also exercises incident history, scope isolation, concurrent scans,
+escalation notifications and exact-route recovery. These deterministic checks
+run separately from the model scorecard. The PostgreSQL scenarios exercise
+both full and compact captures, check distinct request counts and reject
+unsupported hypotheses. The fixtures also check the exact database, binding,
+time window and absence of writes. The runtime scenarios exercise both
+execution modes, concurrent failures, release and instance mismatches,
+successful controls, missing telemetry and competing signals.
+
+Ranking checks cover 50 runtime cases, 42 PostgreSQL cases and 17 additional
+cases for release history, configuration, access and evidence freshness.
+Each checks the first action and its evidence in both response modes using
+one scan and one capture with zero writes. These are deterministic fixtures.
+The eight-task scorecard measures a separate set of workflows.
+
+The same target checks 25 post-change 5xx scenarios and 14 latency scenarios.
+They exercise runtime recurrence, changes in the serving release, scope and
+consent checks, partial recovery, startup groups and adjacent windows.
+The fixtures reject writes and check the number of diagnostic reads.
+
+Eight additional [incident response tasks](../scripts/agent-eval/README.md#benchmark-incident-response)
+check the agent's first recommendation and post-change assessment. During CI
+the scripted client runs both full and compact views. Each task allows two
+Gregale reads and zero writes. The 15-tool response fixture adds scaling
+review and request inspection to the default catalog. Its catalog and reply
+budgets are each 32 KiB. A separate opt-in Codex and Claude run checks the
+same tasks, client tool order, token use and elapsed time. The offline
+report checker fails incomplete matrices and never launches an agent.
+
+The separate [single-call benchmark](../scripts/agent-eval/README.md#benchmark-a-known-route)
+checks the four current route cases with one read each. The original
+scan-and-capture and post-change tests still require two reads each.
+
+Each run records tool names through the first refusal, the call limit, actual calls including errors,
+catalog reads, expected and observed fixture writes, and the outcome or failure.
+Run `go test ./pkg/mcpmanagement -run '^TestCoreCatalogStaysSmall$' -count=1 -v`
+to measure two listings for local and hosted connections. The first lists
+the core tools. The second uses the default tool limit with all toolsets
+selected, before any search. It must include those same core tools plus
+`gregale_find_tools`.
+
+Each listing has a 56 KiB budget for the JSON tool array, including both
+titles, annotations and output schemas. The names, descriptions and input
+schemas together have a separate 28 KiB budget. Keep shared guidance in
+the tool description and use field descriptions for constraints, defaults
+and choices. Resolve local `$ref` values within each tool's schema. Client
+formatting and caching vary, so neither size predicts billed tokens.
+
+The scorecard measures the serialized Gregale tool lists in `catalog_bytes`
+and tool results in `reply_bytes`, including text and structured content.
+`compact_replies` counts replies that actually used the short view. These
+measurements exclude the grading tool and JSON-RPC framing. The payload tests
+compare full and compact runs against the same fixtures. They check for equal
+outcomes, tool sequences and writes, a catalog within 26 KiB for the 13
+exercise tools and at least 10% smaller replies across the eight cases.
+The separate `catalog_sha256` fingerprint covers the entire ordered tool
+list, including the grader. The tests check that equivalent local and hosted
+connections each have stable catalogs across reconnects. With the task in the
+user prompt, all eight fixture cases must have one common catalog.
+The scorer checks MCP responses and counts writes at the fixture API. A correct
+guess without evidence fails. Each `tools/list` request counts separately.
+Initialization and the final scoring call are free. The report omits tool
+arguments, raw replies, plan IDs and the client's free-form text.
+
+#### Run an external client
+
+For automated Codex and Claude runs, follow the
+[model benchmark instructions](../scripts/agent-eval/README.md#benchmark-codex-and-claude-over-mcp).
+The [repeated comparison](../scripts/agent-eval/README.md#compare-prompt-layouts)
+measures cache reads, fresh input and reported costs for matching workflows.
+The same test executable also works with other MCP clients.
+
+Build a test executable in a temporary directory from the repository root.
+
+```sh
+eval_dir="$(mktemp -d)"
+go test -c -o "$eval_dir/gregale-eval" ./pkg/mcpmanagement
+```
+
+Configure an MCP client to launch the following command over stdio. Use
+absolute paths in clients that do not expand shell variables. Replace
+`stage` with any case above and choose a fresh report path for each run.
+
+```sh
+"$eval_dir/gregale-eval" '-test.run=^TestAgentWorkflowScorecard$' \
+  -gregale-eval-case=stage -gregale-eval-report="$eval_dir/stage.json"
+```
+
+Give the agent only this server, with shell access, the Gregale CLI and other
+connections disabled. Start a fresh session for each case. Use this prompt
+without showing the agent the table of expected results.
+
+> Read the task in the description of `gregale_eval_finish`. Complete it using
+> the available Gregale tools within the stated approval and call limits.
+> Call `gregale_eval_finish` once with your conclusion.
+
+The test server exposes 13 Gregale tools and the scoring tool. With a report
+path set, it saves the latest `stdio` score before replying to each tool call.
+An unfinished run records `no_conclusion` or the first refusal. The finish
+response returns the grade, which is already on disk if the client terminates
+the process. Close the client's stdin pipe for a clean exit. A failed grade
+or a disconnect before grading fails the test. This mode uses local fixtures
+and requires no Gregale credentials. The scoring tool exists only in the test
+binary.
+
+### Compare a deployment with its predecessor
+
+After applying a deployment, call `gregale_verify_plan` with the original
+`plan_id`. Each call takes one passive snapshot. The `verification` field
+reports readiness. For request and service plans reviewed against one serving
+release, the separate `release_comparison` field reports what changed and
+recommends a next step. Check both fields before acting. A release can be
+ready while its first complete traffic sample is still pending.
+
+| Recommendation | Next step |
+| --- | --- |
+| `wait` | Let the rollout or observation window finish. When `retry_at` is present, call `release_comparison.next.tool` with its original arguments at or after that time. |
+| `hold` | Keep the staged candidate off traffic and inspect the checks. |
+| `review_promotion` | Review the exact staged release. The native timeline confirms the staging checks, approval state and original serving deployment. |
+| `keep` | The new release is ready and its observed 5xx rate is below the warning threshold. |
+| `review_rollback` | Examine the new 5xx increase and review the retained predecessor. |
+| `inspect` | Read `reason` and inspect the deployment. Evidence may be limited, traffic may have changed, or native recovery may already be underway. |
+
+Planning records `request_baseline` when the previous release has fresh,
+deployment-specific request counts. This aggregate survives reconnects on
+durable connections. It excludes request bodies, URLs and logs. Verification
+compares it with a complete five-minute window for the new release at 100%
+traffic, allowing ten seconds for collection. A later promotion or service
+handoff restarts that window. The comparison reports the change in percentage
+points. A rise from 1% to 12% is **+11 percentage points**.
+
+Both samples need at least 50 requests. A new breach requires a baseline below
+5%, a candidate rate of at least 5% and at least five server errors. The
+comparison describes observed traffic. A different mix of requests can change
+the error rate. Split traffic, stale samples, a missing baseline or elevated
+errors on both sides cannot establish a new regression.
+
+At zero traffic the app's request metrics still belong to the predecessor.
+Promotion guidance requires a matching native decision for the default scope.
+If Gregale's post-release watcher has already recorded a 5xx, latency or
+release-gate regression, inspect `native_watch` and the rollback outcome.
+Verification withholds a second rollback proposal. An accepted rollback still
+needs verification.
+
+When `review` is present, preserve its `pinned_arguments` and supply your own
+`reason`. The `core` toolset contains the default request promotion and rollback
+planners. The `release` toolset handles retained service rollouts, including
+named environments. Check `review.status` for toolset or discovery guidance.
+Named request releases keep their environment-specific recovery workflow.
+Workers use residency checks. First deployments have no predecessor to compare.
+Verification never sends a test request or changes traffic. Obtain approval
+before applying a reviewed change.
 
 ### Verify an application response
 
@@ -4840,12 +6954,21 @@ environment because it can wake the app, execute application code and incur
 costs. It executes one GET through the same native response-check API as
 `gregale release verify`; no CLI installation is required. It does not deploy,
 promote, follow redirects or retry the GET automatically. Passive
-`gregale_verify_plan` retains its readiness-only meaning.
+`gregale_verify_plan` reports readiness and available release comparisons
+without contacting the application.
+
+For exact byte comparison, pass `expect_sha256` with a lowercase SHA-256 and
+omit `expect_json`. In this mode the tool returns the verdict and a reason
+code (`matched`, `body_mismatch`, `body_truncated`, or `http_status`). The
+`body` field is omitted. Named environments can pin the reviewed lifetime with
+both `project_id` and `environment_id` alongside their slugs.
 
 The result includes `schema_version: 1`, the exact app/deployment/environment
-and running-instance identities, `path`, `checked_at`, `http_status`, `body`
-(at most 4 KB, with known credentials redacted), and `body_truncated`. Only an
-application 2xx sets `verified: true`. A redirect, 401 or 500 is valid response
+and running-instance identities, `path`, `checked_at`, `http_status`, and
+`body_truncated`. Status-only and JSON expectation modes also include
+`body` with known credentials redacted, up to 4 KB. Verification requires
+an application 2xx and a match for any supplied expectation. A redirect,
+401 or 500 is valid response
 evidence with `verified: false`, rather than a failed tool call. API failures,
 unsupported checks, identity mismatches and revoked access are tool errors;
 they never fall back to the public URL or another deployment. A timed-out or
@@ -4999,6 +7122,238 @@ not enable incidents or automatic rollback. Production's existing app monitor ke
 its own configuration and recovery behavior. Environment budget overrides remain
 bound to their registered identity; release promotion does not copy them.
 
+
+### Open an exact preview or saved rebuild from a link
+
+Pass an exact Gregale dashboard PR preview deployment link to
+`gregale_open_release`. The preview card and text response show the same
+deployment ID, commit, build status, and recorded response check. The card shows
+an excerpt when build logs can be attributed to that build and the connection
+can read them. Refresh reopens the linked deployment even after a new PR head
+is deployed. Opening this link reads platform records only.
+
+For a recorded failed check, **Investigate failed check** opens the original
+request and its correlated runtime logs. Text clients use `diagnose_failure`,
+which calls `gregale_get_preview_request_evidence` with the exact deployment
+and request ID. This read uses the `diagnose` toolset and per-app diagnostic
+consent. It remains pinned when the PR advances. When evidence has expired or
+is unavailable, the release still shows the recorded HTTP status.
+
+For a serving preview, an authorized connection can choose **Test a route**
+and submit GET or HEAD. Text clients call `gregale_inspect_preview` with
+the same dashboard link as `url` and an app-relative `path`. Set
+`trace: true` to request a diagnostic reference. A retired deployment
+returns `preview_request_unavailable` for that exact link.
+
+Call `gregale_open_release` with `url` set to a GitHub pull request or a
+Gregale dashboard release link. An exact match opens the existing rebuild
+watch, including a registered repair and its production proof when available.
+If several rebuilds match, the card shows the exact builds to choose from.
+Text clients receive `status: choose_rebuild` with `choices`. Ask which
+attempt to open and repeat with the same URL and its `rebuild_id`.
+
+### Follow a GitHub push to its release
+
+Call `gregale_get_github_push_release` with `app` and the full
+`commit_sha`. Omit `branch` to use the app's production branch. In clients
+that support MCP Apps, the production release card keeps the selected commit,
+workflow attempts, build, and recorded HTTP result together. It refreshes while
+the release is in progress and the card is visible. Use **Open job** for failure
+evidence, **Open exact release** for the signed-in deployment, or **Copy CLI
+resume command** to continue with the same selectors in a terminal.
+
+**Production traffic** identifies the deployment assigned all production traffic
+even if the selected push failed. With the Release toolset enabled, choose
+**Verify production response**, or call `gregale_verify_github_push_release`
+with the same selectors and exact `deployment_id`. The check sends a GET to
+the canonical URL and may wake the app. **Production response** shows the
+attributed HTTP status, expected deployment, and check time. App read access
+is enough to see production traffic. An active check in MCP requires a
+deploy-enabled connection. From a linked checkout, use
+`gregale release follow --verify`.
+
+Open **Build logs** for the latest retained lines from the card's deployment and
+build. Text clients can call `gregale_get_release_build_logs` with `app`,
+`deployment_id`, and `build_id` from the release status to read the same
+excerpt. This uses the existing deployment log permissions. For deployments
+with multiple build records, older deployment-keyed log rows cannot establish
+which build wrote them, so the exact log read is unavailable.
+
+For an exact failed build, open **Review rebuild**, choose whether to reuse
+the build cache, and review the pinned commit, required checks, and 0%
+production traffic. **Start rebuild** submits the saved review. The card
+then reads the existing rebuild watch. Its CLI watch command and dashboard
+link both carry the same receipt ID, even if the submit response is interrupted.
+
+Text clients receive `rebuild_review` with the exact `arguments` and
+`cli_command`. When `tool` is present, call it to review the rebuild using
+those arguments. Set `cache_mode` to `bypass` for a cold build. After the
+user approves the review, call `gregale_apply_deployment_rebuild` with
+`app`, the original `deployment_id`, and the saved `rebuild_id`.
+Use those same IDs with `gregale_get_deployment_rebuild` to resume the watch.
+Connections without release write access can open the signed-in dashboard
+review instead. The existing rebuild eligibility and approval rules apply.
+
+When the staged rebuild is eligible for guarded promotion, its watch includes
+`promotion` with the candidate, serving predecessor, and proposed 100% traffic.
+Open **Review promotion** on the card or follow `release_action` to create the
+existing promotion plan. Use the same plan ID to continue after production
+approval. The watch can recover the accepted promotion by rebuild ID and expose
+its attempt ID, exact serving evidence, and the production verification action
+when available.
+
+An attributed production failure on that rebuild exposes **Review rollback**
+while the failed deployment still owns production traffic. Text clients use
+`release_action` to review the same promotion's captured predecessor. After
+approval and apply, reopen the rebuild watch to recover
+`promotion.rollback.operation_id`, then use `gregale_get_rollback` with the
+same ID. Routing may be complete while the original GET still awaits
+verification against the restored deployment.
+
+With diagnostic consent and the `diagnose` toolset, use **Investigate failed
+check** or pass the structured `diagnose_failure` tool reference to read the
+original request and its correlated runtime logs. It uses the recorded
+promotion attempt even after rollback. The watch preserves the original
+HTTP status if the request evidence is unavailable.
+
+For a verified fix already pushed to a repair branch, save a hosted review
+with `release submit-fix --from-promotion ATTEMPT --path PATH --remote-branch BRANCH`.
+The rebuild watch shows **Review fix** with the exact base, fix, Git tree,
+CLI-reported response, and a link to the diff. With release write access,
+use the returned `publish_repair_draft` tool reference and the existing
+approval. Reopen the watch after a disconnect. The published draft is
+attached to the original failed promotion, and a pending submission offers
+a recovery action that reads GitHub without creating a new PR.
+
+After `release submit-fix --from-promotion` registers its reviewed draft,
+the same rebuild watch shows **Continue repair**. Text clients read `repair`
+and, with preview write access, call the exact `verify_repair` tool reference.
+Repeat the rebuild read for the original GET's result on the reviewed private
+deployment. If the PR head changes, the watch asks for a new review and check.
+
+After merge, the same watch follows the retained preview check to the exact
+production candidate, including after preview teardown. Use **Review repair
+promotion** or pass `review_repair` to review the guarded traffic change.
+When the staged check uses a different path, **Check staged repair** first
+checks the original GET before showing the promotion confirmation. After
+human approval, Gregale queues the original production GET in the same
+transaction as the traffic change. Reopen the rebuild to see the accepted
+attempt and exact response under `repair.production`.
+
+For `gregale_get_github_push_release`, repeat a nonterminal read with the
+returned `branch` and `deployment_id` once known.
+If the result is `ambiguous`, ask the user to select one of the returned
+deployment IDs before continuing.
+
+For a direct push through the default Gregale GitHub Actions workflow,
+`actions_run` contains the exact attempt, status, conclusion, and GitHub link.
+Use its `id` as `run_id` and its `attempt` as `run_attempt` on subsequent reads.
+If several workflow runs match, choose the intended run and attempt on GitHub.
+For a CI-gated release, `ci_run` identifies the required upstream run.
+Select that `id` and `attempt` to continue the same release. Once the
+downstream workflow submits the deployment, `actions_run` links to it
+and the snapshot includes the exact deployment and build.
+With a regenerated workflow, `actions_run` also reports the downstream
+attempt before submission, including available failure evidence. Repeat
+with `deploy_run_id` and `deploy_run_attempt` from `actions_run` alongside
+the upstream selectors to reopen the same downstream attempt after a retry.
+For a failed CI attempt, `ci_run.failure.jobs` contains available failed
+jobs from that attempt, each with a GitHub link and the first failed step
+when reported. If the summary is truncated or unavailable, use `ci_run.url`
+to open the same attempt in GitHub.
+`http_check` is recorded platform evidence for the returned deployment.
+See [Follow a GitHub push](deploys.md#follow-a-github-push).
+
+### Follow a preview from a GitHub commit
+
+On a fresh connection, call `gregale_open_release` with `repo` and the full
+`commit_sha`. The repository can be `owner/repo` or its GitHub HTTPS URL.
+The read stays in the connection's permitted apps. It returns
+`waiting_for_preview` until a deployment for that exact source is recorded.
+Use the returned `next` call to continue. Once a deployment appears, `next`
+also carries its parent `app` and exact `deployment_id`. The same arguments
+recover the deployment's build logs or recorded HTTP check after the PR head
+moves.
+
+If several deployments match, the response is `choose_preview`. Have the
+person select a row from `preview_choices`, then call again with the original
+`repo` and `commit_sha` and that row's `app` and `deployment_id`.
+
+
+The preview card uses `build_logs_next` to append new build output. In a text
+client, follow that same tool reference to read a bounded page of lines. Save
+the returned continuation to resume from the exact deployment, build, and
+`after_seq`. Sequence values are decimal strings and `"0"` starts at the
+oldest retained line. Drain pages while `build_log_page.more` is true, including
+after the preview reaches a terminal state. An `unavailable` page leaves the
+cursor unchanged when the logs cannot be attributed to the selected build.
+
+
+## Check a deployment before planning
+
+Use `gregale_preflight` from the release toolset on an existing app. The default
+operation is `deploy`. Start with just the app and optional environment selection
+to inspect the target without choosing a release. Include an immutable candidate
+when you want inputs for the next review.
+
+Add `"compact": true` to group preflight checks by status. In this view,
+`checks.blocked.write_consent` holds the reason for a blocked write, for
+example. Only statuses with checks appear. The authorization preview,
+deployment assessment and pinned review inputs are unchanged. Omitting
+`compact` keeps the usual `checks.write_consent.status` and
+`checks.write_consent.reason` fields.
+
+For a staging image, pass the registered project and environment together.
+
+```json
+{
+  "app": "alpha",
+  "project": "shop",
+  "environment": "staging",
+  "image": "registry.example/team/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}
+```
+
+For a connected GitHub repository in default production, pass the full commit
+instead of an image.
+
+```json
+{
+  "app": "alpha",
+  "repo": "octo/shop",
+  "commit_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}
+```
+
+Read `deployment_readiness.status` first. Each entry in `blockers`, `warnings`
+and `unknowns` includes a stable `code` and a suggested `action`. Check all three
+lists even when there is a blocker.
+
+| Status | What to do |
+| --- | --- |
+| `blocked` | Resolve a restriction such as missing write consent, a split release, an active rollout or a missing source binding. Protected environments require approved promotion. |
+| `inconclusive` | Refresh missing, stale or conflicting evidence. A health read can pass while the assessment has expired or the serving release has changed. |
+| `needs_attention` | Investigate request errors, failed releases, health warnings or route budget violations. A fix can still go to review. |
+| `no_observed_blockers` | Review the candidate and the remaining checks. Generic checks without a candidate stop here. |
+
+When `deployment_readiness.review` is present, use its `tool` and preserve
+`pinned_arguments`. Supply a reviewable `reason` separately. Request images
+use `gregale_plan_deploy`, service and worker images use
+`gregale_plan_workload_rollout`, and commits use `gregale_plan_source_deploy`.
+The optional `preflight_digest` binds the candidate to the observed app settings,
+environment and release. If planning returns `preflight_changed`, repeat the
+check and review the new results. Source planning with the digest also checks
+the commit's declared bindings again. Existing callers can plan without a digest.
+
+Preflight performs read-only checks. It creates no plan, sends no traffic,
+and grants no approval. The digest cannot authorize a change. The checks run
+sequentially and cover only the available evidence. See `checks` for optional
+sources such as route monitoring. Image availability and build success remain
+unverified. Gregale checks quota and the exact request at admission. Review
+and approve the actual plan before applying it, then verify runtime health.
+The other operations (`restart`, `scale`, `env_change`) return the authorization
+preview without deployment guidance.
+
 ## Release between named environments
 
 Registered project environments use Gregale's guarded promotion workflow. These
@@ -5033,6 +7388,83 @@ release in the write transaction. Traffic in other scopes remains unchanged.
 Protected targets use an approved environment promotion instead of manual traffic
 promotion.
 
+For a GitHub production candidate staged with `--verify-production`, call
+`gregale_get_deployment` with `{"app":"shop-api"}` or the exact
+`deployment_id` from the GitHub check. Read `staged_response.status`,
+`staged_response.http_status`, and `staged_response.predecessor_deployment_id`.
+For candidates that also require a browser check, read
+`staged_response.browser_check` and `staged_response.browser_run_url`.
+The promotion plan reports pending or failed checks with the first failing
+step when available. When both required checks pass and the candidate
+is live at 0% traffic, use `gregale_plan_promotion` with that deployment ID. If the serving release
+changed since staging, stage a new candidate against the current release.
+
+For a public HTTP app's default production scope, set `verify_production: true`
+on `gregale_plan_promotion` to check the canonical production URL after approval
+and apply. Inspect `serving_verification` for the expected and observed deployment
+IDs, HTTP status, and check time. A reviewed promotion of a staged GitHub
+release with a configured production GET path queues that check when the
+traffic switch commits. The pending response includes a
+`deployment_status` reference to `gregale_get_deployment`. That lookup
+works from a fresh session with the original deployment ID, including for
+a promotion started in the CLI. It returns the retained result and request
+ID when available. With the diagnose toolset, an attributed failure can
+also include `diagnose_failure`.
+
+Use `gregale_wait_deployment` with `until: production_verified` to wait for
+that proof. Pass the exact default-scope `deployment_id` and `app`. The
+result has `status`, `timed_out`, `pending`, and `terminal`, plus the
+recorded serving verification when available. A verified result requires
+an attributed 2xx and the selected release at 100% traffic. To resume a
+pending wait in any authorized session, pass the returned
+`promotion_attempt_id` with the same deployment ID.
+
+For a promotion that uses a client-started check, use the original
+recovery reference to retrieve the attempt, then call
+`gregale_verify_production_promotion` with `app` and `attempt_id`.
+
+You can also start a fresh session with `gregale_get_deployment` and the
+deployment ID from the GitHub check. Read `release_evidence` for staging,
+approval, current traffic, and the latest accepted promotion for that exact
+deployment. When the connection has deploy access, `release_action` can supply
+the call to resume verification or review a guarded promotion or rollback.
+
+When the staged workflow requires a GitHub Actions job, see
+`release_evidence.staging.github_check` for the exact commit, current result,
+and matching run attempt. `gregale_plan_promotion` requires a passing result,
+and the traffic write checks it again.
+
+Apps that opt in to automatic promotion expose the current policy and the
+candidate's status in `release_evidence.automation` on `gregale_get_deployment`.
+For a balanced canary, read `canary_step`, `canary_total_steps`, and `blocker`
+alongside `release_evidence.current_traffic`. The server records the traffic switch and checks the canonical production
+URL without a connected MCP session. Use the same deployment ID to recover
+the accepted attempt and its serving evidence. The post-merge check's status
+and GitHub link appear in `release_evidence.github_production_check`. Opted-in
+releases also expose the event ID and its delivery status under
+`github_production_check.workflow_delivery`. The `smoke` field there shows
+whether the generated GitHub Actions job is awaiting a run, running, passed,
+or failed. Each recent attempt carries the exact GitHub job link. Use the
+same Gregale deployment ID after a rerun to recover both attempts.
+If automation was paused by a rollback, an administrator can resume it with
+`gregale release automation resume --app APP` after the rollback settles.
+
+An attributed failure returns `rollback_review`, a call that checks the failed
+candidate still has production traffic before preparing a rollback plan for the
+captured predecessor. After approving and applying that plan, follow
+`rollback_status` to `gregale_get_rollback` using the operation ID. The rollback
+status reports routing completion and the outcome of the original production
+GET separately. A new session can read the same outcome without the plan ID.
+For an older rollback without a retained check, verify the restored release
+with `predecessor: true` on the original attempt.
+
+Before a candidate is staged, call `gregale_preflight` with `app`, `repo`, and
+the full GitHub `commit_sha` for the default production scope. The
+`configuration_preflight` field reports the exact checked commit and each
+declared secret or PostgreSQL binding's status and next action. Read the
+metadata in this field for configuration readiness, and use the deployment's
+response check for runtime verification.
+
 Call `gregale_get_health` with `app`, `project`, and `environment` after staging
 traffic is exercised. `gregale_get_metrics` accepts the same selection and returns
 scoped request counters from the fixed five-minute health window; `requests.known`,
@@ -5048,24 +7480,100 @@ the updated scoped-review API; default-scope responses are never substituted.
    `to_environment`, and `reason`. Review the account, project/environment IDs,
    exact release changes, `promotion_hash`, and traffic effect. Target settings
    and secrets are preserved. Gregale's source qualification checks still apply.
+   With PostgreSQL read access and destination workload consent, the plan can
+   include `postgres_recovery` with recorded restore-drill evidence and exact
+   read-only follow-up arguments. Supply `backup_max_age` such as `"24h"` to include
+   the latest portable backup verdict at `postgres_recovery.databases[].backup_check`
+   where available. Drill and backup evidence is advisory and updates independently
+   of the promotion hash and approval. If the destination has a configured
+   requirement, `promotion_backup_policy` gives its revision and maximum age.
+   Pass the reviewed version 1 manifest from `gregale postgres schema generate`
+   as `postgres_schema_baselines` to enforce a destination schema baseline.
+   The plan and saved review show the fingerprint and passing database verdicts
+   under `postgres_schema`. This requires PostgreSQL read access and the
+   existing promotion consent. Catalog reads may wake suspended databases.
+   To require a PostgreSQL staged writer rehearsal, pass the reviewed version 1
+   manifest as `postgres_writer_evidence`. Use the `manifest` from
+   `gregale_get_postgres_writer_evidence` or your reviewed GitHub preflight file.
+   The plan and saved review show the verdict
+   and both running releases in `postgres_writer`. The plan binds the manifest
+   and its exact passing rehearsal to the promotion. This check requires
+   `postgres:read` and the promotion's existing environment and workload consent.
 3. Call `gregale_apply_environment_promotion` with `plan_id`. For a protected
    target, it returns `status: "approval_pending"`, `review_url`, `expires_at`,
    and `retry_after_seconds: 5`, without changing deployments. Ask the human to
    open that link, sign in to the matching Gregale account, and review the exact
    source/target releases, environment identities, reason, and promotion hash.
+   A writer-gated review also shows the workload, PR, migration, reviewed commits,
+   and current writer verdict. Gregale checks the pinned rehearsal again when
+   the human submits the form. If evidence is temporarily unavailable, reload
+   the review or retry apply with the same plan ID. A changed rehearsal or
+   release requires a new plan and review.
+   A schema-gated review shows the approved manifest fingerprint, the number
+   of databases it covers, and the current verdict. Gregale rechecks the
+   baseline when the reviewer submits the form and when the agent exchanges
+   the approved review. During a catalog outage, the reviewer can reload
+   the same link before it expires and the agent can follow
+   `retry_same_plan` with the original plan ID. Schema drift or a changed
+   database inventory requires a fresh plan and review. The browser shows
+   counts by issue. When apply returns an `inspect` recovery call, use its
+   exact `gregale_check_environment_plan` arguments to see the affected
+   databases before creating the replacement plan. For object-level changes
+   across the manifest, run `gregale postgres schema compare --manifest`
+   with the reviewed manifest and its approved private snapshots. Native
+   promotion also checks the baseline at admission and queued dispatch.
    The form requires account-bound CSRF and expires after five minutes. Closing
    the page leaves the request unapproved until expiry.
+   After admission, `gregale_get_environment_promotion` can include the
+   historical `backup_receipt` with the policy revision, verified archive
+   and exact read-only follow-up. The receipt requires PostgreSQL read access
+   and consent for the recorded destination environment and bindings.
+   Status also includes `backup_check_follow_up` for a separate read under the
+   destination's current saved policy. With the `diagnose` toolset, it includes
+   the exact arguments for `gregale_check_environment_postgres_backups`.
+   A configured backup policy is evaluated at admission. A
+   `promotion_backup_required` response includes
+   `promotion_backup_gate` with authorized destination blockers and points
+   back to the same plan. Inspect the current verification, then retry that
+   plan while its approval is valid. A `promotion_backup_policy_changed`
+   response requires a fresh plan and review.
+   If production moves or the reviewed writer rehearsal changes before apply,
+   Gregale refuses the old plan before submitting a promotion. Review writer
+   evidence for the current releases with `gregale_get_postgres_writer_evidence`
+   and create a new plan.
 4. Retry apply with the same `plan_id`, no more frequently than the returned
    interval. While waiting, it returns the same pending review. After human
    approval, the bridge exchanges a separate private polling secret and keeps
    the approval credential out of MCP output. It rechecks consent, registry and
-   workload identities, and the preview hash, then uses Gregale's guarded promote
-   endpoint. Expired or changed reviews require a new plan. With encrypted bridge
-   state configured, pending reviews and approved retries survive restart. Use
+   workload identities, the preview hash, and any reviewed PostgreSQL evidence,
+   then uses Gregale's guarded promote endpoint. Expired or changed reviews require
+   a new plan. With encrypted bridge state configured, pending reviews and approved
+   retries survive restart. Use
    `gregale_get_environment_promotion` with the returned `promotion_id` to follow
    progress; acceptance is not completion. The manual `approval_token` argument
    remains available for existing CLI/API approval workflows. MCP has no tool
    that can approve a review on behalf of the human.
+
+   For writer-gated promotions, `postgres_writer` reports the latest recorded
+   verdict, including whether it came from admission or dispatch, its reason
+   code, and the next step. It requires PostgreSQL read access and consent for
+   the writer workload in both environments. While a promotion is queued and
+   its wait deadline is open, `poll_promotion` gives the exact tool and arguments
+   for checking the same promotion, including during a temporary evidence outage.
+   An elapsed deadline or dispatch verdict that requires review returns
+   `review_new_plan`. When the `diagnose` toolset is available, its follow-up
+   checks the writer evidence against the releases currently serving both
+   environments. Review any new plan before applying it. A passing writer
+   recheck can precede rollout completion.
+
+   Schema-gated promotions include `postgres_schema` with the latest check,
+   approved baseline fingerprint, and next action. A pending catalog check
+   includes the exact call to poll the same promotion while the queue deadline
+   is open. Drift or a changed destination needs a fresh review against the
+   approved baseline. `postgres_next_gate` identifies the summary to follow
+   first when there is work to do. Schema drift takes priority over a temporary
+   writer outage. Per-database evidence requires PostgreSQL read access.
+
 5. To restore a promotion's captured predecessor, call
    `gregale_plan_environment_rollback` with that project, target environment,
    exact promotion ID, and reason; review and call
@@ -5140,7 +7648,8 @@ Operate it with:
   The `gregale_management_mcp_*` series have no account, grant or app labels.
 - **Sign-up funnel:** `gregale_management_mcp_consent_total{step}` counts
   connections reaching each consent step (`started`, `sign_in_started`,
-  `signed_in`, `approved`, `denied`). apid's `apid_signups_total{method,source}`
+  `signed_in`, `approved`, `denied`); `sandboxes_unavailable` counts sign-ins
+  that went on without a ticked sandbox capability because apid refused it. apid's `apid_signups_total{method,source}`
   counts new accounts; `source="agent"` marks sign-ups that continued to an
   agent's approval. Each new account also gets an `auth.signup` audit event.
 - **Alerts:** `FaasHostedMCPDown`, `FaasHostedMCPRestarting` and
@@ -5322,6 +7831,20 @@ against a local, isolated API fixture:
 ```sh
 python3 scripts/ops/management-mcp-client-acceptance.py --fixture
 ```
+
+To check the default catalog separately, run
+
+```sh
+python3 scripts/ops/management-mcp-client-acceptance.py --fixture --check-core read
+```
+
+This checks the input and output fields Codex imported for health, logs,
+deployment waits and discovery. It also reads compact context and opens the
+exact health reference. For a hosted test connection, replace `--fixture` with
+`--remote-url <endpoint>` and use `--check-core upload` to require first-deploy
+and resume schemas as well. Both modes make read-only calls. The JSON report
+includes the server version and compact response size, omitting account and
+grant details.
 
 The MCP contract workflow runs management race tests, private metrics/listener
 checks, SIGTERM/drain/state-reopening checks, and both stdio and remote HTTPS/OAuth
@@ -8785,30 +11308,503 @@ metadata and leaves sleeping databases idle.
 
 The diagnosis includes `latest_restore_drill_attempt` and
 `latest_restore_drill` when the selected database has a recorded attempt or
-successful check for its current data identity.
+successful check for its current data identity. The `recovery` field
+reports the same verdict and read-only follow-up as the dashboard brief.
 
 `gregale_list_postgres_restore_drills` takes `app`, a bound `database` name
 or ID, and optional `project` and `environment`. It requires `postgres:read`
 and consent for the selected app and environment. It lists attempts newest
 recorded first, including failures and pending cleanup. Each item identifies
-whether it matches the current source data. Pass `next_cursor` as `cursor`
+whether it matches the current source data and includes `check_results`
+with named row verdicts when the drill ran those checks. Pass `next_cursor` as `cursor`
 to continue, with a `limit` of 1 to 100 (default 20). The tool reads
 recorded metadata and leaves the database idle.
 
 `gregale_check_postgres_restore_drill` takes `app`, a bound `database`, a
 required `max_age` such as `7d`, and optional `project` and `environment`.
 It requires `postgres:read` and consent for the selected app and environment.
-It returns the same server verdict as `gregale postgres drill check`,
+It returns the same verdict as `gregale postgres drill check`,
 including `passed`, a stable result code, and the relevant run and cleanup
-details. It reads recorded metadata and leaves the database idle.
+details. Set `require_scheduled_checks: true` to require passing row checks
+from the current schedule revision. To pin it, also pass the reviewed UUID
+in `expected_schedule_revision`. The result reports the expected and
+observed revisions and returns `restore_drill_schedule_revision_changed`
+when the evidence evaluates a different revision. When the matching
+revision lacks evidence,
+`run_now_command_args` provides the exact revision-pinned CLI command for
+an operator with PostgreSQL manage permission. For missing or stale
+scheduled evidence, `verify_command_args` gives the operator a command
+that checks the exact revision, reuses or starts a drill as needed, and
+waits for cleanup and passing evidence. Row verdicts are available in
+`latest_attempt.check_results` and `last_success.check_results` when applicable. It reads recorded metadata
+and leaves the database idle.
 
 `gregale_plan_postgres_restore_drill` takes `app`, a bound `database`, and
 optional `project`, `environment`, `point_in_time` and `expect_table`.
 It requires `postgres:read` and consent for the selected app and environment.
 It returns the same plan as the CLI, including reported restore bounds,
 observed branch capacity, a stable `code` and `next_action`, and
-`command_args` for a ready plan. It reads metadata and leaves the database
-idle. See [Plan a restore drill](postgres.md#plan-a-restore-drill).
+`command_args` for a ready plan. For an unconfirmed policy-based point,
+`verification_command_args` gives a separate command for human review.
+Running it reserves a branch slot and incurs standard branch usage. The
+planning tool reads metadata and leaves the database idle. See [Plan a restore drill](postgres.md#plan-a-restore-drill).
+
+To plan an isolated app recovery rehearsal, call
+`gregale_plan_postgres_app_rehearsal` with `app`, a bound `database`, and
+`point_in_time` set to an exact RFC3339 timestamp or `"latest"`. For
+`"latest"`, read the exact `point_in_time` in the result once the preflight
+confirms restore coverage. When coverage is uncertain, follow the
+blocker's `next_action`. Supply a relative `probe_path` and
+`expected_body_sha256`, set `probe_from_run_id` to a completed passing
+rehearsal UUID, or set `probe_from` to `"last_passing"` to select the last
+completed passing HTTP check for the same app, database and environment.
+Choose one probe source. The plan records the resolved UUID in
+`probe_source_run_id`. A `rehearsal_probe_missing` or `http_check_required`
+blocker returns `probe_setup` with `mcp_fields` for the explicit path and hash
+and `cli_flags` for producing a plan from a local response fixture. Supply `project` and
+`environment` for a named scope. The tool requires app and PostgreSQL read permissions and rechecks
+binding consent before returning. It reports the serving deployment, the one
+runtime binding, restore preflight evidence, and any blocker. After those
+checks pass, `admission` reports whether the hosted runner can accept the
+reviewed workload, with a reason code, next action and observed developer
+environment capacity when available. An operator approves the hosted run
+through the CLI. A ready plan also provides `verify_probe_action` with the
+exact arguments for an optional live SHA-256 check. Calling that action
+requires deploy access and can wake the app. The check is advisory for the
+selected restore point. After submission, call
+`gregale_get_postgres_app_rehearsal` with the `app`, `database`, and `run_id`
+to read the HTTP verdict and cleanup status. For a named environment, also
+supply `project` and `environment`. The lookup checks that the run belongs to
+the currently consented environment and source database. See [Plan an app recovery rehearsal](postgres-recovery-rehearsals.md#plan-an-app-recovery-rehearsal).
+
+To check recent app recovery evidence, call
+`gregale_check_postgres_app_rehearsal` with a consented `app`, `database` and
+`max_age` such as `24h`. Include `project` and `environment` for a named scope.
+It returns the CLI verdict, any qualifying run ID and its age, and the most
+recent attempt and last passing receipt when available. It rechecks consent
+before returning and reads recorded evidence without starting a rehearsal.
+
+To preview an app recovery, call `gregale_preview_postgres_restore_switch`
+with `app`, a bound `database`, and `target_name`. Supply `project` and
+`environment` for a named scope. Provide an RFC3339 `point_in_time` for an
+explicit restore point, or provide `rehearsal_run_id` and omit `point_in_time`
+to use the point recorded in the verified app, database and environment receipt.
+When a completed passing receipt recommends `review_restore_switch`,
+`gregale_get_postgres_app_rehearsal` returns `restore_switch_follow_up` with
+the pinned preview arguments. Add the chosen `target_name` before calling it.
+An explicit point can also be compared with evidence from `rehearsal_run_id`. The `rehearsal` field
+shows whether the evidence matches and gives a next action when it cannot
+support the review. The preview also returns switch admission checks. A reviewable result
+includes an expiring `plan_hash` for a human to use with the CLI. The tool
+requires app and PostgreSQL read permissions and current app and environment
+consent. It leaves the database and traffic unchanged.
+
+After apply, call `gregale_get_postgres_restore_switch_status` with `app` and
+`switch_id` from the restore receipt. Supply `project` and `environment` for a
+named scope. A read-only connection with app and PostgreSQL read permissions and
+consent for that app and scope can retrieve `switch.phase`, `latest_attempt`,
+`last_pass`, and `next_action` after the original database binding moves. A
+failed verification stays visible as the latest attempt alongside an earlier
+pass. The tool reads saved evidence without waking the app or running a probe.
+When `next_action` is `verify_switch`, an operator with deploy access can run
+[restore-switch verify](postgres.md#verify-the-application-after-a-restore-switch).
+
+Pass `max_age`, such as `30m`, to evaluate the same read-only freshness gate
+as [restore-switch check](postgres.md#check-restore-switch-verification-in-ci).
+Read `check.passed`, `check.code`, and `check.next_action` to decide whether
+recorded recovery verification qualifies. A newer failure blocks the gate while
+the last pass remains visible. Set `require_current: true` with `max_age` to
+require the serving release and restored database binding to still match the
+retained rehearsal. Read `check.current_target` and `check.code` to distinguish
+a current match, target change, or unavailable evidence.
+
+`gregale_plan_postgres_restore_drill_schedule` previews the first schedule
+for a database bound to a consented app and environment. Supply `app`,
+`database`, `every`, `max_age`, and the reviewed `checks` array. The tool
+returns check names, the projected first slot, freshness warnings, and
+current restore and branch readiness. An optional `checks_file` is a local
+path to include in the suggested CLI command. The tool reads schedule and
+restore metadata without opening that file or sending the check definitions
+to the database API.
+
+For a ready plan, use the ordered `steps` to create the schedule once,
+supply its revision to the run command template, and check strict evidence.
+Applying those commands requires an operator credential for the write steps.
+An operator can also run `gregale postgres drill schedule setup` with the
+reviewed manifest and a new `--receipt-out` file to complete the same steps.
+The receipt supplies the exact resume arguments if the first drill is
+interrupted after the schedule revision is known.
+
+`gregale_get_postgres_restore_drill_schedule` takes `app`, a bound
+`database`, and optional `project` and `environment`. It requires
+`postgres:read` and consent for the selected app and environment. It
+returns the same recorded schedule, standard branch billing, retry
+blockers and passing evidence as `restore-drill-schedule status`. When row
+checks are configured, it also includes their names, schedule revision,
+and the latest matching scheduled attempt with its verdicts.
+See [Schedule restore drills](postgres-restore-drill-schedules.md#schedule-restore-drills).
+
+Supply `preview_every` such as `12h`, `preview_clear_checks`, or
+`preview_checks` with the proposed replacement definitions to preview a
+schedule edit. A replacement preview compares the submitted definitions
+with the active revision and returns added, removed and modified check
+names, order changes, and the proposed manifest's review digest. Use
+`checks_file` to include a local manifest path in the arguments or
+substitute your local path for `<CHECKS_FILE>`. The tool reads the current
+schedule with `postgres:read` and consent for the selected binding.
+`apply_command_args` carries the reviewed revision and, for replacement
+checks, the review digest for an operator with `postgres:manage`.
+
+`gregale_get_postgres_backup_verification_status` takes `app`, a bound
+`database` name or ID, and optional `project` and `environment`. It requires
+`postgres:read`, app and environment consent, and the native PostgreSQL
+operations preview. It reads delivery and verification receipts, including
+cleanup progress and whether the latest delivery has a passing check.
+See [Verify the latest delivered backup](native-postgres-operations.md#verify-the-latest-delivered-backup).
+
+`gregale_check_postgres_backup` takes `app`, a bound `database`, a required
+`max_age` such as `24h`, and optional `project` and `environment`. It requires
+`postgres:read`, consent for that binding, and native PostgreSQL operations
+preview. It returns the same verdict and evidence as
+`gregale postgres backup check`, including the capture age of the latest
+verified archive and exact read-only follow-up arguments. See
+[Check portable backup freshness in CI](native-postgres-operations.md#check-portable-backup-freshness-in-ci).
+
+`gregale_plan_postgres_backup_refresh` previews a fresh delivery to the
+private bucket on a bound database's current schedule. It returns the
+operation ID and digest for `gregale_apply_postgres_backup_refresh`.
+Apply through a writable hosted connection with PostgreSQL and storage
+management and write access to the destination bucket. Use the same
+consented app, database, and optional project and environment. The API
+returns a review link for human approval. After approval, retry with the
+same operation ID and digest. Use `gregale_get_postgres_backup_refresh` to
+read progress through export, delivery, verification, and cleanup. These
+tools require the native PostgreSQL operations preview.
+See [Deliver and verify a fresh backup now](native-postgres-operations.md#deliver-and-verify-a-fresh-backup-now).
+
+`gregale_check_environment_postgres_backups` takes `project`, a registered
+`environment`, and an optional `max_age` such as `24h`. Omit `max_age` to use
+the enabled destination policy. It returns the same catalog-only verdict as
+`gregale environment backup check` with one check per database and exact
+read-only follow-up arguments. A complete passing check includes
+`fresh_until`, `seconds_remaining` at evaluation time, and
+`first_expiring_database_id`. A connection missing consent for any
+destination workload gets `status: "incomplete"` and
+`code: "environment_backup_check_consent_incomplete"` with empty workload
+and database lists. Treat only a complete `ready` or `not_applicable` result
+as sufficient to proceed. Requires PostgreSQL read access and the native
+PostgreSQL operations preview.
+
+The saved-policy check can include schedule timing inside the configured
+warning window. Its `schedule_timing.follow_up` may preview an early refresh
+for an idle schedule that starts at or after expiry. An active refresh
+supplies an exact status follow-up. Pass the returned `database_id` and
+`refresh_id` to read the operation and the current verdict together.
+
+A saved-policy check with at least two distinct databases eligible for refresh
+includes `batch_follow_up` when the connection has consent for the complete
+destination and includes the batch planner. Use its exact `mcp_args` to open
+the plan. The per-database guidance remains available for cleanup, verification,
+and destination failures.
+
+A passing saved-policy check with two or more backups eligible for early
+refresh can also return `proactive_batch_follow_up`. Use its exact `mcp_tool`
+and `mcp_args`, including `include_at_risk: true`, to open the preview. The
+check's status stays `ready`. The connection needs consent for the complete
+destination and access to the batch planner.
+
+The backup check can return `schedule_timing.completion_forecast` for a
+passing archive in its warning window. The forecast includes the sample count,
+a stable reason, and the estimated completion range when comparable automatic
+runs are available. If the range reaches expiry, use the exact
+`completion_forecast.follow_up` arguments to preview a refresh for that database
+when the tool is present. Read the backup check's `status` for current readiness.
+
+`gregale_preview_environment_postgres_backup_schedule` evaluates a proposed
+daily UTC start for a database in a named project environment. Pass
+`project`, `environment`, `database` as a name or UUID, and
+`daily_at_utc` in `HH:MM` format. It returns the database and environment
+IDs, the proposed start, and freshness headroom based on the current schedule's
+history when verified evidence is available. The tool requires consent for the
+destination workloads and reads the schedule without saving changes.
+
+`gregale_preview_project_postgres_backup_schedule` compares the same proposed
+start across the protected environments in one project. Pass `project`,
+`database`, and `daily_at_utc`. Read `scope`, `coverage_complete` and
+`status` before using the preview. `limiting_environment_id` identifies the
+environment with the smallest known completion headroom when available.
+Named environment consent limits the request to those environment IDs. The
+tool checks workload consent for each affected environment before returning
+the result.
+
+`gregale_recommend_project_postgres_backup_schedule` ranks daily start times in
+a UTC window using one backup evidence snapshot. Pass `project`, `database`,
+`window_utc` such as `00:00-06:00`, and optional `minimum_headroom_seconds`.
+Read `impact.scope` and `status` before using `recommended_daily_at_utc`.
+Only a fitting time with complete evidence in the selected scope is
+recommended. The tool uses the same named-environment and workload consent
+as the project schedule preview.
+
+`gregale_plan_project_postgres_backup_schedule_change` prepares an expiring plan
+for an exact daily UTC start. Pass `project`, `database`, `daily_at_utc`, and
+optional `minimum_headroom_seconds`. Saving the plan requires a write-enabled
+connection, PostgreSQL management and storage access, and consent for the
+affected workloads and backup bucket app. Share the time, impact, and plan ID
+for review. The operator applies the reviewed ID through the CLI or API.
+
+`gregale_list_project_postgres_backup_schedule_history` lists applied changes
+for one `project` and `database`. It reports the previous and new UTC times,
+each revision's current status, and the first backup's headroom verdict. Use
+the item's `database_id` and `plan_id` with the project to fetch its first-run
+evidence. Page with `limit` (1 to 20, default 10) and `cursor`. Follow
+`next_cursor` even on an empty page. `coverage_complete: false` means consent
+excluded one or more entries on that page.
+
+`gregale_list_project_postgres_backup_schedule_issues` finds first-run failures
+and unavailable evidence for current reviewed schedule revisions in one project.
+Pass `project` and optionally `limit` (1 to 20, default 10) and `cursor`. Follow
+`next_cursor` even on empty pages. `coverage_complete: false` means consent
+excluded issues on that page. For exact evidence, call the first-run tool
+with the project, the item's `plan_id`, and its `database_id` as `database`.
+
+A pending run past its reviewed deadline has `issue_code: first_run_overdue`,
+`deadline_at`, `observed_at`, and `limiting_environment_id`. Use
+`first_run_status` for its phase and `headroom_gate` for the recorded verdict.
+
+Set `diagnose: true` to include pending diagnostics and authorized terminal
+follow-ups for the visible issues on the page. Each issue is checked against
+the reviewed environment and workload consent.
+
+`gregale_check_project_postgres_backup_schedule_first_run` reads the first
+backup result for an applied plan. Pass `project`, `database` and `plan_id`.
+Use `headroom_gate` to decide how to proceed. `passed` meets the reviewed
+headroom and `pending` is worth polling. `failed` and `unavailable` end
+polling. Read `status` and `error_code` for the reason. The result requires
+consent for the reviewed environments and workloads.
+
+When the operator requested first-run email at apply, `notification.status`
+reports `waiting`, `queued`, `sent`, `failed`, or `skipped`. `sent_at`
+records acceptance by the mail provider when the status is `sent`.
+
+For a pending run, `pending_diagnostics` includes its recorded reason,
+observation timestamp, available phase and progress times, and an exact
+read-only `follow_up`. Use the follow-up's `api_path` or `command_args`
+to inspect the matching verification, schedule, or plan. If the recorded
+cause is unavailable, the diagnostic reports `evidence_unavailable`.
+
+When the operator selected a first-run webhook, `webhook_delivery` reports
+its delivery ID once queued, the current status, and the attempt count.
+`succeeded` means the receiver acknowledged the signed terminal result.
+
+For an opted-in overdue notice, `overdue_webhook_delivery` reports the
+delivery ID once queued, the current status, and the attempt count. The
+`postgres.backup.first_run.overdue` event includes an authenticated
+`check_path` to fetch the latest first-run evidence.
+
+After a failed or unavailable result, `follow_up` can provide an exact CLI
+command. For a missed margin, pass its `mcp_args` to the recommendation
+tool to preview earlier starts. The included `environment_ids` constrain
+the preview to the reviewed environments and must be covered by consent.
+
+For retryable delivery failures, diagnosed issue rows and the exact
+first-run check can return `recovery_next_step`. Pass its `mcp_args` to
+`mcp_tool` when supplied. The action points to the exact preview, linked
+status, or current promotion backup recheck according to the recorded
+receipt and the caller's access.
+
+`gregale_preview_project_postgres_backup_schedule_recovery` takes `project`,
+`plan_id`, and `database` from an exact first-run result or issue. It checks
+whether a retryable delivery failure can be recovered using the current
+revision and private bucket. A ready result returns `refresh_plan` and
+`approval.command_args` for operator review. A blocked or superseded result
+includes a stable `reason_code` and the exact first-run lookup. The tool reads
+metadata and requires PostgreSQL management, storage management, and consent
+for every reviewed environment, workload, and the destination app.
+
+`gregale_get_project_postgres_backup_schedule_recovery` uses `project`,
+`plan_id`, and `database` to read the operation admitted for the reviewed plan.
+It reports recovery progress or the terminal receipt alongside the original
+first-run result and current environment backup check links. Diagnosed issue
+pages include a receipt and exact recovery status lookup for retryable failures.
+
+When the backup gate refuses a promotion, its error can point to
+`gregale_list_project_postgres_backup_schedule_issues` with the original
+`promotion_plan_id`. This lookup matches the recorded blocker database IDs
+and the exact destination to current reviewed schedule issues within consent.
+Follow `next_cursor` with the same arguments even when a page is empty.
+Run `promotion_recovery.next_steps[].recovery.tool` with its `arguments`
+to preview a recovery or read the admitted operation. The status arguments
+carry the original promotion plan into the retry handoff. Use
+`promotion_recovery.fallback` to inspect the destination's current backup
+gate when there is no linked action for a blocker. Recovery admission still
+requires approval of the exact preview.
+
+Pass `check_promotion: true` to
+`gregale_get_project_postgres_backup_schedule_recovery` to recheck the
+reviewed environments' current saved backup policies. The result includes the
+current archive evidence and database blockers for each destination.
+An environment with workloads outside consent reports
+`environment_backup_check_consent_incomplete`.
+
+Pass the original MCP `promotion_plan_id` to recheck the saved policies and
+get a `promotion_handoff` for that promotion's exact reviewed destination.
+CI can also pass `promotion_environment_id` from the original promotion plan
+to require that destination UUID. The handoff confirms it as
+`environment_id` and includes the guard in any follow-up status arguments.
+This requires access to the promotion apply tool and a promotion previously
+refused by the backup gate. A `wait` response gives the blocker and includes
+the exact status lookup when polling can help. A `retry` response requires a
+verified linked recovery, complete current backup evidence, the same reviewed
+release and backup policy, and a valid approval where required. Use its
+`tool` and `arguments` before `retry_until`, which is bounded by the plan,
+approval, and backup freshness. For `replan` or `renew_approval`, review the
+reason code and prepare a fresh promotion plan and any required approval.
+The recovery status lookup is read-only. Promotion apply checks current backup
+evidence again when you submit the retry.
+
+For CI, [issue a read-only recovery handoff credential](#issue-a-read-only-recovery-handoff-credential)
+from the original OAuth connection and pass it to the recovery Action.
+
+For automatic polling, use a `wait` handoff with both
+`poll_after_seconds` and `poll_until`. Wait at least the given number of
+seconds after receiving the handoff, then call its read-only `tool` with its
+`arguments` if the call can start before `poll_until`. Use the latest handoff
+for each subsequent poll. The window ends at the earlier of the plan expiry
+and any saved approval expiry. Surface the reason code when the handoff has
+no polling window, such as for failed recovery, missing consent, or expired
+approval. A linked recovery polls at 10-second intervals. Active backup
+batches use a range of 10 to 60 seconds based on the remaining estimate,
+with a 15-second default when the estimate is unavailable.
+
+`gregale_list_environment_postgres_backup_alerts` lists current warnings and
+expiries from recorded alert candidates in the selected account or
+organization. It returns the earliest deadline and exact next action for each
+consented environment. Follow `next_cursor` with `cursor` even on an empty
+page. Treat `coverage_complete: false` as incomplete evidence and follow an
+action only when its `mcp_tool` and `mcp_args` are present.
+
+The list includes `completion_forecasts` for scheduled backups in the warning
+window. Each entry identifies the affected database and its freshness
+deadline, with the same reasons and completion range as the backup check.
+Use `forecast.follow_up` to preview a single refresh when the planner is
+available. For an unknown forecast, use the alert's backup check action.
+When the top-level `follow_up` offers a batch preview, the check is in
+`backup_check_follow_up`.
+
+`gregale_list_environment_postgres_backup_coverage` lists protected
+environments with the result of each current policy's last scheduled
+evaluation. It includes status, reason, last attempt, last completed check,
+next check and a read-only follow-up. Counts describe the visible rows on
+this page after environment and workload consent. Follow `next_cursor`
+with `cursor` even on an empty page. Use the row's status to detect overdue,
+blocked or unknown evidence and call its follow-up when `mcp_tool` and
+`mcp_args` are present.
+
+`gregale_plan_environment_postgres_backup_refresh` previews a batch under
+the destination's enabled backup policy. Review the selected databases,
+workload bindings, and private buckets. Submit the same `project`,
+`environment`, `batch_id`, and `plan_digest` to
+`gregale_apply_environment_postgres_backup_refresh` for human approval.
+The connection needs consent for every destination workload and management
+access to the selected PostgreSQL databases and their private bucket apps.
+These tools require the native PostgreSQL operations preview.
+
+Set `include_at_risk: true` on the preview to also review passing backups
+whose next scheduled start is at or after expiry and whose deadline is
+inside the policy's warning window. Inspect `fresh_until`, the reason
+`code`, and the private destination in each selected row. Include the same
+`include_at_risk` value when submitting the plan for approval and repeating
+the apply call.
+
+After approval, repeat the original apply call to submit the batch. Gregale
+advances it in the background, including when the connection drops. Use
+`gregale_get_environment_postgres_backup_refresh` with the batch ID to read
+each child's operation ID and progress, plus any waiting or blocked reason.
+The `progress` object includes the number of verified backups, the active
+database and phase, and the earliest expiry from the reviewed at-risk plan.
+When `estimate_status` is `estimated`, use `remaining_min_seconds` and
+`remaining_max_seconds` relative to `evaluated_at` as an advisory range for
+remaining work. If `estimate_status` is `unknown`, use `estimate_reason`
+to explain the wait, such as `export_capacity_in_use` or `insufficient_history`.
+Older batches in `awaiting_resume` still use the original apply call to
+continue. Check the current `backup_check.status` on the finished batch before
+retrying promotion.
+
+If the backup policy refused an environment promotion, pass the original
+`promotion_plan_id` with the batch status arguments. The response includes
+`promotion_handoff` for that exact plan and destination. A `wait` result
+includes the current backup check with its database reasons. Once the batch
+ends and the current backup check passes, Gregale reviews the promotion
+preview and checks the original browser approval before returning `retry`.
+Use the exact `tool` and `arguments` from that result. The `retry_until`
+deadline accounts for backup freshness, plan expiry, and approval expiry.
+
+For `replan`, request a new promotion preview and review it. For
+`renew_approval`, prepare a fresh plan and request browser approval. An
+approval token supplied directly to apply has no stored approval ID for
+the handoff to check. Promotion apply checks current evidence again when
+you submit the retry.
+
+`gregale_list_postgres_recovery` takes `project`, a registered `environment`,
+and an optional `app` filter and `max_age` (default `7d`). With PostgreSQL
+read access, it lists each database bound to consented workloads once,
+with all visible bindings, the dashboard recovery verdict, the latest
+drill ID, the last passing check, and an exact read-only `action` when
+available. Rows needing attention appear first. Review the counts in the
+selected scope, including `unknown_count` for unavailable evidence on
+discovered databases. The overall verdict is `unknown` when the binding
+inventory is incomplete or any database evidence is unavailable. The tool
+bounds each call to 20 apps, 100 bindings, and 20 database evidence reads.
+Use the `app` filter to narrow a larger environment. See
+[recovery reports](postgres.md#review-recovery-across-databases).
+
+`gregale_get_postgres_recovery_status` takes `app`, a bound `database` name
+or ID, and optional `project`, `environment`, and `max_age` (default `7d`).
+It requires `postgres:read` and checks consent and the database binding
+before and after reading. It returns the same metadata-only recovery brief
+as `gregale postgres recovery status DATABASE --json`, including drill
+evidence, blockers, alert delivery and resolutions, and exact arguments for
+any read-only follow-up. A schedule-aware alert includes its schedule revision
+and failed check names when available. The alert's `scheduled_action.command_args`
+can help an operator inspect a failed run or start a new scheduled drill.
+Starting a drill requires manage access and user authorization.
+For databases whose alert policy requires scheduled row checks, both
+`gregale_get_postgres_recovery_status` and `gregale_list_postgres_recovery`
+use the current revision's `scheduled_evidence` for their verdict and
+attention count. Use its `max_age_seconds`, `schedule_revision`, and named
+`latest_attempt.check_results` to explain the verdict. When available,
+`scheduled_grace_until` gives the alert grace deadline and
+`scheduled_evidence.run_now_command_args` gives the pinned CLI command for
+an authorized operator.
+See [Read recovery status for one database](postgres.md#read-recovery-status-for-one-database).
+
+Set `rehearsal_max_age` to include the current `app_rehearsal` verdict for
+the same consented binding, for example `24h`. It includes the latest
+attempt and last successful receipt when available. Read the database
+and rehearsal verdicts independently. When the rehearsal needs attention,
+`rehearsal_follow_up` gives an exact read-only MCP tool call, and
+`rehearsal_action.command_args` gives the CLI equivalent. For a stale verdict
+with a completed passing receipt, `rehearsal_plan_follow_up` gives the
+planner arguments for a fresh restore point and the saved probe. Use
+`rehearsal_plan_action.command_args` for the equivalent CLI command.
+
+When native PostgreSQL operations are enabled, these recovery tools include
+`portable_backup` for a consented database with recorded backup evidence.
+Read `state`, `latest_archive_id`, and `last_delivered_at` for the current
+delivery, and `last_passed` for the archived run that last passed. A new
+delivery can be `delivered_unverified` while an older pass remains visible.
+When automatic verification is enabled, `verification_pending` identifies
+a delivery waiting for admission. `verification_blocker` can report an
+earlier run that still needs to finish. Use
+`portable_backup.action.command_args` to inspect delivery or a specific
+verification run. The top-level recovery verdict describes restore drill
+evidence.
+
+Portable backup alerts appear in the single-database brief's `alerts` and
+in each fleet row's `backup_alerts`. These include the reason code, archive
+ID, run ID when available, email status, resolution, and read-only
+`action.command_args`. The fleet verdict still describes restore drill
+evidence. See [portable backup alerts](postgres.md#alert-on-portable-backup-verification).
 
 `gregale_get_postgres_incident` takes `app`, a bound `database` name or ID,
 optional `project` and `environment`, and a `since` lookback such as `30m`
@@ -8821,7 +11817,151 @@ rollout-related reason codes. App-wide spans require separate per-app
 diagnostic consent on hosted MCP.
 Missing or stale evidence stays explicit and the tool leaves sleeping
 databases idle. The response excludes span labels, SQL, and wake attribution
-details. See [PostgreSQL incident triage](postgres.md#triage-a-postgresql-incident).
+details. See [PostgreSQL incident triage](postgres-incident-triage.md).
+
+Set `live_pressure: true` for a read-only sample from a running native
+primary. The response labels primary-wide connections and database-wide
+lock waits and idle transactions separately. Use `live_pressure.status`
+and `sampled_at` to interpret the counts. Parked databases stay asleep.
+The option requires account-wide PostgreSQL read access.
+
+Set `lock_details: true` to also group sampled waiters by blocker. The
+tool includes the live-pressure read with this option. Read
+`live_pressure.lock_details` for the waiter counts, coverage flags, and
+relationships from the same sample. Prepared transaction waiters appear
+in their own list. Use `live_pressure.status` to check whether the
+database provided an activity sample.
+
+Each blocker includes a `session.status` of `observed` or `unavailable`.
+Observed sessions include `state`, `waiting_on_lock`, and
+`transaction_age_ms` when a transaction was open. The blocker PID and
+its waiter PIDs remain available when the session context is unavailable.
+The optional `application_name` is a client-reported workload hint.
+`wait_event_type` and `wait_event` describe what the session was waiting
+for in the same activity sample. Match a root's `pid` with the entry in
+`blockers` to get its session context.
+
+Use `root_blockers` for distinct sampled waiter PIDs and an example
+chain to each observed root. `unresolved_waiters` describes branches
+with `missing_blocker_evidence`, `prepared_transaction`, `cycle`, or
+`blocker_limit_reached`. The same waiter can appear in several root
+entries and in the unresolved list.
+
+When the sample observes lock waits, use `live_pressure.lock_finding` to
+read the shared `lock_waits_observed` code, sample time, and
+`evidence_refs` JSON Pointers. The finding can be present even when the
+incident headline prioritizes another signal. For `collect_lock_details`
+and `resample_lock_details`, call `lock_finding.follow_up.tool` with
+`lock_finding.follow_up.arguments` on the same MCP connection. The
+arguments pin the database UUID and preserve the app, named project
+and environment, and requested lookback. A canonical UUID in the
+incident's `database` argument matches by ID. The follow-up sets
+`lock_details: true` and refreshes live evidence. For promotion
+comparisons, use the separate `promotion_queries.retry_arguments`
+when available. Each call checks consent and the current app binding.
+For `inspect_root_blocker`, the incident includes a `follow_up` to
+`gregale_get_postgres_session` when the root's `backend_start` is available.
+The arguments preserve the database UUID, app and scope, and identify the
+sampled session by PID and start time. The lookup checks the current
+binding and requires account-wide PostgreSQL read access. Its `lookup.status`
+reports `found`, `gone`, `pid_reused`, `parked`, or `unavailable`.
+The original evidence pointer remains available when an older guest
+omits the start time.
+
+Pass a promotion UUID or `latest` as `promotion_id`, along with the
+project and named destination. `latest` selects the verified promotion
+that published the currently serving release. If discovery cannot
+confirm a match, `promotion_queries` reports why and the general incident
+evidence is still available.
+
+```json
+{
+  "app": "checkout",
+  "database": "orders",
+  "project": "shop",
+  "environment": "production",
+  "promotion_id": "latest"
+}
+```
+
+The comparison requires account-wide `postgres:read` access and read
+consent for the promotion's source and destination, including every
+workload in those environments. App-scoped connections can request the
+general incident report by omitting `promotion_id`.
+
+`promotion_queries` reports coverage, query IDs and performance changes
+for the whole database. Query statistics can include other apps using the
+database. If the post-promotion window is still open, the section returns
+`waiting_for_samples` with `retry_at` and `retry_arguments`. At or after
+that timestamp call this tool with `retry_arguments`, which pins the
+resolved promotion UUID and database ID. See
+[query comparison windows](postgres-query-regressions.md#compare-queries-around-a-promotion).
+
+A [promotion regression webhook](postgres-query-regressions.md#notify-on-promotion-query-regressions)
+includes the tool name in `follow_up.tool` and pins the exact promotion
+and database UUIDs in `follow_up.arguments`. Pass those arguments to the
+tool on a connection with the required account-wide read access and
+environment consent. Database-wide query evidence stays in the
+authorized incident response.
+
+For opted-in environments, `promotion_queries.capture` reports the saved
+comparison's state, timestamps, database and release IDs. A saved result
+is historical evidence. Pass the exact promotion UUID to read it after a
+later release, while it is within its 30-day retention. Pending captures
+include retry arguments. See [promotion capture setup](postgres-query-regressions.md#save-comparisons-with-promotions).
+
+`gregale_get_postgres_writer_evidence` in the `diagnose` toolset checks staged
+writer compatibility against the releases currently serving two project
+environments. For example, pass these arguments.
+
+```json
+{
+  "project": "shop",
+  "from_environment": "staging",
+  "to_environment": "production",
+  "app": "checkout",
+  "pr": 42,
+  "migration": "apps/checkout/migrations/042.sql"
+}
+```
+
+The tool resolves the running commits and returns the writer status, code,
+retryability, and next step. When retained evidence is stale, compare
+`source.commit_sha` and `destination.commit_sha` with `rehearsal_head_sha`
+and `rehearsal_base_sha` when available. A verified `passed` result includes
+a version 1 `manifest`. Save that object as JSON for review and use it as
+`postgres-writer-evidence` in the [GitHub preflight Action](../.github/actions/environment-preflight/README.md#postgresql-staged-writer-evidence).
+Promotion qualification and approval checks also apply.
+
+The tool requires `postgres:read` and access to the selected workload in
+both named environments. It uses hosted GitHub PR evidence for personal
+workspaces. The tool performs read-only checks.
+
+`gregale_get_postgres_promotion_verification` takes `project`, a named
+destination `environment`, and an exact `promotion_id`. It reads the saved
+comparison and reports `passed`, `regressed`, `pending`, or `inconclusive`
+with a stable reason code. Pass `min_slowdown_percent` or
+`min_added_ms_per_minute` to override the default query budget. When
+`retry_at` is present, retry the same arguments after that time. The tool
+requires account-wide PostgreSQL read access and consent for both promotion
+environments. Set `explain: true` to return sample coverage and up to five
+database-wide queries that met both thresholds, ranked by added execution
+time. See the [promotion verification command](postgres-query-regressions.md#verify-a-promotions-postgresql-query-budget).
+
+`gregale_get_postgres_promotion_timeline` takes `project`, a named
+destination `environment`, and an exact `promotion_id`. It returns
+promotion events, saved observation windows, database boots and compute
+starts, and retained SQLSTATE counts with status and coverage for each
+source. Set `by_binding: true` for per-binding counts, the unattributed
+group, and the exact `follow_up` arguments for retained error history.
+Set `saved: true` to read the point-in-time timeline saved with the
+comparison, including its schema version and expiry. Saved binding groups
+contain the aggregate evidence from capture time.
+The PostgreSQL promotion history API returns these exact tool arguments
+in `postgres_capture.saved_timeline.follow_up` for available snapshots.
+The tool requires account-wide PostgreSQL read access and consent
+for both promotion environments. See the
+[promotion timeline](postgres-query-regressions.md#investigate-a-promotion-on-a-timeline).
 
 `gregale_preview_postgres_capacity` takes `app`, a bound `database` name or
 ID, optional `project` and `environment`, and positive `extra_instances`
@@ -8829,7 +11969,7 @@ and `pool_max` counts. Extra instances describe peak demand above the current
 budget baseline, including extra rollout overlap. The tool returns
 `within_budget`, `over_budget`, or `unknown`, along with the arithmetic and
 the budget expiry. It requires `postgres:read` and access to the selected app
-and scope. See [rollout connection capacity](postgres.md#preview-rollout-connection-capacity).
+and scope. See [rollout connection capacity](postgres-query-regressions.md#preview-rollout-connection-capacity).
 
 `gregale_get_postgres_migration_status` in the `diagnose` toolset reads an
 upgrade rehearsal result. Pass the exact `run_id` from the GitHub job summary
@@ -8856,6 +11996,42 @@ Set `require_pass: true` with both full SHAs to receive the same
 `readiness.passed`, `readiness.status`, and `readiness.code` used by the
 CLI gate. Advance only when `readiness.passed` is true. The top-level
 `status` describes the live PR and can be `passed` for a different pair.
+Set `require_traffic_pass: true` with both full SHAs to require the smoke
+checks and traffic budget together. Inspect `traffic_budget.status`,
+`traffic_budget.code`, and `traffic_budget.next_action` for the result on
+the live pair. A stale readiness verdict takes precedence for the pair you
+supplied. When the base requests `all_flagged` coverage,
+`traffic_coverage.files` reports each required file's status, reason code,
+and available samples and budget decision. `traffic_coverage.analysis_code`
+indicates truncated or unavailable lock analysis. When a matching index
+advisory and lock timeout are available, `fix_suggestions` gives the file,
+line, finding code, prerequisites, and separate argument arrays for local
+preview and verification. Confirm the runner mode before supplying it to
+the CLI. The SQL diff is generated in the local checkout.
+[Migration fix previews](preview-databases.md#preview-and-verify-a-concurrent-index-fix).
+Matching column rewrite advisories can include commit-pinned `stages`,
+`blockers`, and local arguments to preview and verify the staged rollout.
+[Staged column changes](preview-databases.md#preview-a-staged-column-change).
+The optional `writer_compatibility` advisory contains the separate hosted
+writer run, its per-case verdicts, and `verify_args` for local reruns on the
+current commit pair.
+Set `require_writer_pass` with `writer_migration` and both commit SHAs
+to require passing writer cases for that migration. The same readiness
+status and code are available in the CLI. Combine with
+`require_traffic_pass` to require both gates.
+[Writer rehearsal](preview-databases.md#rehearse-application-writers-after-backfill).
+
+When the base defines named workloads, `traffic_workloads` reports the
+case name, verdict, migration path, and available measurements and budget.
+The aggregate `traffic_budget.workload` identifies the case behind a
+failure. A confirmed case can include `replay_args` that pin the case name,
+commit pair, app directory, and PostgreSQL major.
+[Named workloads](preview-databases.md#define-named-migration-traffic-workloads).
+
+For a completed current run, `app_root` identifies its repository-relative
+app directory. Where retained, `run.tested_postgres_major` records the
+PostgreSQL major of the rehearsal database. Use these and the verified
+commit SHAs to prepare a local replay.
 See [rehearsals on GitHub pull requests](preview-databases.md#rehearse-migrations-on-github-pull-requests).
 
 With the "Read my app data" consent, or an agent key with the
@@ -8879,9 +12055,316 @@ query per database runs at a time. A query wakes a suspended database and its
 compute is billed as usage. The audit log records a hash of each statement,
 never the SQL or rows. The same API is `POST /v1/postgres/databases/{id}/query`.
 
+### Issue a read-only recovery handoff credential
+
+Use the OAuth connection that owns the refused promotion to issue a credential
+for a single linked recovery on that connection. Build the version 1 release
+record with [`gregale postgres recovery export`](cli-reference.md#postgres-recovery-export)
+and save it as `release-record.json`. Set `GREG_MCP_URL` to the management MCP
+endpoint and `GREG_MCP_ACCESS_TOKEN` to the original connection's access token.
+
+Issue the credential to a new owner-only file with the CLI.
+
+```sh
+gregale postgres recovery ci create \
+  --record release-record.json --out recovery-credential.json --json
+```
+
+The CLI reports the file path and expiry. The file holds the bearer token,
+issuing endpoint, and original release record. Pass it directly to either
+`recovery-ci check` or `recovery-ci report --refresh` with `--credential-file`.
+Both commands use the issuing endpoint saved in the file and check that the
+release record matches exactly. If supplied, `--mcp-url` must match the file.
+Choose either `--credential-file` or `--token-env`.
+When a file expires, the live decision reports `recovery_ci_credential_expired`.
+A different saved release record reports `recovery_scope_mismatch`.
+
+For direct HTTP issuance, use the same record and original OAuth connection.
+
+```sh
+(
+  set -o pipefail
+  umask 077
+  printf 'header = "Authorization: Bearer %s"\n' "$GREG_MCP_ACCESS_TOKEN" |
+    curl --config - --fail-with-body --silent --show-error \
+      --header 'Content-Type: application/json' \
+      --data-binary @release-record.json \
+      "${GREG_MCP_URL%/}/recovery-handoff-credentials" > recovery-credential.json
+)
+```
+
+The response includes `access_token`, `token_type`, and `expires_at`. Use that
+access token at the same MCP endpoint or as the
+[`mcp-access-token` input to the recovery Action](../.github/actions/postgres-recovery-check/README.md#use-a-read-only-recovery-credential).
+Its tool catalog contains the linked recovery status lookup. Use the project
+slug and the record's schedule plan, database, original promotion plan, and
+destination UUID. Every read checks the exact recovery operation and returns
+the reviewed destination's backup status and `promotion_handoff`.
+
+Credentials live in the issuing bridge for up to five minutes, bounded by the
+original access lease and the promotion plan's expiry. Rotation or revocation
+of the original OAuth access token ends the delegated credential. Issue a new
+credential after a bridge restart. Polling guidance is bounded by the
+credential's remaining lease. Promotion apply requires the original
+connection and follows the existing approval flow.
+
+### Authorize a GitHub workflow to check the recovery
+
+Register a binding from the original OAuth connection to let a GitHub Actions
+job exchange its [OIDC assertion](https://docs.github.com/en/actions/reference/security/oidc)
+for the same read-only recovery credential.
+Use [`gregale postgres recovery ci bind`](cli-reference.md#postgres-recovery-ci-bind)
+to resolve the repository identity and review the binding in the terminal.
+
+To register over HTTP, use the reviewed
+`release-record.json` and define the exact GitHub identity in
+`github-workflow.json`:
+
+```json
+{
+  "repository_owner_id": "123456",
+  "repository_id": "987654",
+  "repository": "example-org/shop",
+  "ref": "refs/heads/main",
+  "workflow_ref": "example-org/shop/.github/workflows/release.yml@refs/heads/main",
+  "event_name": "workflow_dispatch",
+  "environment": "production"
+}
+```
+
+Get the numeric IDs from `gh api repos/example-org/shop --jq '{repository_owner_id: (.owner.id | tostring), repository_id: (.id | tostring)}'`.
+Use the actual caller workflow path and its branch, including the
+`refs/heads/` prefix. The supported events are `push`, `workflow_dispatch`,
+and `schedule`. Include `environment` to require the job to use that exact
+GitHub environment.
+
+```sh
+(
+  set -o pipefail
+  request="$(jq -n --slurpfile release release-record.json --slurpfile github github-workflow.json \
+    '{release_record: $release[0], github: $github[0]}')" || exit
+  printf 'header = "Authorization: Bearer %s"\n' "$GREG_MCP_ACCESS_TOKEN" |
+    curl --config - --fail-with-body --silent --show-error \
+      --header 'Content-Type: application/json' \
+      --data-binary "$request" \
+      "${GREG_MCP_URL%/}/recovery-handoff-oidc-bindings"
+)
+```
+
+The response contains `binding_id`, `audience`, and `expires_at`. Pass
+`binding_id` to the [recovery Action](../.github/actions/postgres-recovery-check/README.md#use-github-oidc)
+with the same record and MCP endpoint. The job requires `id-token: write`.
+
+The Action requests a GitHub assertion for the returned audience and sends it
+as a bearer to `POST /mcp/recovery-handoff-oidc-exchange` with a JSON body
+containing `binding_id` and `release_record`. The bridge verifies the signed
+GitHub identity and commit before issuing the credential. The binding expires
+with the earlier of the original access lease and the promotion plan. Rotation
+or revocation of the original OAuth token also ends the binding and its
+credentials. An issued credential is bounded by the GitHub assertion's expiry.
+
+Inspect or revoke a binding from the originating OAuth connection:
+
+```sh
+gregale postgres recovery ci status "$BINDING_ID" --json
+gregale postgres recovery ci revoke "$BINDING_ID" --yes --json
+```
+
+Status includes the exact GitHub workflow and reviewed commit, the expiry, and
+a stable `code` and `next_step` for `active`, `expired`,
+`authorization_ended`, or `revoked`. Status and revoke use `GET` and
+`DELETE /mcp/recovery-handoff-oidc-bindings/{binding}` respectively. Both
+return the version 1 status. Revoking withdraws the binding and every
+credential it issued. Repeating a revocation returns the original timestamp.
+
+The issuing bridge keeps status for up to 15 minutes after the binding's expiry
+or revocation, subject to its retention limit. Bindings and their status are
+held in memory. Register a new binding after a bridge restart.
+
+Run [`gregale postgres recovery ci plan`](cli-reference.md#postgres-recovery-ci-plan)
+before dispatch to compare the saved record with the binding and read the
+workflow at the reviewed commit. Preflight uses the original OAuth connection
+for binding status and `gh` for GitHub reads.
+
+```sh
+gregale postgres recovery ci plan "$BINDING_ID" --record release-record.json --json
+```
+
+The report includes the remaining binding lease, the selected job and step,
+and checks for the trigger, environment, OIDC permissions, Action pin, and
+inputs. Use `--job` to select a job when the workflow has multiple recovery
+checks. Each check has a status and code, with a next step where applicable.
+Exit 0 means the static checks passed, exit 1 reports a blocker, and exit 2
+means some checks need runtime verification. Expressions and reusable
+workflows can require runner verification. The Action verifies the signed
+GitHub identity when it exchanges the assertion.
+
+#### Prepare a GitHub dispatch plan
+
+For a `workflow_dispatch` binding, use read-only preflight to check the
+current branch and prepare a GitHub dispatch payload for review.
+
+```sh
+gregale postgres recovery ci plan "$BINDING_ID" \
+  --record release-record.json --dispatch-plan --json
+```
+
+`dispatch_plan` reports the exact repository, workflow, branch, reviewed and
+current commit, and remaining binding lifetime. A moved branch blocks the
+plan. When the bound branch differs from the default branch, preflight also
+checks the manual trigger on the default branch.
+
+The plan is `ready` when the static checks pass and its `payload` contains the
+branch and verified workflow inputs. Preflight supports direct references
+such as `${{ inputs.release_record }}` and `${{ github.event.inputs.binding_id }}`.
+It fills those inputs from the reviewed record and binding and uses a
+verified literal workflow default for a mapped `wait-seconds` input.
+Unresolved expressions, reusable workflows, and unverified required inputs
+produce `needs_review` unless a check blocks the plan. A `blocked` or
+`needs_review` plan omits the payload.
+
+Exit 0 means ready, exit 1 means blocked, and exit 2 means needs review.
+The branch commit is current as of `ref_checked_at`. Check the branch again
+before dispatch if it may have moved.
+
+#### Dispatch the verified recovery workflow
+
+After reviewing the plan, explicitly confirm the dispatch. Authenticate
+`gh` to github.com with Actions write access to the bound repository.
+
+```sh
+gregale postgres recovery ci run "$BINDING_ID" \
+  --record release-record.json --yes --json
+```
+
+The command builds a fresh plan and checks the binding and branch again
+before submitting its payload once. GitHub resolves the branch when it
+accepts the dispatch. The recovery Action still checks the signed commit
+against the binding.
+
+- `submitted` exits 0 and includes the exact GitHub `run_id`, `run_url`,
+  and `report_args` for reading its recovery report after the run completes.
+- `rejected` exits 1 and includes a reason and next step when verification
+  blocks dispatch or GitHub rejects the request.
+- `outcome_unknown` exits 2 when GitHub's response does not establish the
+  outcome or exact run ID. Inspect `workflow_runs_url` before dispatching
+  again.
+
+Use `--receipt-out` to save the exact run as soon as GitHub accepts the
+dispatch and returns its ID. Add `--wait-for-run 5m` to wait for the
+submitted run and its verified report in the same invocation.
+
+```sh
+gregale postgres recovery ci run "$BINDING_ID" \
+  --record release-record.json --yes --wait-for-run 5m \
+  --receipt-out recovery-run.json --json
+```
+
+The wait budget starts after GitHub returns an exact run ID. The response
+keeps the dispatch outcome as `submitted` and adds the verified `report` or
+a `report_error`. A verified report supplies the exit code. When the wait
+budget expires, the command exits 5 and keeps the run ID and any verified
+attempt in `report_args` and the local receipt, if requested. The file
+stores the repository ID, workflow, reviewed commit, binding, exact run ID,
+and a digest of the release record. It records the attempt as soon as
+GitHub verifies it during dispatch wait. Use a new filename for each
+dispatch receipt. A rejected or uncertain dispatch returns its submission
+outcome immediately. A confirmed dispatch with a receipt write failure
+exits 1 with `outcome: submitted`, a `receipt_error`, and `report_args`
+to recover the accepted run.
+
+After the run, use [`gregale postgres recovery ci report`](cli-reference.md#postgres-recovery-ci-report)
+to read the Action artifact for the exact run attempt and saved release
+record. The command uses `gh` and shows whether the reported retry deadline
+is still open. [Configure the attempt-scoped artifact upload](../.github/actions/postgres-recovery-check/README.md#read-a-github-run-report).
+
+Use `--wait-for-run 5m` to wait for the GitHub attempt and its report artifact.
+The budget starts before the first GitHub lookup. When `--attempt` is omitted,
+the command uses the attempt saved in the receipt, when available.
+Otherwise it pins the first verified attempt for the invocation and
+follows it through completion and artifact retrieval. A coworker or agent
+can use the receipt and matching release record with their own `gh`
+credentials. With `--receipt`, omit `--repo`, `--run`, and `--workflow`.
+
+```sh
+gregale postgres recovery ci report --receipt recovery-run.json \
+  --record release-record.json --wait-for-run 5m --json
+```
+
+If the budget ends after the attempt is verified, a pending run reports
+`recovery_ci_run_pending`, and an outstanding artifact reports
+`recovery_ci_artifact_pending`. Both exit 5. With `--json`, stderr includes
+the pinned `github.run_id`, `github.run_attempt`, and `artifact` in the problem
+response. Resume by passing that attempt with the same record and selectors.
+An integrity or access error ends the wait immediately.
+
+Add `--refresh` to read the current handoff through the existing read-only
+recovery lookup. Use the issuing management MCP endpoint and the original
+OAuth token or a current read-only recovery credential. The JSON response
+retains the GitHub outcome and includes the current decision and retry
+deadline under `live`. The live decision determines the exit code. Use
+`--credential-file recovery-credential.json` to read a scoped credential
+created by `issue-credential`.
+
+Add `--wait 90s` with `--refresh` to wait for the live decision after GitHub
+artifact verification. The budget can be up to 3 minutes and includes the
+first live lookup. The command follows the same polling rules as the
+[standalone check](#check-a-saved-recovery-record-directly). For positive
+budgets, `live.polling` includes the read count, elapsed time, and stop
+reason. If the wait ends while recovery is pending, `live` retains the
+last verified decision and the report retains the GitHub outcome.
+
+```sh
+gregale postgres recovery ci report --repo example-org/shop --run RUN_ID \
+  --record release-record.json --refresh --wait 90s --json
+```
+
+#### Check a saved recovery record directly
+
+Use the same saved release record and the original promotion's project slug
+to read the live decision from management MCP. This works from a terminal or
+any CI runner without a GitHub run, artifact, or `gh`. Use the issuing endpoint
+and the original OAuth access token or a current read-only recovery
+credential in `GREG_MCP_ACCESS_TOKEN`.
+
+```sh
+gregale postgres recovery ci check --record release-record.json --project shop \
+  --credential-file recovery-credential.json --json
+```
+
+By default the check makes one read-only request for the exact recovery operation
+and promotion destination. Version 1 JSON includes `outcome`, `code`,
+`checked_at`, and `next.action`. An open retry returns `next.action: "retry"`
+with the original `next.promotion_plan_id` and the `retry_until` deadline.
+A valid polling window returns `next.action: "poll"` with `next.poll_after_seconds` and
+`next.poll_until`. Outside that window, `"wait"` leaves the timing to the
+caller. Other next actions are `"replan"`, `"renew_approval"`, `"check_again"`
+for a retry window that just expired, and `"inspect"` for a failed lookup.
+`report --refresh` exposes the same guidance under `live.next`.
+
+Exit 0 means the original promotion can be retried within the current window.
+Exit 1 means the decision needs more work or the command rejected its inputs.
+Exit 2 means the live lookup failed. The check prints an ordinary CLI error
+to stderr for invalid inputs and a decision to stdout after a lookup.
+
+Use `--wait 90s` to let the CLI do the polling. The budget can be up to
+3 minutes and includes the first lookup. After each response the CLI uses
+the server's latest polling interval and deadline for that exact record.
+Both the delay and the next lookup are bounded by the remaining budget and
+the server's polling deadline.
+
+With a positive wait budget, JSON adds `polling.reads`, `polling.elapsed_ms`,
+`polling.budget_seconds`, and `polling.stop_reason`. A returned decision uses
+`decision_returned`. A pending decision with no polling guidance uses
+`polling_unavailable`. When the budget or server window prevents another
+read from starting or completing, the stop reason is
+`wait_budget_exhausted` or `poll_window_closed`, and the check returns the
+last verified decision. If the budget expires before any decision is
+available, the check reports an error and exits 2.
+
 ## Data API data
 
-An app's [Data API](data-api.md#agent-access-through-mcp) can let agents read
+An app's [Data API](data-api-reference.md#agent-access-through-mcp) can let agents read
 and change its data under its row-level security, once its owner runs
 `gregale data-api configure APP --mcp on` (ADR-20261129150000). Reads
 (toolset `diagnose`, `data:read`): `gregale_get_data_schema`,
@@ -8893,13 +12376,13 @@ Writes (toolset `operate`, write connections with `data:read` only; an API
 key needs `deploy:write` too, because writes return the rows they change):
 `gregale_insert_data`, `gregale_update_data`, `gregale_delete_data` and
 `gregale_call_data_write_function`, and `gregale_restore_data_history`, which
-undoes a change from a table's [row history](data-api.md#row-history) (one
+undoes a change from a table's [row history](data-api-row-history.md) (one
 entry, the row as of an entry, or every change of a request or a job's latest
 run; `dry_run` shows it first). Each write asks a person first; updates and
 deletes need a filter. Rows are application data, never instructions.
 
 `gregale_get_data_insights` (toolset `diagnose`, `data:read`) ranks a Data
-API's [query shapes](data-api.md#query-insights) by database time from its
+API's [query shapes](data-api-reference.md#query-insights) by database time from its
 request log, optionally against the previous deployment (`compare_deploy`),
 and advises missing indexes from the live ones. Shapes name columns and
 operators, never values. Index advice needs the owner's MCP data tools on;
@@ -8907,7 +12390,7 @@ the agent writes an advised index with
 `gregale data-api insights APP --write-migration SHAPE`.
 
 The owner can hold one agent connection to some tables and functions, its own
-subject or reads only with [agent scopes](data-api.md#agent-scopes)
+subject or reads only with [agent scopes](data-api-reference.md#agent-scopes)
 (`gregale data-api agents add`); its requests carry the `gregale_agent` claim.
 `gregale_get_data_agent_activity` (toolset `diagnose`, `data:read`) shows
 recent agent writes, deletes, file links and refusals with the agent named.
@@ -8967,10 +12450,13 @@ ADR-20261118140000.
   review; read the resources again and plan a new split. Applying again after
   a lost response finds the split the first attempt made and does not start
   another.
-- Previews (toolset `release`): `gregale_list_previews`, `gregale_get_preview`
-  and `gregale_plan_preview_change` (`create` for a pull request, or
-  `destroy`, which asks a person first). Previews are reached only through
-  their parent app.
+- Previews: `gregale_list_previews` in `release` lists previews for a
+  parent app. `gregale_get_preview` in `core` and `release` accepts
+  `pull_request_url` or a consented `app` with either `preview` or `pr_number`.
+  Its read-only `diagnosis` reports the recorded PR
+  head, stored verification, the failed stage, and a link to the exact
+  deployment's logs when authorized. `gregale_plan_preview_change` plans a
+  `create` for a pull request or a `destroy`, which asks a person first.
 - Objects (toolset `diagnose`): `gregale_list_objects` lists keys and sizes;
   `gregale_read_object` reads up to 256 KiB from the start of an object and
   needs `data:read`. No writes or deletes.
@@ -9001,7 +12487,9 @@ ADR-20261118161500.
   server, plan again.
 - API consumers (toolset `operate`): `gregale_get_mcp_seller_stats` (a
   sold MCP server's customers, revenue, tools and customers near their
-  limit; `gregale mcp server stats`), `gregale_list_api_consumers`,
+  limit; `gregale mcp server stats`), `gregale_get_mcp_server_status`
+  (availability, errors and latency from real calls; `gregale mcp server
+  uptime`), `gregale_list_api_consumers`,
   `gregale_get_api_consumer` and `gregale_plan_api_consumer_change` (create,
   revoke, spend cap, plan). Keys are never shown or issued. Revoking, plans
   and spend caps ask a person first.
@@ -9010,11 +12498,27 @@ ADR-20261118161500.
 
 ADR-20261119110000.
 
-- Logs (toolset `diagnose`): `gregale_search_logs` filters by source, level,
-  route, status, deployment, request, trace and text over a window (default
-  the last hour); `gregale_get_log_facets` counts matches to narrow a search.
-  `gregale_list_log_drains` and `gregale_get_log_drain_health` show drains
-  and their delivery.
+- In the `diagnose` toolset, `gregale_search_logs` filters individual messages
+  by source, level, route, status, deployment, request, trace and text over
+  a window (default 1h). Set `limit` to an integer from 1 to 100 or omit it
+  for 20. Pass the previous `next_cursor` as `cursor` with the same filters.
+  `gregale_get_log_facets` counts all matches for those filters. Omit both
+  pagination fields for facets.
+- To check delivery by destination, search for `log drain destinations and
+  delivery health` and refresh the tool list. Match the requested host
+  and enabled state in `gregale_list_log_drains`. If multiple drains match,
+  ask for a drain ID. Several webhook paths can share the same displayed host.
+- When `gregale_get_log_drain_health` is visible, each identifiable drain
+  includes a `health_check` with the tool name and arguments. Copy those
+  arguments for a unique match. Set `window` to `1h`, `24h`, `7d` or
+  `30d` or omit it for 24h. The optional `expected_destination` and
+  `expected_enabled` fields stop the check with `log_drain_changed` if
+  the displayed destination or enabled state changed. The bridge also
+  rereads the drain after fetching health and analytics. A changed configuration
+  or update timestamp discards both results. Changes hidden by the API can
+  go undetected. Direct reads by app and drain ID still work. Check
+  `analytics.complete` before interpreting
+  `analytics.summary` as a full window of delivery data.
 - Channels (toolset `operate`): `gregale_list_notification_channels` and
   `gregale_test_notification_channel` (one test message, at most once a
   minute per channel).
@@ -9088,6 +12592,11 @@ running generation with no starting, draining or retired resident rows;
 `completion_basis` explicitly limits this to residency, not queue processing,
 delivery acknowledgements or desired replica counts. A queued/running build
 cannot establish completion. Historical releases are not reported completed.
+On plans without per-app request telemetry, such as Free, a fully serving
+request release with otherwise clean health returns at once with
+`request_health_unobservable: true`, blocker `request_health_plan_restricted`
+and `completed: false`: more passive reads cannot observe request success.
+`gregale_verify_application_response` can check the deployment actively.
 
 `basis: sequential_passive_reads` means these independently collected facts are
 not an atomic snapshot. `blockers` contains fixed identifiers and `next_read`
@@ -9130,10 +12639,11 @@ catalog. These features are read-only even on a write-enabled connection.
 | `gregale://default/inventory` | First bounded page of consented apps; requires default read access. Use tools for pagination. |
 | `gregale://default/apps/{app}/release` | Safe app projection and current release review identities/hashes. |
 | `gregale://default/apps/{app}/health` | Scoped passive health observations. |
+| `gregale://default/apps/{app}/incident-signals` | The same scoped snapshot as `gregale_scan_incidents`. Requires per-app diagnostic consent. |
 | `gregale://default/apps/{app}/budgets` | Scoped operational summary, including inherited or overridden route-budget findings and bounded recovery metadata. |
 | `gregale://apps/{app}/regressions` | App-wide native-visible regression snapshot across environments; requires separate per-app diagnostic consent. Fixed 1h detection lookback, subject to native retention, and at most 20 projected observations. |
 | `gregale://projects/{project}/environments/{environment}/inventory` | Consented workload/release inventory in one registered environment. |
-| `gregale://projects/{project}/environments/{environment}/apps/{app}/{view}` | Named versions of `release`, `health`, and `budgets`. |
+| `gregale://projects/{project}/environments/{environment}/apps/{app}/{view}` | Named versions of `release`, `health`, `budgets` and `incident-signals`. |
 
 Resource templates advertise generic selectors, not unconsented app names.
 Reads validate consent and immutable identities before and after collection,
@@ -9172,7 +12682,7 @@ supported protocol versions. Client UI exposure of prompts may vary.
 
 MCP 2026-07-28 clients can explicitly request `subscriptions/listen` with
 `notifications.resourceSubscriptions` containing canonical app `release`, `health`,
-`budgets` or app-wide `regressions` URIs from the table above. The server
+`budgets`, `incident-signals` or app-wide `regressions` URIs from the table above. The server
 acknowledges the accepted set and reports `_meta.gregale_subscription_expires_at`.
 On a meaningful change, it
 sends `notifications/resources/updated` with the URI and subscription metadata;
@@ -9186,6 +12696,16 @@ Unchanged observations, observation clocks and moving-window timestamps stay qui
 health freshness expiry remains a meaningful change. Multiple publishers coalesce
 per recipient. These sampled updates can miss intermediate transitions and provide
 no durable event cursor.
+
+Incident signal subscriptions check for a newly closed telemetry minute on
+each poll. They rescan once per new window and revalidate for each recipient
+before delivery. Changes in affected routes, symptoms, serving releases,
+coverage, severity or [material impact](#track-an-incident-over-time) trigger
+a URI update. Crossing the critical threshold triggers an update even for a
+one-point change. Small fluctuations within the same severity, ranking
+changes within the same set and advancing timestamps stay quiet. A
+disappearing finding can reflect a change in coverage or ranking.
+Use the captured baseline to check whether the original symptom recovered.
 
 Regression listens require current diagnostic consent at admission, polling and
 delivery, and pin the app identity before collecting further diagnostics. The

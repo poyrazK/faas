@@ -166,6 +166,77 @@ func TestPreviewShowUsesCurrentHeadEnvironment(t *testing.T) {
 	}
 }
 
+func TestPreviewShowByPRUsesLinkedAppAndExactFailure(t *testing.T) {
+	resetJSONOut(t)
+	setPreviewTestAuth(t)
+	root := t.TempDir()
+	if _, err := saveProjectContext(root, localProjectContext{Version: projectContextVersion, Project: "shop", App: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	oldOut := osStdout
+	var out bytes.Buffer
+	osStdout, jsonOutput = &out, true
+	t.Cleanup(func() { osStdout = oldOut })
+	env := previewEnvironmentFixture("failed", false, "failed")
+	env.RepoFullName = "octo/feedback"
+	env.Feedback = &api.PreviewFeedback{OpenCount: 1, Threads: []api.PreviewFeedbackThread{{
+		Path: "/docs", Note: "Show the examples.", DeploymentID: "original-release", CommitSHA: strings.Repeat("a", 40),
+	}}}
+	env.Diagnosis = &api.PreviewEnvironmentDiagnosis{
+		CommitSHA: env.CommitSHA, Phase: "failed", VerificationStatus: "pending",
+		Failure: &api.PreviewEnvironmentFailure{ParentApp: "worker", Workload: "worker", Stage: "image_build",
+			DeploymentID: "failed-worker", LogsURL: "https://gregale.dev/dashboard/apps/pr-42-worker?deployment=failed-worker"},
+		NextAction: "Open the exact deployment logs.",
+	}
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("preview inspection sent %s", r.Method)
+		}
+		switch r.URL.Path {
+		case "/v1/preview/pr-42-web":
+			writeJSONTest(w, api.PreviewResourceResponse{App: api.AppResponse{ID: "preview-web",
+				Slug: "pr-42-web", PreviewOfSlug: "web", PreviewPRNumber: 42},
+				LatestDeployment: &api.DeploymentResponse{ID: "previous-head"},
+			})
+		case "/v1/preview/pr-42-web/environment":
+			writeJSONTest(w, env)
+		default:
+			t.Errorf("unexpected preview request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer backend.Close()
+	t.Setenv("FAAS_API", backend.URL)
+	if code := cmdPreviewShow([]string{"--pr", "42"}); code != 0 {
+		t.Fatalf("preview show by PR = %d", code)
+	}
+	var result previewSummary
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Environment == nil || !reflect.DeepEqual(result.Environment.Diagnosis, env.Diagnosis) || strings.Contains(out.String(), "previous-head") {
+		t.Fatalf("preview show by PR = %s", out.String())
+	}
+	out.Reset()
+	jsonOutput = false
+	if code := cmdPreviewShow([]string{"--pr", "42", "--app", "web"}); code != 0 ||
+		!strings.Contains(out.String(), "Failed stage: image_build") || !strings.Contains(out.String(), env.Diagnosis.Failure.LogsURL) {
+		t.Fatalf("preview show text = %d %s", code, out.String())
+	}
+	out.Reset()
+	if code := cmdPreviewShow([]string{"https://github.com/Octo/feedback/pull/42/files"}); code != 0 ||
+		!strings.Contains(out.String(), "1 unresolved") || !strings.Contains(out.String(), "original-release") ||
+		!strings.Contains(out.String(), "Show the examples.") {
+		t.Fatalf("PR URL preview feedback = %d %s", code, out.String())
+	}
+	out.Reset()
+	if code := cmdPreviewShow([]string{"https://github.com/another/feedback/pull/42", "--app", "web"}); code == 0 ||
+		strings.Contains(out.String(), "Show the examples.") {
+		t.Fatalf("different repository returned feedback = %d %s", code, out.String())
+	}
+}
+
 func TestRenderPreviewEnvironmentDetailsIncludesPerWorkloadDiffAndLinks(t *testing.T) {
 	oldOut := osStdout
 	var out bytes.Buffer
@@ -223,10 +294,10 @@ func TestPreviewEnvironmentLookupOnlyFallsBackOnNotFound(t *testing.T) {
 	}))
 	defer srv.Close()
 	client := api.NewClient(srv.URL, "test-token")
-	if got, err := previewEnvironmentForApp(context.Background(), client, api.AppResponse{Slug: "dev-web"}); err != nil || got != nil || requests.Load() != 0 {
+	if got, err := client.GetRecordedPreviewEnvironment(context.Background(), api.AppResponse{Slug: "dev-web"}); err != nil || got != nil || requests.Load() != 0 {
 		t.Fatalf("developer preview lookup = %+v, %v; requests = %d", got, err, requests.Load())
 	}
-	_, err := previewEnvironmentForApp(context.Background(), client, api.AppResponse{Slug: "pr-42-web", PreviewPRNumber: 42})
+	_, err := client.GetRecordedPreviewEnvironment(context.Background(), api.AppResponse{Slug: "pr-42-web", PreviewPRNumber: 42})
 	var apiErr *api.APIError
 	if !errors.As(err, &apiErr) || apiErr.Problem.Status != http.StatusForbidden {
 		t.Fatalf("error = %v, want forbidden API error", err)
@@ -510,4 +581,46 @@ func setPreviewTestAuth(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("FAAS_TOKEN", "test-token")
+}
+
+func TestPreviewRequestInspectsLinkedPR(t *testing.T) {
+	resetJSONOut(t)
+	setPreviewTestAuth(t)
+	root := t.TempDir()
+	if _, err := saveProjectContext(root, localProjectContext{Version: projectContextVersion, Project: "shop", App: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	const deployment = "11111111-1111-4111-8111-111111111111"
+	const path = "/ready?detail=1"
+	head, release := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var req api.PreviewInspection
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || r.Method != http.MethodPost ||
+			r.URL.Path != "/v1/apps/web/preview-request" || req.PRNumber != 42 || req.DeploymentID != "" ||
+			req.HTTPMethod() != http.MethodGet || req.Workload != "api" || req.Path != path || r.Header.Get("Idempotency-Key") != "" {
+			t.Errorf("unexpected preview request %s %+v (%v)", r.URL, req, err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		writeJSONTest(w, api.PreviewInspectionResult{PRNumber: 42, Method: http.MethodGet, PRHeadSHA: head,
+			Workload: "api", WorkloadApp: "shop-api", WorkloadAppID: "22222222-2222-4222-8222-222222222222",
+			PreviewRequestResult: api.PreviewRequestResult{RootSlug: "pr-42-web", CommitSHA: release, DeploymentID: deployment, Path: path, HTTPStatus: http.StatusOK, Body: "ready"}})
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("FAAS_API", server.URL)
+	oldOut := osStdout
+	var out bytes.Buffer
+	osStdout, jsonOutput = &out, true
+	t.Cleanup(func() { osStdout = oldOut })
+	if code := cmdPreview([]string{"request", path, "--pr", "42", "--workload", "api"}); code != 0 {
+		t.Fatalf("preview request exited %d", code)
+	}
+	var result api.PreviewInspectionResult
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil || result.DeploymentID != deployment ||
+		result.CommitSHA != release || result.PRHeadSHA != head || result.Workload != "api" || result.Body != "ready" || calls.Load() != 1 {
+		t.Fatalf("preview evidence = %s (%v), calls = %d", &out, err, calls.Load())
+	}
 }

@@ -44,7 +44,7 @@ func (o *WorkflowOrchestrator) WithAgents(agents WorkflowAgents) *WorkflowOrches
 // step. A definition that does not decode has none; initAndAdvanceRun fails
 // the run for it.
 func workflowRunHasAgentSteps(run *state.WorkflowRun) bool {
-	if !bytes.Contains(run.DefinitionSnapshot, []byte(`"agent"`)) {
+	if !bytes.Contains(run.DefinitionSnapshot, []byte(`"agent"`)) && !bytes.Contains(run.DefinitionSnapshot, []byte(`"sandbox"`)) {
 		return false
 	}
 	var spec api.WorkflowSpec

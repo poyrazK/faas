@@ -69,6 +69,20 @@ func TestEveryAppRouteIsReviewed(t *testing.T) {
 	}
 }
 
+func TestBucketSyncRoutesUseReviewedActions(t *testing.T) {
+	for pattern, want := range map[string]authz.OrgAction{
+		"GET /v1/apps/{slug}/buckets/{bucket}/objects/checksum":             authz.ReadObjectStorage,
+		"POST /v1/apps/{slug}/buckets/{bucket}/objects/sync-head":           authz.ReadObjectStorage,
+		"POST /v1/apps/{slug}/buckets/{bucket}/download-plan":               authz.ReadObjectStorage,
+		"POST /v1/apps/{slug}/buckets/{bucket}/download-plan/parts":         authz.ManageObjectStorage,
+		"POST /v1/apps/{slug}/buckets/{bucket}/download-plan/parts/release": authz.ManageObjectStorage,
+	} {
+		if got, ok := authz.ObjectStorageAction(pattern); !ok || got != want {
+			t.Errorf("%s requires %q (registered: %t), want %q", pattern, got, ok, want)
+		}
+	}
+}
+
 func appAddressed(path string) bool {
 	for _, prefix := range appAddressedPrefixes {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") || strings.HasPrefix(path, prefix+":") {

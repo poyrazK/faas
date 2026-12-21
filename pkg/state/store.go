@@ -377,6 +377,8 @@ var ErrRolloutAmbiguous = errors.New("state: rollouts are in progress in more th
 // The store applies all requested gates with the expected-step CAS, traffic
 // rebalance, rollout completion, and audit insert atomically.
 type CanaryAdvanceParams struct {
+	ComparisonAdvance   *api.ComparisonCanaryAdvanceGuard
+	ComparisonApproval  *ComparisonAdvanceExecutionClaim
 	ProfileGateOverride *api.ProfileGateOverride
 	ProfileGateDecision *api.ProfileCanaryGateDecision
 	// Only the worker may request a preplanned zero-traffic recovery.
@@ -576,6 +578,14 @@ const (
 	// Redis caches (their apps) than api.RedisCachesMax (ADR-20261116192126
 	// amendment 4).
 	QuotaErrorKindRedisCaches QuotaErrorKind = "redis_caches"
+	// QuotaErrorKindAuthApps counts Gregale Auth apps against
+	// api.ExemptAuthAppsPerAccount (ADR-20261206194000). Creation never
+	// reports it: an Auth app past the allowance is created as a plain app.
+	QuotaErrorKindAuthApps QuotaErrorKind = "auth_apps"
+	// QuotaErrorKindConsumerCredentialFields trips when an app would declare
+	// more than api.ConsumerCredentialFieldsMax consumer credential fields
+	// (ADR-20261206150000).
+	QuotaErrorKindConsumerCredentialFields QuotaErrorKind = "consumer_credential_fields"
 )
 
 type QuotaError struct {
@@ -605,6 +615,8 @@ func (e *QuotaError) Error() string {
 			return fmt.Sprintf("state: cron runs too often for the plan (limit=%d/hour, observed=%d/hour)", e.Limit, e.Observed)
 		}
 		return fmt.Sprintf("state: cron quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
+	case QuotaErrorKindConsumerCredentialFields:
+		return fmt.Sprintf("state: consumer credential field quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
 	case QuotaErrorKindRedisCaches:
 		return fmt.Sprintf("state: Redis cache quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
 	case QuotaErrorKindOpenAPIImports:
@@ -1636,6 +1648,8 @@ type Store interface {
 	// "non-revoked" filter matches the partial index
 	// api_keys_active_grace_idx; the query is O(1) per
 	// account in the common case. Returns 0 on a fresh account.
+	// Keys bound to an organization that owns its resources are left
+	// out: that organization's plan caps them.
 	//
 	// Issue #189 / IAM-5.
 	CountAPIKeys(ctx context.Context, accountID string) (int, error)
@@ -2650,6 +2664,7 @@ type Store interface {
 	ProjectEnvironmentBySlug(ctx context.Context, accountID, projectID, slug string) (ProjectEnvironment, error)
 	CreateProjectEnvironment(ctx context.Context, env ProjectEnvironment) (ProjectEnvironment, error)
 	UpdateProjectEnvironmentProtection(ctx context.Context, accountID, projectID, slug string, protected bool) (ProjectEnvironment, error)
+	UpdateProjectEnvironmentProtectionSettings(ctx context.Context, accountID, projectID, slug string, update ProjectEnvironmentProtectionUpdate) (ProjectEnvironment, error)
 	// DeleteProjectEnvironment removes an unprotected, non-production
 	// environment when it has no live releases. Scoped app variables and
 	// ordinary secrets plus related configuration/approval rows are removed;

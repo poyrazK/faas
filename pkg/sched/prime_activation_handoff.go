@@ -32,6 +32,12 @@ func (e *Engine) replayPrimeActivation(ctx context.Context, app state.App, dep s
 	if err := json.Unmarshal(dep.StageState, &stage); err != nil {
 		return false, err
 	}
+	if stage.HostingVerificationPending() {
+		// imaged is verifying the candidate it already has
+		// (ADR-20261219120000); another prime would replace the attempt it
+		// is about to promote.
+		return true, nil
+	}
 	if stage.Current == state.StageReadiness {
 		return true, nil
 	}

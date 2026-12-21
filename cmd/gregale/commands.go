@@ -657,7 +657,7 @@ const transportErrorCode = "transport_error"
 // commands tell the user to inspect deployment status before retrying.
 func submitsDeployments(path string) bool {
 	switch first, _, _ := strings.Cut(path, " "); first {
-	case "deploy", "start", "dev", "rollback", "init", "deploys", "deployment", "deployments", "traffic", "canary", "preview", "rollouts", "sites":
+	case "deploy", "start", "resume", "promote", "dev", "rollback", "init", "deploys", "deployment", "deployments", "traffic", "canary", "preview", "rollouts", "sites":
 		return true
 	}
 	switch path {
@@ -836,6 +836,20 @@ func renderAPIError(w io.Writer, e *APIError) {
 	}
 	if id := problemRequestID(p); id != "" {
 		_, _ = fmt.Fprintf(w, "  Request ID: %s\n", id)
+	}
+	if gate := p.PromotionBackupGate; gate != nil {
+		for _, blocker := range gate.Blockers {
+			_, _ = fmt.Fprintf(w, "  PostgreSQL %s: %s [%s]\n", blocker.DatabaseID, blocker.Status, blocker.Code)
+			for _, binding := range blocker.Bindings {
+				_, _ = fmt.Fprintf(w, "    %s / %s\n", binding.WorkloadSlug, binding.EnvironmentKey)
+			}
+			if blocker.Action != nil {
+				_, _ = fmt.Fprintf(w, "    %s\n", strings.Join(blocker.Action.CommandArgs, " "))
+			}
+		}
+	}
+	if check := p.PromotionSchemaCheck; check != nil {
+		renderPromotionSchemaObservation(w, "at admission", *check, true)
 	}
 	if p.BindingsCheck != nil {
 		for _, blocker := range p.BindingsCheck.Blockers {

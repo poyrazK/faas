@@ -37,7 +37,7 @@ func (m *MemStore) DispatchObjectMultipartPartMutation(ctx context.Context, b Ob
 }
 
 func (m *MemStore) DispatchObjectMultipartPartCopyMutation(ctx context.Context, b ObjectBucket, id string, part int32, token string, intent ObjectMultipartPartCopyIntent) (ObjectBucketMutation, error) {
-	if !validMultipartPartCopyIntent(intent) {
+	if !validMultipartPartCopyDispatch(b, token, intent) {
 		return ObjectBucketMutation{}, ErrConflict
 	}
 	return m.dispatchMultipartPart(ctx, b, id, part, token, &intent, nil)
@@ -61,6 +61,12 @@ func (m *MemStore) dispatchMultipartPart(ctx context.Context, b ObjectBucket, id
 	if !ok || d.dispatched || d.settled || !sameObjectMutationBucket(b, d.receipt.Bucket) || !sameObjectMutationBucket(b, m.objectBuckets[b.ID]) || u.AccountID != b.AccountID || u.AppID != b.AppID || u.BucketID != b.ID || u.State != ObjectMultipartActive || !u.ExpiresAt.After(m.clock()) || t.token != token || !t.unsafeUntil.After(m.clock()) {
 		return ObjectBucketMutation{}, ErrConflict
 	}
+	if authority := t.copySource; authority.BucketID != "" {
+		grant, _, err := m.resolveObjectS3CopySourceLocked(b.AccountID, authority.SubjectID, authority.BucketID, authority.Key)
+		if err != nil || grant.ID != authority.GrantID || grant.BucketID != b.ID {
+			return ObjectBucketMutation{}, ErrConflict
+		}
+	}
 	if intent != nil {
 		source := m.objectBuckets[intent.SourceBucketID]
 		if source.AccountID != b.AccountID || source.State != "ready" || source.BackendID != intent.SourceBackendID || source.BackendFingerprint != intent.SourceBackendFingerprint || source.PhysicalName != intent.SourcePhysicalName || u.Key != intent.DestinationKey || u.ProviderUploadID != intent.ProviderUploadID || intent.ExpectedSize > m.objectMultipartPartGrants[id][part] || (t.copySource.BucketID == "" && intent.SourceBucketID != b.ID) || (t.copySource.BucketID != "" && (intent.SourceBucketID != t.copySource.BucketID || intent.SourceKey != t.copySource.Key)) {
@@ -83,6 +89,16 @@ func (m *MemStore) dispatchMultipartPart(ctx context.Context, b ObjectBucket, id
 }
 
 func (m *MemStore) FinishObjectMultipartPartMutation(ctx context.Context, r ObjectBucketMutation) error {
+	return m.finishObjectMultipartPartMutation(ctx, r, false)
+}
+
+// FinishCancelledObjectMultipartPart settles the exact expired writer after
+// the caller has verified a durable owned-node cancellation.
+func (m *MemStore) FinishCancelledObjectMultipartPart(ctx context.Context, r ObjectBucketMutation) error {
+	return m.finishObjectMultipartPartMutation(ctx, r, true)
+}
+
+func (m *MemStore) finishObjectMultipartPartMutation(ctx context.Context, r ObjectBucketMutation, cancelled bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -92,16 +108,24 @@ func (m *MemStore) FinishObjectMultipartPartMutation(ctx context.Context, r Obje
 		return err
 	}
 
-	actual, ok := m.objectMutations[r.ID]
-	if !ok || r.ID == "" || r.MultipartPartWriterID != r.ID || r.UploadID != "" || r.MultipartUploadID != "" || actual.MultipartPartWriterID != r.ID || r.Kind != ObjectBucketMutationRequest || !sameObjectMutationBucket(r.Bucket, actual.Bucket) || !sameObjectMutationBucket(r.Bucket, m.objectBuckets[r.Bucket.ID]) {
+	if !validMultipartPartReceipt(r) || !sameObjectMutationBucket(r.Bucket, m.objectBuckets[r.Bucket.ID]) {
 		return ErrConflict
 	}
 	for key, d := range m.objectMultipartPartWriters {
-		if d.receipt.ID != r.ID {
+		if d.receipt.ID != r.ID || !sameObjectMutationBucket(r.Bucket, d.receipt.Bucket) || !d.dispatched {
 			continue
 		}
+		// A recovery worker may settle the exact owned write while the
+		// synchronous provider acknowledgement is still on its way back.
+		if !cancelled && d.settled && d.canProveOwnedPart() {
+			return nil
+		}
+		actual, ok := m.objectMutations[r.ID]
 		t := m.objectMultipartTransfers[key.upload][key.part]
-		if !d.dispatched || d.settled || t.token != key.token {
+		if !ok || actual.MultipartPartWriterID != r.ID || !sameObjectMutationBucket(r.Bucket, actual.Bucket) || d.settled || t.token != key.token {
+			return ErrConflict
+		}
+		if cancelled && (!d.ownedCopy() && !d.ownedPut() || t.unsafeUntil.IsZero() || t.unsafeUntil.After(m.clock())) {
 			return ErrConflict
 		}
 		d.settled = true

@@ -302,6 +302,10 @@ func runCmdInitWithSecrets(tpl, dest string, deploy bool, name, secretsFile stri
 			tpl, strings.Join(templates.ListedNames(), ", ")), initCmdDocsTopic)
 		return 1
 	}
+	if deploy && tpl == "coding-agent" {
+		PrintUsage(stderr, "coding-agent is a functions project. Initialize without --deploy and follow README.md to configure and deploy it.", initCmdDocsTopic)
+		return 1
+	}
 	if deploy && (templates.CategoryFor(tpl) == "operations" || templates.CategoryFor(tpl) == "durable-entities") {
 		PrintUsage(stderr, fmt.Sprintf("%s requires a local SDK bundle; initialize without --deploy, follow README.md, then deploy the prepared source", tpl), initCmdDocsTopic)
 		return 1
@@ -496,7 +500,7 @@ func docsURLForTemplate(name string) string {
 	case "hello-node", "hello-python", "hello-go", "customer-platform":
 		return deployFromSourceDocsURL
 	case "function-node", "function-python", "function-go", "function-node24", "function-python313", "function-rust", "ai-chat",
-		"agent-stateless-node", "agent-infinity-rust":
+		"coding-agent", "agent-stateless-node", "agent-infinity-rust":
 		return functionsDocsURL
 	case "cron-example", "cron-worker", "event-worker", "queue-worker", "slack-bot", "webhook-receiver":
 		return eventDrivenDocsURL
@@ -508,6 +512,8 @@ func docsURLForTemplate(name string) string {
 		return "https://gregale.dev/docs/durable-entity-development"
 	case "flags-node":
 		return "https://gregale.dev/docs/flags"
+	case "web-watch":
+		return "https://gregale.dev/docs/mcp-hosting#agent-web-watch"
 	case "data-api", "data-api-starter", "data-api-teams", "data-api-support-console":
 		return "https://gregale.dev/docs/data-api"
 	case "mcp-node", "mcp-node-tasks", "mcp-go", "mcp-go-tasks", "mcp-python", "mcp-python-tasks":
@@ -580,6 +586,9 @@ func requireTemplateSecretsBeforeFirstStart(ctx context.Context, apps interface 
 	if _, err := apps.GetApp(ctx, slug); !errors.As(err, &ae) || ae.Problem.Status != http.StatusNotFound {
 		return nil
 	}
+	if tpl == "web-watch" {
+		return fmt.Errorf("web-watch needs PostgreSQL before its first start. Run `gregale deploy --create-only --template web-watch --name %s --no-require-authn`, attach DATABASE_URL and MIGRATION_DATABASE_URL, then follow README.md to deploy and schedule checks", slug)
+	}
 	if binding != "" {
 		return fmt.Errorf("template %s needs a managed database binding (%s) before its first start, so nothing was deployed. As README.md \"Configure and deploy\" shows: reserve the app with `gregale deploy --create-only --path . --dockerfile --name %s`, run `gregale postgres attach <database> %s --access migration --env %s`, wait until `gregale postgres bindings get <binding-id>` reports ready (attach opens outbound TCP 5432), then deploy", tpl, binding, slug, slug, binding)
 	}
@@ -604,6 +613,11 @@ func validateTemplateSecrets(tpl string, pairs []secretsPair) error {
 	for _, key := range templateRequiredSecrets[tpl] {
 		if _, ok := present[key]; !ok || strings.TrimSpace(values[key]) == "" {
 			missing = append(missing, key)
+		}
+	}
+	if tpl == "web-watch" && len(missing) == 0 {
+		if len(strings.TrimSpace(values["WATCH_TOKEN"])) < 32 {
+			return errors.New("WATCH_TOKEN must contain at least 32 characters")
 		}
 	}
 	if tpl == "ai-chat" {
@@ -639,10 +653,15 @@ func nextStepsFor(tpl string) []string {
 	switch tpl {
 	case templates.PrivateNode:
 		return []string{"Review and deploy the internal app with gregale start <dest>."}
+	case "coding-agent":
+		return []string{
+			"cd <dest> && npm ci --ignore-scripts && npm test",
+			"npm run demo   # offline pull request review with simulated services",
+			"Follow README.md to configure sandbox access, GitHub and the model before running a live review.",
+		}
 	case "customer-operation-workflow-export":
 		return []string{
-			"Read <dest>/README.md and place the local SDK package at <dest>/packages/gregale-sdk.tgz.",
-			"cd <dest> && npm install --ignore-scripts && npm test",
+			"cd <dest> && npm install --ignore-scripts && npm test   # installs @gregale/sdk-node from npm",
 			"gregale operation validate --dir . --app <slug> --plan hobby",
 			"gregale operation types --dir . --app <slug> --plan hobby",
 			"Add `types --check` and `cd <dest> && npm run typecheck` to CI.",
@@ -652,8 +671,7 @@ func nextStepsFor(tpl string) []string {
 		}
 	case "customer-operation-job-export":
 		return []string{
-			"Read <dest>/README.md and place the local SDK package at <dest>/packages/gregale-sdk.tgz.",
-			"cd <dest> && npm install --ignore-scripts && npm test",
+			"cd <dest> && npm install --ignore-scripts && npm test   # installs @gregale/sdk-node from npm",
 			"Build and register Dockerfile.job as customer-export-job; wait for its image to become ready.",
 			"gregale operation validate --dir . --app <slug> --plan pro",
 			"gregale operation types --dir . --app <slug> --plan pro",
@@ -663,8 +681,7 @@ func nextStepsFor(tpl string) []string {
 		}
 	case "customer-operation-export":
 		return []string{
-			"Read <dest>/README.md and place the local SDK package at <dest>/packages/gregale-sdk.tgz.",
-			"cd <dest> && npm install --ignore-scripts && npm test",
+			"cd <dest> && npm install --ignore-scripts && npm test   # installs @gregale/sdk-node from npm",
 			"gregale operation validate --dir . --app <slug> --plan hobby",
 			"gregale operation types --dir . --app <slug> --plan hobby",
 			"Add `types --check` and `cd <dest> && npm run typecheck` to CI.",
@@ -773,6 +790,16 @@ func nextStepsFor(tpl string) []string {
 			"Create the Data API with your application JWT issuer, then automate changes:",
 			"  gregale data-api sync notes-data --config data-api.json",
 			"The scaffold includes versioned migrations, two-user RLS checks and application CI.",
+		}
+	case "web-watch":
+		return []string{
+			"Create a 0600 secrets file outside the project with a random WATCH_TOKEN (at least 32 characters).",
+			"  gregale deploy --create-only --template web-watch --name <slug> --no-require-authn",
+			"  gregale postgres attach <database> <slug> --access read_write --env DATABASE_URL",
+			"  gregale postgres attach <database> <slug> --access migration --env MIGRATION_DATABASE_URL",
+			"  cd <dest> && gregale deploy --source=worktree --name <slug> --secrets-file <secrets-file> --no-require-authn",
+			"  gregale cron create --app <slug> --schedule '* * * * *' --path /tick --skip-if-running",
+			"Connect to /mcp with the WATCH_TOKEN bearer. See README.md for search, webhooks and cron limits.",
 		}
 	case "rest-api-postgres", "rest-api-postgres-python":
 		return []string{

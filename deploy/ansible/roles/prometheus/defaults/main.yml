@@ -40,6 +40,10 @@ prom_data_dir: /var/lib/prometheus
 # even on supported Prometheus releases.
 prom_exemplar_max_size: 100000
 
+# Operators enable this after starting the local replication exporter.
+prom_s3_replication_metrics_enabled: false
+prom_s3_replication_metrics_port: 9416
+
 # The control-plane Prometheus discovers active compute gateway listeners from
 # apid's loopback registry endpoint. This is intentionally a URL, not an
 # inventory-derived target list, so node add/drain/replace operations converge
@@ -51,6 +55,9 @@ prom_compute_builderd_discovery_url: "http://127.0.0.1:9101/v1/internal/metrics/
 prom_compute_node_discovery_url: "http://127.0.0.1:9101/v1/internal/metrics/node-targets"
 prom_compute_realtimed_discovery_url: "http://127.0.0.1:9101/v1/internal/metrics/realtimed-targets"
 prom_compute_schedd_discovery_url: "http://127.0.0.1:9101/v1/internal/metrics/schedd-targets"
+# Connection-survival ADR: forwardd on nodes that publish forward_target_url
+# (forwardd_overlay_enabled); empty until a node does.
+prom_compute_forwardd_discovery_url: "http://127.0.0.1:9101/v1/internal/metrics/forwardd-targets"
 # ADR-1343 §5: scraped only while the cell runs the app edge on its compute
 # nodes (faas_edge_on_compute_nodes).
 prom_compute_edge_discovery_url: "http://127.0.0.1:9101/v1/internal/metrics/gatewayd-public-edge-targets"
@@ -179,6 +186,11 @@ prom_targets:
     # Managed, or installed by hand (the unit exists): a running gateway is
     # always scraped (object storage audit OS-10).
     enabled: "{{ (faas_object_storage_gateway_managed | default(false) | bool) or (prom_s3_gateway_unit.stat.exists | default(false) | bool) }}"
+  - job: s3-replication
+    host: 127.0.0.1
+    port: "{{ prom_s3_replication_metrics_port }}"
+    box_roles: [control-plane, single-box]
+    enabled: "{{ prom_s3_replication_metrics_enabled | bool }}"
   - job: livequeryd
     host: 127.0.0.1
     port: 9471

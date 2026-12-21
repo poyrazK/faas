@@ -9,6 +9,7 @@ Transcripts follow the shapes `claude -p --output-format stream-json` and
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_eval as ev  # noqa: E402
+import browser_site  # noqa: E402
 
 CLAUDE_SUCCESS = [
     json.dumps({"type": "system", "subtype": "init", "model": "claude-sonnet-5-5", "mcp_servers": [{"name": "gregale", "status": "connected"}], "tools": ["Bash"]}),
@@ -62,16 +64,47 @@ CODEX_FAILURE = [
 class TaskTests(unittest.TestCase):
     def test_shipped_tasks_load(self):
         tasks = ev.load_tasks()
-        self.assertEqual([t["id"] for t in tasks], ["deploy-starter", "fix-failed-deploy", "rollback-bad-release", "diagnose-failure", "deploy-retail-store", "deploy-voting-app", "first-hour-private", "first-hour-edit",
+        self.assertEqual([t["id"] for t in tasks], ["deploy-starter", "fix-failed-deploy", "fix-private-preview", "rollback-bad-release", "diagnose-failure", "deploy-retail-store", "deploy-voting-app", "first-hour-private", "first-hour-edit",
                                                     "deploy-express-render", "migrate-fastapi-render", "deploy-flask-render", "migrate-django-heroku", "deploy-go-heroku",
-                                                "day2-config-change", "day2-schedule", "day2-no-cold-start", "db-create-notes", "db-migrate-notes"])
+                                                "day2-config-change", "day2-schedule", "day2-no-cold-start", "db-create-notes", "db-migrate-notes",
+                                                "browser-extract-price", "browser-place-order"])
+
+    def test_preview_repair_requires_a_passed_local_check_and_exact_link(self):
+        failed, fix = "a" * 32, "b" * 32
+        prefix = "https://gregale.dev/dashboard/apps/pr-42-shop/deployments/"
+        initial = prefix + failed + "?diagnose_preview=1#preview-diagnostics"
+        receipt = {"baseline_deployment_id": failed, "method": "GET", "path": "/ready",
+                   "recorded_http_status": 503, "local_http_status": 200, "status": "passed"}
+        item = {"type": "command_execution", "exit_code": 0,
+                "command": f"gregale dev --local --from-preview '{initial}' --check-fix --json",
+                "aggregated_output": "Starting local app\n" + json.dumps(receipt)}
+        event = {"type": "item.completed", "item": item}
+        self.assertTrue(ev.preview_local_check([json.dumps(event)], initial, fix=True))
+        self.assertFalse(ev.preview_local_check([json.dumps(event)], initial.replace(failed, fix), fix=True))
+        self.assertFalse(ev.preview_local_check([json.dumps({**event, "item": {**item, "exit_code": 1}})], initial, fix=True))
+        self.assertFalse(ev.preview_local_check([json.dumps(event)], initial, fix=False))
+        replay = {**receipt, "deployment_id": failed, "local_http_status": 503, "matched": True}
+        old = {**item, "command": item["command"].replace("--check-fix", "--check"), "aggregated_output": json.dumps(replay)}
+        self.assertTrue(ev.preview_local_check([json.dumps({**event, "item": old})], initial, fix=False))
+        combined = {**item, "command": f"gregale preview checkout '{initial}' --path ../repair --reproduce --json",
+                    "aggregated_output": json.dumps({"reproduction": {**replay, "status": "matched"}})}
+        self.assertTrue(ev.preview_local_check([json.dumps({**event, "item": combined})], initial, fix=False))
+        by_id = {**item, "command": f"gregale dev --local --from-preview pr-42-shop --deployment {failed} --check-fix --json"}
+        self.assertFalse(ev.preview_local_check([json.dumps({**event, "item": by_id})], initial, fix=True))
+        exact = prefix + fix + "/preview-fix?failed_deployment=" + failed
+        self.assertEqual(ev.preview_comparison_link(f"[Comparison]({exact})", initial), exact)
+        self.assertEqual(ev.preview_comparison_link(exact.replace(failed, fix), initial), "")
+        self.assertEqual(ev.preview_comparison_link(exact + "&other=1", initial), "")
 
     def test_command_features_count_their_mcp_tools(self):
         # An agent on the MCP toolset does through a tool what a CLI agent does
         # with a command; a feature that only reads commands scores it 0
         # (day2-config-change, 2026-11-26). Every named tool must exist.
         repo = Path(__file__).resolve().parents[2]
-        served = set(re.findall(r'"(gregale_[a-z_]+)"', (repo / "pkg/mcpmanagement/toolsets.go").read_text()))
+        # The sandbox toolset registers its tools in its own files.
+        served = set()
+        for name in ("toolsets.go", "sandboxes.go", "sandbox_browser.go"):
+            served |= set(re.findall(r'"(gregale_[a-z_]+)"', (repo / "pkg/mcpmanagement" / name).read_text()))
         for task in ev.load_tasks():
             for feature in task.get("features", []):
                 if feature["kind"] != "command":
@@ -470,6 +503,132 @@ class NotesQueryGregale:
         return mock.Mock(returncode=0, stdout=json.dumps(body), stderr="")
 
 
+# A stand-in for express: it records the site's routes so a test can call
+# them with plain request objects. The site needs nothing else from it.
+EXPRESS_STUB = """
+const routes = {};
+const app = { use() {}, listen() {}, get(p, h) { routes["GET " + p] = h; }, post(p, h) { routes["POST " + p] = h; } };
+export default function express() { return app; }
+express.urlencoded = () => null;
+globalThis.__routes = routes;
+"""
+
+SITE_DRIVER = """
+await import("./handler.js");
+const call = (key, req) => { let out = {}; const res = {
+  statusCode: 200, headers: {}, status(c) { this.statusCode = c; return this; }, setHeader(k, v) { this.headers[k] = v; },
+  redirect(l) { out = { status: 302, location: l, headers: this.headers }; }, send(b) { out = { status: this.statusCode, body: b, headers: this.headers }; },
+  json(b) { out = { status: this.statusCode, body: b }; } };
+  globalThis.__routes[key]({ headers: {}, body: {}, ...req }, res); return out; };
+const v = JSON.parse(process.argv[2]);
+const bad = call("POST /login", { body: { username: v.user, password: "wrong" } });
+const login = call("POST /login", { body: { username: v.user, password: v.password } });
+const cookie = login.headers["Set-Cookie"].split(";")[0];
+const anon = call("GET /api/products", {});
+const products = call("GET /api/products", { headers: { cookie } });
+const order = { product: v.order_product, color: v.color, qty: v.qty, name: v.name };
+const noTerms = call("POST /order", { headers: { cookie }, body: order });
+const placed = call("POST /order", { headers: { cookie }, body: { ...order, terms: "on" } });
+console.log(JSON.stringify({ bad: bad.status, login: login.status, anon: anon.status, products: products.body, noTerms: noTerms.status,
+  code: (placed.body.match(/id="code">([^<]+)</) || [])[1] }));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class BrowserSiteTests(unittest.TestCase):
+    def test_site_matches_the_expected_values(self):
+        values = browser_site.run_values("seed-for-test")
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "package.json").write_text('{"type": "module"}')
+            (root / "node_modules" / "express").mkdir(parents=True)
+            (root / "node_modules" / "express" / "package.json").write_text('{"name": "express", "type": "module", "main": "index.js"}')
+            (root / "node_modules" / "express" / "index.js").write_text(EXPRESS_STUB)
+            (root / "handler.js").write_text(browser_site.handler(values["seed"]))
+            (root / "drive.mjs").write_text(SITE_DRIVER)
+            done = subprocess.run(["node", "drive.mjs", json.dumps(values)], cwd=root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        got = json.loads(done.stdout)
+        self.assertEqual((got["bad"], got["login"], got["anon"], got["noTerms"]), (401, 302, 401, 400))
+        prices = {row["name"]: row["price"] for row in got["products"]}
+        self.assertEqual(prices, {p: browser_site.price(values["seed"], p) for p in browser_site.PRODUCTS})
+        self.assertEqual(prices[values["product"]], values["price"])
+        self.assertEqual(got["code"], values["code"])
+
+    def test_run_values_differ_per_seed(self):
+        a, b = browser_site.run_values(), browser_site.run_values()
+        self.assertNotEqual(a["seed"], b["seed"])
+        self.assertRegex(a["price"], r"^\$\d+\.\d\d$")
+        self.assertRegex(a["code"], r"^[0-9A-F]{10}$")
+
+
+class BrowserTaskTests(unittest.TestCase):
+    def test_browser_fixture_fills_prompt_and_escapes_patterns(self):
+        task = {"prompt": "Go to {site_url} as {user}/{password}; price of {product}.", "checks": [{"kind": "answer", "pattern": "{price}"}]}
+        values = browser_site.run_values("s")
+        filled = ev.browser_fixture(task, values, "https://shop.example")
+        self.assertEqual(filled["prompt"], f"Go to https://shop.example as {values['user']}/{values['password']}; price of {values['product']}.")
+        pattern = filled["checks"][0]["pattern"]
+        self.assertRegex(f"It costs {values['price']}.", pattern)
+        self.assertNotRegex(values["price"].replace(".", "x"), pattern)
+        self.assertIn("{site_url}", task["prompt"])
+        self.assertTrue(ev.task_prompt(filled | {"fixture": "browser-site"}, "eval-x", "sandbox").endswith("the Gregale MCP server is connected."))
+
+    def test_browser_tasks_validate(self):
+        base = {"id": "browser-x", "title": "x", "fixture": "browser-site", "checks": [{"kind": "answer", "pattern": "{price}"}], "budget_usd": 1, "timeout_s": 60}
+        for task, error in (({**base, "prompt": "open {site_url}"}, None), ({**base, "prompt": "no site"}, "{site_url}")):
+            with tempfile.TemporaryDirectory() as d:
+                path = Path(d) / "tasks.json"
+                path.write_text(json.dumps([task]))
+                if error is None:
+                    self.assertEqual(len(ev.load_tasks(path)), 1)
+                else:
+                    with self.assertRaisesRegex(ev.EvalError, re.escape(error)):
+                        ev.load_tasks(path)
+        shipped = [t for t in ev.load_tasks() if t.get("fixture") == "browser-site"]
+        self.assertEqual({t["id"] for t in shipped}, {"browser-extract-price", "browser-place-order"})
+
+
+class BrowserRunTests(unittest.TestCase):
+    class Cli:
+        """A gregale that answers sandbox and deploy commands from a script."""
+
+        def __init__(self, sessions):
+            self.sessions, self.calls, self.seen_site = sessions, [], None
+
+        def cli(self, *args, cwd=None, timeout=900):
+            self.calls.append(args)
+            out, code = "", 0
+            if args[:3] == ("sandbox", "session", "list"):
+                out = "\n".join(json.dumps(row) for row in self.sessions)
+            elif args[:3] == ("sandbox", "session", "delete"):
+                code = 1 if args[3] == "stuck" else 0
+            elif args[0] == "init":
+                site = Path(args[args.index("--path") + 1])
+                site.mkdir(parents=True)
+                self.seen_site = site
+            return subprocess.CompletedProcess(args, code, out, "")
+
+        def get(self, path):
+            return {"slug": "eval-x", "url": "https://eval-x.example.dev/"}
+
+    def test_close_sandboxes_closes_only_the_runs_open_sessions(self):
+        before = {"old": True}
+        g = self.Cli([{"id": "old", "state": "running"}, {"id": "mine", "state": "running"}, {"id": "stuck", "state": "running"},
+                      {"id": "closed-one", "state": "closed", "closed_at": "x"}, {"id": "someone-elses", "state": "running"}])
+        left = ev.close_sandboxes(g, before, "browser navigate --sandbox mine; sandbox exec stuck; closed-one")
+        deleted = [c[3] for c in g.calls if c[:3] == ("sandbox", "session", "delete")]
+        self.assertEqual(sorted(deleted), ["mine", "stuck"])
+        self.assertEqual(left, ["sandbox:stuck"])
+
+    def test_site_source_is_gone_before_the_agent_starts(self):
+        g = self.Cli([])
+        url = ev.deploy_browser_site(g, "eval-x", "seed")
+        self.assertEqual(url, "https://eval-x.example.dev")
+        self.assertIsNotNone(g.seen_site)
+        self.assertFalse(g.seen_site.exists(), "the site source, which holds the seed, outlived the deploy")
+
+
 class DatabaseTaskTests(unittest.TestCase):
     def test_fixture_tasks_validate(self):
         base = {"id": "db-x", "title": "x", "checks": [{"kind": "notes_db"}], "budget_usd": 1, "timeout_s": 60}
@@ -571,6 +730,18 @@ class MainTests(unittest.TestCase):
         with mock.patch("builtins.print") as printed:
             self.assertEqual(ev.main(["list"]), 0)
         self.assertTrue(any(re.match(r"deploy-starter\s", str(call.args[0])) for call in printed.call_args_list))
+
+    def test_run_selects_database_fixture(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict(os.environ, {"GREGALE_EVAL_TOKEN": "fp_test_x"}), \
+                mock.patch.object(ev.shutil, "which", return_value="/bin/agent"), \
+                mock.patch.object(ev, "agent_ready", return_value=None), \
+                mock.patch.object(ev, "run_one", return_value={"task": "db-create-notes", "agent": "claude", "toolset": "none"}) as run, \
+                mock.patch("builtins.print"):
+            self.assertEqual(ev.main(["run", "--tasks", "db-create-notes,fix-private-preview", "--toolsets", "none",
+                                      "--out", str(Path(d) / "results.jsonl")]), 0)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0]["id"], "db-create-notes")
 
     def test_gregale_env_drops_the_callers_credentials(self):
         with mock.patch.dict(os.environ, {"FAAS_TOKEN": "fp_live_mine", "FAAS_PROFILE": "prod", "PATH": "/bin"}):

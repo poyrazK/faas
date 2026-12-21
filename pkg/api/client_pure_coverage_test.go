@@ -41,6 +41,22 @@ func TestCacheRefreshRecheckSelectsExtendedHeaderTimeout(t *testing.T) {
 	}
 }
 
+func TestSandboxJobSnapshotAdmissionHTTPUsesVerificationBudget(t *testing.T) {
+	client := NewClientWithDeployTimeout("https://example.test", "", time.Minute).SetCompletionCache(nil)
+	if got := client.sandboxJobAdmissionHTTP(false); got != client.http {
+		t.Fatal("a repository job changed the default client")
+	}
+	snapshotHTTP := client.sandboxJobAdmissionHTTP(true)
+	transport := snapshotHTTP.Transport.(agentReasonTransport).next.(*http.Transport)
+	if snapshotHTTP.Timeout <= SandboxJobSnapshotVerifyTimeout || transport.ResponseHeaderTimeout != snapshotHTTP.Timeout {
+		t.Fatalf("snapshot timeout = %s, header timeout = %s", snapshotHTTP.Timeout, transport.ResponseHeaderTimeout)
+	}
+	explicit := NewClientWithRequestTimeout("https://example.test", "", time.Minute).SetCompletionCache(nil)
+	if got := explicit.sandboxJobAdmissionHTTP(true); got != explicit.http {
+		t.Fatal("snapshot admission changed the caller's explicit timeout")
+	}
+}
+
 func TestNewClient_BaseFields(t *testing.T) {
 	c := NewClient("https://api.example.com", "tok-1")
 	if c.BaseURL() != "https://api.example.com" {

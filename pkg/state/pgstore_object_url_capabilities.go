@@ -2,10 +2,12 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -13,8 +15,46 @@ import (
 )
 
 var _ ObjectURLCapabilityStore = (*PgStore)(nil)
+var _ ReplicaRecoveryURLStore = (*PgStore)(nil)
 
-func (s *PgStore) DispatchObjectURLUpload(ctx context.Context, account, bucket, id string) (ObjectUploadCompletion, error) {
+type replicaRecoveryURLAudit struct {
+	appID string
+	actor string
+	proof api.ObjectRecoveryReadProof
+}
+
+func (s *PgStore) IssueReplicaRecoveryURL(ctx context.Context, c ObjectS3Credential, appID, actor string,
+	proof api.ObjectRecoveryReadProof, p api.ObjectStoragePolicy,
+) error {
+	if c.URL == nil || actor == "" {
+		return ErrConflict
+	}
+	req := api.ObjectRecoverySignRequest{ObjectSignRequest: c.URL.Request, Recovery: &proof}
+	if !req.ValidRecoveryRead() || c.Permission != ObjectBucketPermissionRead {
+		return ErrConflict
+	}
+	_, _, err := s.issueObjectURLCredential(ctx, c, ObjectUploadCompletion{}, p, &replicaRecoveryURLAudit{
+		appID: appID, actor: actor, proof: proof,
+	})
+	return err
+}
+
+func (s *PgStore) StartPostgresBackupURLUpload(ctx context.Context, account, bucket, id, stagingToken string) (ObjectUploadCompletion, error) {
+	row, err := sqlc.New().StartPostgresBackupURLUpload(ctx, s.pool, sqlc.StartPostgresBackupURLUploadParams{
+		ReceiptID: mustPgUUID(id), AccountID: mustPgUUID(account), BucketID: mustPgUUID(bucket),
+		BackupLabel: ObjectPostgresBackupURLLabel, TransferSeconds: int32(api.ObjectPostgresBackupTransferTimeout / time.Second),
+		StagingToken: stagingToken,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ObjectUploadCompletion{}, ErrConflict
+	}
+	if err != nil {
+		return ObjectUploadCompletion{}, mapErr(err)
+	}
+	return objectTrackedUploadFromSQL(row)
+}
+
+func (s *PgStore) DispatchObjectURLUpload(ctx context.Context, account, bucket, id, stagingToken string) (ObjectUploadCompletion, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return ObjectUploadCompletion{}, err
@@ -27,7 +67,10 @@ func (s *PgStore) DispatchObjectURLUpload(ctx context.Context, account, bucket, 
 		}
 		return ObjectUploadCompletion{}, mapErr(err)
 	}
-	row, err := q.ObjectTrackedUploadDispatch(ctx, tx, sqlc.ObjectTrackedUploadDispatchParams{ID: mustPgUUID(id), AccountID: mustPgUUID(account), BucketID: mustPgUUID(bucket), RetrySeconds: int32(api.ObjectUploadRecoveryRetry / time.Second)})
+	row, err := q.ObjectTrackedUploadDispatch(ctx, tx, sqlc.ObjectTrackedUploadDispatchParams{
+		ID: mustPgUUID(id), AccountID: mustPgUUID(account), BucketID: mustPgUUID(bucket),
+		RetrySeconds: int32(api.ObjectUploadRecoveryRetry / time.Second), StagingToken: stagingToken,
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ObjectUploadCompletion{}, ErrConflict
@@ -48,6 +91,12 @@ func optionalURLUUID(id string) pgtype.UUID {
 }
 
 func (s *PgStore) IssueObjectURLCredential(ctx context.Context, c ObjectS3Credential, receipt ObjectUploadCompletion, p api.ObjectStoragePolicy) (ObjectS3Credential, ObjectUploadCompletion, error) {
+	return s.issueObjectURLCredential(ctx, c, receipt, p, nil)
+}
+
+func (s *PgStore) issueObjectURLCredential(ctx context.Context, c ObjectS3Credential, receipt ObjectUploadCompletion,
+	p api.ObjectStoragePolicy, recovery *replicaRecoveryURLAudit,
+) (ObjectS3Credential, ObjectUploadCompletion, error) {
 	if !receipt.Protection.ValidInput() || receipt.VerifiedProtection != "" || receipt.EncryptionDefaultRevision != 0 || !validObjectURLCredential(c, receipt, time.Now()) {
 		return ObjectS3Credential{}, ObjectUploadCompletion{}, ErrConflict
 	}
@@ -62,6 +111,11 @@ func (s *PgStore) IssueObjectURLCredential(ctx context.Context, c ObjectS3Creden
 	}
 	if _, err = q.ObjectURLCredentialLockBucket(ctx, tx, sqlc.ObjectURLCredentialLockBucketParams{ID: mustPgUUID(c.BucketID), AccountID: mustPgUUID(c.AccountID)}); err != nil {
 		return ObjectS3Credential{}, ObjectUploadCompletion{}, mapErr(err)
+	}
+	if recovery != nil {
+		if err := s.recordReplicaRecoveryURLTx(ctx, tx, c, *recovery); err != nil {
+			return ObjectS3Credential{}, ObjectUploadCompletion{}, err
+		}
 	}
 	if proof := c.URL.JobArtifact; proof != nil {
 		timelines, err := q.ObjectStorageTimelines(ctx, tx)
@@ -123,6 +177,33 @@ func (s *PgStore) IssueObjectURLCredential(ctx context.Context, c ObjectS3Creden
 		return ObjectS3Credential{}, ObjectUploadCompletion{}, mapErr(err)
 	}
 	return out, receipt, nil
+}
+
+func (s *PgStore) recordReplicaRecoveryURLTx(ctx context.Context, tx pgx.Tx, c ObjectS3Credential, recovery replicaRecoveryURLAudit) error {
+	req, proof := c.URL.Request, recovery.proof
+	_, err := sqlc.New().ObjectReplicaRecoveryReadHead(ctx, tx, sqlc.ObjectReplicaRecoveryReadHeadParams{
+		PolicyID: mustPgUUID(proof.PolicyID), AccountID: mustPgUUID(c.AccountID), AppID: mustPgUUID(recovery.appID),
+		BucketID: mustPgUUID(c.BucketID), ObjectKey: req.Key, SourceVersionID: mustPgUUID(proof.SourceVersionID),
+		TargetVersionID: mustPgUUID(req.VersionID), Etag: proof.ETag, Sha256: proof.SHA256, SizeBytes: proof.SizeBytes,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrConflict
+	}
+	if err != nil {
+		return mapErr(err)
+	}
+	data, err := json.Marshal(map[string]any{
+		"policy_id": proof.PolicyID, "app_id": recovery.appID, "bucket_id": c.BucketID,
+		"key": req.Key, "version_id": req.VersionID, "expires_at": c.URL.ExpiresAt,
+	})
+	if err != nil {
+		return err
+	}
+	accountID := uuid.MustParse(c.AccountID)
+	return s.insertAuditLogTx(ctx, tx, AuditLog{
+		ID: uuid.MustParse(c.ID), Kind: "object_storage.replica_recovery_read_issued",
+		AccountID: &accountID, Actor: recovery.actor, ReceivedAt: time.Now().UTC(), Data: data,
+	})
 }
 
 func insertObjectURLCredentialSQL(ctx context.Context, tx pgx.Tx, c ObjectS3Credential) (ObjectS3Credential, error) {

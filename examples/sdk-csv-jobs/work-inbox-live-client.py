@@ -6,7 +6,7 @@ import sys
 from contextlib import aclosing
 
 import httpx
-from faas_sdk.preview import (
+from gregale.preview import (
     LiveWorkInboxError,
     RealtimeWebSocketSession,
     realtime_live_work_inbox_source,

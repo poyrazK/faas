@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -35,19 +36,13 @@ func cmdProjectsEnvironmentChanges(args []string) int {
 	}
 }
 
-// environmentChangeTarget checks the project and environment positionals,
-// and the change id when want is 3.
-func environmentChangeTarget(positional []string, want int, usage string) bool {
-	if len(positional) != want || !api.ValidProjectSlug(positional[0]) || !api.ValidProjectEnvironmentSlug(positional[1]) ||
-		want == 3 && strings.TrimSpace(positional[2]) == "" {
-		PrintUsage(os.Stderr, usage, "projects environments")
-		return false
-	}
-	return true
+func validEnvironmentChangeTarget(project, environment string) bool {
+	return api.ValidProjectSlug(project) && api.ValidProjectEnvironmentSlug(environment)
 }
 
 func cmdEnvironmentChangeList(args []string) int {
-	if !environmentChangeTarget(args, 2, "usage: gregale environment change list <project-slug> <environment-slug>") {
+	if len(args) != 2 || !validEnvironmentChangeTarget(args[0], args[1]) {
+		PrintUsage(os.Stderr, "usage: gregale environment change list <project-slug> <environment-slug>", "projects environments")
 		return 1
 	}
 	client, err := authedClient()
@@ -75,14 +70,26 @@ func cmdEnvironmentChangeList(args []string) int {
 }
 
 func cmdEnvironmentChangeGet(args []string) int {
-	if !environmentChangeTarget(args, 3, "usage: gregale environment change get <project-slug> <environment-slug> <change-id>") {
+	flags, positional := splitArgsForFlags(args, "wait")
+	fs := newFlagSet("environment-change-get", flag.ContinueOnError)
+	wait := fs.Bool("wait", false, "wait until the change is decided or expires")
+	timeout := fs.Duration("timeout", 0, "with --wait, stop waiting after this long (default: until the change expires)")
+	if err := fs.Parse(flags); err != nil || len(positional) != 3 || !validEnvironmentChangeTarget(positional[0], positional[1]) || strings.TrimSpace(positional[2]) == "" {
+		PrintUsage(os.Stderr, "usage: gregale environment change get <project-slug> <environment-slug> <change-id> [--wait [--timeout D]]", "projects environments")
 		return 1
+	}
+	if *timeout != 0 && !*wait {
+		return printErr("Invalid flags", fmt.Errorf("--timeout needs --wait"))
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	c, err := client.GetEnvironmentChange(context.Background(), args[0], args[1], args[2])
+	ctx := context.Background()
+	c, err := client.GetEnvironmentChange(ctx, positional[0], positional[1], positional[2])
+	if err == nil && *wait {
+		c, err = waitEnvironmentChange(ctx, client, c, *timeout, environmentChangePollInterval)
+	}
 	if err != nil {
 		return printErr("Could not read the held change", err)
 	}
@@ -90,13 +97,57 @@ func cmdEnvironmentChangeGet(args []string) int {
 		return jsonOut(writeJSON(c))
 	}
 	printEnvironmentChange(c)
+	if *wait && c.State == api.EnvironmentChangePending {
+		return 3
+	}
 	return 0
+}
+
+// environmentChangePollInterval is how often --wait reads a held change.
+var environmentChangePollInterval = 5 * time.Second
+
+// waitEnvironmentChange polls c until it is no longer pending, it expires,
+// or timeout passes (0 waits until it expires). The pending change is
+// returned when the wait times out.
+func waitEnvironmentChange(ctx context.Context, client *Client, c api.EnvironmentChange, timeout, every time.Duration) (api.EnvironmentChange, error) {
+	deadline := c.ExpiresAt
+	if timeout > 0 && time.Now().Add(timeout).Before(deadline) {
+		deadline = time.Now().Add(timeout)
+	}
+	if !jsonOutput && c.State == api.EnvironmentChangePending {
+		PrintProgress(osStderr, "waiting for an owner or admin to decide change %s (until %s)", c.ID, deadline.Local().Format(time.DateTime))
+	}
+	for c.State == api.EnvironmentChangePending && time.Now().Before(deadline) {
+		time.Sleep(min(every, time.Until(deadline)))
+		next, err := client.GetEnvironmentChange(ctx, c.Project, c.Environment, c.ID)
+		if err != nil {
+			return c, err
+		}
+		c = next
+	}
+	return c, nil
 }
 
 func printEnvironmentChange(c api.EnvironmentChange) {
 	_, _ = fmt.Fprintf(osStdout, "%s\n  kind: %s\n  state: %s\n  environment: %s/%s\n", c.ID, c.Kind, c.State, c.Project, c.Environment)
 	if c.App != "" {
 		_, _ = fmt.Fprintf(osStdout, "  app: %s\n", c.App)
+	}
+	if c.RollbackTo != "" {
+		_, _ = fmt.Fprintf(osStdout, "  rollback to: %s\n", c.RollbackTo)
+	}
+	if heldRequestKind(c.Kind) {
+		var req struct {
+			Method string   `json:"method"`
+			Path   string   `json:"path"`
+			Keys   []string `json:"keys"`
+		}
+		if json.Unmarshal(c.Summary, &req) == nil && req.Method != "" {
+			_, _ = fmt.Fprintf(osStdout, "  request: %s %s\n", req.Method, req.Path)
+			if len(req.Keys) > 0 {
+				_, _ = fmt.Fprintf(osStdout, "  names: %s\n", strings.Join(req.Keys, ", "))
+			}
+		}
 	}
 	if c.Deployment != "" {
 		_, _ = fmt.Fprintf(osStdout, "  release: %s\n", c.Deployment)
@@ -135,7 +186,11 @@ func cmdEnvironmentChangeDecide(args []string, approve bool) int {
 	if approve {
 		usage += " [--no-start]"
 	}
-	if err := fs.Parse(flags); err != nil || !environmentChangeTarget(positional, 3, usage) {
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	if len(positional) != 3 || !validEnvironmentChangeTarget(positional[0], positional[1]) || strings.TrimSpace(positional[2]) == "" {
+		PrintUsage(os.Stderr, usage, "projects environments")
 		return 1
 	}
 	if !approve && strings.TrimSpace(*comment) == "" {
@@ -152,11 +207,12 @@ func cmdEnvironmentChangeDecide(args []string, approve bool) int {
 	}
 	out := environmentChangeDecision{Change: decided.Change}
 	var startErr error
-	if approve && !*noStart && decided.Change.Kind == "deploy" && decided.Change.Deployment != "" {
-		if _, startErr = client.PromoteDeploymentWithBindings(ctx, decided.Change.Deployment, api.BindingPromotionRequest{}); startErr == nil {
-			out.Started = true
-		} else {
-			out.StartError = startErr.Error()
+	if approve && !*noStart {
+		if started, err := startApprovedChange(ctx, client, decided.Change); started || err != nil {
+			out.Started, startErr = err == nil, err
+			if err != nil {
+				out.StartError = err.Error()
+			}
 		}
 	}
 	if jsonOutput {
@@ -168,6 +224,30 @@ func cmdEnvironmentChangeDecide(args []string, approve bool) int {
 	return renderEnvironmentChangeDecision(out, startErr)
 }
 
+// heldRequestKind reports whether kind is a held request, which applies
+// when its requester repeats it (ADR-20261205155648 amendment 6).
+func heldRequestKind(kind string) bool {
+	return kind == "config" || kind == "scaling" || kind == "routing"
+}
+
+// repeatedKind reports whether an approved change of kind applies when its
+// requester repeats the command: a held request or rollback.
+func repeatedKind(kind string) bool {
+	return heldRequestKind(kind) || kind == "rollback"
+}
+
+// startApprovedChange starts what an approved change unlocks: a held
+// deploy's release through the ordinary promote. started is false when
+// there is nothing to start; a rollback or request applies when its
+// requester repeats it, where the server checks it still applies.
+func startApprovedChange(ctx context.Context, client *api.Client, c api.EnvironmentChange) (started bool, err error) {
+	if c.Kind == "deploy" && c.Deployment != "" {
+		_, err = client.PromoteDeploymentWithBindings(ctx, c.Deployment, api.BindingPromotionRequest{})
+		return true, err
+	}
+	return false, nil
+}
+
 func renderEnvironmentChangeDecision(out environmentChangeDecision, startErr error) int {
 	c := out.Change
 	if c.State == api.EnvironmentChangeRejected {
@@ -175,6 +255,10 @@ func renderEnvironmentChangeDecision(out environmentChangeDecision, startErr err
 		return 0
 	}
 	PrintOK(osStdout, "Approved change %s.", c.ID)
+	if repeatedKind(c.Kind) {
+		PrintProgress(osStdout, "It applies when %s repeats the same command (with --wait-for-approval it repeats on its own).", c.RequestedBy)
+		return 0
+	}
 	switch {
 	case out.Started:
 		PrintProgress(osStdout, "Started release %s; follow: gregale release wait %s --rollout", c.Deployment, c.Deployment)
@@ -202,5 +286,6 @@ func renderHeldChange(dep api.DeploymentResponse) bool {
 		PrintProgress(osStdout, "review: %s", held.URL)
 	}
 	PrintProgress(osStdout, "approve: gregale environment change approve %s %s %s", held.Project, held.Environment, held.ID)
+	PrintProgress(osStdout, "wait for the decision: gregale environment change get %s %s %s --wait", held.Project, held.Environment, held.ID)
 	return true
 }

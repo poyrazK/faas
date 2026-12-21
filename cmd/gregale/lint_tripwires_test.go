@@ -902,6 +902,7 @@ func TestEveryCodeHasWhycopyEntry(t *testing.T) {
 		api.CodeStageDependencyRestoreFailed,
 		api.CodeStageImageBuildOOM,
 		api.CodeStageImageBuildTimeout,
+		api.CodeBuildUndetected,
 		api.CodeBuildFailed,
 		api.CodeBuildInfrastructure,
 		api.CodeReleaseInfrastructure,
@@ -920,6 +921,8 @@ func TestEveryCodeHasWhycopyEntry(t *testing.T) {
 		api.CodeDeploymentVerificationContractFailed,
 		// A release that breaks a published MCP tool contract.
 		api.CodeMCPContractBreaking,
+		// An MCP contract check that cannot reach the probe secret (#8597).
+		api.CodeMCPProbeSecretMissing,
 	}
 
 	// Forward direction: every cluster-owned Code must have a
@@ -1010,12 +1013,14 @@ func TestEveryPresetHasPresetwhyEntry(t *testing.T) {
 		"edge_waf_detections",
 		// Seeded by later migrations: 20261127180000100 (boot_failing,
 		// job_failures), 20261129201920100 (cron_missed),
-		// 20261130200900200 (cache_memory_high, cache_reset).
+		// 20261130200900200 (cache_memory_high, cache_reset),
+		// 20261216193004200 (mcp_error_spike).
 		"boot_failing",
 		"job_failures",
 		"cron_missed",
 		"cache_memory_high",
 		"cache_reset",
+		"mcp_error_spike",
 	}
 
 	// Forward direction: every seed preset name must have a

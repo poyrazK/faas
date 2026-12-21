@@ -50,6 +50,26 @@ export type SourceRefDeployRequest = {
    */
   source_branch?: string;
   /**
+   * App-relative GET path that must return HTTP 2xx from the exact candidate before it is ready. Requires reviewed zero-traffic staging of the bound production branch.
+   */
+  stage_verification_path?: string;
+  /**
+   * Exact GitHub Actions workflow path and job display name in .github/workflows/FILE.yml:JOB format. Requires stage_verification_path.
+   */
+  stage_github_check?: string;
+  /**
+   * GitHub Actions workflow and job in .github/workflows/FILE.yml:JOB format. Binds the job's run and temporary access to the staged deployment. Requires stage_verification_path and is mutually exclusive with stage_github_check.
+   */
+  stage_deployment_check?: string;
+  /**
+   * Repository-relative Playwright spec that must pass on the exact candidate before it takes traffic. Requires stage_verification_path.
+   */
+  stage_browser_check_spec?: string;
+  /**
+   * Opt in to a GitHub deployment status after this release passes exact production verification. Requires stage_verification_path.
+   */
+  stage_verification_workflow?: boolean;
+  /**
    * Forward-compat field. only supports `tarball`.
    */
   format?: 'tarball';

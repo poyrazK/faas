@@ -11,13 +11,14 @@ import (
 )
 
 type planSourceDeployArgs struct {
-	RolloutMode string `json:"rollout_mode,omitempty" jsonschema:"For service or worker source activation specify service or worker; omit for request-mode staging"`
-	App         string `json:"app" jsonschema:"Existing Gregale app slug"`
-	Repo        string `json:"repo" jsonschema:"Connected GitHub owner/repository; no URLs or credentials"`
-	Ref         string `json:"ref" jsonschema:"GitHub branch or exact lowercase 40-character commit SHA. Branches resolve once during planning"`
-	Reason      string `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
-	Project     string `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
-	Environment string `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
+	PreflightDigest string `json:"preflight_digest,omitempty" jsonschema:"From gregale_preflight for a production commit. Recheck configuration before saving the proposal."`
+	RolloutMode     string `json:"rollout_mode,omitempty" jsonschema:"For service or worker source activation specify service or worker; omit for request-mode staging"`
+	App             string `json:"app" jsonschema:"App slug"`
+	Repo            string `json:"repo" jsonschema:"Connected GitHub owner/repository; no URLs or credentials"`
+	Ref             string `json:"ref" jsonschema:"GitHub branch or exact lowercase 40-character commit SHA. Branches resolve once during planning"`
+	Reason          string `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
+	Project         string `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment     string `json:"environment,omitempty" jsonschema:"Omit for default"`
 }
 
 var sourceRepository = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9._-]*$`)
@@ -44,12 +45,23 @@ func (m *management) planSourceDeploy(ctx context.Context, args planSourceDeploy
 	if args.RolloutMode != "" && p.RolloutMode != args.RolloutMode {
 		return nil, invalid("unsupported_release", "reviewed workload mode differs from requested source rollout")
 	}
-	source, err := m.client.ReviewSourceRef(ctx, args.App, api.SourceReviewRequest{Repo: args.Repo, Ref: args.Ref, Environment: args.Environment})
+	if err := p.checkPreflight(args.PreflightDigest, deployCandidate{Repo: args.Repo, Commit: args.Ref}); err != nil {
+		return nil, err
+	}
+	source, err := m.client.ReviewSourceRef(ctx, args.App, api.SourceReviewRequest{Repo: args.Repo, Ref: args.Ref, Environment: args.Environment, CheckConfiguration: args.PreflightDigest != ""})
 	if err != nil {
 		return nil, err
 	}
 	if source.AppID != p.AppID || !strings.EqualFold(source.Repo, args.Repo) || !sourceCommit.MatchString(source.CommitSHA) || source.InstallationID <= 0 || source.RepositoryID <= 0 || len(source.SourceRoot) > 1024 || !reflect.DeepEqual(source.ReleaseReview, *p.review) || (sourceCommit.MatchString(args.Ref) && source.CommitSHA != args.Ref) {
 		return nil, invalid("plan_stale", "source or target identity changed during review; inspect and plan again")
+	}
+	if args.PreflightDigest != "" {
+		report := source.ConfigurationPreflight
+		if report == nil || !report.Matches(args.App, p.AppID, args.Ref) || report.Status != api.SourceConfigurationReady {
+			return nil, invalid("preflight_changed", "configuration readiness could not be confirmed for this commit. Repeat gregale_preflight")
+		}
+		// The report is evidence for this review only. Keep it out of the stored plan and deploy request.
+		source.ConfigurationPreflight = nil
 	}
 	p.Source, p.RequestedRef = &source, args.Ref
 	p.ExpiresAt = time.Now().Add(releasePlanTTL + time.Duration(api.BuildTimeoutSeconds)*time.Second)

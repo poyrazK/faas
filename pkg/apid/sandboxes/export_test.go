@@ -1,0 +1,26 @@
+package sandboxes
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+// JobCredentials exposes jobCredentials to sandboxes_test.
+func (h *Handler) JobCredentials(r *http.Request, acct state.Account, req *agentstore.SandboxJobInput, a *agentstore.SandboxAdmission, check bool) *api.Problem {
+	return h.jobCredentials(r, acct, req, a, check)
+}
+
+// CommandEnv exposes commandEnv to sandboxes_test.
+func (s *SandboxJobSecretService) CommandEnv(ctx context.Context, account string, input agentstore.SandboxJobInput) (map[string]string, []api.SandboxJobSecretBinding, *api.Problem) {
+	return s.commandEnv(ctx, account, input)
+}
+
+// SandboxJobSecretNamespace exposes sandboxJobSecretNamespace.
+var SandboxJobSecretNamespace = sandboxJobSecretNamespace
+
+// CreatorKeyID exposes creatorKeyID to sandboxes_test.
+func CreatorKeyID(ctx context.Context) string { return creatorKeyID(ctx) }

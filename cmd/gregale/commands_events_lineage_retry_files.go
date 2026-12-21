@@ -93,39 +93,8 @@ func readLineageRetryRequestFile(path string) (lineageRetryRequestFile, error) {
 	return out, nil
 }
 
-// Duplicate or case-aliased fields make a reviewed bundle ambiguous. Reject them at every level.
 func rejectDuplicateLineageJSON(decoder *json.Decoder) error {
-	token, err := decoder.Token()
-	if err != nil {
-		return err
-	}
-	delimiter, ok := token.(json.Delim)
-	if !ok {
-		return nil
-	}
-	keys := make(map[string]bool)
-	for decoder.More() {
-		if delimiter == '{' {
-			token, err := decoder.Token()
-			if err != nil {
-				return err
-			}
-			key, ok := token.(string)
-			if !ok {
-				return fmt.Errorf("invalid scoped retry object key")
-			}
-			key = strings.ToLower(key)
-			if keys[key] {
-				return fmt.Errorf("duplicate scoped retry field %q", key)
-			}
-			keys[key] = true
-		}
-		if err := rejectDuplicateLineageJSON(decoder); err != nil {
-			return err
-		}
-	}
-	_, err = decoder.Token()
-	return err
+	return rejectDuplicateJSONFields(decoder, "scoped retry")
 }
 
 func normalizeLineageRetryBundle(bundle *lineageRetryBundle) error {

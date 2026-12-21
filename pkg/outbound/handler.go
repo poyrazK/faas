@@ -1,9 +1,11 @@
 package outbound
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -49,9 +51,16 @@ var hopByHopHeaders = map[string]struct{}{
 type Handler struct {
 	// aiAccountRates bounds each account's AI calls per second.
 	aiAccountRates aiAccountRates
+	// aiCustomers caches resolved X-Gregale-AI-Customer values
+	// (ADR-20261212122309).
+	aiCustomers aiCustomerCache
 	// aiDrain ends billable AI calls still running when the daemon stops,
 	// so they settle (DrainAICalls).
 	aiDrain aiDrain
+	// TenantUpgradeLinks, when set, adds a tenant's plan page to a refusal
+	// by a daily AI limit its plan set (ADR-20261219084814 §5).
+	TenantUpgradeLinks TenantUpgradeLinker
+	tenantLinks        tenantLinkCache
 	// Log, when set, records failures the caller only sees as a generic 503.
 	Log                       *slog.Logger
 	SimulationHandler         http.Handler
@@ -102,6 +111,7 @@ type Handler struct {
 	// (ADR-1700). It replaces AIGatewayEnabled and AIGatewayRollout, so an
 	// operator change applies to the next call without a restart.
 	AIGatewayFlags *platformflags.Set
+	Development    DevelopmentLedger
 	// aiContainers charges each code-interpreter container once per
 	// session window (ADR-1433).
 	aiContainers aiContainerSessions
@@ -239,6 +249,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Capabilities.ServeHTTP(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.EscapedPath(), taskRolloutPrefix) {
+		h.serveTaskRollout(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.EscapedPath(), RoutePrefix) {
 		h.serveRoute(w, r)
 		return
@@ -281,7 +295,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusServiceUnavailable, "outbound_ai_gateway_disabled", "The AI gateway is not enabled on this platform", "")
 		return
 	}
-	if integration.AIProvider != "" && !h.aiGatewayAdmitsAccount(integration) {
+	access, _ := accessTokenFromContext(r.Context())
+	dev := access.development
+	if dev != nil {
+		if !h.allowsDevelopment(dev, integration, path) {
+			writeProblem(w, 403, "outbound_ai_development_scope", "Development access is unavailable", "")
+			return
+		}
+		// The scope has a private metadata log. Never write content, exports,
+		// online samples or semantic entries into the app's production stores.
+		integration.AIRequestLogEnabled, integration.AIRequestLogContent, integration.AILogExport = false, false, false
+		integration.AISemanticCache, integration.AIAutoPromptCache, integration.AIOnlineEvalPercent = nil, false, 0
+		integration.MaxRetries = 0
+	} else if integration.AIProvider != "" && !h.aiGatewayAdmitsAccount(integration) {
 		// ADR-998: the staged rollout and the account's plan.
 		h.Metrics.ObserveRejection(metricIntegrationID, "ai_gateway_not_enabled_for_account")
 		writeProblem(w, http.StatusForbidden, "outbound_ai_gateway_unavailable", "The AI gateway is not enabled for this account", "")
@@ -298,6 +324,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// reads call in process for the account's own customer AI
 	// integrations, like a replay.
 	internal, isInternal := internalPrincipalFromContext(r.Context())
+	if internal.trial != nil || internal.comparison != nil {
+		// Trials and comparisons must reach the model on every call: a cached
+		// answer would be scored as the model's. Keep their data (captured
+		// production prompts, for comparisons) out of request logs, exports,
+		// online samples and the production response cache.
+		integration.AIRequestLogEnabled, integration.AIRequestLogContent, integration.AILogExport = false, false, false
+		integration.AISemanticCache, integration.AIAutoPromptCache, integration.AIOnlineEvalPercent = nil, false, 0
+	}
 	if isInternal && !internalAllowed(integration, internal) {
 		writeProblem(w, http.StatusForbidden, "outbound_internal_not_authorized", "The gateway's own call cannot use this outbound integration", "")
 		return
@@ -401,6 +435,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"X-Gregale-AI-User and X-Gregale-AI-Session must each be one ID of 1 to 64 letters, digits or . _ : @ + = / | -", "")
 		return
 	}
+	// ADR-20261212122309: the platform tenant the call serves.
+	aiCustomer, customerProblem := h.aiCallCustomer(r.Context(), r, integration)
+	if customerProblem != nil {
+		h.Metrics.ObserveRejection(metricIntegrationID, customerProblem.code)
+		writeProblem(w, customerProblem.status, customerProblem.code, customerProblem.title, "")
+		return
+	}
 	aiTags, ok := aiCallTags(r, integration)
 	if !ok {
 		h.Metrics.ObserveRejection(metricIntegrationID, "outbound_ai_tags_invalid")
@@ -418,7 +459,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"X-Gregale-AI-Trace must be one ID of 1 to 64 letters, digits or . _ : @ + = / | -", "")
 		return
 	}
-	if !integration.recordsAITraces() {
+	var taskTrace string
+	if dev == nil && !isInternal && !isReplay && !isQualification {
+		taskTrace = h.taskTrace(integration, aiTrace)
+	}
+	if dev != nil || !integration.recordsAITraces() {
 		aiTrace = ""
 	}
 	// ADR 20261019072722: a WebSocket upgrade on an AI integration is a
@@ -467,6 +512,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// ADR-991: guardrails run before admission; the plan carries the call's
 	// reservation into it.
+	if internal.trial != nil {
+		bindingAppID = internal.trial.app
+		bindingDailyRequestLimit = integration.BindingDailyRequestLimits[bindingAppID]
+		bindingDailyAITokenLimit = integration.BindingDailyAITokenLimits[bindingAppID]
+	}
 	aiPlan, rejection := planAICall(r, integration, bindingAppID, path, aiReq, aiForm)
 	if aiPlan != nil {
 		h.observeContentPolicy(w, metricIntegrationID, aiPlan.content)
@@ -485,6 +535,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, rejection.status, rejection.code, rejection.title, "")
 		return
 	}
+	if dev != nil {
+		if !h.reserveDevelopment(w, r, dev, integration, aiPlan, aiReq) {
+			return
+		}
+		defer h.finishDevelopment(r.Context(), dev)
+	}
 	if marks := h.applyPromptCache(r, integration, aiPlan, aiReq); len(marks) > 0 {
 		// ADR-1437: the breakpoints the gateway added for the provider's cache.
 		w.Header().Set(AIPromptCacheHeader, strings.Join(marks, ","))
@@ -498,6 +554,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if batch, ok = h.planBatch(w, r, integration, aiPlan, aiReq, path, appID, bindingAppID, metricIntegrationID); !ok {
 			return
 		}
+		// ADR-20261212122309: the batch's settled use is the customer's.
+		batch.PlatformTenantID = aiCustomer
+	}
+	if internal.trial != nil && !h.admitTrial(internal.trial, integration, aiPlan, aiReq) {
+		writeProblem(w, http.StatusForbidden, "outbound_trial_unavailable", "Model trial unavailable", "")
+		return
+	}
+	if isInternal && internal.comparison != nil && !h.admitComparison(w, internal, integration, aiPlan) {
+		return
 	}
 	var reserve aiReservation
 	var guard AIGuardrails
@@ -519,6 +584,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		AIEndUser:                      aiEndUser,
 		UserDailyAITokenLimit:          copyInt64Pointer(integration.AIUserDailyTokenLimit),
 		UserDailyAICostLimit:           copyInt64Pointer(integration.AIUserDailyCostLimit),
+		AICustomer:                     aiCustomer,
+		CustomerDailyAITokenLimit:      copyInt64Pointer(integration.AICustomerDailyTokenLimit),
+		CustomerDailyAICostLimit:       copyInt64Pointer(integration.AICustomerDailyCostLimit),
 		AITags:                         aiTags,
 		AITagDailyCostLimits:           tagDailyCostLimits(integration, aiTags),
 		AITraceID:                      aiTrace,
@@ -561,15 +629,32 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			retry = ""
 		}
 		w.Header().Set("X-Gregale-Outbound-Rejection", decision.Reason)
+		if decision.AICustomerLimit != nil {
+			// ADR-20261212122309: the customer's limit and use today;
+			// ADR-20261219084814 §5: its plan page when its plan set it.
+			upgradeURL := ""
+			if decision.AICustomerLimit.FromPlan {
+				upgradeURL = h.tenantUpgradeURL(r.Context(), integration.AccountID, spec.AICustomer)
+			}
+			writeAICustomerLimitRefusal(w, decision.AICustomerLimit, retry, upgradeURL)
+			return
+		}
 		writeAdmissionRefusal(w, decision.Reason, retry)
 		return
+	}
+	if call, ok := r.Context().Value(rolloutKey{}).(*rolloutCall); ok {
+		call.admitted++
 	}
 	h.Metrics.ObserveAdmission(metricIntegrationID, "granted")
 	h.Metrics.IncInFlight(metricIntegrationID)
 	var aiCallID string
 	if aiPlan != nil {
 		// ADR 20261021171712: the call's ID, which feedback names.
-		aiCallID = uuid.NewString()
+		if dev != nil {
+			aiCallID = dev.id
+		} else {
+			aiCallID = uuid.NewString()
+		}
 		w.Header().Set(api.OutboundAICallHeader, aiCallID)
 	}
 
@@ -686,19 +771,32 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength == 0 {
 		upstreamReq.Body = http.NoBody
 	}
+	var runMCP bool
+	var runMCPID json.RawMessage
+	if isExecution && integration.AIProvider == "" {
+		runMCPID, runMCP, err = prepareRunMCP(upstreamReq)
+		if err != nil {
+			writeProblem(w, http.StatusBadRequest, "outbound_request_invalid", "Run request body could not be read", "")
+			return
+		}
+	}
 	var cacheBody []byte
 	if aiReq != nil {
 		// ADR-990: a buffered AI body is replayable for retries and fallback.
 		setReplayableBody(upstreamReq, aiReq.body)
 		cacheBody = aiReq.body
 	}
-	cacheEligible := workflowIdentity == nil && batch == nil && !isQualification && (outboundCacheRequestEligible(upstreamReq, integration.ResponseCacheTTLSeconds) ||
+	cacheEligible := internal.trial == nil && internal.comparison == nil && workflowIdentity == nil && batch == nil && !isQualification && (outboundCacheRequestEligible(upstreamReq, integration.ResponseCacheTTLSeconds) ||
 		aiCacheEligible(upstreamReq, aiReq, integration.ResponseCacheTTLSeconds))
 	cacheKey := ""
 	if cacheEligible {
 		// Keyed before the credential is applied: every key of a pool, and
 		// every signed or exchanged token, shares one entry (ADR-991).
-		cacheKey = h.responseCache.key(integration.ID, principalID, integration.PolicyRevision, integration.ResponseCacheTTLSeconds, upstreamReq, cacheBody)
+		cachePrincipal := principalID
+		if dev != nil {
+			cachePrincipal = "ai-development:" + dev.token.ID
+		}
+		cacheKey = h.responseCache.key(integration.ID, cachePrincipal, integration.PolicyRevision, integration.ResponseCacheTTLSeconds, upstreamReq, cacheBody)
 	}
 	// ADR 20261112194947: the semantic partition is keyed here too, before
 	// the credential is applied.
@@ -723,7 +821,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// renewed (ADR 20261027132936 amendment 1).
 		defer h.renewAILease(integration.ID, decision.LeaseID, requestTimeout)()
 		h.serveRealtime(w, r, &realtimeSession{h: h, integration: integration, appID: appID, instanceID: callerInstance, metricID: metricIntegrationID,
-			metered: realtime == realtimeMetered, spec: spec, endUser: aiEndUser, tags: aiTags, traceID: aiTrace,
+			metered: realtime == realtimeMetered, spec: spec, endUser: aiEndUser, customer: aiCustomer, tags: aiTags, traceID: aiTrace,
 			model: realtimeURLModel(r.URL.Query()), live: livePath(integration.AIProvider, path)}, upstreamReq)
 		return
 	}
@@ -779,7 +877,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if decision.ProviderGate != nil {
 				gate = *decision.ProviderGate
 			} else {
-				gate, gateErr = cooldown.AllowProviderRequest(r.Context(), integration.ID, integration.PolicyRevision)
+				gate, gateErr = allowProviderRequestCurrent(r.Context(), cooldown, integration.ID, integration.PolicyRevision)
 			}
 			if gateErr != nil {
 				h.Metrics.ObserveProviderCooldown(metricIntegrationID, "state_error")
@@ -849,6 +947,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				},
 			}
 		}
+		if dev != nil {
+			if !h.developmentEnabled(dev.token) {
+				writeProblem(w, 403, "outbound_ai_development_scope", "Development access is unavailable", "")
+				return
+			}
+			dev.status, dev.cost = 502, dev.reserved
+		}
+		if trial := internal.trial; trial != nil {
+			if !h.trialEnabled(integration) || ctx.Err() != nil {
+				trial.stop = "interrupted"
+				writeProblem(w, 403, "outbound_trial_unavailable", "Model trial unavailable", "")
+				return
+			}
+			maxRetries, keys = 0, nil
+			trial.sent = true
+		}
 		resp, attempts, err = h.doWithRetries(dependencyCtx, client, upstreamReq, integration.ID, metricIntegrationID,
 			integration.PolicyRevision, maxRetries, decision.RetryBudgetPerMinute, keys, aiCall != nil)
 		if breaker != nil {
@@ -878,8 +992,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// aiSettlementFor is the settlement of this call's AI usage.
 	aiSettlementFor := func(status int, check *aiResponseCheck) aiSettlement {
 		settlement := aiSettlement{
-			status: status, attempts: attempts, started: upstreamStarted, routeID: routeIDFromContext(r.Context()),
-			endUser: aiEndUser, tags: aiTags, traceID: aiTrace, leaseID: decision.LeaseID, callID: aiCallID,
+			status: status, attempts: attempts, started: upstreamStarted, routeID: routeIDFromContext(r.Context()), taskTrace: taskTrace,
+			endUser: aiEndUser, customer: aiCustomer, tags: aiTags, traceID: aiTrace, leaseID: decision.LeaseID, callID: aiCallID,
 			instanceID: callerInstance,
 			route:      routeAttemptFromContext(r.Context()),
 			prompt:     promptCallFromContext(r.Context()),
@@ -950,7 +1064,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if workflowIdentity != nil {
-		writeWorkflowOutboundResponse(w, r, resp, managedAuthorization)
+		writeBoundedOutboundResponse(w, resp, managedAuthorization, r.Header.Get(WorkflowIdentityHeader), api.WorkflowOutboundBodyMaxBytes)
+		return
+	}
+	if runMCP {
+		if resp.Header.Get("Mcp-Session-Id") != "" {
+			writeProblem(w, http.StatusBadGateway, "outbound_mcp_session", "MCP connections require a stateless server", "")
+			return
+		}
+		if mediaType(resp.Header.Get("Content-Type")) == "text/event-stream" {
+			stream, err := readMCPEventStream(resp.Body, runMCPID, api.MCPProbeMaxResponseBytes)
+			if err != nil {
+				writeProblem(w, http.StatusBadGateway, "outbound_response_too_large", "Outbound response is incomplete or exceeds the limit", "")
+				return
+			}
+			_ = resp.Body.Close()
+			resp.Body = io.NopCloser(bytes.NewReader(stream))
+		}
+		writeBoundedOutboundResponse(w, resp, managedAuthorization, r.Header.Get(ExecutionIdentityHeader), api.MCPProbeMaxResponseBytes)
 		return
 	}
 	for k, values := range resp.Header {
@@ -1297,6 +1428,10 @@ func admissionRefusalProblem(reason string) (code, title string) {
 		return CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget
 	case reason == ReasonRate || reason == ReasonConcurrency || reason == ReasonRequestsPerMinute || reason == ReasonTokensPerMinute:
 		return CodeOutboundRateLimited, titleOutboundRateLimited
+	case reason == ReasonCustomerDailyTokenLimit || reason == ReasonCustomerDailyCostLimit:
+		return CodeAICustomerLimit, titleAICustomerLimit
+	case reason == ReasonCustomerDailyTokenLimit+ReasonHeldSuffix || reason == ReasonCustomerDailyCostLimit+ReasonHeldSuffix:
+		return CodeAICustomerLimitHeld, titleAICustomerLimitHeld
 	case reason == ReasonCircuitOpen || reason == ReasonProviderCooldown:
 		// The code the provider-requested cooldown already uses.
 		return CodeOutboundProviderCooldown, titleOutboundProviderCoolingDown
@@ -1354,6 +1489,10 @@ func writeAdmissionRefusal(w http.ResponseWriter, reason, retry string) {
 		writeProblem(w, http.StatusTooManyRequests, CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget, retry)
 	case CodeOutboundRateLimited:
 		writeProblem(w, http.StatusTooManyRequests, CodeOutboundRateLimited, titleOutboundRateLimited, retry)
+	case CodeAICustomerLimit:
+		writeProblem(w, http.StatusTooManyRequests, CodeAICustomerLimit, titleAICustomerLimit, retry)
+	case CodeAICustomerLimitHeld:
+		writeProblem(w, http.StatusTooManyRequests, CodeAICustomerLimitHeld, titleAICustomerLimitHeld, retry)
 	case CodeOutboundProviderCooldown:
 		writeProblem(w, http.StatusTooManyRequests, CodeOutboundProviderCooldown, titleOutboundProviderCoolingDown, retry)
 	default:

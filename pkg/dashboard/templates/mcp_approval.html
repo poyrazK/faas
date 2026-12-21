@@ -3,6 +3,9 @@
 <style nonce="{{.Nonce}}">:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width: 60rem}main{max-width: 60rem}code{overflow-wrap:anywhere}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.5rem;border-bottom:1px solid #888}button{font:inherit;padding:.6rem 1rem}small{display:block}dt{font-weight:600}dd{margin:0 0 1rem}</style></head>
 <body><main><p>Gregale</p><h1>{{.Title}}</h1>
 {{if index .Data "Error"}}<p role="alert">{{index .Data "Error"}}</p><p>No new approval was issued.</p>
+{{with index .Data "SchemaReview"}}{{template "mcp_approval_schema" .}}{{end}}
+{{with index .Data "WriterReview"}}{{template "mcp_approval_writer" .}}{{end}}
+{{with index .Data "RetryURL"}}<p><a href="{{.}}">Reload review</a></p>{{end}}
 {{else if index .Data "Approved"}}<p>You approved this exact promotion. Return to your agent to continue.</p><p>Gregale will check the release and configuration again before deployment.</p>
 {{else}}
 <p>An agent requested permission to change serving releases in a protected environment.</p>
@@ -13,7 +16,37 @@
 <dt>Promotion hash</dt><dd><code>{{index .Data "Hash"}}</code></dd><dt>Review expires</dt><dd>{{index .Data "ExpiresAt"}}</dd></dl>
 <table><caption>Serving release changes</caption><thead><tr><th>Workload</th><th>Current target</th><th>Reviewed source</th></tr></thead><tbody>
 {{range index .Data "Changes"}}<tr><td>{{.WorkloadSlug}}</td><td><code>{{.TargetDeploymentID}}</code></td><td><code>{{.SourceDeploymentID}}</code></td></tr>{{end}}</tbody></table>
+{{with index .Data "SchemaReview"}}{{template "mcp_approval_schema" .}}{{end}}
+{{with index .Data "WriterReview"}}{{template "mcp_approval_writer" .}}{{end}}
 <p>Approval lets the agent deploy these source artifacts and change target traffic. Target configuration and secrets are preserved. This can incur costs.</p>
 <form method="post" action="/cli-auth"><input type="hidden" name="approval" value="{{index .Data "Ticket"}}"><input type="hidden" name="csrf_token" value="{{index .Data "CSRFToken"}}"><button type="submit">Approve this promotion</button></form>
 <p>To decline, close this page. The request expires after five minutes.</p>
 {{end}}</main></body></html>
+
+
+{{define "mcp_approval_schema"}}
+<section aria-labelledby="schema-evidence">
+<h2 id="schema-evidence">PostgreSQL schema evidence</h2>
+<dl>
+<dt>Verdict</dt><dd>{{.Status}} <small><code>{{.Code}}</code></small></dd>
+<dt>Approved baseline fingerprint</dt><dd><code>{{.Fingerprint}}</code></dd>
+<dt>Databases in the reviewed manifest</dt><dd>{{.DatabaseCount}}</dd>
+</dl>
+</section>
+{{end}}
+
+{{define "mcp_approval_writer"}}
+<section aria-labelledby="writer-evidence">
+<h2 id="writer-evidence">PostgreSQL writer evidence</h2>
+<dl>
+<dt>Verdict</dt><dd>{{.Status}} <small><code>{{.Code}}</code></small></dd>
+<dt>Workload</dt><dd>{{.App}}</dd>
+<dt>Pull request</dt><dd>#{{.PR}}</dd>
+<dt>Migration</dt><dd><code>{{.Migration}}</code></dd>
+<dt>Reviewed source commit</dt><dd><code>{{.ReviewedSource}}</code></dd>
+<dt>Reviewed destination commit</dt><dd><code>{{.ReviewedDestination}}</code></dd>
+{{with .RunningSource}}<dt>Running source commit</dt><dd><code>{{.}}</code></dd>{{end}}
+{{with .RunningDestination}}<dt>Running destination commit</dt><dd><code>{{.}}</code></dd>{{end}}
+</dl>
+</section>
+{{end}}

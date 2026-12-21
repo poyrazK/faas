@@ -5,6 +5,8 @@ import (
 	"maps"
 	"sort"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 var _ EnvironmentQualificationObjectStorageStore = (*MemStore)(nil)
@@ -46,15 +48,24 @@ func (m *MemStore) PendingEnvironmentQualificationObjectStorageChecks(ctx contex
 				continue
 			}
 			scope := r.FrozenInputs.Scope
+			policy := m.bindingReleasePolicyLocked(r.AppID, scope)
 			for _, d := range m.candidateObjectStorageDeliveriesLocked(r.AppID, scope) {
 				required := r.BindingContext.Policy.ObjectStorageRequirements[d.Prefix]
+				mode := candidateObjectStorageProbeMode(required, d.Permission)
 				if _, recorded := memory.bindingObjectStorage[qualificationObjectStorageReceiptKey(r.ID, r.Attempt, d.CredentialID)]; recorded || d.Rotating ||
-					len(d.Deliveries) != 6 || !objectStorageModeCovers(d.Permission, required) {
+					len(d.Deliveries) != 6 || !objectStorageModeCovers(d.Permission, mode) {
 					continue
 				}
 				check := EnvironmentQualificationObjectStorageCheck{RequestID: r.ID, Attempt: r.Attempt, AccountID: memory.source.AccountID,
 					AppID: r.AppID, Scope: scope, CredentialID: d.CredentialID, Prefix: d.Prefix, Permission: d.Permission,
-					Mode: candidateObjectStorageProbeMode(required, d.Permission)}
+					Mode: mode}
+				if _, _, restored := api.ParseRestoredObjectPolicy(required); restored {
+					probe := r.BindingContext.EnvironmentObjectStorageProbes[d.Prefix]
+					if _, ok := probe.Match(d.Prefix, required, now); !ok || !candidateBindingPolicyEqual(r.BindingContext.Policy, policy) {
+						continue
+					}
+					check.RestoredObjectProbe, check.RestoredObjectRequirement = &probe, required
+				}
 				for key, s := range m.secrets {
 					if key.AppID == r.AppID && s.Scope == scope && s.ManagedObjectStorageCredentialID == d.CredentialID {
 						check.Secrets = append(check.Secrets, EnvironmentQualificationObjectStorageSecret{Key: s.Key, DeliveryVersion: s.DeliveryVersion,
@@ -88,8 +99,18 @@ func (m *MemStore) RecordEnvironmentQualificationObjectStorageReceipt(ctx contex
 	if err != nil {
 		return err
 	}
-	if request.Attempt != c.Attempt || request.BindingContext == nil || request.LeaseUntil == nil || !time.Now().Before(*request.LeaseUntil) {
+	now := time.Now()
+	if request.Attempt != c.Attempt || request.BindingContext == nil || request.LeaseUntil == nil || !now.Before(*request.LeaseUntil) {
 		return ErrBindingPromotionChanged
+	}
+	required := request.BindingContext.Policy.ObjectStorageRequirements[c.Prefix]
+	if _, _, restored := api.ParseRestoredObjectPolicy(required); restored || c.RestoredObjectRequirement != "" {
+		policy := m.bindingReleasePolicyLocked(request.AppID, request.FrozenInputs.Scope)
+		probe := request.BindingContext.EnvironmentObjectStorageProbes[c.Prefix]
+		if _, ok := probe.Match(c.Prefix, required, now); !ok || c.RestoredObjectRequirement != required ||
+			!candidateBindingPolicyEqual(request.BindingContext.Policy, policy) {
+			return ErrBindingPromotionChanged
+		}
 	}
 	current := false
 	for _, d := range m.candidateObjectStorageDeliveriesLocked(request.AppID, request.FrozenInputs.Scope) {
@@ -105,7 +126,7 @@ func (m *MemStore) RecordEnvironmentQualificationObjectStorageReceipt(ctx contex
 	key := qualificationObjectStorageReceiptKey(c.RequestID, c.Attempt, c.CredentialID)
 	if _, exists := memory.bindingObjectStorage[key]; !exists {
 		memory.bindingObjectStorage[key] = candidateObjectStorageReceipt{Prefix: c.Prefix, Permission: c.Permission, Mode: c.Mode,
-			Deliveries: c.Deliveries(), RecordedAt: time.Now().UTC()}
+			RestoredObjectRequirement: c.RestoredObjectRequirement, Deliveries: c.Deliveries(), RecordedAt: now.UTC()}
 	}
 	return nil
 }

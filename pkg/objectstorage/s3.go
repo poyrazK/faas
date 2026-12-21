@@ -27,6 +27,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/dependencytrace"
 	"github.com/onebox-faas/faas/pkg/objectchecksum"
+	"github.com/onebox-faas/faas/pkg/objectrecovery"
 )
 
 type S3 struct {
@@ -42,7 +43,14 @@ type S3 struct {
 	// unversioned marks a BackendVersioningUnsupported backend: listed
 	// version IDs read as "null" and versioning is never enabled.
 	unversioned bool
+	// alwaysVersioned marks a BackendVersioningAlways backend: its buckets
+	// are versioned from creation and never suspended (ADR-20261220081023).
+	alwaysVersioned bool
 }
+
+// VersioningPermanent reports a backend whose buckets' versioning is never
+// suspended (ADR-20261220081023).
+func (p *S3) VersioningPermanent() bool { return p.alwaysVersioned }
 
 // listedVersionID is the version ID a listing reports for one stored object
 // version. On an unversioned backend every stored object is the "null"
@@ -92,6 +100,7 @@ func NewS3(c BackendConfig, getenv func(string) string) (Provider, error) {
 	p.ownedNodeSettlements = c.OwnedNodeSettlements
 	p.ownedNodeUsageCounters = c.OwnedNodeUsageCounters
 	p.unversioned = unversioned
+	p.alwaysVersioned = c.Versioning == BackendVersioningAlways
 	if len(c.Encryption.Keys) != 0 {
 		p.kms = kms.New(kms.Options{Region: c.S3Region, BaseEndpoint: stringPtrOrNil(c.Encryption.KMSEndpoint), Credentials: client.Options().Credentials, HTTPClient: encryptionKeyReadClient{base: httpClient}, RetryMaxAttempts: 1})
 	}
@@ -445,7 +454,7 @@ func (p *S3) presignEncrypted(ctx context.Context, bucket string, r SignRequest,
 	if err != nil {
 		return SignedRequest{}, err
 	}
-	if r.Encryption != nil || r.Protection != nil || r.ChecksumMode != "" {
+	if r.Encryption != nil || r.Protection != nil || r.ChecksumMode != "" || r.Method == http.MethodGet && r.IfMatch != "" {
 		return SignedRequest{}, ErrUnsupported // The branded broker consumes these managed request fields.
 	}
 	if err := r.Validate(api.MaxObjectSinglePutBytes); err != nil {
@@ -712,7 +721,7 @@ func (p *S3) createMultipartEncrypted(ctx context.Context, bucket string, r Mult
 	// after a lost acknowledgment; durable callers must retain dispatch evidence.
 	out, err := p.client.CreateMultipartUpload(ctx, in, func(o *s3.Options) { o.RetryMaxAttempts = 1 })
 	if err != nil {
-		return "", normalize(err)
+		return "", p.normalizeMultipartError(err)
 	}
 	if out == nil || !validEncryptionResponse(out.ResultMetadata, encryption) {
 		return "", ErrUnavailable
@@ -750,8 +759,21 @@ func (p *S3) PresignMultipartPart(ctx context.Context, bucket string, r Multipar
 		}
 		setPartChecksum(in, r.Checksum)
 	}
-	out, err := p.signer.PresignUploadPart(ctx, in, func(o *s3.PresignOptions) { o.Expires = ttl })
-	if err != nil || out.SignedHeader.Get("Content-Length") == "" {
+	if r.OwnedAttemptID != "" && (!p.ownedNodeReceipts || !objectrecovery.ValidPartAttempt(r.OwnedAttemptID)) {
+		return SignedRequest{}, ErrInvalid
+	}
+	out, err := p.signer.PresignUploadPart(ctx, in, func(o *s3.PresignOptions) {
+		o.Expires = ttl
+		if r.OwnedAttemptID != "" {
+			o.ClientOptions = append(o.ClientOptions, func(o *s3.Options) {
+				o.APIOptions = append(o.APIOptions, smithyhttp.SetHeaderValue(objectrecovery.MultipartPartAttemptHeader, r.OwnedAttemptID))
+			})
+		}
+	})
+	if err != nil || out == nil || out.SignedHeader.Get("Content-Length") == "" {
+		return SignedRequest{}, ErrUnavailable
+	}
+	if r.OwnedAttemptID != "" && out.SignedHeader.Get(objectrecovery.MultipartPartAttemptHeader) != r.OwnedAttemptID {
 		return SignedRequest{}, ErrUnavailable
 	}
 	if protected {
@@ -778,7 +800,7 @@ func (p *S3) ListMultipartParts(ctx context.Context, bucket string, r MultipartL
 		PartNumberMarker: aws.String(strconv.FormatInt(int64(r.PartNumberMarker), 10)), MaxParts: aws.Int32(r.Limit),
 	}, func(o *s3.Options) { o.RetryMaxAttempts = 1 })
 	if err != nil {
-		return MultipartPartsPage{}, normalize(err)
+		return MultipartPartsPage{}, p.normalizeMultipartError(err)
 	}
 	return multipartPartsPage(out, bucket, r)
 }
@@ -806,10 +828,11 @@ func (p *S3) AbortMultipartUpload(ctx context.Context, bucket string, r Multipar
 	_, err := p.client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{
 		Bucket: aws.String(bucket), Key: aws.String(r.Key), UploadId: aws.String(r.ProviderUploadID),
 	})
-	if errors.Is(normalize(err), ErrNotFound) {
+	err = p.normalizeMultipartError(err)
+	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
-	return normalize(err)
+	return err
 }
 
 func normalize(err error) error {

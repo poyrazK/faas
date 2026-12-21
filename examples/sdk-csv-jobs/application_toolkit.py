@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from compensation_backend import backend as recovery_backend
-from faas_sdk.preview import (
+from gregale.preview import (
     ApplicationToolkit,
     CompensationMCP,
     OutboundActionMCP,

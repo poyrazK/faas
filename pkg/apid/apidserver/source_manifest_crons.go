@@ -78,6 +78,16 @@ func (s *server) stageSourceDeploymentManifest(r *http.Request, acct state.Accou
 		ctx = context.WithValue(ctx, sourceManifestSkipEventsKey{}, true)
 	}
 	staged, problem := s.applySourceRefManifest(ctx, acct, app, m, rollout.Scope, applyTriggers && (!dark || !production))
+	if hold, held := heldSourceDeployFrom(ctx); held && problem == nil {
+		// A held deploy's settings would apply before its approval: refuse
+		// them and undo what staging wrote.
+		if changed := heldStagedSettings(staged); len(changed) > 0 {
+			if err := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), staged); err != nil && s.log != nil {
+				s.log.ErrorContext(ctx, "roll back held deploy's manifest settings", "app_id", app.ID, "err", err)
+			}
+			return sourceRefManifestStaged{}, api.ErrHeldDeployChangesSettings(app.Slug, hold.environment.Slug, changed)
+		}
+	}
 	if problem == nil && dark && applyTriggers && m != nil && sourceManifestReconcilesEvents(ctx) {
 		// A production graph can add and remove subscriptions in one cutover.
 		problem = s.stageReleaseEventSubscriptions(ctx, acct, app, m, &staged, app.ProjectID != "")
@@ -89,25 +99,8 @@ func (s *server) stageSourceDeploymentManifest(r *http.Request, acct state.Accou
 		capture, problem = s.prepareSourcePostgresChanges(ctx, acct, app, m, rollout.Scope)
 		staged.reconcilePostgresChanges, staged.postgresChanges = capture.reconcilePostgresChanges, capture.postgresChanges
 	}
-	// A single app's access key (ADR-20261124090000 amendment 1) is
-	// app-wide, so only a production deploy that takes traffic applies it.
-	// A source without gregale.yaml declares nothing, which re-locks an app
-	// that used to declare access.
-	if problem == nil && !dark && state.IsProductionScope(rollout.Scope) {
-		access := ""
-		if m != nil {
-			access = m.Access
-		}
-		restore, accessProblem := s.applyManifestAccess(ctx, acct, app.ID, access)
-		if accessProblem != nil {
-			if err := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), staged); err != nil && s.log != nil {
-				s.log.ErrorContext(ctx, "roll back manifest after access failure", "app_id", app.ID, "err", err)
-			}
-			return sourceRefManifestStaged{}, accessProblem
-		}
-		staged.accessRestore = restore
-	}
 	if problem == nil {
+		staged.buildAccess = s.sourceBuildAccess(acct, app, m, rollout)
 		commitBudget()
 	}
 	return staged, problem

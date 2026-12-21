@@ -42,6 +42,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gitfetch"
 	"github.com/onebox-faas/faas/pkg/githubd"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
+	"github.com/onebox-faas/faas/pkg/githubrepair"
 	"github.com/onebox-faas/faas/pkg/imagelisten"
 	"github.com/onebox-faas/faas/pkg/reconcile"
 	"github.com/onebox-faas/faas/pkg/reposcan"
@@ -313,6 +314,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	webhookSvc.Bindings = storeAdapter
 	webhookSvc.DeliveryTargets = deliveryStore
 	webhookSvc.IssueCallbacks = storeAdapter.store
+	webhookSvc.RepairComments = githubrepair.NewStore(pool)
 	webhookSvc.Installs = installsAdapter
 	webhookSvc.Source = source
 	webhookSvc.Reconcile = ghReconcile
@@ -592,8 +594,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 
 	if checks != nil {
-		go githubd.RunCheckUpdateWorker(ctx, checkUpdates, func(workerCtx context.Context, deploymentID string) error {
-			return syncDeploymentCheck(workerCtx, pool, checks, deploymentID)
+		go runApprovedPreviewFixPublications(ctx, state.NewPgStore(pool), log)
+		go githubd.RunCheckUpdateWorker(ctx, checkUpdates, func(workerCtx context.Context, update githubd.CheckUpdate) error {
+			return errors.Join(
+				syncDeploymentCheckUpdate(workerCtx, pool, checks, update),
+				syncProductionVerificationCheck(workerCtx, pool, checks, update.DeploymentID),
+			)
 		}, log)
 	}
 

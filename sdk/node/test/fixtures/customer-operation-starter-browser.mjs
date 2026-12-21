@@ -21,6 +21,8 @@ function prepareOfflineStarterInstall(directory) {
   const manifest = JSON.parse(readFileSync(packagePath, 'utf8'));
   // npm resolves dev dependency metadata even when --omit=dev is set.
   delete manifest.devDependencies;
+  // The starter installs the published SDK; test this checkout's packed SDK.
+  manifest.dependencies['@gregale/sdk-node'] = 'file:packages/gregale-sdk.tgz';
   writeFileSync(packagePath, `${JSON.stringify(manifest, null, 2)}\n`);
   rmSync(join(directory, 'package-lock.json'), {force: true});
 }

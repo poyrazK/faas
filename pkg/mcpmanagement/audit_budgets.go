@@ -50,7 +50,7 @@ type planBudgetArgs struct {
 	LimitMillicents  int64    `json:"limit_millicents,omitempty" jsonschema:"Monthly limit in millicents; required to create, omit to keep on update"`
 	NotifyMillicents []int64  `json:"notify_millicents,omitempty" jsonschema:"Spend levels that notify, in millicents; update: omit to keep"`
 	Enabled          *bool    `json:"enabled,omitempty" jsonschema:"create default true; update: omit to keep"`
-	Reason           string   `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Reason           string   `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type budgetPlan struct {

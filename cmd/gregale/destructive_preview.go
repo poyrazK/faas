@@ -39,14 +39,13 @@ func previewDeploymentInventory(ctx context.Context, client *Client, slug string
 			return nil, err
 		}
 		result = append(result, page.Items...)
-		if page.NextBefore == "" {
+		cursor, err = nextDeploymentCursor(page, cursor, seen)
+		if err != nil {
+			return nil, err
+		}
+		if cursor == "" {
 			return result, nil
 		}
-		if seen[page.NextBefore] || page.NextBefore == cursor {
-			return nil, errors.New("deployment preview pagination did not advance")
-		}
-		seen[page.NextBefore] = true
-		cursor = page.NextBefore
 	}
 	return nil, errors.New("deployment preview exceeds 100 pages; narrow the selection before proceeding")
 }

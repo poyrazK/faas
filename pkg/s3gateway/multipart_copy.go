@@ -46,6 +46,12 @@ func (h *Handler) copyMultipartPart(w http.ResponseWriter, r *http.Request, req 
 			return
 		}
 	}
+	if objectstorage.SupportsOwnedMultipartPartProof(req.provider) {
+		if _, recoverable := transfers.(state.ObjectMultipartPartRecoveryStore); !recoverable || c.SourceProviderVersionID != "" {
+			h.unsupported(w, r, req.requestID)
+			return
+		}
+	}
 	if !h.acquirePutSlot(r.Context(), req.bucket.AccountID) {
 		writeS3Error(w, http.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate.", r.URL.Path, req.requestID)
 		return
@@ -106,7 +112,7 @@ func (h *Handler) forwardMultipartCopy(w http.ResponseWriter, r *http.Request, r
 	if !h.admit(w, r, sourceReq, c.SourceKey, 0, false) || !h.recordProviderRequest(w, r, sourceReq) {
 		return
 	}
-	source, err := snapshotGatewayPartCopySource(ctx, sourceReq, c, copier)
+	source, err := snapshotGatewayPartCopySource(ctx, req, c, copier)
 	if err != nil {
 		h.providerError(w, r, req, err, c.SourceKey)
 		return
@@ -124,6 +130,9 @@ func (h *Handler) forwardMultipartCopy(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	token := uuid.NewString()
+	if source.OwnedObjectID != "" {
+		c.OwnedAttemptID = token
+	}
 	if req.copySource != nil {
 		cross, ok := transfers.(state.ObjectCrossBucketMultipartStore)
 		if !ok {
@@ -186,7 +195,9 @@ func (h *Handler) forwardMultipartCopy(w http.ResponseWriter, r *http.Request, r
 				return
 			}
 		}
-		if !errors.Is(err, objectstorage.ErrWriteRejected) {
+		if errors.Is(err, objectstorage.ErrPartWritesClosed) {
+			writeMultipartPartWritesClosed(w, r, req.requestID)
+		} else if !errors.Is(err, objectstorage.ErrWriteRejected) {
 			h.providerError(w, r, req, objectstorage.ErrUnavailable, upload.Key)
 		} else if errors.Is(err, objectstorage.ErrPreconditionFailed) {
 			h.providerHTTPError(w, r, req, http.StatusPreconditionFailed, c.SourceKey)
@@ -227,7 +238,9 @@ type copyMultipartPartResult struct {
 }
 
 func multipartPartCopyIntent(b state.ObjectBucket, c objectstorage.MultipartPartCopyRequest, s objectstorage.CopySourceSnapshot, size int64) state.ObjectMultipartPartCopyIntent {
-	i := state.ObjectMultipartPartCopyIntent{Schema: 1, SourceBucketID: b.ID, SourceBackendID: b.BackendID, SourceBackendFingerprint: b.BackendFingerprint, SourcePhysicalName: b.PhysicalName, SourceKey: c.SourceKey, SourceVersionID: s.ProviderVersionID, SourceRequestedVersionID: c.SourceProviderVersionID, SourceETag: s.ETag, SourceSize: s.SizeBytes, DestinationKey: c.Key, ProviderUploadID: c.ProviderUploadID, ExpectedSize: size, IfMatch: c.Conditions.IfMatch, IfNoneMatch: c.Conditions.IfNoneMatch}
+	i := state.ObjectMultipartPartCopyIntent{Schema: 1, SourceBucketID: b.ID, SourceBackendID: b.BackendID, SourceBackendFingerprint: b.BackendFingerprint, SourcePhysicalName: b.PhysicalName, SourceKey: c.SourceKey, SourceVersionID: s.ProviderVersionID, SourceRequestedVersionID: c.SourceProviderVersionID, SourceETag: s.ETag, SourceSize: s.SizeBytes, OwnedSourceID: s.OwnedObjectID, DestinationKey: c.Key, ProviderUploadID: c.ProviderUploadID, ExpectedSize: size, IfMatch: c.Conditions.IfMatch, IfNoneMatch: c.Conditions.IfNoneMatch}
+	i.OwnedSourceGeneration = s.OwnedPlacement.SourceGeneration
+	i.OwnedDestinationGeneration = s.OwnedPlacement.DestinationGeneration
 	if c.Range != nil {
 		i.HasRange = true
 		i.RangeFirst = c.Range.First

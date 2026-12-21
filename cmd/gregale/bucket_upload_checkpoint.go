@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/gofrs/flock"
@@ -20,21 +21,33 @@ import (
 
 const bucketUploadCheckpointVersion = 1
 
+var errBucketUploadSourceChanged = errors.New("upload source changed")
+
 // This contains no signed URLs, native IDs or credentials. A saved ETag is
 // trusted only when both the source hashes and the provider's part agree.
 type bucketUploadCheckpoint struct {
-	Version     int                          `json:"version"`
-	APIBase     string                       `json:"api_base"`
-	App         string                       `json:"app"`
-	Bucket      string                       `json:"bucket"`
-	UploadID    string                       `json:"upload_id"`
-	Key         string                       `json:"key"`
-	Size        int64                        `json:"size_bytes"`
-	ContentType string                       `json:"content_type"`
-	SHA256      string                       `json:"sha256"`
-	PartSize    int64                        `json:"part_size_bytes"`
-	Phase       string                       `json:"phase"`
-	Parts       []bucketUploadCheckpointPart `json:"parts"`
+	Version            int                          `json:"version"`
+	APIBase            string                       `json:"api_base"`
+	App                string                       `json:"app"`
+	Bucket             string                       `json:"bucket"`
+	UploadID           string                       `json:"upload_id"`
+	Key                string                       `json:"key"`
+	Size               int64                        `json:"size_bytes"`
+	ContentType        string                       `json:"content_type"`
+	CacheControl       string                       `json:"cache_control,omitempty"`
+	ContentDisposition string                       `json:"content_disposition,omitempty"`
+	ContentEncoding    string                       `json:"content_encoding,omitempty"`
+	ContentLanguage    string                       `json:"content_language,omitempty"`
+	Metadata           map[string]string            `json:"metadata,omitempty"`
+	Tags               map[string]string            `json:"tags,omitempty"`
+	ChecksumAlgorithm  string                       `json:"checksum_algorithm,omitempty"`
+	ResumeFingerprint  string                       `json:"resume_fingerprint,omitempty"`
+	IfMatch            string                       `json:"if_match,omitempty"`
+	IfNoneMatch        string                       `json:"if_none_match,omitempty"`
+	SHA256             string                       `json:"sha256"`
+	PartSize           int64                        `json:"part_size_bytes"`
+	Phase              string                       `json:"phase"`
+	Parts              []bucketUploadCheckpointPart `json:"parts"`
 }
 
 type bucketUploadCheckpointPart struct {
@@ -43,40 +56,67 @@ type bucketUploadCheckpointPart struct {
 	ETag      string `json:"etag,omitempty"`
 }
 
+func (cp bucketUploadCheckpoint) writeConditions() api.ObjectWriteConditions {
+	return api.ObjectWriteConditions{IfMatch: cp.IfMatch, IfNoneMatch: cp.IfNoneMatch}
+}
+
 func validBucketUploadID(id string) bool {
 	u, err := uuid.Parse(id)
 	return err == nil && u != uuid.Nil && u.String() == id
 }
 
 func bucketUploadCheckpointPath(base, id string) (string, error) {
+	return bucketUploadCheckpointPathIn(base, id, "")
+}
+
+func bucketUploadCheckpointPathIn(base, id, directory string) (string, error) {
 	if !validBucketUploadID(id) || base == "" {
 		return "", errors.New("invalid upload checkpoint identity")
 	}
 	if _, err := validateConfigAPIBase(base); err != nil {
 		return "", errors.New("upload checkpoint API endpoint cannot contain credentials, query parameters or fragments")
 	}
+	key := sha256.Sum256([]byte(base + "\x00" + id))
+	name := hex.EncodeToString(key[:]) + ".json"
+	dir, err := bucketUploadCheckpointDirectory(directory)
+	if err != nil {
+		return "", err
+	}
+	if directory != "" {
+		name = "multipart-" + name
+	}
+	return filepath.Join(dir, name), nil
+}
+
+func bucketUploadCheckpointDirectory(directory string) (string, error) {
+	if directory != "" {
+		return directory, nil
+	}
 	dir, err := uploadStateDir()
 	if err != nil {
 		return "", err
 	}
 	// Keep object records outside the deployment upload cache's cleanup scope.
-	key := sha256.Sum256([]byte(base + "\x00" + id))
-	return filepath.Join(filepath.Dir(dir), "object-uploads", hex.EncodeToString(key[:])+".json"), nil
+	return filepath.Join(filepath.Dir(dir), "object-uploads"), nil
 }
 
 func lockBucketUploadCheckpoint(path string) (*flock.Flock, error) {
+	return lockBucketCheckpoint(path, "object upload")
+}
+
+func lockBucketCheckpoint(path, kind string) (*flock.Flock, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return nil, fmt.Errorf("create object upload checkpoint directory: %w", err)
+		return nil, fmt.Errorf("create %s checkpoint directory: %w", kind, err)
 	}
 	// Do not unlink lock files: another process could still hold the old inode.
 	if info, err := os.Lstat(path + ".lock"); err == nil && !info.Mode().IsRegular() || err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("invalid object upload checkpoint lock")
+		return nil, fmt.Errorf("invalid %s checkpoint lock", kind)
 	}
 	lock := flock.New(path+".lock", flock.SetPermissions(0600))
 	locked, err := lock.TryLock()
 	if err != nil || !locked {
 		_ = lock.Close()
-		return nil, errors.New("object upload checkpoint is locked by another Gregale process")
+		return nil, fmt.Errorf("%s checkpoint is locked by another Gregale process", kind)
 	}
 	return lock, nil
 }
@@ -106,6 +146,12 @@ func loadBucketUploadCheckpoint(path string) (bucketUploadCheckpoint, error) {
 	if cp.Phase != "uploading" && cp.Phase != "completing" && cp.Phase != "completed" {
 		return cp, errors.New("invalid object upload checkpoint phase")
 	}
+	if cp.ChecksumAlgorithm != "" && cp.ChecksumAlgorithm != bucketUploadSHA256 {
+		return cp, errors.New("invalid object upload checkpoint checksum algorithm")
+	}
+	if !api.ValidObjectMultipartResumeFingerprint(cp.ResumeFingerprint) || !validBucketMultipartConditions(cp.writeConditions()) {
+		return cp, errors.New("invalid object upload checkpoint write condition")
+	}
 	for _, part := range cp.Parts {
 		if !validBucketFileHash(part.SHA256) || part.ETag != "" && (!part.Attempted || !validBucketPartETag(part.ETag)) || cp.Phase != "uploading" && part.ETag == "" {
 			return cp, errors.New("invalid object upload checkpoint part")
@@ -119,12 +165,16 @@ func saveBucketUploadCheckpoint(path string, cp bucketUploadCheckpoint) error {
 	if err != nil || len(data) > api.MaxObjectMultipartCheckpointBytes {
 		return errors.New("invalid object upload checkpoint size")
 	}
+	return persistBucketCheckpoint(path, "object upload", data)
+}
+
+func persistBucketCheckpoint(path, kind string, data []byte) error {
 	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() || err != nil && !errors.Is(err, os.ErrNotExist) {
-		return errors.New("invalid object upload checkpoint destination")
+		return fmt.Errorf("invalid %s checkpoint destination", kind)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".object-upload-*.tmp")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".gregale-checkpoint-*.tmp")
 	if err != nil {
-		return fmt.Errorf("create object upload checkpoint: %w", err)
+		return fmt.Errorf("create %s checkpoint: %w", kind, err)
 	}
 	defer func() { _ = tmp.Close(); _ = os.Remove(tmp.Name()) }()
 	if _, err = tmp.Write(append(data, '\n')); err == nil {
@@ -146,7 +196,7 @@ func saveBucketUploadCheckpoint(path string, cp bucketUploadCheckpoint) error {
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("persist object upload checkpoint: %w", err)
+		return fmt.Errorf("persist %s checkpoint: %w", kind, err)
 	}
 	return nil
 }
@@ -178,38 +228,60 @@ func bucketFileFingerprint(ctx context.Context, file *os.File, size, partSize in
 		part := sha256.New()
 		length := min(partSize, size-offset)
 		n, err := io.Copy(io.MultiWriter(whole, part), bucketContextReader{ctx, io.NewSectionReader(file, offset, length)})
-		if err != nil || n != length {
-			return "", nil, errors.New("upload source changed or fingerprinting was interrupted")
+		if err != nil {
+			return "", nil, fmt.Errorf("fingerprint upload source: %w", err)
+		}
+		if n != length {
+			return "", nil, errBucketUploadSourceChanged
 		}
 		parts = append(parts, bucketUploadCheckpointPart{SHA256: hex.EncodeToString(part.Sum(nil))})
 	}
 	info, err := file.Stat()
-	if err != nil || info.Size() != size {
-		return "", nil, errors.New("upload source size changed")
+	if err != nil {
+		return "", nil, fmt.Errorf("inspect upload source: %w", err)
+	}
+	if info.Size() != size {
+		return "", nil, errBucketUploadSourceChanged
 	}
 	return hex.EncodeToString(whole.Sum(nil)), parts, nil
 }
 
-func discardBucketStagedPart(checkpointPath string) error {
-	path := checkpointPath + ".part"
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+func discardBucketStagedParts(checkpointPath string, partCount int) error {
+	dir, base := filepath.Split(checkpointPath)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("inspect interrupted object upload parts: %w", err)
 	}
-	if err != nil || !info.Mode().IsRegular() {
-		return errors.New("invalid staged object upload part")
-	}
-	if err = os.Remove(path); err != nil {
-		return fmt.Errorf("remove interrupted object upload part: %w", err)
+	for _, entry := range entries {
+		name := entry.Name()
+		if name != base+".part" {
+			suffix, ok := strings.CutPrefix(name, base+".part-")
+			if !ok {
+				continue
+			}
+			number, err := strconv.Atoi(suffix)
+			if err != nil || number < 1 || number > partCount || strconv.Itoa(number) != suffix {
+				continue
+			}
+		}
+		info, err := entry.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return errors.New("invalid staged object upload part")
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove interrupted object upload part: %w", err)
+		}
 	}
 	return nil
 }
 
-func stageBucketUploadPart(ctx context.Context, file *os.File, offset, size int64, hash, checkpointPath string) (*os.File, error) {
-	// The session lock covers this private staging path. Exclusive creation
-	// refuses links; a process killed mid-transfer leaves only this one file,
-	// which the next explicit resume removes after validating its checkpoint.
-	tmp, err := os.OpenFile(checkpointPath+".part", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+func stageBucketUploadPart(ctx context.Context, file *os.File, offset, size int64, hash, stagePath string) (*os.File, error) {
+	// Each worker owns a private part file under the session lock. A later
+	// resume removes files left behind by an interrupted transfer.
+	tmp, err := os.OpenFile(stagePath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("stage object upload part: %w", err)
 	}
@@ -223,5 +295,8 @@ func stageBucketUploadPart(ctx context.Context, file *os.File, offset, size int6
 	}
 	_ = tmp.Close()
 	_ = os.Remove(tmp.Name())
-	return nil, errors.New("upload source changed or part staging was interrupted")
+	if err != nil {
+		return nil, fmt.Errorf("stage object upload part: %w", err)
+	}
+	return nil, errBucketUploadSourceChanged
 }

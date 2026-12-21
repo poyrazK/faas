@@ -20,6 +20,19 @@ func (f *fakeStore) CreateExecSession(ctx context.Context, a agentstore.SandboxA
 	return f.CreateSandboxTask(ctx, a, call)
 }
 
+func (f *fakeStore) ExecSessionForCall(_ context.Context, _ string, call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id, ok := f.taskCalls[call]; ok {
+		for _, sb := range f.sessions {
+			if sb.ID == id {
+				return sb, true, nil
+			}
+		}
+	}
+	return agentstore.Sandbox{}, false, nil
+}
+
 func TestAdmitExecSession(t *testing.T) {
 	f := newFixture(t)
 	call := agentstore.SandboxTaskCall{EndpointID: "ep-1", ThreadID: "t-1", ToolCallID: "call_1", IssuedAt: f.now}

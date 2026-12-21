@@ -3,17 +3,69 @@ package apidserver_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
+
+func TestCandidateRestoredObjectUsesSealedDeliveryAndExactChecksum(t *testing.T) {
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hmac := []byte(strings.Repeat("h", 32))
+	check, plain := sealedStorageCheck(t, identity, hmac, "read")
+	probe := api.RestoredObjectProbe{Endpoint: plain[check.Prefix+"_ENDPOINT"], Region: plain[check.Prefix+"_REGION"],
+		Bucket: plain[check.Prefix+"_BUCKET"], Key: "restored/probe.json", SHA256: base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		ExpiresAt: time.Now().Add(2 * time.Minute)}
+	spec, _ := probe.Spec(check.Prefix)
+	check.RestoredObjectRequirement = api.RestoredObjectPolicy(spec, probe.ExpiresAt)
+	check.RestoredObjectProbe = &probe
+	ids := []*age.X25519Identity{identity}
+	called := 0
+	read := func(ctx context.Context, got objectreadprobe.Spec, getenv func(string) string) api.ObjectStorageReadProbeReport {
+		called++
+		for key, value := range plain {
+			if getenv(key) != value {
+				t.Fatalf("read received changed delivery for %s", key)
+			}
+		}
+		limit, exists := ctx.Deadline()
+		if !exists || !limit.Equal(probe.ExpiresAt.Truncate(time.Second)) || got != spec {
+			t.Fatalf("read missed the approved inputs or deadline: %+v %v", got, limit)
+		}
+		return api.ObjectStorageReadProbeReport{Prefix: got.Prefix, Passed: true, Code: "verified", SHA256: got.SHA256}
+	}
+	if err := apidserver.VerifyCandidateRestoredObjectCredentialForTest(t.Context(), check, ids, hmac, read); err != nil || called != 1 {
+		t.Fatalf("correct checksum did not qualify: calls=%d err=%v", called, err)
+	}
+	wrongChecksum := func(ctx context.Context, got objectreadprobe.Spec, getenv func(string) string) api.ObjectStorageReadProbeReport {
+		result := read(ctx, got, getenv)
+		result.SHA256 = "different"
+		return result
+	}
+	if err := apidserver.VerifyCandidateRestoredObjectCredentialForTest(t.Context(), check, ids, hmac, wrongChecksum); err == nil {
+		t.Fatal("different checksum qualified")
+	}
+	other := probe
+	other.Endpoint = "https://other.example.test"
+	otherSpec, _ := other.Spec(check.Prefix)
+	check.RestoredObjectProbe = &other
+	check.RestoredObjectRequirement = api.RestoredObjectPolicy(otherSpec, other.ExpiresAt)
+	if err := apidserver.VerifyCandidateRestoredObjectCredentialForTest(t.Context(), check, ids, hmac, read); err == nil || called != 2 {
+		t.Fatalf("read ran with a different destination: calls=%d err=%v", called, err)
+	}
+}
 
 type candidateStorageIntent struct {
 	state.EnvironmentGitOpsIntentStore

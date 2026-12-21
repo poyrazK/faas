@@ -35,6 +35,7 @@ import type { WorkloadDependency } from './WorkloadDependency.js';
  * One deployment: id, app, source ref, build status, commit SHA, and lifecycle timestamps. The optional `has_overrides` and `override_*` fields are the persisted echo of the create-time overrides object; they round-trip via `GET /v1/apps/{slug}/deployments/{id}` so a customer can audit what their last deploy pinned. Env values are NEVER echoed — only the keys (`override_env_keys`); env_secrets refs ARE echoed because the ref shape is non-secret by design.
  */
 export type DeploymentResponse = {
+  task_rollouts_enabled?: boolean;
   /**
    * Retained-event comparison performed for this guarded traffic update.
    */
@@ -86,7 +87,7 @@ export type DeploymentResponse = {
   /**
    * Builderd cache decision for the associated build. Omitted until the build reaches its cache lookup.
    */
-  build_cache_status?: 'hit' | 'miss' | 'invalidated';
+  build_cache_status?: 'hit' | 'miss' | 'invalidated' | 'bypassed';
   /**
    * SHA-256 digest of the versioned BuildCacheRecipe. Plan, runtime base, builder identity, platform, framework, and source root remain part of the digest input.
    */

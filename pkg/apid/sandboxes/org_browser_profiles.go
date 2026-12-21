@@ -47,7 +47,7 @@ func (h *Handler) orgProfileOwner(ctx context.Context, actor state.Account, slug
 	}
 	_, key, _ := authmw.AccountFromCtx(ctx)
 	if org.Personal || org.DeletedPending || org.Status == state.OrgStatusDeletedPending ||
-		key != nil && (key.AppID != "" || key.OrgID != "" && key.OrgID != org.ID) {
+		key != nil && (key.AppID != "" || key.OrgID != "" && key.OrgID != org.ID && !loginKeyActsAsPerson(ctx, h.Orgs, key, actor.ID)) {
 		return org, orgNotFound()
 	}
 	member, err := h.Orgs.OrgMemberByAccount(ctx, org.ID, actor.ID)
@@ -204,4 +204,11 @@ func (h *Handler) DeleteOrgBrowserProfile(w http.ResponseWriter, r *http.Request
 		h.Audit(r.Context(), "sandbox.browser_profile.deleted", acct.ID, map[string]any{"name": name, "org_id": org.ID})
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// loginKeyActsAsPerson is authmw.LoginKeyActsAsPerson for a profile store
+// that can read an organization by id; one that cannot admits no login key.
+func loginKeyActsAsPerson(ctx context.Context, orgs OrgProfileOrgs, key *state.APIKey, actorID string) bool {
+	resolver, ok := orgs.(authmw.OrgByIDResolver)
+	return ok && authmw.LoginKeyActsAsPerson(ctx, resolver, key, actorID)
 }

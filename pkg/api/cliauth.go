@@ -120,10 +120,11 @@ const CliAuthPurposeMCPWrite = "mcp-write"
 // hash, so neither the browser nor exchange can widen it.
 const CliAuthPurposeMCP = "mcp"
 
-// MCPGrantableScopes are the scopes an MCP consent may add to apps:read, in
-// the bit order of the code's scope hex field. postgres:manage brings
-// postgres:read with it.
-var MCPGrantableScopes = []string{ScopeDeployWrite, ScopeSecretsRequest, ScopeStorageManage, ScopeManagedPostgresManage, ScopeEnvWrite, ScopeUsageRead, ScopeDataRead}
+// MCPGrantableScopes are the scopes an MCP consent may add to apps:read.
+// The first seven keep the bit order of the code's scope hex field;
+// sandboxes:write takes bit 8, after ScopeConnectApproval (MCPCodeScopes).
+// postgres:manage brings postgres:read with it.
+var MCPGrantableScopes = []string{ScopeDeployWrite, ScopeSecretsRequest, ScopeStorageManage, ScopeManagedPostgresManage, ScopeEnvWrite, ScopeUsageRead, ScopeDataRead, ScopeSandboxesWrite, ScopeGithubManage}
 
 // ScopeConnectApproval, on an MCP sign-in code only, is the person's Connect
 // consent standing in for per-request approval of the connection's deploys,
@@ -134,9 +135,10 @@ var MCPGrantableScopes = []string{ScopeDeployWrite, ScopeSecretsRequest, ScopeSt
 const ScopeConnectApproval = "approvals:connect"
 
 // MCPCodeScopes are the scope bits of an MCP sign-in code, in bit order:
-// MCPGrantableScopes, then ScopeConnectApproval at bit 7. A new grantable
-// scope takes bit 8, so a code keeps its meaning across releases.
-var MCPCodeScopes = []string{ScopeDeployWrite, ScopeSecretsRequest, ScopeStorageManage, ScopeManagedPostgresManage, ScopeEnvWrite, ScopeUsageRead, ScopeDataRead, ScopeConnectApproval}
+// the first seven MCPGrantableScopes, ScopeConnectApproval at bit 7, then
+// ScopeSandboxesWrite at bit 8 and ScopeGithubManage at bit 9. Appending
+// new scopes preserves the permissions encoded by older codes.
+var MCPCodeScopes = []string{ScopeDeployWrite, ScopeSecretsRequest, ScopeStorageManage, ScopeManagedPostgresManage, ScopeEnvWrite, ScopeUsageRead, ScopeDataRead, ScopeConnectApproval, ScopeSandboxesWrite, ScopeGithubManage}
 
 // MintScopedMCPAuthCode mints a browser code for apps:read plus scopes, each
 // one of MCPCodeScopes.

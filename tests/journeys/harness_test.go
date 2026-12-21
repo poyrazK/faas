@@ -46,6 +46,7 @@ const (
 
 // target is the deployed Gregale the journeys run against.
 type target struct {
+	fastAPIRelease  *fastAPIReleaseFixture
 	api             string
 	appsDomain      string
 	token           string
@@ -125,6 +126,9 @@ func TestMain(m *testing.M) {
 func loadTarget(getenv func(string) string) (*target, error) {
 	api := strings.TrimRight(getenv("GREGALE_E2E_API"), "/")
 	if api == "" {
+		if getenv("GREGALE_E2E_FASTAPI_RELEASE_REPO") != "" {
+			return nil, fmt.Errorf("the hosted FastAPI journey requires GREGALE_E2E_API")
+		}
 		if getenv("GREGALE_E2E_MCP_TOOL_LIFECYCLE") == "1" || getenv("GREGALE_E2E_MCP_HOSTED_TOOL_LIFECYCLE") == "1" || getenv("GREGALE_E2E_MCP_PRIVATE_TOOL_LIFECYCLE") == "1" {
 			return nil, fmt.Errorf("the preview MCP tool journey requires an explicit GREGALE_E2E_API target")
 		}
@@ -169,6 +173,9 @@ func loadTarget(getenv func(string) string) (*target, error) {
 		return nil, fmt.Errorf("GREGALE_E2E_TIER %q: want %s or %s", t.tier, tierSmoke, tierFull)
 	}
 	if err := loadMCPToolJourney(t, getenv); err != nil {
+		return nil, err
+	}
+	if err := loadFastAPIReleaseFixture(t, getenv); err != nil {
 		return nil, err
 	}
 	if t.runID == "" {
@@ -788,6 +795,15 @@ func (tg *target) deployWith(t *testing.T, slug string, smoke bool, args ...stri
 		final := object(t, waited.stdout)
 		receipt["rollout_state"] = field(final, "rollout_state")
 		receipt["status"] = field(final, "status")
+	}
+	if smoke && field(receipt, "hosting_receipt") == nil && str(receipt, "id") != "" {
+		// deploy --wait reads the hosting receipt best-effort, within 3 s
+		// (cmd/gregale deploymentWithReceipt), and prints the deployment
+		// without it when that read is slow; read the durable row again.
+		got := object(t, tg.ok(t, time.Minute, "release", "get", str(receipt, "id"), "--json").stdout)
+		if hr := field(got, "hosting_receipt"); hr != nil {
+			receipt["hosting_receipt"] = hr
+		}
 	}
 	if str(receipt, "status") != "live" || str(receipt, "rollout_state") != "complete" ||
 		(smoke && str(receipt, "hosting_receipt.smoke.status") != "verified") {

@@ -89,14 +89,14 @@ func multipartInitiationContract(t *testing.T, st accountingStore, lost bool) {
 		}
 		return "native-original", nil
 	}
-	id, err := objectstorageactivity.ExecuteMultipartInitiation(ctx, st, st, b, u, call)
+	id, err := objectstorageactivity.ExecuteMultipartInitiation(ctx, st, st, b, u, call, nil)
 	if writes != 1 || lost && !errors.Is(err, objectstorage.ErrUnavailable) || !lost && (err != nil || id != "native-original") {
 		t.Fatal(id, err, writes)
 	}
 	if err := initiation.DispatchObjectMultipartInitiation(ctx, u); !errors.Is(err, state.ErrConflict) {
 		t.Fatal("second dispatch accepted", err)
 	}
-	id, err = objectstorageactivity.ExecuteMultipartInitiation(ctx, st, st, b, u, call)
+	id, err = objectstorageactivity.ExecuteMultipartInitiation(ctx, st, st, b, u, call, nil)
 	if writes != 1 || lost && !errors.Is(err, objectstorage.ErrUnavailable) || !lost && (err != nil || id != "native-original") {
 		t.Fatal("replay wrote to provider", id, err, writes)
 	}

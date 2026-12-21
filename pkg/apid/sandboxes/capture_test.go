@@ -73,3 +73,16 @@ func TestCreateActionPastCaptureReadsNamesThem(t *testing.T) {
 		t.Fatalf("a capture read past its cap = %d %s", w.Code, w.Body.String())
 	}
 }
+
+// adr: 20261208072512 §3 — a pdf action past its own cap names
+// SandboxBrowserPDFsPerSessionMax and its number.
+func TestCreateActionPastPDFsNamesThem(t *testing.T) {
+	f := actionsFixture(t)
+	limit := api.SandboxBrowserPDFsPerSessionMax
+	f.store.actionErr = &agentstore.SandboxActionsFullError{Limit: limit, PDFs: true}
+	w, _ := f.act(t, "sbx-web", `{"kind":"pdf"}`, "")
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "SandboxBrowserPDFsPerSessionMax") ||
+		!strings.Contains(w.Body.String(), fmt.Sprintf(`"limit":%d`, limit)) {
+		t.Fatalf("a pdf past its cap = %d %s", w.Code, w.Body.String())
+	}
+}

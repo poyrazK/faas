@@ -33,14 +33,22 @@ var (
 	ErrOAuthLinkInvalidIdentity = errors.New("apidgrpc: the caller's identity is invalid")
 )
 
+// OAuthEmail is a verified token's email claim and whether its issuer
+// vouched for it (email_verified). Only a verified address gets consumer
+// email (ADR-20261209184217 §5).
+type OAuthEmail struct {
+	Address  string
+	Verified bool
+}
+
 // LinkOAuthConsumer points a verified OAuth caller at the consumer whose
 // key it proved and returns that consumer's ID. ErrOAuthConsumersOff (also
 // for an apid older than the RPC), ErrOAuthLinkKeyRejected and
 // ErrOAuthLinkConflict are refusals; any other error means apid could not
 // answer.
-func (c OAuthConsumers) LinkOAuthConsumer(ctx context.Context, accountID, appID, issuer, subject, email, key string) (string, error) {
+func (c OAuthConsumers) LinkOAuthConsumer(ctx context.Context, accountID, appID, issuer, subject string, email OAuthEmail, key string) (string, error) {
 	resp, err := c.Auth.cli.LinkOAuthConsumer(ctx, &apidpb.LinkOAuthConsumerRequest{
-		AccountId: accountID, AppId: appID, Issuer: issuer, Subject: subject, Email: email, Key: key})
+		AccountId: accountID, AppId: appID, Issuer: issuer, Subject: subject, Email: email.Address, EmailVerified: email.Verified, Key: key})
 	switch status.Code(err) {
 	case codes.OK:
 		return resp.GetConsumerId(), nil
@@ -70,6 +78,20 @@ func (c OAuthConsumers) UpgradeLink(ctx context.Context, accountID, appID, consu
 	return "", time.Time{}, fmt.Errorf("apidgrpc: ConsumerUpgradeLink: %w", err)
 }
 
+// CredentialsLink returns the consumer's credentials page link and when it
+// expires, or "" when the app declares no credentials (or apid predates the
+// RPC). Any error means apid could not answer (ADR-20261206150000).
+func (c OAuthConsumers) CredentialsLink(ctx context.Context, accountID, appID, consumerID string) (string, time.Time, error) {
+	resp, err := c.Auth.cli.ConsumerCredentialsLink(ctx, &apidpb.ConsumerUpgradeLinkRequest{AccountId: accountID, AppId: appID, ConsumerId: consumerID})
+	switch status.Code(err) {
+	case codes.OK:
+		return resp.GetUrl(), time.UnixMilli(resp.GetExpiresAtUnixMs()), nil
+	case codes.Unimplemented, codes.NotFound:
+		return "", time.Time{}, nil
+	}
+	return "", time.Time{}, fmt.Errorf("apidgrpc: ConsumerCredentialsLink: %w", err)
+}
+
 // OAuthConsumers is how a gateway turns a verified OAuth caller of an MCP
 // server into the app's API consumer: it asks apid, the only writer of
 // consumers.
@@ -85,17 +107,22 @@ type OAuthConsumer struct {
 	// AccountTools is the app's opt-in to MCP account tools
 	// (ADR-20261125194510); an older apid never sets it.
 	AccountTools bool
+	// MemberID is the caller's team member (ADR-20261209184216 §3); an
+	// older apid never sets it.
+	MemberID string
 }
 
 // EnrollOAuthConsumer returns the consumer issuer and subject are on the
 // app. ErrOAuthConsumersOff and ErrOAuthConsumerSignupLimit are refusals;
 // any other error means apid could not answer.
-func (c OAuthConsumers) EnrollOAuthConsumer(ctx context.Context, accountID, appID, issuer, subject, email string) (OAuthConsumer, error) {
+func (c OAuthConsumers) EnrollOAuthConsumer(ctx context.Context, accountID, appID, issuer, subject string, email OAuthEmail) (OAuthConsumer, error) {
 	resp, err := c.Auth.cli.EnrollOAuthConsumer(ctx, &apidpb.EnrollOAuthConsumerRequest{
-		AccountId: accountID, AppId: appID, Issuer: issuer, Subject: subject, Email: email})
+		AccountId: accountID, AppId: appID, Issuer: issuer, Subject: subject, Email: email.Address,
+		EmailVerified: email.Verified})
 	switch status.Code(err) {
 	case codes.OK:
-		return OAuthConsumer{ID: resp.GetConsumerId(), Active: resp.GetActive(), AccountTools: resp.GetAccountTools()}, nil
+		return OAuthConsumer{ID: resp.GetConsumerId(), Active: resp.GetActive(), AccountTools: resp.GetAccountTools(),
+			MemberID: resp.GetMemberId()}, nil
 	case codes.FailedPrecondition, codes.Unimplemented:
 		// An apid older than the RPC enrolls nobody (ADR-20261124094745).
 		return OAuthConsumer{}, ErrOAuthConsumersOff
@@ -125,4 +152,24 @@ func (c OAuthConsumers) AccountTool(ctx context.Context, accountID, appID, consu
 		return nil, ErrAccountToolsOff
 	}
 	return nil, fmt.Errorf("apidgrpc: ConsumerAccountTool: %w", err)
+}
+
+// TenantUpgradeLinks asks apid for platform tenants' plan page links
+// (ADR-20261219084814 §5).
+type TenantUpgradeLinks struct {
+	Auth *AuthClientImpl
+}
+
+// TenantUpgradeLink returns the tenant's plan page link and when it
+// expires, or "" when it has no bigger plan (or apid predates the RPC).
+// Any error means apid could not answer.
+func (c TenantUpgradeLinks) TenantUpgradeLink(ctx context.Context, accountID, tenantID string) (string, time.Time, error) {
+	resp, err := c.Auth.cli.PlatformTenantUpgradeLink(ctx, &apidpb.PlatformTenantUpgradeLinkRequest{AccountId: accountID, TenantId: tenantID})
+	switch status.Code(err) {
+	case codes.OK:
+		return resp.GetUrl(), time.UnixMilli(resp.GetExpiresAtUnixMs()), nil
+	case codes.Unimplemented, codes.NotFound:
+		return "", time.Time{}, nil
+	}
+	return "", time.Time{}, fmt.Errorf("apidgrpc: PlatformTenantUpgradeLink: %w", err)
 }

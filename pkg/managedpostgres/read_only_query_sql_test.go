@@ -52,6 +52,54 @@ func TestDataAPICatalogPreviewAgainstPostgres(t *testing.T) {
 	}
 }
 
+func TestManagedPostgresSchemaAgainstPostgres(t *testing.T) {
+	pool := pgtest.OpenDatabase(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `
+		CREATE TABLE public."Orders" (id bigint, note text, PRIMARY KEY (id));
+		CREATE INDEX orders_note ON public."Orders" (note) WHERE note IS NOT NULL;
+		INSERT INTO public."Orders" VALUES (1, 'customer-row-must-not-appear');
+		CREATE TABLE public.empty_table ();
+		CREATE SCHEMA unrelated;
+		CREATE TABLE unrelated.invisible_in_snapshot (id integer);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig.Copy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	result, err := RunReadOnlyStatement(ctx, conn, ReadOnlyQueryRequest{SQL: api.ManagedPostgresSchemaSQL, MaxRows: QueryMaxRows, MaxBytes: QueryMaxValueBytes})
+	if err != nil || result.Truncated || len(result.Columns) != 4 {
+		t.Fatalf("unexpected catalog %+v %v", result, err)
+	}
+	objects := make(map[[3]string]string)
+	for _, row := range result.Rows {
+		if len(row) != 4 || row[0] == nil || row[1] == nil || row[2] == nil || row[3] == nil {
+			t.Fatalf("unexpected row %+v", row)
+		}
+		if *row[1] == "invisible_in_snapshot" || strings.Contains(*row[3], "customer-row-must-not-appear") {
+			t.Fatal("unrelated schema or customer row returned")
+		}
+		objects[[3]string{*row[0], *row[1], *row[2]}] = *row[3]
+	}
+	for _, expected := range []struct {
+		key        [3]string
+		definition string
+	}{
+		{[3]string{"schema", "", "public"}, ""},
+		{[3]string{"relation", "empty_table", ""}, "r"},
+		{[3]string{"column", "Orders", "id"}, "bigint NOT NULL (position 1)"},
+		{[3]string{"primary_key", "Orders", "Orders_pkey"}, "PRIMARY KEY (id)"},
+		{[3]string{"index", "Orders", "orders_note"}, `ON public."Orders" USING btree (note) WHERE (note IS NOT NULL)`},
+	} {
+		if got, ok := objects[expected.key]; !ok || !strings.Contains(got, expected.definition) {
+			t.Errorf("metadata for %q = %q, expected %q", expected.key, got, expected.definition)
+		}
+	}
+}
+
 func TestRunReadOnlyStatementAgainstPostgres(t *testing.T) {
 	pool := pgtest.OpenDatabase(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -123,5 +171,80 @@ func TestValidateQuerySQL(t *testing.T) {
 	}
 	if err := ValidateQuerySQL("select 1"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRestoreDrillQueriesUseBoundKeysAndRejectFilteredRows(t *testing.T) {
+	pool := pgtest.OpenDatabase(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `
+		CREATE TABLE public.drill_integers (id bigint PRIMARY KEY);
+		INSERT INTO public.drill_integers VALUES (1001);
+		CREATE VIEW public.drill_view AS SELECT id FROM public.drill_integers WHERE false;
+		CREATE TABLE public.drill_text (id text PRIMARY KEY);
+		INSERT INTO public.drill_text VALUES ('customer''s marker');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig.Copy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	for _, test := range []struct {
+		table, kind, key, status, code string
+	}{
+		{"public.drill_integers", api.RestoreDrillRowExists, "1001", "passed", "restore_drill_row_check_passed"},
+		{"public.drill_integers", api.RestoreDrillRowAbsent, "1002", "passed", "restore_drill_row_check_passed"},
+		{"public.drill_integers", api.RestoreDrillRowExists, "1002", "failed", "restore_drill_row_missing"},
+		{"public.drill_text", api.RestoreDrillRowExists, "customer's marker", "passed", "restore_drill_row_check_passed"},
+		{"public.drill_view", api.RestoreDrillRowAbsent, "1001", "error", "restore_drill_row_check_unavailable"},
+	} {
+		check := api.ManagedPostgresRestoreDrillRowCheck{Name: "marker", Kind: test.kind, Table: test.table, KeyColumn: "id", KeyValue: test.key}
+		result, err := RunReadOnlyStatement(ctx, conn, restoreDrillRowQuery(check))
+		verdict := restoreDrillRowVerdict(check, result, err)
+		if verdict.Status != test.status || verdict.Code != test.code {
+			t.Errorf("%s %s: got %+v, want %s %s (%v)", test.kind, test.table, verdict, test.status, test.code, err)
+		}
+	}
+
+	// A domain over a pg_catalog type keeps the pg_catalog operator; a base
+	// type from outside pg_catalog (citext) is refused, not compared as text.
+	if _, err := pool.Exec(ctx, `
+		CREATE DOMAIN public.drill_label AS text;
+		CREATE TABLE public.drill_domain (id public.drill_label PRIMARY KEY);
+		INSERT INTO public.drill_domain VALUES ('marker');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	keyChecks := []struct{ table, key, status, code string }{
+		{"public.drill_domain", "marker", "passed", "restore_drill_row_check_passed"},
+	}
+	if _, err := pool.Exec(ctx, `
+		CREATE EXTENSION IF NOT EXISTS citext WITH SCHEMA public;
+		CREATE TABLE public.drill_citext (id public.citext PRIMARY KEY);
+		INSERT INTO public.drill_citext VALUES ('alice@example.com');
+	`); err != nil {
+		t.Logf("citext unavailable, skipping its case: %v", err)
+	} else {
+		keyChecks = append(keyChecks, struct{ table, key, status, code string }{
+			"public.drill_citext", "Alice@example.com", "error", "restore_drill_key_type_unsupported"})
+	}
+	for _, test := range keyChecks {
+		check := api.ManagedPostgresRestoreDrillRowCheck{Name: "marker", Kind: api.RestoreDrillRowExists, Table: test.table, KeyColumn: "id", KeyValue: test.key}
+		result, err := RunReadOnlyStatement(ctx, conn, restoreDrillRowQuery(check))
+		if verdict := restoreDrillRowVerdict(check, result, err); verdict.Status != test.status || verdict.Code != test.code {
+			t.Errorf("%s: got %+v, want %s %s (%v)", test.table, verdict, test.status, test.code, err)
+		}
+	}
+
+	if _, err := conn.Exec(ctx, `ALTER TABLE public.drill_integers ENABLE ROW LEVEL SECURITY; SET ROLE pg_read_all_data`); err != nil {
+		t.Fatal(err)
+	}
+	check := api.ManagedPostgresRestoreDrillRowCheck{Name: "marker", Kind: api.RestoreDrillRowAbsent,
+		Table: "public.drill_integers", KeyColumn: "id", KeyValue: "1001"}
+	result, err := RunReadOnlyStatement(ctx, conn, restoreDrillRowQuery(check))
+	if verdict := restoreDrillRowVerdict(check, result, err); verdict.Status != "error" {
+		t.Fatalf("RLS filtered an existing row into an absence verdict: %+v", verdict)
 	}
 }

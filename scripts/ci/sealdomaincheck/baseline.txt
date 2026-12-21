@@ -121,6 +121,8 @@ plain invocation_work_fairness_lanes.fairness_digest
 plain invocation_work_lanes.key_digest
 plain invocations.work_fairness_digest
 plain invocations.work_key_digest
+# ADR-20261209093623: HMAC-SHA256 of an end user's SHA-256(sub) under the account subject key; not a credential.
+plain issue_events.verified_subject_digest
 plain issue_ingest_tokens.token_hash
 plain job_run_attach_sessions.attach_token_sha256
 plain login_tokens.token_hash
@@ -150,10 +152,14 @@ plain mirror_invocation_results.body_hash
 plain mirror_invocation_results.schema_hash
 plain mirror_invocation_results.source_body_hash
 plain mirror_invocation_results.source_schema_hash
+plain native_postgres_reviewed_backup_overdue_webhooks.receiver_sha256
+plain native_postgres_reviewed_backup_recovery_webhooks.receiver_sha256
+plain native_postgres_reviewed_backup_webhooks.receiver_sha256
 plain oidc_exchanged_tokens.token_hash
 plain operator_recovery_submissions.response_body
 plain org_invitations.token_hash
 plain outbound_ai_access_tokens.token_hash
+plain outbound_ai_dev_tokens.token_hash
 plain outbound_ai_prompt_prefixes.prefix_hash
 plain outbound_ai_replay_results.response_body
 plain outbound_ai_request_content.request_body
@@ -164,8 +170,16 @@ plain password_reset_tokens.token_hash
 plain platform_mail_outbox_reconciliations.request_hash
 plain platform_mail_producer_outbox.verification_token_hash
 plain platform_tenant_access_tokens.token_hash
+# ADR-20261209093623: HMAC-SHA256 of an end user's SHA-256(sub) under the account subject key; not a credential.
+plain platform_tenant_user_minutes.subject_digest
+plain postgres_database_tasks.attach_token_sha256
+plain postgres_database_tasks.script_sha256
 plain product_control_email_deliveries.unsubscribe_hash
 plain profile_capture_data.profile
+plain project_postgres_promotion_alert_policies.receiver_sha256
+# ADR-20261209093623: HMAC-SHA256 of an end user's SHA-256(sub) under the account subject key; not a credential.
+plain request_audit_events.subject_digest
+plain request_telemetry.subject_digest
 plain route_removal_approvals.baseline_sha256
 plain route_removal_approvals.candidate_sha256
 plain runtime_secret_signatures.ciphertext_sha256
@@ -189,3 +203,6 @@ plain workflow_runs.create_request_fingerprint
 plain workflow_webhook_receipts.body_hash
 # ADR-20261124080000: SHA-256 of an anonymous deploy claim token; the token itself is never stored.
 plain unclaimed_accounts.claim_token_sha256
+# Workflow agent sessions: SHA-256 of the Idempotency-Key and of the create request; not credentials.
+plain workflow_agent_sessions.create_key
+plain workflow_agent_sessions.fingerprint

@@ -171,6 +171,11 @@ service Vmmd {
   // SaveSandboxBrowserProfile saves a browser session's profile now
   // (ADR-20261128180713 §2).
   rpc SaveSandboxBrowserProfile(SaveSandboxBrowserProfileRequest) returns (SaveSandboxBrowserProfileResponse);
+  // SandboxStats returns a running session VM's sampled CPU, memory and
+  // network use, and its last disk reading (ADR-20261214155209 §2). It
+  // never thaws the VM or counts as its activity. NotFound when the node
+  // runs no such session.
+  rpc SandboxStats(SandboxStatsRequest) returns (SandboxStatsResponse);
 
   // WaitJobExit waits for the guest job supervisor's terminal vsock receipt.
   // The caller supplies the deadline on the gRPC context.
@@ -2666,6 +2671,10 @@ message ForwardHTTPRequestInit {
   // to the guest request after `headers`. The gateway that matched the rule
   // never holds the values. Additive per ADR-016: an older gateway sends none.
   repeated EdgeSecretHeader edge_secret_headers = 10;
+  // wake_id names the instance's incarnation. forwardd
+  // (connection-survival ADR §1) serves the stream only from the bridge
+  // its registry records for this instance and wake; vmmd ignores it.
+  string wake_id = 11;
 }
 
 // EdgeSecretHeader (ADR-20261110210000 slice 3i) names one sealed edge-rule
@@ -2681,6 +2690,13 @@ message EdgeSecretHeader {
   string secret_app_id = 3;
   // secret_id is the edge_rule_header_secrets row.
   string secret_id = 4;
+  // consumer_id and credential_name (ADR-20261206150000) name a consumer's
+  // upstream credential instead: secret_app_id is the instance's app and
+  // secret_id is empty, so a vmmd that predates them refuses the reference
+  // and the request fails closed. vmmd opens it with secretd's
+  // OpenConsumerCredential.
+  string consumer_id = 5;
+  string credential_name = 6;
 }
 
 // ForwardHTTPStreamResponse is one frame on the server→client
@@ -2903,6 +2919,10 @@ message ForwardRawRequestInit {
   // ForwardHTTPRequestInit. vmmd adds them to the request head, which must
   // then arrive whole in the first body_chunk (the gateway sends it so).
   repeated EdgeSecretHeader edge_secret_headers = 4;
+  // wake_id names the instance's incarnation. forwardd
+  // (connection-survival ADR §1) serves the stream only from the bridge
+  // its registry records for this instance and wake; vmmd ignores it.
+  string wake_id = 5;
 }
 
 // ForwardRawRequest (issue #676 / ADR-080) is one frame on the
@@ -3363,6 +3383,10 @@ message ForwardTCPRequestInit {
   // Optional per-direction byte cap. Zero means the transport default
   // selected by the receiving vmmd.
   int64 max_bytes = 3;
+  // wake_id names the instance's incarnation. forwardd
+  // (connection-survival ADR §1) serves the stream only from the bridge
+  // its registry records for this instance and wake; vmmd ignores it.
+  string wake_id = 4;
 }
 
 // ForwardTCPRequest carries protocol-neutral bytes. The init frame MUST be
@@ -3607,13 +3631,49 @@ message RunSandboxRequest {
     // session keeps running either way. An older vmmd ignores it; agentd
     // sends one only once booted.
     RunSandboxFork fork = 8;
+    // volume_version asks for a version of every named volume the session
+    // writes now (ADR-20261209094558 §2.3): vmmd syncs the guest's
+    // filesystems, backs each one up after any backup already running, and
+    // answers volume_backup events with requested set. An older vmmd ignores
+    // it.
+    RunSandboxVolumeVersion volume_version = 9;
+    // network replaces the running session's domain policy and brokered
+    // credentials (ADR-20261210094342 §3): vmmd answers network_applied. An
+    // older vmmd ignores it; agentd sends one only after
+    // booted.network_update.
+    RunSandboxNetwork network = 10;
   }
+}
+
+message RunSandboxVolumeVersion {}
+
+// RunSandboxNetwork is a running session's new network policy
+// (ADR-20261210094342 §4). It replaces the policy and the credentials whole:
+// empty credentials_sealed removes every credential.
+message RunSandboxNetwork {
+  int64 revision = 1;
+  repeated string egress_allow = 2;
+  repeated string egress_deny = 3;
+  bytes credentials_sealed = 4;
+  string credentials_set = 5;
+}
+
+// RunSandboxNetworkApplied answers network: error is empty when the VM runs
+// revision; otherwise the update failed and the session must end.
+message RunSandboxNetworkApplied {
+  int64 revision = 1;
+  string error = 2;
 }
 
 // RunSandboxFork names a fork's capture, a UUID agentd chose, kept under
 // storagekey.SandboxSessionSnapshotNamespace(account) like a pause's.
 message RunSandboxFork {
   string capture_id = 1;
+  // require_no_session_env asks for a checkpoint capture
+  // (ADR-20261209094558 §1.2): vmmd asks the guest for its session state and
+  // refuses with session_env_set while the environment holds variables, or
+  // unsupported_guest when the guest cannot say.
+  bool require_no_session_env = 2;
 }
 
 // RunSandboxPause names the capture: vmmd keeps it under
@@ -3621,6 +3681,11 @@ message RunSandboxFork {
 // UUID agentd chose.
 message RunSandboxPause {
   string capture_id = 1;
+  // delta_base_key is the mem key of the session's previous capture, the
+  // base its memory may upload as a delta against (ADR-20261122132055
+  // memory delta amendment). vmmd uses it only with sandbox_capture_deltas
+  // on, for a Diff capture over at most half the image.
+  string delta_base_key = 2;
 }
 
 // RunSandboxLocale is a browser session's locale, timezone and location
@@ -3767,6 +3832,50 @@ message RunSandboxStart {
   // dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in
   // gregale-browser's start command.
   string browser_dialogs = 38;
+  // credentials_sealed are a session's brokered credentials and CA, sealed by
+  // apid to the fleet recipient bound to credentials_set, the id apid drew
+  // for the session's credentials, which a fork keeps (ADR-20261208174206
+  // §6). vmmd opens them, puts the
+  // placeholders and the CA in the guest (egress_trust) and the values in
+  // its agent egress registration; the guest never sees a value.
+  bytes credentials_sealed = 45;
+  string credentials_set = 46;
+  // ADR-20261207161113 §3: guest-init starts a Docker Engine (docker_start)
+  // after the boot or restore, before the session is ready. A session
+  // restoring its own pause capture already runs it.
+  bool docker = 39;
+  // ADR-20261209094558 §2.4: the session's named volumes, in drive order.
+  // vmmd prepares a writer's from its node copy or newest version and
+  // materialises a reader's version once per node; the session cold-boots.
+  repeated RunSandboxNamedVolume named_volumes = 40;
+  // ADR-20261214102716 §3: the browser's effective request rules from its
+  // first page, as the JSON list of api.SandboxBrowserRequestRule; empty
+  // for none. vmmd validates it and passes it to the guest base64.
+  bytes browser_request_rules = 47;
+  // ADR-20261220090000 §5: the account's dedicated egress address the
+  // session leaves from, set by schedd for network.static_egress
+  // "dedicated". vmmd checks it is that account's address on this node and
+  // routes it into the node's agent gateway; a vmmd that cannot refuses the
+  // session (a release N-1 vmmd ignores the field, which is why apid admits
+  // dedicated sessions only once FAAS_SANDBOX_DEDICATED_EGRESS is on, after
+  // the runtime release).
+  string dedicated_egress_ip = 48;
+}
+
+// SandboxNamedVolume is one named volume a sandbox session attaches
+// (ADR-20261209094558 §2.4).
+message RunSandboxNamedVolume {
+  string volume_id = 1;
+  // mode: rw (the session writes the volume, holding its writer lease) or
+  // ro (a stored version, or the empty volume when version_id is empty).
+  string mode = 2;
+  string version_id = 3;
+  // mount_path is where guest-init mounts it.
+  string mount_path = 4;
+  int32 size_gb = 5;
+  // latest_version_id is the newest stored version: a writer's node copy
+  // is used only when it is that version or newer.
+  string latest_version_id = 6;
 }
 
 // RunSandboxAction is one browser action on a live session
@@ -3829,6 +3938,32 @@ message RunSandboxAction {
   // exec is an exec session action's fields (ADR-20261207200000 §2):
   // exec, file_read, file_write or file_list.
   RunSandboxExecAction exec = 24;
+  // full_page makes the screenshot the whole page, not the viewport
+  // (ADR-20261208072512 §1).
+  bool full_page = 25;
+  // pdf is a pdf action's workspace file and print options as the JSON of
+  // api.SandboxBrowserPDF (ADR-20261208072512 §2); vmmd validates it with
+  // api.ValidateSandboxBrowserPDF. Empty: the defaults.
+  bytes pdf = 26;
+  // extract_selector narrows an extract action's page to the elements
+  // it matches (ADR-20261210083758 §2); empty reads the whole page. The
+  // integration, model and schema never reach the VM.
+  string extract_selector = 27;
+  // ADR-20261211201414: selector names the element instead of ref (§1), or
+  // what a selector wait waits for (§5); button and click_count are a
+  // click's (§2); to_ref or to_selector is a drag's target (§3); checked is
+  // the state a check sets (§4). vmmd validates them with
+  // api.ValidateSandboxBrowserForm and passes selectors to the guest base64.
+  string selector = 28;
+  string button = 29;
+  int32 click_count = 30;
+  int32 to_ref = 31;
+  string to_selector = 32;
+  optional bool checked = 33;
+  // ADR-20261214102716 §3: a request_rules action's list and revision, or
+  // a read, as the JSON of api.SandboxBrowserRequestRulesAction; vmmd
+  // validates it with api.ValidateSandboxBrowserRequestRulesAction.
+  bytes request_rules = 34;
 }
 
 // RunSandboxStorageState is a storage state action's workspace file and, for
@@ -3912,6 +4047,20 @@ message RunSandboxDesktopAction {
   // triple clicks three times (ADR-20261124075005 amendment 11); double
   // is set with it, so a peer older than the field double clicks.
   bool triple = 17;
+  // steps are a desktop_steps action's steps, in order (ADR-20261124075005
+  // amendment 23): vmmd runs each under act, the screen settling after
+  // it, stops at the first that fails, and answers JSON of how far they
+  // got. settle_ms is the last step's wait before the screenshot.
+  repeated RunSandboxDesktopStep steps = 18;
+}
+
+// RunSandboxDesktopStep is one step of a desktop_steps action: a step
+// kind, its text and direction, and the rest of its fields.
+message RunSandboxDesktopStep {
+  string kind = 1;
+  string text = 2;
+  string direction = 3;
+  RunSandboxDesktopAction desktop = 4;
 }
 
 // RunSandboxActionDone is an action's end: the command's exit code and
@@ -3927,6 +4076,9 @@ message RunSandboxActionDone {
   // screenshot_bytes is the size of the screenshot vmmd stored, or 0 when
   // none was asked or kept.
   int64 screenshot_bytes = 7;
+  // pdf_bytes is the size of a pdf action's PDF vmmd kept, or 0 when none
+  // was (ADR-20261208072512 §3).
+  int64 pdf_bytes = 8;
 }
 
 // RunSandboxTask is a sandbox task: a closed set of kinds, each a fixed
@@ -4023,6 +4175,9 @@ message RunSandboxEvent {
     // resumes after, another ends. Sent only at vmmd's stop; an older
     // reader ends the stream, which the stop ends anyway.
     RunSandboxEvacuate evacuate = 17;
+    // network_applied answers network (ADR-20261210094342 §3). Sent only in
+    // answer to network, so an older reader never sees one.
+    RunSandboxNetworkApplied network_applied = 18;
   }
 }
 
@@ -4038,6 +4193,9 @@ message RunSandboxForked {
   int64 fork_ms = 3;
   bool has_backing = 4;
   string volume_backup_id = 5;
+  // session_env_checked: the guest reported no session environment before
+  // the capture, as require_no_session_env asked (ADR-20261209094558 §1.2).
+  bool session_env_checked = 6;
 }
 
 message RunSandboxForkRefused {
@@ -4056,6 +4214,17 @@ message RunSandboxVolumeBackup {
   // incremental: only the blocks changed since the node's last backup were
   // read.
   bool incremental = 6;
+  // ADR-20261209094558 §2.4: named_volume_id marks a named volume's
+  // version, not the workspace volume's backup; final marks the one taken
+  // as the session ended, after which the writer lease is released.
+  string named_volume_id = 7;
+  bool final = 8;
+  // requested marks a version taken because volume_version asked for it.
+  bool requested = 9;
+  // pause marks the version a pause took once the VM was captured and
+  // gone: the writer keeps the lease, and its resume restores this one
+  // (ADR-20261209094558 §2.5).
+  bool pause = 10;
 }
 
 message DeleteSandboxVolumeRequest {
@@ -4081,6 +4250,9 @@ message RunSandboxPaused {
   // capture left it (ADR-20261122132055 §4), uploaded in the background with
   // the capture. Empty for a session without a volume.
   string volume_backup_id = 5;
+  // delta_base_key is the base the capture's memory upload was handed, or
+  // empty when it uploads whole (memory delta amendment).
+  string delta_base_key = 6;
 }
 
 message RunSandboxPauseRefused {
@@ -4116,6 +4288,19 @@ message RunSandboxBooted {
   // egress gateway through its customer egress proxy (ADR-20261202083459
   // §1); agentd closes a session with a proxy that boots without it.
   bool egress_proxy = 6;
+  // credential_broker: the VM's brokered credentials are registered and the
+  // guest trusts the session CA (ADR-20261208174206 §6).
+  bool credential_broker = 12;
+  // network_update is set by a vmmd that applies network frames to this
+  // running session (ADR-20261210094342 §3).
+  bool network_update = 13;
+  // credentials_update: a network frame can give this running session
+  // brokered credentials, because its VM is registered with the agent
+  // egress gateway (ADR-20261210094342 §3).
+  bool credentials_update = 14;
+  // ipv6: the session's VM has IPv6 egress, its namespace and its guest
+  // both (ADR-20261213134629 §7, §8). An older vmmd leaves it unset.
+  bool ipv6 = 15;
 }
 
 // RunSandboxActivity reports the session's calls, at most once a second
@@ -4215,6 +4400,8 @@ message RunSandboxPersistDone {
   bool failed = 5;
   // sealed_key is a browser profile save's crashcrypt key, sealed.
   bytes sealed_key = 6;
+  // Present for workspace captures that measured the unpacked size.
+  optional int64 unpacked_bytes = 7;
 }
 
 // RunSandboxPersistRecorded: agentd recorded the snapshot as ready, or
@@ -4236,12 +4423,46 @@ message SaveSandboxBrowserProfileResponse {
   string sha256 = 2;
 }
 
+// SandboxStatsRequest names a session VM (ADR-20261214155209 §2).
+message SandboxStatsRequest {
+  string instance = 1;
+  string sandbox_id = 2;
+}
+
+// SandboxStatsSample is one sampling interval of a session VM.
+// cpu_percent is the interval's CPU time as a share of the VM's vCPUs
+// (100 = every vCPU busy); memory_bytes is private memory (anon + shmem)
+// at its end; rx_bytes and tx_bytes are the bytes the VM received and sent
+// during it.
+message SandboxStatsSample {
+  google.protobuf.Timestamp at = 1;
+  double cpu_percent = 2;
+  int64 memory_bytes = 3;
+  int64 rx_bytes = 4;
+  int64 tx_bytes = 5;
+}
+
+// SandboxStatsResponse is a session VM's samples, oldest first, and its last
+// disk reading. disk_at is unset when the guest has not answered one.
+message SandboxStatsResponse {
+  bool frozen = 1;
+  int32 vcpus = 2;
+  int64 memory_limit_mb = 3;
+  int32 interval_seconds = 4;
+  repeated SandboxStatsSample samples = 5;
+  int64 disk_used_bytes = 6;
+  int64 disk_total_bytes = 7;
+  google.protobuf.Timestamp disk_at = 8;
+}
+
 message PersistSandboxWorkspaceRequest {
   string instance = 1;
   string sandbox_id = 2;
   // path is the directory to archive, relative to /workspace; empty is the
   // whole workspace.
   string path = 3;
+  // Optional job archive attempt, used to reconcile a lost response.
+  string archive_attempt_id = 4;
 }
 
 message PersistSandboxWorkspaceResponse {
@@ -4528,6 +4749,10 @@ message ForwardUDPRequestInit {
   uint32 port = 2;
   int64 max_bytes = 3;
   uint64 max_datagrams = 4;
+  // wake_id names the instance's incarnation. forwardd
+  // (connection-survival ADR §1) serves the stream only from the bridge
+  // its registry records for this instance and wake; vmmd ignores it.
+  string wake_id = 5;
 }
 
 message ForwardUDPRequest {
@@ -4800,6 +5025,7 @@ message DatabaseControlRequest {
   DatabaseTableHealthOptions table_health_options = 15;
   string autovacuum_profile = 16;
   int64 autovacuum_revision = 17;
+  int32 session_pid = 18;
 }
 
 // DatabaseImport names an import's source. vmmd relays the guest's
@@ -4915,6 +5141,17 @@ message DatabaseActivitySample {
     repeated int32 blocking_pids = 2;
   }
   repeated BlockedSession blocked_sessions = 9;
+  message BlockerSession {
+    int32 pid = 1;
+    string state = 2;
+    optional int64 transaction_age_ms = 3;
+    bool waiting_on_lock = 4;
+    string application_name = 5;
+    string wait_event_type = 6;
+    string wait_event = 7;
+    google.protobuf.Timestamp backend_start = 8;
+  }
+  repeated BlockerSession blocker_sessions = 10;
 }
 
 message DatabaseSessionSample {
@@ -4928,8 +5165,10 @@ message DatabaseSessionSample {
     string wait_event = 5;
     string application_name = 6;
     string target_id = 7;
+    google.protobuf.Timestamp backend_start = 8;
   }
   repeated Session sessions = 3;
+  int32 selected_pid = 4;
 }
 
 message DatabaseAutovacuumSettings {
@@ -5091,6 +5330,10 @@ message ResolveServiceCallerResponse {
   // Opaque lifetime of this manager's current network owner, including
   // occupied builder/job slots that have no service-caller app identity.
   string network_generation = 8;
+  // The caller's VM has IPv6 egress (ADR-20261213134629 §5). The bridge
+  // resolver drops AAAA answers for a caller without it; an older vmmd
+  // never sets it, so its guests keep IPv4-only answers.
+  bool ipv6 = 9;
 }
 
 message DataRepairRehearsalIdentityRequest {}

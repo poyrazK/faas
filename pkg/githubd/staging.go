@@ -37,7 +37,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -164,6 +166,34 @@ func ValidateRootDir(src fs.FS, rootDir string) error {
 // for cancellation, directory entries, and file metadata. Publish only a
 // complete archive; retries must not truncate an archive a builder is reading.
 func repackageTree(ctx context.Context, src fs.FS, walkRoot, pathBase, dstTarball string) error {
+	return repackageTrees(ctx, src, []stagedTree{{walkRoot: walkRoot, pathBase: pathBase}}, dstTarball)
+}
+
+// RepackageRootTreeWithContexts writes RepackageRootTree's archive plus each
+// named build context directory (ADR-20261209090000): contexts[i], a
+// repository-relative directory, under api.DockerfileBuildContextsDir/<i>.
+// An empty contexts[i] is not a local context and is skipped.
+func RepackageRootTreeWithContexts(ctx context.Context, src fs.FS, rootDir string, contexts []string, dstTarball string) error {
+	walkRoot := rootDir
+	if walkRoot == "" {
+		walkRoot = "."
+	}
+	trees := []stagedTree{{walkRoot: walkRoot, pathBase: walkRoot}}
+	for i, dir := range contexts {
+		if dir != "" {
+			trees = append(trees, stagedTree{walkRoot: dir, pathBase: dir, prefix: path.Join(api.DockerfileBuildContextsDir, strconv.Itoa(i))})
+		}
+	}
+	return repackageTrees(ctx, src, trees, dstTarball)
+}
+
+// stagedTree is one directory of a staged archive: walkRoot's entries, named
+// relative to pathBase under prefix.
+type stagedTree struct {
+	walkRoot, pathBase, prefix string
+}
+
+func repackageTrees(ctx context.Context, src fs.FS, trees []stagedTree, dstTarball string) error {
 	dst, err := os.CreateTemp(filepath.Dir(dstTarball), ".source-*.tar.gz")
 	if err != nil {
 		return fmt.Errorf("create tarball: %w", err)
@@ -178,7 +208,32 @@ func repackageTree(ctx context.Context, src fs.FS, walkRoot, pathBase, dstTarbal
 	gz := gzip.NewWriter(dst)
 	tw := tar.NewWriter(gz)
 
-	walkErr := fs.WalkDir(src, walkRoot, func(p string, d fs.DirEntry, err error) error {
+	var walkErr error
+	for _, tree := range trees {
+		if walkErr = writeTree(ctx, tw, src, tree); walkErr != nil {
+			break
+		}
+	}
+	if walkErr != nil {
+		_ = tw.Close()
+		_ = gz.Close()
+		return walkErr
+	}
+	return publishTarball(ctx, dst, tw, gz, dstTarball, &committed)
+}
+
+// writeTree writes one staged tree's entries to tw. A prefixed tree's
+// directories come first, so a context directory exists even when empty.
+func writeTree(ctx context.Context, tw *tar.Writer, src fs.FS, tree stagedTree) error {
+	if tree.prefix != "" {
+		for _, dir := range []string{path.Dir(tree.prefix), tree.prefix} {
+			if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: dir + "/", Mode: 0o755}); err != nil {
+				return err
+			}
+		}
+	}
+	walkRoot, pathBase := tree.walkRoot, tree.pathBase
+	return fs.WalkDir(src, walkRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			// A missing entry under rootDir is a
 			// githubd-side bug (the reconcile step
@@ -221,7 +276,7 @@ func repackageTree(ctx context.Context, src fs.FS, walkRoot, pathBase, dstTarbal
 		if herr != nil {
 			return herr
 		}
-		hdr.Name = rel
+		hdr.Name = path.Join(tree.prefix, rel)
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err
 		}
@@ -244,11 +299,10 @@ func repackageTree(ctx context.Context, src fs.FS, walkRoot, pathBase, dstTarbal
 		}
 		return nil
 	})
-	if walkErr != nil {
-		_ = tw.Close()
-		_ = gz.Close()
-		return walkErr
-	}
+}
+
+// publishTarball finishes the archive and renames it into place.
+func publishTarball(ctx context.Context, dst *os.File, tw *tar.Writer, gz *gzip.Writer, dstTarball string, committed *bool) error {
 	if err := tw.Close(); err != nil {
 		_ = gz.Close()
 		return err
@@ -272,7 +326,7 @@ func repackageTree(ctx context.Context, src fs.FS, walkRoot, pathBase, dstTarbal
 	if err := os.Rename(dst.Name(), dstTarball); err != nil {
 		return fmt.Errorf("publish tarball: %w", err)
 	}
-	committed = true
+	*committed = true
 	return nil
 }
 

@@ -38,8 +38,8 @@ const mcp = createPipelineToolMCP(tool);
 ```
 
 ```python
-from faas_sdk.preview import PipelineTool, PipelineToolActor, PipelineToolMCP
-from faas_sdk.preview import PostgresPipelineToolStore
+from gregale.preview import PipelineTool, PipelineToolActor, PipelineToolMCP
+from gregale.preview import PostgresPipelineToolStore
 from pipeline_generated import Input, Output, contract
 
 async def authorize(request, session, action):
@@ -250,7 +250,7 @@ const mount = {
 ```
 
 ```python
-from faas_sdk.preview import PipelineOutputResource, PipelineToolMCP, ToolkitMount
+from gregale.preview import PipelineOutputResource, PipelineToolMCP, ToolkitMount
 
 adapter = PipelineToolMCP(
     import_tool,

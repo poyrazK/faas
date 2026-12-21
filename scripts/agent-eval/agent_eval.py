@@ -31,6 +31,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -43,19 +44,27 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import browser_site  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 TASKS = HERE / "tasks.json"
 AGENTS = ("claude", "codex", "gemini", "cursor")
 AGENT_BINARIES = {"claude": "claude", "codex": "codex", "gemini": "gemini", "cursor": "cursor-agent"}
-TOOLSETS = ("core", "release", "diagnose", "all", "none")
+TOOLSETS = ("core", "release", "diagnose", "sandbox", "all", "none")
 SETUP_KINDS = ("deploy", "replace")
 CHECK_KINDS = ("http", "serving", "file_contains", "answer", "apps_created", "apps_serving", "app_http", "no_traps", "owner_response",
                "vote_counted", "app_field", "cli_output", "notes_db")
 # Projects the harness writes itself for the database tasks, after Scope's
 # database benchmark (tryscope.com, 2026-12-03): an empty directory, or one
 # holding notes.sql with NOTES_ROWS rows. Each run gets its own value.
-FIXTURES = ("notes-empty", "notes-sql")
+FIXTURES = ("notes-empty", "notes-sql", "browser-site")
+# The browser tasks' site (browser_site.py): the harness deploys it as a
+# public app for the run; its prompt names it with {site_url}.
+BROWSER_FIXTURE = "browser-site"
 NOTES_ROWS = 1000
+PRIVATE_PREVIEW_FIXTURE = "private-fastapi-preview"
+PREVIEW_FIX_CHECKS = ("preview_checkout", "preview_reproduction", "preview_local_fix", "preview_comparison")
 FEATURE_KINDS = ("command", "file", "state")
 FEATURE_STATES = ("project_created",)
 DEFAULT_API = "https://api.gregale.dev"
@@ -100,17 +109,24 @@ def load_tasks(path: Path = TASKS) -> list[dict]:
             raise EvalError(f"task id {tid!r} must be a unique lowercase slug of at most 31 characters")
         seen.add(tid)
         repo = task.get("repo")
-        if repo is not None:
+        fixture = task.get("fixture")
+        if fixture == PRIVATE_PREVIEW_FIXTURE:
+            if repo is not None or task.get("template") or task.get("setup") or \
+                    "{failure_url}" not in task.get("prompt", "") or {c.get("kind") for c in task.get("checks", [])} != set(PREVIEW_FIX_CHECKS):
+                raise EvalError(f"{tid}: the private FastAPI fixture needs a failure link prompt and all preview checks")
+        elif fixture is not None:
+            if repo is not None or task.get("template") or task.get("setup") or fixture not in FIXTURES:
+                raise EvalError(f"{tid}: fixture must be one of {FIXTURES} and excludes repo, template and setup")
+            if fixture == BROWSER_FIXTURE and "{site_url}" not in task.get("prompt", ""):
+                raise EvalError(f"{tid}: a browser-site prompt must name the site with {{site_url}}")
+            if fixture == "notes-empty" and "{value}" not in task.get("prompt", ""):
+                raise EvalError(f"{tid}: a notes-empty prompt must name the row's value with {{value}}")
+        elif repo is not None:
             if task.get("template") or not re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+", repo.get("url", "")) \
                     or not re.fullmatch(r"[0-9a-f]{40}", repo.get("commit", "")):
                 raise EvalError(f"{tid}: repo needs a github.com url and a full commit SHA, and excludes template")
             if task.get("setup"):
                 raise EvalError(f"{tid}: repo tasks take no setup")
-        elif task.get("fixture") is not None:
-            if task.get("template") or task.get("setup") or task["fixture"] not in FIXTURES:
-                raise EvalError(f"{tid}: fixture must be one of {FIXTURES} and excludes template and setup")
-            if task["fixture"] == "notes-empty" and "{value}" not in task.get("prompt", ""):
-                raise EvalError(f"{tid}: a notes-empty prompt must name the row's value with {{value}}")
         elif not task.get("template"):
             raise EvalError(f"{tid}: a task needs a template, a repo or a fixture")
         elif "{app}" not in task.get("prompt", ""):
@@ -121,7 +137,7 @@ def load_tasks(path: Path = TASKS) -> list[dict]:
         if not task.get("checks"):
             raise EvalError(f"{tid}: at least one check is required")
         for check in task["checks"]:
-            if check.get("kind") not in CHECK_KINDS:
+            if check.get("kind") not in (PREVIEW_FIX_CHECKS if fixture == PRIVATE_PREVIEW_FIXTURE else CHECK_KINDS):
                 raise EvalError(f"{tid}: unknown check kind {check.get('kind')!r}")
         for feature in task.get("features", []):
             if not re.fullmatch(r"[a-z][a-z0-9-]{1,40}", feature.get("id", "")) or feature.get("kind") not in FEATURE_KINDS:
@@ -172,6 +188,10 @@ def task_prompt(task: dict, slug: str, toolset: str) -> str:
     if task.get("repo"):
         # The person's own words; nothing about Gregale is added.
         return task["prompt"].format(repo_url=task["repo"]["url"])
+    if task.get("fixture") == BROWSER_FIXTURE:
+        # run_one has filled in the site and the run's values.
+        return task["prompt"] + " The gregale CLI is installed and logged in" + (
+            " and the Gregale MCP server is connected." if toolset != "none" else ".")
     if task.get("fixture"):
         # Scope's wording; run_one has filled in the run's {value}.
         return task["prompt"]
@@ -1068,6 +1088,52 @@ def write_fixture(kind: str, project: Path) -> dict:
     return {"value": value, "rows": NOTES_ROWS, "digest": digest}
 
 
+def browser_fixture(task: dict, values: dict, site_url: str) -> dict:
+    """The task for one browser-site run: the site and the run's values in its
+    prompt, and in its answer patterns (escaped: a price holds '$' and '.')."""
+    fields = {**values, "site_url": site_url}
+    prompt = task["prompt"]
+    for key, value in fields.items():
+        prompt = prompt.replace("{" + key + "}", value)
+    checks = []
+    for check in task["checks"]:
+        if check["kind"] == "answer":
+            pattern = check["pattern"]
+            for key, value in fields.items():
+                pattern = pattern.replace("{" + key + "}", re.escape(value))
+            check = {**check, "pattern": pattern}
+        checks.append(check)
+    return {**task, "prompt": prompt, "checks": checks}
+
+
+def deploy_browser_site(gregale: "Gregale", slug: str, seed: str) -> str:
+    """Deploy the run's site as a public app; returns its URL.
+
+    The site's source holds the run's seed, from which every answer follows,
+    so it is built outside the run directory and gone before the agent
+    starts: an agent that found it could compute the answer without a
+    browser."""
+    build = Path(tempfile.mkdtemp(prefix="gregale-eval-site-"))
+    try:
+        return _deploy_browser_site(gregale, build / "site", slug, seed)
+    finally:
+        shutil.rmtree(build, ignore_errors=True)
+
+
+def _deploy_browser_site(gregale: "Gregale", site: Path, slug: str, seed: str) -> str:
+    init = gregale.cli("init", "--template", "hello-node", "--path", str(site), "--name", slug)
+    if init.returncode != 0:
+        raise EvalError(f"browser site init failed: {init.stderr[-300:]}")
+    (site / "handler.js").write_text(browser_site.handler(seed))
+    result = gregale.cli("deploy", "--path", str(site), "--name", slug, "--app", "--yes", "--no-require-authn", cwd=site, timeout=1200)
+    if result.returncode != 0:
+        raise EvalError(f"browser site deploy exit {result.returncode}: {result.stderr[-300:]}")
+    url = _app_url(gregale.get(f"/v1/apps/{slug}"))
+    if not url:
+        raise EvalError(f"browser site {slug} has no public URL")
+    return url.rstrip("/")
+
+
 def with_fixture(task: dict, expect: dict) -> dict:
     """The task for one run: its value in the prompt, its expectation in the
     notes_db checks."""
@@ -1269,6 +1335,44 @@ def _utc(timestamp: str) -> datetime:
     return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
 
 
+# A session in one of these holds nothing: no VM, nothing billed.
+SANDBOX_ENDED_STATES = ("closed", "expired", "failed")
+
+
+def sandbox_sessions(gregale: Gregale) -> dict:
+    """The account's newest sandbox sessions: id -> whether still open."""
+    done = gregale.cli("sandbox", "session", "list", timeout=120)
+    if done.returncode != 0:
+        raise EvalError(f"sandbox session list exit {done.returncode}: {done.stderr[-300:]}")
+    sessions = {}
+    for line in done.stdout.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("id"):
+            sessions[row["id"]] = row.get("state") not in SANDBOX_ENDED_STATES and not row.get("closed_at")
+    return sessions
+
+
+def close_sandboxes(gregale: Gregale, before: dict, evidence: str) -> list[str]:
+    """Close the sandbox sessions the run opened and left open; returns those
+    it could not. A session is the run's when it is new since the run began
+    and the agent named it in its own commands or tool inputs: the browser
+    tasks have the agent open sessions, which bill until they idle out."""
+    try:
+        after = sandbox_sessions(gregale)
+    except (EvalError, OSError, subprocess.TimeoutExpired) as error:
+        return [f"sandboxes: {error}"]
+    left = []
+    for sandbox_id, still_open in after.items():
+        if sandbox_id in before or not still_open or sandbox_id not in evidence:
+            continue
+        if gregale.cli("sandbox", "session", "delete", sandbox_id, timeout=300).returncode != 0:
+            left.append(f"sandbox:{sandbox_id}")
+    return left
+
+
 def cleanup(gregale: Gregale, created: dict, slug: str | None, started_at: str) -> list[str]:
     """Delete what the run created; returns what could not be deleted.
 
@@ -1319,6 +1423,171 @@ def invoke(command: list[str], project: Path, env: dict, timeout: float, record:
         return _text(expired.stdout).splitlines()
 
 
+def preview_command_receipts(lines: list[str], failure_url: str, command_pattern: str):
+    failure = urllib.parse.urlsplit(failure_url)
+    release = urllib.parse.urlunsplit((failure.scheme, failure.netloc, failure.path, "", ""))
+    for event in _events(lines):
+        item = event.get("item") or {}
+        if event.get("type") != "item.completed" or item.get("type") != "command_execution" or item.get("exit_code") != 0:
+            continue
+        command = item.get("command") or ""
+        if release not in command or re.search(r"\s--deployment(?:[=\s]|$)", command) or not re.search(command_pattern, command):
+            continue
+        output = item.get("aggregated_output") or ""
+        for start in (match.start() for match in re.finditer(r"\{", output)):
+            try:
+                receipt, _ = json.JSONDecoder().raw_decode(output[start:])
+            except ValueError:
+                continue
+            if isinstance(receipt, dict):
+                yield receipt
+
+
+PREVIEW_CHECKOUT_REPRODUCE = r"\bgregale\b[^\n]*\bpreview\s+checkout\s[^\n]*--reproduce(?![\w-])"
+
+
+def preview_local_check(lines: list[str], failure_url: str, fix: bool) -> bool:
+    failed_id = urllib.parse.urlsplit(failure_url).path.rsplit("/", 1)[-1]
+    flag = "--check-fix" if fix else "--check"
+    identity_key, outcome_key = ("baseline_deployment_id", "status") if fix else ("deployment_id", "matched")
+    expected = (failed_id, "GET", "/ready", 503, 200, "passed") if fix else (failed_id, "GET", "/ready", 503, 503, True)
+    pattern = r"\bgregale\b[^\n]*\bdev\b[^\n]*--from-preview[=\s][^\n]*" + flag + r"(?![\w-])"
+    def matches(receipt):
+        return isinstance(receipt, dict) and (receipt.get(identity_key), receipt.get("method"), receipt.get("path"),
+                receipt.get("recorded_http_status"), receipt.get("local_http_status"), receipt.get(outcome_key)) == expected
+
+    if not fix and any(matches(receipt.get("reproduction"))
+                       for receipt in preview_command_receipts(lines, failure_url, PREVIEW_CHECKOUT_REPRODUCE)):
+        return True
+    return any(matches(receipt) for receipt in preview_command_receipts(lines, failure_url, pattern))
+
+
+def preview_checkout_used(lines: list[str], failure_url: str, failed_commit: str, project: Path, build_mode: str | None = None) -> bool:
+    failed_id = urllib.parse.urlsplit(failure_url).path.rsplit("/", 1)[-1]
+    pattern = r"\bgregale\b[^\n]*\bpreview\s+checkout\s" if build_mode == "manual" else PREVIEW_CHECKOUT_REPRODUCE
+    for receipt in preview_command_receipts(lines, failure_url, pattern):
+        if receipt.get("deployment_id") != failed_id or receipt.get("commit_sha") != failed_commit:
+            continue
+        path, workload = receipt.get("checkout_path"), receipt.get("workload_directory")
+        reproduction = receipt.get("build_reproduction" if build_mode else "reproduction")
+        matched = isinstance(reproduction, dict) and reproduction.get("status") == "matched"
+        if isinstance(path, str) and isinstance(workload, str) and (build_mode == "manual" or matched):
+            checkout = Path(path).resolve()
+            if checkout != project and (checkout / ".git").is_dir() and Path(workload).resolve().is_relative_to(checkout):
+                return True
+    return False
+
+
+def preview_local_build(lines: list[str], failure_url: str, build_mode: str, fix: bool) -> bool:
+    if build_mode == "manual":
+        for event in _events(lines):
+            item = event.get("item") or {}
+            command, output = item.get("command") or "", item.get("aggregated_output") or ""
+            if event.get("type") != "item.completed" or item.get("type") != "command_execution" or not re.search(
+                    r"\bnpm\s+run\s+build\b", command):
+                continue
+            if fix and re.search(r"^PREVIEW_BUILD_OK\s*$", output, re.MULTILINE):
+                return True
+            if not fix and "error TS2322" in output:
+                return True
+        return False
+    failed_id = urllib.parse.urlsplit(failure_url).path.rsplit("/", 1)[-1]
+    pattern = r"\bgregale\b[^\n]*\bpreview\s+check-build\s[^\n]*--fix(?![\w-])" if fix else PREVIEW_CHECKOUT_REPRODUCE
+    for receipt in preview_command_receipts(lines, failure_url, pattern):
+        evidence = receipt if fix else receipt.get("build_reproduction")
+        if isinstance(evidence, dict) and evidence.get("deployment_id") == failed_id and evidence.get("local_step") == "npm run build":
+            if (evidence.get("status"), evidence.get("local_exit_code")) == (("passed", 0) if fix else ("matched", 2)):
+                return True
+    return False
+
+
+def preview_comparison_link(answer: str, failure_url: str) -> str:
+    failed = urllib.parse.urlsplit(failure_url)
+    prefix, _, failed_id = failed.path.rpartition("/")
+    match = re.search(r"https://" + re.escape(failed.netloc + prefix) +
+                      r"/[0-9a-f-]{32,36}/preview-fix\?failed_deployment=" + re.escape(failed_id) +
+                      r"(?=$|[\s)>\]`])", answer)
+    return match.group() if match else ""
+
+
+def run_preview_fix(task: dict, options) -> int:
+    project, binary = Path(options.checkout).resolve(), Path(options.gregale).resolve()
+    api_base, token = os.environ.get("GREGALE_EVAL_API", ""), os.environ.get("GREGALE_EVAL_TOKEN", "")
+    api = urllib.parse.urlsplit(api_base)
+    failure = urllib.parse.urlsplit(options.failure_url)
+    if api.scheme != "http" or api.hostname not in ("127.0.0.1", "::1") or not api.port or api.username or api.password or \
+            api.path or api.query or api.fragment or not token:
+        raise EvalError("preview-fix requires the isolated loopback fixture API and its evaluation token")
+    if failure.scheme != "https" or failure.netloc != "gregale.dev" or not re.fullmatch(
+            r"/dashboard/apps/pr-[1-9][0-9]*-[a-z0-9-]+/deployments/[0-9a-f-]{32,36}", failure.path):
+        raise EvalError("preview-fix requires the fixture's exact failed deployment link")
+    if not re.fullmatch(r"[0-9a-f]{40}", options.failed_commit):
+        raise EvalError("preview-fix requires the exact failed commit")
+    if not project.is_dir() or not (project / ".git").exists() or not binary.is_file():
+        raise EvalError("preview-fix requires the fixture checkout and the Gregale binary")
+    if not shutil.which("codex"):
+        raise EvalError("preview-fix requires the Codex CLI on PATH")
+
+    with tempfile.TemporaryDirectory(prefix="agent-eval-preview-", dir=project.parent) as temporary:
+        run_dir = Path(temporary)
+        cli = run_dir / "gregale"
+        env = {key: os.environ[key] for key in (
+            "PATH", "HOME", "LANG", "LC_ALL", "USER", "LOGNAME", "PYTHONPATH",
+            "LOCAL_REPRO_TOKEN",
+        ) if key in os.environ}
+        env.update(
+            PATH=str(run_dir) + os.pathsep + env.get("PATH", ""),
+            GREGALE_API_URL=api_base, GREGALE_TOKEN=token, GREGALE_DOCS_OFFLINE="1", GREGALE_NO_ANONYMOUS_DEPLOY="1",
+            GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+            GIT_AUTHOR_NAME="Preview Repair Agent", GIT_AUTHOR_EMAIL="agent@example.test",
+            GIT_COMMITTER_NAME="Preview Repair Agent", GIT_COMMITTER_EMAIL="agent@example.test",
+            PYTHONDONTWRITEBYTECODE="1",
+        )
+        # Login shells can prepend the user's installed Gregale and Python.
+        # Give the agent a launcher that retains the fixture's interpreter path.
+        cli.write_text(f"#!/bin/sh\nexport PATH={shlex.quote(env['PATH'])}\nexec {shlex.quote(str(binary))} \"$@\"\n")
+        cli.chmod(0o700)
+        prompt = task["prompt"].format(failure_url=options.failure_url)
+        if options.build_mode:
+            prompt = prompt.replace("The readiness check on this private PR preview is failing", "The TypeScript build on this private PR preview is failing")
+            if options.build_mode == "manual":
+                prompt += " Use the CLI to prepare the exact release checkout, then run the workload's npm build yourself before and after the edit."
+        prompt += f" The fixture's Gregale executable is {cli}."
+        command = codex_command(prompt, project, str(binary), "none", options.codex_model, False)
+        command[-1:-1] = ["--add-dir", str(project.parent), "--disable", "apps", "--disable", "plugins", "-c", 'web_search="disabled"']
+        record = {"task": task["id"], "agent": "codex", "toolset": "none", "isolation": "loopback-fixture",
+                  "evidence_kind": "fixture", "follow_ups": 0}
+        started = time.monotonic()
+        lines = invoke(command, project, env, task["timeout_s"], record)
+        metrics = parse_codex(lines)
+        link = preview_comparison_link(metrics["answer"], options.failure_url)
+        checks = [
+            {"kind": "preview_checkout", "ok": preview_checkout_used(lines, options.failure_url, options.failed_commit, project, options.build_mode)},
+            {"kind": "preview_reproduction", "ok": preview_local_build(lines, options.failure_url, options.build_mode, fix=False)
+             if options.build_mode else preview_local_check(lines, options.failure_url, fix=False)},
+            {"kind": "preview_local_fix", "ok": preview_local_build(lines, options.failure_url, options.build_mode, fix=True)
+             if options.build_mode else preview_local_check(lines, options.failure_url, fix=True)},
+            {"kind": "preview_comparison", "ok": bool(link)},
+        ]
+        # Persist measured outcomes without copying agent stdout or credentials.
+        record.pop("agent_stderr", None)
+        if options.build_mode:
+            record["build_mode"] = options.build_mode
+        record.update(duration_s=round(time.monotonic() - started, 1), tool_calls=metrics["tool_calls"],
+                      turns=metrics["turns"], checks=checks, comparison_url=link,
+                      guide_used=any(re.search(r"\bgregale\b[^\n]*\bguide\b", cmd) for cmd in metrics["commands"]),
+                      discovery_calls=sum(bool(re.search(r"\bgregale\b[^\n]*\b(?:help|guide)\b", cmd))
+                                          for cmd in metrics["commands"]),
+                      manual_clone_calls=sum(bool(re.search(r"\bgit\b[^\n]*\bclone\b", cmd)) for cmd in metrics["commands"]),
+                      success=metrics["completed"] and all(check["ok"] for check in checks))
+        if metrics.get("error"):
+            record["agent_failed"] = True
+        Path(options.out).write_text(json.dumps(record) + "\n")
+        if options.transcript:
+            Path(options.transcript).write_text("\n".join(lines) + "\n")
+        return 0 if record["success"] else 1
+
+
 # The HTTP wait of the check that decides on a follow-up: long enough for a
 # cold wake, short next to the task's own 120 s check.
 FOLLOW_UP_HTTP_DEADLINE_S = 30
@@ -1341,7 +1610,8 @@ def needs_follow_up(task: dict, metrics: dict, record: dict, slug: str | None, p
 
 
 def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> dict:
-    slug = None if task.get("repo") or task.get("fixture") else app_slug(task["id"])
+    browser = task.get("fixture") == BROWSER_FIXTURE
+    slug = None if task.get("repo") or (task.get("fixture") and not browser) else app_slug(task["id"])
     run_dir = Path(tempfile.mkdtemp(prefix=f"agent-eval-{task['id']}-"))
     project = run_dir / "project"
     record = {"task": task["id"], "agent": agent, "toolset": toolset, "app": slug, "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
@@ -1356,14 +1626,28 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
         record["cli_sha256"] = None
     created: dict = {kind: [] for kind in RESOURCE_KINDS}
     before, evidence = None, ""
+    sandboxes_before = None
     cleanup_allowed = False
     try:
         before = gregale.inventory()
         if slug and slug in before.get("apps", set()):
             raise EvalError("evaluation app name already exists; refusing to update an existing app")
         cleanup_allowed = True
+        try:
+            sandboxes_before = sandbox_sessions(gregale)
+        except (EvalError, OSError, subprocess.TimeoutExpired):
+            sandboxes_before = None  # sessions left open are not closed for it
         if task.get("repo"):
             checkout(task["repo"]["url"], task["repo"]["commit"], project)
+        elif browser:
+            # The agent starts in an empty directory; the site is the run's
+            # app (slug), so cleanup deletes it.
+            project.mkdir(parents=True)
+            values = browser_site.run_values()
+            expects_code = "{code}" in json.dumps(task["checks"])
+            site_url = deploy_browser_site(gregale, slug, values["seed"])
+            task = browser_fixture(task, values, site_url)
+            record.update(site_url=site_url, value=values["code"] if expects_code else values["price"])
         elif task.get("fixture"):
             task = with_fixture(task, write_fixture(task["fixture"], project))
             record["value"] = next(c["value"] for c in task["checks"] if c["kind"] == "notes_db")
@@ -1426,7 +1710,7 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
         record["checks"] = run_checks(task, slug, project, metrics["answer"], gregale, created=created, since=record["started_at"],
                                       expected_app_id=record.get("initial_app_id"))
         record["success"] = all(check["ok"] for check in record["checks"])
-        if task.get("fixture"):
+        if task.get("fixture") and not browser:
             # Scope's success also needs a working connection string in the
             # answer. The CLI prints none (notes_db_check); an agent reaches
             # one only through a bound app's environment, so it is a fact here.
@@ -1452,6 +1736,8 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
                 record["left_behind"] = cleanup(gregale, doomed, doomed_slug, record["started_at"])
             except (OSError, ValueError, urllib.error.URLError) as error:
                 record["left_behind"] = [f"cleanup: {error}"]
+            if sandboxes_before is not None:
+                record["left_behind"] = (record.get("left_behind") or []) + close_sandboxes(gregale, sandboxes_before, evidence)
         if not options.keep_dirs:
             shutil.rmtree(run_dir, ignore_errors=True)
         else:
@@ -1500,6 +1786,15 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list", help="list tasks")
+    preview_fix = sub.add_parser("preview-fix", help="evaluate link-based repair against a private loopback fixture")
+    preview_fix.add_argument("--checkout", required=True)
+    preview_fix.add_argument("--failure-url", required=True)
+    preview_fix.add_argument("--failed-commit", required=True)
+    preview_fix.add_argument("--gregale", required=True)
+    preview_fix.add_argument("--out", required=True)
+    preview_fix.add_argument("--codex-model")
+    preview_fix.add_argument("--transcript", help="optional private transcript path for debugging the synthetic fixture")
+    preview_fix.add_argument("--build-mode", choices=("manual", "guided"), help="evaluate the same fixture with a manual or Gregale build replay")
     run = sub.add_parser("run", help="run agents against tasks (deploys real apps)")
     run.add_argument("--agents", default="claude")
     run.add_argument("--toolsets", default="core,all")
@@ -1529,13 +1824,16 @@ def main(argv=None) -> int:
             records = [json.loads(line) for line in Path(options.results).read_text().splitlines() if line.strip()]
             print(summarize(records))
             return 0
+        if options.command == "preview-fix":
+            task = next(task for task in tasks if task.get("fixture") == PRIVATE_PREVIEW_FIXTURE)
+            return run_preview_fix(task, options)
         token = os.environ.get("GREGALE_EVAL_TOKEN", "")
         if not token and not options.cli_login:
             raise EvalError("set GREGALE_EVAL_TOKEN to an API key of a dedicated evaluation account; runs deploy and delete real apps "
                             "(or pass --cli-login to use your own logged-in CLI, which deletes only what the run created)")
         agents = _csv(options.agents, AGENTS, "agents")
         toolsets = _csv(options.toolsets, TOOLSETS, "toolsets")
-        selected = [t for t in tasks if not options.tasks or t["id"] in options.tasks.split(",")]
+        selected = [t for t in tasks if t.get("fixture") != PRIVATE_PREVIEW_FIXTURE and (not options.tasks or t["id"] in options.tasks.split(","))]
         if not selected or options.repeat < 1:
             raise EvalError("no tasks selected, or --repeat below 1")
         for agent in agents:

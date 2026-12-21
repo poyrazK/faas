@@ -21,6 +21,23 @@ func (p *S3) PresignVersionRead(ctx context.Context, bucket, method, key, versio
 	if !validNativeVersionID(version) || (SignRequest{Method: method, Key: key, ExpiresIn: expires}).Validate(api.MaxObjectSinglePutBytes) != nil || method != http.MethodGet && method != http.MethodHead {
 		return SignedRequest{}, ErrInvalid
 	}
+	return p.presignSelectedRead(ctx, bucket, method, key, aws.String(version), nil, checksum, expires)
+}
+
+func (p *S3) PresignObjectPartRead(ctx context.Context, bucket, method, key, nativeVersion string, partNumber int32, checksum bool, expires int64) (SignedRequest, error) {
+	if nativeVersion == "" && !p.ownedNodeReceipts || nativeVersion != "" && !SupportsVersionedMultipartPartRead(p) {
+		return SignedRequest{}, ErrUnsupported
+	}
+	if nativeVersion != "" && (!validNativeVersionID(nativeVersion) || nativeVersion == "null") ||
+		partNumber < 1 || partNumber > api.MaxMultipartParts ||
+		(SignRequest{Method: method, Key: key, ExpiresIn: expires}).Validate(api.MaxObjectSinglePutBytes) != nil ||
+		method != http.MethodGet && method != http.MethodHead {
+		return SignedRequest{}, ErrInvalid
+	}
+	return p.presignSelectedRead(ctx, bucket, method, key, stringPtrOrNil(nativeVersion), aws.Int32(partNumber), checksum, expires)
+}
+
+func (p *S3) presignSelectedRead(ctx context.Context, bucket, method, key string, version *string, part *int32, checksum bool, expires int64) (SignedRequest, error) {
 	ttl := time.Duration(expires) * time.Second
 	if ttl == 0 {
 		ttl = 5 * time.Minute
@@ -33,13 +50,13 @@ func (p *S3) PresignVersionRead(ctx context.Context, bucket, method, key, versio
 	result := SignedRequest{Method: method, Headers: map[string]string{}, ExpiresAt: time.Now().UTC().Add(ttl)}
 	var headers http.Header
 	if method == http.MethodGet {
-		out, err := p.signer.PresignGetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key), VersionId: aws.String(version), ChecksumMode: mode}, options)
+		out, err := p.signer.PresignGetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key), VersionId: version, PartNumber: part, ChecksumMode: mode}, options)
 		if err != nil {
 			return SignedRequest{}, ErrUnavailable
 		}
 		result.URL, headers = out.URL, out.SignedHeader
 	} else {
-		out, err := p.signer.PresignHeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(key), VersionId: aws.String(version), ChecksumMode: mode}, options)
+		out, err := p.signer.PresignHeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(key), VersionId: version, PartNumber: part, ChecksumMode: mode}, options)
 		if err != nil {
 			return SignedRequest{}, ErrUnavailable
 		}

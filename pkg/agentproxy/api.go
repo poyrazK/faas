@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/netip"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // RegistrationRequest is the body of PUT /v1/registrations/{addr}.
@@ -17,7 +19,18 @@ type RegistrationRequest struct {
 	// leaves through (ADR-20261202083459 §1). It travels only inside the
 	// agent tunnel and is never answered back.
 	Upstream string `json:"upstream,omitempty"`
+	// Broker is the session's CA and brokered credentials
+	// (ADR-20261208174206 §6). Like Upstream it travels only inside the
+	// agent tunnel and is never answered back.
+	Broker *BrokerSpec `json:"broker,omitempty"`
+	// Egress is the account's dedicated address the VM leaves from
+	// (ADR-20261220090000 §5). A gateway from before it ignores the field
+	// and answers without it, so vmmd fails the boot closed.
+	Egress string `json:"egress,omitempty"`
 }
+
+// registrationBodyMax is api.AgentEgressRegistrationMaxBytes.
+var registrationBodyMax = int64(api.AgentEgressRegistrationMaxBytes)
 
 // RegistrationResponse is a stored registration.
 type RegistrationResponse struct {
@@ -27,6 +40,10 @@ type RegistrationResponse struct {
 	Expires   time.Time `json:"expires"`
 	// Upstream is the customer proxy without its credentials.
 	Upstream string `json:"upstream,omitempty"`
+	// Brokered is how many credentials the registration brokers.
+	Brokered int `json:"brokered,omitempty"`
+	// Egress is the dedicated address the registration leaves from.
+	Egress string `json:"egress,omitempty"`
 }
 
 // Handler is the registration API vmmd calls over the agent tunnel
@@ -41,7 +58,7 @@ func Handler(reg *Registry) http.Handler {
 			return
 		}
 		var body RegistrationRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, registrationBodyMax)).Decode(&body); err != nil {
 			http.Error(w, "body must be a registration", http.StatusBadRequest)
 			return
 		}
@@ -53,7 +70,23 @@ func Handler(reg *Registry) http.Handler {
 				return
 			}
 		}
-		stored, err := reg.Register(peer, addr, body.AccountID, body.SandboxID, upstream)
+		var broker *Broker
+		if body.Broker != nil {
+			var err error
+			if broker, err = NewBroker(*body.Broker, reg.now); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		var egress netip.Addr
+		if body.Egress != "" {
+			var err error
+			if egress, err = netip.ParseAddr(body.Egress); err != nil || !egress.Is4() {
+				http.Error(w, "egress must be an IPv4 address", http.StatusBadRequest)
+				return
+			}
+		}
+		stored, err := reg.Register(peer, addr, body.AccountID, body.SandboxID, upstream, broker, egress)
 		if err != nil {
 			registrationError(w, err)
 			return
@@ -63,6 +96,12 @@ func Handler(reg *Registry) http.Handler {
 			Expires: stored.Expires}
 		if stored.Upstream != nil {
 			resp.Upstream = stored.Upstream.Display()
+		}
+		if stored.Broker != nil {
+			resp.Brokered = len(stored.Broker.creds)
+		}
+		if stored.Egress.IsValid() {
+			resp.Egress = stored.Egress.String()
 		}
 		_ = json.NewEncoder(w).Encode(resp)
 	})

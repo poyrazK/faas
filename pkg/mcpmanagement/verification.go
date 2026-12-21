@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/comparisonabort"
+	"github.com/onebox-faas/faas/pkg/comparisonadvance"
 )
 
 // Verification describes an obligation, or a dated observation of that
@@ -14,9 +16,19 @@ import (
 type Verification struct {
 	Status    string              `json:"status"`
 	Goal      string              `json:"goal"`
+	Placement *releasePlacement   `json:"placement,omitempty"`
 	Checks    []verificationCheck `json:"checks"`
 	Next      *Recovery           `json:"next,omitempty"`
 	CheckedAt *time.Time          `json:"checked_at,omitempty"`
+}
+
+// Placement describes the observed traffic assignment. A live candidate
+// with zero traffic can be staged even when promotion evidence is missing.
+type releasePlacement struct {
+	State          string `json:"state"`
+	DeploymentID   string `json:"deployment_id"`
+	TrafficPercent int    `json:"traffic_percent"`
+	Summary        string `json:"summary"`
 }
 
 type verificationCheck struct {
@@ -29,6 +41,9 @@ type verificationCheck struct {
 // Targets are reconstructed from journaled native receipts. Cached health is
 // never journaled as a lasting claim of success.
 type verificationTarget struct {
+	previousID, releaseMode                                      string
+	baseline                                                     *releaseBaseline
+	expiresAt                                                    time.Time
 	planID, app, appID, scope, project, projectID, environmentID string
 	wakeID, deploymentID                                         string
 	scalingRequestID                                             string
@@ -64,6 +79,9 @@ func (m *management) planVerification(p *releasePlan) (Verification, verificatio
 		t.appID = deployment.AppID // a local plan may have created its app
 	}
 	t.deploymentID = deployment.ID
+	if p.comparableRelease() && t.deploymentID != "" && !promotionServingMatches(p.ExpectedCurrentID, t.deploymentID) {
+		t.previousID, t.releaseMode, t.baseline, t.expiresAt = p.ExpectedCurrentID, p.RolloutMode, p.RequestBaseline, p.ExpiresAt
+	}
 	switch {
 	case p.Action == "service_abort":
 		// An abort's target is the candidate being stopped. Bringing that
@@ -126,7 +144,7 @@ func (m *management) verifyPlan(ctx context.Context, args planLookupArgs) (any, 
 	case "restart_processing_and_health":
 		v, err = m.verifyRestart(ctx, target, v)
 	case "release_readiness":
-		v, err = m.verifyRelease(ctx, target, v)
+		v, r.ReleaseComparison, err = m.verifyRelease(ctx, target, v)
 	case "scaling_configuration":
 		v, err = m.verifyScaling(ctx, target, v)
 	}
@@ -140,9 +158,12 @@ func (m *management) verifyPlan(ctx context.Context, args planLookupArgs) (any, 
 	}
 	now := time.Now().UTC()
 	v.CheckedAt = &now
-	if v.Status == "verified" || v.Status == "failed" || v.Status == "blocked" || v.Status == "not_required" {
+	switch {
+	case v.Status == "verified" || v.Status == "failed" || v.Status == "blocked" || v.Status == "not_required":
 		v.Next = nil
-	} else if v.Next != nil {
+	case awaitsActiveCheck(v):
+		// Re-reading cannot change this answer; next is the active check.
+	case v.Next != nil:
 		seconds := int64(2)
 		v.Next.AfterSeconds = &seconds
 	}
@@ -228,7 +249,39 @@ func (m *management) verifyRestartHealth(ctx context.Context, t verificationTarg
 		v.Status, v.Checks[1].Status, v.Checks[1].Reason = "blocked", "blocked", "configuration_changed_during_verification"
 		return v, nil
 	}
-	return assessRestartHealth(v, health, completed), nil
+	v = assessRestartHealth(v, health, completed)
+	if v.Status == "unknown" && restartHealthPlanRestricted(health, completed) {
+		v = m.awaitActiveCheck(v, 1, t, health.LatestDeploymentID)
+	}
+	return v, nil
+}
+
+func restartHealthPlanRestricted(health api.AppHealthResponse, completed time.Time) bool {
+	evaluated, err := time.Parse(time.RFC3339Nano, health.EvaluatedAt)
+	return health.LatestDeploymentID != "" && err == nil && !evaluated.Before(completed) && watchedHealthPlanRestricted(health, health.LatestDeploymentID, time.Now())
+}
+
+// awaitActiveCheck ends verification for health the plan cannot observe
+// (ADR-20261103202626, amendment 2026-12-10). It never reports "verified":
+// next is an active GET on the exact deployment, not another poll.
+func (m *management) awaitActiveCheck(v Verification, check int, t verificationTarget, deploymentID string) Verification {
+	v.Status, v.Checks[check].Status, v.Checks[check].Reason = "unknown", "unknown", reasonRequestHealthPlanRestricted
+	args := map[string]any{"app": t.app, "deployment_id": deploymentID}
+	if scope := namedScope(t.scope); scope != "" {
+		args["project"], args["environment"] = t.project, scope
+	}
+	r := m.recoveryTool(Recovery{Action: "inspect"}, "gregale_verify_application_response", args)
+	v.Next = &r
+	return v
+}
+
+func awaitsActiveCheck(v Verification) bool {
+	for _, c := range v.Checks {
+		if c.Reason == reasonRequestHealthPlanRestricted {
+			return true
+		}
+	}
+	return false
 }
 
 func assessRestartHealth(v Verification, health api.AppHealthResponse, completed time.Time) Verification {
@@ -242,13 +295,16 @@ func assessRestartHealth(v Verification, health api.AppHealthResponse, completed
 	return v
 }
 
-func (m *management) verifyRelease(ctx context.Context, t verificationTarget, v Verification) (Verification, error) {
+func (m *management) verifyRelease(ctx context.Context, t verificationTarget, v Verification) (Verification, *releaseComparison, error) {
 	if err := validateSegment(t.deploymentID, "deployment_id"); err != nil {
-		return v, err
+		return v, nil, err
 	}
 	out, err := m.readRolloutSnapshot(ctx, waitArgs{App: t.app, Project: t.project, Environment: namedScope(t.scope), DeploymentID: t.deploymentID}, false)
 	if err != nil {
-		return v, err
+		return v, nil, err
+	}
+	if out.AppID != t.appID || out.EnvironmentID != t.environmentID || out.ProjectID != t.projectID {
+		return v, nil, invalid("app_access_denied", "rollout no longer belongs to the reviewed app and environment")
 	}
 	v.Status, v.Checks[0].Status, v.Checks[0].Reason = "pending", "pending", "exact_release_readiness_unconfirmed"
 	switch {
@@ -258,11 +314,17 @@ func (m *management) verifyRelease(ctx context.Context, t verificationTarget, v 
 		v.Status, v.Checks[0].Status, v.Checks[0].Reason = "verified", "verified", out.CompletionBasis
 	case out.Live && out.Deployment.TrafficPercent == 0 && out.Mode == api.ExecutionModeRequest:
 		v.Status, v.Checks[0].Status, v.Checks[0].Reason = "blocked", "blocked", "explicit_promotion_required"
+		v.Placement = &releasePlacement{
+			State: "staged", DeploymentID: t.deploymentID, TrafficPercent: 0,
+			Summary: "Staging at zero traffic is confirmed. Serving readiness is blocked. Promotion requires separate evidence and explicit approval.",
+		}
+	case out.RequestHealthUnobservable:
+		v = m.awaitActiveCheck(v, 0, t, t.deploymentID)
 	}
 	if out.Mode == api.ExecutionModeWorker {
 		v.Goal = "worker_generation_residency"
 	}
-	return v, nil
+	return v, m.compareVerifiedRelease(ctx, t, out), nil
 }
 
 func (m *management) addToolVerification(name string, args any, data json.RawMessage) (json.RawMessage, error) {
@@ -295,6 +357,20 @@ func (m *management) addToolVerification(name string, args any, data json.RawMes
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(data, &fields) != nil || fields == nil {
 		return nil, invalid("invalid_response", "apply result must be an object")
+	}
+	if name == applyCanaryAdvanceTool {
+		var out comparisonadvance.Observation
+		if err := json.Unmarshal(fields["comparison_advance"], &out); err != nil || out.Receipt.AuditID == "" {
+			return nil, invalid("invalid_response", "comparison advance receipt is missing")
+		}
+		v = comparisonAdvanceVerification(out)
+	}
+	if name == applyCanaryAbortTool {
+		var receipt comparisonabort.Observation
+		if err := json.Unmarshal(fields["comparison_abort"], &receipt); err != nil || receipt.Receipt.AuditID == "" {
+			return nil, invalid("invalid_response", "comparison abort receipt is missing")
+		}
+		v = comparisonAbortVerification(receipt)
 	}
 	fields["verification"], _ = json.Marshal(v)
 	out, err := json.Marshal(fields)

@@ -3,7 +3,7 @@ import time
 
 import httpx
 
-from faas_sdk import (
+from gregale import (
     GREGALE_DEADLINE_MS_HEADER,
     GREGALE_RELEASE_HEADER,
     GREGALE_REQUEST_DEADLINE_HEADER,

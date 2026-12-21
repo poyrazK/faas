@@ -34,14 +34,14 @@ type secretRequest struct {
 }
 
 type requestSecretArgs struct {
-	App    string `json:"app" jsonschema:"App slug"`
-	Key    string `json:"key" jsonschema:"Secret name, for example DATABASE_URL"`
-	Reason string `json:"reason" jsonschema:"Why the app needs it, shown to the user; at most 280 characters"`
+	App    string `json:"app" jsonschema:"Slug"`
+	Key    string `json:"key" jsonschema:"Secret name, e.g. DATABASE_URL"`
+	Reason string `json:"reason" jsonschema:"Shown to user, max 280 characters"`
 }
 
 type getSecretRequestArgs struct {
-	RequestID   string `json:"request_id" jsonschema:"request_id from gregale_request_secret"`
-	WaitSeconds *int   `json:"wait_seconds,omitempty" jsonschema:"Wait from 0 to 45 seconds for the user; default 20, 0 checks once"`
+	RequestID   string `json:"request_id" jsonschema:"From gregale_request_secret"`
+	WaitSeconds *int   `json:"wait_seconds,omitempty" jsonschema:"0–45 (default 20, 0 checks once)"`
 }
 
 // toolRequestKey carries the MCP call into handlers that ask the user
@@ -64,8 +64,8 @@ func registerSecretEntry(s *mcp.Server, m *management) {
 	if !m.opts.AllowWrites || m.remote() && !slices.Contains(m.opts.Capabilities, api.ScopeSecretsRequest) {
 		return
 	}
-	registerTool(s, m, "gregale_request_secret", "Ask the user to set a secret for an app on a one-time Gregale page; the value never passes through you. Opens the page in the client when it supports URL elicitation; otherwise give the user entry_url. Then call gregale_get_secret_request. Never ask the user to paste a secret into the conversation.", false, m.requestSecret)
-	register(s, m, "gregale_get_secret_request", "Check whether the user has set a secret requested with gregale_request_secret: pending, set or expired. Never returns the value.", m.getSecretRequest)
+	registerTool(s, m, "gregale_request_secret", "Ask the user to set a secret via one-time entry_url, never in chat. Follow gregale_get_secret_request.", false, m.requestSecret)
+	register(s, m, "gregale_get_secret_request", "Check pending, set or expired status without exposing the value.", m.getSecretRequest)
 }
 
 func (m *management) requestSecret(ctx context.Context, args requestSecretArgs) (any, error) {

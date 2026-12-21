@@ -215,13 +215,13 @@ func (c *Client) GetOrgProjectEnvironmentPromotionPreview(ctx context.Context, o
 
 // GetOrgProjectEnvironmentPromotionPreviewWithConfig addresses a project in the named organization.
 func (c *Client) GetOrgProjectEnvironmentPromotionPreviewWithConfig(ctx context.Context, orgSlug string, projectSlug, targetEnvironment, sourceEnvironment string, syncConfig bool) (ProjectEnvironmentPromotionPreviewResponse, error) {
-	var out ProjectEnvironmentPromotionPreviewResponse
-	query := url.Values{"from": []string{sourceEnvironment}}
-	if syncConfig {
-		query.Set("sync_config", "true")
-	}
-	path := orgProjectPath(orgSlug) + "/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotion-preview?" + query.Encode()
-	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+	return c.GetOrgProjectEnvironmentPromotionPreviewWithOptions(ctx, orgSlug, projectSlug, targetEnvironment, sourceEnvironment, ProjectEnvironmentPromotionPreviewOptions{SyncConfig: syncConfig})
+}
+
+// GetOrgProjectEnvironmentPromotionPreviewWithOptions returns a company
+// promotion preview with optional destination backup evidence.
+func (c *Client) GetOrgProjectEnvironmentPromotionPreviewWithOptions(ctx context.Context, orgSlug, projectSlug, targetEnvironment, sourceEnvironment string, opts ProjectEnvironmentPromotionPreviewOptions) (ProjectEnvironmentPromotionPreviewResponse, error) {
+	return c.getProjectEnvironmentPromotionPreview(ctx, orgProjectPath(orgSlug), projectSlug, targetEnvironment, sourceEnvironment, opts)
 }
 
 // GetOrgProjectEnvironmentPromotionStatus addresses a project in the named organization.
@@ -247,25 +247,12 @@ func (c *Client) GetOrgProjectEnvironmentState(ctx context.Context, orgSlug stri
 
 // ListOrgProjectEnvironmentPromotions addresses a project in the named organization.
 func (c *Client) ListOrgProjectEnvironmentPromotions(ctx context.Context, orgSlug string, projectSlug, targetEnvironment, before string, limit int, sourceEnvironment, status string) (ProjectEnvironmentPromotionListResponse, error) {
-	var out ProjectEnvironmentPromotionListResponse
-	path := orgProjectPath(orgSlug) + "/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotions"
-	query := url.Values{}
-	if before != "" {
-		query.Set("before", before)
-	}
-	if limit > 0 {
-		query.Set("limit", strconv.Itoa(limit))
-	}
-	if sourceEnvironment != "" {
-		query.Set("from", sourceEnvironment)
-	}
-	if status != "" {
-		query.Set("status", status)
-	}
-	if encoded := query.Encode(); encoded != "" {
-		path += "?" + encoded
-	}
-	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+	return c.ListOrgProjectEnvironmentPromotionsWithOptions(ctx, orgSlug, projectSlug, targetEnvironment,
+		ProjectEnvironmentPromotionHistoryOptions{Before: before, Limit: limit, SourceEnvironment: sourceEnvironment, Status: status})
+}
+
+func (c *Client) ListOrgProjectEnvironmentPromotionsWithOptions(ctx context.Context, orgSlug, projectSlug, targetEnvironment string, opts ProjectEnvironmentPromotionHistoryOptions) (ProjectEnvironmentPromotionListResponse, error) {
+	return c.listProjectEnvironmentPromotions(ctx, orgProjectPath(orgSlug), projectSlug, targetEnvironment, opts)
 }
 
 // ListOrgProjectEnvironments addresses a project in the named organization.

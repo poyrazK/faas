@@ -28,12 +28,25 @@ class FakeGregale {
   kind = 'ephemeral';
   controls: string[] = [];
   reads = 0;
+  statsRefusal = '';
   tokens = 0;
   staleTokens = new Set<string>();
   files = new Map<string, Uint8Array>();
   hydrated: Uint8Array[] = [];
   commands: Command[] = [];
   created?: Record<string, unknown>;
+  requestRules: Record<string, unknown> = {};
+  runStates: string[] = [];
+  runRequest?: Record<string, unknown>;
+  runQueries: string[] = [];
+  runView(state: string) {
+    return {
+      id: 'run-1', sandbox_id: ID, state, goal: 'export leads', model: 'claude-sonnet-5-5', steps: 2, max_steps: 40,
+      usage: { calls: 2, input_tokens: 300, output_tokens: 40, cache_read_tokens: 100 }, created_at: '2026-12-16T00:00:00Z',
+      ...(state === 'waiting_for_person' ? { help: { reason: 'sign_in', asked_at: '2026-12-16T00:01:00Z', watch: 'gregale sandbox session watch x' } } : {}),
+      ...(state === 'succeeded' ? { data: { rows: 42 }, finished_at: '2026-12-16T00:05:00Z' } : {}),
+    };
+  }
   batch?: Record<string, unknown>;
   refuseBatch = false;
   ports: Record<string, unknown>[] = [];
@@ -70,6 +83,31 @@ class FakeGregale {
   desktopProfileSaves = 0;
   recordingListBefore: string | null = null;
   recordingsDeleted = 0;
+  /** ADR-20261209094558: checkpoints, named volumes and the resume refusal. */
+  resumeBodies: Record<string, unknown>[] = [];
+  refuseResume = false;
+  outcome?: { code: string; message?: string };
+  checkpointReads = 0;
+  checkpointBody?: Record<string, unknown>;
+  checkpointStart?: Record<string, unknown>;
+  checkpointsDeleted: string[] = [];
+  volumeBodies: Record<string, unknown>[] = [];
+  volumeReads = 0;
+  volumesDeleted: string[] = [];
+  checkpointView(state: string) {
+    return {
+      id: 'ckpt-1', name: 'warm', state, source_sandbox_id: ID, labels: { team: 'a' }, stored_bytes: 4096,
+      shape: { kind: 'ephemeral', preset: 'codex', ram_mb: 1024, network_mode: 'registries' }, created_at: '2026-12-15T00:00:00Z',
+      ...(state === 'ready' ? { ready_at: '2026-12-15T00:01:00Z' } : {}),
+    };
+  }
+  volumeView(requested: boolean) {
+    return {
+      id: 'vol-1', name: 'data', size_gb: 2, stored_bytes: 0, created_at: '2026-12-15T00:00:00Z',
+      ...(requested ? { version_requested_at: '2026-12-15T00:02:00Z', writer_sandbox_id: ID } : {}),
+      latest_version: { id: requested ? 'v1' : 'v2', state: 'stored', reason: requested ? 'periodic' : 'requested', size_bytes: 10, created_at: '2026-12-15T00:00:00Z' },
+    };
+  }
 
   fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(String(input));
@@ -88,6 +126,25 @@ class FakeGregale {
       if (this.created?.kind) this.kind = String(this.created.kind);
       return json(201, this.view());
     }
+    if (control && method === 'POST' && path === `${base}/runs`) {
+      this.runRequest = JSON.parse(text);
+      return json(202, this.runView('queued'));
+    }
+    if (control && method === 'GET' && path === `${base}/runs/run-1`) {
+      this.runQueries.push(url.search);
+      return json(200, this.runView(this.runStates.shift() ?? 'succeeded'));
+    }
+    if (control && method === 'POST' && path === `${base}/runs/run-1/cancel`) {
+      return json(200, this.runView('cancelled'));
+    }
+    if (control && method === 'GET' && path === `${base}/usage`) {
+      return json(200, {
+        sandbox_id: ID, measured_seconds: 9000, running_seconds: 5400, paused_seconds: 3600, frozen_seconds: 2400, gb_hours: 3,
+        peak_memory_mb: 2100, final: true, updated_at: '2026-12-14T16:00:00Z',
+        charge: { amount_millicents: 2500, rate_millicents_per_gb_hour: 5000, basis: 'overage', billed: false },
+        estimate: { amount_millicents: 15000, rate_millicents_per_gb_hour: 5000, basis: 'overage_rate', billed: false },
+      });
+    }
     if (control && method === 'POST' && path === `${base}/file-links`) {
       const req = JSON.parse(text);
       this.fileLinks.push(req);
@@ -100,8 +157,65 @@ class FakeGregale {
       // One fake session stands in for each of the batch's.
       return json(201, { sandboxes: Array.from({ length: Number(this.batch?.count) }, () => this.view()) });
     }
+    if (control && method === 'POST' && path === `${base}/checkpoints`) {
+      this.checkpointBody = JSON.parse(text);
+      this.checkpointReads = 0;
+      return json(202, this.checkpointView('saving'));
+    }
+    if (control && method === 'GET' && path === '/v1/sandbox-checkpoints/ckpt-1') {
+      return json(200, this.checkpointView(++this.checkpointReads > 1 ? 'ready' : 'saving'));
+    }
+    if (control && method === 'GET' && path === '/v1/sandbox-checkpoints') {
+      return json(200, { items: [this.checkpointView('ready')] });
+    }
+    if (control && method === 'POST' && path === '/v1/sandbox-checkpoints/warm/start') {
+      this.checkpointStart = JSON.parse(text);
+      this.state = 'queued';
+      return json(202, { sessions: Array.from({ length: Number(this.checkpointStart?.count) }, () => this.view()) });
+    }
+    if (control && method === 'DELETE' && path.startsWith('/v1/sandbox-checkpoints/')) {
+      this.checkpointsDeleted.push(decodeURIComponent(path.slice('/v1/sandbox-checkpoints/'.length)));
+      return new Response(null, { status: 204 });
+    }
+    if (control && method === 'POST' && path === '/v1/sandbox-volumes') {
+      this.volumeBodies.push(JSON.parse(text));
+      return json(201, this.volumeView(false));
+    }
+    if (control && method === 'POST' && path === '/v1/sandbox-volumes/data/versions') {
+      this.volumeReads = 0;
+      return json(202, this.volumeView(true));
+    }
+    if (control && method === 'GET' && path === '/v1/sandbox-volumes/data') {
+      return json(200, this.volumeView(++this.volumeReads < 2));
+    }
+    if (control && method === 'GET' && path === '/v1/sandbox-volumes/data/versions') {
+      return json(200, { items: [this.volumeView(false).latest_version] });
+    }
+    if (control && method === 'PATCH' && path === '/v1/sandbox-volumes/data') {
+      this.volumeBodies.push(JSON.parse(text));
+      return json(200, { ...this.volumeView(false), size_gb: 4 });
+    }
+    if (control && method === 'GET' && path === '/v1/sandbox-volumes') {
+      return json(200, { items: [this.volumeView(false)] });
+    }
+    if (control && method === 'DELETE' && path.startsWith('/v1/sandbox-volumes/')) {
+      this.volumesDeleted.push(decodeURIComponent(path.slice('/v1/sandbox-volumes/'.length)));
+      return new Response(null, { status: 204 });
+    }
     if (control && method === 'POST' && (path === `${base}/pause` || path === `${base}/resume`)) {
       this.controls.push(path.slice(base.length));
+      if (path.endsWith('/resume')) {
+        const req = text ? JSON.parse(text) : {};
+        this.resumeBodies.push(req);
+        if (this.refuseResume && !req.accept_older_volume_versions) {
+          // As agentd: the claim is refused and the session goes back to
+          // paused, the refusal its outcome.
+          this.state = 'paused';
+          this.outcome = { code: 'sandbox_volume_version_behind', message: 'accept the older version' };
+          return json(202, this.view());
+        }
+        this.outcome = undefined;
+      }
       this.state = path.endsWith('/pause') ? 'pausing' : 'resuming';
       return json(202, this.view());
     }
@@ -132,9 +246,16 @@ class FakeGregale {
       if (!this.exposed.has(port)) return json(404, { code: 'sandbox_not_found', status: 404 });
       return json(200, this.portView(port));
     }
+    if (control && path === `${base}/browser/request-rules`) {
+      if (method === 'PUT') this.requestRules = JSON.parse(text);
+      return json(200, { ...this.requestRules, revision: 2, applied_revision: 2, hits: [{ id: 'img', hits: 3 }] });
+    }
     if (control && method === 'POST' && path === `${base}/actions`) {
       this.actions.push(JSON.parse(text));
       return json(202, { sandbox_id: ID, seq: this.actions.length, kind: 'click', state: 'pending', result_url: `${base}/actions/1` });
+    }
+    if (control && method === 'GET' && path.startsWith(`${base}/actions/`) && path.endsWith('/pdf')) {
+      return new Response(new TextEncoder().encode('%PDF-1.7'), { status: 200, headers: { 'Content-Type': 'application/pdf' } });
     }
     const actionSeq = Number(path.startsWith(`${base}/actions/`) ? path.slice(`${base}/actions/`.length) : NaN);
     if (control && method === 'GET' && this.actionResults.has(actionSeq)) {
@@ -235,6 +356,14 @@ class FakeGregale {
       case 'POST /desktop-profile:save':
         this.desktopProfileSaves++;
         return json(200, { bytes: 4096, sha256: 'ef' });
+      case 'GET /stats': {
+        if (this.statsRefusal) return json(409, { code: this.statsRefusal, title: 'x', detail: 'y' });
+        const sample = { at: '2026-12-14T16:00:05Z', cpu_percent: 50, memory_bytes: 200, rx_bytes: 7, tx_bytes: 9 };
+        return json(200, {
+          sandbox_id: ID, state: 'running', vcpus: 2, memory_limit_mb: 1024, interval_seconds: 5, current: sample, history: [sample],
+          disk: { used_bytes: 1000, total_bytes: 4000, at: '2026-12-14T16:00:05Z' },
+        });
+      }
       case 'POST /workspace:hydrate':
         this.hydrated.push(new Uint8Array(body as Uint8Array));
         return json(200, { bytes: 1, entries: 1 });
@@ -276,6 +405,7 @@ class FakeGregale {
       network: { mode: 'registries' },
       expires_at: '2026-11-05T04:00:00Z',
       labels: {},
+      ...(this.outcome ? { outcome: this.outcome } : {}),
       // As apid: every live session's read mints a token; a paused one's
       // names no VM, and a call with it resumes the session.
       ...(this.state !== 'closed' ? { token, token_expires_at: new Date(Date.now() + (placed ? 900_000 : 900_000)).toISOString() } : {}),
@@ -308,6 +438,11 @@ test('create waits for the VM and materializes the manifest', async () => {
   await client.create({ manifest: new Manifest({ entries: {} }), options: { egressProxy: 'office' } });
   assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', egress_proxy: 'office' } });
   await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { network: 'none', egressProxy: 'office' } }), TypeError);
+  // adr: 20261220090000 §1 — static egress implies web and excludes a proxy.
+  await client.create({ manifest: new Manifest({ entries: {} }), options: { staticEgress: 'shared' } });
+  assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', static_egress: 'shared' } });
+  await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { staticEgress: 'shared', egressProxy: 'office' } }), TypeError);
+  await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { network: 'none', staticEgress: 'shared' } }), TypeError);
   // adr: 20261203195815 §2, §4 — an organization's profile and an action cap.
   await client.create({
     manifest: new Manifest({ entries: {} }),
@@ -588,6 +723,14 @@ test('the browser starts once and is reached over a private CDP port', async () 
   assert.deepEqual(fake.commands.map((c) => c.cmd[2]), ['gregale-browser --wait 1'], 'a running browser is not started again');
 });
 
+test('docker sends the flag only when asked', async () => {
+  const { fake, client } = setup();
+  await client.create();
+  assert.equal(fake.created?.docker, undefined);
+  await client.create({ options: { docker: true } });
+  assert.equal(fake.created?.docker, true);
+});
+
 test('browser actions, the live view and profiles', async () => {
   const { fake, client } = setup();
   const session = await client.create({ options: { browser: true, ramMb: 1024, browserProfile: { name: 'shop' } } });
@@ -815,3 +958,204 @@ test('browser storage state: load on create, load, export', async () => {
   assert.equal(exp.storage_state.remove, undefined);
   assert.equal(`/workspace/${exported}`, exp.storage_state.path);
 });
+
+test('brokered credentials go in the create request and imply web', async () => {
+  const { fake, client } = setup();
+  const credentials = [{ env: 'OPENAI_API_KEY', hosts: ['api.openai.com'], secret: { group: 'ai', key: 'OPENAI' } }];
+  await client.create({ options: { credentials } });
+  assert.deepEqual(fake.created?.credentials, credentials);
+  assert.deepEqual(fake.created?.network, { mode: 'web' });
+  await assert.rejects(client.create({ options: { network: 'none', credentials } }), /credentials need network/);
+});
+
+test('browser pdf and full-page screenshots', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true } });
+  fake.actionResults.set(1, { kind: 'pdf', exit_code: 0, result: { path: '/workspace/a.pdf', bytes: 8 },
+    pdf_url: `/v1/sandboxes/${session.sandboxId}/actions/1/pdf` });
+  const pdf = await session.pdf({ path: '/workspace/a.pdf', format: 'A4', printBackground: true, margin: { top: '1cm' }, preferCSSPageSize: true });
+  assert.deepEqual(fake.actions[0], { kind: 'pdf', pdf: { path: '/workspace/a.pdf', format: 'A4', print_background: true,
+    margin: { top: '1cm' }, prefer_css_page_size: true } });
+  assert.equal(pdf.path, '/workspace/a.pdf');
+  assert.equal(pdf.bytes, 8);
+  assert.equal(new TextDecoder().decode(pdf.data), '%PDF-1.7');
+
+  // A PDF that could not be kept is an error that names the workspace file.
+  fake.actionResults.set(2, { kind: 'pdf', exit_code: 0, result: { path: '/workspace/page.pdf', bytes: 8 } });
+  await assert.rejects(session.pdf(), /\/workspace\/page\.pdf/);
+
+  fake.actionResults.set(3, { kind: 'snapshot', exit_code: 0, result: { url: 'https://e.test/' }, screenshot_url: 'x' });
+  await session.browserAction({ kind: 'snapshot', screenshot: true, fullPage: true });
+  assert.deepEqual(fake.actions[2], { kind: 'snapshot', screenshot: true, full_page: true });
+});
+
+test('browser form and page actions', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true } });
+  for (let seq = 1; seq <= 4; seq++) {
+    fake.actionResults.set(seq, { kind: 'click', exit_code: 0, result: { url: 'https://e.test/' } });
+  }
+  await session.browserAction({ kind: 'click', selector: '#row', button: 'right', clickCount: 2 });
+  await session.browserAction({ kind: 'drag', ref: 3, toSelector: '#done' });
+  await session.browserAction({ kind: 'check', selector: '#terms', checked: false });
+  await session.browserAction({ kind: 'wait', waitFor: 'network_idle' });
+  assert.deepEqual(fake.actions, [
+    { kind: 'click', selector: '#row', button: 'right', click_count: 2 },
+    { kind: 'drag', ref: 3, to_selector: '#done' },
+    { kind: 'check', selector: '#terms', checked: false },
+    { kind: 'wait', wait_for: 'network_idle' },
+  ]);
+});
+
+test('browser extract', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true } });
+  const integrationId = '4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11';
+  fake.actionResults.set(1, { kind: 'extract', exit_code: 0, result: { data: { price: 5 }, url: 'https://e.test/', page_truncated: true,
+    integration_id: integrationId, model: 'gpt-4o-mini', ai_request_id: 'air_1', usage: { input_tokens: 9, output_tokens: 2, calls: 1 } } });
+  const schema = { type: 'object', properties: { price: { type: 'number' } } };
+  const out = await session.extract<{ price: number }>({ integrationId, model: 'gpt-4o-mini', schema, selector: 'main' });
+  assert.deepEqual(fake.actions[0], { kind: 'extract', extract: { integration_id: integrationId, model: 'gpt-4o-mini', schema, selector: 'main' } });
+  assert.equal(out.data.price, 5);
+  assert.equal(out.pageTruncated, true);
+  assert.deepEqual(out.usage, { inputTokens: 9, outputTokens: 2, calls: 1 });
+
+  // A failed extraction throws its own words.
+  fake.actionResults.set(2, { kind: 'extract', exit_code: 1,
+    output: '{"code":"sandbox_extract_invalid_output","detail":"the model\'s answer does not match the schema"}' });
+  await assert.rejects(session.extract({ integrationId, model: 'm', schema }), /does not match the schema/);
+});
+
+test('browser request rules: on create, set and read', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({
+    options: { browser: true, blockResourceTypes: ['image'], requestRules: [{ id: 'api', url: '*://api.test/**', action: 'mock', status: 201, body: '[]' }] },
+  });
+  assert.deepEqual(fake.created?.request_rules, [{ id: 'api', url: '*://api.test/**', action: 'mock', status: 201, body: '[]' }]);
+  assert.deepEqual(fake.created?.block_resource_types, ['image']);
+  const set = await session.setBrowserRequestRules({
+    rules: [{ id: 'h', url: '**', methods: ['GET'], action: 'modify', setHeaders: { 'X-Tenant': 'acme' }, removeHeaders: ['x-old'] }],
+  });
+  assert.deepEqual(fake.requestRules, { request_rules: [{ id: 'h', action: 'modify', url: '**', methods: ['GET'], set_headers: { 'X-Tenant': 'acme' }, remove_headers: ['x-old'] }] });
+  assert.deepEqual(set.rules, [{ id: 'h', url: '**', methods: ['GET'], action: 'modify', setHeaders: { 'X-Tenant': 'acme' }, removeHeaders: ['x-old'] }]);
+  assert.equal(set.appliedRevision, 2);
+  const read = await session.browserRequestRules();
+  assert.deepEqual(read.hits, [{ id: 'img', hits: 3 }]);
+  await session.setBrowserRequestRules({});
+  assert.deepEqual(fake.requestRules, {}, 'an empty set clears');
+  await client.create({ options: { browser: true } });
+  assert.equal(fake.created?.request_rules, undefined);
+});
+
+// adr: 20261214155209 §1, §2
+test('usage and stats read the session without resuming it', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  const usage = await session.usage();
+  assert.equal(usage.runningSeconds, 5400);
+  assert.equal(usage.gbHours, 3);
+  assert.deepEqual(usage.estimate, { amountMillicents: 15000, rateMillicentsPerGbHour: 5000, basis: 'overage_rate', billed: false });
+  assert.deepEqual(usage.charge, { amountMillicents: 2500, rateMillicentsPerGbHour: 5000, basis: 'overage', billed: false });
+  const stats = await session.stats();
+  assert.deepEqual(stats?.current, { at: '2026-12-14T16:00:05Z', cpuPercent: 50, memoryBytes: 200, rxBytes: 7, txBytes: 9 });
+  assert.deepEqual(stats?.disk, { usedBytes: 1000, totalBytes: 4000, at: '2026-12-14T16:00:05Z' });
+  assert.equal(stats?.history.length, 1);
+  fake.statsRefusal = 'sandbox_not_ready';
+  assert.equal(await session.stats(), undefined);
+  fake.statsRefusal = '';
+  fake.state = 'paused';
+  assert.equal(await session.stats(), undefined);
+  assert.equal(fake.controls.filter((c) => c.endsWith('/resume')).length, 0);
+});
+
+// adr: 20261209094558 §1 — a running session saves a checkpoint, waited
+// until ready; sessions start from it one by one (create's checkpoint, no
+// preset of their own) or many at once; checkpoints list and delete.
+test('checkpoints save a session and start sessions from it', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  const k = await session.checkpoint('warm', { labels: { team: 'a' } });
+  assert.deepEqual(fake.checkpointBody, { name: 'warm', labels: { team: 'a' } });
+  assert.equal(k.state, 'ready');
+  assert.equal(k.shape.ramMb, 1024);
+  assert.equal(k.readyAt, '2026-12-15T00:01:00Z');
+  const saving = await session.checkpoint('warm', { wait: false });
+  assert.equal(saving.state, 'saving');
+
+  await client.create({ options: { checkpoint: 'warm', labels: { eval: 'run-0' } } });
+  assert.deepEqual(fake.created, { checkpoint: 'warm', labels: { eval: 'run-0' } }, 'a checkpoint fixes the shape');
+  const created = fake.created;
+  await assert.rejects(client.create({ options: { checkpoint: 'warm', ramMb: 2048, volumes: [] } }), /drop ramMb, volumes/);
+  assert.equal(fake.created, created, 'refused before the request');
+  await client.create({ options: { volumes: [{ volume: 'data', mountPath: '/data', mode: 'ro', version: 'v2' }] } });
+  assert.deepEqual((fake.created as Record<string, unknown> | undefined)?.volumes, [{ volume: 'data', mount_path: '/data', mode: 'ro', version: 'v2' }]);
+
+  const started = await client.startCheckpoint('warm', { count: 2, labels: { eval: 'run-1' } });
+  assert.equal(started.length, 2);
+  assert.deepEqual(fake.checkpointStart, { count: 2, labels: { eval: 'run-1' } });
+  assert.ok(started.every((s) => s.state.workspaceReady));
+  await assert.rejects(client.startCheckpoint('warm', { count: 0 }), /count must be/);
+
+  assert.deepEqual((await client.listCheckpoints()).map((c) => c.name), ['warm']);
+  await client.deleteCheckpoint('warm');
+  assert.deepEqual(fake.checkpointsDeleted, ['warm']);
+});
+
+// adr: 20261209094558 §2 — named volumes are created empty or from a
+// version, publishing a version waits until it is the newest, and they
+// list, grow and delete.
+test('named volumes', async () => {
+  const { fake, client } = setup();
+  await assert.rejects(client.createVolume('data'), /sizeGb or fromVersion/);
+  const v = await client.createVolume('data', { sizeGb: 2, labels: { team: 'a' } });
+  await client.createVolume('copy', { fromVersion: 'v2' });
+  assert.deepEqual(fake.volumeBodies, [{ name: 'data', size_gb: 2, labels: { team: 'a' } }, { name: 'copy', from_version: 'v2' }]);
+  assert.equal(v.latestVersion?.id, 'v2');
+  const published = await client.publishVolumeVersion('data');
+  assert.equal(published.versionRequestedAt, undefined);
+  assert.equal(published.latestVersion?.id, 'v2');
+  assert.equal(fake.volumeReads, 2, 'polled until the version was stored');
+  assert.ok((await client.publishVolumeVersion('data', { wait: false })).versionRequestedAt);
+  assert.deepEqual((await client.listVolumeVersions('data')).map((x) => x.reason), ['requested']);
+  assert.deepEqual((await client.listVolumes()).map((x) => x.name), ['data']);
+  assert.equal((await client.resizeVolume('data', 4)).sizeGb, 4);
+  await client.deleteVolume('data');
+  assert.deepEqual(fake.volumesDeleted, ['data']);
+});
+
+// adr: 20261209094558 amendment 1 — a resume refused because a written
+// volume's newer copy went with its node throws at once with the code;
+// acceptOlderVolumeVersions sends the owner's acceptance.
+test('a resume from an older volume version needs acceptOlderVolumeVersions', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { kind: 'persistent' } });
+  await session.stop();
+  const state = await client.deserializeSessionState({ ...(await client.serializeSessionState(session.state)), manifest: { root: '/workspace' } });
+  fake.refuseResume = true;
+  await assert.rejects(client.resume(state), /sandbox_volume_version_behind/);
+  assert.equal(fake.state, 'paused');
+  const resumed = await client.resume(state, { clientOptions: { acceptOlderVolumeVersions: true } });
+  assert.deepEqual(fake.resumeBodies, [{}, { accept_older_volume_versions: true }]);
+  assert.equal(await resumed.running(), true);
+});
+
+// adr: 20261215080439 §1, §5, §8
+test('desktopRuns.run starts a run and long-polls it to its answer', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { preset: 'desktop' } });
+  fake.runStates = ['thinking', 'waiting_for_person', 'acting', 'succeeded'];
+  const waits: string[] = [];
+  const run = await session.desktopRuns.run({
+    goal: 'export leads', integrationId: 'int-1', model: 'claude-sonnet-5-5', schema: { type: 'object' },
+    onWaiting: (r) => waits.push(r.help?.reason ?? ''),
+  });
+  assert.deepEqual(fake.runRequest, { goal: 'export leads', integration_id: 'int-1', model: 'claude-sonnet-5-5', schema: { type: 'object' } });
+  assert.equal(run.state, 'succeeded');
+  assert.deepEqual(run.data, { rows: 42 });
+  assert.equal(run.usage.cacheReadTokens, 100);
+  assert.deepEqual(waits, ['sign_in'], 'onWaiting fires once per wait');
+  assert.equal(fake.runQueries[0], '?wait=25&state=queued');
+  const cancelled = await session.desktopRuns.cancel('run-1');
+  assert.equal(cancelled.state, 'cancelled');
+});
+

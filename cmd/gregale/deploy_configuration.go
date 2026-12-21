@@ -25,13 +25,14 @@ func (s *savedDeploySession) readCronConfiguration(ctx context.Context, c deploy
 	if d.ID != s.record.DeploymentID || d.AppID != s.record.AppID {
 		return true, deployRecoveryConflict("configuration status belongs to a different deployment or app")
 	}
-	if d.Configuration.Crons.SessionID != "" && d.Configuration.Crons.SessionID != s.record.ID {
+	sessionID := s.record.CronJournal.Intent.SessionID
+	if d.Configuration.Crons.SessionID != "" && d.Configuration.Crons.SessionID != sessionID {
 		prior := s.record.CronConfiguration
-		if prior != nil && prior.Crons.SessionID == s.record.ID && (prior.Crons.Status == "conflicted" || prior.Crons.Status == "discarded") {
+		if prior != nil && prior.Crons.SessionID == sessionID && (prior.Crons.Status == "conflicted" || prior.Crons.Status == "discarded") {
 			d.Configuration = prior
 		} else {
 			configuration := api.NewDeploymentConfigurationStatus("discarded", "intent_superseded")
-			configuration.Crons.SessionID = s.record.ID
+			configuration.Crons.SessionID = sessionID
 			d.Configuration = &configuration
 		}
 	}

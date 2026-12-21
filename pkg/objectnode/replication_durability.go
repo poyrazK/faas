@@ -250,11 +250,76 @@ func (s *Store) CanMutate() error {
 	return nil
 }
 
+// ReplicaCommit identifies an applied journal position on the issuing Store
+// under the authority and durability policy active when it was captured.
+type ReplicaCommit struct {
+	store  *Store
+	target replicaWaitTarget
+}
+
+type replicaWaitTarget struct {
+	streamID, nodeID, policyID string
+	epoch, sequence            int64
+}
+
+// replicaWaitTargetLocked samples the applied prefix with the catalog lock held.
+func (s *Store) replicaWaitTargetLocked() (replicaWaitTarget, bool) {
+	state := s.replication
+	if state == nil || state.Durability == nil || state.Durability.Mode != DurabilityReplica {
+		return replicaWaitTarget{}, false
+	}
+	return replicaWaitTarget{
+		streamID: state.StreamID, nodeID: state.NodeID, policyID: state.Durability.PolicyID,
+		epoch: state.Epoch, sequence: state.AppliedSequence,
+	}, true
+}
+
+// captureReplicaSnapshotLocked pairs a catalog read with its applied position.
+func (s *Store) captureReplicaSnapshotLocked(snapshot *ReplicaCommit) {
+	if snapshot == nil {
+		return
+	}
+	if target, ok := s.replicaWaitTargetLocked(); ok {
+		*snapshot = ReplicaCommit{store: s, target: target}
+	}
+}
+
+// replicaCommitSinceLocked returns a position only for a new publication.
+func (s *Store) replicaCommitSinceLocked(before int64) ReplicaCommit {
+	if target, ok := s.replicaWaitTargetLocked(); ok && target.sequence > before {
+		return ReplicaCommit{store: s, target: target}
+	}
+	return ReplicaCommit{}
+}
+
 // WaitForReplica gates a service response after all local publication locks are
 // released. It snapshots the current final record, which conservatively includes
 // concurrent earlier publications. It never holds lifecycle/catalog locks while
 // waiting, so export, confirmations, fencing and shutdown can progress.
 func (s *Store) WaitForReplica(ctx context.Context) error {
+	return s.waitForReplica(ctx, nil)
+}
+
+// WaitForReplicaCommit waits for the captured position. A zero commit uses
+// the current final record, including for replayed writes.
+func (s *Store) WaitForReplicaCommit(ctx context.Context, commit ReplicaCommit) error {
+	if commit.store == nil {
+		return s.WaitForReplica(ctx)
+	}
+	if commit.store != s {
+		return ErrReplicationFork
+	}
+	return s.waitForReplicaTarget(ctx, commit.target)
+}
+
+// WaitForReceiptReplica waits for the terminal receipt's retained record when
+// it can be verified. Receipt and MultipartReceipt provide the receipt seal.
+// Receipts without a retained proof use the current final record.
+func (s *Store) WaitForReceiptReplica(ctx context.Context, receipt WriteReceipt) error {
+	return s.waitForReplica(ctx, &receipt)
+}
+
+func (s *Store) waitForReplica(ctx context.Context, receipt *WriteReceipt) error {
 	s.life.RLock()
 	s.mu.RLock()
 	if err := s.servingError(); err != nil {
@@ -262,16 +327,25 @@ func (s *Store) WaitForReplica(ctx context.Context) error {
 		s.life.RUnlock()
 		return err
 	}
-	if s.replication == nil || s.replication.Durability == nil || s.replication.Durability.Mode == DurabilityLocal {
+	target, ok := s.replicaWaitTargetLocked()
+	if !ok {
 		s.mu.RUnlock()
 		s.life.RUnlock()
 		return nil
 	}
-	initial := replicationSnapshot(s.replication.ReplicationStatus)
+	if receipt != nil && s.replication.Durability.ConfirmedSequence < target.sequence {
+		if sequence, ok := s.receiptJournalSequence(*receipt); ok {
+			target.sequence = sequence
+		}
+	}
 	s.mu.RUnlock()
 	s.life.RUnlock()
+	return s.waitForReplicaTarget(ctx, target)
+}
+
+func (s *Store) waitForReplicaTarget(ctx context.Context, target replicaWaitTarget) error {
 	for {
-		ready, changed, err := s.replicaReady(initial)
+		ready, changed, err := s.replicaReady(target)
 		if err != nil {
 			return err
 		}
@@ -286,7 +360,7 @@ func (s *Store) WaitForReplica(ctx context.Context) error {
 	}
 }
 
-func (s *Store) replicaReady(target ReplicationStatus) (bool, <-chan struct{}, error) {
+func (s *Store) replicaReady(target replicaWaitTarget) (bool, <-chan struct{}, error) {
 	s.life.RLock()
 	defer s.life.RUnlock()
 	s.mu.RLock()
@@ -298,8 +372,10 @@ func (s *Store) replicaReady(target ReplicationStatus) (bool, <-chan struct{}, e
 		return false, nil, ErrCorrupt
 	}
 	state := s.replication
-	if state == nil || state.Durability == nil || state.StreamID != target.StreamID || state.NodeID != target.NodeID || state.Epoch != target.Epoch || state.Durability.PolicyID != target.Durability.PolicyID {
+	if state == nil || state.Durability == nil || state.Durability.Mode != DurabilityReplica ||
+		state.StreamID != target.streamID || state.NodeID != target.nodeID || state.Epoch != target.epoch ||
+		state.Durability.PolicyID != target.policyID || state.AppliedSequence < target.sequence {
 		return false, nil, ErrReplicationFork
 	}
-	return state.Durability.ConfirmedSequence >= target.AppliedSequence, s.replicationChanged, nil
+	return state.Durability.ConfirmedSequence >= target.sequence, s.replicationChanged, nil
 }

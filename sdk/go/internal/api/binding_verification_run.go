@@ -9,6 +9,9 @@ import (
 	"time"
 )
 
+// Up to 32 valid probe objects may include JSON-escaped keys and endpoints.
+const BindingVerificationRunRestoreRequestMaxBytes = 384 << 10
+
 type BindingVerificationPlanStep struct {
 	TargetDeploymentID string     `json:"target_deployment_id,omitempty"`
 	Type               string     `json:"type"`
@@ -27,14 +30,15 @@ type BindingVerificationPlanStep struct {
 }
 
 type CreateBindingVerificationRunRequest struct {
-	MaxConcurrency     int               `json:"max_concurrency,omitempty"`
-	ID                 string            `json:"id"`
-	ServiceTargets     map[string]string `json:"service_targets,omitempty"`
-	DeploymentID       string            `json:"deployment_id"`
-	ReviewDigest       string            `json:"review_digest"`
-	TTLSeconds         int               `json:"ttl_seconds"`
-	ObjectStorageWrite bool              `json:"object_storage_write"`
-	QueuePublish       bool              `json:"queue_publish"`
+	ObjectStorageProbes map[string]RestoredObjectProbe `json:"object_storage_probes,omitempty"`
+	MaxConcurrency      int                            `json:"max_concurrency,omitempty"`
+	ID                  string                         `json:"id"`
+	ServiceTargets      map[string]string              `json:"service_targets,omitempty"`
+	DeploymentID        string                         `json:"deployment_id"`
+	ReviewDigest        string                         `json:"review_digest"`
+	TTLSeconds          int                            `json:"ttl_seconds"`
+	ObjectStorageWrite  bool                           `json:"object_storage_write"`
+	QueuePublish        bool                           `json:"queue_publish"`
 }
 type BindingVerificationRunStep struct {
 	Plan         BindingVerificationPlanStep `json:"plan"`

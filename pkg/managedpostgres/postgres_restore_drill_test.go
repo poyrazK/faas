@@ -2,7 +2,9 @@ package managedpostgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,17 +14,30 @@ import (
 
 type restoreDrillTestProvider struct {
 	fakeProvider
-	query    ReadOnlyQueryRequest
-	queryErr error
+	query      ReadOnlyQueryRequest
+	queryErr   error
+	rowExists  map[string]bool
+	policyOnly bool
 }
 
 func (p *restoreDrillTestProvider) QueryReadOnly(_ context.Context, query ReadOnlyQueryRequest) (ReadOnlyQueryResult, error) {
 	p.query = query
+	if p.queryErr == nil && len(query.Arguments) == 1 {
+		value := "f"
+		if p.rowExists[query.Arguments[0]] {
+			value = "t"
+		}
+		return ReadOnlyQueryResult{Rows: [][]*string{{&value}}, RowCount: 1}, nil
+	}
 	return ReadOnlyQueryResult{}, p.queryErr
 }
 
-func (*restoreDrillTestProvider) ObserveHistoryRetention(context.Context, string) (HistoryRetentionObservation, error) {
-	return HistoryRetentionObservation{Scope: "fixture", Seconds: testSpec().RestoreWindowSeconds, OldestRecoverableAt: time.Unix(1, 0)}, nil
+func (p *restoreDrillTestProvider) ObserveHistoryRetention(context.Context, string) (HistoryRetentionObservation, error) {
+	observation := HistoryRetentionObservation{Scope: "fixture", Seconds: testSpec().RestoreWindowSeconds}
+	if !p.policyOnly {
+		observation.OldestRecoverableAt = time.Unix(1, 0)
+	}
+	return observation, nil
 }
 
 func (*restoreDrillTestProvider) SetHistoryRetention(context.Context, string, int64) error {
@@ -314,5 +329,104 @@ func TestPostgresRestoreDrillQueueLimit(t *testing.T) {
 	next.RunID = uuid.NewString()
 	if _, created, err := service.StartRestoreDrill(ctx, account, sources[1].ID, next, nil); err != nil || !created {
 		t.Fatalf("drill cleanup did not free the queue slot: created=%v err=%v", created, err)
+	}
+}
+
+func TestPostgresRestoreDrillRowChecksPersistOnlyVerdicts(t *testing.T) {
+	store, pool, ctx, account := postgresStoreFixture(t)
+	const earlier, later = "private-earlier-marker", "private-later-marker"
+	provider := &restoreDrillTestProvider{fakeProvider: fakeProvider{
+		capabilities: testCapabilities(), provisionStatus: ProviderStatusReady, deleteDone: true,
+	}, rowExists: map[string]bool{earlier: true}}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	clock := now.Add(-time.Hour)
+	service, err := NewService(testRegistry(t, provider, nil), store, ServiceOptions{
+		Now: func() time.Time { return clock }, ProvisioningEnabled: func() bool { return true },
+		MaxBranchesPerAccount: func(context.Context, string) (int, error) { return 1, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := service.Create(ctx, CreateRequest{AccountID: account, Name: "drill-markers", Spec: testSpec()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock = now
+	request := api.StartManagedPostgresRestoreDrillRequest{
+		RunID: uuid.NewString(), PointInTime: now.Add(-time.Minute),
+		Checks: []api.ManagedPostgresRestoreDrillRowCheck{
+			{Name: "earlier", Kind: api.RestoreDrillRowExists, Table: "public.orders", KeyColumn: "id", KeyValue: earlier},
+			{Name: "later", Kind: api.RestoreDrillRowAbsent, Table: "public.orders", KeyColumn: "id", KeyValue: later},
+		},
+	}
+	first, created, err := service.StartRestoreDrill(ctx, account, source.ID, request, nil)
+	if err != nil || !created || len(first.CheckResults) != 2 || first.CheckResults[0].Status != "pending" || first.CheckResults[1].Status != "pending" {
+		t.Fatalf("start: %+v %v %v", first, created, err)
+	}
+	// Simulate a worker from before row checks. It must not record a pass.
+	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_restore_drills SET status='passed' WHERE run_id=$1`, request.RunID); err == nil {
+		t.Fatal("catalog accepted a pass without row verdicts")
+	}
+	if err := service.sweepRestoreDrills(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	progress, err := service.GetRestoreDrill(ctx, account, source.ID, request.RunID)
+	if err != nil || progress.Step != "check" || len(progress.CheckResults) != 2 ||
+		progress.CheckResults[0].Status != "passed" || progress.CheckResults[1].Status != "pending" {
+		t.Fatalf("partial check results: %+v %v", progress, err)
+	}
+	if err := service.sweepRestoreDrills(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	finished, created, err := service.StartRestoreDrill(ctx, account, source.ID, request, nil)
+	if err != nil || created || finished.Status != "passed" || finished.Step != "complete" ||
+		finished.Code != "restore_drill_row_checks_passed" || finished.CleanedAt == nil || len(finished.CheckResults) != 2 ||
+		finished.CheckResults[0].Status != "passed" || finished.CheckResults[1].Status != "passed" || provider.deleteCalls != 1 {
+		t.Fatalf("completed replay: %+v %v %v", finished, created, err)
+	}
+	if len(provider.query.Arguments) != 1 || provider.query.Arguments[0] != later ||
+		provider.query.SQL != `SELECT EXISTS (SELECT 1 FROM "public"."orders" WHERE "id" = $1)` ||
+		provider.query.ProviderResourceID == source.ProviderResourceID {
+		t.Fatal("check did not bind the key on the restore copy")
+	}
+
+	request.Checks[1].KeyValue = "changed-on-retry"
+	if _, _, err := service.StartRestoreDrill(ctx, account, source.ID, request, nil); !errors.Is(err, ErrConflict) {
+		t.Fatalf("changed checks should conflict: %v", err)
+	}
+	request.Checks[1].KeyValue = later
+	request.RunID, request.PointInTime = uuid.NewString(), request.PointInTime.Add(time.Second)
+	provider.rowExists[later] = true
+	clock = clock.Add(time.Second)
+	if _, _, err := service.StartRestoreDrill(ctx, account, source.ID, request, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.sweepRestoreDrills(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+
+	gate, err := service.CheckRestoreDrill(ctx, account, source.ID, time.Hour)
+	if err != nil || gate.Passed || gate.LatestAttempt == nil || gate.LastSuccess == nil ||
+		gate.LatestAttempt.RunID != request.RunID || gate.LatestAttempt.Step != "complete" ||
+		len(gate.LatestAttempt.CheckResults) != 2 || gate.LatestAttempt.CheckResults[1].Code != "restore_drill_row_unexpected" ||
+		gate.LastSuccess.RunID != finished.RunID || len(gate.LastSuccess.CheckResults) != 2 {
+		t.Fatalf("freshness verdict: %+v %v", gate, err)
+	}
+	history, err := service.ListRestoreDrills(ctx, account, source.ID, 10, "")
+	if err != nil || len(history.Items) != 2 || len(history.Items[0].CheckResults) != 2 {
+		t.Fatalf("history: %+v %v", history, err)
+	}
+	var stored string
+	if err := pool.QueryRow(ctx, `SELECT row_check_state::text FROM managed_postgres_restore_drills WHERE run_id=$1`, request.RunID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := json.Marshal(history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []string{earlier, later, "key_value", "public.orders"} {
+		if strings.Contains(stored, input) || strings.Contains(string(receipt), input) {
+			t.Fatal("retained row evidence exposes a check definition")
+		}
 	}
 }

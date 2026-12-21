@@ -183,6 +183,9 @@ func (b *fakeBuilder) Build(ctx context.Context, in rootfs.BuildInput) (rootfs.B
 func (b *fakeBuilder) BuildBase(ctx context.Context, in rootfs.BaseBuildInput) (rootfs.BaseBuildResult, error) {
 	b.calls = append(b.calls, rootfs.BuildInput{Plan: api.PlanScale})
 	if in.Storage != nil && in.StorageKey != "" {
+		if err := beforeBasePublish(ctx, in); err != nil {
+			return rootfs.BaseBuildResult{}, err
+		}
 		if err := in.Storage.Put(ctx, in.StorageKey, strings.NewReader("fake ext4")); err != nil {
 			return rootfs.BaseBuildResult{}, err
 		}
@@ -203,6 +206,9 @@ func (b *fakeBuilder) BuildBase(ctx context.Context, in rootfs.BaseBuildInput) (
 func (b *fakeBuilder) BuildBaseFromStaging(ctx context.Context, _ string, in rootfs.BaseBuildInput) (rootfs.BaseBuildResult, error) {
 	b.calls = append(b.calls, rootfs.BuildInput{Plan: api.PlanScale})
 	if in.Storage != nil && in.StorageKey != "" {
+		if err := beforeBasePublish(ctx, in); err != nil {
+			return rootfs.BaseBuildResult{}, err
+		}
 		if err := in.Storage.Put(ctx, in.StorageKey, strings.NewReader("fake ext4 parent-ref")); err != nil {
 			return rootfs.BaseBuildResult{}, err
 		}
@@ -2565,4 +2571,13 @@ func TestHandleSnapshotWritten_ManagedCacheLateCaptureRetiredWhenNewerVMRuns(t *
 			t.Fatalf("newer VM=%v: %d live captures, want %d", newerVM, len(rows), want)
 		}
 	}
+}
+
+// beforeBasePublish runs a base build's BeforePublish hook, as
+// rootfs.Builder does right before it Puts the ext4.
+func beforeBasePublish(ctx context.Context, in rootfs.BaseBuildInput) error {
+	if in.BeforePublish == nil {
+		return nil
+	}
+	return in.BeforePublish(ctx)
 }

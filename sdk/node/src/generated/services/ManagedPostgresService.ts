@@ -10,6 +10,7 @@ import type { CreateDataAPIContractTaskRequest } from '../models/CreateDataAPICo
 import type { CreateManagedPostgresBindingRequest } from '../models/CreateManagedPostgresBindingRequest.js';
 import type { CreateManagedPostgresDatabaseRequest } from '../models/CreateManagedPostgresDatabaseRequest.js';
 import type { CreateManagedPostgresMaskedBranchRequest } from '../models/CreateManagedPostgresMaskedBranchRequest.js';
+import type { CreatePostgresDatabaseTaskRequest } from '../models/CreatePostgresDatabaseTaskRequest.js';
 import type { DataAPIChangeEventBatch } from '../models/DataAPIChangeEventBatch.js';
 import type { DataAPIChangeEventBatchResponse } from '../models/DataAPIChangeEventBatchResponse.js';
 import type { DataAPIChangeHookReport } from '../models/DataAPIChangeHookReport.js';
@@ -35,7 +36,13 @@ import type { LabelsResponse } from '../models/LabelsResponse.js';
 import type { ManagedPostgresActivity } from '../models/ManagedPostgresActivity.js';
 import type { ManagedPostgresAutoGrowStatus } from '../models/ManagedPostgresAutoGrowStatus.js';
 import type { ManagedPostgresAutovacuum } from '../models/ManagedPostgresAutovacuum.js';
+import type { ManagedPostgresBackupCheck } from '../models/ManagedPostgresBackupCheck.js';
+import type { ManagedPostgresBackupRefresh } from '../models/ManagedPostgresBackupRefresh.js';
+import type { ManagedPostgresBackupRefreshPlan } from '../models/ManagedPostgresBackupRefreshPlan.js';
 import type { ManagedPostgresBackupSchedule } from '../models/ManagedPostgresBackupSchedule.js';
+import type { ManagedPostgresBackupVerification } from '../models/ManagedPostgresBackupVerification.js';
+import type { ManagedPostgresBackupVerificationRequest } from '../models/ManagedPostgresBackupVerificationRequest.js';
+import type { ManagedPostgresBackupVerificationStatus } from '../models/ManagedPostgresBackupVerificationStatus.js';
 import type { ManagedPostgresBinding } from '../models/ManagedPostgresBinding.js';
 import type { ManagedPostgresBindingList } from '../models/ManagedPostgresBindingList.js';
 import type { ManagedPostgresBindingTimeouts } from '../models/ManagedPostgresBindingTimeouts.js';
@@ -67,6 +74,10 @@ import type { ManagedPostgresQueryCancellation } from '../models/ManagedPostgres
 import type { ManagedPostgresQueryInsights } from '../models/ManagedPostgresQueryInsights.js';
 import type { ManagedPostgresQueryRequest } from '../models/ManagedPostgresQueryRequest.js';
 import type { ManagedPostgresQueryResponse } from '../models/ManagedPostgresQueryResponse.js';
+import type { ManagedPostgresRecoveryAlertPolicy } from '../models/ManagedPostgresRecoveryAlertPolicy.js';
+import type { ManagedPostgresRecoveryAlerts } from '../models/ManagedPostgresRecoveryAlerts.js';
+import type { ManagedPostgresRecoveryBrief } from '../models/ManagedPostgresRecoveryBrief.js';
+import type { ManagedPostgresRecoveryReport } from '../models/ManagedPostgresRecoveryReport.js';
 import type { ManagedPostgresResize } from '../models/ManagedPostgresResize.js';
 import type { ManagedPostgresRestoreCheck } from '../models/ManagedPostgresRestoreCheck.js';
 import type { ManagedPostgresRestoreDrill } from '../models/ManagedPostgresRestoreDrill.js';
@@ -74,16 +85,23 @@ import type { ManagedPostgresRestoreDrillCheck } from '../models/ManagedPostgres
 import type { ManagedPostgresRestoreDrillList } from '../models/ManagedPostgresRestoreDrillList.js';
 import type { ManagedPostgresRestoreDrillPlan } from '../models/ManagedPostgresRestoreDrillPlan.js';
 import type { ManagedPostgresRestoreDrillRun } from '../models/ManagedPostgresRestoreDrillRun.js';
+import type { ManagedPostgresRestoreDrillSchedule } from '../models/ManagedPostgresRestoreDrillSchedule.js';
 import type { ManagedPostgresSessions } from '../models/ManagedPostgresSessions.js';
 import type { ManagedPostgresSuspendTimeout } from '../models/ManagedPostgresSuspendTimeout.js';
 import type { ManagedPostgresTableHealth } from '../models/ManagedPostgresTableHealth.js';
 import type { ManagedPostgresUpgradeRehearsal } from '../models/ManagedPostgresUpgradeRehearsal.js';
 import type { ManagedPostgresUsageResponse } from '../models/ManagedPostgresUsageResponse.js';
 import type { ManagedPostgresWakeWithApp } from '../models/ManagedPostgresWakeWithApp.js';
+import type { PostgresAppRehearsal } from '../models/PostgresAppRehearsal.js';
+import type { PostgresAppRehearsalAdmission } from '../models/PostgresAppRehearsalAdmission.js';
+import type { PostgresAppRehearsalCheck } from '../models/PostgresAppRehearsalCheck.js';
+import type { PostgresAppRehearsalProbe } from '../models/PostgresAppRehearsalProbe.js';
+import type { PostgresDatabaseTask } from '../models/PostgresDatabaseTask.js';
 import type { PostgresMigrationPullRequest } from '../models/PostgresMigrationPullRequest.js';
 import type { PostgresMigrationRehearsal } from '../models/PostgresMigrationRehearsal.js';
 import type { PostgresMigrationRehearsalRequest } from '../models/PostgresMigrationRehearsalRequest.js';
 import type { PrepareManagedPostgresCutoverRequest } from '../models/PrepareManagedPostgresCutoverRequest.js';
+import type { PreviewManagedPostgresRestoreDrillScheduleUpdateRequest } from '../models/PreviewManagedPostgresRestoreDrillScheduleUpdateRequest.js';
 import type { Problem } from '../models/Problem.js';
 import type { PutManagedPostgresCustomRoleRequest } from '../models/PutManagedPostgresCustomRoleRequest.js';
 import type { RequestManagedPostgresRestoreDrill } from '../models/RequestManagedPostgresRestoreDrill.js';
@@ -91,6 +109,7 @@ import type { RequestManagedPostgresUpgradeRehearsal } from '../models/RequestMa
 import type { ResizeManagedPostgresDatabaseRequest } from '../models/ResizeManagedPostgresDatabaseRequest.js';
 import type { ResourceStatus } from '../models/ResourceStatus.js';
 import type { RestoreManagedPostgresDatabaseRequest } from '../models/RestoreManagedPostgresDatabaseRequest.js';
+import type { RunManagedPostgresRestoreDrillScheduleRequest } from '../models/RunManagedPostgresRestoreDrillScheduleRequest.js';
 import type { SetManagedPostgresAutoGrowRequest } from '../models/SetManagedPostgresAutoGrowRequest.js';
 import type { SetManagedPostgresAutovacuumRequest } from '../models/SetManagedPostgresAutovacuumRequest.js';
 import type { SetManagedPostgresBackupScheduleRequest } from '../models/SetManagedPostgresBackupScheduleRequest.js';
@@ -99,9 +118,13 @@ import type { SetManagedPostgresErrorHistoryRequest } from '../models/SetManaged
 import type { SetManagedPostgresMaintenanceRequest } from '../models/SetManagedPostgresMaintenanceRequest.js';
 import type { SetManagedPostgresQueryInsightsRequest } from '../models/SetManagedPostgresQueryInsightsRequest.js';
 import type { SetManagedPostgresRecoveryRegionRequest } from '../models/SetManagedPostgresRecoveryRegionRequest.js';
+import type { SetManagedPostgresRestoreDrillScheduleRequest } from '../models/SetManagedPostgresRestoreDrillScheduleRequest.js';
 import type { SetManagedPostgresSuspendTimeoutRequest } from '../models/SetManagedPostgresSuspendTimeoutRequest.js';
 import type { SetManagedPostgresWakeWithAppRequest } from '../models/SetManagedPostgresWakeWithAppRequest.js';
+import type { StartManagedPostgresBackupRefreshRequest } from '../models/StartManagedPostgresBackupRefreshRequest.js';
 import type { StartManagedPostgresRestoreDrillRequest } from '../models/StartManagedPostgresRestoreDrillRequest.js';
+import type { StartPostgresAppRehearsalRequest } from '../models/StartPostgresAppRehearsalRequest.js';
+import type { UpdateManagedPostgresRestoreDrillScheduleRequest } from '../models/UpdateManagedPostgresRestoreDrillScheduleRequest.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
@@ -160,6 +183,29 @@ export class ManagedPostgresService {
       url: '/v1/postgres/overage',
       body: requestBody,
       mediaType: 'application/json',
+    });
+  }
+  /**
+   * Read the personal account PostgreSQL recovery report
+   * Reports recorded restore drill evidence and schedule blockers for the authorized managed PostgreSQL inventory. Requires managed PostgreSQL read permission.
+   * @returns ManagedPostgresRecoveryReport Recovery report sorted with databases needing attention first
+   * @returns Problem Inventory access or freshness limit validation failed
+   * @throws ApiError
+   */
+  public static getManagedPostgresRecoveryReport({
+    maxAge = '7d',
+  }: {
+    /**
+     * Maximum age of passing drill evidence, given as a positive duration or whole days such as 7d.
+     */
+    maxAge?: string,
+  }): CancelablePromise<ManagedPostgresRecoveryReport | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/postgres/recovery',
+      query: {
+        'max_age': maxAge,
+      },
     });
   }
   /**
@@ -472,6 +518,111 @@ export class ManagedPostgresService {
         409: `The database is not ready, or another query of it is running.`,
         422: `PostgreSQL refused or failed the statement (postgres_query_failed); the detail carries its message and SQLSTATE.`,
         501: `The database's backend cannot run queries (postgres_query_unsupported).`,
+      },
+    });
+  }
+  /**
+   * Read a bounded snapshot of public PostgreSQL schema metadata.
+   * Requires data:read (or admin) and MFA. Runs one fixed read-only
+   * catalog statement that returns relations, columns, primary keys,
+   * and indexes in the public schema. Reading may wake a suspended
+   * database and create or refresh its read-only query identity.
+   * Clients must treat truncated results as incomplete. The
+   * kind, relation, name, and definition columns identify each object.
+   * A schema row may appear in any position and confirms public exists.
+   * Cache-Control no-store.
+   *
+   * @returns ManagedPostgresQueryResponse Bounded schema catalog rows.
+   * @returns Problem Insufficient access, unavailable database, unsupported backend or rate limit.
+   * @throws ApiError
+   */
+  public static getManagedPostgresSchema({
+    id,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresQueryResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/postgres/databases/{id}/schema',
+      path: {
+        'id': id,
+      },
+    });
+  }
+  /**
+   * Run SQL on a database no app is bound to, as a database task.
+   * Requires the data:read scope (or admin) and MFA; write mode also
+   * requires postgres:manage. Admits a database task: the script runs
+   * in a task VM that belongs to
+   * the database, as a per-task platform login, and its results stream
+   * back over the attach session. The request names only the script's
+   * SHA-256 and size; the script itself travels over the session.
+   * Refused with postgres_database_bound once any app is bound to the
+   * database, with postgres_database_not_ready unless the database is
+   * ready, with postgres_database_task_active while another task of
+   * it is in progress, and with postgres_database_task_unsupported (501)
+   * when the database's backend cannot issue the task's login. Each task
+   * issues that login again with a new password, turned off when the task
+   * ends. Write mode also requires a verified email. The audit log records the script's SHA-256
+   * and size, never its text. Cache-Control no-store: the attach token
+   * is shown once.
+   *
+   * @returns Problem Missing sign-in, scope or MFA, a database the caller cannot reach, an invalid request, database tasks not enabled, a backend that cannot issue the task's login (postgres_database_task_unsupported, 501), managed PostgreSQL unavailable, or the rate limit.
+   * @returns PostgresDatabaseTask The admitted database task with its one-time attach credential.
+   * @throws ApiError
+   */
+  public static createPostgresDatabaseTask({
+    id,
+    requestBody,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: CreatePostgresDatabaseTaskRequest,
+  }): CancelablePromise<Problem | PostgresDatabaseTask> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/postgres/databases/{id}/tasks',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        409: `An app is bound to the database (postgres_database_bound), the database is not ready (postgres_database_not_ready), or another task of it is in progress (postgres_database_task_active).`,
+      },
+    });
+  }
+  /**
+   * Read one database task.
+   * Requires the postgres:read scope (or admin) and MFA. Returns the task's status and outcome, never its script, rows or attach credential.
+   * @returns PostgresDatabaseTask The database task's status and outcome.
+   * @returns Problem Missing sign-in, scope or MFA, no such database task, database tasks not enabled, or the rate limit.
+   * @throws ApiError
+   */
+  public static getPostgresDatabaseTask({
+    id,
+    taskId,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * The database task's identifier, from the response that admitted it.
+     */
+    taskId: string,
+  }): CancelablePromise<PostgresDatabaseTask | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/postgres/databases/{id}/tasks/{task_id}',
+      path: {
+        'id': id,
+        'task_id': taskId,
       },
     });
   }
@@ -1230,6 +1381,202 @@ export class ManagedPostgresService {
     });
   }
   /**
+   * Review a fresh PostgreSQL backup delivery and verification
+   * Reads the current daily schedule and exact private bucket. The proposed operation exports an archive, delivers it to that bucket, restores it into a temporary database, checks SQL and confirms cleanup. Storage and verification usage applies.
+   * @returns ManagedPostgresBackupRefreshPlan Exact schedule and destination for approval
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static planManagedPostgresBackupRefresh({
+    id,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresBackupRefreshPlan | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/postgres/databases/{id}/backup-refreshes/plan',
+      path: {
+        'id': id,
+      },
+    });
+  }
+  /**
+   * Deliver and verify one fresh PostgreSQL backup
+   * Pins the approved schedule and bucket and preserves the next daily run. Agent requests require human approval. Reuse the exact operation UUID and plan digest after an uncertain response. Finished operations are retained for 30 days.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @returns ManagedPostgresBackupRefresh Admitted backup refresh or its existing receipt
+   * @throws ApiError
+   */
+  public static startManagedPostgresBackupRefresh({
+    id,
+    operationId,
+    requestBody,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * Identifier used to address or replay this backup refresh.
+     */
+    operationId: string,
+    requestBody: StartManagedPostgresBackupRefreshRequest,
+  }): CancelablePromise<Problem | ManagedPostgresBackupRefresh> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/postgres/databases/{id}/backup-refreshes/{operation_id}',
+      path: {
+        'id': id,
+        'operation_id': operationId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        428: `Human approval required to start this agent operation`,
+      },
+    });
+  }
+  /**
+   * Read one PostgreSQL backup refresh receipt
+   * @returns ManagedPostgresBackupRefresh Current state for the exact refresh
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static getManagedPostgresBackupRefresh({
+    id,
+    operationId,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * Identifier used to address or replay this backup refresh.
+     */
+    operationId: string,
+  }): CancelablePromise<ManagedPostgresBackupRefresh | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/postgres/databases/{id}/backup-refreshes/{operation_id}',
+      path: {
+        'id': id,
+        'operation_id': operationId,
+      },
+    });
+  }
+  /**
+   * Verify the latest delivered portable PostgreSQL backup
+   * Pin the latest delivery from the current schedule. The worker checks the stored archive, restores it into a temporary database, runs read-only SQL, and confirms cleanup. Requires PostgreSQL management permission. Reuse the request ID to recover the same receipt for 30 days.
+   * @returns ManagedPostgresBackupVerification The verification receipt.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static startManagedPostgresBackupVerification({
+    id,
+    requestBody,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: ManagedPostgresBackupVerificationRequest,
+  }): CancelablePromise<ManagedPostgresBackupVerification | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/postgres/databases/{id}/backup-verifications',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Read portable PostgreSQL backup delivery and verification status
+   * Returns the latest scheduled delivery, latest verification run, and last passing receipt. Requires PostgreSQL read permission.
+   * @returns ManagedPostgresBackupVerificationStatus Current delivery and recorded verification evidence.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static getManagedPostgresBackupVerificationStatus({
+    id,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresBackupVerificationStatus | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/postgres/databases/{id}/backup-verifications',
+      path: {
+        'id': id,
+      },
+    });
+  }
+  /**
+   * Check portable PostgreSQL backup freshness
+   * Evaluates a passing receipt for the latest delivery and measures age from the original archive capture. Uses recorded metadata and the server clock. Requires PostgreSQL read permission.
+   * @returns ManagedPostgresBackupCheck Freshness verdict with the evidence used for the check
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static getManagedPostgresBackupCheck({
+    id,
+    maxAge,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * Maximum age of the original archive capture. Accepts a positive duration or whole days.
+     */
+    maxAge: string,
+  }): CancelablePromise<ManagedPostgresBackupCheck | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/postgres/databases/{id}/backup-verifications/check',
+      path: {
+        'id': id,
+      },
+      query: {
+        'max_age': maxAge,
+      },
+    });
+  }
+  /**
+   * Read a portable PostgreSQL backup verification receipt
+   * @returns ManagedPostgresBackupVerification The verification receipt.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static getManagedPostgresBackupVerification({
+    id,
+    runId,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * Identifier of the portable backup verification run.
+     */
+    runId: string,
+  }): CancelablePromise<ManagedPostgresBackupVerification | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/postgres/databases/{id}/backup-verifications/{run_id}',
+      path: {
+        'id': id,
+        'run_id': runId,
+      },
+    });
+  }
+  /**
    * Read a daily portable backup schedule and its last outcome.
    * @returns ManagedPostgresBackupSchedule The destination, next scheduled run and most recent outcome.
    * @returns Problem The schedule is absent or the caller cannot access it.
@@ -1566,24 +1913,38 @@ export class ManagedPostgresService {
   }
   /**
    * Inspect native PostgreSQL client sessions
-   * Samples a running primary without waking a parked database. A cancel target identifies one currently tracked pooled query.
+   * Samples a running primary without waking a parked database. With pid, returns a targeted lookup and requires account-wide PostgreSQL read access. A cancel target identifies one currently tracked pooled query in the general list.
    * @returns ManagedPostgresSessions Session metadata and available cancel targets.
    * @returns Problem Access denied, database not found, or unsupported backend.
    * @throws ApiError
    */
   public static listManagedPostgresSessions({
     id,
+    pid,
+    backendStart,
   }: {
     /**
      * Opaque Gregale managed PostgreSQL resource identifier.
      */
     id: string,
+    /**
+     * Select one PostgreSQL process ID.
+     */
+    pid?: number,
+    /**
+     * Expected session start time. Requires pid.
+     */
+    backendStart?: string,
   }): CancelablePromise<ManagedPostgresSessions | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/postgres/databases/{id}/sessions',
       path: {
         'id': id,
+      },
+      query: {
+        'pid': pid,
+        'backend_start': backendStart,
       },
     });
   }
@@ -1673,16 +2034,19 @@ export class ManagedPostgresService {
    */
   public static getManagedPostgresErrorHistory({
     id,
-    sinceSeconds = 3600,
+    sinceSeconds,
     sqlstate,
     limit = 40,
+    from,
+    until,
+    binding,
   }: {
     /**
      * Opaque Gregale managed PostgreSQL resource identifier.
      */
     id: string,
     /**
-     * Time range in seconds to include in the pooled error history.
+     * Relative lookback in seconds (defaults to 3600). Use from and until for an exact window.
      */
     sinceSeconds?: number,
     /**
@@ -1693,6 +2057,18 @@ export class ManagedPostgresService {
      * Maximum number of matching pooled errors.
      */
     limit?: number,
+    /**
+     * Inclusive exact window start. Supply with until and omit since_seconds.
+     */
+    from?: string,
+    /**
+     * Exclusive exact window end, up to 24 hours after from.
+     */
+    until?: string,
+    /**
+     * Binding UUID or unattributed for events without a recorded binding. Requires from and until.
+     */
+    binding?: string,
   }): CancelablePromise<ManagedPostgresErrorHistory | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -1704,6 +2080,9 @@ export class ManagedPostgresService {
         'since_seconds': sinceSeconds,
         'sqlstate': sqlstate,
         'limit': limit,
+        'from': from,
+        'until': until,
+        'binding': binding,
       },
     });
   }
@@ -1743,16 +2122,26 @@ export class ManagedPostgresService {
    */
   public static getManagedPostgresQueryInsights({
     id,
-    sinceSeconds = 3600,
+    sinceSeconds,
+    from,
+    to,
   }: {
     /**
      * Opaque Gregale managed PostgreSQL resource identifier.
      */
     id: string,
     /**
-     * Time range in seconds to include in the statement statistics.
+     * Relative lookback in seconds. The server uses 3600 when the request has no window.
      */
     sinceSeconds?: number,
+    /**
+     * Start of a fixed window within the last 24 hours. Requires to and excludes since_seconds.
+     */
+    from?: string,
+    /**
+     * End of the fixed window. Requires from, and must fall between from and the current time.
+     */
+    to?: string,
   }): CancelablePromise<ManagedPostgresQueryInsights | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -1762,6 +2151,8 @@ export class ManagedPostgresService {
       },
       query: {
         'since_seconds': sinceSeconds,
+        'from': from,
+        'to': to,
       },
     });
   }
@@ -1794,7 +2185,7 @@ export class ManagedPostgresService {
   }
   /**
    * Diagnose a native PostgreSQL primary
-   * Reads one bounded activity sample from the running primary. A parked database stays asleep and reports its state.
+   * Reads one bounded activity sample from the running primary. A parked database stays asleep and reports its state. Requires account-wide PostgreSQL read access.
    * @returns ManagedPostgresDiagnostics Primary activity or its current sample availability.
    * @returns Problem Access denied, database not found, or unsupported backend.
    * @throws ApiError
@@ -2168,6 +2559,7 @@ export class ManagedPostgresService {
   public static getManagedPostgresRestoreDrillCheck({
     id,
     maxAge,
+    requireScheduledChecks,
   }: {
     /**
      * Opaque Gregale managed PostgreSQL resource identifier.
@@ -2177,6 +2569,10 @@ export class ManagedPostgresService {
      * Positive age limit such as 24h or 7d. Each day is a fixed 24-hour interval.
      */
     maxAge: string,
+    /**
+     * Require passing row checks recorded for the active schedule revision and current source data.
+     */
+    requireScheduledChecks?: boolean,
   }): CancelablePromise<ManagedPostgresRestoreDrillCheck | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -2186,6 +2582,7 @@ export class ManagedPostgresService {
       },
       query: {
         'max_age': maxAge,
+        'require_scheduled_checks': requireScheduledChecks,
       },
     });
   }
@@ -2200,6 +2597,7 @@ export class ManagedPostgresService {
     id,
     pointInTime,
     expectTable,
+    appRehearsal = false,
   }: {
     /**
      * Opaque Gregale managed PostgreSQL resource identifier.
@@ -2213,6 +2611,10 @@ export class ManagedPostgresService {
      * Optional unquoted schema.table name for the future SQL check.
      */
     expectTable?: string,
+    /**
+     * Preview a native app recovery rehearsal restore. Omit expect_table in this mode. When available history is unconfirmed, the plan can propose a point within the configured retention window.
+     */
+    appRehearsal?: boolean,
   }): CancelablePromise<ManagedPostgresRestoreDrillPlan | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -2223,7 +2625,291 @@ export class ManagedPostgresService {
       query: {
         'point_in_time': pointInTime,
         'expect_table': expectTable,
+        'app_rehearsal': appRehearsal,
       },
+    });
+  }
+  /**
+   * Read PostgreSQL recovery alerts
+   * Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission.
+   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history
+   * @returns Problem Database access or policy validation failed
+   * @throws ApiError
+   */
+  public static getManagedPostgresRecoveryAlerts({
+    id,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresRecoveryAlerts | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/postgres/databases/{id}/restore-drill-runs/alerts',
+      path: {
+        'id': id,
+      },
+    });
+  }
+  /**
+   * Enable or update PostgreSQL recovery alerts
+   * Sets the alert policy for verified-owner email. Requires managed PostgreSQL manage permission and a verified email.
+   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history (restore drill runs alerts update).
+   * @returns Problem Database access or policy validation failed (restore drill runs alerts update).
+   * @throws ApiError
+   */
+  public static setManagedPostgresRecoveryAlerts({
+    id,
+    requestBody,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: ManagedPostgresRecoveryAlertPolicy,
+  }): CancelablePromise<ManagedPostgresRecoveryAlerts | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/postgres/databases/{id}/restore-drill-runs/alerts',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Disable PostgreSQL recovery alerts
+   * Stops monitoring and records open alerts as resolved by disabling monitoring. Requires managed PostgreSQL manage permission and a verified email.
+   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history (restore drill runs alerts disable).
+   * @returns Problem Database access or policy validation failed (restore drill runs alerts disable).
+   * @throws ApiError
+   */
+  public static disableManagedPostgresRecoveryAlerts({
+    id,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresRecoveryAlerts | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/postgres/databases/{id}/restore-drill-runs/alerts',
+      path: {
+        'id': id,
+      },
+    });
+  }
+  /**
+   * Inspect recovery readiness for a personal database.
+   * @returns ManagedPostgresRecoveryBrief The recovery verdict and recorded evidence for the requested personal database.
+   * @throws ApiError
+   */
+  public static getManagedPostgresRecoveryStatus({
+    id,
+    maxAge,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * Maximum age of passing drill evidence for the personal database, such as 24h or 7d. Defaults to 7d.
+     */
+    maxAge?: string,
+  }): CancelablePromise<ManagedPostgresRecoveryBrief> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/postgres/databases/{id}/restore-drill-runs/recovery-status',
+      path: {
+        'id': id,
+      },
+      query: {
+        'max_age': maxAge,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the restore drill schedule for a personal database
+   * Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database. Supply every_seconds or clear_checks to preview a partial update.
+   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence
+   * @returns Problem Database access, plan admission, lookup or validation failed
+   * @throws ApiError
+   */
+  public static getManagedPostgresRestoreDrillSchedule({
+    id,
+    everySeconds,
+    clearChecks,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * Preview a cadence edit with this interval in seconds.
+     */
+    everySeconds?: number,
+    /**
+     * Preview clearing the saved row checks when true.
+     */
+    clearChecks?: boolean,
+  }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/postgres/databases/{id}/restore-drill-runs/schedule',
+      path: {
+        'id': id,
+      },
+      query: {
+        'every_seconds': everySeconds,
+        'clear_checks': clearChecks,
+      },
+    });
+  }
+  /**
+   * Enable or update the restore drill schedule for a personal database
+   * Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating identical settings preserves the existing due time.
+   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence (restore drill runs schedule update).
+   * @returns Problem Database access, plan admission, lookup or validation failed (restore drill runs schedule update).
+   * @throws ApiError
+   */
+  public static setManagedPostgresRestoreDrillSchedule({
+    id,
+    requestBody,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: SetManagedPostgresRestoreDrillScheduleRequest,
+  }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/postgres/databases/{id}/restore-drill-runs/schedule',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Apply a partial update to the reviewed restore drill schedule
+   * Requires managed PostgreSQL manage permission and a regular credential. The active revision must match schedule_revision. Saved row checks are preserved unless clear_checks is true or replacement checks are supplied with the review_digest from a preview.
+   * @returns ManagedPostgresRestoreDrillSchedule Active schedule configuration after the update
+   * @returns Problem The personal database schedule update failed admission or input validation.
+   * @throws ApiError
+   */
+  public static updateManagedPostgresRestoreDrillSchedule({
+    id,
+    requestBody,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: UpdateManagedPostgresRestoreDrillScheduleRequest,
+  }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/postgres/databases/{id}/restore-drill-runs/schedule',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        409: `The schedule revision or reviewed configuration changed, or the schedule was disabled`,
+      },
+    });
+  }
+  /**
+   * Disable the restore drill schedule for a personal database
+   * Requires managed PostgreSQL manage permission. No new drills are scheduled and any admitted run continues its normal lifecycle.
+   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence (restore drill runs schedule disable).
+   * @returns Problem Database access, plan admission, lookup or validation failed (restore drill runs schedule disable).
+   * @throws ApiError
+   */
+  public static disableManagedPostgresRestoreDrillSchedule({
+    id,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/postgres/databases/{id}/restore-drill-runs/schedule',
+      path: {
+        'id': id,
+      },
+    });
+  }
+  /**
+   * Preview replacement restore drill checks for a personal database
+   * Requires managed PostgreSQL read permission. Compares the proposed checks with the active schedule without changing it. Returns only check names, the reviewed revision and the digest of the proposed replacement.
+   * @returns ManagedPostgresRestoreDrillSchedule Active schedule and redacted replacement preview
+   * @returns Problem Database access, lookup or validation failed
+   * @throws ApiError
+   */
+  public static previewManagedPostgresRestoreDrillScheduleUpdate({
+    id,
+    requestBody,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: PreviewManagedPostgresRestoreDrillScheduleUpdateRequest,
+  }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/postgres/databases/{id}/restore-drill-runs/schedule/preview-update',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Run the active restore drill schedule for a personal database
+   * Starts a private restore with the active schedule's checks and preserves the next recurring slot. Requires a regular credential with managed PostgreSQL manage permission. Reuse the request ID to recover an existing run.
+   * @returns ManagedPostgresRestoreDrillRun The run already admitted for this request ID.
+   * @returns Problem Authorization, readiness, schedule revision, or capacity prevented a start.
+   * @throws ApiError
+   */
+  public static runManagedPostgresRestoreDrillSchedule({
+    id,
+    requestBody,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: RunManagedPostgresRestoreDrillScheduleRequest,
+  }): CancelablePromise<ManagedPostgresRestoreDrillRun | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/postgres/databases/{id}/restore-drill-runs/schedule/run-now',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
     });
   }
   /**
@@ -2555,6 +3241,342 @@ export class ManagedPostgresService {
     });
   }
   /**
+   * Read whether MCP data tools are on in a stage
+   * In the stage, whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as. The key is never returned.
+   * @returns DataAPIMCPSettingsResponse In the stage, MCP data tool settings without the key
+   * @returns Problem In the stage, app lookup or settings storage failure
+   * @throws ApiError
+   */
+  public static getAppEnvironmentDataApimcp({
+    slug,
+    environment,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+  }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+    });
+  }
+  /**
+   * Turn MCP data tools on in a stage
+   * In the stage, hands Gregale the Data API server key stored in the app's slot m, which
+   * Gregale seals and sends MCP data tool requests with. `gregale data-api
+   * configure NAME --mcp on` makes the key, stores its hash in the app's
+   * settings and calls this route. An agent key needs a person's approval
+   * (credentials).
+   *
+   * @returns DataAPIMCPSettingsResponse In the stage, MCP data tools are on
+   * @returns Problem In the stage, validation, app lookup, sealing or storage failure
+   * @throws ApiError
+   */
+  public static enableAppEnvironmentDataApimcp({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    requestBody: DataAPIMCPSettingsRequest,
+  }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Turn MCP data tools off in a stage
+   * In the stage, forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the slot m hash from the app's settings.
+   * @returns Problem In the stage, app lookup or storage failure
+   * @throws ApiError
+   */
+  public static disableAppEnvironmentDataApimcp({
+    slug,
+    environment,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+    });
+  }
+  /**
+   * Read data through MCP data tools in a stage
+   * In the stage, sends a schema, select or read-only RPC operation to the app's Data API with the key Gregale holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
+   * @returns DataAPIMCPResponse In the stage, the Data API's answer
+   * @returns Problem In the stage, validation, disabled tools, unreachable Data API or an answer above 1 MiB
+   * @throws ApiError
+   */
+  public static readAppEnvironmentDataApimcp({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/read',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Write data through MCP data tools in a stage
+   * In the stage, sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval for every request (production category, on any app). Update needs at least one filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and data:read, because the answer carries the written rows.
+   * @returns DataAPIMCPResponse In the stage, the Data API's answer to the write
+   * @returns Problem In the stage, validation, approval, read-only, disabled tools or unreachable Data API
+   * @throws ApiError
+   */
+  public static writeAppEnvironmentDataApimcp({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/write',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Delete rows through MCP data tools in a stage
+   * In the stage, deletes the rows a filter picks. An agent key needs a person's approval for every request (delete category). A filter is required. An API key needs both deploy:write and data:read, because the answer carries the deleted rows.
+   * @returns DataAPIMCPResponse In the stage, the Data API's answer to the delete
+   * @returns Problem In the stage, validation, approval, read-only, disabled tools or unreachable Data API for a delete
+   * @throws ApiError
+   */
+  public static deleteAppEnvironmentDataApimcp({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/delete',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * List per-agent MCP data scopes in a stage
+   * In the stage, the agent scopes on this Data API's MCP data tools and whether unlisted agents may use them. connection_live is false when no live connection has the scope's id.
+   * @returns DataAPIMCPAgentsResponse In the stage, the agents mode and scopes
+   * @returns Problem In the stage, app lookup, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static listAppEnvironmentDataApimcpAgents({
+    slug,
+    environment,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+  }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/agents',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+    });
+  }
+  /**
+   * Give an agent connection its own MCP data scope in a stage
+   * In the stage, adds or replaces the scope named name for one agent connection (the id
+   * `gregale mcp connection list` shows; hosted OAuth connections keep it).
+   * With neither tables nor functions the agent reaches everything; once
+   * either is given both are allowlists. The agent acts as subject and every
+   * request carries X-Gregale-Agent, the runtime's gregale_agent claim.
+   * Needs deploy:write and MFA; agent credentials are refused with
+   * data_api_mcp_agent_credential. At most 20 scopes per Data API.
+   *
+   * @returns DataAPIMCPAgentScope In the stage, the stored scope
+   * @returns Problem In the stage, validation, a taken name, the scope limit, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static putAppEnvironmentDataApimcpAgent({
+    slug,
+    environment,
+    name,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    /**
+     * The agent's name on the stage's Data API.
+     */
+    name: string,
+    requestBody: DataAPIMCPAgentScopeRequest,
+  }): CancelablePromise<DataAPIMCPAgentScope | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'name': name,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Remove an agent's MCP data scope in a stage
+   * In the stage, the connection then gets the API-wide settings, or is refused when only listed agents may connect. Needs deploy:write and MFA.
+   * @returns Problem In the stage, unknown agent, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static deleteAppEnvironmentDataApimcpAgent({
+    slug,
+    environment,
+    name,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    /**
+     * The agent's name on the stage's Data API.
+     */
+    name: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'name': name,
+      },
+    });
+  }
+  /**
+   * Let unlisted agents use MCP data tools, or refuse them in a stage
+   * In the stage, all keeps the API-wide settings for unlisted agents; only-listed refuses them with data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
+   * @returns DataAPIMCPAgentsResponse In the stage, the new agents mode and the scopes it applies to
+   * @returns Problem In the stage, validation, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static setAppEnvironmentDataApimcpAgentsMode({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    requestBody: DataAPIMCPAgentsModeRequest,
+  }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/agents-mode',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
    * Inspect shared database budgets for Data API bindings
    * Lists independently sampled planning reports for the app's shared managed Data API databases, including other bindings in the same account. Requires managed PostgreSQL read permission. Reads metadata without waking SQL or changing admission; current adapters retain unknown capacity.
    * @returns DataAPIConnectionBudgets Per-database estimates and unknown coverage for this app's managed Data API bindings
@@ -2611,6 +3633,317 @@ export class ManagedPostgresService {
       },
       query: {
         'environment': environment,
+      },
+    });
+  }
+  /**
+   * Check current app recovery rehearsal evidence.
+   * Reads the latest attempt and last completed passing receipt for one bound database and environment lifetime. Requires app and PostgreSQL read access.
+   * @returns PostgresAppRehearsalCheck Freshness verdict and scoped rehearsal evidence.
+   * @throws ApiError
+   */
+  public static getPostgresAppRehearsalCheck({
+    slug,
+    databaseId,
+    maxAge,
+    scope,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Source database bound to the selected app and scope.
+     */
+    databaseId: string,
+    /**
+     * Maximum age of the passing HTTP check such as 24h or 7d.
+     */
+    maxAge: string,
+    /**
+     * Named source environment. Omit for the default scope.
+     */
+    scope?: string,
+  }): CancelablePromise<PostgresAppRehearsalCheck> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/postgres/app-recovery-rehearsals/check',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'database_id': databaseId,
+        'scope': scope,
+        'max_age': maxAge,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The current scoped target could not be verified.`,
+      },
+    });
+  }
+  /**
+   * Check hosted admission for a reviewed Postgres app recovery rehearsal.
+   * Reads the hosted runner, app release, binding and developer environment capacity without reservations. Use with the restore drill plan to check the restore point and branch capacity. Named scopes require the reviewed project and environment IDs.
+   * @returns PostgresAppRehearsalAdmission Hosted admission and observed developer environment capacity.
+   * @throws ApiError
+   */
+  public static checkPostgresAppRehearsalAdmission({
+    slug,
+    appId,
+    deploymentId,
+    configurationHash,
+    sourceDatabaseId,
+    sourceBindingId,
+    environmentKey,
+    pointInTime,
+    scope,
+    projectId,
+    environmentId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Reviewed app ID.
+     */
+    appId: string,
+    /**
+     * Reviewed serving deployment ID.
+     */
+    deploymentId: string,
+    /**
+     * Reviewed workload configuration hash.
+     */
+    configurationHash: string,
+    /**
+     * Reviewed source database ID.
+     */
+    sourceDatabaseId: string,
+    /**
+     * Reviewed runtime PostgreSQL binding ID.
+     */
+    sourceBindingId: string,
+    /**
+     * Environment variable name used by the reviewed binding.
+     */
+    environmentKey: string,
+    /**
+     * Exact restore point reviewed by the restore drill plan.
+     */
+    pointInTime: string,
+    /**
+     * Source environment for the rehearsal preflight. Omit to check the default binding.
+     */
+    scope?: string,
+    /**
+     * Reviewed project ID for a named scope.
+     */
+    projectId?: string,
+    /**
+     * Reviewed environment ID for a named scope.
+     */
+    environmentId?: string,
+  }): CancelablePromise<PostgresAppRehearsalAdmission> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/postgres/app-recovery-rehearsals/preflight',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'app_id': appId,
+        'deployment_id': deploymentId,
+        'configuration_hash': configurationHash,
+        'source_database_id': sourceDatabaseId,
+        'source_binding_id': sourceBindingId,
+        'environment_key': environmentKey,
+        'point_in_time': pointInTime,
+        'scope': scope,
+        'project_id': projectId,
+        'environment_id': environmentId,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a reusable app recovery rehearsal probe.
+   * Reads the saved path and expected body hash from a passing rehearsal with completed cleanup for the same bound database and exact app environment.
+   * @returns PostgresAppRehearsalProbe Saved HTTP expectation and its scoped rehearsal identity.
+   * @throws ApiError
+   */
+  public static getPostgresAppRehearsalProbe({
+    slug,
+    run,
+    databaseId,
+    scope,
+    projectId,
+    environmentId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * ID of the completed passing rehearsal whose HTTP probe will be reused.
+     */
+    run: string,
+    /**
+     * Source database currently bound to the selected app and scope.
+     */
+    databaseId: string,
+    /**
+     * Source environment whose live deployment should receive the reviewed probe.
+     */
+    scope?: string,
+    /**
+     * Project UUID pinned by the saved rehearsal when it uses a named environment.
+     */
+    projectId?: string,
+    /**
+     * Environment UUID pinned by the saved rehearsal for this probe.
+     */
+    environmentId?: string,
+  }): CancelablePromise<PostgresAppRehearsalProbe> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}/probe',
+      path: {
+        'slug': slug,
+        'run': run,
+      },
+      query: {
+        'database_id': databaseId,
+        'scope': scope,
+        'project_id': projectId,
+        'environment_id': environmentId,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The rehearsal lacks a passing HTTP check or completed cleanup.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The scoped rehearsal or its cleanup cannot currently be verified.`,
+      },
+    });
+  }
+  /**
+   * Start an approved Postgres app recovery rehearsal.
+   * Requires a personal workspace with hosted rehearsals enabled, deployment write and PostgreSQL management scopes, and verified email.
+   * @returns PostgresAppRehearsal Existing rehearsal receipt.
+   * @throws ApiError
+   */
+  public static startPostgresAppRehearsal({
+    slug,
+    run,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Caller-selected rehearsal UUID. Reuse it with the original reviewed inputs to retry.
+     */
+    run: string,
+    requestBody: StartPostgresAppRehearsalRequest,
+  }): CancelablePromise<PostgresAppRehearsal> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}',
+      path: {
+        'slug': slug,
+        'run': run,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `Reviewed inputs, restore eligibility, or rehearsal identity changed.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Hosted rehearsal service unavailable.`,
+      },
+    });
+  }
+  /**
+   * Read the app recovery verdict and cleanup status.
+   * Requires deployment and PostgreSQL read scopes for the parent app.
+   * @returns PostgresAppRehearsal Rehearsal receipt.
+   * @throws ApiError
+   */
+  public static getPostgresAppRehearsal({
+    slug,
+    run,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Caller-selected rehearsal UUID. Reuse it with the original reviewed inputs to retry.
+     */
+    run: string,
+  }): CancelablePromise<PostgresAppRehearsal> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}',
+      path: {
+        'slug': slug,
+        'run': run,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Rehearsal receipt unavailable.`,
       },
     });
   }
@@ -3403,6 +4736,37 @@ export class ManagedPostgresService {
     });
   }
   /**
+   * Read the organization PostgreSQL recovery report
+   * Reports recorded restore drill evidence and schedule blockers for the authorized managed PostgreSQL inventory. Requires managed PostgreSQL read permission (organization recovery read).
+   * @returns ManagedPostgresRecoveryReport Recovery report sorted with databases needing attention first (organization recovery read).
+   * @returns Problem Inventory access or freshness limit validation failed (organization recovery read).
+   * @throws ApiError
+   */
+  public static getOrgManagedPostgresRecoveryReport({
+    organization,
+    maxAge = '7d',
+  }: {
+    /**
+     * Organization whose managed PostgreSQL inventory is reported.
+     */
+    organization: string,
+    /**
+     * Maximum age of passing drill evidence, given as a positive duration or whole days such as 7d (organization recovery read).
+     */
+    maxAge?: string,
+  }): CancelablePromise<ManagedPostgresRecoveryReport | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/postgres/recovery',
+      path: {
+        'organization': organization,
+      },
+      query: {
+        'max_age': maxAge,
+      },
+    });
+  }
+  /**
    * List the organization's managed PostgreSQL databases.
    * Returns the company inventory across current and legacy storage namespaces. Current membership is required; personal databases are excluded.
    * @returns ManagedPostgresDatabaseList Result of the request to list the organization's managed PostgreSQL databases.
@@ -4073,6 +5437,244 @@ export class ManagedPostgresService {
     });
   }
   /**
+   * Review a fresh PostgreSQL backup delivery and verification (organization scope).
+   * Reads the current daily schedule and exact private bucket. The proposed operation exports an archive, delivers it to that bucket, restores it into a temporary database, checks SQL and confirms cleanup. Storage and verification usage applies (organization backup refreshes plan read).
+   * @returns ManagedPostgresBackupRefreshPlan Exact schedule and destination for approval (organization backup refreshes plan read).
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static planOrgManagedPostgresBackupRefresh({
+    organization,
+    id,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresBackupRefreshPlan | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/backup-refreshes/plan',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+    });
+  }
+  /**
+   * Deliver and verify one fresh PostgreSQL backup (organization scope).
+   * Pins the approved schedule and bucket and preserves the next daily run. Agent requests require human approval. Reuse the exact operation UUID and plan digest after an uncertain response. Finished operations are retained for 30 days (organization backup refreshes submit).
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @returns ManagedPostgresBackupRefresh Admitted backup refresh or its existing receipt (organization backup refreshes submit).
+   * @throws ApiError
+   */
+  public static startOrgManagedPostgresBackupRefresh({
+    organization,
+    id,
+    operationId,
+    requestBody,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * Identifier used to address or replay this backup refresh.
+     */
+    operationId: string,
+    requestBody: StartManagedPostgresBackupRefreshRequest,
+  }): CancelablePromise<Problem | ManagedPostgresBackupRefresh> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/backup-refreshes/{operation_id}',
+      path: {
+        'organization': organization,
+        'id': id,
+        'operation_id': operationId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        428: `Human approval required to start this agent operation (organization backup refreshes submit).`,
+      },
+    });
+  }
+  /**
+   * Read one PostgreSQL backup refresh receipt (organization scope).
+   * @returns ManagedPostgresBackupRefresh Current state for the exact refresh (organization backup refreshes read).
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static getOrgManagedPostgresBackupRefresh({
+    organization,
+    id,
+    operationId,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * Identifier used to address or replay this backup refresh.
+     */
+    operationId: string,
+  }): CancelablePromise<ManagedPostgresBackupRefresh | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/backup-refreshes/{operation_id}',
+      path: {
+        'organization': organization,
+        'id': id,
+        'operation_id': operationId,
+      },
+    });
+  }
+  /**
+   * Verify the latest delivered portable PostgreSQL backup (organization scope).
+   * Pin the latest delivery from the current schedule. The worker checks the stored archive, restores it into a temporary database, runs read-only SQL, and confirms cleanup. Requires PostgreSQL management permission. Reuse the request ID to recover the same receipt for 30 days (organization backup verifications submit).
+   * @returns ManagedPostgresBackupVerification The verification receipt.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static startOrgManagedPostgresBackupVerification({
+    organization,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: ManagedPostgresBackupVerificationRequest,
+  }): CancelablePromise<ManagedPostgresBackupVerification | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/backup-verifications',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Read portable PostgreSQL backup delivery and verification status (organization scope).
+   * Returns the latest scheduled delivery, latest verification run, and last passing receipt. Requires PostgreSQL read permission (organization backup verifications read).
+   * @returns ManagedPostgresBackupVerificationStatus Current delivery and recorded verification evidence.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static getOrgManagedPostgresBackupVerificationStatus({
+    organization,
+    id,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresBackupVerificationStatus | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/backup-verifications',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+    });
+  }
+  /**
+   * Check portable PostgreSQL backup freshness (organization scope).
+   * Evaluates a passing receipt for the latest delivery and measures age from the original archive capture. Uses recorded metadata and the server clock. Requires PostgreSQL read permission (organization backup verifications check read).
+   * @returns ManagedPostgresBackupCheck Freshness verdict with the evidence used for the check (organization backup verifications check read).
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static getOrgManagedPostgresBackupCheck({
+    organization,
+    id,
+    maxAge,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * Maximum age of the original archive capture. Accepts a positive duration or whole days (organization backup verifications check read).
+     */
+    maxAge: string,
+  }): CancelablePromise<ManagedPostgresBackupCheck | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/backup-verifications/check',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      query: {
+        'max_age': maxAge,
+      },
+    });
+  }
+  /**
+   * Read a portable PostgreSQL backup verification receipt (organization scope).
+   * @returns ManagedPostgresBackupVerification The verification receipt.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static getOrgManagedPostgresBackupVerification({
+    organization,
+    id,
+    runId,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * Identifier of the portable backup verification run.
+     */
+    runId: string,
+  }): CancelablePromise<ManagedPostgresBackupVerification | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/backup-verifications/{run_id}',
+      path: {
+        'organization': organization,
+        'id': id,
+        'run_id': runId,
+      },
+    });
+  }
+  /**
    * Read a daily portable backup schedule and its last outcome for the organization.
    * @returns ManagedPostgresBackupSchedule The destination, next scheduled run and most recent outcome.
    * @returns Problem The schedule is absent or the caller cannot access it.
@@ -4481,7 +6083,7 @@ export class ManagedPostgresService {
   }
   /**
    * Inspect native PostgreSQL client sessions for the organization.
-   * On the organization's database, samples a running primary without waking a parked database. A cancel target identifies one currently tracked pooled query.
+   * On the organization's database, samples a running primary without waking a parked database. With pid, returns a targeted lookup and requires account-wide PostgreSQL read access. A cancel target identifies one currently tracked pooled query in the general list.
    * @returns ManagedPostgresSessions Session metadata and available cancel targets.
    * @returns Problem Access denied, database not found, or unsupported backend.
    * @throws ApiError
@@ -4489,6 +6091,8 @@ export class ManagedPostgresService {
   public static listOrgManagedPostgresSessions({
     organization,
     id,
+    pid,
+    backendStart,
   }: {
     /**
      * Slug of the organization that owns the native PostgreSQL resource.
@@ -4498,6 +6102,14 @@ export class ManagedPostgresService {
      * Opaque Gregale managed PostgreSQL resource identifier.
      */
     id: string,
+    /**
+     * Select one PostgreSQL process ID (organization sessions read).
+     */
+    pid?: number,
+    /**
+     * Expected session start time. Requires pid (organization sessions read).
+     */
+    backendStart?: string,
   }): CancelablePromise<ManagedPostgresSessions | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -4505,6 +6117,96 @@ export class ManagedPostgresService {
       path: {
         'organization': organization,
         'id': id,
+      },
+      query: {
+        'pid': pid,
+        'backend_start': backendStart,
+      },
+    });
+  }
+  /**
+   * Run SQL on an organization database no app is bound to, as a database task.
+   * Requires the data:read scope (or admin) and MFA; write mode also
+   * requires postgres:manage. On the organization's database. Admits a database task: the script runs
+   * in a task VM that belongs to
+   * the database, as a per-task platform login, and its results stream
+   * back over the attach session. The request names only the script's
+   * SHA-256 and size; the script itself travels over the session.
+   * Refused with postgres_database_bound once any app is bound to the
+   * database, with postgres_database_not_ready unless the database is
+   * ready, with postgres_database_task_active while another task of
+   * it is in progress, and with postgres_database_task_unsupported (501)
+   * when the database's backend cannot issue the task's login. Each task
+   * issues that login again with a new password, turned off when the task
+   * ends. Write mode also requires a verified email. The audit log records the script's SHA-256
+   * and size, never its text. Cache-Control no-store: the attach token
+   * is shown once.
+   *
+   * @returns Problem Missing sign-in, scope or MFA, a database the caller cannot reach, an invalid request, database tasks not enabled, a backend that cannot issue the task's login (postgres_database_task_unsupported, 501), managed PostgreSQL unavailable, or the rate limit.
+   * @returns PostgresDatabaseTask The admitted database task with its one-time attach credential.
+   * @throws ApiError
+   */
+  public static createOrgPostgresDatabaseTask({
+    organization,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: CreatePostgresDatabaseTaskRequest,
+  }): CancelablePromise<Problem | PostgresDatabaseTask> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/tasks',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        409: `An app is bound to the database (postgres_database_bound), the database is not ready (postgres_database_not_ready), or another task of it is in progress (postgres_database_task_active).`,
+      },
+    });
+  }
+  /**
+   * Read one database task of an organization database.
+   * Requires the postgres:read scope (or admin) and MFA. On the organization's database. Returns the task's status and outcome, never its script, rows or attach credential.
+   * @returns PostgresDatabaseTask The database task's status and outcome.
+   * @returns Problem Missing sign-in, scope or MFA, no such database task, database tasks not enabled, or the rate limit.
+   * @throws ApiError
+   */
+  public static getOrgPostgresDatabaseTask({
+    organization,
+    id,
+    taskId,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * The database task's identifier, from the response that admitted it.
+     */
+    taskId: string,
+  }): CancelablePromise<PostgresDatabaseTask | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/tasks/{task_id}',
+      path: {
+        'organization': organization,
+        'id': id,
+        'task_id': taskId,
       },
     });
   }
@@ -4613,9 +6315,12 @@ export class ManagedPostgresService {
   public static getOrgManagedPostgresErrorHistory({
     organization,
     id,
-    sinceSeconds = 3600,
+    sinceSeconds,
     sqlstate,
     limit = 40,
+    from,
+    until,
+    binding,
   }: {
     /**
      * Organization that owns the database.
@@ -4626,7 +6331,7 @@ export class ManagedPostgresService {
      */
     id: string,
     /**
-     * Time range in seconds to include in the pooled error history.
+     * Relative lookback in seconds (defaults to 3600). Use from and until for an exact window.
      */
     sinceSeconds?: number,
     /**
@@ -4637,6 +6342,18 @@ export class ManagedPostgresService {
      * Maximum number of matching pooled errors.
      */
     limit?: number,
+    /**
+     * Inclusive exact window start. Supply with until and omit since_seconds.
+     */
+    from?: string,
+    /**
+     * Exclusive exact window end, up to 24 hours after from.
+     */
+    until?: string,
+    /**
+     * Binding UUID or unattributed for events without a recorded binding. Requires from and until.
+     */
+    binding?: string,
   }): CancelablePromise<ManagedPostgresErrorHistory | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -4649,6 +6366,9 @@ export class ManagedPostgresService {
         'since_seconds': sinceSeconds,
         'sqlstate': sqlstate,
         'limit': limit,
+        'from': from,
+        'until': until,
+        'binding': binding,
       },
     });
   }
@@ -4686,6 +6406,39 @@ export class ManagedPostgresService {
     });
   }
   /**
+   * Read a bounded snapshot of an organization's public PostgreSQL schema.
+   * Requires data:read (or admin), MFA, and organization permission to
+   * bind the database. Returns the same fixed catalog rows and truncation
+   * signal as the personal schema endpoint. Reading may wake the database.
+   * Cache-Control no-store.
+   *
+   * @returns ManagedPostgresQueryResponse Bounded schema catalog rows (organization schema read).
+   * @returns Problem Insufficient access, unavailable database, unsupported backend or rate limit (organization schema read).
+   * @throws ApiError
+   */
+  public static getOrgManagedPostgresSchema({
+    organization,
+    id,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresQueryResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/schema',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+    });
+  }
+  /**
    * Rank statements by execution time over an observed window for the organization.
    * On the organization's database, reads stored numeric statement statistics for a single-zone native PostgreSQL database without waking it.
    * @returns ManagedPostgresQueryInsights Query statistics and observation coverage.
@@ -4695,7 +6448,9 @@ export class ManagedPostgresService {
   public static getOrgManagedPostgresQueryInsights({
     organization,
     id,
-    sinceSeconds = 3600,
+    sinceSeconds,
+    from,
+    to,
   }: {
     /**
      * Slug of the organization that owns the native PostgreSQL resource.
@@ -4706,9 +6461,17 @@ export class ManagedPostgresService {
      */
     id: string,
     /**
-     * Time range in seconds to include in the statement statistics.
+     * Relative lookback in seconds. The server uses 3600 when the request has no window.
      */
     sinceSeconds?: number,
+    /**
+     * Start of a fixed window within the last 24 hours. Requires to and excludes since_seconds.
+     */
+    from?: string,
+    /**
+     * End of the fixed window. Requires from, and must fall between from and the current time.
+     */
+    to?: string,
   }): CancelablePromise<ManagedPostgresQueryInsights | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -4719,6 +6482,8 @@ export class ManagedPostgresService {
       },
       query: {
         'since_seconds': sinceSeconds,
+        'from': from,
+        'to': to,
       },
     });
   }
@@ -4757,7 +6522,7 @@ export class ManagedPostgresService {
   }
   /**
    * Diagnose a native PostgreSQL primary for the organization.
-   * On the organization's database, reads one bounded activity sample from the running primary. A parked database stays asleep and reports its state.
+   * On the organization's database, reads one bounded activity sample from the running primary. A parked database stays asleep and reports its state. Requires account-wide PostgreSQL read access.
    * @returns ManagedPostgresDiagnostics Primary activity or its current sample availability.
    * @returns Problem Access denied, database not found, or unsupported backend.
    * @throws ApiError
@@ -5209,6 +6974,7 @@ export class ManagedPostgresService {
     organization,
     id,
     maxAge,
+    requireScheduledChecks,
   }: {
     /**
      * Organization whose database is assessed for recent restore evidence.
@@ -5222,6 +6988,10 @@ export class ManagedPostgresService {
      * Positive age limit such as 24h or 7d. Each day is a fixed 24-hour interval.
      */
     maxAge: string,
+    /**
+     * Require passing row checks for the organization's current source and active schedule revision.
+     */
+    requireScheduledChecks?: boolean,
   }): CancelablePromise<ManagedPostgresRestoreDrillCheck | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -5232,6 +7002,7 @@ export class ManagedPostgresService {
       },
       query: {
         'max_age': maxAge,
+        'require_scheduled_checks': requireScheduledChecks,
       },
     });
   }
@@ -5247,6 +7018,7 @@ export class ManagedPostgresService {
     id,
     pointInTime,
     expectTable,
+    appRehearsal = false,
   }: {
     /**
      * Organization whose database and branch allowance are assessed.
@@ -5264,6 +7036,10 @@ export class ManagedPostgresService {
      * Optional unquoted schema.table name for the future SQL check.
      */
     expectTable?: string,
+    /**
+     * Preview a native app recovery rehearsal restore. Omit expect_table in this mode. When available history is unconfirmed, the plan can propose a point within the configured retention window.
+     */
+    appRehearsal?: boolean,
   }): CancelablePromise<ManagedPostgresRestoreDrillPlan | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -5275,7 +7051,351 @@ export class ManagedPostgresService {
       query: {
         'point_in_time': pointInTime,
         'expect_table': expectTable,
+        'app_rehearsal': appRehearsal,
       },
+    });
+  }
+  /**
+   * Read PostgreSQL recovery alerts (organization scope).
+   * Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission (organization restore drill runs alerts read).
+   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history (organization restore drill runs alerts read).
+   * @returns Problem Database access or policy validation failed (organization restore drill runs alerts read).
+   * @throws ApiError
+   */
+  public static getOrgManagedPostgresRecoveryAlerts({
+    organization,
+    id,
+  }: {
+    /**
+     * Organization owning the source database.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresRecoveryAlerts | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/alerts',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+    });
+  }
+  /**
+   * Enable or update PostgreSQL recovery alerts (organization scope).
+   * Sets the alert policy for verified-owner email. Requires managed PostgreSQL manage permission and a verified email (organization restore drill runs alerts update).
+   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history (organization restore drill runs alerts update).
+   * @returns Problem Database access or policy validation failed (organization restore drill runs alerts update).
+   * @throws ApiError
+   */
+  public static setOrgManagedPostgresRecoveryAlerts({
+    organization,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Organization owning the source database.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: ManagedPostgresRecoveryAlertPolicy,
+  }): CancelablePromise<ManagedPostgresRecoveryAlerts | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/alerts',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Disable PostgreSQL recovery alerts (organization scope).
+   * Stops monitoring and records open alerts as resolved by disabling monitoring. Requires managed PostgreSQL manage permission and a verified email (organization restore drill runs alerts disable).
+   * @returns ManagedPostgresRecoveryAlerts Recovery alert policy and recorded history (organization restore drill runs alerts disable).
+   * @returns Problem Database access or policy validation failed (organization restore drill runs alerts disable).
+   * @throws ApiError
+   */
+  public static disableOrgManagedPostgresRecoveryAlerts({
+    organization,
+    id,
+  }: {
+    /**
+     * Organization owning the source database.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresRecoveryAlerts | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/alerts',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+    });
+  }
+  /**
+   * Inspect recovery readiness for a organization database.
+   * @returns ManagedPostgresRecoveryBrief The recovery verdict and recorded evidence for the requested organization database.
+   * @throws ApiError
+   */
+  public static getOrgManagedPostgresRecoveryStatus({
+    organization,
+    id,
+    maxAge,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * Maximum age of passing drill evidence for the organization database, such as 24h or 7d. Defaults to 7d.
+     */
+    maxAge?: string,
+  }): CancelablePromise<ManagedPostgresRecoveryBrief> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/recovery-status',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      query: {
+        'max_age': maxAge,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the restore drill schedule for an organization database
+   * Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database. Supply every_seconds or clear_checks to preview a partial update (organization restore drill runs schedule read).
+   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence (organization restore drill runs schedule read).
+   * @returns Problem Database access, plan admission, lookup or validation failed (organization restore drill runs schedule read).
+   * @throws ApiError
+   */
+  public static getOrgManagedPostgresRestoreDrillSchedule({
+    organization,
+    id,
+    everySeconds,
+    clearChecks,
+  }: {
+    /**
+     * Organization owning the source database and its drill schedule.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * Proposed interval in seconds for an organization database's cadence preview.
+     */
+    everySeconds?: number,
+    /**
+     * Preview removing saved checks from this organization database's schedule.
+     */
+    clearChecks?: boolean,
+  }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      query: {
+        'every_seconds': everySeconds,
+        'clear_checks': clearChecks,
+      },
+    });
+  }
+  /**
+   * Enable or update the restore drill schedule for an organization database
+   * Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating identical settings preserves the existing due time (organization restore drill runs schedule update).
+   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence (organization restore drill runs schedule update).
+   * @returns Problem Database access, plan admission, lookup or validation failed (organization restore drill runs schedule update).
+   * @throws ApiError
+   */
+  public static setOrgManagedPostgresRestoreDrillSchedule({
+    organization,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Organization owning the source database and its drill schedule.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: SetManagedPostgresRestoreDrillScheduleRequest,
+  }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Apply a reviewed organization restore drill schedule update
+   * Requires a regular organization credential with managed PostgreSQL manage permission. Submit the active schedule revision. Preserve saved checks by omitting check changes or provide reviewed replacements and their digest. Use clear_checks to remove the checks.
+   * @returns ManagedPostgresRestoreDrillSchedule The organization database's active schedule after the reviewed update.
+   * @returns Problem Organization access or validation prevented the reviewed schedule update.
+   * @throws ApiError
+   */
+  public static updateOrgManagedPostgresRestoreDrillSchedule({
+    organization,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Organization owning the source database and its drill schedule.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: UpdateManagedPostgresRestoreDrillScheduleRequest,
+  }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        409: `The reviewed organization schedule is disabled or its configuration or revision has changed.`,
+      },
+    });
+  }
+  /**
+   * Disable the restore drill schedule for an organization database
+   * Requires managed PostgreSQL manage permission. No new drills are scheduled and any admitted run continues its normal lifecycle (organization restore drill runs schedule disable).
+   * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence (organization restore drill runs schedule disable).
+   * @returns Problem Database access, plan admission, lookup or validation failed (organization restore drill runs schedule disable).
+   * @throws ApiError
+   */
+  public static disableOrgManagedPostgresRestoreDrillSchedule({
+    organization,
+    id,
+  }: {
+    /**
+     * Organization owning the source database and its drill schedule.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+  }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+    });
+  }
+  /**
+   * Preview replacement restore drill checks for an organization database
+   * Compares replacement checks against the organization's active schedule without changing it. Requires managed PostgreSQL read permission and returns only the check names, reviewed revision and proposed replacement digest.
+   * @returns ManagedPostgresRestoreDrillSchedule Current organization schedule with a preview that omits row-check values.
+   * @returns Problem The organization database schedule or its proposed replacement inputs could not be read.
+   * @throws ApiError
+   */
+  public static previewOrgManagedPostgresRestoreDrillScheduleUpdate({
+    organization,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Organization whose proposed restore drill check changes should be reviewed.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: PreviewManagedPostgresRestoreDrillScheduleUpdateRequest,
+  }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule/preview-update',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Run the active restore drill schedule for an organization database
+   * Admits a private drill with the organization's active row checks and leaves the recurring slot in place. Requires a regular credential with managed PostgreSQL manage permission. Replay the same request ID to retrieve the admitted drill.
+   * @returns ManagedPostgresRestoreDrillRun The existing organization drill for the submitted request ID.
+   * @returns Problem The organization's run-now request was blocked by access, readiness, revision or capacity.
+   * @throws ApiError
+   */
+  public static runOrgManagedPostgresRestoreDrillSchedule({
+    organization,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Organization whose restore drill schedule should run on demand.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: RunManagedPostgresRestoreDrillScheduleRequest,
+  }): CancelablePromise<ManagedPostgresRestoreDrillRun | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule/run-now',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
     });
   }
   /**

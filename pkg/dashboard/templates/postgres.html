@@ -16,6 +16,10 @@
     code { font-family: ui-monospace, Menlo, monospace; }
     .muted { color: #888; }
     .error { background: #fff4f4; border: 1px solid #d33; padding: .6rem .8rem; }
+    .recovery-table { overflow-x: auto; }
+    .recovery-brief { margin: 1rem 0; padding: 0 1rem 1rem; border: 1px solid GrayText; border-radius: .4rem; }
+    .recovery-brief code { overflow-wrap: anywhere; }
+    .recovery-command { white-space: pre-wrap; }
   </style>
 </head>
 <body>
@@ -24,6 +28,7 @@
     <nav>
       <a href="/dashboard/">Overview</a>
       <a href="/dashboard/apps">Apps</a>
+      {{if $.On "orgs"}}<a href="/dashboard/orgs">Organizations</a>{{end}}
       {{if $.On "managed-postgres"}}<a href="/dashboard/postgres">PostgreSQL</a>{{end}}
       <a href="/dashboard/usage">Usage</a>
       <a href="/dashboard/billing">Billing</a>
@@ -32,9 +37,15 @@
   </header>
   <main>
     {{template "email-verification-banner" .}}
-    <h1>Managed PostgreSQL</h1>
-    <p>Provisioned databases and app bindings for <code>{{.Account.Email}}</code>. Use <code>gregale postgres</code> for create, restore, delete, and undelete operations.</p>
+    {{with .Data.Organization}}
+      <p><a href="/dashboard/orgs/{{.Slug}}">{{.Name}}</a></p>
+      <h1>Managed PostgreSQL recovery</h1>
+    {{else}}
+      <h1>Managed PostgreSQL</h1>
+      <p>Provisioned databases and app bindings for <code>{{.Account.Email}}</code>. Use <code>gregale postgres</code> for create, restore, delete, and undelete operations.</p>
+    {{end}}
     {{if .Data.Error}}<p class="error">{{.Data.Error}}</p>{{end}}
+    {{with .Data.Recovery}}{{template "postgres-recovery-inbox" .}}{{end}}
     {{with .Data.Overage}}
       <section aria-label="Compute overage">
         <h2>Compute overage</h2>
@@ -50,7 +61,7 @@
         </form>
       </section>
     {{end}}
-    {{if and .Data.Available (not .Data.Error) (not .Data.Databases)}}
+    {{if and .Data.Available (not .Data.Organization) (not .Data.Error) (not .Data.Databases)}}
       <p>No managed PostgreSQL databases yet. Create one with <code>gregale postgres create NAME --region REGION</code>.</p>
     {{end}}
     {{range .Data.Databases}}
@@ -93,6 +104,25 @@
       </section>
     {{end}}
   </main>
+  {{if and .Data.Recovery .Data.Recovery.FollowUp}}
+  <script nonce="{{.Nonce}}">
+    (() => {
+      if (!navigator.clipboard) return;
+      const button = document.getElementById("copy-recovery-command");
+      const command = document.getElementById("recovery-command");
+      const status = document.getElementById("recovery-copy-status");
+      button.hidden = false;
+      button.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(command.textContent);
+          status.textContent = "Copied.";
+        } catch {
+          status.textContent = "Select the command to copy it.";
+        }
+      });
+    })();
+  </script>
+  {{end}}
   <footer>onebox faas · managed PostgreSQL · credentials stay in app secrets</footer>
 </body>
 </html>

@@ -1,5 +1,12 @@
 # GitHub App configuration
 
+
+Hosted repair-draft publishing requires **Pull requests: Read and write**
+on the GitHub App installation used by the project. Enable that permission
+and approve the installation update for repositories that use hosted
+publishing. Preview reads and local GitHub CLI submission use their existing
+permissions.
+
 Push-to-deploy, PR previews, Check Runs and PR comments all depend on one
 GitHub App (production: `gregale-platform`, App ID 4742036). Its settings live
 on GitHub, outside this repository and outside every deploy, so a wrong value
@@ -59,10 +66,18 @@ without a subscription. githubd answers any other subscribed event with
 `FaasGithubAppConfigDrift` fires when GitHub reports the App without one of
 these events or one of the permissions below (ADR-20261101160300).
 
+Subscribe the App to **Issue comment** to enable `@gregale repair` on GitHub
+pull requests. Existing webhook signing and delivery retries apply. Gregale
+only queues the exact command from a person on a merged PR that matches one
+eligible saved rollout. It confirms the sender's current repository Maintain
+or Admin access with GitHub. The existing Issues write permission lets the
+App update its reply.
+
 ## Permissions
 
 | Permission | Access | Used for |
 |---|---|---|
+| Actions | Read-only | Staged production job checks and preview browser job diagnostics |
 | Checks | Read and write | `gregale` and `gregale-preview` Check Runs |
 | Contents | Read-only | Fetching source at the pushed commit, compare API for path filters |
 | Deployments | Read and write | GitHub deployments and their statuses, including each preview's environment link |
@@ -70,6 +85,15 @@ these events or one of the permissions below (ADR-20261101160300).
 | Metadata | Read-only | Required by GitHub for every App |
 | Pull requests | Read-only | Current PR head checks before acting on a delivery |
 | Organization → Members | Read-only | Connect GitHub checks that whoever connects an organization's installation is an active admin of it |
+
+Browser job reruns from Gregale require Actions write access. Installations can use Actions read access for job diagnostics.
+
+Hosted repair draft publication also requires **Contents** and **Pull
+requests** read and write access. Enable those permissions in the GitHub App
+and have each participating installation owner accept the update. Publishing
+a patch that touches `.github/workflows` also requires **Workflows** write
+access. Review and publication of a fix already pushed to GitHub only need
+**Pull requests** write access beyond the baseline permissions.
 
 ## Connect GitHub URLs
 

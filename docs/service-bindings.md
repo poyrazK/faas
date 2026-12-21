@@ -2,34 +2,39 @@
 
 A binding connects an app to a service, database, bucket, queue or outbound integration. Read the binding inventory, check readiness in CI, verify a binding with a canary, and make a release wait until its bindings are ready.
 
+## Guides
+
+- [See every binding an app has](service-bindings-inventory.md)
+- [Test that an app can reach its bindings](service-bindings-verify-connection.md)
+- [Check an app's bindings in CI](service-bindings-ci-check.md)
+- [Verify bindings before a release takes traffic](service-bindings-before-promote.md)
+
 ## The binding inventory
 
 `GET /v1/apps/{slug}/bindings` provides the shared binding inventory used by
-the CLI and SDKs. It batches app-scoped catalog reads for services, PostgreSQL,
+the CLI (`gregale app binding public-api`) and SDKs: services, PostgreSQL,
 object storage, queues, and outbound integrations. Omit `scope` to inspect all
-resource scopes, or use `?scope=staging` / `gregale app binding public-api --env
-staging` to filter database, bucket, and environment queue bindings. Shared
-legacy queues and app-wide service and outbound bindings remain included; the filter does not create or isolate
-resources for that environment.
+resource scopes, or use `?scope=staging` / `--env staging` to filter database,
+bucket, and environment queue bindings; app-wide service and outbound bindings
+and shared legacy queues remain included. See [See every binding an app
+has](service-bindings-inventory.md).
 
-The binding inventory separates configuration from queue consumer state and
-liveness. An enabled queue binding is shown as `enabled`; its consumer can
-still be `not_configured`, `not_observed`, `degraded`, or `stale`. Service
-`declared`/`enforced`, database `ready`, and storage credential `active` describe
-their configuration or provisioning state, not verified application
-connectivity. JSON `runtime_status` is `unknown` unless a queue consumer has a
-scheduler observation; `observed_at` identifies that observation, while
-`generated_at` is the inventory collection time. `verification_status` is
-`passed`, `failed`, `unknown`, or `stale` for service, runtime PostgreSQL,
-object-storage, and configured outbound entries.
-The optional `verification` contains sanitized stage statuses, the actual task
-scope and deployment, completion time, and PostgreSQL credential generation.
-Queues and release-only migration bindings remain `unknown`. Queue entries
-publish `queue_environment`: an empty string means shared legacy configuration;
-otherwise it names the binding's environment. This also distinguishes a project
-environment named `app` from the app-wide inventory label. Outbound entries show integration enablement, credential
-configuration, and the app binding's allowed methods and path prefixes. They
-do not expose provider credentials, resource IDs, or sealed secret names.
+Service `declared`/`enforced`, database `ready`, and storage credential
+`active` describe configuration or provisioning state, not verified
+application connectivity. An enabled queue binding's consumer can still be
+`not_configured`, `not_observed`, `degraded`, or `stale`. JSON
+`runtime_status` is `unknown` unless a queue consumer has a scheduler
+observation; `observed_at` identifies that observation, while `generated_at`
+is the inventory collection time. `verification_status` is `passed`,
+`failed`, `unknown`, or `stale` for service, runtime PostgreSQL,
+object-storage, and configured outbound entries, and the optional
+`verification` contains sanitized stage statuses, the task scope and
+deployment, completion time, and PostgreSQL credential generation. Queues and
+release-only migration bindings remain `unknown`. Queue entries publish
+`queue_environment` (empty for shared legacy configuration). Outbound entries
+show integration enablement, credential configuration, and the binding's
+allowed methods and path prefixes, never provider credentials, resource IDs,
+or sealed secret names.
 
 `runtime_freshness` separately compares resident app instance start timestamps
 with the latest app-wide environment or secret change. It groups live
@@ -58,26 +63,19 @@ read failures preserve other results and make inventory incomplete.
 
 The endpoint requires app read access and completed MFA for browser sessions.
 PostgreSQL metadata additionally requires `managed-postgres:read`; storage
-metadata requires `storage:read` or `storage:manage`, as does listing compute
-bindings; neither returns a credential, so a least-privilege CI key can run
-`gregale app binding check`. An admin key or authenticated session has the
-existing full access.
+metadata requires `storage:read` or `storage:manage`. Neither returns a
+credential, so a least-privilege CI key can run `gregale app binding check`.
 Insufficient resource permissions omit that section without reading it.
 
 If a section or consumer status cannot be read, the API returns HTTP 200 with
 the available results, `complete: false`, sanitized `warnings`, and structured
-`issues` (`type`, `code`, `severity`, `message`). The CLI prints the available
-results and warnings in the same document; failed queue status reads remain
-`unknown`. Error issues, including denied resource permissions, return CLI exit status 1 after printing the partial
-inventory. A gated, unavailable PostgreSQL preview remains a warning by
-default; use `gregale app binding public-api --require-complete` to return status 1 for
-any incomplete inventory, including that preview. `complete: true` means all
-inventory and status reads succeeded, not that every dependency is healthy.
-The response is a best-effort projection, not an atomic snapshot, and uses
-`Cache-Control: no-store`. An unobserved consumer is not a failed read: its
-configuration can be known while its runtime status remains `unknown`.
-The command only reads metadata; it does not invoke application handlers or
-providers. Use `bindings verify` for service, PostgreSQL or object-storage connection probes.
+`issues` (`type`, `code`, `severity`, `message`). Error issues, including
+denied resource permissions, return CLI exit status 1 after printing the
+partial inventory; `--require-complete` returns status 1 for any incomplete
+inventory. `complete: true` means all reads succeeded, not that every
+dependency is healthy. The response is a best-effort projection, not an
+atomic snapshot, and uses `Cache-Control: no-store`. The command only reads
+metadata; use `bindings verify` for connection probes.
 
 ## Check bindings in CI
 
@@ -88,21 +86,16 @@ gregale app binding verify public-api --all
 gregale app binding check public-api --scope production --max-verification-age 10m --json
 ```
 
-The default check makes one inventory GET and returns exit status 0 when its policy
+The check makes one inventory GET and returns exit status 0 when its policy
 passes, or 1 for blockers, invalid options or failed reads. It does not create
-tasks, invoke providers or restart instances. Omit `--deployment` to use the
-current manual-task deployment. Use `--deployment ID|vN` to select an exact live,
-materialized deployment, including a candidate receiving zero traffic. Revision
-handles resolve within the named app. An explicit `--scope` asserts that the
-selected deployment uses that scope; omit it to use the deployment's scope.
-App-wide service and outbound bindings and shared legacy queues remain included.
-PostgreSQL, object-storage and environment queue bindings in other scopes are
-explicitly skipped. PostgreSQL bindings with `access: migration` are reported as
-`skipped` with reason `release_only`: their credentials are confined to the
-deployment's release task. The existing release-command gate must succeed before
-activation; runtime probes, application ACKs and refresh requirements do not
-validate migration credentials. `bindings verify --all` skips these bindings and
-creates no migration probes.
+tasks, invoke providers or restart instances. Omit `--release` to use the
+current manual-task deployment, or pass `--release ID|vN` to select an exact
+live deployment, including a candidate receiving zero traffic. An explicit
+`--scope` asserts the selected deployment's scope. PostgreSQL bindings with
+`access: migration` are reported as `skipped` with reason `release_only`: the
+release-command gate validates them, and `bindings verify --all` creates no
+migration probes. See [Check an app's bindings in
+CI](service-bindings-ci-check.md).
 
 ### Wait for pending probes
 
@@ -311,31 +304,19 @@ endpoint.
 ## Verify a binding with a canary
 
 `gregale app binding verify <app> <service>` runs a platform-owned HTTPS canary
-inside a disposable task guest attached to the caller's deployment. Use
-`gregale app binding verify <app> --all` to check every declared service before
-switching the caller to HTTPS-first transport. The all-bindings form also
-checks managed PostgreSQL and object-storage bindings in the scope selected for manual app tasks,
-reported as `verification_scope` in the inventory. Other resource scopes and
-unsupported binding families are not probed by this command. The form reports
-each result and exits nonzero if any check fails. Both forms check the
-`.internal` DNS alias, verify the gateway certificate against the
-workload-scoped CA bundle, and exercise the same binding and target
+inside a disposable task guest attached to the caller's deployment. It checks
+the `.internal` DNS alias, verifies the gateway certificate against the
+workload-scoped CA bundle, and exercises the same binding and target
 authorization path as a real request. The final routing check only consults
 the healthy endpoint registry: it does not wake an idle target or invoke its
-handler. The probe has no HTTP fallback.
-By default the generated URL is the HTTP endpoint. The `_HTTPS_URL` companion
-stays available, and a caller can opt into HTTPS as the canonical `_URL`. The alias is never a public ingress
-hostname.
-
-To test an app's managed PostgreSQL binding, run
-`gregale app binding verify <app> --postgres DATABASE_URL` with the binding's
-environment key. The CLI confirms that the key belongs to a managed database
-binding, then starts a bounded platform task in the app's live deployment. The
-task reads the injected URL inside the guest, checks URL configuration and
-database connection, and runs only `SELECT 1`. It reports the environment,
-configuration, connection, and query stages; the URL, host, username, password,
-and database response are never included in the report. This confirms basic
-connectivity and query permission, not application-specific schema readiness.
+handler, and the probe has no HTTP fallback. `--postgres DATABASE_URL` checks
+a managed PostgreSQL binding with `SELECT 1`, and `--object-storage PREFIX`
+makes one `ListObjectsV2` request; neither report includes credentials. `--all`
+checks every declared service and the managed PostgreSQL and object-storage
+bindings in the scope selected for manual app tasks (`verification_scope` in
+the inventory), and exits nonzero if any check fails. The alias is never a
+public ingress hostname. See [Test that an app can reach its
+bindings](service-bindings-verify-connection.md).
 
 Platform service, managed PostgreSQL and object-storage canaries admitted through the app-task
 API carry a server-selected binding revision pin stored atomically with the
@@ -347,16 +328,11 @@ deployment change, binding replacement, credential generation change, or app
 runtime-configuration change marks prior evidence `stale`. Unsupported or
 unrecorded results remain `unknown`.
 
-`gregale app binding verify <app> --object-storage GREGALE_S3_ASSETS` checks the
-six injected S3 environment variables and makes one signed, path-style
-`ListObjectsV2` request with `MaxKeys=1`. It has a five-second deadline, does
-not retry or follow redirects, and caps provider response XML at 64 KiB.
-Empty buckets pass. The report separates environment, configuration,
-connection, authorization and bucket access, and excludes endpoint URLs,
-credentials, object names and raw provider errors. It never writes objects;
-a pass establishes bucket-list read access, not write permission or successful
-object downloads. `HeadBucket` alone would only check Gregale gateway access,
-without testing the storage provider.
+The object-storage probe checks the six injected S3 environment variables and
+makes one signed, path-style `ListObjectsV2` request with `MaxKeys=1`, a
+five-second deadline, no retries or redirects, and a 64 KiB cap on provider
+response XML. It never writes objects; a pass establishes bucket-list read
+access only.
 
 Object-storage evidence uses internal binding and latest rotation identities,
 plus the app configuration stamp. Credential cutover invalidates older evidence
@@ -459,27 +435,20 @@ Add `--require-application-ack` to require current managed-secret application
 acknowledgements. Use the current revision from `get` for subsequent updates.
 Unconfigured scopes remain off. Enabling the policy does not change serving
 traffic or run probes. Verification age must be a whole number of seconds from
-1s through 24h.
-
-Admit new candidates with explicit zero traffic, verify the exact candidate,
-then promote it or advance its existing canary. The server enforces the saved
-policy on ordinary traffic PATCH, promotion and manual/worker canary advances,
-including any deployment gaining redistributed traffic. Request flags cannot
-relax the saved policy. Missing, stale or changed evidence returns a structured
-conflict with binding blockers. Smoke tests remain diagnostic and do not count
-as binding verification.
-
-To admit a new canary under enforcement, use a custom ladder whose first stage
-is 0%. The built-in presets start with positive traffic and are blocked at
-admission. The zero stage keeps the stable deployment serving while you verify
-the candidate; subsequent advances apply the stored binding policy.
+1s through 24h. The server then enforces the saved policy on ordinary traffic
+PATCH, promotion and manual/worker canary advances, including any deployment
+gaining redistributed traffic; request flags cannot relax it. Admit new
+candidates with explicit zero traffic, and new canaries with a custom ladder
+whose first stage is 0%. Smoke tests remain diagnostic and do not count as
+binding verification. See [Verify bindings before a release takes
+traffic](service-bindings-before-promote.md).
 
 To abort an active canary while enforcement stays enabled, first verify the
 exact retained predecessor, then pin both deployments:
 
 ```sh
 gregale app binding verify public-api --release v41 --all
-gregale rollouts recover public-api --action abort --deployment v42 \
+gregale rollouts recover public-api --action abort --release v42 \
   --expected-predecessor v41 --reason 'Restore verified predecessor'
 ```
 
@@ -527,7 +496,7 @@ then request the abort and wait for the selected rollout:
 
 ```sh
 gregale app binding verify public-api --release v41 --all
-gregale rollouts recover public-api --action abort --deployment v42 \
+gregale rollouts recover public-api --action abort --release v42 \
   --expected-predecessor v41 --reason 'Restore verified predecessor'
 gregale rollouts status public-api --release v42 --wait --timeout 10m
 ```

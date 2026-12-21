@@ -92,6 +92,7 @@ const (
 	CodePlatformTenantRequired               = api.CodePlatformTenantRequired
 	CodePlanPlatformTenantRequiredNotAllowed = api.CodePlanPlatformTenantRequiredNotAllowed
 	CodePlanConsumerKeyQuotaReached          = api.CodePlanConsumerKeyQuotaReached
+	CodePlanAPIConsumerQuotaReached          = api.CodePlanAPIConsumerQuotaReached
 )
 
 const CodeProfileGateBlocked = api.CodeProfileGateBlocked

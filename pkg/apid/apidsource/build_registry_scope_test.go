@@ -74,3 +74,18 @@ func TestSourceBuildRegistryScopeInline(t *testing.T) {
 		t.Fatalf("scope = %v, want %v", got, want)
 	}
 }
+
+// ADR-20261208130000: build.cache_from images join the scope, pulled with the
+// same credential as FROM images.
+func TestSourceBuildRegistryScopeCacheFrom(t *testing.T) {
+	archive := writeScopeArchive(t, map[string]string{"Dockerfile": "FROM quay.io/acme/web\n"})
+	options := &api.DockerfileBuildOptions{CacheFrom: []string{"ghcr.io/acme/api:buildcache", "quay.io/acme/web:cache"}}
+	if got, want := sourceBuildRegistryScope(EnqueueParams{AppID: "app", SourcePath: archive, DockerfileBuild: options}), []string{"ghcr.io/acme/api", "quay.io/acme/web"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("scope = %v, want %v", got, want)
+	}
+	// A Railpack build never imports them, so the credential stays closed.
+	plain := writeScopeArchive(t, map[string]string{"main.go": "package main\n"})
+	if got := sourceBuildRegistryScope(EnqueueParams{AppID: "app", SourcePath: plain, DockerfileBuild: options}); got == nil || len(got) != 0 {
+		t.Fatalf("no Dockerfile = %#v, want an empty recorded scope", got)
+	}
+}

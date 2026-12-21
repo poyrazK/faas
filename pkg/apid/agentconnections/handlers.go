@@ -38,6 +38,9 @@ type Deps struct {
 	// Undo plans and applies undos of an agent's changes
 	// (ADR-20261112080601).
 	Undo Undoer
+	// ForgetGuard drops what apid's agent guard cached for a connection
+	// after a person changed its limits or resumed it (ADR-20261213183141).
+	ForgetGuard func(keyID string)
 }
 
 // Kind reports how a key connects an agent, or "" for any other key. An
@@ -53,6 +56,16 @@ func Kind(k state.APIKey) string {
 		return api.AgentConnectionAgentKey
 	}
 	return ""
+}
+
+// inventoryKind additionally includes credentials that an owner can list or
+// disconnect, without classifying logs-only credentials as eligible for
+// unrelated tools or Data API grants.
+func inventoryKind(k state.APIKey) string {
+	if k.AppID != "" && api.IsAppLogsOnlyScope(k.Scopes) {
+		return api.AgentConnectionAppAgent
+	}
+	return Kind(k)
 }
 
 func usable(k state.APIKey, now time.Time) bool {
@@ -73,7 +86,7 @@ func connected(ctx context.Context, store state.Store, accountID string) ([]stat
 	now := time.Now()
 	out := keys[:0:0]
 	for _, k := range keys {
-		if Kind(k) != "" && usable(k, now) {
+		if inventoryKind(k) != "" && usable(k, now) {
 			out = append(out, k)
 		}
 	}
@@ -84,7 +97,11 @@ func connected(ctx context.Context, store state.Store, accountID string) ([]stat
 // Connected returns the account's usable agent connections, agent keys,
 // hosted sign-ins and app agents (deploy tokens) alike, newest first.
 func Connected(ctx context.Context, store state.Store, accountID string) ([]state.APIKey, error) {
-	return connected(ctx, store, accountID)
+	keys, err := connected(ctx, store, accountID)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(keys, func(k state.APIKey) bool { return Kind(k) == "" }), nil
 }
 
 // List handles GET /v1/agent-connections.
@@ -138,7 +155,7 @@ func response(k state.APIKey, client state.AgentClient, prefix string) api.Agent
 	if k.AppID != "" {
 		prefix = api.DeployTokenPrefix
 	}
-	out := api.AgentConnectionResponse{ID: k.ID, AppID: k.AppID, Kind: Kind(k), ClientName: client.Name, ClientSite: client.Site, Label: k.Label, Prefix: prefix, Scopes: k.Scopes, CreatedAt: k.CreatedAt.UTC().Format(time.RFC3339), OrgID: k.OrgID}
+	out := api.AgentConnectionResponse{ID: k.ID, AppID: k.AppID, Kind: inventoryKind(k), ClientName: client.Name, ClientSite: client.Site, Label: k.Label, Prefix: prefix, Scopes: k.Scopes, CreatedAt: k.CreatedAt.UTC().Format(time.RFC3339), OrgID: k.OrgID}
 	if k.LastUsedAt != nil {
 		out.LastUsedAt = k.LastUsedAt.UTC().Format(time.RFC3339)
 	}
@@ -166,7 +183,7 @@ func Revoke(d Deps) httpkit.AccountHandler {
 				}
 			}
 		}
-		if errors.Is(err, state.ErrNotFound) || (err == nil && Kind(k) == "") {
+		if errors.Is(err, state.ErrNotFound) || (err == nil && inventoryKind(k) == "") {
 			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Agent connection not found", "no connected agent with this id belongs to this account"))
 			return
 		}
@@ -218,7 +235,7 @@ func appAgentKeys(ctx context.Context, store state.Store, account string) ([]sta
 			return nil, err
 		}
 		for _, t := range rows {
-			if slices.Contains(t.Scopes, api.ScopeAgent) {
+			if slices.Contains(t.Scopes, api.ScopeAgent) || api.IsAppLogsOnlyScope(t.Scopes) {
 				out = append(out, state.APIKey{ID: t.ID, AccountID: t.AccountID, AppID: t.AppID, Label: t.Label, Scopes: t.Scopes, Status: t.Status, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, LastUsedAt: t.LastUsedAt})
 			}
 		}

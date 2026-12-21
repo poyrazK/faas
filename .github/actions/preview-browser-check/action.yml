@@ -1,0 +1,29 @@
+name: Gregale preview browser check
+description: Run a repository Playwright spec against a protected Gregale preview or staged deployment.
+author: Gregale
+
+inputs:
+  api-base:
+    description: Gregale API base URL
+    default: https://api.gregale.dev
+  app:
+    description: Gregale parent app slug
+    required: true
+  spec:
+    description: Path to a Playwright spec relative to the repository root
+    required: true
+  whole-preview:
+    description: Run against every selected workload in a required PR browser check
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GREGALE_ACTION_PATH: ${{ github.action_path }}
+        GREGALE_API_BASE: ${{ inputs.api-base }}
+        GREGALE_PREVIEW_PARENT: ${{ inputs.app }}
+        GREGALE_BROWSER_SPEC: ${{ inputs.spec }}
+        GREGALE_WHOLE_PREVIEW_BROWSER: ${{ inputs.whole-preview }}
+      run: python3 -I "$GREGALE_ACTION_PATH/src/check.py"

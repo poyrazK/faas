@@ -13,7 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// publicHiddenPathPrefixes keeps operator-only previews out of the anonymous
+// publicHiddenPathPrefixes keeps private routes out of the anonymous
 // spec served at /v1/openapi.{yaml,json} and rendered at /docs. The durable
 // entity preview (ADR-712) is not a customer product; its routes answer like
 // unregistered ones unless an operator enables it. OpenAPIYAML stays complete
@@ -21,10 +21,22 @@ import (
 // gatewayd-public's trace ring answers only the operator's observer token
 // (X-Faas-Trace-Auth); customers read traces through /v1/account/traces.
 var publicHiddenPathPrefixes = []string{
+	// ADR-20261217191000. Keep development credentials and CI private.
+	"/v1/apps/{slug}/ai-development",
+	"/v1/apps/{slug}/ai-task-studies",
+	"/v1/apps/{slug}/ai-rollouts",
+	// The account console uses the full contract. Hosted runs remain internal.
+	"/v1/agent-runs",
+	"/v1/apps/{slug}/workflows/{name}/agent-sessions",
+	"/v1/apps/{slug}/session-agents",
+	// The website collects organic conversions. SDK clients cannot report them.
+	"/v1/analytics/organic",
 	"/v1/apps/{slug}/entities",
 	"/v1/traces/{trace_id}",
 	// Scale previews use this evidence through their CLI and MCP surfaces.
 	"/v1/apps/{slug}/data-api/pool-evidence",
+	// The sync planner negotiates checksum metadata through the CLI.
+	"/v1/apps/{slug}/buckets/{bucket}/objects/checksum",
 	// SQL migration rehearsal remains an account-enrolled pilot.
 	"/v1/apps/{slug}/postgres/rehearsals",
 	"/dashboard/apps/{slug}/postgres/rehearsals",
@@ -48,6 +60,12 @@ type Visibility struct {
 	// RealtimePreview: every account sees the realtime preview
 	// (ADR-20261019102657).
 	RealtimePreview bool
+	// AIComparisons is reserved for full internal contracts. The anonymous
+	// handler and public SDK generator leave this account-only pilot hidden.
+	AIComparisons bool
+	// TaskOutcomes is only for internal contract verification.
+	TaskOutcomes bool
+	TaskRollouts bool
 }
 
 func (v Visibility) index() int {
@@ -58,11 +76,22 @@ func (v Visibility) index() int {
 	if v.RealtimePreview {
 		i |= 2
 	}
+	if v.AIComparisons {
+		i |= 4
+	}
+	if v.TaskRollouts {
+		i |= 16
+	}
+	if v.TaskOutcomes {
+		i |= 8
+	}
 	return i
 }
 
 // publicSpecs caches the served spec per Visibility.index.
-var publicSpecs [4]struct {
+const visibilityVariants = 32
+
+var publicSpecs [visibilityVariants]struct {
 	once sync.Once
 	yaml []byte
 }
@@ -94,6 +123,35 @@ func publicSpec(raw []byte, v Visibility) []byte {
 	}, v)
 }
 
+const comparisonPath = "/v1/outbound/ai-routes/{route}/comparisons"
+
+// ADR-20261217151500. Keep the existing route and canary schemas stable
+// while the comparison playground is being developed behind its flag.
+func hideAIComparisonFields(root *yaml.Node) []*yaml.Node {
+	schemas := mappingValue(mappingValue(root, "components"), "schemas")
+	var removed []*yaml.Node
+	for name, fields := range map[string][]string{
+		"OutboundAIRouteList":              {"comparison_enabled"},
+		"OutboundAIRouteTargetStats":       {"flagged_calls"},
+		"OutboundAIRouteCanary":            {"max_cost_increase_percent", "max_flagged_rate_increase"},
+		"OutboundAIPromptCanary":           {"max_cost_increase_percent", "max_flagged_rate_increase"},
+		"PutOutboundAIRouteCanaryRequest":  {"comparison_id", "max_cost_increase_percent", "max_flagged_rate_increase"},
+		"PutOutboundAIPromptCanaryRequest": {"max_cost_increase_percent", "max_flagged_rate_increase"},
+	} {
+		properties := mappingValue(mappingValue(schemas, name), "properties")
+		for _, field := range fields {
+			if prop := mappingValue(properties, field); prop != nil {
+				removed = append(removed, prop)
+				deleteMappingKey(properties, field)
+			}
+		}
+		if reason := mappingValue(properties, "reason"); reason != nil {
+			dropListValues(reason, func(value string) bool { return value == "cost_per_call" || value == "flagged_rate" })
+		}
+	}
+	return removed
+}
+
 // FilterSpec returns raw without the operator previews, the paths hide
 // reports (nil hides none), the unreleased features v leaves out, and the
 // components only removed paths referenced. The served spec hides the
@@ -115,9 +173,16 @@ func FilterSpec(raw []byte, hide func(path string) bool, v Visibility) []byte {
 	kept := make([]*yaml.Node, 0, len(paths.Content))
 	for i := 0; i+1 < len(paths.Content); i += 2 {
 		key, item := paths.Content[i].Value, paths.Content[i+1]
-		if hiddenPublicPath(key) || hide != nil && hide(key) || !v.Monetization && monetization.Path(key) {
+		if (!v.AIComparisons && (key == comparisonPath || strings.HasPrefix(key, comparisonPath+"/"))) || hiddenPublicPath(key) || hide != nil && hide(key) || !v.Monetization && monetization.Path(key) {
 			removed = append(removed, item)
 			continue
+		}
+		if ops := hideSharedPathOperations(key, item, hide); len(ops) > 0 {
+			removed = append(removed, ops...)
+			if !hasOperation(item) {
+				removed = append(removed, item)
+				continue
+			}
 		}
 		if !v.RealtimePreview {
 			if ops := hideRealtimePreview(key, item); len(ops) > 0 {
@@ -129,6 +194,27 @@ func FilterSpec(raw []byte, hide func(path string) bool, v Visibility) []byte {
 			}
 		}
 		kept = append(kept, paths.Content[i], item)
+	}
+	if !v.TaskRollouts {
+		schemas := mappingValue(mappingValue(root, "components"), "schemas")
+		for _, name := range []string{"DeploymentResponse", "OutboundAIRouteList"} {
+			props := mappingValue(mappingValue(schemas, name), "properties")
+			if field := mappingValue(props, "task_rollouts_enabled"); field != nil {
+				removed = append(removed, field)
+				deleteMappingKey(props, "task_rollouts_enabled")
+			}
+		}
+	}
+	if !v.TaskOutcomes {
+		schemas := mappingValue(mappingValue(root, "components"), "schemas")
+		props := mappingValue(mappingValue(schemas, "OutboundAIRouteList"), "properties")
+		if field := mappingValue(props, "task_outcomes_enabled"); field != nil {
+			removed = append(removed, field)
+			deleteMappingKey(props, "task_outcomes_enabled")
+		}
+	}
+	if !v.AIComparisons {
+		removed = append(removed, hideAIComparisonFields(root)...)
 	}
 	if !v.RealtimePreview {
 		removed = append(removed, hideRealtimePreviewFields(root)...)
@@ -180,6 +266,36 @@ func FilterSpec(raw []byte, hide func(path string) bool, v Visibility) []byte {
 }
 
 var operationMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+
+// sharedPathOperations names operations that live on a path another
+// capability owns, keyed "METHOD /path", with a path of the capability they
+// belong to. The catalog decides visibility per path, so these follow that
+// path's decision instead of the shared one: analytics ingest is a feature
+// flags operation on /v1/events, whose GET is the dashboard's update stream.
+var sharedPathOperations = map[string]string{
+	"OPTIONS /v1/events": "/v1/runtime/flags",
+	"POST /v1/events":    "/v1/runtime/flags",
+}
+
+// hideSharedPathOperations deletes the operations of item whose own
+// capability hide reports, returning the deleted operations.
+func hideSharedPathOperations(template string, item *yaml.Node, hide func(string) bool) []*yaml.Node {
+	if hide == nil {
+		return nil
+	}
+	var removed []*yaml.Node
+	for _, method := range operationMethods {
+		owner, ok := sharedPathOperations[strings.ToUpper(method)+" "+template]
+		if !ok || !hide(owner) {
+			continue
+		}
+		if op := mappingValue(item, method); op != nil {
+			removed = append(removed, op)
+			deleteMappingKey(item, method)
+		}
+	}
+	return removed
+}
 
 // hideRealtimePreview deletes the realtime preview's operations from a path
 // item and the retained delivery value from the released publish route,
@@ -241,10 +357,36 @@ func hideRealtimePreviewFields(root *yaml.Node) []*yaml.Node {
 func hideNativePostgresFields(root *yaml.Node) []*yaml.Node {
 	schemas := mappingValue(mappingValue(root, "components"), "schemas")
 	var removed []*yaml.Node
+	paths := mappingValue(root, "paths")
+	for _, path := range []string{
+		"/v1/projects/{slug}/environments/{environment}/promotion-preview",
+		"/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview",
+	} {
+		params := mappingValue(mappingValue(mappingValue(paths, path), "get"), "parameters")
+		if params == nil || params.Kind != yaml.SequenceNode {
+			continue
+		}
+		params.Content = slices.DeleteFunc(params.Content, func(param *yaml.Node) bool {
+			name := mappingValue(param, "name")
+			if name != nil && name.Value == "backup_max_age" {
+				removed = append(removed, param)
+				return true
+			}
+			return false
+		})
+	}
+
 	for schema, fields := range map[string][]string{
-		"ManagedPostgresDatabase":               {"masked_branch"},
-		"ResourceStatus":                        {"storage", "maintenance", "backup", "replica"},
-		"RestoreManagedPostgresDatabaseRequest": {"region"},
+		"ManagedPostgresDatabase":                    {"masked_branch"},
+		"ProjectEnvironmentResponse":                 {"promotion_backup_policy", "promotion_backup_warn_before_seconds"},
+		"ProjectEnvironmentPromotionPreviewResponse": {"promotion_backup_policy"},
+		"ProjectEnvironmentPromotionStatusResponse":  {"backup_receipt"},
+		"UpdateProjectEnvironmentRequest":            {"promotion_backup_max_age_seconds", "promotion_backup_warn_before_seconds"},
+		"Problem":                                    {"promotion_backup_gate"},
+		"ProjectPromotionPostgresRecovery":           {"backup_max_age_seconds"},
+		"ProjectPromotionRecoveryDatabase":           {"backup_check"},
+		"ResourceStatus":                             {"storage", "maintenance", "backup", "replica"},
+		"RestoreManagedPostgresDatabaseRequest":      {"region"},
 	} {
 		properties := mappingValue(mappingValue(schemas, schema), "properties")
 		for _, field := range fields {
@@ -253,6 +395,13 @@ func hideNativePostgresFields(root *yaml.Node) []*yaml.Node {
 				deleteMappingKey(properties, field)
 			}
 		}
+	}
+	if updates := mappingValue(schemas, "UpdateProjectEnvironmentRequest"); mappingValue(updates, "minProperties") != nil {
+		deleteMappingKey(updates, "minProperties")
+		updates.Content = append(updates.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Value: "required"},
+			&yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Value: "protected"}}},
+		)
 	}
 	for _, name := range []string{"CreateManagedPostgresBindingRequest", "ManagedPostgresBinding", "ManagedPostgresCapabilities", "ManagedPostgresCutoverMember"} {
 		if body := mappingValue(schemas, name); body != nil {

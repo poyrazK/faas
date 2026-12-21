@@ -41,6 +41,10 @@ const (
 	// neond seals and opens them on the control plane; apid, which asks
 	// neond to call Neon, never holds the identity.
 	Neon Domain = "neon"
+	// Consumer holds API consumers' upstream credentials for sold MCP
+	// servers (ADR-20261206150000). apid seals with the recipient alone;
+	// only secretd on the control plane opens a value, per call.
+	Consumer Domain = "consumer"
 
 	// Dedicated identities that predate the registry (ADR-1737, ADR
 	// 20261016151947, ADR-1591). They are listed so every sealed column has
@@ -150,6 +154,15 @@ var registry = []Spec{
 		// apid to the fleet recipient, opened by vmmd to register a
 		// session's VM with the agent egress gateway.
 		cols("sandbox_egress_proxies", "sealed_url"),
+		// ADR-20261208174206 §6: a session's brokered credentials and its
+		// broker CA key, sealed by apid to the fleet recipient (a group
+		// value inside it resealed by secretd), opened by vmmd to register
+		// the session's VM with the agent egress gateway's broker.
+		cols("sandbox_sessions", "credentials_sealed"),
+		// ADR-20261204214006 §4: a database task's console login, sealed by
+		// apid to the runtime domain as binding credentials are, delivered
+		// by schedd and opened by vmmd as the task VM's only secret.
+		cols("postgres_database_tasks", "credential_ciphertext"),
 	)},
 	{Domain: Outbound, Readers: []string{"outboundd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("outbound_integration_credentials", "authorization_sealed"),
@@ -200,6 +213,11 @@ var registry = []Spec{
 	{Domain: Neon, Readers: []string{"neond"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("neon_project_keys", "sealed_key"),
 	)},
+	// Consumer upstream credentials (ADR-20261206150000 §2). secretd is the
+	// only reader; the table is new, so there is no fleet copy.
+	{Domain: Consumer, Readers: []string{"secretd"}, Roles: cpOnly, Wired: true, Columns: join(
+		cols("consumer_credentials", "sealed_value"),
+	)},
 	{Domain: Storage, Readers: []string{"s3-gatewayd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("object_storage_s3_credentials", "secret_sealed"),
 		// Short-lived workload credentials (ADR-20261122191423); new
@@ -231,12 +249,26 @@ var registry = []Spec{
 	// (Pipeline).
 	{Domain: Account, Readers: []string{"apid", "apid-clone-worker", "apid-data-pipeline-worker"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("accounts", "mfa_secret_encrypted"),
+		// ADR-20261209093623: the per-account key of customer-user digests.
+		cols("account_subject_keys", "key_sealed"),
 		cols("tool_oauth_connections", "credentials_ciphertext"),
 		cols("tool_oauth_authorizations", "flow_ciphertext"),
 		cols("hosted_task_source_intents", "ciphertext"),
+		cols("sandbox_job_secrets", "ciphertext"),
 		// apid seals a managed workflow's plan and its workflow worker
 		// opens it; schedd never reads it.
 		cols("agent_execution_workflows", "sealed_plan"),
+		// Hosted tool bodies are opened only by apid. Queue replay can
+		// include validation details, so its receipt is sealed as well.
+		cols("agent_handoffs", "request_body", "result_body"),
+		cols("agent_human_inputs", "definition", "answer"),
+		cols("agent_inbox_payloads", "body"),
+		cols("agent_mcp_actions", "sealed_request", "sealed_result"),
+		cols("agent_webhook_receipts", "event_body"),
+		cols("agent_queue_calls", "receipt"),
+		cols("agent_work_checkpoints", "state_data"),
+		cols("agent_work_contracts", "result_schema", "validation_errors"),
+		cols("agent_work_items", "result_data"),
 		// apid wraps each immutable Run object key; schedd receives only scoped
 		// delegated data keys inside its Delivery envelope (ADR 20261114030000).
 		cols("execution_files", "sealed_key"),
@@ -245,6 +277,7 @@ var registry = []Spec{
 		// apid keeps the Data API's MCP server key to relay agent requests
 		// (ADR-20261129150000); the runtime only ever sees its hash.
 		cols("data_api_mcp_keys", "sealed_key"),
+		cols("data_api_mcp_environment_keys", "sealed_key"),
 		cols("inbound_webhook_endpoints", "signing_secret_sealed", "previous_signing_secret_sealed"),
 		cols("gitlab_oauth_connections", "credentials_sealed"),
 		cols("issue_slack_installations", "token_sealed"),
@@ -307,14 +340,53 @@ var PlaintextSecretColumns = []Column{
 	{Table: "github_webhook_secrets", Name: "secret_value"},
 }
 
+// CallerKeyEncryptedColumns hold ciphertext encrypted by the service with a
+// key derived from a caller-supplied secret that is never persisted.
+var CallerKeyEncryptedColumns = []Column{
+	{Table: "object_download_batch_receipts", Name: "sealed_parts"},
+}
+
 // NonSecretColumns hold binary data that does not require a seal domain.
 var NonSecretColumns = []Column{
+	// SHA-256 digests used for replay and lease identity checks.
+	{Table: "agent_lock_calls", Name: "request_hash"},
+	{Table: "agent_memory_calls", Name: "request_hash"},
+	{Table: "agent_object_import_batches", Name: "request_sha256"},
+	{Table: "agent_postgres_exports", Name: "request_sha256"},
+	{Table: "agent_queue_calls", Name: "request_hash"},
+	{Table: "agent_queue_calls", Name: "lease_fingerprint"},
+	{Table: "agent_result_calls", Name: "request_hash"},
+	{Table: "agent_worker_pool_calls", Name: "request_hash"},
+	{Table: "hosted_agent_approval_threads", Name: "scope_sha256"},
+	// Lease status, memory revision (no value) and pool capacity counters.
+	{Table: "agent_lock_calls", Name: "result"},
+	{Table: "agent_memory_calls", Name: "receipt"},
+	{Table: "agent_worker_pool_calls", Name: "receipt"},
+	// Artifact receipts carry bounded status, IDs, counts and digests.
+	{Table: "agent_object_import_batches", Name: "items"},
+	{Table: "agent_postgres_exports", Name: "receipt"},
+	// Producer/issuer identity and wait selectors. A wait, cancellation or
+	// replay receipt carries job IDs and counts only, never worker output.
+	{Table: "agent_queue_calls", Name: "routing"},
+	{Table: "agent_result_calls", Name: "routing"},
+	{Table: "agent_result_calls", Name: "receipt"},
+	// capture_agent_platform_event projects allowlisted, bounded scalar
+	// resource metadata from trusted platform producers (including object keys).
+	{Table: "agent_platform_receipts", Name: "event_body"},
+	// These lookup IDs and fingerprints are domain-separated HMAC digests.
+	// The recovery token used to derive them is never persisted.
+	{Table: "object_download_batch_receipts", Name: "fingerprint"},
+	{Table: "object_download_batch_receipts", Name: "request_id"},
+	{Table: "object_download_batch_releases", Name: "request_id"},
 	// Only a SHA-256 digest of the short-lived grant is persisted.
 	{Table: "response_cache_check_grants", Name: "digest"},
 	// These payloads contain anonymous, cache-eligible public responses.
 	{Table: "response_cache_preparations", Name: "payload"},
 	{Table: "response_cache_publication_undo", Name: "payload"},
 	{Table: "response_cache_publications", Name: "payload"},
+	// Only a SHA-256 digest of a consumer team invite token is persisted;
+	// the token itself goes to the invitee once and is never stored.
+	{Table: "api_consumer_members", Name: "invite_token_hash"},
 }
 
 // All returns every domain in registry order.

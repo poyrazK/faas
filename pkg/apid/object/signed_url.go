@@ -1,6 +1,8 @@
 package object
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -14,7 +16,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request, acct state.Account, req objectstorage.SignRequest) {
+func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request, acct state.Account,
+	req objectstorage.SignRequest, recovery *api.ObjectRecoveryReadProof,
+) {
 	if !s.ObjectStorageEnabled() {
 		BucketProblem(w, ErrObjectStorageDisabled)
 		return
@@ -39,7 +43,7 @@ func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request
 		BucketProblem(w, objectstorage.ErrUnsupported)
 		return
 	}
-	if req.ChecksumMode != "" {
+	if req.ChecksumMode != "" && req.PartNumber == nil {
 		backend := s.controlBucketBackend(b)
 		if !backend.VerifiedDownloadSHA256 || req.VerifyMultipart && !backend.VerifiedMultipartDownloadSHA256 ||
 			req.ResumeRange != nil && !backend.ResumableVerifiedDownloads {
@@ -53,30 +57,27 @@ func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	var nativeVersion string
-	if req.VersionID != "" {
-		if _, capable := provider.(objectstorage.VersionReadPresigner); !capable {
-			BucketProblem(w, objectstorage.ErrUnsupported)
-			return
-		}
-		refs, capable := s.Host.Store().(state.ObjectVersionReferenceStore)
-		if !capable {
-			BucketProblem(w, objectstorage.ErrUnavailable)
-			return
-		}
-		nativeVersion, err = refs.ResolveObjectVersion(r.Context(), b.AccountID, b.ID, req.Key, req.VersionID)
-		if err != nil {
-			BucketProblem(w, err)
-			return
-		}
+	nativeVersion, err := s.resolveSignedDownloadVersion(r.Context(), b, provider, req.Key, req.VersionID)
+	if err != nil {
+		BucketProblem(w, err)
+		return
+	}
+	if len(r.Header.Values(api.ObjectDownloadPartProofHeader)) != 0 && req.PartNumber == nil {
+		BucketProblem(w, objectstorage.ErrInvalid)
+		return
+	}
+	if recovery != nil {
+		s.issueReplicaRecoveryRead(w, r, b, req, *recovery)
+		return
 	}
 	var manifest *api.ObjectMultipartDownloadChecksum
 	if req.VerifyMultipart {
-		manifest, err = s.multipartDownloadChecksum(r.Context(), b, provider, req, nativeVersion)
+		layout, err := s.multipartDownloadLayout(r.Context(), b, provider, req, nativeVersion)
 		if err != nil {
 			BucketProblem(w, err)
 			return
 		}
+		manifest = layout.manifest
 		if req.ResumeRange != nil && !validMultipartDownloadResume(manifest, *req.ResumeRange) {
 			BucketProblem(w, objectstorage.ErrPreconditionFailed)
 			return
@@ -84,7 +85,12 @@ func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request
 		// Grant composite reads only after verifying the provider's part layout.
 		req.VerifyMultipart = manifest != nil
 	}
-	out, err := s.issueBucketObjectCapability(r, b, req, permission, nil)
+	downloadPart, err := s.signedDownloadPart(r, b, provider, req, nativeVersion)
+	if err != nil {
+		BucketProblem(w, err)
+		return
+	}
+	out, err := s.issueBucketObjectCapability(r, b, req, permission, downloadPart, downloadPart != nil && len(r.Header.Values(api.ObjectDownloadPartProofHeader)) != 0, nil)
 	if err != nil {
 		BucketProblem(w, err)
 		return
@@ -93,38 +99,124 @@ func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
+func (s *Service) issueReplicaRecoveryRead(w http.ResponseWriter, r *http.Request, b state.ObjectBucket,
+	req objectstorage.SignRequest, proof api.ObjectRecoveryReadProof,
+) {
+	store, ok := s.Host.Store().(state.ReplicaRecoveryURLStore)
+	principal, authenticated := httpkit.PrincipalFrom(r)
+	if !ok || !authenticated {
+		BucketProblem(w, objectstorage.ErrUnavailable)
+		return
+	}
+	actor := "dashboard:" + principal.Acct.ID
+	if principal.Key != nil {
+		actor = "api:" + principal.Key.ID
+	}
+	credential, _, secret, err := s.prepareObjectURLCredential(r, b, req, state.ObjectBucketPermissionRead)
+	if err != nil {
+		BucketProblem(w, err)
+		return
+	}
+	out, err := s.presignBucketObjectCredential(r, b, credential, secret)
+	if err != nil {
+		BucketProblem(w, err)
+		return
+	}
+	if err := store.IssueReplicaRecoveryURL(r.Context(), credential, b.AppID, actor, proof, s.Host.ObjectStorage().Accounting); err != nil {
+		BucketProblem(w, err)
+		return
+	}
+	httpkit.WriteJSON(w, http.StatusOK, api.ObjectRecoverySignedRequest{ObjectSignedRequest: api.ObjectSignedRequest(out), AuditID: credential.ID})
+}
+
+func (s *Service) signedDownloadPart(r *http.Request, bucket state.ObjectBucket, provider objectstorage.Provider, req objectstorage.SignRequest, nativeVersion string) (*state.ObjectURLDownloadPart, error) {
+	if req.PartNumber == nil {
+		return nil, nil
+	}
+	if !s.supportsSignedDownloadParts(bucket, provider, nativeVersion != "") {
+		return nil, objectstorage.ErrUnsupported
+	}
+	proofs := r.Header.Values(api.ObjectDownloadPartProofHeader)
+	resume := req.PartResumeRange
+	if len(proofs) > 1 || resume != nil && len(proofs) == 0 {
+		return nil, objectstorage.ErrInvalid
+	}
+	if resume != nil && !s.supportsDownloadPartRange(bucket) {
+		return nil, objectstorage.ErrUnsupported
+	}
+	if len(proofs) != 0 {
+		part, err := verifyObjectDownloadPartProof(s.Host.HostHMACKey(), bucket, req, nativeVersion, proofs[0], time.Now())
+		if resume == nil || !errors.Is(err, errObjectDownloadPlanUnavailable) {
+			if err == nil && resume != nil && !part.AllowsResumeRange(*resume) {
+				return nil, objectstorage.ErrInvalid
+			}
+			return part, err
+		}
+		// On a different API replica, recheck the pinned part at the provider.
+	}
+	if err := s.CustomerObjectRequestRecorder(bucket)(r.Context()); err != nil {
+		return nil, err
+	}
+	req.PartResumeRange = nil
+	part, err := objectstorage.ReadObjectDownloadPart(r.Context(), provider, bucket.PhysicalName, req, nativeVersion)
+	if err != nil {
+		return nil, err
+	}
+	if resume != nil && (*req.PartNumber > part.PartsCount || !part.AllowsResumeRange(*resume)) {
+		return nil, objectstorage.ErrInvalid
+	}
+	return &part, nil
+}
+
 // IssueJobArtifactReadCapability issues an exact-key GET through the metered gateway.
 // The caller must have already authorized read access to this ready bucket.
 func (s *Service) IssueJobArtifactReadCapability(r *http.Request, b state.ObjectBucket, req objectstorage.SignRequest, artifact state.ObjectURLJobArtifact) (objectstorage.SignedRequest, error) {
 	if req.Method != http.MethodGet {
 		return objectstorage.SignedRequest{}, objectstorage.ErrInvalid
 	}
-	return s.issueBucketObjectCapability(r, b, req, state.ObjectBucketPermissionRead, &artifact)
+	return s.issueBucketObjectCapability(r, b, req, state.ObjectBucketPermissionRead, nil, false, &artifact)
 }
 
 // The caller has authenticated and authorized the exact bucket before issuing
 // this short-lived gateway capability.
-func (s *Service) issueBucketObjectCapability(r *http.Request, b state.ObjectBucket, req objectstorage.SignRequest, permission string, artifact *state.ObjectURLJobArtifact) (objectstorage.SignedRequest, error) {
-	store, ok := s.Host.Store().(state.ObjectURLCapabilityStore)
-	if !ok {
-		return objectstorage.SignedRequest{}, objectstorage.ErrUnavailable
-	}
+func (s *Service) issueBucketObjectCapability(r *http.Request, b state.ObjectBucket, req objectstorage.SignRequest, permission string, downloadPart *state.ObjectURLDownloadPart, singleUse bool, artifact *state.ObjectURLJobArtifact) (objectstorage.SignedRequest, error) {
 	c, receipt, secret, err := s.prepareObjectURLCredential(r, b, req, permission)
 	if err != nil {
 		return objectstorage.SignedRequest{}, err
 	}
+	c.URL.DownloadPart = downloadPart
+	c.URL.SingleUseDownload = singleUse
 	c.URL.JobArtifact = artifact
-	c, receipt, err = store.IssueObjectURLCredential(r.Context(), c, receipt, s.Host.ObjectStorage().Accounting)
+	return s.issuePreparedObjectURL(r.Context(), b, c, receipt, secret)
+}
+
+func (s *Service) issuePreparedObjectURL(ctx context.Context, b state.ObjectBucket, c state.ObjectS3Credential, receipt state.ObjectUploadCompletion, secret string) (objectstorage.SignedRequest, error) {
+	store, ok := s.Host.Store().(state.ObjectURLCapabilityStore)
+	if !ok {
+		return objectstorage.SignedRequest{}, objectstorage.ErrUnavailable
+	}
+	now := c.URL.ExpiresAt.Add(-time.Duration(c.URL.Request.ExpiresIn) * time.Second)
+	if c.PostgresBackupURL() && c.URL.Request.Method == http.MethodPut {
+		// The SigV4 URL must start within its ordinary TTL. Keep the
+		// underlying credential alive while the authorized PUT is staged.
+		c.URL.ExpiresAt = c.URL.ExpiresAt.Add(api.ObjectPostgresBackupTransferTimeout)
+	}
+	c, receipt, err := store.IssueObjectURLCredential(ctx, c, receipt, s.Host.ObjectStorage().Accounting)
 	if err != nil {
 		return objectstorage.SignedRequest{}, err
 	}
-	now := c.URL.ExpiresAt.Add(-time.Duration(c.URL.Request.ExpiresIn) * time.Second)
-	out, err := objectstorage.PresignPublicObject(r.Context(), s.Host.ObjectStorage().PublicEndpoint, s.Host.ObjectStorage().PublicRegion, b.Name, c.AccessKeyID, secret, objectstorage.SignRequest(c.URL.Request), now)
+	out, err := objectstorage.PresignPublicObject(ctx, s.Host.ObjectStorage().PublicEndpoint, s.Host.ObjectStorage().PublicRegion, b.Name, c.AccessKeyID, secret, objectstorage.SignRequest(c.URL.Request), now)
 	if err != nil {
 		return objectstorage.SignedRequest{}, err
 	}
 	out.UploadID = receipt.ID
 	return out, nil
+}
+
+func (s *Service) presignBucketObjectCredential(r *http.Request, b state.ObjectBucket, c state.ObjectS3Credential, secret string) (objectstorage.SignedRequest, error) {
+	now := c.URL.ExpiresAt.Add(-time.Duration(c.URL.Request.ExpiresIn) * time.Second)
+	registry := s.Host.ObjectStorage()
+	return objectstorage.PresignPublicObject(r.Context(), registry.PublicEndpoint, registry.PublicRegion, b.Name, c.AccessKeyID, secret, objectstorage.SignRequest(c.URL.Request), now)
 }
 
 func (s *Service) prepareObjectURLCredential(r *http.Request, b state.ObjectBucket, req objectstorage.SignRequest, permission string) (state.ObjectS3Credential, state.ObjectUploadCompletion, string, error) {

@@ -2,7 +2,6 @@ package mcpmanagement
 
 import (
 	"encoding/json"
-	"github.com/onebox-faas/faas/pkg/api"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 type environmentFixture struct {
@@ -23,7 +24,11 @@ type environmentFixture struct {
 	commits                              map[string]string
 	approved                             bool
 	approvalFailure                      bool
+	approvalProblem                      *api.Problem
 	reviewRequests, approvalPolls        int
+	postgresRecovery                     *api.ProjectPromotionPostgresRecovery
+	backupMaxAge                         string
+	promotionBackupGate                  *api.ProjectPromotionBackupGate
 }
 
 func newEnvironmentFixture(t *testing.T) (*environmentFixture, *httptest.Server) {
@@ -49,6 +54,10 @@ func (f *environmentFixture) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(403)
 			return
 		}
+		if f.approvalProblem != nil {
+			api.WriteProblem(w, f.approvalProblem)
+			return
+		}
 		if f.approvalFailure {
 			api.WriteProblem(w, api.NewProblem(403, api.CodeBrowserApprovalUnavailable, "Rejected private-poll-code", "private-human-approval"))
 			return
@@ -58,6 +67,12 @@ func (f *environmentFixture) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(api.ProjectEnvironmentApprovalResponse{ApprovalToken: "private-human-approval", Environment: "production", TokenKind: "promotion", ExpiresAt: time.Now().Add(time.Minute).Format(time.RFC3339)})
+		return
+	}
+	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/promote") && f.promotionBackupGate != nil {
+		problem := api.NewProblem(http.StatusConflict, api.CodePromotionBackupRequired, "Backup required", "Wait for verification and retry the same promotion.")
+		problem.PromotionBackupGate = f.promotionBackupGate
+		api.WriteProblem(w, problem)
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -114,7 +129,8 @@ func (f *environmentFixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(api.ProjectEnvironmentResponse{ID: id, ProjectID: f.projectID, Slug: slug, Protected: f.protected && slug == "production"})
 	case "/v1/projects/shop/environments/production/promotion-preview":
-		_ = json.NewEncoder(w).Encode(api.ProjectEnvironmentPromotionPreviewResponse{ProjectSlug: "shop", FromEnvironment: "staging", ToEnvironment: "production", CanPromote: true, ApprovalRequired: f.protected, PromotionHash: f.hash, PromotionToken: "exact-preview-token", Changes: []api.ProjectEnvironmentPromotionChange{{WorkloadSlug: "alpha", SourceDeploymentID: "source-release", TargetDeploymentID: "target-release"}}})
+		f.backupMaxAge = r.URL.Query().Get("backup_max_age")
+		_ = json.NewEncoder(w).Encode(api.ProjectEnvironmentPromotionPreviewResponse{ProjectSlug: "shop", FromEnvironment: "staging", ToEnvironment: "production", CanPromote: true, ApprovalRequired: f.protected, PromotionHash: f.hash, PromotionToken: "exact-preview-token", PostgresRecovery: f.postgresRecovery, Changes: []api.ProjectEnvironmentPromotionChange{{WorkloadSlug: "alpha", SourceDeploymentID: "source-release", TargetDeploymentID: "target-release"}}})
 	case "/v1/projects/shop/environments/production/releases":
 		rows := []api.ProjectEnvironmentReleaseWorkloadResponse{{WorkloadSlug: "alpha", DeploymentID: "target-release"}}
 		if f.extra {
@@ -357,5 +373,133 @@ func TestEnvironmentApprovalReflectionIsRedacted(t *testing.T) {
 	err := redactApprovalError(original, secret)
 	if strings.Contains(err.Error(), secret) || original.Problem.Detail != "reflected "+secret {
 		t.Fatal("approval reflection leaked or changed the original API error")
+	}
+}
+
+func TestEnvironmentPromotionPostgresRecoveryConsent(t *testing.T) {
+	for _, tc := range []struct {
+		name, scope, environment, app string
+		visible                       bool
+	}{
+		{"postgres reader", api.ScopeManagedPostgresRead, "production", "app-one", true},
+		{"admin", api.ScopeAdmin, "production", "app-one", true},
+		{"release reader", "", "production", "app-one", false},
+		{"different environment", api.ScopeManagedPostgresRead, "staging", "app-one", false},
+		{"different workload", api.ScopeManagedPostgresRead, "production", "app-other", false},
+		{"missing binding", api.ScopeManagedPostgresRead, "production", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, b := newEnvironmentFixture(t)
+			row := api.ProjectPromotionRecoveryDatabase{
+				DatabaseID: "db-production", LatestRunID: "run-production", NeedsAttention: true,
+				BackupCheck: &api.ManagedPostgresBackupCheck{
+					DatabaseID: "db-production", Status: "unverified", Code: "backup_verification_missing",
+					Detail: "The latest delivery has no passing verification.", EvaluatedAt: time.Now(), MaxAgeSeconds: 86400,
+					LatestArchiveID: "archive-new", Action: &api.ManagedPostgresRecoveryAction{
+						DatabaseID: "db-production", Code: "read", CommandArgs: []string{"gregale", "postgres", "backup", "status", "db-production", "--json"},
+					},
+				},
+			}
+			if tc.app != "" {
+				row.Bindings = []api.ProjectPromotionRecoveryBinding{{WorkloadSlug: "alpha", AppID: tc.app, EnvironmentKey: "DATABASE_URL"}}
+			}
+			f.mu.Lock()
+			f.protected = true
+			f.postgresRecovery = &api.ProjectPromotionPostgresRecovery{
+				Environment: tc.environment, BackupMaxAgeSeconds: 86400, Status: "attention", Code: "postgres_recovery_needs_attention",
+				Databases: []api.ProjectPromotionRecoveryDatabase{row},
+			}
+			f.mu.Unlock()
+			opts := environmentTestOptions(b, true)
+			opts.Capabilities = []string{api.ScopeAppsRead, api.ScopeProjectEnvironmentRead, tc.scope}
+			cs, ctx := connectConfiguredTestServer(t, b, opts, "2026-07-28")
+			args := environmentPlanArgs()
+			args["backup_max_age"] = "24h"
+			plan := callTool(t, ctx, cs, "gregale_plan_environment_promotion", args, false)
+			f.mu.Lock()
+			age := f.backupMaxAge
+			f.mu.Unlock()
+			if age != "24h0m0s" {
+				t.Fatalf("preview backup duration = %q", age)
+			}
+			if string(plan["promotion_hash"]) != `"`+f.hash+`"` || string(plan["approval_required"]) != "true" {
+				t.Fatalf("advisory changed the plan identity: %+v", plan)
+			}
+			raw, visible := plan["postgres_recovery"]
+			if visible != tc.visible {
+				t.Fatalf("recovery visibility = %t, want %t: %s", visible, tc.visible, raw)
+			}
+			if !visible {
+				return
+			}
+			var report api.ProjectPromotionPostgresRecovery
+			if err := json.Unmarshal(raw, &report); err != nil {
+				t.Fatal(err)
+			}
+			if report.Environment != "production" || len(report.Databases) != 1 || report.Databases[0].LatestRunID != row.LatestRunID {
+				t.Fatalf("unexpected recovery advisory: %s", raw)
+			}
+			got := report.Databases[0].BackupCheck
+			if report.BackupMaxAgeSeconds != 86400 || got == nil || got.Passed || got.Status != "unverified" ||
+				got.LatestArchiveID != "archive-new" || got.Action == nil || got.Action.DatabaseID != row.DatabaseID {
+				t.Fatalf("unexpected backup advisory: %s", raw)
+			}
+		})
+	}
+}
+
+func TestEnvironmentPromotionBackupPolicyRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name, scope, bindingApp string
+		visible                 bool
+	}{
+		{"consented reader", api.ScopeManagedPostgresRead, "app-one", true},
+		{"deploy only", "", "app-one", false},
+		{"unconsented binding", api.ScopeManagedPostgresRead, "app-other", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, b := newEnvironmentFixture(t)
+			f.mu.Lock()
+			f.protected = true
+			f.promotionBackupGate = &api.ProjectPromotionBackupGate{
+				Policy: api.ProjectPromotionBackupPolicy{Revision: 1, MaxAgeSeconds: 86400}, Status: "blocked",
+				Blockers: []api.ProjectPromotionBackupBlocker{{
+					DatabaseID: "db-production", Status: "unverified", Code: "backup_verification_missing",
+					Bindings: []api.ProjectPromotionRecoveryBinding{{WorkloadSlug: "alpha", AppID: tc.bindingApp}},
+				}},
+			}
+			f.mu.Unlock()
+			opts := environmentTestOptions(b, true)
+			opts.Capabilities = []string{api.ScopeAppsRead, api.ScopeProjectEnvironmentRead, api.ScopeDeployWrite, tc.scope}
+			cs, ctx := connectConfiguredTestServer(t, b, opts, "2026-07-28")
+			plan := callTool(t, ctx, cs, "gregale_plan_environment_promotion", environmentPlanArgs(), false)
+			id := environmentPlanID(t, plan)
+			args := map[string]any{"plan_id": id, "approval_token": "private-existing-test-approval"}
+			blocked := callTool(t, ctx, cs, "gregale_apply_environment_promotion", args, true)
+			raw, err := json.Marshal(blocked)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var refusal ToolError
+			if err := json.Unmarshal(raw, &refusal); err != nil {
+				t.Fatal(err)
+			}
+			gate := refusal.PromotionBackupGate
+			if refusal.Code != api.CodePromotionBackupRequired || refusal.Outcome != "refused" || refusal.Recovery.Action != "retry_same_plan" ||
+				refusal.Recovery.Arguments["plan_id"] != id || gate == nil || gate.Policy.MaxAgeSeconds != 86400 ||
+				(len(gate.Blockers) != 0) != tc.visible || strings.Contains(string(raw), "private-existing-test-approval") ||
+				strings.Contains(string(raw), "db-production") != tc.visible {
+				t.Fatalf("unexpected scoped recovery: %s", raw)
+			}
+			f.mu.Lock()
+			f.promotionBackupGate = nil
+			f.mu.Unlock()
+			callTool(t, ctx, cs, "gregale_apply_environment_promotion", map[string]any{"plan_id": id}, false)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.writes != 1 || len(f.bodies) != 1 || !strings.Contains(f.bodies[0], "private-existing-test-approval") {
+				t.Fatalf("retry failed to reuse approval: writes=%d", f.writes)
+			}
+		})
 	}
 }

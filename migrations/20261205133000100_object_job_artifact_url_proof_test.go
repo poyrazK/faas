@@ -14,6 +14,7 @@ func TestObjectJobArtifactURLProofMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	const get = `{"method":"GET","key":"job","expires_in":60`
+	const part = `,"version_id":"c7956389-7e8b-4718-bba3-cdc03ced935d","part_number":1,"download_part":{"offset":0,"size_bytes":3,"object_size_bytes":3,"parts_count":1}`
 	digest := strings.Repeat("a", 64)
 	proof := func(size, sha string) string {
 		return `,"job_artifact":{"size_bytes":` + size + `,"sha256":"` + sha + `"}`
@@ -25,6 +26,8 @@ func TestObjectJobArtifactURLProofMigration(t *testing.T) {
 		{"ordinary GET", get + "}", true},
 		{"empty artifact", get + proof("0", digest) + "}", true},
 		{"maximum artifact", get + proof("67108864", digest) + "}", true},
+		{"versioned part", get + part + "}", true},
+		{"artifact proof on a part", get + part + proof("3", digest) + "}", false},
 		{"oversize artifact", get + proof("67108865", digest) + "}", false},
 		{"fractional size", get + proof("1.5", digest) + "}", false},
 		{"null size", get + proof("null", digest) + "}", false},

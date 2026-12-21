@@ -3,13 +3,13 @@ from uuid import UUID
 
 import pytest
 
-from faas_sdk.preview.api.projects import (
+from gregale.preview.api.projects import (
     get_environment_rollback_receipt,
     get_org_environment_rollback_receipt,
     rollback_project_environment_promotion,
     rollback_org_project_environment_promotion,
 )
-from faas_sdk.preview.models.environment_rollback_receipt import EnvironmentRollbackReceipt
+from gregale.preview.models.environment_rollback_receipt import EnvironmentRollbackReceipt
 
 
 @pytest.mark.parametrize("company", [False, True])

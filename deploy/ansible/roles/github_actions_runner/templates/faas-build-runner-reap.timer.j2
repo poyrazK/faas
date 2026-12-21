@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/github_actions_runner).
+[Unit]
+Description=Reap orphaned Go processes of {{ faas_runner_service }} every 5 minutes
+
+[Timer]
+OnBootSec=5m
+OnUnitActiveSec=5m
+Unit=faas-build-runner-reap.service
+
+[Install]
+WantedBy=timers.target

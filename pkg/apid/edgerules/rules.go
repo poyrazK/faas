@@ -726,6 +726,7 @@ func ActionFromBody(kind string, raw json.RawMessage) state.EdgeRuleAction {
 				Issuer: a.Issuer, Audience: a.Audience, JWKSURL: a.JWKSURL,
 				Algorithms: a.Algorithms, RequiredClaims: a.RequiredClaims,
 				PlatformTenantExternalRefClaim: a.PlatformTenantExternalRefClaim,
+				PlatformTenantUnresolved:       a.PlatformTenantUnresolved,
 				MCP:                            a.MCP,
 				RequireExp:                     a.RequiresExp(),
 			}

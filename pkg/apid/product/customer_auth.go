@@ -48,6 +48,9 @@ func (s *Service) customerRealm(r *http.Request) (customerRealm, error) {
 	if !account.Active() {
 		return customerRealm{}, state.ErrProductAccess
 	}
+	if !s.OnFor(account.ID) {
+		return customerRealm{}, state.ErrNotFound
+	}
 	store, ok := s.Host.Store().(state.ProductControlStore)
 	if !ok || s.AuthOrigin == nil {
 		return customerRealm{}, customerAuthFailure{http.StatusServiceUnavailable}
@@ -421,7 +424,8 @@ func customerPermissionAllowed(w http.ResponseWriter, permissions api.ProductPer
 		permission == api.ProductPermissionViewBilling && permissions.ViewBilling ||
 		permission == api.ProductPermissionManagePlan && permissions.ManagePlan ||
 		permission == api.ProductPermissionManageTeam && permissions.ManageTeam ||
-		permission == api.ProductPermissionManageBilling && permissions.ManageBilling
+		permission == api.ProductPermissionManageBilling && permissions.ManageBilling ||
+		permission == api.ProductPermissionManageKeys && permissions.ManageKeys
 	if !allowed {
 		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, "product_permission_denied", "Product permission required", "your workspace role does not allow this action; contact your product team"))
 	}
@@ -478,6 +482,9 @@ func (s *Service) CustomerStart(w http.ResponseWriter, r *http.Request, acct sta
 		return
 	}
 	req.App = r.PathValue("slug")
+	if !customerKeyFeatureAllowed(w, r, req.Feature) {
+		return
+	}
 	req, ok := s.resolveStart(w, r, acct, req)
 	if ok {
 		s.StartOperation(w, r, acct, req)

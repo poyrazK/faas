@@ -64,7 +64,7 @@ Commands:
   artifact     Publish or verify release-pinned shared artifacts (artifact publish|verify)
   compute-nodes  Compute-node state and release readiness (add|list|show|release-status|drain|activate|retire)
   instances    Authenticated instance recovery (force-park|force-cold-boot|force-restart|wait)
-  accounts     Authenticated tenant support and lifecycle controls (list|find|attention|show|360|activity|suspend|restore|revoke-sessions|reset-mfa|revert-email|make-org-owner|object-storage-ceiling|complimentary|abuse-hold|egress-flows)
+  accounts     Authenticated tenant support and lifecycle controls (list|find|attention|show|360|activity|suspend|restore|revoke-sessions|reset-mfa|revert-email|make-org-owner|object-storage-ceiling|complimentary|abuse-hold|close-sandboxes|egress-flows)
   support-access  Customer-granted support access (request|grants|status|deploy|retry|cancel|rollback|restart)
   billing      Operator billing catalog, credits, refunds, Postgres accounting, reconciliation, and webhook diagnostics
   config       Inspect and safely change hot runtime configuration (list|show|history|set|rollback)
@@ -78,6 +78,7 @@ Commands:
   obs           Operator incidents, evidence, context, health, fleet overview, and capacity (obs incidents|evidence|context|health|overview|capacity)
   debug         Operator-side smoke harness for the OTel spans writer (debug otel-smoke; ADR-127 PR-D)
   github        GitHub delivery + Check Run recovery and legacy webhook secrets (status|retry-delivery|retry-check|webhook-secret)
+  object-storage  Bucket catalog tools and multipart recovery (headroom|reconcile|hold|accept|multipart-recovery|retry-multipart)
   status        Publish incidents and maintenance (status incident|maintenance ...)
   release-acceptance  Mint and revoke short-lived production acceptance credentials
   journey-fixture  Mint and revoke short-lived keys of the Free/Hobby journey fixture accounts

@@ -70,6 +70,10 @@ func TestPostgresRestoreReadinessGetAndDoctor(t *testing.T) {
 					_, _ = w.Write([]byte(`{"id":"app-1","slug":"checkout","project_id":"project-1"}`))
 				case "/v1/apps/checkout/release-review":
 					_, _ = w.Write([]byte(`{"app_id":"app-1","scope":"default","serving_deployment_ids":[]}`))
+				case orgDB + "/restore-drill-runs/recovery-status":
+					// doctor reads drill recovery best-effort; an apid without
+					// the route leaves the restore evidence above unchanged.
+					http.NotFound(w, req)
 				default:
 					t.Errorf("unexpected read %s", req.URL)
 					http.NotFound(w, req)

@@ -42,21 +42,24 @@ var operationKinds = map[string]bool{"restart": true, "scale": true, "env": true
 
 type operationArgs struct {
 	App         string `json:"app" jsonschema:"Existing app slug"`
-	Project     string `json:"project,omitempty" jsonschema:"Project slug for a named environment"`
-	Environment string `json:"environment,omitempty" jsonschema:"Named environment; omit for default"`
-	Reason      string `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Project     string `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment string `json:"environment,omitempty" jsonschema:"Omit for default"`
+	Reason      string `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type scalePlanArgs struct {
-	App             string `json:"app"`
-	Project         string `json:"project,omitempty"`
-	Environment     string `json:"environment,omitempty"`
-	Reason          string `json:"reason"`
-	RAMMB           *int   `json:"ram_mb,omitempty"`
-	CPUMillicores   *int   `json:"cpu_millicores,omitempty"`
-	MaxConcurrency  *int   `json:"max_concurrency,omitempty"`
-	MinInstances    *int   `json:"min_instances,omitempty"`
-	PostgresPoolMax *int   `json:"postgres_pool_max,omitempty" jsonschema:"Total PostgreSQL connections per replica per bound database (1–1000), a preview assumption for a replica ceiling increase. Requires managed PostgreSQL read access."`
+	ExpectedCurrentDeploymentID string `json:"expected_current_deployment_id,omitempty" jsonschema:"Sole serving deployment from the incident. Include with expected_app_id."`
+	ExpectedAppID               string `json:"expected_app_id,omitempty" jsonschema:"Immutable app ID from incident capture. For named environments also include expected_environment_id."`
+	ExpectedEnvironmentID       string `json:"expected_environment_id,omitempty" jsonschema:"Immutable named environment ID from incident capture. Requires expected_app_id."`
+	App                         string `json:"app"`
+	Project                     string `json:"project,omitempty"`
+	Environment                 string `json:"environment,omitempty"`
+	Reason                      string `json:"reason"`
+	RAMMB                       *int   `json:"ram_mb,omitempty"`
+	CPUMillicores               *int   `json:"cpu_millicores,omitempty"`
+	MaxConcurrency              *int   `json:"max_concurrency,omitempty"`
+	MinInstances                *int   `json:"min_instances,omitempty"`
+	PostgresPoolMax             *int   `json:"postgres_pool_max,omitempty" jsonschema:"Total PostgreSQL connections per replica per bound database (1–1000), a preview assumption for a replica ceiling increase. Requires managed PostgreSQL read access."`
 }
 
 type configHistoryArgs struct {
@@ -87,13 +90,13 @@ func registerOperations(s *mcp.Server, m *management) {
 	register(s, m, "gregale_get_config", "Inspect variable names, latest configuration revision and guard status in the selected scope. No variable or secret values are returned.", m.getConfig)
 	register(s, m, "gregale_list_config_history", "List bounded configuration history and guard decisions without values.", m.listConfigHistory)
 	register(s, m, "gregale_plan_restart", "Review a fresh cold restart of the default app scope so current variables and secrets reach running processes. Native restart is app-wide; named-environment-only connections cannot use it.", m.planRestart)
-	register(s, m, "gregale_get_restart", "Inspect native durable restart processing by wake_id. Completion is separate from application health.", m.getRestart)
+	register(s, m, "gregale_get_restart", "Read restart processing by wake_id. Check health separately.", m.getRestart)
 	register(s, m, "gregale_plan_scale", "Review RAM, CPU, concurrency or warm-instance changes. With managed PostgreSQL read access, uses serving Data API pool reports or the postgres_pool_max override to estimate extra connections for a higher replica ceiling. Pins a native scaling revision and immutable target. Apply recovers the same request after interruption; native plan and residency limits apply.", m.planScale)
 	if m.hasCapability(api.ScopeEnvWrite) {
 		register(s, m, "gregale_plan_config_rollback", "Review restoring non-secret variables to an exact configuration revision. Secret values cannot be restored. Protected environments require their approved workflow.", m.planConfigRollback)
-		register(s, m, "gregale_plan_env_change", "Review setting non-secret variables in a consented default or named scope. Credential-like inputs are rejected. No secret-write scope is required; apply with gregale_apply_env_change.", m.planNativeEnvChange)
+		register(s, m, "gregale_plan_env_change", "Review non-secret variables for a consented environment. Apply with gregale_apply_env_change.", m.planNativeEnvChange)
 		if m.opts.AllowWrites {
-			registerTool(s, m, "gregale_apply_env_change", "Apply a reviewed non-secret configuration plan. All variables and one configuration revision commit atomically. Retry the same plan ID after an uncertain response to recover its original receipt.", false, m.applyOperation)
+			registerTool(s, m, "gregale_apply_env_change", "Apply reviewed variables atomically. Lost reply? Check gregale_get_action_outcome before retrying.", false, m.applyOperation)
 		}
 	}
 	if m.opts.AllowWrites {
@@ -168,6 +171,13 @@ func (m *management) getRestart(ctx context.Context, a restartStatusArgs) (any, 
 }
 
 func (m *management) planScale(ctx context.Context, a scalePlanArgs) (any, error) {
+	if a.Environment == "production" {
+		return nil, invalid("unsupported_scope", "production scaling requires a separate review of unscoped app settings")
+	}
+	if (a.ExpectedAppID != "" || a.ExpectedEnvironmentID != "" || a.ExpectedCurrentDeploymentID != "") &&
+		(a.ExpectedAppID == "" || a.ExpectedCurrentDeploymentID == "" || (a.Environment == "") != (a.ExpectedEnvironmentID == "")) {
+		return nil, invalid("invalid_argument", "include the captured app and serving deployment IDs and, only for a named environment, its environment ID")
+	}
 	if a.RAMMB == nil && a.CPUMillicores == nil && a.MaxConcurrency == nil && a.MinInstances == nil {
 		return nil, invalid("invalid_argument", "provide at least one scaling setting")
 	}
@@ -191,6 +201,9 @@ func (m *management) planScale(ctx context.Context, a scalePlanArgs) (any, error
 	if err != nil {
 		return nil, err
 	}
+	if a.ExpectedAppID != "" && (p.AppID != a.ExpectedAppID || p.EnvironmentID != a.ExpectedEnvironmentID) {
+		return nil, invalid("baseline_scope_changed", "the captured app or environment changed before scaling review")
+	}
 	before, err := m.client.GetAppScaling(ctx, p.App, p.Scope)
 	if err != nil {
 		return nil, err
@@ -208,6 +221,10 @@ func (m *management) planScale(ctx context.Context, a scalePlanArgs) (any, error
 	p.AgentBudget = m.previewScaling(ctx, p, a, before.Revision)
 	p.TrafficEffect = "Change selected app resource settings. Warm instances and increased resource sizes can increase usage charges; native quotas and residency rules remain enforced."
 	p.Operation.Changes = p.Operation.Request
+	p.ExpectedCurrentID = a.ExpectedCurrentDeploymentID
+	if err := m.checkScaleDeployment(ctx, p); err != nil {
+		return nil, err
+	}
 	saved, err := m.savePlan(p)
 	if err != nil || postgresCapacity == nil {
 		return saved, err
@@ -371,6 +388,12 @@ func (m *management) applyOperation(ctx context.Context, a applyArgs) (any, erro
 		if hex.EncodeToString(h[:]) != p.Operation.AppHash {
 			return nil, invalid("plan_stale", "app configuration changed; review a new plan")
 		}
+		// A failed preflight must not journal an attempted write.
+		if p.Operation.Kind == "scale" {
+			if err := m.checkScaleDeployment(ctx, p); err != nil {
+				return nil, err
+			}
+		}
 	}
 	wasAttempted := p.attempted
 	p.attempted = true
@@ -491,11 +514,17 @@ func (m *management) applyNativeEnv(ctx context.Context, p *releasePlan, retry b
 	}
 	out := map[string]any{"updated_keys": result.UpdatedKeys, "revision": result.ConfigChange.Revision, "config_change": result.ConfigChange}
 	if a.Restart {
-		r, err := m.client.RestartAppFresh(ctx, p.App)
+		// Restart only the deployment serving the scope written, as the CLI
+		// does: a staging change leaves production running.
+		r, notRunning, err := m.client.RestartAppFreshInScope(ctx, p.App, p.Scope)
 		if err != nil {
 			return nil, err
 		}
-		out["wake_id"] = r.WakeID
+		if notRunning {
+			out["not_running"] = true
+		} else {
+			out["wake_id"] = r.WakeID
+		}
 	}
 	return out, nil
 }

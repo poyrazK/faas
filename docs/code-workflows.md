@@ -70,7 +70,7 @@ workflows; it dispatches on the workflow name in the request.
 
 ```python
 from fastapi import FastAPI
-from faas_sdk.workflows import serve_workflows, workflow
+from gregale.workflows import serve_workflows, workflow
 
 @workflow("order_followup")
 async def order_followup(order, wf):
@@ -148,6 +148,56 @@ timeouts. If customer data needs that shape, wrap it, for example as
   `workflow/<run-id>/<step-name>`, unchanged across attempts. Delivery is at
   least once, as for declarative steps; pass the key to external APIs.
 
+## Run a sandbox job from Node
+
+For accounts with sandbox access, `wf.sandboxJob` runs a command on an immutable source.
+This requires a server with workflow-linked jobs and an SDK build containing
+`sandboxJob`. Keep the job command and repository in trusted application code.
+Use an account key with `sandboxes:write` as `GREGALE_API_KEY` or pass `apiKey`.
+The helper sends the key to Gregale, never to the guest.
+
+```ts
+const verify = defineWorkflow('verify', async (input: { sha: string }, wf) => {
+  const check = await wf.sandboxJob('tests', {
+    repository: 'acme/shop', ref: input.sha,
+    command: ['sh', '-ec', 'npm ci --ignore-scripts && npm test'],
+    network: { mode: 'registries' },
+    timeoutSeconds: 180, waitTimeout: '5m'
+  })
+  return { jobId: check.id, state: check.state, exitCode: check.exitCode }
+})
+```
+
+Pass a full lowercase commit SHA, or use `snapshotId` in place of both
+`repository` and `ref`. A ready `template` selects the runtime. Set `artifact`
+to a relative output directory to receive an `archiveId` when archiving succeeds.
+Call the method directly in the workflow. It records its own submit, wait and
+status steps. To let an agent select a command, use the Node
+[`sandboxTool` helper](code-workflows-agents.md#let-a-node-agent-choose-a-sandbox-command).
+
+- A submit retry reuses the same idempotency key. The API binds the job to an active code workflow in the same account. Tenant runs are excluded.
+- The workflow parks without holding an instance. On completion the worker commits the job and a `sandbox.job.<job-id>` event together. The event survives an early finish. No webhook or forwarding app is required.
+- A wake-up triggers an authenticated result read. `failed` and `cancelled` are job outcomes. API errors and mismatched receipts fail the step. Large outputs stay with the job.
+- `waitTimeout` defaults to the command timeout plus two minutes. On expiry the workflow checks the job once and requests cancellation if still active. `cancellation_requested` means cleanup may still be running. A terminal result that won the race is returned as recorded.
+- When the workflow stops, the worker requests cancellation at its next claim, including after a worker restart. An archive lease cannot renew after the parent stops. In-flight work may continue until the current phase or lease ends. Manual reruns are independent.
+
+For an offline test, use `runWorkflowLocally` with an injected `fetch` and
+`events: { ['sandbox.job.' + jobId]: [{ job_id: jobId }] }`. Local waits finish
+immediately. Provide simulated HTTP responses for submission and status.
+To test cancellation, advance the test clock by the wait timeout before
+returning an active job from the status request.
+
+## Guides
+
+Two guides cover AI agents that run inside code-first workflows:
+
+- [Run an AI agent in a durable workflow](code-workflows-agents.md):
+  `runAgent` and `run_agent`, tools that wait for approval, budgets, sandbox
+  commands and shared workspaces.
+- [Keep an AI agent session across workflow runs](code-workflows-agent-sessions.md):
+  session agents, the Agent Playground, streamed assistant text, approvals,
+  patches, cancel and retry.
+
 ## Following runs from the CLI
 
 Use `gregale workflow run NAME --app APP --wait` to start once and follow the
@@ -214,3 +264,11 @@ order or time out, and failed steps retry under their policy. The entry
 handler refuses calls without Gregale's internal workflow headers; pass
 `allowUnverifiedCallers: true` (`allow_unverified_callers=True`) only to call
 it from a local test client.
+
+## Example repository
+
+[gregale-dev/workflow-onboarding-node](https://github.com/gregale-dev/workflow-onboarding-node)
+is an onboarding workflow in Node: it runs a welcome step, waits days for
+an `activated` event, nudges users who haven't activated, and sleeps until
+the trial ends. Clone it, or create your own repository from it as a GitHub
+template.

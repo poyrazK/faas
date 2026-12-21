@@ -69,6 +69,9 @@ func (c *HTTPReplicationSource) requestBody(ctx context.Context, method string, 
 		if response.StatusCode == http.StatusGone {
 			return nil, ErrReplicaReseed
 		}
+		if response.StatusCode == http.StatusPreconditionFailed && query.Get(ReplicationQuery) == ReplicationRepairObjects {
+			return nil, ErrPrecondition
+		}
 		if response.StatusCode == http.StatusNotFound {
 			return nil, ErrCorrupt
 		}
@@ -239,6 +242,43 @@ func (c *HTTPReplicationSource) Blob(ctx context.Context, stream, digest string,
 	if err != nil {
 		return nil, err
 	}
+	return replicationRangeResponse(response, digest, offset, length)
+}
+
+func (c *HTTPReplicationSource) checkRepairObjects(ctx context.Context, request ReplicationRepairRequest) error {
+	if len(request.Targets) == 0 {
+		return nil
+	}
+	body, err := c.readRepairObjects(ctx, request)
+	if err != nil {
+		return err
+	}
+	return body.Close()
+}
+
+func (c *HTTPReplicationSource) readRepairObjects(ctx context.Context, request ReplicationRepairRequest) (io.ReadCloser, error) {
+	if !request.valid() {
+		return nil, ErrInvalid
+	}
+	body, err := json.Marshal(request)
+	if err != nil || len(body) > api.ObjectNodeReplicationRecordMaxBytes {
+		return nil, ErrInvalid
+	}
+	response, err := c.requestBody(ctx, http.MethodPost, url.Values{ReplicationQuery: {ReplicationRepairObjects}}, "application/octet-stream", body)
+	if err != nil {
+		return nil, err
+	}
+	if request.Length == 0 {
+		if response.ContentLength != 0 {
+			_ = response.Body.Close()
+			return nil, ErrCorrupt
+		}
+		return response.Body, nil
+	}
+	return replicationRangeResponse(response, request.Targets[0].SHA256, request.Offset, request.Length)
+}
+
+func replicationRangeResponse(response *http.Response, digest string, offset, length int64) (io.ReadCloser, error) {
 	if response.ContentLength != length || response.Header.Get("X-Gregale-Replication-Sha256") != digest || response.Header.Get("X-Gregale-Replication-Offset") != strconv.FormatInt(offset, 10) {
 		_ = response.Body.Close()
 		return nil, errors.New("object replication: invalid blob range response")

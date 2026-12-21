@@ -18,14 +18,14 @@ func (p *S3) SnapshotVersionCopySource(ctx context.Context, bucket, key, version
 	if !validNativeVersionID(version) {
 		return CopySourceSnapshot{}, ErrInvalid
 	}
-	return p.snapshotCopySource(ctx, bucket, key, version, api.MaxObjectSinglePutBytes)
+	return p.snapshotCopySource(ctx, bucket, key, version, api.MaxObjectSinglePutBytes, false, "")
 }
 
 func (p *S3) SnapshotVersionMultipartCopySource(ctx context.Context, bucket, key, version string) (CopySourceSnapshot, error) {
 	if !validNativeVersionID(version) {
 		return CopySourceSnapshot{}, ErrInvalid
 	}
-	return p.snapshotCopySource(ctx, bucket, key, version, api.MaxObjectUploadBytes)
+	return p.snapshotCopySource(ctx, bucket, key, version, api.MaxObjectUploadBytes, false, "")
 }
 
 func validCopySnapshotVersion(metadata middleware.Metadata, returned, expected string) bool {

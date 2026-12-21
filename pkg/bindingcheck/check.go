@@ -200,6 +200,17 @@ func bindingFinding(item api.AppBindingInventoryItem, code, message string) Find
 }
 
 func (r *Report) checkBinding(item api.AppBindingInventoryItem, policy Policy, probesUnavailable bool) {
+	var restoredFingerprint string
+	var restoredDeadline time.Time
+	if item.Type == api.BindingTypeObjectStorage {
+		if fingerprint, deadline, required := api.ParseRestoredObjectPolicy(policy.ObjectStorageRequirements[item.Binding]); required {
+			restoredFingerprint, restoredDeadline = fingerprint, deadline
+			item.Verification, item.VerificationStatus = item.RestoredObjectVerification, "unknown"
+			if item.Verification != nil {
+				item.VerificationStatus = item.Verification.Result
+			}
+		}
+	}
 	result := BindingResult{Type: item.Type, Name: item.Name, Binding: item.Binding, Scope: item.Scope,
 		Status: "passed", VerificationStatus: item.VerificationStatus}
 	if item.Verification != nil {
@@ -249,9 +260,18 @@ func (r *Report) checkBinding(item api.AppBindingInventoryItem, policy Policy, p
 			if item.Verification != nil {
 				result.ObjectStorageMode = objectStorageEvidenceMode(item.Verification)
 			}
-			r.checkObjectStorageOperations(item, result.RequiredObjectStorageMode)
+			if restoredFingerprint == "" {
+				r.checkObjectStorageOperations(item, result.RequiredObjectStorageMode)
+			} else {
+				result.RequiredObjectStorageMode = api.ObjectStorageRestoredMode
+				r.checkRestoredObject(item, restoredFingerprint, restoredDeadline)
+			}
 		}
-		r.checkProbeEvidence(item, policy, probesUnavailable, &result)
+		if restoredFingerprint == "" {
+			r.checkProbeEvidence(item, policy, probesUnavailable, &result)
+		} else {
+			r.checkVerification(item, policy.MaxVerificationAge)
+		}
 		r.checkRotation(item)
 		if policy.RequireApplicationAck {
 			result.ApplicationAdoption = r.checkApplicationAdoption(item)

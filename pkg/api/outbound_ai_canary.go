@@ -14,6 +14,9 @@ const (
 // first and is rolled back when that target does worse than the route's
 // first target (ADR-1340). Target is the 1-based position in the route.
 type OutboundAIRouteCanary struct {
+	MaxCostIncreasePercent *int `json:"max_cost_increase_percent,omitempty"`
+	MaxFlaggedRateIncrease *int `json:"max_flagged_rate_increase,omitempty"`
+
 	Target  int `json:"target"`
 	Percent int `json:"percent"`
 	// MaxErrorRateIncrease is in percentage points.
@@ -32,6 +35,10 @@ type OutboundAIRouteCanary struct {
 // PutOutboundAIRouteCanaryRequest starts a canary, or replaces the route's
 // canary and its counts. Omitted settings take their defaults.
 type PutOutboundAIRouteCanaryRequest struct {
+	ComparisonID           string `json:"comparison_id,omitempty"`
+	MaxCostIncreasePercent *int   `json:"max_cost_increase_percent,omitempty"`
+	MaxFlaggedRateIncrease *int   `json:"max_flagged_rate_increase,omitempty"`
+
 	Target                    int  `json:"target"`
 	Percent                   int  `json:"percent"`
 	MaxErrorRateIncrease      *int `json:"max_error_rate_increase,omitempty"`
@@ -61,7 +68,9 @@ func (r PutOutboundAIRouteCanaryRequest) Valid() bool {
 	r = r.Normalized()
 	latencyOK := r.MaxLatencyIncreasePercent == nil ||
 		(*r.MaxLatencyIncreasePercent >= 1 && *r.MaxLatencyIncreasePercent <= OutboundAIRouteCanaryLatencyIncreaseMax)
-	return r.Target >= 2 && r.Target <= OutboundAIRouteTargetsMax &&
+	return (r.MaxCostIncreasePercent == nil || (*r.MaxCostIncreasePercent >= 1 && *r.MaxCostIncreasePercent <= AIComparisonMaxCostIncrease)) &&
+		(r.MaxFlaggedRateIncrease == nil || (*r.MaxFlaggedRateIncrease >= 0 && *r.MaxFlaggedRateIncrease <= 100)) &&
+		r.Target >= 2 && r.Target <= OutboundAIRouteTargetsMax &&
 		r.Percent >= 1 && r.Percent <= OutboundAIRouteCanaryPercentMax &&
 		*r.MaxErrorRateIncrease >= 0 && *r.MaxErrorRateIncrease <= OutboundAIRouteCanaryErrorIncreaseMax && latencyOK &&
 		*r.MinCalls >= OutboundAIRouteCanaryMinCallsMin && *r.MinCalls <= OutboundAIRouteCanaryMinCallsMax &&
@@ -72,6 +81,7 @@ func (r PutOutboundAIRouteCanaryRequest) Valid() bool {
 // window. Errors are attempts with a provider status of 400 or above;
 // MeanTTFBMS averages successful attempts that reported a first byte.
 type OutboundAIRouteTargetStats struct {
+	FlaggedCalls   *int64  `json:"flagged_calls,omitempty"`
 	Target         int     `json:"target"`
 	Calls          int64   `json:"calls"`
 	Errors         int64   `json:"errors"`

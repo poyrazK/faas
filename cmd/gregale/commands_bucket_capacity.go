@@ -17,6 +17,18 @@ func cmdBucket(args []string) int {
 	if len(args) > 0 && args[0] == "list" {
 		return cmdBucketList(args[1:])
 	}
+	if len(args) > 0 && args[0] == "objects" {
+		return cmdBucketObjects(args[1:])
+	}
+	if len(args) > 0 && args[0] == "backup" {
+		return cmdBucketBackup(args[1:])
+	}
+	if len(args) > 0 && args[0] == "copy" {
+		return cmdBucketCopy(args[1:])
+	}
+	if len(args) > 0 && args[0] == "sync" {
+		return cmdBucketSync(args[1:])
+	}
 	if len(args) > 0 && args[0] == "delete" {
 		return cmdBucketDelete(args[1:])
 	}

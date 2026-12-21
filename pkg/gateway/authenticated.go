@@ -69,6 +69,11 @@ type Authenticated struct {
 	// consumer key was accepted for the request.
 	ConsumerID string
 
+	// ConsumerMemberID is the consumer's team member the request is
+	// attributed to (ADR-20261209184216 §3): the key's or OAuth identity's
+	// member, else the owner. Empty for a consumer without a team.
+	ConsumerMemberID string
+
 	// StageConsumer marks a consumer that belongs to a stage. A stage's
 	// consumers are not billed or metered against consumer plans: their
 	// usage carries no consumer and plan admission skips them
@@ -94,6 +99,10 @@ type Authenticated struct {
 	// PlatformTenantJWTAuthorizationRuleID is set only when an opted-in,
 	// verified JWT rule supplied the sole platform-tenant attribution.
 	PlatformTenantJWTAuthorizationRuleID string
+	// SubjectHash is hex SHA-256 of the verified token's sub, set only when
+	// a JWT rule attributed the request to a tenant (ADR-20261209093623).
+	// The raw sub is never kept.
+	SubjectHash string
 
 	// CredentialWithheld marks a preview request whose Authorization a
 	// platform gate verified and the gateway removed before the app

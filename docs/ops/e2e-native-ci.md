@@ -87,7 +87,27 @@ repair in the failure. Nothing is provisioned implicitly.
 | `/srv/fc/base/vmlinux-6.1.134` (or `FAAS_TEST_KERNEL`) | Guest kernel for every cold boot. |
 | `/srv/fc/base/builder-base.ext4` (or `FAAS_BUILDER_BASE_PATH`) | drive0 for the builder microVM. `faas-imaged` stages it on startup via `EnsureBaseExt4`. |
 | `br-tenants` up, `net.ipv4.ip_forward=1` | Per-instance veth host side enslaves to the tenant bridge. |
+| 20 GiB free where the tests' temp dirs live | The harness's temp dir is `t.TempDir()`, which is under `GOTMPDIR` when it is set (`TMPDIR` only otherwise; with `GREGALE_CI_NATIVE_ACCEPTANCE=1` it is the retained evidence directory instead), and the harness puts builderd's build drive, cache, export and spool there. builderd refuses a build below `BuildDriveMinFreeBytes` (20 GiB) with "insufficient host free space for build drive". Setting only `TMPDIR` does not move it. |
 | A reachable Postgres cluster | See below. |
+
+### Qualify native PostgreSQL portable backups
+
+Run this focused acceptance test as root on the designated native host. Set
+`DATABASE_URL` to the disposable control-plane PostgreSQL cluster and
+`FAAS_GUEST_INIT` to the guest init built from the checkout under test.
+
+```sh
+scripts/test-postgres-backup-verification-native.sh
+```
+
+The runner uses the host's native acceptance lock and leak checks. It boots
+the database daemons on the same host and runs APID and the CLI against an
+isolated PostgreSQL catalogue. The signed storage gateway uses a disposable S3
+fixture. The test delivers a scheduled archive to a private bucket, verifies
+its data in a Firecracker database, restarts APID after import, and uses the
+same CLI run ID to confirm cleanup. A second run corrupts the bucket copy and
+checks that verification fails before reserving a target. A skipped test
+fails the runner. The runner retains a private log and fixtures on failure.
 
 ### Postgres is a hard requirement, deliberately
 

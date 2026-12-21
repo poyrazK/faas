@@ -107,7 +107,7 @@ func (h *DiskHandler) dispatch(w http.ResponseWriter, r *http.Request, payload, 
 		return
 	}
 	if r.URL.Query().Has(objectrecovery.Query) {
-		h.recoverySettlement(&replicaResponse{ResponseWriter: w, handler: h, request: r, id: id}, r, payload, id)
+		h.recovery(&replicaResponse{ResponseWriter: w, handler: h, request: r, id: id}, r, payload, id)
 		return
 	}
 	if r.Header.Values(objectstorage.OwnedNodeAdmissionHeader) != nil {
@@ -123,7 +123,7 @@ func (h *DiskHandler) dispatch(w http.ResponseWriter, r *http.Request, payload, 
 	h.dispatchObjects(&replicaResponse{ResponseWriter: w, handler: h, request: r, id: id}, r, payload, id)
 }
 
-func (h *DiskHandler) dispatchObjects(w http.ResponseWriter, r *http.Request, payload, id string) {
+func (h *DiskHandler) dispatchObjects(w *replicaResponse, r *http.Request, payload, id string) {
 	bucket, key, hasKey := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	if r.URL.Query().Has(objectinventory.Query) {
 		if hasKey && key != "" {
@@ -180,7 +180,7 @@ func (h *DiskHandler) authenticate(r *http.Request) (string, error) {
 		err = diskSignedWriteHeaders(r, parsed.SignedHeader)
 	}
 	selectors := 0
-	for _, header := range []string{objectstorage.OwnedNodeReceiptHeader, objectstorage.OwnedNodeMultipartReceiptHeader, objectstorage.OwnedNodeAdmissionHeader} {
+	for _, header := range []string{objectstorage.OwnedNodeReceiptHeader, objectstorage.OwnedNodeMultipartReceiptHeader, objectstorage.OwnedNodeAdmissionHeader, objectstorage.OwnedNodeMultipartAttemptHeader, objectrecovery.MultipartPartAttemptHeader} {
 		if values := r.Header.Values(header); err == nil && values != nil {
 			selectors++
 			if len(values) != 1 || values[0] == "" || !slices.Contains(strings.Split(parsed.SignedHeader, ";"), strings.ToLower(header)) {
@@ -188,8 +188,31 @@ func (h *DiskHandler) authenticate(r *http.Request) (string, error) {
 			}
 		}
 	}
+	if values := r.Header.Values(objectrecovery.CopySourceIDHeader); values != nil {
+		signed := slices.Contains(strings.Split(parsed.SignedHeader, ";"), strings.ToLower(objectrecovery.CopySourceIDHeader))
+		if presigned || !signed || len(values) != 1 || selectors != 0 && r.Method == http.MethodHead ||
+			(r.Method != http.MethodHead || values[0] != objectrecovery.CopySourceIDSnapshot) &&
+				(!diskMultipartCopyRequest(r) && !diskObjectCopyRequest(r) || !objectrecovery.ValidPartAttempt(values[0])) {
+			err = errSignature
+		}
+	}
 	if selectors > 1 {
 		err = errSignature
+	}
+	if err == nil {
+		err = diskSignedCopyPlacementHeaders(r, parsed.SignedHeader, presigned)
+	}
+	if attempt := r.Header.Get(objectrecovery.MultipartPartAttemptHeader); attempt != "" {
+		q := r.URL.Query()
+		if r.Method != http.MethodPut || !q.Has("uploadId") || !q.Has("partNumber") || !objectrecovery.ValidPartAttempt(attempt) {
+			err = errSignature
+		}
+	}
+	if attempt := r.Header.Get(objectstorage.OwnedNodeMultipartAttemptHeader); attempt != "" {
+		if r.Method != http.MethodPost || r.URL.Query().Get("uploadId") == "" || r.URL.Query().Has("uploads") ||
+			len(attempt) != 36 || uuid.Validate(attempt) != nil {
+			err = errSignature
+		}
 	}
 	if r.Header.Values(objectstorage.OwnedNodeAdmissionSizeHeader) != nil && (r.Header.Get(objectstorage.OwnedNodeAdmissionHeader) == "" || len(r.Header.Values(objectstorage.OwnedNodeAdmissionSizeHeader)) != 1 || !slices.Contains(strings.Split(parsed.SignedHeader, ";"), strings.ToLower(objectstorage.OwnedNodeAdmissionSizeHeader))) {
 		err = errSignature
@@ -201,6 +224,7 @@ func (h *DiskHandler) authenticate(r *http.Request) (string, error) {
 // that change the provider-private write receipt or the authorized operation.
 func diskSignedWriteHeaders(r *http.Request, signed string) error {
 	names := strings.Split(signed, ";")
+	copyObject := diskObjectCopyRequest(r)
 	for name, values := range r.Header {
 		name = strings.ToLower(name)
 		bound := strings.HasPrefix(name, "x-amz-meta-") || strings.HasPrefix(name, "x-amz-checksum-") || name == "x-amz-sdk-checksum-algorithm"
@@ -208,18 +232,43 @@ func diskSignedWriteHeaders(r *http.Request, signed string) error {
 		case "content-md5", "if-match", "if-none-match", "x-amz-mp-object-size":
 			bound = true
 		}
-		if bound && (len(values) != 1 || !slices.Contains(names, name)) {
+		copyMetadata := copyObject && (diskObjectMetadataHeader(name) || name == "x-amz-metadata-directive" ||
+			name == "x-amz-tagging-directive" || name == "x-amz-storage-class")
+		if (bound || copyMetadata || diskCopySourceHeader(name)) && (len(values) != 1 || !slices.Contains(names, name)) {
 			return errSignature
 		}
 	}
 	return nil
 }
 
+func diskMultipartCopyRequest(r *http.Request) bool {
+	if r.Method != http.MethodPut || r.Header.Get("X-Amz-Copy-Source") == "" {
+		return false
+	}
+	q := r.URL.Query()
+	return q.Has("uploadId") && q.Has("partNumber")
+}
+
+func diskCopySourceHeader(name string) bool {
+	switch name {
+	case "x-amz-copy-source", "x-amz-copy-source-range", "x-amz-copy-source-if-match", "x-amz-copy-source-if-none-match",
+		"x-amz-copy-source-if-modified-since", "x-amz-copy-source-if-unmodified-since":
+		return true
+	default:
+		return false
+	}
+}
+
 func diskUnsupportedHeaders(r *http.Request) bool {
-	for _, values := range []map[string][]string{r.Header, r.URL.Query()} {
+	copyPart, copyObject := diskMultipartCopyRequest(r), diskObjectCopyRequest(r)
+	for index, values := range []map[string][]string{r.Header, r.URL.Query()} {
 		for name := range values {
 			name = strings.ToLower(name)
-			for _, prefix := range []string{"x-amz-server-side-encryption", "x-amz-object-lock", "x-amz-grant-", "x-amz-copy-source"} {
+			if strings.HasPrefix(name, "x-amz-copy-source") &&
+				(index != 0 || !diskCopySourceHeader(name) || !copyPart && (!copyObject || name == "x-amz-copy-source-range")) {
+				return true
+			}
+			for _, prefix := range []string{"x-amz-server-side-encryption", "x-amz-object-lock", "x-amz-grant-"} {
 				if strings.HasPrefix(name, prefix) {
 					return true
 				}
@@ -242,6 +291,10 @@ func (h *DiskHandler) unsupported(w http.ResponseWriter, r *http.Request, id str
 }
 
 func (h *DiskHandler) failure(w http.ResponseWriter, r *http.Request, id string, err error) {
+	h.writeFailure(w, r, id, err, w.WriteHeader)
+}
+
+func (h *DiskHandler) writeFailure(w http.ResponseWriter, r *http.Request, id string, err error, writeHeader func(int)) {
 	status, code, message := http.StatusInternalServerError, "InternalError", "The storage operation could not be confirmed."
 	switch {
 	case errors.Is(err, objectnode.ErrCatalogIndex), errors.Is(err, objectnode.ErrCatalogBusy), errors.Is(err, objectnode.ErrUsageAudit):
@@ -267,6 +320,8 @@ func (h *DiskHandler) failure(w http.ResponseWriter, r *http.Request, id string,
 		status, code, message = 400, "EntityTooSmall", "A non-final part is smaller than the multipart minimum."
 	case errors.Is(err, objectnode.ErrUploadBusy):
 		status, code, message = 409, "OperationAborted", "Multipart completion is in progress."
+	case errors.Is(err, objectnode.ErrPartWritesClosed):
+		status, code, message = 409, objectrecovery.MultipartPartWritesClosedCode, objectrecovery.MultipartPartWritesClosedMessage
 	case errors.Is(err, objectnode.ErrScrubBusy):
 		status, code, message = 409, "OperationAborted", "A checksum scrub operation is already in progress."
 	case errors.Is(err, objectnode.ErrInventoryChanged):
@@ -294,5 +349,5 @@ func (h *DiskHandler) failure(w http.ResponseWriter, r *http.Request, id string,
 	case errors.Is(err, objectnode.ErrPrecondition):
 		status, code, message = 412, "PreconditionFailed", "The object no longer meets the write conditions."
 	}
-	writeS3Error(w, status, code, message, r.URL.Path, id)
+	writeS3ErrorWithHeader(w, status, code, message, r.URL.Path, id, writeHeader)
 }

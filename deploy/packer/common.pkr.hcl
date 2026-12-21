@@ -48,7 +48,7 @@ variable "fc_release" {
 variable "kernel_version" {
   type        = string
   description = "Linux kernel version baked into the image as vmlinux. Must match deploy/ansible/roles/firecracker/defaults/main.yml:fc_kernel_version."
-  default     = "6.18.54"
+  default     = "6.18.69"
 }
 
 variable "git_sha" {

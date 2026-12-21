@@ -86,9 +86,14 @@ type Execution struct {
 	FailureMessage   *string
 	Usage            api.ExecutionUsage
 	StartedAt        *time.Time
-	FinishedAt       *time.Time
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// StartPath is how the VM started; empty until the Run is running and on
+	// rows started before the column existed.
+	StartPath  api.ExecutionStartPath
+	FinishedAt *time.Time
+	// OutputExpiredAt is set when the retention sweep cleared the output.
+	OutputExpiredAt *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // ExecutionClaim is returned only to the schedd claim path. The encrypted
@@ -324,6 +329,9 @@ type ExecutionStore interface {
 	ListExecutionsByStatus(ctx context.Context, accountID string, status api.ExecutionStatus, limit, offset int) ([]Execution, error)
 	ClaimExecution(ctx context.Context, owner string, claimedAt time.Time, leaseDuration time.Duration) (ExecutionClaim, error)
 	MarkExecutionRunning(ctx context.Context, executionID, leaseToken string, startedAt time.Time) (Execution, error)
+	// MarkExecutionRunningVia is MarkExecutionRunning that also records how
+	// the VM started. An empty startPath records nothing.
+	MarkExecutionRunningVia(ctx context.Context, executionID, leaseToken string, startPath api.ExecutionStartPath, startedAt time.Time) (Execution, error)
 	RenewExecutionLease(ctx context.Context, executionID, leaseToken string, renewedAt time.Time, leaseDuration time.Duration) error
 	CompleteExecution(ctx context.Context, params CompleteExecutionParams) (Execution, error)
 	RequestExecutionCancellation(ctx context.Context, accountID, executionID string, requestedAt time.Time) (Execution, error)

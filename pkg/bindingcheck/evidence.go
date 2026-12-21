@@ -65,6 +65,8 @@ func validVerificationChecks(kind, mode string, checks []api.BindingVerification
 			names = append(names, "upload", "cleanup")
 		case "read_write":
 			names = append(names, "upload", "cleanup", "download")
+		case api.ObjectStorageRestoredMode:
+			names = []string{api.RestoredObjectCheck}
 		default:
 			return false
 		}

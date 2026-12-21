@@ -96,6 +96,12 @@ func (s *server) recoverRollout(w http.ResponseWriter, r *http.Request, acct sta
 	if !ok {
 		return
 	}
+	if req.ComparisonAbort != nil {
+		if !api.ValidComparisonCanaryAbortRequest(req) || len(r.Header.Values(api.ServiceAbortAttemptHeader)) != 0 {
+			api.WriteProblem(w, api.ErrValidation("comparison recovery requires an exact reviewed canary abort and a valid reason"))
+			return
+		}
+	}
 	// (5) Reason trim (allow empty). The cap is in BYTES, not characters —
 	// it stands in for a Postgres column width. Cutting with a byte slice
 	// would split a multi-byte rune and produce invalid UTF-8, which the
@@ -123,6 +129,9 @@ func (s *server) recoverRollout(w http.ResponseWriter, r *http.Request, acct sta
 	if p := s.recoverRolloutApprovalProblem(r, app, req.Action); p != nil {
 		api.WriteProblem(w, p)
 		return
+	}
+	if req.ComparisonAbort != nil {
+		checkedRequest = checkedRequest.WithContext(state.ContextWithComparisonCanaryAbort(checkedRequest.Context(), req))
 	}
 	if req.DeploymentID != "" || req.ExpectedPredecessorDeploymentID != "" {
 		s.recoverPinnedCanaryRollout(w, checkedRequest, acct, app, req, nil)
@@ -190,6 +199,8 @@ func (s *server) recoverRollout(w http.ResponseWriter, r *http.Request, acct sta
 			// the primary gate, but a programmatic caller
 			// bypassing the handler gets the same 422.
 			api.WriteProblem(w, api.ErrInvalidRecoverAction(req.Action))
+		case errors.Is(err, state.ErrComparisonCanaryHeld):
+			api.WriteProblem(w, api.NewProblem(http.StatusConflict, "comparison_canary_held", "Comparison canary held", err.Error()))
 		case errors.Is(err, state.ErrRolloutNotStuck):
 			api.WriteProblem(w, api.ErrRolloutNotStuck())
 		case errors.Is(err, state.ErrRolloutStateInvalid):

@@ -43,6 +43,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -206,10 +207,19 @@ type EnqueueParams struct {
 	// GitHubSourceRef is populated when a GitHub deployment was resolved from
 	// a mutable branch (source-ref request or webhook push). Imaged rechecks
 	// it immediately before promotion.
-	GitHubSourceRef      string
-	GitHubInstallationID int64
-	Scope                string
-	Handler              string
+	GitHubSourceRef             string
+	GitHubInstallationID        int64
+	Rebuild                     *api.DeploymentRebuildSource
+	FirstGitProductionPreviewID string
+	FirstGitStageResumeUntil    *time.Time
+	StagedResponsePath          string
+	StagedBrowserCheckSpec      string
+	StagedVerificationWorkflow  bool
+	StagedGitHubCheck           *state.StagedGitHubCheck
+	StagedCheckPolicyRevision   int64
+	PreviewResponseContractSHA  string
+	Scope                       string
+	Handler                     string
 	// FunctionRuntime carries the app's explicit runtime for markerless
 	// function sources. It is used only when static profiling finds no
 	// framework marker; the runtime remains authoritative in builderd.
@@ -300,6 +310,10 @@ type EnqueueResult struct {
 	DeploymentID string
 	BuildID      string
 	StagedReview *api.AppReleaseReview
+
+	// DeploymentAcceptanceUncertain reports a failed read or write at the
+	// acceptance boundary of a replayable operation.
+	DeploymentAcceptanceUncertain bool
 }
 
 // sourceBackendFromEnv enables the split-box source handoff only when the
@@ -379,6 +393,23 @@ func PublishReviewedSource(ctx context.Context, buildID, path, expectedSHA256 st
 	return publishSource(ctx, backend, buildID, path)
 }
 
+// OpenOperationSource opens the archive retained before an operation's
+// deployment was accepted. The caller checks it against the saved digest.
+func OpenOperationSource(ctx context.Context, buildID, path string) (io.ReadCloser, error) {
+	if !api.ValidDeploymentResponseCheckID(buildID) {
+		return nil, state.ErrInvalidArgument
+	}
+	backend, err := sourceBackendFromEnv(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if backend != nil {
+		return backend.Get(ctx, "sources/"+buildID+".tar.gz")
+	}
+	//nolint:forbidigo // The deployment's SourcePath is a server-created spool path.
+	return os.Open(path)
+}
+
 func hashSourceFile(path string) (string, error) {
 	//nolint:forbidigo // SourcePath is a server-created spool path.
 	f, err := os.Open(path)
@@ -416,6 +447,15 @@ func hashSourceFile(path string) (string, error) {
 // <FAAS_SPOOL_ROOT>/projects/<acct>/<project>/<appID>.tar.gz (see
 // cmd/apid/scan_service.go + apply helper).
 func Enqueue(ctx context.Context, store Store, notif Notifier, p EnqueueParams) (EnqueueResult, error) {
+	if p.FirstGitProductionPreviewID != "" && (!api.ValidDeploymentResponseCheckID(p.FirstGitProductionPreviewID) ||
+		p.Kind != state.DeploymentKindGitHub || p.ExpectedReview == nil || p.ExpectedReview.EnvironmentID != "" || p.ExpectedReview.Protected ||
+		len(p.ExpectedReview.ServingDeploymentIDs) != 0 || !p.TrafficPercentExplicit || p.TrafficPercent != 0 || p.CanaryTotalSteps != 0 ||
+		(p.Scope != "" && p.Scope != api.DefaultEnvScope) || p.StagedResponsePath != "") {
+		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: first production staging requires an empty, unprotected serving set and explicit zero traffic")
+	}
+	if p.StagedResponsePath != "" && (p.ExpectedReview == nil || len(p.ExpectedReview.ServingDeploymentIDs) != 1) {
+		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: staged response verification requires one reviewed predecessor")
+	}
 	if p.IntentID != "" {
 		if p.DeliveryID != "" {
 			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: choose intent or delivery identity")
@@ -521,7 +561,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 	}
 	replayable := p.DeliveryID != "" || p.OperationID != ""
 	if p.DeliveryID != "" {
-		deploymentID, buildID = githubDeliveryIDs(p.DeliveryID, p.AppID)
+		deploymentID, buildID = GitHubDeliveryIDs(p.DeliveryID, p.AppID)
 	} else if p.OperationID != "" {
 		deploymentID, buildID = OperationIDs(p.OperationID, p.AppID)
 	}
@@ -550,14 +590,14 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 				return EnqueueResult{DeploymentID: existing.ID, BuildID: build.ID}, nil
 			}
 			if !errors.Is(buildErr, state.ErrNotFound) {
-				return EnqueueResult{}, buildErr
+				return EnqueueResult{DeploymentID: existing.ID}, buildErr
 			}
 			if existing.Status != state.DeployPending {
-				return EnqueueResult{}, state.ErrConflict
+				return EnqueueResult{DeploymentID: existing.ID}, state.ErrConflict
 			}
 			recovered = &existing
 		} else if !errors.Is(readErr, state.ErrNotFound) {
-			return EnqueueResult{}, readErr
+			return EnqueueResult{DeploymentAcceptanceUncertain: true}, readErr
 		}
 	}
 	var sourceErr error
@@ -762,6 +802,19 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		// PORT decides, as before.
 		OverridePort: p.ImagePort,
 	}
+	if p.StagedResponsePath != "" {
+		input.StageState, _ = json.Marshal(state.StageState{
+			Rebuild: p.Rebuild, StagedResponsePath: p.StagedResponsePath, StagedPredecessorID: p.ExpectedReview.ServingDeploymentIDs[0],
+			StagedBrowserCheckSpec: p.StagedBrowserCheckSpec, StagedGitHubCheck: p.StagedGitHubCheck,
+			StagedVerificationWorkflow: p.StagedVerificationWorkflow, StagedCheckPolicyRevision: p.StagedCheckPolicyRevision,
+		})
+	} else if p.FirstGitProductionPreviewID != "" {
+		input.StageState, _ = json.Marshal(state.StageState{
+			FirstGitProductionPreviewID: p.FirstGitProductionPreviewID, FirstGitStageResumeUntil: p.FirstGitStageResumeUntil,
+		})
+	} else if p.PreviewResponseContractSHA != "" {
+		input.StageState, _ = json.Marshal(state.StageState{PreviewResponseContractSHA: p.PreviewResponseContractSHA})
+	}
 	if p.ServiceRollout {
 		// Keep the predecessor live until schedd observes the new service
 		// generation at the desired ready count. This must be stamped before
@@ -777,17 +830,19 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		// the commit boundary during an earlier attempt. Recover the durable
 		// row rather than creating duplicate customer work.
 		if !replayable || !errors.Is(err, state.ErrConflict) {
-			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: create deployment: %w", err)
+			out := EnqueueResult{DeploymentAcceptanceUncertain: replayable && !errors.Is(err, state.ErrReleaseReviewChanged)}
+			return out, fmt.Errorf("apidsource.Enqueue: create deployment: %w", err)
 		}
 		idempotent, ok := store.(interface {
 			DeploymentByID(context.Context, string) (state.Deployment, error)
 		})
 		if !ok {
-			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: recover deployment: store lacks DeploymentByID")
+			return EnqueueResult{DeploymentAcceptanceUncertain: true}, fmt.Errorf("apidsource.Enqueue: recover deployment: store lacks DeploymentByID")
 		}
 		d, err = idempotent.DeploymentByID(ctx, deploymentID)
 		if err != nil {
-			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: recover deployment %s: %w", deploymentID, err)
+			return EnqueueResult{DeploymentAcceptanceUncertain: !errors.Is(err, state.ErrNotFound)},
+				fmt.Errorf("apidsource.Enqueue: recover deployment %s: %w", deploymentID, err)
 		}
 		if d.AppID != p.AppID {
 			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: deployment id collision %s", deploymentID)
@@ -800,11 +855,26 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		prev = state.Deployment{}
 	}
 
-	if err := installSourceOperations(ctx, store, d, p.OperationDefinitions); err != nil {
-		_ = store.FailSourceDeployment(context.WithoutCancel(ctx), d.ID, "operation contract installation failed")
-		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: operation definitions: %w", err)
-	}
+	out, err := finishSourceEnqueue(ctx, store, notif, p, d, prev, buildID, replayable)
+	out.DeploymentID = d.ID
+	return out, err
+}
 
+// ResumeOperationBuild finishes the build handoff for an already accepted
+// operation. It uses the same build identity and never creates a deployment.
+func ResumeOperationBuild(ctx context.Context, store Store, notif Notifier, p EnqueueParams, d state.Deployment) (EnqueueResult, error) {
+	id, buildID := OperationIDs(p.OperationID, p.AppID)
+	if p.OperationID == "" || id != d.ID || d.AppID != p.AppID || d.Status != state.DeployPending || d.DeletedAt != nil {
+		return EnqueueResult{}, state.ErrConflict
+	}
+	if len(p.OperationDefinitions) > 0 && !p.OperationAdmissionEnabled {
+		return EnqueueResult{}, api.ErrCapacity("new operation admission is disabled")
+	}
+	p.Kind, p.SourceBytes = d.Kind, d.SourceBytes
+	return finishSourceEnqueue(ctx, store, notif, p, d, state.Deployment{}, buildID, true)
+}
+
+func finishSourceEnqueue(ctx context.Context, store Store, notif Notifier, p EnqueueParams, d, prev state.Deployment, buildID string, replayable bool) (EnqueueResult, error) {
 	if replayable {
 		if reader, ok := store.(interface {
 			BuildByID(context.Context, string) (state.Build, error)
@@ -819,6 +889,11 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: recover build %s: %w", buildID, readErr)
 			}
 		}
+	}
+
+	if err := installSourceOperations(ctx, store, d, p.OperationDefinitions); err != nil {
+		_ = store.FailSourceDeployment(context.WithoutCancel(ctx), d.ID, "operation contract installation failed")
+		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: operation definitions: %w", err)
 	}
 
 	if p.PrepareBuild != nil {
@@ -845,7 +920,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 			"deployment", d.ID, "app", p.AppID, "dir", logDir, "err", err)
 	} else {
 		logPath := filepath.Join(logDir, "build.log")
-		if f, err := os.Create(logPath); err != nil {
+		if f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE, 0o666); err != nil {
 			p.Log.Warn("apidsource.Enqueue: create build.log (builderd will create on demand)",
 				"deployment", d.ID, "app", p.AppID, "path", logPath, "err", err)
 		} else {
@@ -857,6 +932,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 	// builderd's railpack/dockerfile/tarball detector picks the
 	// pipeline at build time.
 	var build state.Build
+	var err error
 	var activityOutboxID int64
 	var activity *state.OrgActivity
 	if p.Activity != nil {
@@ -975,7 +1051,8 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 
 var githubDeliveryNamespace = uuid.NewSHA1(uuid.NameSpaceURL, []byte("gregale.dev/github-delivery/v1"))
 
-func githubDeliveryIDs(deliveryID, appID string) (deploymentID, buildID string) {
+// GitHubDeliveryIDs ties a native webhook deployment and build to one delivery and app.
+func GitHubDeliveryIDs(deliveryID, appID string) (deploymentID, buildID string) {
 	key := deliveryID + "\x00" + appID
 	return uuid.NewSHA1(githubDeliveryNamespace, []byte(key+"\x00deployment")).String(),
 		uuid.NewSHA1(githubDeliveryNamespace, []byte(key+"\x00build")).String()
@@ -984,7 +1061,7 @@ func githubDeliveryIDs(deliveryID, appID string) (deploymentID, buildID string) 
 // IntentIDs lets an orchestrator recover the exact deployment/build before
 // re-enqueuing a request whose reply was lost.
 func IntentIDs(intentID, appID string) (string, string) {
-	return githubDeliveryIDs("intent:"+intentID, appID)
+	return GitHubDeliveryIDs("intent:"+intentID, appID)
 }
 
 func createDeployment(ctx context.Context, store Store, p EnqueueParams, input state.Deployment) (state.Deployment, error) {
@@ -1004,7 +1081,21 @@ func createDeployment(ctx context.Context, store Store, p EnqueueParams, input s
 func OperationIDs(operationID, appID string) (deploymentID, buildID string) {
 	ns := uuid.NewSHA1(uuid.NameSpaceURL, []byte("gregale.dev/project-migration/v1"))
 	key := operationID + "\x00" + appID
-	return uuid.NewSHA1(ns, []byte(key+"\x00deployment")).String(), uuid.NewSHA1(ns, []byte(key+"\x00build")).String()
+	deployment := uuid.NewSHA1(ns, []byte(key+"\x00deployment"))
+	build := uuid.NewSHA1(ns, []byte(key+"\x00build"))
+	// First Git attempt IDs minted with UUIDv7 supply a stable timestamp for
+	// source retention. Earlier operations must keep their original build ID
+	// to find the archive and queue receipt.
+	for _, prefix := range []string{"first-git-preview-", "first-git-production-"} {
+		if raw, ok := strings.CutPrefix(operationID, prefix); ok {
+			if attempt, err := uuid.Parse(raw); err == nil && attempt.Version() == 7 {
+				copy(build[:6], attempt[:6])
+				build[6] = (build[6] & 0x0f) | 0x70
+			}
+			break
+		}
+	}
+	return deployment.String(), build.String()
 }
 
 func workflowScope(scope string) string {

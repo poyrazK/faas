@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectnode"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -169,7 +171,7 @@ func TestGatewayWritePressureMultipartDoesNotFreezeOrReserveNewWork(t *testing.T
 	setDiskAdmissionPressure(t, s, true)
 	part := httptest.NewRecorder()
 	h.ServeHTTP(part, admissionGatewayRequest(t, "PUT", "key?uploadId="+started.UploadID+"&partNumber=1", []byte("part")))
-	if part.Code != 503 {
+	if part.Code != 503 || part.Header().Get(objectstorage.MultipartPartRetryHeader) != "" {
 		t.Fatal(part.Code, part.Body.String())
 	}
 	setDiskAdmissionPressure(t, s, false)
@@ -200,17 +202,83 @@ func TestGatewayWritePressureMultipartDoesNotFreezeOrReserveNewWork(t *testing.T
 	}
 }
 
+func TestGatewaySignedMultipartMarksPreWriteThrottle(t *testing.T) {
+	var writes atomic.Int64
+	h, st, disk := gatewayAdmissionFixture(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut && r.URL.Query().Has("partNumber") {
+				writes.Add(1)
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	ctx := t.Context()
+	bucket := st.bucket
+	size := int64(4)
+	u, err := st.ReserveObjectMultipartUpload(ctx, state.ObjectMultipartUpload{
+		ID: uuid.NewString(), AccountID: bucket.AccountID, AppID: bucket.AppID, BucketID: bucket.ID,
+		Key: "key", SizeBytes: size, PartSizeBytes: size, PartCount: 1, ExpiresAt: h.now().Add(time.Hour),
+	}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const token = "start"
+	if _, err := st.ClaimObjectMultipartUpload(ctx, bucket.AccountID, bucket.AppID, bucket.ID, u.ID, token, state.ObjectMultipartInitiating, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ActivateObjectMultipartUpload(ctx, u.ID, token, "provider-upload"); err != nil {
+		t.Fatal(err)
+	}
+	part := state.ObjectURLMultipartPart{UploadID: u.ID, PartNumber: 1}
+	request := api.ObjectSignRequest{Method: http.MethodPut, Key: u.Key, SizeBytes: &size, ExpiresIn: 60}
+	st.credential.URL = &state.ObjectURLCapability{Request: request, Multipart: &part, ExpiresAt: h.now().Add(time.Minute)}
+	signed, err := objectstorage.PresignPublicMultipartPart(ctx, "https://s3.gregale.dev", "us-east-1", bucket.Name, testAccess, testSecret, objectstorage.SignRequest(request), part, h.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPut, signed.URL, strings.NewReader("data"))
+	for name, value := range signed.Headers {
+		r.Header.Set(name, value)
+	}
+	unread := &unreadGatewayAdmissionBody{}
+	r.Body = io.NopCloser(unread)
+	setDiskAdmissionPressure(t, disk, true)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get(objectstorage.MultipartPartRetryHeader) != objectstorage.MultipartPartRetryBeforeWrite ||
+		w.Header().Get("Retry-After") != "1" || !strings.Contains(w.Body.String(), "SlowDown") || unread.read || writes.Load() != 0 {
+		t.Fatal("signed part throttle was not an explicit pre-write refusal", w.Code, w.Header(), w.Body.String(), unread.read, writes.Load())
+	}
+}
+
 func TestGatewayWritePressureFrozenCompletionResumes(t *testing.T) {
 	var interrupt atomic.Bool
 	interrupt.Store(true)
 	h, st, s := gatewayAdmissionFixture(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodPost && r.URL.Query().Has("uploadId") && interrupt.CompareAndSwap(true, false) {
-				// Fault after manifest admission: leave the durable freeze in place.
+				// Interrupt at the after-freeze hook to leave durable work to resume.
 				node := next.(*DiskHandler)
-				floor := node.config.MinFreeBytes
-				node.config.MinFreeBytes = 1 << 50
-				defer func() { node.config.MinFreeBytes = floor }()
+				payload, err := node.authenticate(r)
+				if err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				const bucket, key = "physical", "key"
+				id := r.URL.Query().Get("uploadId")
+				upload, err := node.config.Store.MultipartInfo(bucket, key, id)
+				if err != nil {
+					node.failure(w, r, "test-freeze", err)
+					return
+				}
+				request, err := diskCompletionRequest(w, r, payload, upload.Checksum)
+				if err == nil {
+					_, err = node.config.Store.CompleteMultipart(r.Context(), bucket, key, id, request, func(int64) (func(), error) {
+						return nil, objectnode.ErrCapacity
+					})
+				}
+				node.failure(w, r, "test-freeze", err)
+				return
 			}
 			next.ServeHTTP(w, r)
 		})
@@ -241,6 +309,15 @@ func TestGatewayWritePressureFrozenCompletionResumes(t *testing.T) {
 	if err != nil || !state.ObjectMultipartIsCompleting(u.State) || !u.CompletionDispatched || len(u.Parts) != 1 {
 		t.Fatal("fault did not retain frozen work", u, err)
 	}
+	frozen, err := s.MultipartInfo("physical", "key", u.ProviderUploadID)
+	if err != nil || frozen.Completion == nil {
+		t.Fatal("fault did not freeze the disk upload", frozen, err)
+	}
+	replacement := httptest.NewRecorder()
+	h.ServeHTTP(replacement, admissionGatewayRequest(t, "PUT", "key?uploadId="+started.UploadID+"&partNumber=1", []byte("replacement")))
+	if replacement.Code != http.StatusConflict {
+		t.Fatal("ambiguous dispatch allowed part replacement", replacement.Code, replacement.Body.String())
+	}
 	setDiskAdmissionPressure(t, s, true)
 	// Advance only the fixture's settlement clock past its retry lease.
 	st.SetClockForTest(func() time.Time { return u.RetryAt.Add(time.Second) })
@@ -252,5 +329,70 @@ func TestGatewayWritePressureFrozenCompletionResumes(t *testing.T) {
 	finished, err := st.GetObjectMultipartUpload(t.Context(), st.bucket.AccountID, st.bucket.AppID, st.bucket.ID, started.UploadID)
 	if err != nil || finished.State != state.ObjectMultipartCompleted || finished.CompletionETag == "" {
 		t.Fatal(finished, err)
+	}
+}
+
+func TestGatewayMultipartAssemblySlotRejectionAllowsReplacement(t *testing.T) {
+	var exhaust atomic.Bool
+	exhaust.Store(true)
+	h, st, disk := gatewayAdmissionFixture(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && r.URL.Query().Has("uploadId") && exhaust.CompareAndSwap(true, false) {
+				node := next.(*DiskHandler)
+				for range cap(node.writes) {
+					node.writes <- struct{}{}
+				}
+				defer func() {
+					for range cap(node.writes) {
+						<-node.writes
+					}
+				}()
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	request := func(method, path string, body []byte, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, admissionGatewayRequest(t, method, path, body))
+		if w.Code != status {
+			t.Fatalf("%s %s returned %d: %s", method, path, w.Code, w.Body.String())
+		}
+		return w
+	}
+	init := request(http.MethodPost, "key?uploads", nil, http.StatusOK)
+	var started struct {
+		UploadID string `xml:"UploadId"`
+	}
+	if err := xml.Unmarshal(init.Body.Bytes(), &started); err != nil {
+		t.Fatal(err)
+	}
+	path := "key?uploadId=" + started.UploadID
+	putPart := func(body string) string {
+		return request(http.MethodPut, path+"&partNumber=1", []byte(body), http.StatusOK).Header().Get("ETag")
+	}
+	complete := func(etag string, status int) *httptest.ResponseRecorder {
+		body := []byte("<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>" + etag + "</ETag></Part></CompleteMultipartUpload>")
+		return request(http.MethodPost, path, body, status)
+	}
+	rejected := complete(putPart("first"), http.StatusServiceUnavailable)
+	if !strings.Contains(rejected.Body.String(), "<Code>SlowDown</Code>") || rejected.Header().Get(objectstorage.OwnedNodeMultipartAttemptHeader) != "" {
+		t.Fatal(rejected.Body.String(), rejected.Header())
+	}
+	u, err := st.GetObjectMultipartUpload(t.Context(), st.bucket.AccountID, st.bucket.AppID, st.bucket.ID, started.UploadID)
+	if err != nil || u.State != state.ObjectMultipartActive || u.CompletionDispatched || len(u.Parts) != 0 {
+		t.Fatal("gateway retained rejected completion", u, err)
+	}
+	native, err := disk.MultipartInfo("physical", "key", u.ProviderUploadID)
+	if err != nil || native.Completion != nil {
+		t.Fatal("disk froze rejected completion", native, err)
+	}
+	usage, err := st.ObjectUsage(t.Context(), st.bucket.AccountID, time.Now())
+	if err != nil || usage.Buckets[0].GrantedBytes != 0 || usage.Buckets[0].GrantedKeys != 0 || usage.Buckets[0].MultipartBytes != 5 {
+		t.Fatal("gateway released incorrect capacity", usage, err)
+	}
+	complete(putPart("replacement"), http.StatusOK)
+	if got := request(http.MethodGet, "key", nil, http.StatusOK).Body.String(); got != "replacement" {
+		t.Fatal(got)
 	}
 }

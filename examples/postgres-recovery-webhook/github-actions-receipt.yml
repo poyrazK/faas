@@ -1,0 +1,75 @@
+name: Gregale PostgreSQL recovery receipt check
+
+# Copy to .github/workflows/gregale-postgres-recovery-receipt.yml and call
+# from the trusted release workflow with its saved release record.
+on:
+  workflow_call:
+    inputs:
+      release_record:
+        description: Saved release JSON with the reviewed commit and admitted recovery
+        type: string
+        required: true
+      wait_seconds:
+        description: Total seconds for receipt reads and polling, from 0 to 180
+        type: number
+        default: 0
+    secrets:
+      GREG_MCP_ACCESS_TOKEN:
+        description: Management MCP access token for the original connection
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  recovery:
+    name: Gregale PostgreSQL recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out trusted check scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install pinned Gregale CLI
+        shell: bash
+        env:
+          GREGALE_CLI_VERSION: ${{ vars.GREGALE_CLI_VERSION }}
+        run: |
+          set -euo pipefail
+          : "${GREGALE_CLI_VERSION:?Set GREGALE_CLI_VERSION to an exact release}"
+          curl -fsSL https://get.gregale.dev -o "$RUNNER_TEMP/install-gregale.sh"
+          sh "$RUNNER_TEMP/install-gregale.sh" --version "$GREGALE_CLI_VERSION" --dir "$RUNNER_TEMP/gregale"
+          printf '%s\n' "$RUNNER_TEMP/gregale" >> "$GITHUB_PATH"
+      - name: Check the exact recovery receipt
+        id: recovery
+        shell: bash
+        env:
+          RELEASE_RECORD: ${{ inputs.release_record }}
+          WAIT_SECONDS: ${{ inputs.wait_seconds }}
+          GREG_PROJECT: ${{ vars.GREG_PROJECT }}
+          GREG_PROJECT_ID: ${{ vars.GREG_PROJECT_ID }}
+          GREG_MCP_URL: ${{ vars.GREG_MCP_URL }}
+          GREG_MCP_ACCESS_TOKEN: ${{ secrets.GREG_MCP_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          report_dir="$(mktemp -d "$RUNNER_TEMP/gregale-postgres-recovery.XXXXXXXX")"
+          record="$report_dir/release-record.json"
+          report="$report_dir/gregale-postgres-recovery.json"
+          printf '%s\n' "$RELEASE_RECORD" > "$record"
+          printf 'report=%s\n' "$report" >> "$GITHUB_OUTPUT"
+          node examples/postgres-recovery-webhook/ci-check.mjs \
+            --evidence-source receipt --release-record "$record" --wait-seconds "$WAIT_SECONDS" > "$report"
+      - name: Upload the recovery report
+        if: ${{ !cancelled() && steps.recovery.outputs.report != '' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: gregale-postgres-recovery
+          path: ${{ steps.recovery.outputs.report }}
+          if-no-files-found: error

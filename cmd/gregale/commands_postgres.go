@@ -22,7 +22,7 @@ import (
 
 func cmdPostgres(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale postgres <list|capabilities|usage|create|get|status|doctor|incident|capacity|migration|wait|delete|recover|resize|resize-status|compute-policy|compute-policy-status|suspend-timeout|app-wake|activity|restore|branch|bindings|attach|connect|cutover|live>", "postgres")
+		PrintUsage(os.Stderr, "usage: gregale postgres <list|capabilities|usage|create|get|status|doctor|incident|capacity|schema|migration|wait|delete|recover|resize|resize-status|compute-policy|compute-policy-status|suspend-timeout|app-wake|activity|restore|branch|bindings|attach|connect|cutover|live>", "postgres")
 		return 1
 	}
 	switch args[0] {
@@ -60,8 +60,12 @@ func cmdPostgres(args []string) int {
 		return cmdPostgresDoctor(args[1:])
 	case "incident":
 		return cmdPostgresIncident(args[1:])
+	case "promotion-capture":
+		return cmdPostgresPromotionCapture(args[1:])
 	case "capacity":
 		return cmdPostgresCapacity(args[1:])
+	case "schema":
+		return cmdPostgresSchema(args[1:])
 	case "migration":
 		return cmdPostgresMigration(args[1:])
 	case subWait:
@@ -109,12 +113,28 @@ func cmdPostgres(args []string) int {
 		return cmdPostgresRestoreDrill(args[1:])
 	case subRestore:
 		return cmdPostgresRestore(args[1:])
+	case "restore-switch":
+		return cmdPostgresRestoreSwitchVerification(args[1:])
+	case "recovery":
+		return cmdPostgresRecovery(args[1:])
+	case "rehearsal":
+		return cmdPostgresRehearsal(args[1:])
 	case "recovery-region":
 		return cmdPostgresRecoveryRegion(args[1:])
 	case "export":
 		return cmdPostgresExport(args[1:])
+	case "backup":
+		return cmdPostgresBackup(args[1:])
 	case "backup-schedule":
 		return cmdPostgresBackupSchedule(args[1:])
+	case "backup-schedule-issues":
+		return cmdPostgresBackupScheduleIssues(args[1:])
+	case "backup-schedule-recovery":
+		return cmdPostgresBackupScheduleRecovery(args[1:])
+	case "recovery-record":
+		return cmdPostgresRecoveryRecord(args[1:])
+	case "recovery-ci":
+		return cmdPostgresRecoveryCI(args[1:])
 	case "import":
 		return cmdPostgresImport(args[1:])
 	case "import-status":
@@ -129,6 +149,10 @@ func cmdPostgres(args []string) int {
 		return cmdPostgresRestoreDrillList(args[1:])
 	case "restore-drill-check":
 		return cmdPostgresRestoreDrillCheck(args[1:])
+	case "restore-drill-policy":
+		return cmdPostgresRestoreDrillPolicyCommands(args[1:])
+	case "restore-drill-schedule":
+		return cmdPostgresRestoreDrillSchedule(args[1:])
 	case "restore-drill-plan":
 		return cmdPostgresRestoreDrillPlan(args[1:])
 	case "branch":
@@ -708,16 +732,34 @@ func cmdPostgresRestore(args []string) int {
 	region := fs.String("region", "", "restore in the database's configured recovery region")
 	latest := fs.Bool("latest", false, "restore the latest verified point in the recovery region")
 	switchApp := fs.String("switch", "", "move this app to the restored copy, keeping its code")
+	dryRun := fs.Bool("dry-run", false, "with --switch: preview the database switch without starting it")
+	planHash := fs.String("plan-hash", "", "with --switch: apply the reviewed preview")
+	planFile := fs.String("plan", "", "apply a saved rehearsal restore-switch preview")
+	rehearsalRun := fs.String("rehearsal-run", "", "with --switch: use this app rehearsal in the review")
 	scope := fs.String("env", "", "with --switch: the environment whose bindings move (default default)")
-	confirmed := fs.Bool("yes", false, "with --switch: switch without prompting")
-	noWait := fs.Bool("no-wait", false, "with --switch: return once the switch starts")
-	timeout := fs.Duration("timeout", databaseSwitchDefaultTimeout, "with --switch: wait deadline")
-	interval := fs.Duration("poll-interval", 2*time.Second, "with --switch: poll interval")
+	confirmed := fs.Bool("yes", false, "approve the saved plan or switch without prompting")
+	noWait := fs.Bool("no-wait", false, "return once the switch starts")
+	timeout := fs.Duration("timeout", databaseSwitchDefaultTimeout, "wait deadline for a switch")
+	interval := fs.Duration("poll-interval", 2*time.Second, "poll interval for a switch")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
-	const ordinaryUsage = "usage: gregale postgres restore DATABASE --name NAME --point-in-time RFC3339 [--switch APP [--env SCOPE] [--yes] [--no-wait]]"
+	const ordinaryUsage = "usage: gregale postgres restore DATABASE --name NAME --point-in-time RFC3339 [--switch APP [--env SCOPE] [--rehearsal-run UUID] [--dry-run | [--yes] [--no-wait] [--plan-hash HASH]]]"
 	const previewUsage = "usage: gregale postgres restore DATABASE (--point-in-time RFC3339 | --region REGION --latest) (--check | --name NAME [--switch APP [--env SCOPE] [--yes] [--no-wait]])"
+	if flagSet(fs, "plan") {
+		valid := fs.NArg() == 0 && *planFile != "" && *confirmed && *timeout > 0 && *interval > 0
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "plan", "yes", "no-wait", "timeout", "poll-interval":
+			default:
+				valid = false
+			}
+		})
+		if !valid {
+			return printErr("Invalid restore switch approval", api.ErrValidation("use gregale postgres restore --plan FILE --yes with optional wait settings"))
+		}
+		return cmdPostgresApplyRestoreSwitchPlan(*planFile, postgresRestoreSwitch{noWait: *noWait, timeout: *timeout, interval: *interval})
+	}
 	if *check {
 		valid := fs.NArg() == 1 && *pointInTime != ""
 		fs.Visit(func(f *flag.Flag) {
@@ -732,7 +774,10 @@ func cmdPostgresRestore(args []string) int {
 		return cmdPostgresRestoreCheck(fs.Arg(0), *pointInTime)
 	}
 	if fs.NArg() != 1 || *name == "" || (*pointInTime != "") == *latest || *latest && *region == "" ||
-		*region != "" && *switchApp != "" || *timeout <= 0 || *interval <= 0 || (*switchApp == "" && (*scope != "" || *confirmed || *noWait)) {
+		*region != "" && *switchApp != "" || *timeout <= 0 || *interval <= 0 ||
+		*switchApp == "" && (*scope != "" || *confirmed || *noWait || *dryRun || *planHash != "" || *rehearsalRun != "") ||
+		*rehearsalRun != "" && (!api.ValidPostgresAppRehearsalID(*rehearsalRun) || !*dryRun && *planHash == "") ||
+		*dryRun && (*confirmed || *noWait || *planHash != "") {
 		usage := ordinaryUsage
 		if *region != "" || *latest {
 			usage = previewUsage
@@ -742,7 +787,7 @@ func cmdPostgresRestore(args []string) int {
 	}
 	if *switchApp != "" {
 		return cmdPostgresRestoreSwitch(postgresRestoreSwitch{database: fs.Arg(0), name: *name, pointInTime: *pointInTime, app: *switchApp,
-			scope: *scope, confirmed: *confirmed, noWait: *noWait, timeout: *timeout, interval: *interval})
+			scope: *scope, confirmed: *confirmed, noWait: *noWait, dryRun: *dryRun, planHash: *planHash, rehearsalRun: *rehearsalRun, timeout: *timeout, interval: *interval})
 	}
 	client, err := authedClient()
 	if err != nil {

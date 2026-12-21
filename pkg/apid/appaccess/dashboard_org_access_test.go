@@ -24,6 +24,8 @@ func TestDashboardAppRoutesFollowOrganizationAccess(t *testing.T) {
 		{"viewer reads a page", state.OrgRoleViewer, "GET /dashboard/apps/{slug}/changes", "/dashboard/apps/team-api/changes", false, 0},
 		{"viewer cannot set env", state.OrgRoleViewer, "POST /dashboard/apps/{slug}/env", "/dashboard/apps/team-api/env", false, http.StatusForbidden},
 		{"developer sets env", state.OrgRoleDeveloper, "POST /dashboard/apps/{slug}/env", "/dashboard/apps/team-api/env", false, 0},
+		{"viewer cannot approve a repair draft", state.OrgRoleViewer, "POST /dashboard/apps/{slug}/rollouts/{attempt_id}/repair-draft", "/dashboard/apps/team-api/rollouts/attempt/repair-draft", false, http.StatusForbidden},
+		{"developer approves a repair draft", state.OrgRoleDeveloper, "POST /dashboard/apps/{slug}/rollouts/{attempt_id}/repair-draft", "/dashboard/apps/team-api/rollouts/attempt/repair-draft", false, 0},
 		{"developer rotates a secret", state.OrgRoleDeveloper, "POST /dashboard/apps/{slug}/secrets/{key}/rotate", "/dashboard/apps/team-api/secrets/TOKEN/rotate", false, 0},
 		{"developer cannot use an unreviewed write", state.OrgRoleDeveloper, "POST /dashboard/apps/{slug}/webhooks", "/dashboard/apps/team-api/webhooks", false, http.StatusForbidden},
 		{"admin creator uses an unreviewed write", state.OrgRoleAdmin, "POST /dashboard/apps/{slug}/webhooks", "/dashboard/apps/team-api/webhooks", false, 0},
@@ -84,8 +86,10 @@ func creatorFixture(t *testing.T, role state.OrgRole) (*state.MemStore, state.Ac
 }
 
 // A key bound to an app, or to another company, never acts on an
-// organization's routes; account keys and the holder's personal (CLI) key
-// still do, limited by the route's scope and the holder's role.
+// organization's routes; account keys and the holder's `gregale login` key
+// still do, limited by the route's scope and the holder's role. Other keys
+// bound to the holder's personal organization (MCP login, CI or agent keys)
+// stay inside it (ADR-20261129100000 amendment 1).
 func TestWrapOrganizationConfinesBoundKeys(t *testing.T) {
 	store, _, actor, org, _ := fixture(t, state.OrgRoleAdmin)
 	actorID := actor.ID
@@ -109,7 +113,11 @@ func TestWrapOrganizationConfinesBoundKeys(t *testing.T) {
 		{"session", nil, http.StatusNoContent},
 		{"key bound to this org", &state.APIKey{ID: "k1", OrgID: org.ID}, http.StatusNoContent},
 		{"account key", &state.APIKey{ID: "k2"}, http.StatusNoContent},
-		{"holder's personal key", &state.APIKey{ID: "k3", OrgID: personal.ID}, http.StatusNoContent},
+		{"holder's cli login key", &state.APIKey{ID: "k3", OrgID: personal.ID, Label: api.CLILoginKeyLabel}, http.StatusNoContent},
+		{"holder's password sign-in key", &state.APIKey{ID: "k9", OrgID: personal.ID, Label: api.SignInKeyLabel}, http.StatusNoContent},
+		{"holder's mcp login key", &state.APIKey{ID: "k6", OrgID: personal.ID, Label: api.MCPLoginKeyLabel}, http.StatusForbidden},
+		{"holder's personal ci key", &state.APIKey{ID: "k7", OrgID: personal.ID, Label: "ci"}, http.StatusForbidden},
+		{"holder's project-limited login key", &state.APIKey{ID: "k8", OrgID: personal.ID, Label: api.CLILoginKeyLabel, ProjectLimited: true}, http.StatusForbidden},
 		{"key bound to another company", &state.APIKey{ID: "k4", OrgID: other.ID}, http.StatusForbidden},
 		{"app-bound key", &state.APIKey{ID: "k5", OrgID: org.ID, AppID: "app_1"}, http.StatusForbidden},
 	} {

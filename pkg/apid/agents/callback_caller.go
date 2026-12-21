@@ -21,9 +21,29 @@ import (
 // CallbackCaller is the credential behind an issue or revoke request.
 type CallbackCaller struct {
 	Account state.Account
+	KeyID   string
+	// AuthorizeInboxAccess checks a sealed result's additional permission.
+	AuthorizeInboxAccess func(context.Context, state.AgentInboxAccess) error
 	// AppID is set for a workload token: only this app's endpoints are the
 	// caller's.
 	AppID string
+	// Observe checks the native app route in addition to inbox access.
+	Observe func(context.Context, state.App, string) bool
+	// Production is supplied only to a deployment-authorized agent key.
+	Production *ProductionAccess
+	// Inventory supplies scoped, read-only metadata and budget queries.
+	Inventory *InventoryAccess
+	// Postgres is bound to this agent key and its native database scopes.
+	Postgres *PostgresAccess
+	// Storage is restricted to buckets explicitly granted to this agent key.
+	Storage StorageAccess
+	// Jobs is restricted to the inbox app's configured native job grants.
+	Jobs *HostedJobAccess
+	// Workflows only reaches production runs of the inbox app.
+	Workflows *HostedWorkflowAccess
+	// Only an app-authorized API key can name a separate event producer.
+	// Workload callers leave this nil and can subscribe to their own app.
+	ResolveEventApp func(ctx context.Context, slug string) (string, *api.Problem)
 	// Authorize, when set, decides whether the caller may act on an endpoint
 	// of its account. An API key gets the organization check its app's
 	// routes get, so a creator removed from, demoted in or suspended with the
@@ -46,6 +66,9 @@ func (c CallbackCaller) owns(endpoint state.ManagedRealtimeEndpoint) bool {
 // endpoint.
 func (c CallbackCaller) endpoint(ctx context.Context, inbox CallbackInbox, id string) (state.ManagedRealtimeEndpoint, *api.Problem) {
 	endpoint, err := inbox.ManagedRealtimeEndpointByID(ctx, id)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return state.ManagedRealtimeEndpoint{}, api.ErrCapacity("could not check callback endpoint")
+	}
 	if err != nil || !c.owns(endpoint) {
 		return state.ManagedRealtimeEndpoint{}, errRealtimeEndpointNotFound()
 	}

@@ -1,0 +1,96 @@
+# Sandbox checkpoints and named volumes: switch-on
+
+Turns on reusable sandbox checkpoints and named sandbox volumes
+(ADR-20261209094558 and its amendment 1) on a fleet that already serves
+persistent sandbox sessions ([SandboxSessionsSwitchOn](SandboxSessionsSwitchOn.md)).
+Each sits behind two gates (ADR-20261209094558 amendment 2):
+
+- an apid switch (`FAAS_SANDBOX_CHECKPOINTS`, `FAAS_SANDBOX_NAMED_VOLUMES`):
+  can the platform serve it at all;
+- an account flag (`sandbox_checkpoints`, `sandbox_named_volumes`, the
+  capability flags of `sandbox-checkpoints` and `sandbox-named-volumes`,
+  children of `agents`): may this account use it. Off by default.
+
+With either off for an account, apid answers the routes with
+`sandbox_unsupported` or 404, `GET /v1/capabilities` lists the capability as
+hidden, and the CLI and MCP server leave its commands and tools out.
+
+## 0. Prerequisites
+
+- **Release:** agentd, schedd, vmmd and guest-init on every agent-pool node
+  run a release carrying the checkpoint capture and named-volume drives
+  (anything after the merge of #8708 and #8778). Deploy order is the usual
+  data → control plane → edge/node → runtime: the switches come last.
+- **Migrations:** `sandbox_named_volumes` and `sandbox_volume_resume_accept`
+  ran (`goose status` on the control plane shows both applied).
+- **Persistent sessions on:** `faas_sandbox_persistent: true`. A checkpoint
+  is taken from a paused persistent session, and a volume's versions are
+  stored as its writer pauses.
+- **Metal evidence:** `make test-metal` with the sandbox checkpoint and named
+  volume tests passed on a native KVM host for this release.
+
+## 1. Switch on
+
+In `deploy/ansible/group_vars/control_plane/sandbox_sessions.yml`:
+
+```yaml
+faas_sandbox_checkpoints: true
+faas_sandbox_named_volumes: true
+```
+
+Converge the control plane. `control_plane_service` renders
+`FAAS_SANDBOX_CHECKPOINTS=1` and `FAAS_SANDBOX_NAMED_VOLUMES=1` into apid's
+`zz-faas-environment.conf` and restarts apid. The two can go on separately;
+they share the switch-on because the customer guide covers both.
+
+## 2. Release to accounts
+
+Release the account flags the way every capability flag is released, first
+to the owner account only (its `agents` flag is already on):
+
+```sh
+gregalectl flags allow --key sandbox_checkpoints --account-id <owner-account-id> --reason "checkpoints trial" --yes
+gregalectl flags allow --key sandbox_named_volumes --account-id <owner-account-id> --reason "named volumes trial" --yes
+gregalectl flags inspect --key sandbox_checkpoints --account-id <owner-account-id>
+```
+
+`GET /v1/capabilities` for that account then leaves `sandbox-checkpoints`
+and `sandbox-named-volumes` out of `hidden_capabilities`; for any other
+account it still lists them. Widen the rule (plans, then default on) only
+after section 3 passes.
+
+## 3. Verify
+
+1. On the owner account, run the sandbox journey against production
+   (`scripts/e2e-journeys.sh`, `TestSandboxes`): `checkpoint_volume_gating`,
+   `checkpoint_and_start`, `named_volumes` and `checkpoints_and_volumes_cli`
+   pass. The gating step logs whether each capability is hidden; on the owner
+   account both must read `false`. Before section 2 (or on an account without
+   the flags) the same step passes with both hidden, and the other three
+   skip.
+2. By hand once: create a session with a volume, write a file, pause it,
+   checkpoint it, create a second session from the checkpoint, read the file
+   back, then delete both sessions, the checkpoint and the volume.
+3. Watch agentd for a day:
+   - `sandbox_sessions_volume_behind` stays 0
+     ([FaasSandboxSessionsVolumeBehind](FaasSandboxSessionsVolumeBehind.md));
+   - `sandbox_resume_refusals_total{code="sandbox_volume_version_behind"}`
+     stays flat;
+   - `sandbox_resumed_cold_total` gains no `restore_failed` from sessions with
+     volumes.
+
+## 4. Publish the guide
+
+Drop the `unpublished` field from the `sandbox-checkpoints-volumes` entry in
+`docs/customer-pages.json`, so `docs/sandbox-checkpoints-volumes.md` goes out
+with the next docs build.
+
+## Off switch
+
+For one account, or everyone, turn the account flags off: their routes and
+tools disappear at once, with no converge. For the platform, set both
+switches back to `false` and converge. New checkpoints and volumes are
+refused. Existing sessions keep their attached volumes until they end, and
+stored checkpoints and volume versions stay (they still count as sandbox
+storage); delete them by hand if the rollback is for good. Republish the
+`unpublished` entry first, so the guide does not advertise a refused API.

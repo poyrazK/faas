@@ -210,6 +210,7 @@ func cmdDeployments(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	ctx := context.Background()
+	var nextBefore string
 	items, next, err := collectListPages(ctx, *before, *all, func(ctx context.Context, cursor string) ([]api.DeploymentResponse, string, error) {
 		var page api.DeploymentListResponse
 		var err error
@@ -218,7 +219,12 @@ func cmdDeployments(args []string) int {
 		} else {
 			page, err = client.ListDeployments(ctx, cursor, *limit)
 		}
-		return page.Items, page.NextBefore, err
+		if err != nil {
+			return nil, "", err
+		}
+		nextBefore = page.NextBefore
+		continuation, err := page.Continuation(cursor)
+		return page.Items, continuation, err
 	})
 	if *failedOnly {
 		failed := make([]api.DeploymentResponse, 0)
@@ -229,7 +235,7 @@ func cmdDeployments(args []string) int {
 		}
 		items = failed
 	}
-	page := api.DeploymentListResponse{Items: items, NextBefore: next}
+	page := api.DeploymentListResponse{Items: items, NextBefore: nextBefore, NextCursor: next}
 	if err != nil {
 		return printErr("Could not list deployments", err)
 	}
@@ -238,10 +244,7 @@ func cmdDeployments(args []string) int {
 		if *all {
 			return jsonOut(writeNDJSON(items))
 		}
-		return jsonOut(writeJSON(struct {
-			api.DeploymentListResponse
-			NextCursor string `json:"next_cursor,omitempty"`
-		}{page, next}))
+		return jsonOut(writeJSON(page))
 	}
 	if *failedOnly {
 		return renderFailedDeploymentHistory(page, *app, *limit, *wide)
@@ -267,8 +270,8 @@ func cmdDeployments(args []string) int {
 		if *before != "" {
 			_, _ = fmt.Fprintln(osStdout, "This page is empty; it does not mean deployment history is empty. The next command starts at the newest page.")
 		}
-		if page.NextBefore != "" {
-			_, _ = fmt.Fprintf(osStdout, "... more — pass --cursor %s\n", page.NextBefore)
+		if page.NextCursor != "" {
+			_, _ = fmt.Fprintf(osStdout, "... more — pass --cursor %s\n", page.NextCursor)
 		}
 		return 0
 	}
@@ -291,8 +294,8 @@ func cmdDeployments(args []string) int {
 			renderDeploymentRow(osStdout, d)
 		}
 	}
-	if page.NextBefore != "" {
-		_, _ = fmt.Fprintf(osStdout, "... more — pass --cursor %s\n", page.NextBefore)
+	if page.NextCursor != "" {
+		_, _ = fmt.Fprintf(osStdout, "... more — pass --cursor %s\n", page.NextCursor)
 	}
 	for _, parkedApp := range orderedParkedApps(page.Items, parked) {
 		writeParkedNotice(osStdout, parkedApp)
@@ -455,6 +458,14 @@ func cmdDeployment(args []string) int {
 		return cmdDeploymentDiff(args[1:])
 	case "timeline":
 		return cmdDeploymentTimeline(args[1:])
+	case "diagnose":
+		return cmdPromotionDiagnose(args[1:])
+	case "repair":
+		return cmdPromotionRepair(args[1:])
+	case "submit-fix":
+		return cmdPromotionSubmitFix(args[1:])
+	case "verify-fix":
+		return cmdPromotionVerifyFix(args[1:])
 	case "event-recovery":
 		return cmdReleaseEventRecovery(args[1:])
 	case "event-check":
@@ -488,17 +499,26 @@ func cmdDeploymentWait(args []string) int {
 	rollout := fs.Bool("rollout", false, "wait for a safe rollout to reach 100% traffic")
 	progress := fs.Bool("progress", false, "print rollout transitions while waiting (human output only)")
 	timeoutSeconds := secondsOrDurationFlag(fs, "timeout", defaultDeployWaitTimeoutSeconds, fmt.Sprintf("maximum wait (seconds or a duration such as 10m) (default %d)", defaultDeployWaitTimeoutSeconds))
-	forFlag := fs.String("for", "", "wait for a condition instead: TYPE or TYPE=True|False|Unknown (Ready, Progressing, RolledOut)")
+	forFlag := fs.String("for", "", "wait for Ready, Progressing, RolledOut, or ProductionVerified")
+	attempt := fs.String("attempt", "", "pin a promotion attempt when waiting for ProductionVerified")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
 	if len(pos) != 1 || *timeoutSeconds <= 0 || !validDeploymentReadRef(pos[0]) {
-		PrintUsage(os.Stderr, "usage: gregale release wait <id|vN|latest> [--app SLUG] [--rollout] [--progress] [--for CONDITION] [--timeout SECONDS]", "deployment")
+		PrintUsage(os.Stderr, "usage: gregale release wait <id|vN|latest> [--app SLUG] [--rollout] [--progress] [--for CONDITION] [--attempt ID] [--timeout SECONDS]", "deployment")
 		return 1
+	}
+	condition := strings.TrimSpace(*forFlag)
+	production := condition == api.ConditionProductionVerified || condition == api.ConditionProductionVerified+"="+api.ConditionTrue
+	if *attempt != "" && (!production || !api.ValidDeploymentAttemptID(*attempt)) {
+		return printErr("Invalid wait options", fmt.Errorf("--attempt requires a promotion attempt ID and --for ProductionVerified"))
 	}
 	if *forFlag != "" {
 		if *rollout || *progress {
 			return printErr("Invalid wait options", fmt.Errorf("--for cannot be combined with --rollout or --progress"))
+		}
+		if production {
+			return waitProductionVerification(*appFlag, pos[0], *attempt, time.Duration(*timeoutSeconds)*time.Second)
 		}
 		return waitDeploymentCondition(*appFlag, pos[0], *forFlag, time.Duration(*timeoutSeconds)*time.Second)
 	}
@@ -783,6 +803,16 @@ func cmdDeploymentGet(args []string) int {
 	if d.RolloutState != "" {
 		_, _ = fmt.Fprintf(osStdout, "%-14s %s\n", "rollout:", d.RolloutState)
 	}
+	if staged := apihostingreceipt.StagedDeploymentResponse(d); staged != nil {
+		_, _ = fmt.Fprintf(osStdout, "candidate:     %s\n", staged.Status)
+		if staged.HTTPStatus != 0 {
+			_, _ = fmt.Fprintf(osStdout, "response:      HTTP %d\n", staged.HTTPStatus)
+		}
+		if staged.BrowserCheckRequired {
+			_, _ = fmt.Fprintln(osStdout, staged.BrowserCheckDetail())
+		}
+		_, _ = fmt.Fprintf(osStdout, "predecessor:   %s\nlogs:          gregale release logs %s\n", staged.PredecessorDeploymentID, d.ID)
+	}
 	if d.RolloutAbortedReason != "" {
 		_, _ = fmt.Fprintf(osStdout, "%-14s %s\n", "rollout_stop:", d.RolloutAbortedReason)
 	}
@@ -1063,4 +1093,18 @@ func cmdDeploymentSetMinInstances(args []string) int {
 	PrintOK(osStdout, "Deployment %s updated.", d.ID)
 	_, _ = fmt.Fprintf(osStdout, "  min_instances: %d\n", d.MinInstances)
 	return 0
+}
+
+// Bounded history searches and interactive pickers share the same tie-safe
+// boundary as the list command. Older servers can return opaque cursor cycles.
+func nextDeploymentCursor(page api.DeploymentListResponse, before string, seen map[string]bool) (string, error) {
+	next, err := page.Continuation(before)
+	if err != nil || next == "" {
+		return "", err
+	}
+	if seen[next] {
+		return "", errors.New("deployment history repeated a cursor")
+	}
+	seen[next] = true
+	return next, nil
 }

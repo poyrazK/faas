@@ -15,6 +15,7 @@ const (
 	IncidentSourceAlert        = "alert"
 	IncidentSourceRouteMonitor = "route_monitor"
 	IncidentSourcePlatform     = "platform"
+	IncidentSourceRegression   = "regression"
 
 	IncidentStatusOpen     = "open"
 	IncidentStatusResolved = "resolved"
@@ -93,7 +94,8 @@ type IncidentUpdate struct {
 // IncidentDetail is GET /v1/incidents/{id}: the incident and the evidence
 // the platform has for it.
 type IncidentDetail struct {
-	Incident Incident `json:"incident"`
+	Incident   Incident            `json:"incident"`
+	Regression *RegressionIncident `json:"regression,omitempty"`
 	// Fires are an alert incident's notifications, newest first, capped at
 	// IncidentFiresMax.
 	Fires []IncidentFire `json:"fires,omitempty"`

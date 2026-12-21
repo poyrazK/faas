@@ -31,6 +31,19 @@ func TestPolicyCapsSignInScopes(t *testing.T) {
 	if !agentconnections.ExceedsPolicy(state.OrgAgentPolicy{}, []string{api.ScopeAppsRead}) {
 		t.Fatal("a policy that doesn't allow agents refuses every key")
 	}
+	// ADR-20261208082038 §3: sandboxes:write follows deploy:write, so a
+	// policy that withholds deploy authority keeps agents out of sandboxes.
+	usageOnly := state.OrgAgentPolicy{AgentsAllowed: true, AllowedScopes: []string{api.ScopeUsageRead}}
+	sandboxKey := []string{api.ScopeAgent, api.ScopeAppsRead, api.ScopeSandboxesWrite}
+	if !agentconnections.ExceedsPolicy(usageOnly, sandboxKey) || agentconnections.ExceedsPolicy(policy, sandboxKey) {
+		t.Fatal("sandboxes:write must follow the policy's deploy:write")
+	}
+	if agentconnections.ExceedsPolicy(usageOnly, []string{api.ScopeAgent, api.ScopeAppsRead, api.ScopeSandboxesRead}) {
+		t.Fatal("sandboxes:read reads what apps:read already reads")
+	}
+	if got := agentconnections.CapScopes(usageOnly, sandboxKey); slices.Contains(got, api.ScopeSandboxesWrite) {
+		t.Fatalf("CapScopes kept sandboxes:write: %v", got)
+	}
 	if agentconnections.ValidPolicyScopes([]string{api.ScopeDeployWrite, api.ScopeDeployWrite}) || agentconnections.ValidPolicyScopes([]string{api.ScopeAdmin}) || !agentconnections.ValidPolicyScopes([]string{}) {
 		t.Fatal("ValidPolicyScopes must accept only grantable scopes, once each")
 	}

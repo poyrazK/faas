@@ -2,6 +2,7 @@ package builderd
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -72,14 +73,48 @@ func TestSelectDockerfileBuild(t *testing.T) {
 		{"railpack build ignores them", app, withProfile, false, FrameworkNode, nil, true},
 		{"no options", state.App{}, state.Deployment{}, false, FrameworkDocker, nil, false},
 	} {
-		got, ignored, err := selectDockerfileBuild(tc.app, tc.dep, tc.reviewed, tc.fw)
+		got, ignored, _, err := selectDockerfileBuild(tc.app, tc.dep, tc.reviewed, tc.fw, true)
 		if err != nil || ignored != tc.ignored || !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: options=%+v ignored=%t err=%v; want %+v ignored=%t", tc.name, got, ignored, err, tc.want, tc.ignored)
 		}
 	}
 	corrupt := state.App{Manifest: state.AppManifest{DockerfileBuild: &api.DockerfileBuildOptions{Args: map[string]string{"A=B": "x"}}}}
-	if _, _, err := selectDockerfileBuild(corrupt, state.Deployment{}, false, FrameworkDocker); err == nil {
+	if _, _, _, err := selectDockerfileBuild(corrupt, state.Deployment{}, false, FrameworkDocker, true); err == nil {
 		t.Fatal("an invalid stored argument name reached the builder")
+	}
+}
+
+// ADR-20261208130000: until FAAS_BUILDER_COMPOSE_BUILD_OPTIONS is on, the
+// build-time options are left out so an older builder guest acknowledges the
+// rest; an invalid left-out option does not fail the build.
+func TestSelectDockerfileBuildDefersBuildTimeOptions(t *testing.T) {
+	options := &api.DockerfileBuildOptions{Target: "runtime", ShmSizeMB: 256, Labels: map[string]string{"a": "b"}}
+	app := state.App{Manifest: state.AppManifest{DockerfileBuild: options}}
+	got, _, deferred, err := selectDockerfileBuild(app, state.Deployment{}, false, FrameworkDocker, false)
+	if err != nil || !deferred || !reflect.DeepEqual(got, &api.DockerfileBuildOptions{Target: "runtime"}) {
+		t.Fatalf("off: options=%+v deferred=%t err=%v", got, deferred, err)
+	}
+	got, _, deferred, err = selectDockerfileBuild(app, state.Deployment{}, false, FrameworkDocker, true)
+	if err != nil || deferred || !reflect.DeepEqual(got, options) {
+		t.Fatalf("on: options=%+v deferred=%t err=%v", got, deferred, err)
+	}
+	only := state.App{Manifest: state.AppManifest{DockerfileBuild: &api.DockerfileBuildOptions{ShmSizeMB: api.DockerfileBuildShmSizeMaxMB + 1}}}
+	if got, _, deferred, err := selectDockerfileBuild(only, state.Deployment{}, false, FrameworkDocker, false); err != nil || !deferred || got != nil {
+		t.Fatalf("only build-time options, off: options=%+v deferred=%t err=%v", got, deferred, err)
+	}
+}
+
+// Named contexts cannot be left out like the other build-time options: FROM
+// and COPY --from would read the name from a registry (ADR-20261209090000).
+func TestSelectDockerfileBuildRefusesContextsWhenOff(t *testing.T) {
+	options := &api.DockerfileBuildOptions{Contexts: []api.DockerfileBuildContext{{Name: "shared", Local: "libs/shared"}}}
+	app := state.App{Manifest: state.AppManifest{DockerfileBuild: options}}
+	if _, _, _, err := selectDockerfileBuild(app, state.Deployment{}, false, FrameworkDocker, false); !errors.Is(err, errBuildContextsUnavailable) {
+		t.Fatalf("off: err = %v, want errBuildContextsUnavailable", err)
+	}
+	got, _, deferred, err := selectDockerfileBuild(app, state.Deployment{}, false, FrameworkDocker, true)
+	if err != nil || deferred || !reflect.DeepEqual(got, options) {
+		t.Fatalf("on: options=%+v deferred=%t err=%v", got, deferred, err)
 	}
 }
 

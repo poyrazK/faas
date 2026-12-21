@@ -515,3 +515,34 @@ the internal mail producer outbox.
 Remove the waiver once internal mail delivers the cap notice, or once cap
 notices have another delivery path. Until then, customers past their allowance
 are stopped without an email.
+
+## Amendment 2026-12-15: cap, restore slot and plan excess emails through the platform mailer
+
+Production sends Gregale's own mail through the platform mailer (Resend) and
+runs no maild, so every notice queued in the internal mail outbox stayed
+unsent. The awake notice and the secret rotation digest moved to the platform
+mailer on 2026-12-10 (ADR-20261125231222 amendment 2, ADR-20261205144951
+amendment 1). This amendment does the same for the compute cap and egress hold
+email (this ADR), the restore slot email (ADR-20261031123259) and the plan
+excess email and its reminder (ADR-20261102125208, ADR-20261110184700).
+
+- When the outbox for a notice is off, apid sends it directly while the hot
+  runtime flag `managed_postgres_notice_email_enabled` is on (default off).
+  With the outbox on, the outbox path is unchanged.
+- Send first, link after. Once the provider accepts the email, apid stores
+  the send's id in the notice's `mail_intent_id` (or
+  `reminder_mail_intent_id`), where the outbox stores its intent id, so the
+  notice reads as mailed and the sweeps stop retrying it. The plan excess
+  link also records the deletion date the sent email named, so the database
+  is still deleted only on a date its owner was mailed. A notice is never
+  marked mailed without an email. If apid fails between send and link, the
+  next sweep re-sends under the same provider idempotency key and the
+  provider drops the duplicate.
+- Recipients follow the outbox's rule: an active, past-due or suspended
+  account that is not being deleted. An organization subject still gets no
+  cap email.
+- apid's startup checks are unchanged: `FAAS_MANAGED_POSTGRES_CAP_ENFORCEMENT=on`
+  still needs the cap outbox or `FAAS_MANAGED_POSTGRES_CAP_NOTICE_WAIVED=1`,
+  and `FAAS_MANAGED_POSTGRES_PLAN_EXCESS_DELETE=on` still needs the plan excess
+  outbox. A hot flag cannot back a startup check. Letting this path satisfy
+  them, which would let the waiver above be removed, is a separate decision.

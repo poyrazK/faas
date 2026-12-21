@@ -1542,3 +1542,14 @@ func (f *fakeVMM) SetNodeLocalColdFallback() {
 	f.forceColdFallback = true
 	f.restoreFallbackReason = fcvm.RestoreFallbackNodeLocal
 }
+
+// InvocationCapability exposes invocationCapability (ADR-20261026201726
+// amendment 2026-12-10: a cron run replay is gated by crons).
+var InvocationCapability = invocationCapability
+
+// EnvironmentGitOpsPrefixRunFrom exposes environmentGitOpsPrefixRunFrom
+// (ADR-20261211103408 amendment 1: a lookup error is not a contract mismatch).
+var EnvironmentGitOpsPrefixRunFrom = environmentGitOpsPrefixRunFrom
+
+// ExecutionStartPath exposes executionStartPath (ADR-171 amendment 6).
+var ExecutionStartPath = executionStartPath

@@ -35,6 +35,9 @@ var (
 	EventPublishEndpoint            string
 	metadataEnvEndpoint             string
 	metadataSecretReloadAckEndpoint string
+	// consumerCredentialsEndpoint is the fetch-mode consumer credential
+	// base URL; the workload appends the field name (ADR-20261206150000).
+	consumerCredentialsEndpoint string
 )
 
 func init() { setMetadataProxyPort(metadataDefaultPort) }
@@ -48,6 +51,7 @@ func setMetadataProxyPort(port int) {
 	EventPublishEndpoint = base + eventPublishPath
 	metadataEnvEndpoint = base + metadataEnvPath
 	metadataSecretReloadAckEndpoint = base + metadataSecretReloadAckPath
+	consumerCredentialsEndpoint = base + "/v1/consumer-credentials/"
 }
 
 // metadataProxyPort keeps the proxy on port 80 unless a workload uses it.

@@ -14,6 +14,7 @@ export { DefaultService } from './DefaultService.js';
 export { DelayedTasksService } from './DelayedTasksService.js';
 export { DeploydiffService } from './DeploydiffService.js';
 export { DeploymentsService } from './DeploymentsService.js';
+export { DevService } from './DevService.js';
 export { DomainsService } from './DomainsService.js';
 export { EdgeRulesService } from './EdgeRulesService.js';
 export { EnvService } from './EnvService.js';

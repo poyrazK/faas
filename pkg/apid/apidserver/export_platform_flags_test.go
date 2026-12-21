@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -23,6 +24,11 @@ func (r *server) EnablePlatformFlagForAll(flagKey string) {
 // SeedPlatformFlag installs a boot-time platform-flag definition.
 func (r *server) SeedPlatformFlag(flagKey string, def platformflags.Definition) {
 	r.seedPlatformFlag(flagKey, def)
+}
+
+// ReleasedConsumerKeyScopes is the scope recheck sign-up key issuance runs.
+func (r *server) ReleasedConsumerKeyScopes(acct state.Account, scopes []string) []string {
+	return r.releasedConsumerKeyScopes(acct, scopes)
 }
 
 // AdvancePlatformFlagRamps runs one pass of the automatic ramp worker.
@@ -200,4 +206,31 @@ func (r *server) ManagedPostgresReleased(ctx context.Context, accountID string) 
 // does while the compute or storage cap is not on (ADR-20261031091607).
 func (r *server) SetManagedPostgresUncapped(uncapped bool) {
 	r.managedPostgresUncapped = uncapped
+}
+
+// IssueSlackDeliveryReleased decides one queued team Slack delivery by the
+// issue-slack capability (ADR-20261218081654).
+func (r *server) IssueSlackDeliveryReleased(ctx context.Context, c state.IssueSlackClaim) (bool, error) {
+	return r.issueSlackDeliveryReleased(ctx, c)
+}
+
+// IssueSlackSettingRefused answers a tracker-notifications form action of
+// kind as the dashboard would, and reports the status it wrote (0 = passed).
+func (r *server) IssueSlackSettingRefused(kind string, acct state.Account, app state.App) (int, string) {
+	w := httptest.NewRecorder()
+	if !r.issueSlackSettingRefused(w, kind, acct, app) {
+		return 0, ""
+	}
+	return w.Code, w.Body.String()
+}
+
+// WaitImageBases drains background image-base saves, so a test's spool
+// TempDir is not removed while a save still writes into it.
+func (r *server) WaitImageBases() {
+	r.imageBasesMu.Lock()
+	store := r.imageBases
+	r.imageBasesMu.Unlock()
+	if store != nil {
+		store.Wait()
+	}
 }

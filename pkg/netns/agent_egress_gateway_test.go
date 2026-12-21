@@ -75,3 +75,75 @@ func TestHostPolicyAgentGatewayUplink(t *testing.T) {
 		t.Error("no uplink, yet the render names it")
 	}
 }
+
+// adr: 20261220090000 §5 — a dedicated sandbox egress address routed into the
+// gateway's namespace is forwarded out after the deny block and never
+// masqueraded; without the uplink nothing renders.
+func TestHostPolicyAgentGatewayDedicated(t *testing.T) {
+	p := DefaultHostPolicy
+	p.AgentGatewayUplink = &LocalUplink{Iface: "agwup-h", Prefix: netip.MustParsePrefix("10.79.255.5/30")}
+	p.AgentGatewayDedicated = []netip.Addr{netip.MustParseAddr("203.0.113.40")}
+	out := p.Render()
+	accept := `iifname "agwup-h" ip saddr 203.0.113.40 oifname "` + p.PublicIface + `" accept comment "faas sandbox dedicated egress"`
+	if !strings.Contains(out, accept) {
+		t.Fatalf("render missing %q", accept)
+	}
+	if strings.Index(out, "ip daddr 10.0.0.0/8") > strings.Index(out, accept) {
+		t.Error("the dedicated accept must follow the private-range deny")
+	}
+	if strings.Contains(out, "ip saddr 203.0.113.40 oifname \""+p.PublicIface+"\" masquerade") {
+		t.Error("a dedicated address must leave unmasqueraded")
+	}
+	p.AgentGatewayUplink = nil
+	if strings.Contains(p.Render(), "203.0.113.40") {
+		t.Error("no uplink, yet the dedicated address renders")
+	}
+}
+
+// adr: 20261213134629 amendment 2026-12-18 G2 — an agent VM with IPv6 through
+// the gateway is marked, kept to the tunnel and source-NATed in IPv6 too, and
+// the gateway's IPv6 uplink is forwarded and masqueraded beside the IPv4 one.
+func TestHostPolicyAgentEgressIPv6(t *testing.T) {
+	p := DefaultHostPolicy
+	p.AgentEgressIface = "wg-agent"
+	p.MasqueradeCIDR6 = TenantIPv6Prefix.String()
+	p.AgentEgressRules = []AgentEgressRule{{PerVMHostIP: netip.MustParseAddr("10.100.0.9"), AgentIP: netip.MustParseAddr("10.78.8.2"),
+		PerVMHostIP6: netip.MustParseAddr("fd64:fa00::a64:9"), AgentIP6: netip.MustParseAddr("fd64:fa01::a4e:802"),
+		AccountID: "acct", SandboxID: "sb"}}
+	p.AgentGatewayUplink = &LocalUplink{Iface: "agwup-h", Prefix: netip.MustParsePrefix("10.79.255.5/30"),
+		Prefix6: netip.MustParsePrefix("fd64:fa02::a4f:ff05/126")}
+	out := p.Render()
+	mark := `iifname "br-tenants" ip6 saddr fd64:fa00::a64:9 meta mark set meta mark | 0x20000000`
+	accept := `iifname "br-tenants" ip6 saddr fd64:fa00::a64:9 oifname "wg-agent" accept`
+	drop := `iifname "br-tenants" ip6 saddr fd64:fa00::a64:9 drop comment "faas agent egress only via the agent tunnel"`
+	snat := `ip6 saddr fd64:fa00::a64:9 oifname "wg-agent" snat ip6 to fd64:fa01::a4e:802`
+	upAccept := `iifname "agwup-h" ip6 saddr fd64:fa02::a4f:ff04/126 oifname "` + p.PublicIface + `" accept comment "faas agent gateway uplink"`
+	upMasq := `ip6 saddr fd64:fa02::a4f:ff04/126 oifname "` + p.PublicIface + `" masquerade`
+	for _, want := range []string{mark, accept, drop, snat, upAccept, upMasq} {
+		if !strings.Contains(out, want) {
+			t.Errorf("render missing %q", want)
+		}
+	}
+	at := func(s string) int { return strings.Index(out, s) }
+	if tenant := `iifname "br-tenants" oifname "` + p.PublicIface + `" accept`; at(drop) > at(tenant) || at(accept) > at(drop) {
+		t.Error("the agent IPv6 accept and drop must precede the tenant accept, accept first")
+	}
+	if at("ip6 daddr fc00::/7") > at(accept) {
+		t.Error("the agent IPv6 accept must follow the IPv6 deny set")
+	}
+	v4only := DefaultHostPolicy
+	v4only.AgentEgressIface = "wg-agent"
+	v4only.AgentEgressRules = []AgentEgressRule{{PerVMHostIP: netip.MustParseAddr("10.100.0.9"), AgentIP: netip.MustParseAddr("10.78.8.2")}}
+	if out := v4only.Render(); strings.Contains(out, "ip6 saddr fd64:fa00::a64:9") {
+		t.Fatal("an IPv4-only agent VM rendered IPv6 rules")
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("a rule with half its IPv6 addresses rendered")
+		}
+	}()
+	half := v4only
+	half.AgentEgressRules = []AgentEgressRule{{PerVMHostIP: netip.MustParseAddr("10.100.0.9"), AgentIP: netip.MustParseAddr("10.78.8.2"),
+		PerVMHostIP6: netip.MustParseAddr("fd64:fa00::a64:9")}}
+	_ = half.Render()
+}

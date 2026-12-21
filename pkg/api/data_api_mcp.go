@@ -89,11 +89,14 @@ func ValidateDataAPIMCPSubject(subject string) error {
 
 // DataAPIMCPSettingsResponse is whether an app's MCP data tools are on.
 type DataAPIMCPSettingsResponse struct {
-	App       string     `json:"app"`
-	Enabled   bool       `json:"enabled"`
-	Subject   string     `json:"subject,omitempty"`
-	ReadOnly  bool       `json:"read_only,omitempty"`
-	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	App string `json:"app"`
+	// Environment names the stage environment the settings belong to;
+	// empty is production (ADR-590 amendment 2026-12-18).
+	Environment string     `json:"environment,omitempty"`
+	Enabled     bool       `json:"enabled"`
+	Subject     string     `json:"subject,omitempty"`
+	ReadOnly    bool       `json:"read_only,omitempty"`
+	UpdatedAt   *time.Time `json:"updated_at,omitempty"`
 }
 
 // DataAPIMCPRequest is one operation on an app's Data API. Query is a
@@ -297,32 +300,64 @@ func (r DataAPIMCPRequest) Path() string {
 	return "/rest/v1/" + r.Relation
 }
 
+// DataAPIMCPPath is the path of app's MCP data tool route suffix ("" for
+// the settings) in environment; "" or production is the app itself, any
+// other name a stage of its project (ADR-590 amendment 2026-12-18). The
+// stage is a path segment, not a query parameter, so an apid that predates
+// stage keys answers 404 instead of serving production.
+func DataAPIMCPPath(app, environment, suffix string) string {
+	if environment == "" || environment == DefaultEnvScope || environment == "production" {
+		return "/v1/apps/" + url.PathEscape(app) + "/data-api/mcp" + suffix
+	}
+	return "/v1/apps/" + url.PathEscape(app) + "/environments/" + url.PathEscape(environment) + "/data-api/mcp" + suffix
+}
+
 // DataAPIMCPSettings reports whether MCP data tools are on for app.
 func (c *Client) DataAPIMCPSettings(ctx context.Context, app string) (DataAPIMCPSettingsResponse, error) {
+	return c.DataAPIMCPSettingsIn(ctx, app, "")
+}
+
+// DataAPIMCPSettingsIn is DataAPIMCPSettings in environment.
+func (c *Client) DataAPIMCPSettingsIn(ctx context.Context, app, environment string) (DataAPIMCPSettingsResponse, error) {
 	var out DataAPIMCPSettingsResponse
-	err := c.do(ctx, http.MethodGet, "/v1/apps/"+url.PathEscape(app)+"/data-api/mcp", nil, &out)
+	err := c.do(ctx, http.MethodGet, DataAPIMCPPath(app, environment, ""), nil, &out)
 	return out, err
 }
 
 // EnableDataAPIMCP stores the key apid sends MCP data requests with.
 func (c *Client) EnableDataAPIMCP(ctx context.Context, app string, req DataAPIMCPSettingsRequest) (DataAPIMCPSettingsResponse, error) {
+	return c.EnableDataAPIMCPIn(ctx, app, "", req)
+}
+
+// EnableDataAPIMCPIn is EnableDataAPIMCP in environment: the stage's own key.
+func (c *Client) EnableDataAPIMCPIn(ctx context.Context, app, environment string, req DataAPIMCPSettingsRequest) (DataAPIMCPSettingsResponse, error) {
 	var out DataAPIMCPSettingsResponse
-	err := c.do(ctx, http.MethodPut, "/v1/apps/"+url.PathEscape(app)+"/data-api/mcp", req, &out)
+	err := c.do(ctx, http.MethodPut, DataAPIMCPPath(app, environment, ""), req, &out)
 	return out, err
 }
 
 // DisableDataAPIMCP forgets the key; MCP data tools then refuse the app.
 func (c *Client) DisableDataAPIMCP(ctx context.Context, app string) error {
-	return c.do(ctx, http.MethodDelete, "/v1/apps/"+url.PathEscape(app)+"/data-api/mcp", nil, nil)
+	return c.DisableDataAPIMCPIn(ctx, app, "")
+}
+
+// DisableDataAPIMCPIn is DisableDataAPIMCP in environment.
+func (c *Client) DisableDataAPIMCPIn(ctx context.Context, app, environment string) error {
+	return c.do(ctx, http.MethodDelete, DataAPIMCPPath(app, environment, ""), nil, nil)
 }
 
 // DataAPIMCP sends one operation to app's Data API through apid.
 func (c *Client) DataAPIMCP(ctx context.Context, app string, req DataAPIMCPRequest) (DataAPIMCPResponse, error) {
+	return c.DataAPIMCPIn(ctx, app, "", req)
+}
+
+// DataAPIMCPIn is DataAPIMCP against the copy of app in environment.
+func (c *Client) DataAPIMCPIn(ctx context.Context, app, environment string, req DataAPIMCPRequest) (DataAPIMCPResponse, error) {
 	var out DataAPIMCPResponse
 	route := DataAPIMCPRoute(req.Operation)
 	if route == "" {
 		return out, errors.New("unknown Data API operation")
 	}
-	err := c.do(ctx, http.MethodPost, "/v1/apps/"+url.PathEscape(app)+"/data-api/mcp/"+route, req, &out)
+	err := c.do(ctx, http.MethodPost, DataAPIMCPPath(app, environment, "/"+route), req, &out)
 	return out, err
 }

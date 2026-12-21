@@ -9,12 +9,15 @@ import (
 )
 
 type planWorkloadRolloutArgs struct {
-	App                  string `json:"app" jsonschema:"Existing service or worker app slug"`
-	Image                string `json:"image,omitempty" jsonschema:"Digest-pinned OCI image; select this or retained_deployment_id"`
-	RetainedDeploymentID string `json:"retained_deployment_id,omitempty" jsonschema:"Exact retained image or GitHub source deployment to redeploy/rebuild as a new generation for rollback"`
-	Reason               string `json:"reason" jsonschema:"Reviewable rollout reason, at most 280 characters"`
-	Project              string `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
-	Environment          string `json:"environment,omitempty" jsonschema:"Registered unprotected environment; omit for default"`
+	ExpectedAppID               string `json:"expected_app_id,omitempty" jsonschema:"App identity from release_comparison for a retained service rollback."`
+	ExpectedCurrentDeploymentID string `json:"expected_current_deployment_id,omitempty" jsonschema:"Service release that must still be serving. Use with expected_app_id."`
+	PreflightDigest             string `json:"preflight_digest,omitempty" jsonschema:"From gregale_preflight for an exact image and release baseline."`
+	App                         string `json:"app" jsonschema:"Existing service or worker app slug"`
+	Image                       string `json:"image,omitempty" jsonschema:"Digest-pinned OCI image; select this or retained_deployment_id"`
+	RetainedDeploymentID        string `json:"retained_deployment_id,omitempty" jsonschema:"Exact retained image or GitHub source deployment to redeploy/rebuild as a new generation for rollback"`
+	Reason                      string `json:"reason" jsonschema:"Reviewable rollout reason, at most 280 characters"`
+	Project                     string `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment                 string `json:"environment,omitempty" jsonschema:"Registered unprotected environment; omit for default"`
 }
 
 type planServiceAbortArgs struct {
@@ -48,6 +51,17 @@ func (m *management) planWorkloadRollout(ctx context.Context, args planWorkloadR
 	p, err := m.captureScopedPlan(ctx, args.App, args.Project, args.Environment, args.Reason, "workload_rollout")
 	if err != nil {
 		return nil, err
+	}
+	if err := p.checkPreflight(args.PreflightDigest, deployCandidate{Image: args.Image}); err != nil {
+		return nil, err
+	}
+	if args.ExpectedAppID != "" || args.ExpectedCurrentDeploymentID != "" {
+		if args.RetainedDeploymentID == "" || args.ExpectedAppID == "" || args.ExpectedCurrentDeploymentID == "" {
+			return nil, invalid("invalid_argument", "a checked service rollback requires retained_deployment_id, expected_app_id and expected_current_deployment_id")
+		}
+		if p.AppID != args.ExpectedAppID || p.RolloutMode != api.ExecutionModeService || !promotionServingMatches(p.ExpectedCurrentID, args.ExpectedCurrentDeploymentID) {
+			return nil, invalid("rollback_current_changed", "the reviewed service release changed. Repeat verification before planning a rollback")
+		}
 	}
 	if p.review.Protected {
 		return nil, invalid("approval_required", "protected targets require an approved environment promotion")

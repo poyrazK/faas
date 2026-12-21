@@ -8,6 +8,7 @@ is what every framework has in common. The guides cover each one:
 - [NestJS](deploy-nestjs.md) (Node)
 - [Next.js](deploy-nextjs.md) (Node)
 - [Nuxt](deploy-nuxt.md) (Node)
+- [Astro](deploy-astro.md) (Node)
 - [Bun](deploy-bun.md)
 - [FastAPI](deploy-fastapi.md) (Python)
 - [Django](deploy-django.md) (Python)
@@ -17,6 +18,8 @@ is what every framework has in common. The guides cover each one:
 - [SvelteKit](deploy-sveltekit.md) (Node)
 - [Laravel](deploy-laravel.md) (PHP; from a `Dockerfile`)
 - [Spring Boot](deploy-spring-boot.md) (Java; from a `Dockerfile`)
+- [Phoenix](deploy-phoenix.md) (Elixir; from a `Dockerfile`)
+- [ASP.NET Core](https://gregale.dev/docs/deploy-aspnet-core-postgres) (.NET 10; from a `Dockerfile`)
 - [An AI agent behind an HTTP API](deploy-ai-agent.md) (Python)
 
 [Guides by stack](stacks.md) lists every guide and example repository by

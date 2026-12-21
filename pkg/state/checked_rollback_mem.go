@@ -93,7 +93,7 @@ func (m *MemStore) CreateCheckedRollback(ctx context.Context, acct, app, target,
 			return api.RollbackOperation{}, ErrNotFound
 		}
 		if prior, ok := m.checkedRollbacks[id]; ok {
-			return api.RollbackOperation{}, checkedRollbackAttemptError(prior, app, target, current, reason)
+			return api.RollbackOperation{}, checkedRollbackAttemptError(ctx, prior, app, target, current, reason)
 		}
 		d := m.deployments[target]
 		if !checkedRollbackAttemptMode(a.Manifest.ExecutionMode) || normalizedDeploymentScope(d.Scope) != api.DefaultEnvScope {
@@ -113,6 +113,9 @@ func (m *MemStore) createCheckedRollbackLocked(ctx context.Context, acct, app, t
 	d, ok := m.deployments[target]
 	if !ok || d.AppID != app {
 		return api.RollbackOperation{}, ErrNoRollbackTarget
+	}
+	if err := m.checkLastHealthyLocked(ctx, acct, app, target, current); err != nil {
+		return api.RollbackOperation{}, err
 	}
 	var preparation string
 	if project, ok := projectRollbackAdmissionFrom(ctx); ok {
@@ -135,6 +138,20 @@ func (m *MemStore) createCheckedRollbackLocked(ctx context.Context, acct, app, t
 		return api.RollbackOperation{}, err
 	}
 	r := newCheckedRollback(app, d.Scope, target, current, reason, deployed.Manifest.ExecutionMode == api.ExecutionModeService)
+	if err := bindRollbackCutover(ctx, &r); err != nil {
+		return r, err
+	}
+	if err := bindRollbackHealth(ctx, &r); err != nil {
+		return r, err
+	}
+	if r.Progressive {
+		return r, ErrInvalidArgument
+	}
+	if r.LiveTraffic != nil {
+		if err := checkRollbackMonitor(&r, m.routeMonitorConfigs[app], nil); err != nil {
+			return r, err
+		}
+	}
 	r.ProjectRollbackID = preparation
 	if id != "" {
 		r.ID = id
@@ -149,6 +166,9 @@ func (m *MemStore) createCheckedRollbackLocked(ctx context.Context, acct, app, t
 		if existing.AppID == app && sameServingLane(existing.Scope, r.Scope) && !rollbackTerminal(existing) {
 			return r, ErrConflict
 		}
+	}
+	if err := m.checkAppRollbackUndoLocked(ctx, &r, true); err != nil {
+		return r, err
 	}
 	reuseLive := m.checkedRollbackReuseLiveLocked(d)
 	if reuseLive {
@@ -183,7 +203,16 @@ func (m *MemStore) createCheckedRollbackLocked(ctx context.Context, acct, app, t
 	if m.checkedRollbacks == nil {
 		m.checkedRollbacks = map[string]api.RollbackOperation{}
 	}
+	if r.UndoOf != "" {
+		source := m.checkedRollbacks[r.UndoOf]
+		if source.AutoUndoStatus == "pending" {
+			delete(m.rollbackHealthDue, source.ID)
+		}
+		linkRollbackUndo(ctx, &source, r.ID)
+		m.checkedRollbacks[source.ID] = source
+	}
 	m.checkedRollbacks[r.ID] = r
+	m.pauseReleaseAutomationLocked(app, r.Scope)
 	if m.checkedRollbackReleaseReviews == nil {
 		m.checkedRollbackReleaseReviews = map[string][]ReleaseRun{}
 	}
@@ -232,6 +261,24 @@ func (m *MemStore) CommitCheckedRollback(ctx context.Context, snapshot api.Rollb
 	d := m.deployments[r.TargetDeploymentID]
 	if d.Status != DeployLive || d.TrafficPercent != 0 || !rollbackPairValid(r, d, m.deployments[r.CurrentDeploymentID], m.rollbackRowsLocked(r)) {
 		return r, ErrCheckedRollbackChanged
+	}
+	if r.CutoverExpired(time.Now()) {
+		return r, ErrRollbackCutoverExpired
+	}
+	if r.LiveTraffic != nil {
+		if err := checkRollbackMonitor(&r, m.routeMonitorConfigs[r.AppID], nil); err != nil {
+			return r, err
+		}
+	}
+	if err := authorizePreCutover(r, snapshot, m.apps[r.AppID], time.Now().UTC()); err != nil {
+		return r, err
+	}
+	if h := r.PreCutoverHealth; h != nil {
+		for _, dep := range []Deployment{d, m.deployments[r.CurrentDeploymentID]} {
+			if dep.PromotedAt != nil && dep.PromotedAt.After(*h.StartedAt) || dep.RolloutCompletedAt != nil && dep.RolloutCompletedAt.After(*h.StartedAt) {
+				return r, ErrCheckedRollbackChanged
+			}
+		}
 	}
 	deployed, err := m.serviceAppForDeploymentLocked(m.apps[r.AppID], d)
 	if err != nil {
@@ -282,6 +329,13 @@ func (m *MemStore) CommitCheckedRollback(ctx context.Context, snapshot api.Rollb
 			return r, err
 		}
 	}
+	if err := m.checkAppRollbackUndoLocked(ctx, &r, false); err != nil {
+		return r, err
+	}
+	stagedHold, err := m.stageAppRollbackUndoLocked(r)
+	if err != nil {
+		return r, err
+	}
 	if r.Service {
 		var err error
 		d, err = m.beginServiceRolloutCutoverLocked(WithServiceRolloutBindingRequest(ctx, r.ID), d.ID)
@@ -296,6 +350,9 @@ func (m *MemStore) CommitCheckedRollback(ctx context.Context, snapshot api.Rollb
 		}
 		accountID := uuid.MustParse(m.apps[r.AppID].AccountID)
 		data, _ := json.Marshal(map[string]any{"request_id": r.ID, "target_deployment_id": r.TargetDeploymentID, "current_deployment_id": r.CurrentDeploymentID, "phase": "complete", "reason": r.Reason, "binding_fences": bindingReleaseFences(ctx), "crossed_releases": checkedRollbackCrossedReleaseIDs(ctx)})
+		if r.CutoverExpired(time.Now()) {
+			return r, ErrRollbackCutoverExpired
+		}
 		auditID, err := m.appendDeploymentAuditLocked(DeploymentAudit{DeploymentID: uuid.MustParse(d.ID), AccountID: &accountID, Kind: DeployRolledBack, Actor: "apid:checked_rollback", At: time.Now().UTC(), Data: data})
 		if err != nil {
 			return r, err
@@ -312,13 +369,13 @@ func (m *MemStore) CommitCheckedRollback(ctx context.Context, snapshot api.Rollb
 					other.Status = DeploySuperseded
 				}
 			}
-			m.putDeploymentLocked(id, other)
+			m.putDeploymentAtLocked(id, other, now)
 		}
 		d.TrafficPercent = 100
 		d.RolloutState = "complete"
 		d.RolloutCompletedAt = &now
 		d.MCPTaskMigrationOverride = false
-		m.putDeploymentLocked(d.ID, d)
+		m.putDeploymentAtLocked(d.ID, d, now)
 		r.Status = "complete"
 		r.CompletedAt = &now
 		r.AuditID = strconv.FormatInt(auditID, 10)
@@ -326,19 +383,30 @@ func (m *MemStore) CommitCheckedRollback(ctx context.Context, snapshot api.Rollb
 	r.Code = ""
 	r.Blockers = nil
 	r.UpdatedAt = time.Now().UTC()
+	m.startRollbackHealthLocked(&r)
+	m.holdAppRollbackUndoLocked(&r, stagedHold)
 	m.checkedRollbacks[r.ID] = r
 	m.holdProjectRollbackUndoArtifactsLocked(r.ProjectRollbackID, r.CurrentDeploymentID, undoArtifactKeys)
 	return cloneRollback(r), nil
 }
-func (m *MemStore) UpdateCheckedRollback(_ context.Context, snapshot api.RollbackOperation, status, code string, blockers []api.BindingCheckFinding) error {
+func (m *MemStore) UpdateCheckedRollback(ctx context.Context, snapshot api.RollbackOperation, status, code string, blockers []api.BindingCheckFinding) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.checkedRollbacks[snapshot.ID]
-	if !ok || r.AppID != snapshot.AppID || r.Status != snapshot.Status || rollbackTerminal(r) || !validRollbackStatusUpdate(r, status) ||
-		r.ProjectRollbackID != "" && !r.UpdatedAt.Equal(snapshot.UpdatedAt) {
+	if !ok {
 		return ErrCheckedRollbackChanged
 	}
+	if c, ok := ctx.Value(cancelRollbackKey{}).(rollbackCancellation); ok && m.apps[r.AppID].AccountID != c.account {
+		return ErrNotFound
+	}
+	status, code, blockers, err := checkedRollbackTransition(ctx, &r, snapshot, status, code, blockers)
+	if err != nil {
+		return err
+	}
 	d := m.deployments[r.TargetDeploymentID]
+	if r.StoppedAt != nil && d.TrafficPercent != 0 {
+		return ErrCheckedRollbackChanged
+	}
 	done := CheckedRollbackCompleted(r, d)
 	if status == "complete" && !done {
 		return ErrCheckedRollbackChanged
@@ -351,7 +419,7 @@ func (m *MemStore) UpdateCheckedRollback(_ context.Context, snapshot api.Rollbac
 			d.Status = DeploySuperseded
 		}
 		d.RolloutState = "pending"
-		if r.ProjectRollbackID != "" || code == api.CodeProjectRollbackPaused {
+		if r.StoppedAt != nil || r.ProjectRollbackID != "" || code == api.CodeProjectRollbackPaused {
 			d.ServiceRolloutHandoff = ServiceRolloutHandoff{}
 		}
 		m.putDeploymentLocked(d.ID, d)
@@ -361,6 +429,7 @@ func (m *MemStore) UpdateCheckedRollback(_ context.Context, snapshot api.Rollbac
 		doneAt := *d.ServiceRolloutHandoff.CompletedAt
 		r.CompletedAt = &doneAt
 	}
+	m.startRollbackHealthLocked(&r)
 	m.checkedRollbacks[r.ID] = r
 	return nil
 }

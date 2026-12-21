@@ -20,6 +20,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
+	"github.com/onebox-faas/faas/pkg/postgressetup"
 )
 
 const (
@@ -54,12 +55,18 @@ type addBucketBindingResult struct {
 	Prefix     string                                    `json:"prefix"`
 	Permission string                                    `json:"permission"`
 	SecretKeys api.ObjectStorageComputeBindingSecretKeys `json:"secret_keys"`
+	// Keyless bindings carry no stored key (ADR-20261208152756).
+	Keyless        bool `json:"keyless,omitempty"`
+	AWSSDKDefaults bool `json:"aws_sdk_defaults,omitempty"`
 }
 
 func cmdAdd(args []string) int {
 	if len(args) == 0 {
 		PrintUsage(os.Stderr, "usage: gregale add <postgres|bucket|redis|datadog|ai|function>", "add")
 		return 1
+	}
+	if args[0] == "search" && searchCLI() {
+		return cmdAddSearch(args[1:])
 	}
 	switch args[0] {
 	case "postgres":
@@ -95,10 +102,12 @@ func cmdAddBucket(args []string) int {
 	public := fs.Bool("public", false, "serve objects publicly from the app host")
 	serveAt := fs.String("serve-at", "", "public mount path (required with --public)")
 	objectLock := fs.Bool("object-lock", false, "create the bucket with Object Lock; permanent, keeps every object version, and cannot be added later on some storage")
+	versioning := fs.Bool("versioning", false, "create the bucket versioned; permanent, keeps every object version, and cannot be added later on some storage")
 	permission := fs.String("permission", api.ObjectBucketPermissionReadWrite, "compute binding permission: read|write|read_write")
 	label := fs.String("label", "compute", "label for the bucket-scoped compute credential")
 	prefix := fs.String("prefix", "", "uppercase prefix for injected storage secret names")
 	keyPrefix := fs.String("key-prefix", "", "limit the binding to object keys under this prefix, e.g. segments/L0/ (preview)")
+	keyless := fs.Bool("keyless", false, "bind without a stored key: the app gets 30-minute credentials from its workload identity (preview)")
 	waitTimeout := fs.Duration("wait-timeout", addResourceDefaultWait, "maximum time to wait for the bucket to become ready")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
@@ -111,7 +120,7 @@ func cmdAddBucket(args []string) int {
 		return printErr("Could not read local project context", resolveErr)
 	}
 	*scope = resolvedScope
-	usage := "usage: gregale add bucket NAME [--app APP] [--env SCOPE] [--region REGION] [--public --serve-at PATH] [--object-lock] [--permission read|write|read_write] [--label LABEL] [--prefix PREFIX] [--key-prefix KEYS/] [--wait-timeout DURATION]"
+	usage := "usage: gregale add bucket NAME [--app APP] [--env SCOPE] [--region REGION] [--public --serve-at PATH] [--object-lock] [--permission read|write|read_write] [--label LABEL] [--prefix PREFIX] [--key-prefix KEYS/] [--keyless] [--wait-timeout DURATION]"
 	// A standalone app reads the default scope, so --env defaults to it once
 	// the app is known; only a project app outside a linked checkout needs
 	// --env (Snapbox SB-2). The CLI named the answer and still made the user
@@ -156,9 +165,10 @@ func cmdAddBucket(args []string) int {
 		return printErr("Could not resolve object-storage bucket", err)
 	}
 	bucketCreated := false
-	// Object Lock is chosen at creation; resending the create for an
-	// existing bucket lets the server confirm it has it (ADR-20261119065000).
-	if !found || *objectLock {
+	// Object Lock and versioning are chosen at creation; resending the
+	// create for an existing bucket lets the server confirm it has them
+	// (ADR-20261119065000, ADR-20261220081023).
+	if !found || *objectLock || *versioning {
 		// add bucket always binds; on a plan without compute bindings the bind
 		// step is refused, so refuse before leaving an unattached bucket.
 		if problem := addBucketBindingUnavailable(ctx, client); problem != nil {
@@ -166,7 +176,7 @@ func cmdAddBucket(args []string) int {
 		}
 		createCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("bucket", appName, name, *scope))
 		bucket, err = client.CreateObjectBucket(createCtx, appName, api.CreateObjectBucketRequest{
-			Name: name, Scope: strings.TrimSpace(*scope), Region: strings.TrimSpace(*region), Public: *public, ServeAt: strings.TrimSpace(*serveAt), ObjectLock: *objectLock,
+			Name: name, Scope: strings.TrimSpace(*scope), Region: strings.TrimSpace(*region), Public: *public, ServeAt: strings.TrimSpace(*serveAt), ObjectLock: *objectLock, Versioning: *versioning,
 		})
 		if err != nil {
 			return printErr("Could not create object-storage bucket", err)
@@ -190,11 +200,21 @@ func cmdAddBucket(args []string) int {
 	if bindingFound && binding.KeyPrefix != *keyPrefix {
 		return printErr("Could not attach object-storage bucket", fmt.Errorf("binding %s already exists with key prefix %q; use another --prefix, or delete it first", bindingPrefix, binding.KeyPrefix))
 	}
+	if bindingFound && *keyless && !binding.Keyless {
+		return printErr("Could not attach object-storage bucket", fmt.Errorf("binding %s already exists with a stored key; switch it with `gregale app binding object-storage convert %s %s %s`", bindingPrefix, appName, bucket.Name, binding.ID))
+	}
+	if bindingFound && !*keyless && binding.Keyless {
+		return printErr("Could not attach object-storage bucket", fmt.Errorf("binding %s already exists without a stored key; pass --keyless, or delete it first to bind with a key", bindingPrefix))
+	}
 	bindingCreated := false
 	if !bindingFound {
-		bindingCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("binding", bucketBindingKeyParts(appName, bucket.ID, bucket.Scope, bindingPrefix, *keyPrefix)...))
+		keyParts := bucketBindingKeyParts(appName, bucket.ID, bucket.Scope, bindingPrefix, *keyPrefix)
+		if *keyless {
+			keyParts = append(keyParts, "keyless")
+		}
+		bindingCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("binding", keyParts...))
 		binding, err = client.CreateObjectStorageComputeBinding(bindingCtx, appName, bucket.ID, api.CreateObjectStorageComputeBindingRequest{
-			Label: strings.TrimSpace(*label), Permission: *permission, Prefix: bindingPrefix, KeyPrefix: *keyPrefix,
+			Label: strings.TrimSpace(*label), Permission: *permission, Prefix: bindingPrefix, KeyPrefix: *keyPrefix, Keyless: *keyless,
 		})
 		if err != nil {
 			return printErr("Could not attach object-storage bucket", err)
@@ -215,6 +235,12 @@ func cmdAddBucket(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "Using object-storage bucket %s (id %s).\n", bucket.Name, bucket.ID)
 	}
 	_, _ = fmt.Fprintf(osStdout, "Attached %s to app %s in %s as %s (%s).\n", bucket.Name, appName, bucket.Scope, bindingPrefix, *permission)
+	if binding.Keyless {
+		printKeylessBindingNote(bindingPrefix, binding.AWSSDKDefaults)
+	} else if bindingCreated && !discoveryCapabilityViewContext(ctx).hides(api.ObjectStorageKeylessCapability) {
+		// Only an account that can bind keyless hears about it (ADR-20261208152756 amendment 2).
+		_, _ = fmt.Fprintf(osStdout, "Tip: --keyless binds without a stored key; switch this one with `gregale app binding object-storage convert %s %s %s`.\n", appName, bucket.Name, binding.ID)
+	}
 	if bindingCreated {
 		// Like a secret change, a new binding is boot environment: running
 		// instances keep the one they started with (hunt #9).
@@ -252,8 +278,17 @@ func projectAddBucketBinding(binding api.ObjectStorageComputeBinding, permission
 	}
 	return addBucketBindingResult{
 		ID: binding.ID, BucketID: binding.BucketID, Scope: binding.Scope, Prefix: binding.Prefix,
-		Permission: permission, SecretKeys: binding.SecretKeys,
+		Permission: permission, SecretKeys: binding.SecretKeys, Keyless: binding.Keyless, AWSSDKDefaults: binding.AWSSDKDefaults,
 	}
+}
+
+// printKeylessBindingNote says how a keyless binding's app gets credentials.
+func printKeylessBindingNote(prefix string, awsDefaults bool) {
+	if awsDefaults {
+		_, _ = fmt.Fprintf(osStdout, "Keyless: no stored key. AWS SDKs pick up 30-minute credentials, the endpoint and the region by themselves (AWS_CONTAINER_CREDENTIALS_FULL_URI, AWS_ENDPOINT_URL_S3, AWS_REGION); use path-style addressing.\n")
+		return
+	}
+	_, _ = fmt.Fprintf(osStdout, "Keyless: no stored key. The app already configures AWS, so point an S3 client's container credentials at %s_CREDENTIALS_URI and its endpoint at %s_ENDPOINT.\n", prefix, prefix)
 }
 
 func objectStoragePermissionOK(permission string) bool {
@@ -413,9 +448,12 @@ func cmdAddPostgres(args []string) int {
 	if *withMigrations || *dryRun {
 		app.Slug = appName
 		return runAddPostgresSetup(ctx, client, app, addPostgresSetupOptions{
-			scope: strings.TrimSpace(*scope), runtimeKey: strings.TrimSpace(*environmentKey),
-			access: *access, reference: reference, existingOnly: strings.TrimSpace(*databaseRef) != "",
-			create: create, withMigrations: *withMigrations, dryRun: *dryRun, wait: *waitTimeout,
+			Options: postgressetup.Options{
+				Scope: strings.TrimSpace(*scope), RuntimeKey: strings.TrimSpace(*environmentKey),
+				Access: *access, Reference: reference, ExistingOnly: strings.TrimSpace(*databaseRef) != "",
+				Create: create, WithMigrations: *withMigrations,
+			},
+			dryRun: *dryRun, wait: *waitTimeout,
 		})
 	}
 
@@ -423,7 +461,7 @@ func cmdAddPostgres(args []string) int {
 	if err != nil {
 		return printErr("Could not list managed PostgreSQL databases", err)
 	}
-	database, found, err := findAddPostgresDatabase(catalog.Items, reference)
+	database, found, err := postgressetup.FindDatabase(catalog.Items, reference)
 	if err != nil {
 		return printErr("Could not resolve managed PostgreSQL database", err)
 	}
@@ -500,7 +538,7 @@ func createAddPostgresDatabase(ctx context.Context, client interface {
 		return database, nil
 	}
 	adopted, ok := adoptPostgresAfterUncertainError(ctx, client, err, func(items []api.ManagedPostgresDatabase) (api.ManagedPostgresDatabase, bool) {
-		found, ok, findErr := findAddPostgresDatabase(items, request.Name)
+		found, ok, findErr := postgressetup.FindDatabase(items, request.Name)
 		return found, ok && findErr == nil
 	})
 	if ok {
@@ -556,21 +594,6 @@ func defaultManagedPostgresName(appSlug string) string {
 		name = name[:63]
 	}
 	return strings.Trim(name, "-")
-}
-
-func findAddPostgresDatabase(items []api.ManagedPostgresDatabase, reference string) (api.ManagedPostgresDatabase, bool, error) {
-	reference = strings.TrimSpace(reference)
-	var match api.ManagedPostgresDatabase
-	for _, candidate := range items {
-		if candidate.State == "deleted" || (candidate.ID != reference && candidate.Name != reference) {
-			continue
-		}
-		if match.ID != "" && candidate.ID != match.ID {
-			return api.ManagedPostgresDatabase{}, false, fmt.Errorf("database reference %q is ambiguous; use its ID", reference)
-		}
-		match = candidate
-	}
-	return match, match.ID != "", nil
 }
 
 func waitForManagedPostgresDatabase(ctx context.Context, client interface {

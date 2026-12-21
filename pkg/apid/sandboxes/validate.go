@@ -27,6 +27,11 @@ type createBody struct {
 	// desktop marks a create that named preset desktop: a preset session on
 	// the shared desktop base (ADR-20261124075005 amendment 2).
 	desktop bool
+	// platform marks a session the platform starts for itself (a promotion
+	// repair): it records no creator key and is not held to the caller's
+	// agent budget (ADR-20261209153953 §1, §4).
+	platform bool
+	// Only job admission pins a build. Ordinary sessions follow the live template.
 }
 
 // notYet names each field sessions do not take yet, and what to use.
@@ -52,8 +57,14 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		}
 	}
 	in := body.CreateSandboxRequest
+	if _, reserved := in.Labels[repairSession]; reserved {
+		return agentstore.SandboxAdmission{}, api.ErrValidation("the label is reserved for Gregale")
+	}
 	a := agentstore.SandboxAdmission{AccountID: acct.ID, Kind: in.Kind, Preset: in.Preset, Labels: in.Labels,
 		QueuedMax: api.AgentRunQueuedPerAccount[idx]}
+	if !body.platform {
+		a.CreatedByKeyID = creatorKeyID(ctx)
+	}
 	if in.SnapshotID != "" {
 		id, err := uuid.Parse(in.SnapshotID)
 		if err != nil {
@@ -75,6 +86,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		func() *api.Problem { return validNetwork(&a, in.Network, h.WebNetwork) },
 		func() *api.Problem { return h.applyEgress(ctx, acct, &a, in.Network) },
 		func() *api.Problem { return h.applyEgressProxy(ctx, acct, &a, in.Network, &proxyCountry) },
+		func() *api.Problem { return h.applyStaticEgress(ctx, acct, &a, in.Network) },
 		func() *api.Problem { return h.validPorts(acct, &a, in.Ports) },
 		func() *api.Problem { return h.validBrowser(acct, &a, in) },
 		func() *api.Problem {
@@ -92,12 +104,27 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		},
 		func() *api.Problem { return validCaptureBodies(acct.Plan, &a, in.CaptureBodies) },
 		func() *api.Problem { return validDialogs(&a, in.Dialogs) },
+		func() *api.Problem {
+			return h.validRequestRules(&a, api.SandboxBrowserRequestRules{RequestRules: in.RequestRules, BlockResourceTypes: in.BlockResourceTypes})
+		},
+		func() *api.Problem { return h.validDocker(acct.Plan, h.ephemeralShape(acct.Plan), &a, in) },
+		func() *api.Problem { return h.validVolumes(acct, &a, in.Volumes) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },
 	}
 	for _, check := range checks {
 		if prob := check(); prob != nil {
 			return a, prob
 		}
+	}
+	if !body.platform {
+		if prob := h.budgetGate(ctx, acct); prob != nil {
+			return a, prob
+		}
+		caps, prob := h.creatorCaps(ctx, acct)
+		if prob != nil {
+			return a, prob
+		}
+		a.Caps = caps
 	}
 	if a.Kind == api.SandboxKindPersistent {
 		// A persistent session has no lifetime (ADR-20261122132055 §1): its

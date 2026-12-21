@@ -71,7 +71,29 @@ func (s *server) auth(next accountHandler) http.HandlerFunc {
 // the wrapping because the spec §11 "10/min/IP" rule is a
 // middleware-level concern, not a per-daemon configuration detail.
 func (s *server) authLimited(next accountHandler) http.HandlerFunc {
-	pkgNext := middleware.AccountHandler(s.recordCustomerErrors(s.requireAPIRequestBudget(s.capabilityAllowed(s.unclaimedAllowed(s.sameOriginSessionWrites(s.requireMFA(s.requireVerificationNotOverdue(s.authorizeAppResource(next)))))))))
+	return s.authLimitedWithCapability(s.authorizeAppResource(next), s.capabilityAllowed)
+}
+
+// Organization-bound API keys already carry the rollout subject. A browser
+// session needs project authorization to establish its organization first.
+func (s *server) authLimitedOrgProjectPreview(next accountHandler) http.HandlerFunc {
+	gateForCredential := func(next accountHandler, session bool) accountHandler {
+		gated := s.capabilityAllowed(next)
+		return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+			if _, key, ok := middleware.AccountFromContext(r); ok && (key == nil) == session {
+				gated(w, r, acct)
+				return
+			}
+			next(w, r, acct)
+		}
+	}
+	return s.authLimitedWithCapability(s.authorizeAppResource(gateForCredential(next, true)), func(next accountHandler) accountHandler {
+		return gateForCredential(next, false)
+	})
+}
+
+func (s *server) authLimitedWithCapability(authorized accountHandler, gate func(accountHandler) accountHandler) http.HandlerFunc {
+	pkgNext := middleware.AccountHandler(s.recordCustomerErrors(s.requireAPIRequestBudget(gate(s.unclaimedAllowed(s.sameOriginSessionWrites(s.requireMFA(s.requireVerificationNotOverdue(authorized))))))))
 	return s.recordCredentialRefusals(s.authMw.RequireLimited(pkgNext))
 }
 
@@ -85,7 +107,7 @@ func (s *server) authVerifiedLimited(next accountHandler) http.HandlerFunc {
 // The handler account remains the storage/quota subject, while the request
 // principal remains the actor for scope, MFA, verification and audit checks.
 func (s *server) authorizeAppResource(next accountHandler) accountHandler {
-	return s.supportAccessGate(accountHandler(appaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), projectaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), postgresaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), func() *managedpostgres.Service { return s.managedPostgres }, objectaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), queueaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), taskexecution.Wrap(s.store, middleware.AccountHandler(s.refuseManagedCacheAppChange(s.monetizationAccount(next)))))))))))
+	return s.supportAccessGate(accountHandler(appaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), projectaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), postgresaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), func() *managedpostgres.Service { return s.managedPostgres }, objectaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), queueaccess.Wrap(s.store, loadOrgAuditFrom(s.audit), taskexecution.Wrap(s.store, middleware.AccountHandler(s.protectedChangeGuard(s.refuseManagedCacheAppChange(s.monetizationAccount(next))))))))))))
 }
 
 func (s *server) authorizeDashboardProject(next http.Handler, w http.ResponseWriter, r *http.Request, actor state.Account) {
@@ -143,6 +165,9 @@ func (s *server) authorizeDashboardApp(next http.Handler, w http.ResponseWriter,
 // work after the call, such as CSRF tokens and audit actors, takes
 // actorAccount(r, *acct).
 func dashboardAppOwner(r *http.Request, acct *state.Account, app state.App) bool {
+	if state.IsPostgresAppRehearsal(app) {
+		return false
+	}
 	if grant, ok := appaccess.FromContext(r.Context()); ok && grant.App.ID == app.ID && grant.Actor.ID == acct.ID {
 		*acct = grant.Owner
 		return true
@@ -369,8 +394,16 @@ func (s *server) requireAdminCredentialMutation(next accountHandler) accountHand
 	return s.requireAdminMutationPolicy(next)
 }
 
+// operatorStepUpTTL is how long an operator's step-up stays fresh for
+// provider-admin mutations, support-access writes and support staff
+// writes, from gregalectl or the browser console. Operators run sessions of
+// many commands, so the window is 2h rather than the 5m customer default
+// (ADR-077 amendment 1); the gate stays strict, MFA-bound and same-origin.
+// gregalectl mirrors this value in cmd/gregalectl/commands_auth.go.
+const operatorStepUpTTL = 2 * time.Hour
+
 func (s *server) requireAdminMutationPolicy(next accountHandler) accountHandler {
-	return s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireOperator(s.requireStepUpStrict(5 * time.Minute)(s.requireSameOrigin(next)))))
+	return s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireOperator(s.requireStepUpStrict(operatorStepUpTTL)(s.requireSameOrigin(next)))))
 }
 
 // requireOperator admits only accounts in the operator allowlist. Use it on
@@ -598,6 +631,10 @@ func (s *server) loadApp(w http.ResponseWriter, r *http.Request, acct state.Acco
 		return state.App{}, false
 	}
 	app, ok := s.authMw.LoadApp(w, r, acct, slug)
+	if ok && state.IsPostgresAppRehearsal(app) {
+		s.notFound(w, "no such app")
+		return state.App{}, false
+	}
 	if !ok || granted {
 		return app, ok
 	}
@@ -616,6 +653,9 @@ func (s *server) loadApp(w http.ResponseWriter, r *http.Request, acct state.Acco
 // acting on the app through such a route. Browser dashboard pages carry no
 // API principal and keep their creator check.
 func (s *server) authorizeNamedApp(r *http.Request, acct state.Account, app state.App) *api.Problem {
+	if state.IsPostgresAppRehearsal(app) {
+		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such app")
+	}
 	if grant, ok := appaccess.From(r); ok && grant.App.ID == app.ID {
 		return nil
 	}
@@ -646,7 +686,7 @@ func (s *server) namedAppAs(r *http.Request, acct state.Account, ref string, byS
 	if err != nil && bySlug {
 		app, err = s.store.AppBySlug(r.Context(), ref)
 	}
-	if err != nil {
+	if err != nil || state.IsPostgresAppRehearsal(app) {
 		return state.App{}, acct, missing
 	}
 	if grant, ok := appaccess.From(r); ok && grant.App.ID == app.ID {

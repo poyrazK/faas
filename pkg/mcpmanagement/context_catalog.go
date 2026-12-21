@@ -21,9 +21,10 @@ func registerContextCatalog(s *mcp.Server, m *management) {
 		s.AddResource(r, m.readContextResource)
 	}
 	s.AddResource(&mcp.Resource{URI: errorContractURI, Name: "gregale_error_contract", Description: "JSON Schema of every tool error: code, message, recovery.", MIMEType: "application/schema+json"}, readErrorContract)
+	s.AddResource(&mcp.Resource{URI: releaseVerificationContractURI, Name: "gregale_release_verification_contract", Description: "Full JSON Schema of verification in release and plan receipts.", MIMEType: "application/schema+json"}, readReleaseVerificationContract)
 	s.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: "gregale://projects/{project}/environments/{environment}/inventory", Name: "gregale_environment_inventory", MIMEType: "application/json"}, m.readContextResource)
 	s.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: regressionResourceTemplate, Name: "gregale_app_regressions", Description: "Bounded app-wide native-visible regression snapshot across environments; separate diagnostic consent required. Disappearance does not prove recovery. Explicit modern subscriptions invalidate this snapshot; reread after changes or reconnecting.", MIMEType: "application/json"}, m.readContextResource)
-	for _, view := range []string{"release", "health", "budgets"} {
+	for _, view := range []string{"release", "health", "budgets", incidentSignalsView} {
 		s.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: "gregale://default/apps/{app}/" + view, Name: "gregale_default_" + view, MIMEType: "application/json"}, m.readContextResource)
 		s.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: "gregale://projects/{project}/environments/{environment}/apps/{app}/" + view, Name: "gregale_environment_" + view, MIMEType: "application/json"}, m.readContextResource)
 	}
@@ -67,7 +68,7 @@ func parseContextURI(uri string) (appArgs, string, error) {
 			args.App, view = parts[4], parts[5]
 		}
 	}
-	if validateSegment(args.App, "app") != nil || view != "release" && view != "health" && view != "budgets" {
+	if validateSegment(args.App, "app") != nil || view != "release" && view != "health" && view != "budgets" && view != incidentSignalsView {
 		return args, "", invalid("invalid_resource", "unknown Gregale context resource")
 	}
 	return args, view, nil
@@ -108,9 +109,11 @@ func (m *management) readContextResource(ctx context.Context, req *mcp.ReadResou
 func (m *management) contextResourceValue(ctx context.Context, args appArgs, view string) (any, error) {
 	switch view {
 	case "context":
-		return m.connection(ctx, noArgs{})
+		return m.connection(ctx, contextArgs{})
 	case "regressions":
 		return m.regressionResource(ctx, args, "")
+	case incidentSignalsView:
+		return m.readIncidentSignals(ctx, args, nil)
 	case "inventory":
 		if args.Environment != "" {
 			return m.getEnvironment(ctx, environmentArgs{Project: args.Project, Environment: args.Environment})

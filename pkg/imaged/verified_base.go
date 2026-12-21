@@ -224,10 +224,7 @@ func (h *Handler) buildVerifiedBase(ctx context.Context, r verifiedBaseRequest, 
 		return build, err
 	}
 	defer closeContainerLayers(readers)
-	if err := invalidateScanBeforeRebuild(ctx, r); err != nil {
-		return build, err
-	}
-	build.result, err = h.builder.BuildBase(ctx, rootfs.BaseBuildInput{Layers: layersAsReaders(readers), Storage: r.be, StorageKey: r.key, GuestInitPath: h.guestInitPath, SetuidPaths: baseSetuidPaths(r.key)})
+	build.result, err = h.builder.BuildBase(ctx, rootfs.BaseBuildInput{Layers: layersAsReaders(readers), Storage: r.be, StorageKey: r.key, GuestInitPath: h.guestInitPath, SetuidPaths: baseSetuidPaths(r.key), BeforePublish: r.invalidateScan})
 	if err != nil {
 		return build, err
 	}
@@ -309,10 +306,7 @@ func (h *Handler) applyVerifiedBaseDelta(ctx context.Context, r verifiedBaseRequ
 	if err != nil {
 		return build, err
 	}
-	if err := invalidateScanBeforeRebuild(ctx, r); err != nil {
-		return build, err
-	}
-	build.result, err = h.builder.BuildBaseFromStaging(ctx, staging, rootfs.BaseBuildInput{Storage: r.be, StorageKey: r.key, GuestInitPath: h.guestInitPath, SetuidPaths: baseSetuidPaths(r.key)})
+	build.result, err = h.builder.BuildBaseFromStaging(ctx, staging, rootfs.BaseBuildInput{Storage: r.be, StorageKey: r.key, GuestInitPath: h.guestInitPath, SetuidPaths: baseSetuidPaths(r.key), BeforePublish: r.invalidateScan})
 	return build, err
 }
 
@@ -371,7 +365,11 @@ func (h *Handler) finishVerifiedBase(ctx context.Context, r verifiedBaseRequest,
 
 // invalidateScanBeforeRebuild replaces the base's shared scan sidecar with a
 // fail-closed refusal immediately before the build overwrites the base
-// object, so the old result never vouches for new bytes. It used to run at
+// object, so the old result never vouches for new bytes. The build calls it
+// (BaseBuildInput.BeforePublish) after mkfs, right before the Put: until
+// then the stored base still holds the bytes the old result scanned, so
+// boots on it go on while the new base builds (rc.415 refused every sandbox
+// session on bhs-2 for the ~17 min agent-base build). It used to run at
 // the start of every staging attempt: a reuse, an unchanged resolve failure
 // or a deferred child base (H10-95) then left the refusal on bytes that had
 // not changed, and every cold boot on that base returned 503 until a later
@@ -386,6 +384,11 @@ func (h *Handler) finishVerifiedBase(ctx context.Context, r verifiedBaseRequest,
 // sidecar are published (ADR-20261024191249).
 func invalidateScanBeforeRebuild(ctx context.Context, r verifiedBaseRequest) error {
 	return writeProducedBaseScanCompatibility(ctx, r.be, r.key, uncommittedBaseScanImage, r.out, state.BaseImageScan{})
+}
+
+// invalidateScan is invalidateScanBeforeRebuild as a BeforePublish hook.
+func (r verifiedBaseRequest) invalidateScan(ctx context.Context) error {
+	return invalidateScanBeforeRebuild(ctx, r)
 }
 
 // uncommittedBaseScanImage is the image a rebuild's fail-closed scan sidecar

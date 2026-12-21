@@ -42,14 +42,15 @@ func topLevelUsage(showAll, showOperator bool) string {
 			}
 			writeCliEarlierNames(&b, discovery)
 		}
+		b.WriteString("\nRun 'gregale <command> --help' for command details.\n")
 	} else {
 		b.WriteString("\nGet started:\n")
 		writeCliTreeDailyCommands(&b, discovery)
 		b.WriteString("\nExamples:\n")
 		b.WriteString("  gregale start\n  gregale deploy --preview\n")
-		b.WriteString("\nRun 'gregale help --all' for every command, or 'gregale help deploy' for a topic.\n")
+		b.WriteString("  gregale preview checkout '<failed-release-url>' --path ../preview-repair --fetch --reproduce --json\n")
+		b.WriteString("\nRun 'gregale help --all' for every command, or 'gregale <command> --help' for details.\n")
 	}
-	b.WriteString("\nRun 'gregale <command> --help' for command details.\n")
 	if showAll && !showOperator {
 		b.WriteString("Run 'gregale help --all --operator' to include operator and compatibility commands.\n")
 	}
@@ -435,6 +436,8 @@ func run(args []string) (status int) {
 		return cmdDeployTarball(args[1:])
 	case "start":
 		return cmdStart(args[1:])
+	case "resume", "promote":
+		return cmdGitRecovery(args[0], args[1:])
 	case "menu":
 		return cmdMenu(args[1:])
 	case "diff":
@@ -464,6 +467,11 @@ func run(args []string) (status int) {
 	case "init":
 		return cmdInit(args[1:])
 	case "mcp":
+		// Both limit verbs share the legacy command and its help page.
+		// Preserve the explicit intent when dispatching the canonical path.
+		if len(typed) >= 4 && slices.Equal(typed[:3], []string{"mcp", "connection", "limit"}) && (typed[3] == "get" || typed[3] == "set") {
+			return cmdMCPConnectionLimits(typed[3], typed[4:])
+		}
 		return cmdMCP(args[1:])
 	case "connect":
 		return cmdConnect(args[1:])
@@ -589,6 +597,8 @@ func run(args []string) (status int) {
 		return cmdPostgres(args[1:])
 	case "redis":
 		return cmdRedis(args[1:])
+	case "email":
+		return cmdEmail(args[1:])
 	case "realtime":
 		return cmdRealtime(args[1:])
 	case dispatchDeploys:
@@ -632,6 +642,18 @@ func run(args []string) (status int) {
 		return cmdFreeze(args[1:])
 	case "verify":
 		return cmdVerify(args[1:])
+	case "release-automation":
+		return cmdReleaseAutomation(args[1:])
+	case "release-follow":
+		return cmdGitHubPushFollow(args[1:])
+	case "release-open":
+		return cmdReleaseOpen(args[1:])
+	case "release-stop":
+		return cmdReleaseStop(args[1:])
+	case "release-rebuild":
+		return cmdDeploymentRebuild(args[1:])
+	case "release-checks":
+		return cmdDeploymentCheckPolicy(args[1:])
 	case "release-gates":
 		return cmdReleaseGates(args[1:])
 	case "approvals":
@@ -678,10 +700,20 @@ func run(args []string) (status int) {
 		return cmdDeployTokens(args[1:])
 	case "sandbox-templates":
 		return cmdSandboxTemplates(args[1:])
+	case "sandbox-jobs":
+		return cmdSandboxJobs(args[1:])
 	case "sandbox-sessions":
 		return cmdSandboxSessions(args[1:])
+	case "sandbox-checkpoints":
+		return cmdSandboxCheckpoints(args[1:])
+	case "sandbox-volumes":
+		return cmdSandboxVolumes(args[1:])
 	case "sandbox-browser":
 		return cmdSandboxBrowser(args[1:])
+	case "sandbox-egress-policy":
+		return cmdSandboxEgressPolicy(args[1:])
+	case "sandbox-sdk":
+		return cmdSandboxSDK(args[1:])
 	case "sandbox-desktop":
 		return cmdSandboxDesktop(args[1:])
 	case "agents":
@@ -1099,7 +1131,14 @@ func printLocalCommandHelpDetail(w io.Writer, command cliCommand, showAll bool) 
 	switch command.Name {
 	case "rollback":
 		_, _ = fmt.Fprintf(w, "%s\n\nUsage:\n  %s\n", command.Short, strings.TrimPrefix(rollbackUsage, "usage: "))
+		_, _ = fmt.Fprintf(w, "  %s\n", strings.TrimPrefix(rollbackCheckUsage, "usage: "))
+		_, _ = fmt.Fprintln(w, "  gregale release rollback target list [<slug>|--app <slug>] [--json]")
+		_, _ = fmt.Fprintln(w, "  gregale rollback protect [<slug>|--app <slug>] --to <deployment_id|vN> [--ttl 168h] [--json]")
 		_, _ = fmt.Fprintf(w, "  %s\n", strings.TrimPrefix(rollbackStatusUsage, "usage: "))
+		_, _ = fmt.Fprintln(w, "  gregale rollback cancel <slug> --operation UUID [--json]")
+		_, _ = fmt.Fprintln(w, "  gregale rollback undo <slug> --operation UUID [--dry-run] [--cutover-within DURATION] [--verify [--verify-before-cutover]] [--wait] [--json]")
+		_, _ = fmt.Fprintln(w, "  gregale rollback diagnose <slug> (<switch-id> | --operation UUID) [--json]")
+		_, _ = fmt.Fprintln(w, "  gregale rollback verify <slug> (<switch-id> | --operation UUID) [--timeout 12m] [--poll-interval 2s] [--json]")
 		_, _ = fmt.Fprintf(w, "  %s\n", strings.TrimPrefix(rollbackSwitchUsage, "usage: "))
 		if len(command.Examples) > 0 {
 			_, _ = fmt.Fprintln(w, "\nExamples:")
@@ -1285,6 +1324,10 @@ func localHelpArguments(path string, positionals []string, flags []cliFlag, flag
 	if !flagsAfterPositionals {
 		appendRequiredFlags()
 	}
+	var commandArgs []string
+	if end := slices.Index(positionals, "--"); end >= 0 {
+		positionals, commandArgs = positionals[:end], positionals[end:]
+	}
 	for _, positional := range positionals {
 		path += " " + positional
 	}
@@ -1293,6 +1336,9 @@ func localHelpArguments(path string, positionals []string, flags []cliFlag, flag
 	}
 	if hasOptional {
 		path += " [flags]"
+	}
+	if len(commandArgs) > 0 {
+		path += " " + strings.Join(commandArgs, " ")
 	}
 	return path
 }

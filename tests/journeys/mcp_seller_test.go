@@ -56,11 +56,22 @@ func TestMCPSeller(t *testing.T) {
 	s.step("listing_published", j.listingPublished)
 	s.check("listing_public", j.listingPublic)
 	s.check("listing_republish_keeps_fields", j.listingRepublishKeepsFields)
+	s.check("redeployed_after_listing", j.redeployedAfterListing)
 	s.step("sign_in_becomes_customer", j.signInBecomesCustomer)
 	s.check("account_tools_listed", j.accountToolsListed)
 	s.step("tool_cap_refuses", j.toolCapRefuses)
 	s.check("customer_usage_metered", j.customerUsageMetered)
 	s.check("seller_stats", j.sellerStats)
+	// ADR-20261209184217: server status and consumer email.
+	s.check("server_uptime", j.serverUptime)
+	s.check("listing_status_opt_in", j.listingStatusOptIn)
+	s.check("consumer_email_toggled", j.consumerEmailToggled)
+	// ADR-20261206150000: per-customer upstream credentials.
+	s.step("credential_declared", j.credentialDeclared)
+	s.step("credential_required_elicits", j.credentialRequiredElicits)
+	s.step("credential_set_on_page", j.credentialSetOnPage)
+	s.check("tool_sees_credential", j.toolSeesCredential)
+	s.step("credential_removed", j.credentialRemoved)
 	s.check("revoked_customer_refused", j.revokedCustomerRefused)
 	s.check("listing_unpublished", j.listingUnpublished)
 }
@@ -74,6 +85,9 @@ type mcpSellerJourney struct {
 	source   string // the MCP server's source directory
 	customer string // the consumer the customer's first sign-in created
 	session  *mcpSession
+	// The consumer credential steps (mcp_consumer_credentials_test.go).
+	credentialDeclaredOK           bool
+	credentialURL, credentialValue string
 }
 
 func (j *mcpSellerJourney) cli(t *testing.T, timeout time.Duration, args ...string) cliResult {
@@ -179,6 +193,18 @@ func (j *mcpSellerJourney) serverDeployed(t *testing.T) {
 	j.cliOK(t, 2*time.Minute, "mcp", "server", "init", "--path", j.source, "--runtime", "node",
 		"--auth", "external-oauth", "--issuer", j.issuer, "--jwks-url", j.issuer+"/jwks.json",
 		"--resource", j.resource, "--scopes", "mcp:tools")
+	j.instrumentCredentialProbe(t)
+	res := j.deploy(t)
+	// Without the gateway checking its tokens, OAuth callers are served
+	// but never become customers or metered.
+	if !strings.Contains(string(res.stderr), "Gateway checks OAuth tokens") {
+		t.Fatalf("mcp server deploy did not hand token checks to the gateway: %s", tail(string(res.stderr), 1500))
+	}
+}
+
+// deploy runs a production `mcp server deploy` of the journey's source.
+func (j *mcpSellerJourney) deploy(t *testing.T) cliResult {
+	t.Helper()
 	j.tg.deploySlots <- struct{}{}
 	defer func() { <-j.tg.deploySlots }()
 	res := j.tg.execInEnv(t, j.tg.token, j.source, "", append(mcpSellerEnv, "MCP_TOKEN="+j.token(t, "seller-deploy")),
@@ -187,11 +213,15 @@ func (j *mcpSellerJourney) serverDeployed(t *testing.T) {
 	if res.exit != 0 {
 		t.Fatalf("mcp server deploy %s failed (exit %d): %s\n%s", j.app, res.exit, res.problem(), tail(string(res.stdout), 1500))
 	}
-	// Without the gateway checking its tokens, OAuth callers are served
-	// but never become customers or metered.
-	if !strings.Contains(string(res.stderr), "Gateway checks OAuth tokens") {
-		t.Fatalf("mcp server deploy did not hand token checks to the gateway: %s", tail(string(res.stderr), 1500))
-	}
+	return res
+}
+
+// redeployedAfterListing: once the listing stores a tool contract, a
+// production deploy is checked against it with the probe secret. On
+// 2026-12-01 every such deploy failed (imaged could not open the probe
+// secret) while the first deploy and the publish passed.
+func (j *mcpSellerJourney) redeployedAfterListing(t *testing.T) {
+	j.deploy(t)
 }
 
 // planCreated: a free plan whose greet tool is capped per month.

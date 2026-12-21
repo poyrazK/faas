@@ -32,7 +32,7 @@ func (s *Store) ScrubStep(ctx context.Context, budget int64) (ScrubStatus, error
 		return ScrubStatus{}, ErrClosed
 	}
 	s.mu.RLock()
-	serveErr := s.servingError()
+	serveErr := s.scrubRoleError()
 	s.mu.RUnlock()
 	if serveErr != nil {
 		return ScrubStatus{}, serveErr
@@ -129,9 +129,13 @@ func finishScrubCycle(p *scrubState) error {
 		return ErrCorrupt
 	}
 	p.State, p.CompletedAt = "complete", time.Now().UTC()
+	if p.Targeted {
+		return nil
+	}
 	p.LastCompletedAt = p.CompletedAt
 	if p.Failures == 0 && p.Stale == 0 {
 		p.LastVerifiedAt = p.CompletedAt
+		p.LastVerifiedPosition = p.Replica
 	}
 	return nil
 }
@@ -260,9 +264,14 @@ func (s *Store) openScrubTarget(t ScrubTarget) (*os.File, scrubFingerprint, bool
 	if err != nil || !current {
 		return nil, scrubFingerprint{}, current, "", err
 	}
-	dir := s.objectPath(t.Bucket, t.Key)
-	if t.Kind == "part" {
+	var dir string
+	switch t.Kind {
+	case scrubJournalBlob:
+		dir = s.replicationPath("blobs")
+	case "part":
 		dir = s.partPath(t.UploadID, t.PartNumber)
+	default:
+		dir = s.objectPath(t.Bucket, t.Key)
 	}
 	path := filepath.Join(dir, t.BlobID+".data")
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)

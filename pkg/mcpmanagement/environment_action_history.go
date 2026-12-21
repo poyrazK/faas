@@ -16,7 +16,7 @@ import (
 type listEnvironmentActionsArgs struct {
 	Project     string `json:"project" jsonschema:"Existing Gregale project slug"`
 	Environment string `json:"environment" jsonschema:"Exact target named environment"`
-	Limit       int    `json:"limit,omitempty" jsonschema:"Page size from 1 to 50; default 20"`
+	Limit       int    `json:"limit,omitempty" jsonschema:"1 to 50 (default 20)"`
 	Before      string `json:"before,omitempty" jsonschema:"Opaque next_before cursor for this connection and target"`
 }
 
@@ -34,6 +34,7 @@ type environmentActionObservation struct {
 type environmentActionView struct {
 	Review   *savedPlanReference  `json:"review,omitempty"`
 	Recovery *actionRecoveryLinks `json:"recovery,omitempty"`
+	PlanStop *actionPlanStop      `json:"plan_stop,omitempty"`
 	environmentActionRecord
 	PlanAvailable bool                          `json:"plan_available"`
 	NextStep      string                        `json:"next_step"`
@@ -256,6 +257,9 @@ func (m *management) environmentActionView(e environmentActionRecord, now time.T
 	}
 	if !view.PlanAvailable && e.Apply.State != "accepted" {
 		view.NextStep, view.RetryTool = "inspect_native_state_before_replanning", ""
+		if e.Apply.State == "not_attempted" {
+			view.PlanStop = expiredPlanStop(now, e.PlanExpiresAt)
+		}
 	}
 	return m.addEnvironmentOutcomeRecovery(view, now)
 }

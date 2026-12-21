@@ -15,7 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var allVisible = Visibility{Monetization: true, RealtimePreview: true}
+var allVisible = Visibility{Monetization: true, RealtimePreview: true, AIComparisons: true, TaskOutcomes: true, TaskRollouts: true}
 
 type specShape struct {
 	Paths      map[string]any            `yaml:"paths" json:"paths"`
@@ -31,6 +31,33 @@ func decodeSpec(t *testing.T, raw []byte) specShape {
 	return spec
 }
 
+func TestHostedAgentConsoleContractStaysPrivate(t *testing.T) {
+	full := decodeSpec(t, OpenAPIYAML())
+	public := decodeSpec(t, PublicOpenAPIYAML())
+	for _, path := range []string{"/v1/agent-runs", "/v1/agent-runs/{id}", "/v1/agent-runs/{id}/outputs",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions",
+		"/v1/apps/{slug}/session-agents",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/messages",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/events",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/model-stream",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/cancel",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/retry",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/patch",
+		"/v1/agent-runs/{id}/approvals", "/v1/agent-runs/{id}/approvals/{approval_id}"} {
+		if _, ok := full.Paths[path]; !ok {
+			t.Errorf("missing console contract for %s", path)
+		}
+		if _, ok := public.Paths[path]; ok {
+			t.Errorf("private path advertised: %s", path)
+		}
+	}
+	if _, ok := public.Components["schemas"]["HostedAgentRun"]; ok {
+		t.Error("private run schema still advertised")
+	}
+}
+
 // The anonymous spec must not advertise the durable entity preview, while the
 // embedded source keeps it for SDK generation and contract tooling. API
 // monetization, realtime and catalog previews are included in this fixture
@@ -38,6 +65,14 @@ func decodeSpec(t *testing.T, raw []byte) specShape {
 func TestPublicOpenAPIHidesDurableEntityPaths(t *testing.T) {
 	full := decodeSpec(t, OpenAPIYAML())
 	public := decodeSpec(t, FilterSpec(OpenAPIYAML(), func(string) bool { return false }, allVisible))
+	if _, ok := full.Paths["/v1/apps/{slug}/ai-development/tokens"]; !ok {
+		t.Fatal("missing development token contract")
+	}
+	for name := range public.Components["schemas"] {
+		if strings.HasPrefix(name, "AIDevelopment") {
+			t.Fatalf("exposed development schema %s", name)
+		}
+	}
 	hidden := 0
 	for path := range full.Paths {
 		if hiddenPublicPath(path) {
@@ -73,11 +108,31 @@ func TestPublicOpenAPIHidesNativePostgresPreview(t *testing.T) {
 	if _, ok := public.Paths["/v1/postgres/databases/{id}/recovery-region"]; ok {
 		t.Error("anonymous spec exposes native PostgreSQL recovery configuration")
 	}
+	for _, path := range []string{
+		"/v1/projects/{slug}/environments/{environment}/backup-check",
+		"/v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-check",
+	} {
+		if _, ok := public.Paths[path]; ok {
+			t.Errorf("public spec exposes preview backup check %s", path)
+		}
+	}
 	if _, ok := public.Paths["/v1/postgres/databases/{id}/restore"]; !ok {
 		t.Error("anonymous spec omits the existing PostgreSQL restore endpoint")
 	}
 	if _, ok := public.Components["schemas"]["ManagedPostgresStorageStatus"]; ok {
 		t.Error("anonymous spec exposes the native PostgreSQL storage status schema")
+	}
+	if _, ok := public.Components["schemas"]["ProjectPromotionBackupReceipt"]; ok {
+		t.Error("anonymous spec exposes PostgreSQL promotion backup receipts")
+	}
+	if _, ok := public.Components["schemas"]["ProjectEnvironmentBackupAlert"]; ok {
+		t.Error("anonymous spec exposes native environment backup alerts")
+	}
+	fullRaw, publicRaw := string(OpenAPIYAML()), string(PublicOpenAPIYAML())
+	for _, name := range []string{"name: backup_max_age", "backup_max_age_seconds:", "backup_check:", "promotion_backup_gate:", "promotion_backup_policy:", "promotion_backup_max_age_seconds:", "promotion_backup_warn_before_seconds:"} {
+		if !strings.Contains(fullRaw, name) || strings.Contains(publicRaw, name) {
+			t.Errorf("portable backup promotion preview field %q has incorrect visibility", name)
+		}
 	}
 }
 
@@ -433,5 +488,78 @@ func TestServeOpenAPISpecJSONHidesDurableEntityPaths(t *testing.T) {
 func TestPublicSpecFailsClosed(t *testing.T) {
 	if got := string(publicSpec([]byte("paths: [unterminated"), Visibility{})); !strings.HasPrefix(got, "error:") {
 		t.Errorf("malformed spec returned %q, want an error document", got)
+	}
+}
+
+// Analytics ingest shares /v1/events with a released capability but belongs
+// to feature flags: hiding flags removes its operations and the schemas only
+// they use, and keeping flags keeps them.
+func TestFilterSpecHidesSharedPathOperations(t *testing.T) {
+	flagsHidden := func(path string) bool {
+		return strings.HasPrefix(path, "/v1/runtime/flags")
+	}
+	hidden := decodeSpec(t, FilterSpec(openapiYAML, flagsHidden, allVisible))
+	if item, ok := hidden.Paths["/v1/events"].(map[string]any); ok {
+		for _, method := range []string{"options", "post"} {
+			if _, ok := item[method]; ok {
+				t.Errorf("hidden flags still publish %s /v1/events", method)
+			}
+		}
+	}
+	if _, ok := hidden.Components["schemas"]["FlagEventsResponse"]; ok {
+		t.Error("hidden flags still publish FlagEventsResponse")
+	}
+	shown := decodeSpec(t, FilterSpec(openapiYAML, func(string) bool { return false }, allVisible))
+	item, _ := shown.Paths["/v1/events"].(map[string]any)
+	if _, ok := item["post"]; !ok {
+		t.Error("visible flags lost POST /v1/events")
+	}
+}
+
+func TestOrganicTelemetryIsWebsiteOnly(t *testing.T) {
+	const path = "/v1/analytics/organic"
+	if _, ok := decodeSpec(t, OpenAPIYAML()).Paths[path]; !ok {
+		t.Fatal("browser event contract missing from the embedded specification")
+	}
+	for name, raw := range map[string][]byte{
+		"served": PublicOpenAPIYAMLFor(allVisible),
+		"sdk":    FilterSpec(OpenAPIYAML(), func(string) bool { return false }, Visibility{}),
+	} {
+		if _, ok := decodeSpec(t, raw).Paths[path]; ok {
+			t.Errorf("%s spec lists the site-only conversion endpoint", name)
+		}
+	}
+}
+
+// ADR-20261217151500 keeps comparison controls out of anonymous documents
+// even on installations where the base AI routing capability is public.
+func TestComparisonSpecDark(t *testing.T) {
+	for name, body := range map[string][]byte{
+		"public": PublicOpenAPIYAML(),
+		"sdk":    FilterSpec(OpenAPIYAML(), func(string) bool { return false }, Visibility{}),
+	} {
+		spec := decodeSpec(t, body)
+		if _, ok := spec.Paths["/v1/outbound/ai-routes/{route}/canary"]; !ok {
+			t.Fatalf("%s lost the existing canary", name)
+		}
+		for _, key := range []string{comparisonPath, "AIComparisonRequest", "comparison_enabled", "max_cost_increase_percent", "max_flagged_rate_increase"} {
+			if !strings.Contains(string(OpenAPIYAML()), key) || strings.Contains(string(body), key) {
+				t.Errorf("%s did not isolate %s", name, key)
+			}
+		}
+	}
+}
+
+func TestTaskSpecHidden(t *testing.T) {
+	public := string(FilterSpec(OpenAPIYAML(), nil, Visibility{AIComparisons: true}))
+	if !strings.Contains(public, "openapi:") || strings.Contains(public, "ai-task-studies") || strings.Contains(public, "AITaskStudy") || strings.Contains(public, "task_outcomes_enabled") {
+		t.Fatal("public spec leaked task pilot or could not be filtered")
+	}
+}
+
+func TestRolloutSpecHidden(t *testing.T) {
+	public := string(FilterSpec(OpenAPIYAML(), nil, Visibility{TaskOutcomes: true, AIComparisons: true}))
+	if !strings.Contains(public, "openapi:") || strings.Contains(public, "ai-rollouts") || strings.Contains(public, "AITaskRollout") || strings.Contains(public, "AITaskPlan") || strings.Contains(public, "AITaskQuality") || strings.Contains(public, "max_pass_loss_pp") || strings.Contains(public, "quality_cost_enabled") || strings.Contains(public, "AITaskFallback") || strings.Contains(public, "fallback_analysis") || strings.Contains(public, "AIAgentTrial") || strings.Contains(public, "agent_trials_enabled") || strings.Contains(public, "AITaskAgentPins") || strings.Contains(public, "agent_receipt") || strings.Contains(public, "task_rollouts_enabled") {
+		t.Fatal("rollout leaked into public contract")
 	}
 }

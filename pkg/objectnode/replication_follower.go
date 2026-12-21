@@ -72,6 +72,7 @@ type ReplicationProgress struct {
 	WorkBytes         int64                  `json:"work_bytes,omitempty"`
 	WorkWaitMS        float64                `json:"work_wait_ms,omitempty"`
 	Profile           ReplicationProfile     `json:"profile"`
+	SourceCheckedAt   time.Time              `json:"-"` // Time the sampled source and its lineage were verified.
 }
 
 func openReplica(directory string) (*Store, error) {
@@ -148,6 +149,7 @@ func (s *Store) catchUp(ctx context.Context, source ReplicationSource, options C
 	if err != nil {
 		return progress, err
 	}
+	progress.SourceCheckedAt = time.Now().UTC()
 	// Report only a successfully fsynced applied checkpoint, including after a
 	// bounded/partial step. Failed persistence must never report a confirmation.
 	defer func() {

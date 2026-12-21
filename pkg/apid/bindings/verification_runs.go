@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/bindingcheck"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"github.com/onebox-faas/faas/pkg/state"
 	"maps"
 	"net/http"
@@ -15,15 +16,16 @@ import (
 )
 
 type VerificationRunBackend struct {
-	DiagnosticsAccess     func(api.BindingVerificationRun) error
-	Store                 state.BindingVerificationRunStore
-	Tasks                 state.AppTaskStore
-	Canaries              state.QueueBindingCanaryStore
-	Inventory             func(context.Context, string) (api.AppBindingInventory, api.BindingReleasePolicy, error)
-	InventoryTargets      func(context.Context, string, map[string]string) (api.AppBindingInventory, api.BindingReleasePolicy, error)
-	CaptureTask           func(context.Context, string, api.BindingVerificationPlanStep, time.Time) (*state.CreateAppTaskParams, error)
-	TaskProbesEnabled     *bool
-	AccountID, AppID, App string
+	DiagnosticsAccess         func(api.BindingVerificationRun) error
+	Store                     state.BindingVerificationRunStore
+	Tasks                     state.AppTaskStore
+	Canaries                  state.QueueBindingCanaryStore
+	Inventory                 func(context.Context, string) (api.AppBindingInventory, api.BindingReleasePolicy, error)
+	InventoryTargets          func(context.Context, string, map[string]string) (api.AppBindingInventory, api.BindingReleasePolicy, error)
+	CaptureTask               func(context.Context, string, api.BindingVerificationPlanStep, time.Time) (*state.CreateAppTaskParams, error)
+	CaptureRestoredObjectTask func(context.Context, string, objectreadprobe.Spec, time.Time) (*state.CreateAppTaskParams, error)
+	TaskProbesEnabled         *bool
+	AccountID, AppID, App     string
 }
 
 func (b VerificationRunBackend) Read(ctx context.Context, id string) (api.BindingVerificationRun, error) {
@@ -38,7 +40,17 @@ func (b VerificationRunBackend) Create(ctx context.Context, in api.CreateBinding
 		return api.BindingVerificationRun{}, state.ErrInvalidArgument
 	}
 	if old, err := b.Read(ctx, in.ID); err == nil {
-		if old.MaxConcurrency != in.MaxConcurrency || old.DeploymentID != in.DeploymentID || old.ReviewDigest != in.ReviewDigest || !maps.Equal(old.Inventory.ServiceTargets, in.ServiceTargets) || old.QueuePublish != in.QueuePublish || old.ObjectStorageWrite != in.ObjectStorageWrite {
+		specs, err := approveRestoredObjects(old.Policy, in.ObjectStorageProbes, old.CreatedAt)
+		if err != nil {
+			return old, err
+		}
+		approved, err := restoredObjectApprovals(old.Policy, specs)
+		if err != nil {
+			return old, err
+		}
+		if old.MaxConcurrency != in.MaxConcurrency || old.DeploymentID != in.DeploymentID || old.ReviewDigest != in.ReviewDigest ||
+			durableVerificationDigest(old.Inventory, old.Policy, approved) != in.ReviewDigest ||
+			!maps.Equal(old.Inventory.ServiceTargets, in.ServiceTargets) || old.QueuePublish != in.QueuePublish || old.ObjectStorageWrite != in.ObjectStorageWrite {
 			return old, state.ErrConflict
 		}
 		return old, nil
@@ -78,22 +90,34 @@ func (b VerificationRunBackend) Prepare(ctx context.Context, in api.CreateBindin
 	if err != nil {
 		return state.VerificationRunCreate{}, err
 	}
-	if !validVerificationRunInventory(inventory, policy, b.App, b.AppID, in.DeploymentID) || bindingcheck.VerificationReviewDigest(inventory, policy) != in.ReviewDigest {
+	if !validVerificationRunInventory(inventory, policy, b.App, b.AppID, in.DeploymentID) {
 		return state.VerificationRunCreate{}, state.ErrConflict
 	}
-	plan, _, _, err := bindingcheck.VerificationPlan(inventory, policy, time.Now())
+	reviewedAt := time.Now()
+	specs, err := approveRestoredObjects(policy, in.ObjectStorageProbes, reviewedAt)
+	if err != nil {
+		return state.VerificationRunCreate{}, err
+	}
+	approved, err := restoredObjectApprovals(policy, specs)
+	if err != nil || durableVerificationDigest(inventory, policy, approved) != in.ReviewDigest {
+		return state.VerificationRunCreate{}, state.ErrConflict
+	}
+	if len(approved) > 0 {
+		expires = api.RestoredObjectRunDeadline(policy, expires)
+	}
+	plan, _, _, err := bindingcheck.VerificationPlanWithRestoredObjects(inventory, policy, reviewedAt, approved)
 	if err != nil {
 		return state.VerificationRunCreate{}, fmt.Errorf("%w: verification plan has blockers", state.ErrConflict)
 	}
 	report := api.BindingVerificationRun{MaxConcurrency: in.MaxConcurrency, ID: in.ID, App: b.App, DeploymentID: in.DeploymentID, Scope: policy.Scope, Status: "pending", CreatedAt: now, ExpiresAt: expires, ReviewDigest: in.ReviewDigest, Policy: policy, Inventory: inventory, ObjectStorageWrite: in.ObjectStorageWrite, QueuePublish: in.QueuePublish, Steps: []api.BindingVerificationRunStep{}}
 	// Review every consent and selector before capturing or admitting any work.
 	for _, step := range plan {
-		if step.Action == "queue-canary" && !in.QueuePublish || step.Action == "probe" && step.Type == api.BindingTypeObjectStorage && step.ProbeMode != "read" && !in.ObjectStorageWrite {
+		if step.Action == "queue-canary" && !in.QueuePublish || verificationRunStepWritesStorage(step) && !in.ObjectStorageWrite {
 			return state.VerificationRunCreate{}, state.ErrInvalidArgument
 		}
 		report.Steps = append(report.Steps, verificationRunStep(step, inventory))
 	}
-	admissions, err := b.capture(ctx, report)
+	admissions, err := b.capture(ctx, report, specs)
 	if err != nil {
 		return state.VerificationRunCreate{}, err
 	}
@@ -109,18 +133,31 @@ func verificationRunStep(plan api.BindingVerificationPlanStep, i api.AppBindingI
 			if (plan.Action == "wait-queue" || plan.Action == "reuse") && item.QueueCanary != nil {
 				step.ResourceID, step.ResourceKind, step.Status = item.QueueCanary.ID, "queue", item.QueueCanary.Status
 			}
-			if (plan.Action == "wait" || plan.Action == "reuse") && item.Verification != nil && item.Verification.TaskID != "" {
-				step.ResourceID, step.ResourceKind, step.Status = item.Verification.TaskID, "task", item.Verification.Result
+			if v := runStepEvidence(item, plan); (plan.Action == "wait" || plan.Action == "reuse") && v != nil && v.TaskID != "" {
+				step.ResourceID, step.ResourceKind, step.Status = v.TaskID, "task", v.Result
 			}
 		}
 	}
 	return step
 }
-func (b VerificationRunBackend) capture(ctx context.Context, r api.BindingVerificationRun) ([]state.VerificationRunAdmission, error) {
+func (b VerificationRunBackend) capture(ctx context.Context, r api.BindingVerificationRun, probes map[string]objectreadprobe.Spec) ([]state.VerificationRunAdmission, error) {
 	out := make([]state.VerificationRunAdmission, len(r.Steps))
 	for i, step := range r.Steps {
 		if step.Plan.Action == "probe" || step.Plan.Action == "wait" || step.Plan.Action == "reuse" && step.Plan.Type != api.BindingTypeQueue {
-			task, err := b.CaptureTask(ctx, r.DeploymentID, step.Plan, r.CreatedAt)
+			var task *state.CreateAppTaskParams
+			var err error
+			if restoredObjectRunStep(step.Plan) {
+				spec, approved := probes[step.Plan.Prefix]
+				if !approved && step.Plan.Action == "reuse" {
+					continue
+				}
+				if !approved || b.CaptureRestoredObjectTask == nil {
+					return nil, state.ErrConflict
+				}
+				task, err = b.CaptureRestoredObjectTask(ctx, r.DeploymentID, spec, r.CreatedAt)
+			} else {
+				task, err = b.CaptureTask(ctx, r.DeploymentID, step.Plan, r.CreatedAt)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -154,16 +191,37 @@ func (b VerificationRunBackend) review(ctx context.Context, r api.BindingVerific
 	if err != nil {
 		return nil, err
 	}
-	if !validVerificationRunInventory(inventory, policy, b.App, b.AppID, r.DeploymentID) || bindingcheck.VerificationReviewDigest(inventory, policy) != r.ReviewDigest {
+	if !validVerificationRunInventory(inventory, policy, b.App, b.AppID, r.DeploymentID) {
 		return nil, state.ErrConflict
 	}
-	freshPlan, _, _, planErr := bindingcheck.VerificationPlan(inventory, policy, time.Now())
+	var probes map[string]objectreadprobe.Spec
+	for _, step := range r.Steps {
+		if restoredObjectRunStep(step.Plan) {
+			probes, err = b.Store.ReadBindingVerificationRunRestoredObjects(ctx, b.AccountID, b.AppID, r.ID)
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
+	approved, err := restoredObjectApprovals(policy, probes)
+	if err != nil || durableVerificationDigest(inventory, policy, approved) != r.ReviewDigest {
+		return nil, state.ErrConflict
+	}
+	freshPlan, _, _, planErr := bindingcheck.VerificationPlanWithRestoredObjects(inventory, policy, time.Now(), approved)
 	if planErr != nil {
 		return nil, state.ErrConflict
 	}
 	for _, step := range r.Steps {
 		if step.Plan.Action != "reuse" && (step.ResourceID == "" || step.Status != "succeeded") {
 			continue
+		}
+		if restoredObjectRunStep(step.Plan) {
+			reuse := step.Plan
+			reuse.Action = "reuse"
+			if step.ResourceID == "" || verificationRunStep(reuse, inventory).ResourceID != step.ResourceID {
+				return nil, state.ErrConflict
+			}
 		}
 		for _, fresh := range freshPlan {
 			if fresh.Type == step.Plan.Type && fresh.Name == step.Plan.Name && fresh.Binding == step.Plan.Binding && fresh.Scope == step.Plan.Scope && fresh.Action != "reuse" {
@@ -181,7 +239,7 @@ func (b VerificationRunBackend) review(ctx context.Context, r api.BindingVerific
 		}
 		return nil, nil
 	}
-	admissions, err := b.capture(ctx, r)
+	admissions, err := b.capture(ctx, r, probes)
 	if err != nil {
 		return nil, err
 	}

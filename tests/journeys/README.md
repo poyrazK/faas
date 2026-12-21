@@ -28,6 +28,9 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
 - **Account**: by default the CLI's own `gregale login` (kept in the OS
   keychain; the suite never reads it). `GREGALE_E2E_TOKEN` or `--token-file`
   use an API key instead, with the CLI isolated in a private `HOME`.
+  Journeys that manage a company organization (`TestProtectedEnvironmentApprovals`,
+  the hosted MCP journey) need that key to be a sign-in key: a key minted
+  with `gregale keys create` cannot act on a company organization's routes.
   Journeys that depend on a plan's limits (on Free,
   `TestJSFrameworkSourceDeploys` must serve Next.js from its standalone
   tree) need an account on that plan. An operator mints a short-lived key
@@ -53,7 +56,11 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   account holds a name for the journey; the journey deletes and purges it
   afterwards, and the sweeper also clears that account's stale journey apps.
   It needs a CLI from a release that includes suffixed names (#7945).
-  Without the key the journey skips.
+  Without the key the journey skips. `TestProtectedEnvironmentApprovals`
+  also uses it as a company organization's developer, and only a sign-in
+  key acts as its person on organization routes (ADR-20261129100000
+  amendment 1): run `gregale login --insecure-storage` as the second account
+  with a private `HOME` and use the token file it writes.
 - **Blocked name** (optional): `TestAppNameBlocked` needs
   `GREGALE_E2E_BLOCKED_NAME`, an exact entry of the target's
   `app_name_blocklist` that no other entry's `*` pattern extends (so
@@ -63,6 +70,87 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
 - **Output**: live PASS/FAIL/SKIP lines, then a summary, every failure with
   its log, and `metric` lines (e.g. cold-wake time). The raw `go test -json`
   stream and `report.md` land in `.e2e-journeys/<timestamp>/` (gitignored).
+
+### Hosted PostgreSQL app rehearsal qualification
+
+Use a dedicated staging account on a native Firecracker installation with
+`FAAS_POSTGRES_APP_REHEARSAL=1` on APID. Point the journey and the matching CLI
+at that staging installation.
+
+```sh
+GREGALE_E2E_POSTGRES_REHEARSAL_TARGET="$STAGING_API" \
+  scripts/e2e-journeys.sh --api "$STAGING_API" --tier full --cli "$GREGALE_BIN" \
+  --run '^TestManagedPostgresAppRehearsal$'
+```
+
+The journey proves that the guest sees the selected restore point through a
+read-only binding, excludes the source app's configuration, and reports
+completed cleanup for both a passing check and a checksum failure. It reads
+the source afterward to confirm that the writes there still exist.
+
+### Hosted FastAPI release journey
+
+`TestHostedFastAPIRelease` exercises the candidate API, gateway, dashboard and
+hosted management MCP together. Use a dedicated Pro or Scale staging account
+and an exclusive private GitHub fixture repository connected through that
+installation. Use a matching CLI and GitHub Action revision that include the
+staged production action and smoke result reporting.
+
+In the fixture repository, copy `Dockerfile`, `main.py`, `requirements.txt`
+and `version.txt` from [the FastAPI fixture](testdata/fastapi-release). Seed the
+dedicated fixture app with an open HTTP release and use `main` as the repo's
+default branch. Set the candidate API and app domain for the CLI, then run
+these commands from the fixture checkout before committing the workflow:
+
+```sh
+export FAAS_API="$STAGING_API" FAAS_APPS_DOMAIN="$STAGING_APPS_DOMAIN"
+gregale deploy --name "$APP" --path . --healthcheck-path /ready --no-require-authn --wait --yes
+gregale github setup "$APP" --repo "$REPO" --preview \
+  --verify-production /ready --after-production-verified --pinned-sha "$ACTION_SHA"
+python3 /absolute/path/to/gregale/tests/journeys/testdata/fastapi-release/prepare_workflow.py \
+  .github/workflows/gregale.yml --api "$STAGING_API" --apps-domain "$STAGING_APPS_DOMAIN" --app "$APP"
+```
+
+Commit the generated workflow and `gregale-fastapi-release-fixture.json` on
+`main`. The helper points the Action and its smoke reporter at the staging
+installation. It injects an intentional failure into the first smoke job
+attempt so the rerun can exercise recovery without making FastAPI unhealthy.
+Keep automatic promotion disabled and use a fixture without manual production
+or GitHub approvals. Run one journey at a time per fixture.
+
+Supply the staging owner's API key via `--token-file`, their signed-in staging
+dashboard session via `GREGALE_E2E_SESSION`, and a GitHub login with repository
+write and Actions rerun access. Install Playwright with Chromium and set
+`GREGALE_E2E_PLAYWRIGHT_MODULE` to the absolute module directory.
+`GREGALE_E2E_CHROMIUM` can point to a compatible local Chromium executable.
+Set `GREGALE_E2E_FASTAPI_RELEASE_DEPLOY_DOMAIN` when deployment preview hosts
+use a different domain from the staging apps.
+
+```sh
+GREGALE_E2E_FASTAPI_RELEASE_REPO="$REPO" \
+GREGALE_E2E_FASTAPI_RELEASE_APP="$APP" \
+GREGALE_E2E_FASTAPI_RELEASE_DASHBOARD="$STAGING_DASHBOARD" \
+GREGALE_E2E_PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright \
+scripts/e2e-journeys.sh --tier full --api "$STAGING_API" \
+  --apps-domain "$STAGING_APPS_DOMAIN" --cli /absolute/path/to/matching/gregale \
+  --token-file /private/path/to/staging-owner-token \
+  --run '^TestHostedFastAPIRelease$' --sweep-hours 0
+```
+
+The test protects the dedicated fixture app while testing its inherited
+private PR preview gate. It opens the exact deployment with a temporary
+browser grant, verifies its response header and version, then revokes the
+grant and restores open access before the merge. The merge must stage the
+exact production candidate at 0% traffic. After the guarded promotion,
+the canonical gateway must attribute HTTP 200 to that deployment. GitHub
+must fail the first smoke attempt and pass its rerun. A new hosted MCP
+session, the CLI and the dashboard must agree on both job links.
+
+Cleanup closes the test PR if necessary, deletes the test branch and the discovered preview,
+revokes the short-lived browser grant and agent key, and restores the
+fixture's open access on failure. The merged fixture commit and its final
+production release are available as the starting point for the next run.
+The report logs deployment IDs and GitHub job URLs.
 
 ### Published-tool lifecycle preview
 
@@ -243,6 +331,22 @@ app in each account and verifies that one fixture push deploys both. It skips
 when the second credential is absent. Use disposable fixture accounts and a
 dedicated repository; the journey changes its `version.txt` on `main`.
 
+### Private-registry image runs
+
+`TestImageRunsPrivateRegistry` runs a private image with `gregale run
+--registry-username … --registry-password-stdin` and with `--docker-config`,
+and checks that the same image does not run without a credential. It skips
+unless all three are set:
+
+- `GREGALE_E2E_PRIVATE_IMAGE`: an image only the token can pull, on a
+  registry other than Docker Hub (for example
+  `ghcr.io/<org>/<private-repo>:tag`); it needs `sh` and `echo`.
+- `GREGALE_E2E_PRIVATE_IMAGE_USER` and `GREGALE_E2E_PRIVATE_IMAGE_PASSWORD`:
+  the registry user and a read-only token for it.
+
+`TestRunsFreePlanRefused` runs only on a Free account; the
+`free-plan-journeys` workflow runs it daily on the Free fixture.
+
 ### Payment journeys
 
 `TestBillingCheckout` and `TestBillingSubscription` change a subscription,
@@ -365,6 +469,13 @@ need an AI integration (binding one, the search backfill and search by text)
 and runs the rest: MCP data tools, query insights, the drain schedule,
 scheduled jobs, row history and signed file links.
 
+`TestDataAPISwitching` (full tier) starts a throwaway PostgreSQL on the runner
+as the old host, so it needs the PostgreSQL server and client programs
+(`initdb`, `pg_ctl`, `psql`, `pg_dump`, `pg_restore`) on `PATH`, or their
+directory in `GREGALE_E2E_PG_BIN` (for example
+`/opt/homebrew/opt/postgresql@16/bin`). It skips without them. The old host
+listens on loopback only and its URL never leaves the runner.
+
 ## First-hour acceptance
 
 The opt-in `TestFirstHourCLI` uses one new private app for response verification,
@@ -385,4 +496,44 @@ message must arrive, and the delivery p99 must stay within 2 seconds. Set
 ```sh
 GREGALE_E2E_REALTIME_LOAD=1 GREGALE_E2E_REALTIME_LOAD_OUT=/tmp/realtime-load.json \
   scripts/e2e-journeys.sh --tier full --run '^TestRealtimeLoad$'
+```
+
+## Data API load
+
+The opt-in `TestDataAPILoad` (ADR-20261209125254) loads a new Data API with
+a rate limit of 10 requests a second and a burst of 20. Four signed-in users
+at 8 requests a second and anonymous readers at 8 a second run for two
+minutes with no failures, and every accepted write must be stored. One user
+at 30 a second for 30 seconds must get `429` with `Retry-After` and no more
+than the bucket allows. 24 users calling a three-second function for 60
+seconds must get `503 data_api_overloaded` with `Retry-After`, and reads must
+be served again within 30 seconds. Then it imports 1,000,000 CSV rows and
+checks the count and sum, and checks that `data-api usage` reports exactly
+the requests sent. The probe app is the users' OIDC issuer. Run it on
+production only with the owner's approval. Set `GREGALE_E2E_DATA_API_LOAD_OUT`
+to a path to write the measurements as JSON:
+
+```sh
+GREGALE_E2E_DATA_API_LOAD=1 GREGALE_E2E_DATA_API_LOAD_OUT=/tmp/data-api-load.json \
+  scripts/e2e-journeys.sh --tier full --run '^TestDataAPILoad$'
+```
+
+## Flags and analytics load
+
+The opt-in `TestFlagsAnalyticsLoad` (ADR-20261210122852, the beta's
+production load run) deploys the flags probe on a new project, lets it scale
+to 20 instances and sends `/checkout` from 64 workers for three minutes,
+changing the rollout halfway: no request may answer 5xx, and every instance
+must serve the new configuration version within 90 seconds. It then sends
+full `POST /v1/events` batches at the ingest key's rate for a minute and at
+400 a second for 5 seconds (429 with `Retry-After`), and compares the event
+series and export with the events the API accepted. `quota_drops` runs only
+on an account with at most 150,000 events left in its month (a Hobby
+account): it fills the quota and checks that a further batch is dropped,
+counted and never exported. Production runs need the owner's approval first;
+the runbook is `docs/ops/flags-analytics-load-runbook.md`.
+
+```sh
+GREGALE_E2E_FLAGS_LOAD=1 GREGALE_E2E_FLAGS_LOAD_OUT=/tmp/flags-load.json \
+  scripts/e2e-journeys.sh --tier full --run '^TestFlagsAnalyticsLoad$'
 ```

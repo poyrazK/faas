@@ -29,6 +29,12 @@ func (m *MemStore) notificationActivitySourceLocked(s ProductNotificationScope, 
 		return productNotificationSource{}, false
 	}
 	var source productNotificationSource
+	if kind == "trial" {
+		return m.notificationTrialSourceLocked(s, v, id, now)
+	}
+	if kind == "key" {
+		return m.notificationKeySourceLocked(s, v, id, now)
+	}
 	if kind == "help" {
 		r, exists := m.productLocked().help[id]
 		if !exists || r.value.Version <= 1 || !helpRowVisible(ProductHelpScope(s), r, v.permissions) {
@@ -99,7 +105,39 @@ func (m *MemStore) ListProductNotifications(ctx context.Context, s ProductNotifi
 	for id := range m.productLocked().help {
 		visit("help/" + id)
 	}
+	visit("trial/" + s.TenantID)
+	for id := range m.productKeysLocked() {
+		visit("key/" + id)
+	}
 	return notificationFinish(page, cursor), ctx.Err()
+}
+
+func (m *MemStore) notificationTrialSourceLocked(s ProductNotificationScope, v productHelpView, tenant string, now time.Time) (productNotificationSource, bool) {
+	a, ok := m.apps[s.AppID]
+	if !ok || a.AccountID != s.AccountID || tenant != s.TenantID || !v.permissions.ManageBilling {
+		return productNotificationSource{}, false
+	}
+	d := m.productLocked()
+	key := s.AppID + "/" + tenant
+	c, ok := d.customers[key]
+	if !ok || c.TrialStartsAt == nil || c.TrialEndsAt == nil {
+		return productNotificationSource{}, false
+	}
+	plan := d.revisions[s.AppID+"/"+c.Revision].Spec.Plans[c.Plan]
+	return notificationTrialSource(tenant, *c.TrialStartsAt, *c.TrialEndsAt, c.TrialResolvedAt, d.trialOutcomes[key], plan.RequiresPaymentMethod, now)
+}
+
+func (m *MemStore) notificationKeySourceLocked(s ProductNotificationScope, v productHelpView, id string, now time.Time) (productNotificationSource, bool) {
+	keys := m.productKeysLocked()
+	k, ok := keys[id]
+	if !ok || !v.permissions.ManageKeys || k.AccountID != s.AccountID || k.AppID != s.AppID || k.Key.TenantID != s.TenantID {
+		return productNotificationSource{}, false
+	}
+	replaced := false
+	for _, other := range keys {
+		replaced = replaced || other.Key.ReplacesKeyID == id
+	}
+	return notificationKeySource(k.Key, replaced, now)
 }
 
 func (m *MemStore) UpdateProductNotification(ctx context.Context, s ProductNotificationScope, req api.ProductNotificationUpdate) (api.ProductNotification, error) {

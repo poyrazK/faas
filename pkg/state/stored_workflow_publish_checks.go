@@ -131,7 +131,11 @@ func evaluatePublicationChecks(ctx context.Context, store StoredWorkflowStore, o
 	return receipt, api.CheckStoredWorkflowPublicationResponse{Receipt: token, ExpiresAt: expiry, Evidence: evidence}, nil
 }
 func validatePublicationReceipt(p api.StoredWorkflowPublishPolicy, r storedWorkflowPublishReceipt, appID, name string, m *StoredWorkflowMutation, previous *StoredWorkflow) error {
-	if m.Action != "publish" {
+	// The publish policy is the app's production policy, and publish checks
+	// run only against production's draft, so a stage's workflow could never
+	// earn a receipt; its publishes are exempt (ADR-20261104120000 amendment
+	// 2026-12-09).
+	if m.Action != "publish" || m.EnvironmentID != "" {
 		return nil
 	}
 	if m.CheckReceipt == "" && p.Mode == "optional" {

@@ -71,6 +71,12 @@ type authReceiver struct {
 	consumers OAuthConsumers
 	// upgrades mints consumers' upgrade links; nil answers Unavailable.
 	upgrades UpgradeLinks
+	// tenantUpgrades mints platform tenant plan page links
+	// (ADR-20261219084814 §5).
+	tenantUpgrades TenantUpgradeLinks
+	// credentialLinks mints consumer credential page links; nil answers
+	// Unavailable (ADR-20261206150000).
+	credentialLinks CredentialLinks
 	// links links OAuth callers to key consumers; nil answers Unavailable.
 	links OAuthLinks
 	// accountTools answers MCP account tools; nil answers Unavailable and

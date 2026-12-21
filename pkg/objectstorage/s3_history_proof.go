@@ -107,6 +107,11 @@ func (p *S3) ConfirmTrackedObjectHistory(ctx context.Context, bucket string, r O
 	}
 	out, err := p.client.ListObjectVersions(ctx, input, func(o *s3.Options) { o.RetryMaxAttempts = 1 })
 	if err != nil {
+		if r.MultipartSession {
+			if throttle := p.multipartThrottle(err); throttle != nil {
+				return page, throttle
+			}
+		}
 		return page, normalizeVersionHistoryError(err)
 	}
 	if out == nil || out.IsTruncated == nil {
@@ -212,6 +217,11 @@ func nextHistoryCursor(old s3HistoryCursor, out *s3.ListObjectVersionsOutput, pr
 func (p *S3) confirmTrackedVersion(ctx context.Context, bucket string, r ObjectHistoryProofRequest, version string) (UploadResult, error) {
 	out, err := p.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(r.Key), VersionId: aws.String(version), ChecksumMode: putChecksumMode(ctx)}, func(o *s3.Options) { o.RetryMaxAttempts = 1 })
 	if err != nil {
+		if r.MultipartSession {
+			if throttle := p.multipartThrottle(err); throttle != nil {
+				return UploadResult{}, throttle
+			}
+		}
 		return UploadResult{}, normalizeVersionHistoryError(err)
 	}
 	if out == nil || out.ContentLength == nil || !validCopySnapshotVersion(out.ResultMetadata, aws.ToString(out.VersionId), version) || aws.ToBool(out.DeleteMarker) || !validUploadETag(aws.ToString(out.ETag)) {

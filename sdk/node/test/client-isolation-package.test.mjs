@@ -124,11 +124,14 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     await Promise.all([a.apps.getApp({ slug: 'a' }), b.apps.getApp({ slug: 'b' })]);
     assert.deepEqual(seen, [['https://a.test/v1/apps/a', 'Bearer a'], ['https://b.test/v1/apps/b', 'Bearer b']]);
     assert.equal(globalThis.fetch, original);
+    assert.equal('queues' in a, false);
     assert.equal('flags' in a, false);
     // Object storage is GA, application files stay preview (ADR-20261121230052).
     assert.equal(typeof a.storage, 'object'); assert.equal('files' in a.storage, false);
-    assert.equal(typeof createPreviewClient('https://preview.test').storage.files, 'function');
-    assert.equal(typeof createPreviewClient('https://preview.test').flags, 'object');
+    const previewClient = createPreviewClient('https://preview.test');
+    assert.equal(typeof previewClient.storage.files, 'function');
+    assert.equal(typeof previewClient.flags.postAnalyticsEvents, 'function');
+    assert.equal(typeof previewClient.flags.getProjectAnalyticsSettings, 'function');
     const diagnostics = [];
     const observed = createClient('https://options.test', { onResponse: info => diagnostics.push(info), fetch: async () =>
       Response.json({ id: 'observed' }, { headers: { 'X-Request-ID': '11111111-1111-4111-8111-111111111111' } }) });
@@ -330,7 +333,7 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     void client.account.getAccount(undefined, options);
     void client.apps.listApps(undefined, options);
     const preview: PreviewClient = createPreviewClient('https://api.test');
-    void preview.flags;
+    void preview.queues;
     const previewOptions: PreviewOptions = options;
     void preview.runs.getExecution({ id: 'run' }, previewOptions);
     const pagination: DeploymentPagination = client.deployments;
@@ -502,6 +505,8 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     // @ts-expect-error generated execution inputs remain checked
     preview.runExecution({ runtime: 'unsupported' });
     // @ts-expect-error preview APIs are not exposed by the public factory
+    void client.queues;
+    // @ts-expect-error analytics ingestion and settings are preview-only
     void client.flags;
     // @ts-expect-error generated method arguments remain checked
     client.apps.getApp({});

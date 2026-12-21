@@ -124,3 +124,11 @@ type AnalyticsExportDestination struct {
 type AnalyticsExportDestinationList struct {
 	Destinations []AnalyticsExportDestination `json:"destinations"`
 }
+
+// AnalyticsHotStart is the first instant whose raw analytics events stay in
+// Postgres (ADR 20261208165344): the start of the UTC day AnalyticsHotDays
+// before now. Older days of a plan with a cold tier are archived.
+func AnalyticsHotStart(now time.Time) time.Time {
+	y, m, d := now.UTC().AddDate(0, 0, -AnalyticsHotDays).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}

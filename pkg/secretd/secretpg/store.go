@@ -212,6 +212,29 @@ func (s *Store) LogDrainHeader(ctx context.Context, appID, drainID string) ([]by
 	return sealed, nil
 }
 
+var _ secretd.ConsumerCredentialStore = (*Store)(nil)
+
+// ConsumerCredential implements secretd.ConsumerCredentialStore: an active
+// consumer's value for one field of appID (ADR-20261206150000).
+func (s *Store) ConsumerCredential(ctx context.Context, appID, consumerID, name string) (string, []byte, error) {
+	app, err := pgUUID(appID)
+	if err != nil {
+		return "", nil, secretd.ErrUnknownConsumerCredential
+	}
+	consumer, err := pgUUID(consumerID)
+	if err != nil {
+		return "", nil, secretd.ErrUnknownConsumerCredential
+	}
+	row, err := s.q.ConsumerCredentialSealed(ctx, s.db, sqlc.ConsumerCredentialSealedParams{ConsumerID: consumer, Name: name, AppID: app})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, secretd.ErrUnknownConsumerCredential
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("secretpg: consumer credential: %w", err)
+	}
+	return row.AccountID, row.SealedValue, nil
+}
+
 // EdgeHeaderSecret implements secretd.Store: a value of appID that one of
 // appID's headers rules references.
 func (s *Store) EdgeHeaderSecret(ctx context.Context, appID, secretID string) ([]byte, error) {
@@ -277,6 +300,20 @@ func (s *Store) PreparesImage(ctx context.Context, appID, nodeName string, since
 		Since: pgtype.Timestamptz{Time: since, Valid: true}})
 	if err != nil {
 		return false, fmt.Errorf("secretpg: image preparation: %w", err)
+	}
+	return ok, nil
+}
+
+// NodePreparesAccountImage implements secretd.StorageGrantStore.
+func (s *Store) NodePreparesAccountImage(ctx context.Context, appID, nodeName string, since time.Time) (bool, error) {
+	app, perr := pgUUID(appID)
+	if perr != nil || nodeName == "" {
+		return false, nil //nolint:nilerr // a malformed app id prepares nothing
+	}
+	ok, err := s.q.NodePreparesAccountImage(ctx, s.db, sqlc.NodePreparesAccountImageParams{AppID: app, NodeName: nodeName,
+		Since: pgtype.Timestamptz{Time: since, Valid: true}})
+	if err != nil {
+		return false, fmt.Errorf("secretpg: account image preparation: %w", err)
 	}
 	return ok, nil
 }

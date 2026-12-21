@@ -81,15 +81,24 @@ type callState struct {
 	cancel   context.CancelCauseFunc
 	admitted bool
 	cleanups []func()
+	// noResume: the route never resumes a paused session
+	// (ADR-20261214155209 §2), though it is admitted like any call.
+	noResume bool
 }
 
 type callStateKey struct{}
 
 // withCallState gives each request a callState.
-func withCallState(next http.HandlerFunc) http.HandlerFunc {
+func withCallState(next http.HandlerFunc) http.HandlerFunc { return callStateRoute(next, false) }
+
+// withAdmittedCallState gives each request a callState that is admitted
+// like any call but never resumes the session.
+func withAdmittedCallState(next http.HandlerFunc) http.HandlerFunc { return callStateRoute(next, true) }
+
+func callStateRoute(next http.HandlerFunc, noResume bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithCancelCause(r.Context())
-		st := &callState{w: w, cancel: cancel}
+		st := &callState{w: w, cancel: cancel, noResume: noResume}
 		defer func() {
 			for i := len(st.cleanups) - 1; i >= 0; i-- {
 				st.cleanups[i]()
@@ -109,7 +118,7 @@ func callStateFrom(ctx context.Context) *callState {
 // once an earlier call of the request was answered, since the resumed
 // session's token could no longer be sent back.
 func (h *Handler) canResume(st *callState) bool {
-	return h.Resumer != nil && st != nil && !st.answered && (st.token != "" || st.link != "")
+	return h.Resumer != nil && st != nil && !st.noResume && !st.answered && (st.token != "" || st.link != "")
 }
 
 // markAnswered records that a VM answered one of the request's calls.

@@ -28,6 +28,5 @@ projects environments preview --verify
 projects environments preview --workers
 projects environments release-sets shop (word not in the manifest)
 projects environments status --to
-rollouts recover --action
 run --dir
 stored-workflows recovery-policy-reviews --status

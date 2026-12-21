@@ -28,6 +28,7 @@ type ExecutionTaskCallback struct {
 	ThreadID       string    `json:"thread_id"`
 	ToolCallID     string    `json:"tool_call_id"`
 	ProviderCallID string    `json:"provider_call_id,omitempty"`
+	Operation      string    `json:"operation,omitempty"` // trusted RAP operation recorded at admission
 	IssuedAt       time.Time `json:"issued_at"`
 }
 

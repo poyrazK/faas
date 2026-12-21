@@ -239,7 +239,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 		// EgressAllowlistAllowed/MaxSize default to false/0 (Go zero), so
 		// Free/Hobby rows below omit them intentionally — mirrors the
 		// MinInstancesAllowed row shape.
-		PlanFree: {Plan: PlanFree, DeploymentAliasesMax: 5, DeployedApps: 1, PreviewApps: 1, EnvironmentBranches: 1, OutboundRequestsPerDayMax: 100_000, OutboundRatePerSecondMax: 10, OutboundBurstMax: 20, OutboundMaxInFlightMax: 10, OutboundRequestTimeoutMSMax: 30_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 60, OutboundAIAccountRatePerSecondMax: 20, OutboundAIPromptsMax: 0, DeploysPerHour: 10, PreviewDeploysPerHour: 5, BuildMinutesPerMonth: 200, DeveloperApps: 1, DeveloperLeaseMaxHours: 24, MaxConcurrency: 1, RAMMB: 256, AppLayerMaxMB: 256, SourceTarballMaxMB: 100, RequestBudgetMaxMs: 30_000, IdleTimeoutS: 60, CertExpiryWarningDays: 30, IncludedGBHours: 20, ObjectStorage: ObjectStoragePlanLimits{MaxAccountBytes: 1 << 30, MaxMonthlyRequests: 50_000, MaxMonthlyEgressBytes: 10 << 30, IncludedBytes: 1 << 30}, PriceMillicents: 0, RateLimitRPS: 50, RateLimitBurst: 200, EgressMbit: 10, MonthlyEgressGiB: 10, EgressNewConnPerSecond: 10, EgressNewConnBurst: 40, EgressNewDestinationsPerMinute: 120, EgressNewConnPerDestPerSecond: 5, EgressNewConnPerDestBurst: 20, EgressFloodDropsPerMinute: 120, EgressExtraPortsMax: 0, ServiceTCPSessionsPerAccount: 16, SecretCountMax: 8, ProjectSecretCountMax: 8, SecretGroupCountMax: 2, SecretGroupKeyCountMax: 8, SecretGroupLinkCountMax: 100, PostgresBindingsPerAppMax: 8, SecretValueMaxBytes: 4096, MaxMinInstances: 0,
+		PlanFree: {Plan: PlanFree, DeploymentAliasesMax: 5, DeployedApps: 1, PreviewApps: 1, EnvironmentBranches: 0, OutboundRequestsPerDayMax: 100_000, OutboundRatePerSecondMax: 10, OutboundBurstMax: 20, OutboundMaxInFlightMax: 10, OutboundRequestTimeoutMSMax: 30_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 60, OutboundAIAccountRatePerSecondMax: 20, OutboundAIPromptsMax: 0, DeploysPerHour: 10, PreviewDeploysPerHour: 5, BuildMinutesPerMonth: 200, DeveloperApps: 1, DeveloperLeaseMaxHours: 24, MaxConcurrency: 1, RAMMB: 256, AppLayerMaxMB: 256, SourceTarballMaxMB: 100, RequestBudgetMaxMs: 30_000, IdleTimeoutS: 60, CertExpiryWarningDays: 30, IncludedGBHours: 20, ObjectStorage: ObjectStoragePlanLimits{MaxAccountBytes: 1 << 30, MaxMonthlyRequests: 50_000, MaxMonthlyEgressBytes: 10 << 30, IncludedBytes: 1 << 30}, PriceMillicents: 0, RateLimitRPS: 50, RateLimitBurst: 200, EgressMbit: 10, MonthlyEgressGiB: 10, EgressNewConnPerSecond: 10, EgressNewConnBurst: 40, EgressNewDestinationsPerMinute: 120, EgressNewConnPerDestPerSecond: 5, EgressNewConnPerDestBurst: 20, EgressFloodDropsPerMinute: 120, EgressExtraPortsMax: 0, ServiceTCPSessionsPerAccount: 16, SecretCountMax: 8, ProjectSecretCountMax: 8, SecretGroupCountMax: 2, SecretGroupKeyCountMax: 8, SecretGroupLinkCountMax: 100, PostgresBindingsPerAppMax: 8, SecretValueMaxBytes: 4096, MaxMinInstances: 0,
 			// Issue #559: Free = 4 — enough listener concurrency for
 			// small demo bursts while MaxConcurrency remains one VM.
 			ConcurrencyPerVMBound: 4,
@@ -375,11 +375,9 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			LogArchiveEnabled: true, LogArchiveRetentionDaysMax: 1, LogBytesPerInstanceHour: 16 << 20,
 			// ADR-096: Free = 1 day retention, 50 fingerprints, 25 request rows.
 			AppErrorsRetentionDays: 1, AppErrorsMaxFingerprintsPerApp: 50, AppErrorsMaxRequestRowsPerFingerprint: 25,
-			// ADR-120 / issue #975 item #5: consumer keys — Free gated
-			// to 0 (the abuse-floor tier cannot host multi-tenant
-			// consumer surfaces — mirrors CronLimitPerApp/OrgMembersMax
-			// 0/0 posture). Handler returns 402 CodeConsumerKeysNotAllowed.
-			ConsumerKeysPerApp: 0, ConsumerKeysPerAccount: 0,
+			// ADR-20261210122852 am. 3: Free registers flag customers
+			// within 10/10 consumer keys; API products stay closed.
+			ConsumerKeysPerApp: 10, ConsumerKeysPerAccount: 10, APIProductsAllowed: false, APIConsumersPerAccount: 50,
 			// ADR-122 / issue #975 item #1: endpoint discovery — Free
 			// is gated to 0/0/0 (same fail-closed posture as consumer keys).
 			// apid GET / PATCH return 402 CodePlanOpenAPIDocsNotAllowed.
@@ -550,7 +548,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// is the same one-app-many-keys demand that Pro addresses
 			// at higher concurrency). Account ceiling is the abuse
 			// floor; Hobby's typical 5-app footprint stays well under.
-			ConsumerKeysPerApp: 100, ConsumerKeysPerAccount: 250,
+			ConsumerKeysPerApp: 100, ConsumerKeysPerAccount: 250, APIProductsAllowed: true,
 			// ADR-122 / issue #975 item #1: Hobby is the entry paid
 			// tier — 1/dep, 100/acct, 128 KiB/doc.
 			OpenAPIDocsPerDeployment: 1, OpenAPIDocMaxBytes: 131072, OpenAPIDocsPerAccount: 100, OpenAPIImportsPerAccount: 1000,
@@ -715,7 +713,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// (the per-app ceiling × DeployedApps fits inside the per-
 			// account envelope, so neither side trips first on the
 			// typical Pro customer).
-			ConsumerKeysPerApp: 100, ConsumerKeysPerAccount: 2500,
+			ConsumerKeysPerApp: 100, ConsumerKeysPerAccount: 2500, APIProductsAllowed: true,
 			// ADR-122 / issue #975 item #1: Pro keeps 1/dep
 			// (PK constraint), 1000/acct (10× Hobby).
 			OpenAPIDocsPerDeployment: 1, OpenAPIDocMaxBytes: 131072, OpenAPIDocsPerAccount: 1000, OpenAPIImportsPerAccount: 10000,
@@ -883,7 +881,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// is the abuse-floor — the typical Scale customer
 			// (multi-tenant SaaS broker) uses 25-30% of the budget per
 			// app, well under 100/app and 25000/acct envelopes.
-			ConsumerKeysPerApp: 1000, ConsumerKeysPerAccount: 25000,
+			ConsumerKeysPerApp: 1000, ConsumerKeysPerAccount: 25000, APIProductsAllowed: true,
 			// ADR-122 / issue #975 item #1: Scale keeps 1/dep,
 			// 10000/acct (10× Pro). Byte cap stays at 128 KiB
 			// (global cap is the binding constraint).
@@ -895,7 +893,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// cap, a fleet with thousands of historical deployments
 			// would blow up Prometheus cardinality), 1000 spans per
 			// trace.
-			DebugTelemetryEnabled: true, DebugTelemetryRetentionDays: 14, FlagEventsPerMonth: 10_000_000, AnalyticsRetentionDays: 365, AnalyticsCohortMaxMembers: 100_000, DebugTelemetryRequestsPerMinute: 50000, APIRequestsPerMinute: 6000, DebugGuestLogExportsPerMinute: 3000, DebugTelemetryDeploymentsPerApp: 200, DebugTelemetrySpansPerTrace: 1000, PerAppMetricsAllowed: true, AppUsageSummaryAllowed: true, AppForkMaxActivePerApp: 1, AppForkMaxActivePerAccount: 2, AppErrorsAllowed: true, JobsAllowed: true, WorkflowsAllowed: true, WorkflowMaxPerApp: 50, WorkflowMaxConcurrent: 200, WorkflowMaxParked: 10000, WorkflowStepMaxTimeout: 2 * time.Hour, WorkflowMaxWaitDays: 365,
+			DebugTelemetryEnabled: true, DebugTelemetryRetentionDays: 14, FlagEventsPerMonth: 5_000_000, AnalyticsRetentionDays: 365, AnalyticsCohortMaxMembers: 100_000, DebugTelemetryRequestsPerMinute: 50000, APIRequestsPerMinute: 6000, DebugGuestLogExportsPerMinute: 3000, DebugTelemetryDeploymentsPerApp: 200, DebugTelemetrySpansPerTrace: 1000, PerAppMetricsAllowed: true, AppUsageSummaryAllowed: true, AppForkMaxActivePerApp: 1, AppForkMaxActivePerAccount: 2, AppErrorsAllowed: true, JobsAllowed: true, WorkflowsAllowed: true, WorkflowMaxPerApp: 50, WorkflowMaxConcurrent: 200, WorkflowMaxParked: 10000, WorkflowStepMaxTimeout: 2 * time.Hour, WorkflowMaxWaitDays: 365,
 			// ADR-124: Scale gets the highest queue depth (25) and
 			// the same 60/h reorder budget as Hobby/Pro.
 			QueueControlsAllowed: true, MaxQueuedDeploysPerApp: 25, MaxCancelOpsPerHour: 120, MaxReorderOpsPerHour: 60,
@@ -3234,7 +3232,7 @@ func TestPlanConsumerKeysLimits(t *testing.T) {
 		wantPerApp  int
 		wantPerAcct int
 	}{
-		{PlanFree, 0, 0},
+		{PlanFree, 10, 10},
 		{PlanHobby, 100, 250},
 		{PlanPro, 100, 2500},
 		{PlanScale, 1000, 25000},
@@ -3246,6 +3244,10 @@ func TestPlanConsumerKeysLimits(t *testing.T) {
 		}
 		if got := c.plan.ConsumerKeysPerAccount(); got != c.wantPerAcct {
 			t.Errorf("%s.ConsumerKeysPerAccount() = %d, want %d", c.plan, got, c.wantPerAcct)
+		}
+		wantProducts := c.plan == PlanHobby || c.plan == PlanPro || c.plan == PlanScale
+		if got := c.plan.APIProductsAllowed(); got != wantProducts {
+			t.Errorf("%s.APIProductsAllowed() = %t, want %t", c.plan, got, wantProducts)
 		}
 	}
 }

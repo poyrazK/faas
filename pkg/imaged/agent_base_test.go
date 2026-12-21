@@ -20,12 +20,12 @@ import (
 )
 
 // agentLayerBuilder records each platform layer it publishes, with the
-// staging tree's marker as it stood at mkfs time.
+// staging tree's files as they stood at mkfs time.
 type agentLayerBuilder struct {
 	callCountingBuilder
 	published []string
-	// markers holds each publication's only marker file and its content,
-	// by label.
+	// markers holds each publication's files under upper/etc/faas as
+	// name=content, in name order and joined by ";", by label.
 	markers map[string]string
 	sizeMB  int
 }
@@ -33,18 +33,22 @@ type agentLayerBuilder struct {
 func (b *agentLayerBuilder) PublishStagedLayer(ctx context.Context, be storage.StorageBackend, key, staging, label string, sizeMB int) (rootfs.ArtifactIdentity, error) {
 	dir := filepath.Join(staging, "upper", "etc", "faas")
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 1 {
-		return rootfs.ArtifactIdentity{}, fmt.Errorf("layer %s: want one marker, got %v: %w", label, entries, err)
+	if err != nil || len(entries) == 0 {
+		return rootfs.ArtifactIdentity{}, fmt.Errorf("layer %s: want a marker, got %v: %w", label, entries, err)
 	}
-	marker, err := os.ReadFile(filepath.Join(dir, entries[0].Name()))
-	if err != nil {
-		return rootfs.ArtifactIdentity{}, err
+	files := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		content, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return rootfs.ArtifactIdentity{}, err
+		}
+		files = append(files, entry.Name()+"="+string(content))
 	}
 	if b.markers == nil {
 		b.markers = map[string]string{}
 	}
 	b.published, b.sizeMB = append(b.published, key), sizeMB
-	b.markers[label] = entries[0].Name() + "=" + string(marker)
+	b.markers[label] = strings.Join(files, ";")
 	return rootfs.ArtifactIdentity{Digest: "sha256:layer", Bytes: 4}, be.Put(ctx, key, strings.NewReader("ext4"))
 }
 

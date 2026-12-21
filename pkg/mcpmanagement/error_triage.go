@@ -10,11 +10,11 @@ import (
 )
 
 type errorGroupsArgs struct {
-	App    string `json:"app" jsonschema:"App slug; requires diagnostic consent"`
-	Since  string `json:"since,omitempty" jsonschema:"RFC3339 start of the last-seen window; default 24h before until"`
-	Until  string `json:"until,omitempty" jsonschema:"RFC3339 end of the last-seen window; default now"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"Page size from 1 to 50; default 20"`
-	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from the previous page; copy next_arguments unchanged"`
+	App    string `json:"app"`
+	Since  string `json:"since,omitempty" jsonschema:"RFC3339 (default until minus 24h)"`
+	Until  string `json:"until,omitempty" jsonschema:"RFC3339 (default now)"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"1–50 (default 20)"`
+	Cursor string `json:"cursor,omitempty"`
 }
 
 type errorRequestsArgs struct {

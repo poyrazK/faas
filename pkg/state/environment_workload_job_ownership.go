@@ -27,7 +27,7 @@ func (m *MemStore) reconcileReleasedCandidateJobsLocked(source EnvironmentGitSou
 		if !matched || workload.Schedule == nil {
 			continue
 		}
-		row, err = m.syncEnvironmentGitOpsJobLocked(source, row, app, workload, snapshot.Plan, true)
+		row, err = m.syncEnvironmentGitOpsJobLocked(source, row, app, workload, snapshot, true)
 		if err != nil {
 			return snapshot, err
 		}
@@ -58,7 +58,7 @@ func reconcileReleasedCandidateJobsTx(ctx context.Context, tx pgx.Tx, source Env
 		if !matched || workload.Schedule == nil {
 			continue
 		}
-		row, err = syncEnvironmentGitOpsJobTx(ctx, tx, source, app, row, workload, snapshot.Plan, true)
+		row, err = syncEnvironmentGitOpsJobTx(ctx, tx, source, app, row, workload, snapshot, true)
 		if err != nil {
 			return snapshot, err
 		}

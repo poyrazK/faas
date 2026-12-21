@@ -78,6 +78,17 @@ Per domain:
 5. **Retire.** Mode `retire`, domain `<d>`, then roll out again: readers drop
    the old identity.
 
+## 4. Add a new domain
+
+A domain added after the switch (`neon`, `consumer`) gets its first identity
+the same way, never through a GitHub secret: Actions → Seal-domain key
+escrow, mode `init`, domain `<d>`. `gregalectl seal-domain init` generates
+it straight into the escrow, and the run prints only the public recipient;
+it refuses when the escrow holds one already. Set
+`SEAL_DOMAIN_<D>_AGE_RECIPIENT` to that value and roll out: CD fetches the
+identity for the domain's readers from then on. Run `init` before setting
+the recipient, or the rollout fails fetching an identity the escrow lacks.
+
 The fleet identity is not rotated. It is retired
 (`faas_compute_fleet_key_retired`, then the control-plane contract).
 

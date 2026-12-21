@@ -152,7 +152,7 @@ var errNoReadySeed = errors.New("no ready BuildKit seed")
 // Only a Railpack build starts from the platform images a seed holds. A warm
 // builder keeps BuildKit on drive1, which its snapshot carries.
 func buildKitSeedEligible(req VMRequest) bool {
-	return !req.BuildKitSeedOnly && !req.KeepWarm && req.Framework != FrameworkDocker && req.DockerfileBuild == nil
+	return !req.BypassBuildCache && !req.BuildKitSeedOnly && !req.KeepWarm && req.Framework != FrameworkDocker && req.DockerfileBuild == nil
 }
 
 // copyTo gives a build its own copy of the ready seed for key at dst, sharing

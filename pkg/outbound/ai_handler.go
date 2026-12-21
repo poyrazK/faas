@@ -125,10 +125,11 @@ func observeAIResponse(integration Integration, r *http.Request, resp *http.Resp
 // aiSettlement is what the handler knows about a finished AI call besides
 // its usage: the provider status, attempts, start time and route.
 type aiSettlement struct {
-	status   int
-	attempts int
-	started  time.Time
-	routeID  string
+	taskTrace string
+	status    int
+	attempts  int
+	started   time.Time
+	routeID   string
 	// prompt is the managed prompt version of a prompt call
 	// (ADR 20261114180740).
 	prompt promptCall
@@ -136,6 +137,9 @@ type aiSettlement struct {
 	// X-Gregale-AI-Tags (ADR-1436).
 	endUser string
 	tags    []string
+	// customer is the platform tenant the call serves
+	// (ADR-20261212122309).
+	customer string
 	// traceID is the call's AI trace when its integration records traces
 	// (ADR 20261020202035).
 	traceID string
@@ -252,6 +256,10 @@ func estimatedAIUsage(outcome AIUsageOutcome, usage AIUsage, settlement aiSettle
 func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, appID string, settlement aiSettlement,
 	observer *aiUsageObserver, span oteltrace.Span, metricIntegrationID string) {
 	if settlement.cacheHit {
+		if token, ok := accessTokenFromContext(ctx); ok && token.development != nil {
+			d := token.development
+			d.status, d.cost, d.cached = settlement.status, 0, true
+		}
 		h.settleAICacheHit(ctx, integration, appID, settlement, observer, span, metricIntegrationID)
 		return
 	}
@@ -317,6 +325,13 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	// the usage totals and the request log do (ADR-20261207081550). A
 	// backend that reports nothing leaves the rounded-up cost.
 	cost := exact.roundedUp()
+	if token, ok := accessTokenFromContext(ctx); ok && token.development != nil {
+		d := token.development
+		d.status, d.cost = settlement.status, cost
+		if outcome == AIUsageOutcomeUnknown || (outcome == AIUsageOutcomeKnown && cost <= 0) {
+			d.cost = max(d.cost, d.reserved)
+		}
+	}
 	settledCost := cost
 	var settledOutcome *replayOutcome
 	defer func() {
@@ -366,11 +381,14 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 		IntegrationID: integration.ID, Caller: caller, Outcome: outcome, Usage: usage, CostMillicents: exact.Millicents,
 		CostFraction: exact.Fraction,
 		EndUser:      settlement.endUser, Tags: settlement.tags, LeaseID: settlement.leaseID,
+		PlatformTenantID:           settlement.customer,
 		PromptCacheSavedMillicents: promptCacheSavedMillicents(integration, usage, cost),
 		TraceID:                    settlement.traceID, ToolCalls: settled.toolCalls, ToolSignature: settled.toolSignature,
 		CallID: settlement.callID, QualityFlags: settled.qualityFlags, InstanceID: instanceID,
 		settledCost: &settledCost,
 	}
+	record.task = h.taskCall(integration, settlement, record)
+	record.rollout = rolloutSettlement(ctx, integration, settlement, record)
 	if timeToFirstByte > 0 {
 		ttfb := timeToFirstByte.Milliseconds()
 		record.TTFBMS = &ttfb
@@ -401,6 +419,9 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 		h.Metrics.ObserveAIUsageRecord(metricIntegrationID, "state_error")
 		return
 	}
+	if internal.trial != nil {
+		internal.trial.recorded = true
+	}
 	for _, alert := range alerts {
 		h.Metrics.ObserveAIBudgetAlert(alert.Budget, alert.ThresholdPercent)
 	}
@@ -430,7 +451,10 @@ func (h *Handler) settleAICacheHit(ctx context.Context, integration Integration,
 		caller = AIUsageCallerRuns
 	}
 	record := AIUsageRecord{IntegrationID: integration.ID, Caller: caller, Outcome: AIUsageOutcomeKnown,
-		Usage: AIUsage{Model: usage.Model, Known: true}, Cached: true, CacheSavedMillicents: saved, LeaseID: settlement.leaseID}
+		Usage: AIUsage{Model: usage.Model, Known: true}, Cached: true, CacheSavedMillicents: saved, LeaseID: settlement.leaseID,
+		PlatformTenantID: settlement.customer}
+	record.task = h.taskCall(integration, settlement, record)
+	record.rollout = rolloutSettlement(ctx, integration, settlement, record)
 	write := func(ctx context.Context) ([]AIBudgetAlert, error) { return nil, recorder.RecordAIUsage(ctx, record) }
 	if _, err := h.recordAIUsage(context.WithoutCancel(ctx), record, metricIntegrationID, write); err != nil {
 		h.Metrics.ObserveAIUsageRecord(metricIntegrationID, "state_error")

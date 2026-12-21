@@ -9,6 +9,12 @@ import "time"
 // recently rather than the one created most recently. The caller holds
 // m.mu.
 func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
+	m.putDeploymentAtLocked(id, d, time.Now().UTC())
+}
+
+// putDeploymentAtLocked lets a checked cutover record the promotion and
+// its receipt at the same instant, even if the clock advances mid-write.
+func (m *MemStore) putDeploymentAtLocked(id string, d Deployment, now time.Time) {
 	if d.Status == DeployLive && d.TrafficPercent == 100 && routeRemovalProductionScope(d.Scope) {
 		if p, ok := m.routeRemovalPolicies[d.AppID]; ok && p.BaselineDeploymentID != id {
 			p.BaselineDeploymentID = id
@@ -16,6 +22,16 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 		}
 	}
 	prev, existed := m.deployments[id]
+	if !existed {
+		m.deploymentSequence++
+		d.historySequence = m.deploymentSequence
+	} else {
+		d.historySequence = prev.historySequence
+	}
+	if existed && ((d.LastAutoRollbackAt != nil && (prev.LastAutoRollbackAt == nil || !d.LastAutoRollbackAt.Equal(*prev.LastAutoRollbackAt))) ||
+		(d.Status == DeployLive && d.TrafficPercent == 100 && prev.TrafficPercent == 0 && m.deploymentServedLocked(id))) {
+		m.pauseReleaseAutomationLocked(d.AppID, d.Scope)
+	}
 	if existed {
 		d.ProjectDeployGroupID = prev.ProjectDeployGroupID
 		d.projectDeployProjectID = prev.projectDeployProjectID
@@ -24,15 +40,13 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 		}
 		if d.Status == DeployLive && d.TrafficPercent == 100 &&
 			(prev.Status == DeployLive && prev.TrafficPercent < 100 || prev.Status != DeployLive && prev.RolloutCompletedAt != nil) {
-			now := time.Now().UTC()
 			d.PromotedAt = &now
 		}
 	}
 	if existed && prev.Status != DeployLive && d.Status == DeployLive && IsServiceRollout(d) {
-		now := time.Now().UTC()
 		d.RolloutStartedAt = &now
 	}
-	d.StageState = preserveDeploymentRetryIntent(prev, d, existed)
+	d.StageState = preserveDeploymentStageAdmission(prev, d, existed)
 	if !existed {
 		m.capturePublicBuildURLsLocked(id, d)
 	}
@@ -48,7 +62,7 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 			m.deploymentServingEndedAt = map[string]time.Time{}
 		}
 		// Strictly increasing, so two transitions in one tick still order.
-		at := time.Now().UTC()
+		at := now
 		if !at.After(m.lastServingEndedAt) {
 			at = m.lastServingEndedAt.Add(time.Nanosecond)
 		}
@@ -59,6 +73,7 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 	if at, ok := m.deploymentServingEndedAt[id]; ok {
 		d.ServingEndedAt = &at
 	}
+	m.settleAutomaticStagedCanaryLocked(prev, d)
 	m.deployments[id] = d
 	if !rolloutInFlight(d) || d.DeletedAt != nil {
 		delete(m.canaryEventLoss, id)

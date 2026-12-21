@@ -8,11 +8,12 @@ import importlib.util
 import json
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import pytest
 
-from faas_sdk import (
+from gregale import (
     ErrNotFound,
     FaaSClient,
     FaaSClientOptions,
@@ -23,13 +24,14 @@ from faas_sdk import (
     RetryOptions,
     RetryPolicy,
 )
-from faas_sdk.api.deployments import list_app_deployments, list_deployments
-from faas_sdk.models.build_response import BuildResponse
-from faas_sdk.models.deployment_list_response import DeploymentListResponse
-from faas_sdk.models.deployment_response import DeploymentResponse
-from faas_sdk.preview import FaaSClient as PreviewClient
-from faas_sdk.preview.api.deployments import list_app_deployments as preview_list_app
-from faas_sdk.preview.api.deployments import list_deployments as preview_list_account
+from gregale.api.deployments import list_app_deployments, list_deployments
+from gregale.models.build_response import BuildResponse
+from gregale.models.deployment_list_response import DeploymentListResponse
+from gregale.models.deployment_response import DeploymentResponse
+from gregale.preview import FaaSClient as PreviewClient
+from gregale.preview.api.deployments import list_app_deployments as preview_list_app
+from gregale.preview.api.deployments import list_deployments as preview_list_account
+from gregale.preview.models.deployment_list_response import DeploymentListResponse as PreviewDeploymentListResponse
 
 SDK = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = SDK / "request-contracts/pagination.json"
@@ -37,6 +39,24 @@ if not CONTRACT_PATH.exists():
     CONTRACT_PATH = SDK.parent / "request-contracts/pagination.json"
 CONTRACT = json.loads(CONTRACT_PATH.read_text())
 CURSOR = "2026-11-14T00:00:00.123456789Z|opaque/+%?"
+
+
+@pytest.mark.parametrize("model", [DeploymentListResponse, PreviewDeploymentListResponse], ids=["public", "preview"])
+def test_deployment_list_positional_graph_ids(model):
+    active, candidate = UUID(int=1), UUID(int=2)
+    page = model([], None, active, candidate)
+    payload = json.loads(json.dumps(page.to_dict()))
+    assert payload == {
+        "items": [],
+        "next_before": None,
+        "production_graph_deployment_id": str(active),
+        "production_graph_candidate_deployment_id": str(candidate),
+    }
+    payload.update(next_cursor="opaque", snapshot="snapshot", filters_applied=True)
+    restored = model.from_dict(payload)
+    assert restored.production_graph_deployment_id == active
+    assert restored.production_graph_candidate_deployment_id == candidate
+    assert restored.to_dict() == payload
 
 
 def row(id="row"):
@@ -114,7 +134,7 @@ async def test_shared_node_python_pagination(case, factory, mode):
             200,
             json={
                 "items": [row(id) for id in page["ids"]],
-                **({"next_before": page["next_before"]} if "next_before" in page else {}),
+                **{k: page[k] for k in ("next_before", "next_cursor") if k in page},
             },
         )
 
@@ -180,6 +200,23 @@ async def test_shared_node_python_pagination(case, factory, mode):
         await close(client)
 
 
+async def test_deployment_iterator_prefers_the_tie_breaking_cursor():
+    boundaries = []
+
+    async def handler(request):
+        boundaries.append(request.url.params.get("before"))
+        page = {"items": [row("a")], "next_before": "2026-11-14T00:00:00Z", "next_cursor": CURSOR}
+        return httpx.Response(200, json=page if len(boundaries) == 1 else {"items": []})
+
+    client = client_for(handler)
+    try:
+        pages = [page async for page in client.aiter_deployment_pages()]
+        assert pages[0].next_before == CURSOR
+        assert boundaries == [None, CURSOR]
+    finally:
+        await close(client)
+
+
 @pytest.mark.parametrize("module", [list_app_deployments, list_deployments, preview_list_app, preview_list_account])
 def test_generated_calls_accept_lossless_strings_and_legacy_datetimes(module):
     args = ("api",) if "list_app_" in module.__name__ else ()
@@ -199,7 +236,7 @@ def test_cursor_generator_adaptation_is_idempotent_and_fails_closed(tmp_path):
     spec.loader.exec_module(generator)
     for prefix in ("", "preview/"):
         for name in ("list_app_deployments.py", "list_deployments.py"):
-            source = SDK / "faas_sdk" / prefix / "api/deployments" / name
+            source = SDK / "gregale" / prefix / "api/deployments" / name
             target = tmp_path / prefix / "api/deployments" / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.read_bytes())

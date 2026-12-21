@@ -147,6 +147,8 @@ func (m *Manager) AdoptRestartSurvivors(ctx context.Context) (AdoptionDryRunRepo
 	c := adoptionClassifier{
 		procRoot: "/proc", cgroupRoot: cgroupRoot, netRoot: "/sys/class/net",
 		bootID: boot, api: firecrackerAPIState, pidfd: adoptionPidfdCheck, vethPeer: vethPeerInProcessNetns,
+
+		adoptSandboxes: m.adoptSandboxSessions,
 	}
 	return m.adoptClassified(ctx, adopter, c)
 }
@@ -366,6 +368,14 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 		}
 	}
 	id := r.Lease.Instance
+	var sandbox *resourceAdoptionSandbox
+	if r.Adoption.Kind == adoptionKindSandbox && restoreEgress {
+		b, err := decodeSandboxAdoption(r.Adoption)
+		if err != nil {
+			return err
+		}
+		sandbox = &b
+	}
 	if _, err := m.alloc.adoptQuarantined(id, r.Lease.Slot); err != nil {
 		return err
 	}
@@ -396,6 +406,21 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 		lease.cgroupParent = tenantCgroupParent(lease)
 	}
 	inst := m.adoptedInstance(lease, r.Adoption)
+	if sandbox != nil {
+		adoptedSandboxInstance(inst, *sandbox)
+		if sandbox.AgentEgressIP != "" {
+			if err := m.adoptAgentEgress(ctx, inst, sandbox.AgentEgressIP); err != nil {
+				m.alloc.unadopt(id)
+				return fmt.Errorf("restore agent egress: %w", err)
+			}
+		}
+	}
+	tunnelKept := false
+	defer func() {
+		if !tunnelKept {
+			m.releaseAdoptedAgentEgress(inst)
+		}
+	}()
 	if restoreEgress {
 		if err := m.restoreAdoptedEgress(ctx, inst); err != nil {
 			m.alloc.unadopt(id)
@@ -426,13 +451,23 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 	}
 	m.adoptDriveHandoff(ctx, adopter, lease, r)
 
-	adopted = true
+	adopted, tunnelKept = true, true
 	m.restoreAdoptedPolicy(id, inst.AppID, r.Adoption)
 	m.mu.Lock()
 	m.live[id] = inst
 	m.cidToID[GuestVsockCID(lease.Slot)] = id
 	delete(m.restartQuarantine, id)
+	m.agentEgressAdoptedLiveLocked(id)
 	m.mu.Unlock()
+	if inst.Net.IPv6 && (!m.tenantIPv6Default() || m.adoptedAgentEgressIPv6Revoked(ctx, inst)) {
+		// The node no longer carries tenant IPv6 (FAAS_TENANT_IPV6 off, or
+		// its uplink check failed): the host masquerade for the tenant
+		// prefix is gone, so the guest's IPv6 would leave unanswered. A
+		// session on the agent tunnel loses it as well when this vmmd's
+		// tunnel does not carry IPv6: it would leave from the node.
+		// Revoked once live, so the journal records it.
+		m.revokeTenantIPv6(ctx, inst)
+	}
 	return nil
 }
 
@@ -478,6 +513,7 @@ func (m *Manager) adoptedInstance(l Lease, a *resourceAdoption) *Instance {
 	nc.TapUID = l.UID
 	nc.GuestAppPort = a.Instance.Port
 	nc.ConntrackCap = m.conntrackCap
+	nc.IPv6 = a.Network.IPv6
 	for _, p := range a.Network.EgressAllowlist {
 		if prefix, err := netip.ParsePrefix(p); err == nil {
 			nc.EgressAllowlist = append(nc.EgressAllowlist, prefix)
@@ -492,7 +528,7 @@ func (m *Manager) adoptedInstance(l Lease, a *resourceAdoption) *Instance {
 	}
 	in := a.Instance
 	inst := &Instance{
-		Lease: l, Net: nc, Method: method, Plan: l.Plan,
+		Lease: l, Net: nc, Method: method, Plan: l.Plan, guestIPv6: a.Network.GuestIPv6, ipv6Revoked: a.Network.IPv6Revoked,
 		AppID: in.AppID, AccountID: in.AccountID, DeploymentID: in.DeploymentID, WakeID: in.WakeID, NodeID: in.NodeID,
 		Port: in.Port, HealthcheckPath: in.HealthcheckPath, ProbeHost: in.ProbeHost, HealthcheckGRPC: in.HealthcheckGRPC, ImageHealthcheckRequired: in.ImageHealthcheckRequired,
 		HealthcheckGRPCService: in.HealthcheckGRPCService, RoutedPortRawTCP: in.RoutedPortRawTCP,
@@ -638,6 +674,12 @@ func (m *Manager) resumeAdoptedGuest(ctx context.Context, adopter guestAdopter, 
 		if err := adopter.ResumeVM(ctx, inst.Lease); err != nil {
 			return fmt.Errorf("resume quiet-paused guest: %w", err)
 		}
+	}
+	if inst.SandboxID != "" {
+		// A session has no probe loops: Wake starts none for an
+		// execution-only VM.
+		m.markAdoptionDirty(id)
+		return nil
 	}
 	loops := context.WithoutCancel(ctx) //nolint:contextcheck // monitor loops belong to the daemon, not to the startup pass
 	if m.lifecycleCtx != nil {

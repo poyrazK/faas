@@ -94,7 +94,7 @@ Format for future ADRs: `ADR-NNN · title · status · decision · consequences`
 
 | ADR | Decision | Why | Rejected alternatives |
 |---|---|---|---|
-| 001 | Control plane in **Go**, monorepo, static binaries | firecracker-go-sdk is first-party and actively maintained (Go 1.26.11 toolchain); single-binary deploys; agents generate/test Go well | Rust (slower iteration, no first-party SDK), Node/Python (RAM cost on a budgeted box) |
+| 001 | Control plane in **Go**, monorepo, static binaries | firecracker-go-sdk is first-party and actively maintained (Go 1.26.12 toolchain); single-binary deploys; agents generate/test Go well | Rust (slower iteration, no first-party SDK), Node/Python (RAM cost on a budgeted box) |
 | 002 | **Builds on the control-plane nodes** (option B), governed | Founder decision; €0 extra; reuse existing capacity | Off-host builder VM (revisit at Gate B if build queue p95 > 60 s) |
 | 003 | **Builds run inside ephemeral builder microVMs**, not host containers | Untrusted `npm install` gets the same VM-grade isolation as untrusted runtime code; RAM cap is the VM boundary (exact, unbreachable); reuses vmmd primitives; kills rootless-runc attack surface on the host | Rootless BuildKit directly on host (weaker isolation, cgroup escapes are kernel bugs away), host docker (unacceptable) |
 | 004 | Zero-config engine: **Railpack** (BuildKit-based, Go); **Dockerfile** escape hatch; **pre-built OCI** accepted | Railpack is Nixpacks' successor (Nixpacks in maintenance mode), produces far smaller images — directly protects the 130 MB fleet snapshot target | Nixpacks (larger images), CNB Buildpacks (multi-GB builder images don't fit our RAM/disk budget) |
@@ -573,7 +573,7 @@ Adding a runtime is a 7-layer procedure (migrations, schema, apid handler whitel
 
 How many requests one VM takes at once is runtime config, the same on every plan (ADR-20261101215228). `app_request_concurrency_default` is what each gateway admits to an instance of an app that declares nothing. `app_request_concurrency_max` is the largest declaration, what vmmd admits to an instance of an app without one, and what the `concurrency_per_vm` field on `GET /v1/apps/{slug}` reports. Production has run **default 80, maximum 1,000** since 2026-11-21 (`gregalectl config history`). With both keys unset, or rolled back to unset, each plan keeps its compiled bound `pkg/api/limits.go::ConcurrencyPerVMBound`: Free 4, Hobby 5, Pro 25, Scale 80. apid, gatewayd-internal, schedd and imaged (for the `GREGALE_POSTGRES_POOL_MAX` it stamps) apply the keys (`api.SetRequestConcurrency`). vmmd reads none of them: it admits what schedd sends with each serving wake (`AppSpec.request_concurrency`), and keeps the compiled plan bound for an instance woken with none, such as one adopted after a vmmd restart. This limit is **distinct from** the per-app instance cap (`max_concurrency`, spec §6.2-1) — a customer's per-app instance cap is the count of live VMs the schedd will admit, not the request fan-out one VM serves.
 
-An app whose server handles fewer requests at once (for example `gunicorn --workers 2`) declares it as `scaling_policy.per_instance_concurrency` (ADR-20261022203523, manifest `scaling.per_instance_concurrency`, CLI `gregale app <slug> scale --per-instance-concurrency N`), bounded by `concurrency_per_vm` (the maximum); 0 means the default, or the plan bound while the keys are unset. `api.Limits.PerInstanceConcurrency` resolves it for every reader. Each gatewayd-internal process admits at most that many requests to an instance, sends the next one to a sibling or the warm queue, and asks schedd for `ceil(in-flight / N)` instances up to the app ceiling. Slots are per gateway process, so k gateways can put k×N on one instance. schedd's `concurrent_requests` trigger treats N as an implied target over vmmd's per-instance in-flight count, which covers every gateway, and logs the oversubscription. schedd's wake fan-out and in-flight scale-in floor divide by the same N. Such an app's warm-queue wait defaults to `api.PerInstanceConcurrencyQueueDefaultWait` (the 30 s gateway hold) instead of the 1–2 s saturation default, unless it sets `max_queue_wait_ms`. The request budget is stamped after that wait. Invariant §6.2-1 is unchanged: schedd still admits at most `max_concurrency` + `RolloutConcurrencyGrant` instances. Dark-launched: apid accepts the field only for accounts in `FAAS_PER_INSTANCE_CONCURRENCY_ACCOUNTS`.
+An app whose server handles fewer requests at once (for example `gunicorn --workers 2`) declares it as `scaling_policy.per_instance_concurrency` (ADR-20261022203523, manifest `scaling.per_instance_concurrency`, CLI `gregale app <slug> scale --per-instance-concurrency N`), bounded by `concurrency_per_vm` (the maximum); 0 means the default, or the plan bound while the keys are unset. `api.Limits.PerInstanceConcurrency` resolves it for every reader. Each gatewayd-internal process admits at most that many requests to an instance, sends the next one to a sibling or the warm queue, and asks schedd for `ceil(in-flight / N)` instances up to the app ceiling. Slots are per gateway process, so k gateways can put k×N on one instance. schedd's `concurrent_requests` trigger treats N as an implied target over vmmd's per-instance in-flight count, which covers every gateway, and logs the oversubscription. schedd's wake fan-out and in-flight scale-in floor divide by the same N. Such an app's warm-queue wait defaults to `api.PerInstanceConcurrencyQueueDefaultWait` (the 30 s gateway hold) instead of the 1–2 s saturation default, unless it sets `max_queue_wait_ms`. The request budget is stamped after that wait. Invariant §6.2-1 is unchanged: schedd still admits at most `max_concurrency` + `RolloutConcurrencyGrant` instances. Dark-launched: apid accepts the field only for accounts in `FAAS_PER_INSTANCE_CONCURRENCY_ACCOUNTS`, except that a Data API app (its runtime's lifecycle hooks) may declare 1 to the largest engine pool plus `api.DataAPIPerInstanceHeadroom`, which `gregale data-api create` sets to its pool plus that headroom (amendment 2).
 
 The runner's HTTP listener (`http.ListenAndServe` on `:8080`) dispatches each accepted connection on its own goroutine, so the bound is reachable at the listener layer for any runner — Go's `net/http` does not serialize. Whether the customer's **handler process** achieves the bound depends on the runtime:
 
@@ -1153,7 +1153,10 @@ still being captured, so its wait belongs to the deploy pipeline. A wake that
 cold-boots in the first minute after its deployment's snapshot on that node
 stopped being usable is excluded too (`reason="snapshot_grace"`,
 ADR-20261123170000 amendment 2), while the platform makes the snapshot again;
-a cold boot after that minute counts. `gateway_platform_wake_latency_seconds` is the canonical
+a cold boot after that minute counts. A wake whose first upstream byte was
+never stamped has no platform interval and is excluded as well
+(`reason="first_byte_unstamped"`, ADR-20261219122834); otherwise the gateway's
+fallback would record the full request. `gateway_platform_wake_latency_seconds` is the canonical
 fleet series; public probes remain separate end-to-end diagnostics.
 
 `wake.proxy_first_byte.data.latency_ms` records request/queue acceptance to
@@ -1162,16 +1165,29 @@ gateway-to-instance bridge hop. Rows created before September 2026 used the
 proxy-only interval in `latency_ms` and do not contain `proxy_latency_ms`;
 historical rows are not rewritten.
 
-The schedd-side wake path is decomposed into four `schedd_wake_rpc_duration_seconds{app, phase}` histograms (ADR-097, P1B) so operators can attribute a p95 regression to a specific phase without re-running the wake under a profiler:
+The scheduler reports wake durations in `schedd_wake_rpc_duration_seconds{app, phase}` ([ADR-097](adr/097-schedd-wake-phase-telemetry.md)). Each phase has the same buckets from 0.01 to 5 seconds. A wake contributes only the phases it reaches. The four `pre_wake_*` phases require a coordinated wake with all start times available.
 
-| schedd-side phase | Bucket range | What it covers |
-|---|---|---|
-| `admit_to_rpc` | 0.01–5 s | gRPC handler → `Engine.admitGate` → `NodeLedger.Admit` → placement → `vmmd` RPC start. Lock + admission + ledger + placement. |
-| `rpc_call` | 0.01–5 s | vmmd `CreateFromSnapshot` / `CreateColdBoot` round trip. Cross-process boundary, the only phase that crosses a node-local socket. |
-| `rpc_to_running` | 0.01–5 s | RPC return → atomic runtime/RUNNING publication and its notifications. Includes restore-pressure release, startup CPU-tail persistence, publication-lock wait and audit emission. These post-RPC costs are excluded from `rpc_call`. |
-| `resume` | 0.01–5 s | vmmd in-place resume of a paused warm-pool VM before the durable `WARM → RUNNING` promotion. |
+| Scheduler phase | What it measures |
+|---|---|
+| `pre_wake_authorize` | RPC entry through authorization and correlation setup. |
+| `pre_wake_environment` | App lookup, admission policy checks and environment selection. |
+| `pre_wake_coordinate` | Entry into the per-app coordinator as leader. |
+| `pre_wake_transition` | Claiming a parked app when needed and handing off to the wake path. |
+| `before_admission` | Running instance lookup and other work before this admission attempt, including any earlier retry. |
+| `lock_wait` | Admission gates and waiting for the per-app lock. |
+| `reads` | Reading the app, deployment and runtime settings and choosing a snapshot. |
+| `admit` | Node placement and the instance admission insert. |
+| `post_admit` | Remaining writes and reads to assemble boot inputs. |
+| `admit_to_rpc` | Time from having boot inputs ready to starting the vmmd RPC. |
+| `rpc_call` | Round trip to vmmd for `CreateFromSnapshot` or `CreateColdBoot`. |
+| `rpc_to_running` | RPC return through runtime publication and its notifications, including restore-pressure release, CPU reservation updates and the publication lock wait. |
+| `resume` | In-place resume of a paused warm-pool VM before the durable `WARM → RUNNING` promotion. |
+| `post_wake_verify` | Rechecking the app and resource account after the wake returns and assembling the coordinator result. |
+| `post_wake_complete` | Attempting to complete the transition, including any immediate webhook relay and audit before releasing followers. |
 
-`wake_id` is attached as a `prometheus.Exemplar` on every observation so an operator can join the histogram to `gateway_wake_latency_seconds` on the gateway side and to the `events` table — no `wake_id` label is added to the histogram (cardinality blow-up). Bucket set is spec §6.3 verbatim plus a 0.01 s low-end bucket for `admit_to_rpc`. ADR-097.
+Only the leader that claimed the parked app and returns a usable result records the two `post_wake_*` phases. Followers, replays, failed boots and wakes rejected during verification contribute neither. Completion can leave a pending event for recovery even when the caller gets a usable result. See the [operator guide](ops/guest-dns-and-wake-latency.md#explicitly-parked-apps).
+
+Each observation carries `wake_id` as a Prometheus exemplar so operators can correlate phases with gateway latency and events without adding a time series per wake. Compare phases for the same kind of wake. Measure end-to-end latency separately.
 
 ### 6.4 Failure-mode catalogue (ADR-025 v1.1, ADR-028 v1.1, ADR-029 v1.1)
 
@@ -1818,7 +1834,7 @@ see "did the box scale, and why" without correlating instances:
 |---|---|---|---|
 | `schedd_scale_up_decisions_total` | `app`, `outcome` | `pkg/wire.OpsMetrics.ObserveScaleUp` (per tick, per app that ran the trigger) | `admit` (signal above target, admitted an instance), `reject_at_cap` (signal above target but at `max_concurrency`), `no_signal` (trigger had no RPS/CPU data for this app yet), `cooldown_held` (per-app scale-out cooldown consult in `Engine.admitGate` skipped the wake — issue #462), `min_floor_already` (per-app `ScalingPolicy.MinInstances` already met and no traffic signal — issue #462, PR-C), `overage_cap_reached` (account overage cap reached — issue #561, `pkg/sched/engine.go:4876-4888`) |
 | `schedd_scale_down_decisions_total` | `app`, `outcome` | `pkg/wire.OpsMetrics.ObserveScaleDown` (per tick, per app that ran the aggressive reaper) | `park` (≥ 1 instance parked above `max(min_instances, desired + 1)`), `keep` (signal said the running set is fine OR said "park to floor" and the floor matches the running count exactly), `min_floor_already` (per-app `ScalingPolicy.MinInstances` already met — issue #462, PR-C; semantic upgrade over `keep`), `cooldown_held` (per-app scale-in cooldown consult in `ReapAggressive` skipped the entire app — P1C; also emitted by the idle reaper branch since P1D — `ReapIdle` is the canonical emitter, `ReapAggressive` consults the shared `cooldownHeldByApp` set and skips its emission when the idle branch already recorded the same app in the same tick) |
-| `schedd_wake_rpc_duration_seconds` | `app`, `phase` | `pkg/wire.OpsMetrics.WakeRPCDuration` (per successful wake; cold-boot/restore paths emit the first three phases, warm-pool promotion emits `resume`) | `admit_to_rpc` (gRPC handler → vmmd RPC start), `rpc_call` (vmmd `Create{FromSnapshot,ColdBoot}` round trip), `rpc_to_running` (RPC return → `state.StateRunning` transition), `resume` (vmmd in-place warm-pool resume). `wake_id` is attached as a `prometheus.Exemplar` on every observation so operators can join to `gateway_wake_latency_seconds` and to the `events` table. Bucket set is spec §6.3 verbatim plus a 0.01 s low-end bucket for `admit_to_rpc`. Empty-app sentinel rows are pre-instantiated for all four phases so the §12 wake-latency-decomposition panel surfaces zero rows from boot. ADR-097 (P1B). |
+| `schedd_wake_rpc_duration_seconds` | `app`, `phase` | `pkg/wire.OpsMetrics.WakeRPCDuration` | [§6.3](#63-wake-latency-budget-p50-targets) defines the 15 phases, including `post_wake_verify` and `post_wake_complete` for successful parked app activations. Each phase starts with an empty-app series. Observations use the 0.01–5 s buckets and carry a `wake_id` exemplar (ADR-097). |
 
 Both counters are per-daemon (the `schedd_` prefix is supplied by
 `wire.NewOpsMetrics("schedd")`); the metric name is the operator-facing
@@ -1898,7 +1914,7 @@ sum by (route) (rate(apid_request_total{account_id="<uuid>"}[5m]))
 
 The `account_id="__other__"` series is the bounded overflow bucket — drill-down on this means the customer is past the 10 000 admission cap, and the operator must check the daemon slog for the original id (issue #278).
 
-**SLOs (public, on the status page):** API availability 99.5 % monthly; wake p95 < 1 s; build success (non-`user_error`) 99 %. Error budgets, not promises — single-node deployments (until Gate A) are stated honestly on the status page. The `faas_slo_monthly` recording group computes each as a rolling 30 d ratio (`faas_slo_api_availability:ratio_30d`, `faas_slo_wakes_within_1s:ratio_30d`, `faas_slo_build_success:ratio_30d`, plus `faas_slo_platform_wakes_within_350ms:ratio_30d` for the 350 ms platform gate), shown on the fleet dashboard; Prometheus keeps 35 d so the window is whole (ADR-20261023124955).
+**SLOs (public, on the status page):** API availability 99.5 % monthly; wake p95 < 1 s; build success (non-`user_error`) 99 %. Error budgets, not promises — single-node deployments (until Gate A) are stated honestly on the status page. The `faas_slo_monthly` recording group computes each as a rolling 30 d ratio (`faas_slo_api_availability:ratio_30d`, `faas_slo_wakes_within_1s:ratio_30d`, `faas_slo_build_success:ratio_30d`, plus `faas_slo_platform_wakes_within_350ms:ratio_30d` for the 350 ms platform gate), shown on the fleet dashboard; Prometheus keeps 35 d so the window is whole (ADR-20261023124955). The status page's live indicators degrade a component only when the fault is broader than one tenant: deployment success needs platform-attributed failures from two accounts (ADR-20261025131406, ADR-20261127103000), and platform wake p95 above 350 ms needs over-target wakes (`gateway_platform_wake_over_target_total{app}`) from two accounts in its 30-minute window (ADR-20261219122834).
 
 Logs: journald → Promtail on every host → Loki on the control plane, chunks in object storage, 14 d, behind `faas_obs_logs_enabled` (ADR-20261023124955; `docs/ops/logs.md`); tenant app stdout/stderr ring-buffered per instance (10 MB), surfaced via `GET /v1/apps/{app}/logs` (tail + follow).
 
@@ -2082,7 +2098,7 @@ The per-VM request limit (`concurrency_per_vm`, issue #559) is independent of th
 
 ## 14. Delivery plan (for agents; sequential, each gate = passing acceptance tests)
 
-Conventions for all milestones: Go 1.26.11 (the version pinned by `go.mod`);
+Conventions for all milestones: Go 1.26.12 (the version pinned by `go.mod`);
 integration tests that need KVM are tagged `//go:build metal` and run on the
 dedicated native x86_64 Linux acceptance host via `make test-metal`; unit tests
 must pass with `make test` on any machine.

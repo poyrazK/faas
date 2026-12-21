@@ -44,6 +44,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/e2etest"
+	"github.com/onebox-faas/faas/pkg/e2etest/postgresprobe"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/firecracker"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -69,6 +70,106 @@ func TestManagedPostgresDatabaseNodeMetal(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 	ctx := context.Background()
+	h, backend, fleet, proxyAddr, run := startDbNodeHarness(t, pool, workdir, guestInit, bins)
+	_, proxyPort, _ := net.SplitHostPort(proxyAddr)
+
+	key := h.SeedAccount(ctx, api.PlanPro, "dbnode")
+	account, err := state.NewPgStore(pool).AccountByEmail(ctx, "e2e+pro+dbnode@test.example")
+	if err != nil {
+		t.Fatalf("account: %v", err)
+	}
+	app := seedApp(t, ctx, h, account.ID, "dbnode-app")
+
+	started := time.Now()
+	orders := createDbNodeDatabase(t, h, key, api.CreateManagedPostgresDatabaseRequest{
+		Name: "orders", Region: backend.Region, PostgresMajor: 17, StorageLimitBytes: 1 << 30, RestoreWindowSeconds: 86400,
+	})
+	t.Logf("provisioned %s through the API in %v", orders.ID, time.Since(started).Round(time.Millisecond))
+	url, runtimeBinding := bindDbNodeDatabase(t, h, key, fleet, account.ID, app.ID, orders.ID, "DATABASE_URL", managedpostgres.CredentialReadWrite)
+	// Runtime roles cannot create objects (ADR-461); the release's
+	// migration credential owns the schema.
+	migrationURL, migrationBinding := bindDbNodeDatabase(t, h, key, fleet, account.ID, app.ID, orders.ID, "DATABASE_MIGRATION_URL", managedpostgres.CredentialMigration)
+	if !strings.Contains(url, "."+dbNodeSuffix+":"+proxyPort+"/") {
+		t.Fatalf("DATABASE_URL does not name the proxy endpoint: %s", redactDbNodeURL(url))
+	}
+
+	dbNodeExec(t, migrationURL, proxyAddr, "CREATE TABLE notes (body text NOT NULL); CREATE TABLE restore_evidence (id int PRIMARY KEY)")
+	dbNodeExec(t, url, proxyAddr, "INSERT INTO notes VALUES ('before'); INSERT INTO restore_evidence VALUES (1)")
+	// The restore target sits between the two writes, by the guest's clock.
+	target := dbNodeQuery(t, url, proxyAddr, "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
+	time.Sleep(time.Second)
+	dbNodeExec(t, url, proxyAddr, "INSERT INTO notes VALUES ('after'); INSERT INTO restore_evidence VALUES (2)")
+
+	// Nobody connected: schedd parks it, and a connection wakes it.
+	vmID := dbNodeProviderID(t, pool, orders.ID)
+	waitDbNodeVMState(t, pool, vmID, "parked", 2*time.Minute)
+	woke := time.Now()
+	if got := dbNodeQuery(t, url, proxyAddr, "SELECT string_agg(body, ',' ORDER BY body) FROM notes"); got != "after,before" {
+		t.Fatalf("after a wake the database holds %q", got)
+	}
+	t.Logf("parked -> first query through pgproxyd %v", time.Since(woke).Round(time.Millisecond))
+
+	restoreStarted := time.Now()
+	raw, status := doReq(t, h, key, http.MethodPost, "/v1/postgres/databases/"+orders.ID+"/restore",
+		api.RestoreManagedPostgresDatabaseRequest{Name: "orders-restore", PointInTime: target, TTLSeconds: 3600})
+	if status != http.StatusAccepted && status != http.StatusCreated && status != http.StatusOK {
+		t.Fatalf("restore = %d %s", status, raw)
+	}
+	var restored api.ManagedPostgresDatabase
+	if err := json.Unmarshal(raw, &restored); err != nil {
+		t.Fatalf("restore response: %v", err)
+	}
+	restored = waitDbNodeDatabase(t, h, key, restored.ID, 10*time.Minute)
+	wantPoint, wantErr := time.Parse(time.RFC3339Nano, target)
+	gotPoint, gotErr := time.Parse(time.RFC3339Nano, restored.RestorePointInTime)
+	expires, expiresErr := time.Parse(time.RFC3339Nano, restored.ExpiresAt)
+	if restored.ID == orders.ID || restored.RestoreSourceDatabaseID != orders.ID ||
+		wantErr != nil || gotErr != nil || !gotPoint.Equal(wantPoint) || expiresErr != nil || !expires.After(time.Now()) {
+		t.Fatal("the managed restore did not return an independent, expiring copy of the selected point")
+	}
+
+	// The disposable HTTP app has one binding. It receives only the copy's
+	// new reader credential and listens on a Unix socket private to this run.
+	rehearsalApp := seedApp(t, ctx, h, account.ID, "dbnode-rehearsal")
+	restoreURL, restoreBinding := bindDbNodeDatabase(t, h, key, fleet, account.ID, rehearsalApp.ID, restored.ID, "DATABASE_URL", managedpostgres.CredentialReadOnly)
+	rehearsalSocketDir, err := os.MkdirTemp("/tmp", "dbnode-http-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(rehearsalSocketDir) })
+	if err := postgresprobe.VerifyRecoveryHTTP(t.Context(), rehearsalSocketDir, dbNodeConfig(t, restoreURL, proxyAddr), "1"); err != nil {
+		t.Fatalf("private HTTP point-in-time check failed: %v", err)
+	}
+	t.Logf("restore app verified source=%s copy=%s point=%s expires=%s elapsed=%s",
+		orders.ID, restored.ID, target, restored.ExpiresAt, time.Since(restoreStarted).Round(time.Millisecond))
+	if got := dbNodeQuery(t, restoreURL, proxyAddr, "SELECT string_agg(body, ',') FROM notes"); got != "before" {
+		t.Fatalf("restored to %s the copy holds %q, want only the row before it", target, got)
+	}
+
+	// A database with bindings refuses deletion; the bindings go first.
+	for _, id := range []string{restoreBinding, migrationBinding, runtimeBinding} {
+		if raw, status := doReq(t, h, key, http.MethodDelete, "/v1/postgres/bindings/"+id, nil); status >= 300 {
+			t.Fatalf("delete binding %s = %d %s", id, status, raw)
+		}
+	}
+	// The copy is purged at once; the source cannot start its delete window
+	// while a database restored from it exists. Unbinding finishes in the
+	// background, so a delete conflicts until it has.
+	deleteDbNodeDatabase(t, h, key, restored.ID, "?purge=true")
+	deleted := deleteDbNodeDatabase(t, h, key, orders.ID, "")
+	if deleted.State != "deleting" {
+		t.Fatalf("scheduled delete left %s %q, want deleting in its grace window", orders.ID, deleted.State)
+	}
+	var copyState string
+	if err := pool.QueryRow(t.Context(), "select state from managed_postgres_databases where id = $1", restored.ID).Scan(&copyState); err != nil || copyState != string(managedpostgres.StateDeleted) {
+		t.Fatalf("restore copy cleanup state = %q: %v", copyState, err)
+	}
+	t.Logf("restore app copy %s purged", restored.ID)
+	t.Logf("node logs: %s", run)
+}
+
+func startDbNodeHarness(t *testing.T, pool *pgxpool.Pool, workdir, guestInit, bins string, extraEnv ...string) (*e2etest.Harness, managedpostgres.Backend, *age.X25519Identity, string, string) {
+	t.Helper()
 	// Jail relay sockets must fit in 107 bytes, so the run directory has a
 	// short name (os.MkdirTemp adds up to ten digits).
 	suffix := make([]byte, 2)
@@ -105,78 +206,14 @@ volume_capacity_bytes = %d
 	_, proxyPort, _ := net.SplitHostPort(proxyAddr)
 	backend, apidEnv, fleet := dbNodeBackendEnv(t, run, scheddLink, proxyPort)
 	env := append([]string{"FAAS_SCHEDD_DATABASE_CONFIG=" + scheddDatabase}, apidEnv...)
+	env = append(env, extraEnv...)
 	h := e2etest.Start(t, pool, e2etest.APID|e2etest.Schedd, env...)
 	if err := os.Symlink(h.ScheddSock, scheddLink); err != nil {
 		t.Fatal(err)
 	}
 	startPgproxyd(t, run, bins, proxyAddr, e2etest.DatabaseURL(pool), scheddLink)
 
-	key := h.SeedAccount(ctx, api.PlanPro, "dbnode")
-	account, err := state.NewPgStore(pool).AccountByEmail(ctx, "e2e+pro+dbnode@test.example")
-	if err != nil {
-		t.Fatalf("account: %v", err)
-	}
-	app := seedApp(t, ctx, h, account.ID, "dbnode-app")
-
-	started := time.Now()
-	orders := createDbNodeDatabase(t, h, key, api.CreateManagedPostgresDatabaseRequest{
-		Name: "orders", Region: backend.Region, PostgresMajor: 17, StorageLimitBytes: 1 << 30, RestoreWindowSeconds: 86400,
-	})
-	t.Logf("provisioned %s through the API in %v", orders.ID, time.Since(started).Round(time.Millisecond))
-	url, runtimeBinding := bindDbNodeDatabase(t, h, key, fleet, account.ID, app.ID, orders.ID, "DATABASE_URL", managedpostgres.CredentialReadWrite)
-	// Runtime roles cannot create objects (ADR-461); the release's
-	// migration credential owns the schema.
-	migrationURL, migrationBinding := bindDbNodeDatabase(t, h, key, fleet, account.ID, app.ID, orders.ID, "DATABASE_MIGRATION_URL", managedpostgres.CredentialMigration)
-	if !strings.Contains(url, "."+dbNodeSuffix+":"+proxyPort+"/") {
-		t.Fatalf("DATABASE_URL does not name the proxy endpoint: %s", redactDbNodeURL(url))
-	}
-
-	dbNodeExec(t, migrationURL, proxyAddr, "CREATE TABLE notes (body text NOT NULL)")
-	dbNodeExec(t, url, proxyAddr, "INSERT INTO notes VALUES ('before')")
-	// The restore target sits between the two writes, by the guest's clock.
-	target := dbNodeQuery(t, url, proxyAddr, "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
-	time.Sleep(time.Second)
-	dbNodeExec(t, url, proxyAddr, "INSERT INTO notes VALUES ('after')")
-
-	// Nobody connected: schedd parks it, and a connection wakes it.
-	vmID := dbNodeProviderID(t, pool, orders.ID)
-	waitDbNodeVMState(t, pool, vmID, "parked", 2*time.Minute)
-	woke := time.Now()
-	if got := dbNodeQuery(t, url, proxyAddr, "SELECT string_agg(body, ',' ORDER BY body) FROM notes"); got != "after,before" {
-		t.Fatalf("after a wake the database holds %q", got)
-	}
-	t.Logf("parked -> first query through pgproxyd %v", time.Since(woke).Round(time.Millisecond))
-
-	raw, status := doReq(t, h, key, http.MethodPost, "/v1/postgres/databases/"+orders.ID+"/restore",
-		api.RestoreManagedPostgresDatabaseRequest{Name: "orders-restore", PointInTime: target})
-	if status != http.StatusAccepted && status != http.StatusCreated && status != http.StatusOK {
-		t.Fatalf("restore = %d %s", status, raw)
-	}
-	var restored api.ManagedPostgresDatabase
-	if err := json.Unmarshal(raw, &restored); err != nil {
-		t.Fatalf("restore response: %v", err)
-	}
-	restored = waitDbNodeDatabase(t, h, key, restored.ID, 10*time.Minute)
-	restoreURL, restoreBinding := bindDbNodeDatabase(t, h, key, fleet, account.ID, app.ID, restored.ID, "RESTORE_URL", managedpostgres.CredentialReadWrite)
-	if got := dbNodeQuery(t, restoreURL, proxyAddr, "SELECT string_agg(body, ',') FROM notes"); got != "before" {
-		t.Fatalf("restored to %s the copy holds %q, want only the row before it", target, got)
-	}
-
-	// A database with bindings refuses deletion; the bindings go first.
-	for _, id := range []string{restoreBinding, migrationBinding, runtimeBinding} {
-		if raw, status := doReq(t, h, key, http.MethodDelete, "/v1/postgres/bindings/"+id, nil); status >= 300 {
-			t.Fatalf("delete binding %s = %d %s", id, status, raw)
-		}
-	}
-	// The copy is purged at once; the source cannot start its delete window
-	// while a database restored from it exists. Unbinding finishes in the
-	// background, so a delete conflicts until it has.
-	deleteDbNodeDatabase(t, h, key, restored.ID, "?purge=true")
-	deleted := deleteDbNodeDatabase(t, h, key, orders.ID, "")
-	if deleted.State != "deleting" {
-		t.Fatalf("scheduled delete left %s %q, want deleting in its grace window", orders.ID, deleted.State)
-	}
-	t.Logf("node logs: %s", node.logs)
+	return h, backend, fleet, proxyAddr, node.logs
 }
 
 // dbNode is the database node's processes and sockets.
@@ -402,9 +439,16 @@ func bindDbNodeDatabase(t *testing.T, h *e2etest.Harness, key string, fleet *age
 			t.Fatalf("get binding = %d %s", status, raw)
 		}
 	}
+	if binding.AppID != appID || binding.DatabaseID != databaseID || binding.Scope != "production" ||
+		binding.EnvironmentKey != envKey || binding.Access != string(access) {
+		t.Fatal("the ready binding does not match the requested app, database, scope, key and access")
+	}
 	secret, err := state.NewPgStore(h.Pool).GetAppSecretInScope(context.Background(), accountID, appID, "production", envKey)
 	if err != nil || secret == nil {
 		t.Fatalf("sealed %s: %v", envKey, err)
+	}
+	if secret.ManagedPostgresBindingID != binding.ID {
+		t.Fatal("the sealed credential does not belong to the ready binding")
 	}
 	envelope, err := secretbox.Open(fleet, secret.Ciphertext)
 	if err != nil {
@@ -440,13 +484,7 @@ func deleteDbNodeDatabase(t *testing.T, h *e2etest.Harness, key, id, query strin
 // for the backend's host suffix would.
 func dbNodeConnect(t *testing.T, url, proxyAddr string) *pgx.Conn {
 	t.Helper()
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatalf("parse DATABASE_URL: %v", err)
-	}
-	proxyHost, _, _ := net.SplitHostPort(proxyAddr)
-	cfg.LookupFunc = func(context.Context, string) ([]string, error) { return []string{proxyHost}, nil }
-	cfg.ConnectTimeout = time.Minute
+	cfg := dbNodeConfig(t, url, proxyAddr)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	conn, err := pgx.ConnectConfig(ctx, cfg)
@@ -454,6 +492,18 @@ func dbNodeConnect(t *testing.T, url, proxyAddr string) *pgx.Conn {
 		t.Fatalf("connect through pgproxyd: %v", err)
 	}
 	return conn
+}
+
+func dbNodeConfig(t *testing.T, url, proxyAddr string) *pgx.ConnConfig {
+	t.Helper()
+	cfg, err := pgx.ParseConfig(url)
+	if err != nil {
+		t.Fatalf("parse DATABASE_URL: %v", err)
+	}
+	proxyHost, _, _ := net.SplitHostPort(proxyAddr)
+	cfg.LookupFunc = func(context.Context, string) ([]string, error) { return []string{proxyHost}, nil }
+	cfg.ConnectTimeout = time.Minute
+	return cfg
 }
 
 func dbNodeExec(t *testing.T, url, proxyAddr, sql string) {

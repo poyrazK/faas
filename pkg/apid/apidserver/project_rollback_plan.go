@@ -59,7 +59,7 @@ func projectRollbackPlanHash(plan state.ProjectRollbackRecord, req api.ProjectRo
 		}
 		review.Services = append(review.Services, pin)
 	}
-	return hashProjectRollbackReview(review)
+	return hashRollbackReview(review)
 }
 
 func canonicalProjectRollbackReleaseRuns(runs []state.ReleaseRun) []state.ReleaseRun {
@@ -75,14 +75,14 @@ func canonicalProjectRollbackReleaseRuns(runs []state.ReleaseRun) []state.Releas
 }
 
 func projectRollbackResumePlanHash(source state.ProjectRollbackRecord, pins []state.ProjectRollbackResumePin) (string, error) {
-	return hashProjectRollbackReview(struct {
+	return hashRollbackReview(struct {
 		Kind, Project, Operation string
 		Version                  int64
 		Serving                  []state.ProjectRollbackResumePin
 	}{"project-rollback-resume-v1", source.ProjectID, source.ID, source.Version, pins})
 }
 
-func hashProjectRollbackReview(review any) (string, error) {
+func hashRollbackReview(review any) (string, error) {
 	data, err := json.Marshal(review)
 	if err != nil {
 		return "", err

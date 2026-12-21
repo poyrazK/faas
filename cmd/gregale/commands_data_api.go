@@ -98,6 +98,12 @@ func cmdDataAPI(args []string) int {
 		return cmdDataAPIStatus(args[1:])
 	case "configure":
 		return cmdDataAPIConfigure(args[1:])
+	case "import":
+		return cmdDataAPIImport(args[1:])
+	case "keys":
+		return cmdDataAPIKeys(args[1:])
+	case "move":
+		return cmdDataAPIMove(args[1:])
 	case "server-key":
 		return cmdDataAPIServerKey(args[1:])
 	case "usage":
@@ -125,7 +131,7 @@ func cmdDataAPI(args []string) int {
 	case "insights":
 		return cmdDataAPIInsights(args[1:])
 	default:
-		return printErr("Unknown Data API command", fmt.Errorf("use create, deploy, delete, configure, status, health, diagnostics, usage, types, sync, policy, search, cron, agents, history, insights, server-key, live, storage, hooks, dev, onboard, integrate, or advanced for qualification and recovery tools"))
+		return printErr("Unknown Data API command", fmt.Errorf("use create, deploy, delete, configure, status, health, diagnostics, usage, types, sync, policy, search, cron, agents, history, insights, keys, import, move, server-key, live, storage, hooks, dev, onboard, integrate, or advanced for qualification and recovery tools"))
 	}
 }
 
@@ -221,6 +227,7 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	migrations := fs.String("migrations", "", "migration directory run as this app's release task (default ./migrations when present)")
 	separateMigrations := fs.Bool("separate-migrations", false, "apply migrations from a separate app instead of this app's release task (needed for coordinated refresh)")
 	releaseCommand := fs.String("release-command", dataAPIDefaultReleaseCommand, "single-app release command run with "+dataAPIMigrationEnv)
+	project := fs.String("project", "", "create the app in this project, so the project's environment clones copy it")
 	if err := fs.Parse(normalizeDataAPITypeArgs(args)); err != nil {
 		return 1
 	}
@@ -274,12 +281,21 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	projectID, err := createProjectID(ctx, client, *project)
+	if err != nil {
+		return printErr("Could not resolve the project", err)
+	}
+	// A Gregale Auth app is also served at the API's /auth/v1 for supabase-js.
+	authSlug := ""
+	authURL := ""
 	if *authApp != "" {
 		resolved, err := resolveAuthIssuer(ctx, client, *authApp)
 		if err != nil {
 			return printErr("Could not resolve the Auth app", err)
 		}
 		*issuer, *jwks, *audience = resolved.Issuer, resolved.JWKSURL, resolved.Audience
+		authURL = resolved.Issuer
+		authSlug = *authApp
 	}
 	db, err := resolveManagedPostgresDatabase(ctx, client, *database)
 	if err != nil {
@@ -298,6 +314,8 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 			return printErr("Could not resolve the Auth app", err)
 		}
 		*issuer, *jwks, *audience = resolved.Issuer, resolved.JWKSURL, resolved.Audience
+		authURL = resolved.Issuer
+		authSlug = slug
 		if !jsonOutput {
 			fmt.Fprintf(os.Stderr, "Verifying tokens from Auth app %s (pass --auth or --issuer to choose another)\n", slug)
 		}
@@ -317,9 +335,12 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	var app api.AppResponse
 	if *resume {
 		app, err = client.GetApp(ctx, fs.Arg(0))
+		if err == nil {
+			err = resumedAppInProject(app, *project, projectID)
+		}
 	} else {
 		requireAuthn := false
-		app, err = client.CreateApp(ctx, api.CreateAppRequest{Slug: fs.Arg(0), Type: "app", RequireAuthn: &requireAuthn})
+		app, err = client.CreateApp(ctx, api.CreateAppRequest{Slug: fs.Arg(0), Type: "app", RequireAuthn: &requireAuthn, ProjectID: projectID})
 	}
 	if err != nil {
 		return printErr("Could not create Data API app", err)
@@ -347,6 +368,24 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	}
 	if err := configureDataAPI(ctx, client, app, db.ID, *scope, settings, hooks.binding); err != nil {
 		return printErr("Data API configuration failed; the app is retained for recovery", err)
+	}
+	// Supabase clients take the URL and a publishable key (ADR-20261208120000).
+	// A resumed create keeps the key it already handed out; only
+	// `data-api keys --rotate` replaces it.
+	publishableKey, err := dataAPIPublishableKeyFor(ctx, client, app.Slug, *scope)
+	if err != nil {
+		return printErr("Could not set up the publishable key", err)
+	}
+	if err := storeDataAPIClientSettings(ctx, client, app.Slug, *scope, publishableKey, authURL); err != nil {
+		return printErr("Data API configuration failed; the app is retained for recovery", err)
+	}
+	if authSlug != "" {
+		if err := linkDataAPIAuthForwarding(ctx, client, app.Slug, authSlug, *scope, false); err != nil {
+			return printErr("Data API configuration failed; the app is retained for recovery", err)
+		}
+	}
+	if !jsonOutput {
+		fmt.Fprintf(os.Stderr, "Publishable key for supabase-js and anonymous clients: %s (gregale data-api keys %s shows it again)\n", publishableKey, app.Slug)
 	}
 	if singleApp {
 		if err := attachDataAPIMigrationBinding(ctx, client, app, db.ID, *scope); err != nil {
@@ -389,17 +428,30 @@ func configureDataAPI(ctx context.Context, client *api.Client, app api.AppRespon
 	publicAuth := openPublicAuthAfterTokenRemoval(app)
 	update := api.UpdateAppRequest{EgressPorts: &ports, RequireAuthn: &requireAuthn, PublicAuth: publicAuth, SetPublicAuth: publicAuth != nil}
 	setDataAPILifecycle(&update)
-	if _, err = client.UpdateApp(ctx, app.Slug, update); err != nil {
-		// A plan without extra egress ports reaches its database through the
-		// binding itself (ADR-20261026150000); keep the other settings.
+	// One instance serves only its engine pool's worth of requests (each
+	// waits on database round trips), so the API scales out past it instead
+	// of answering 503 (ADR-20261022203523 amendment 2). A value the app
+	// already declares stays unless it is a CLI default for another size.
+	update.ScalingPolicy = dataAPIScaleOutPolicyChecked(ctx, client, app, 0, true, settings[dataAPIPoolKey] != "")
+	for {
+		_, err = client.UpdateApp(ctx, app.Slug, update)
 		var apiErr *APIError
-		if !errors.As(err, &apiErr) || apiErr.Problem.Code != api.CodePlanEgressPortsNotAllowed {
+		switch {
+		case err == nil:
+		case update.ScalingPolicy != nil && dataAPIScaleOutRefused(err):
+			// An older control plane: the API works, it scales out later.
+			_ = reportDataAPIScaleOut(os.Stderr, app.Slug, errDataAPIScaleOutUnavailable)
+			update.ScalingPolicy = nil
+			continue
+		case update.EgressPorts != nil && errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodePlanEgressPortsNotAllowed:
+			// A plan without extra egress ports reaches its database through
+			// the binding itself (ADR-20261026150000); keep the other settings.
+			update.EgressPorts = nil
+			continue
+		default:
 			return err
 		}
-		update.EgressPorts = nil
-		if _, err = client.UpdateApp(ctx, app.Slug, update); err != nil {
-			return err
-		}
+		break
 	}
 	// --origins is optional: the runtime reads a missing
 	// DATA_API_ALLOWED_ORIGINS as "no browser origins". Writing it empty

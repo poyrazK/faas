@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/mcpmanagement"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -115,7 +116,7 @@ func serveMCPStdio(ctx context.Context, opts mcpServeOptions) error {
 	if opts.lifecycle == nil {
 		opts.lifecycle = mcpmanagement.NewLifecycle()
 	}
-	c, err := authedClient()
+	c, err := authedClientWithDeployTimeout(api.SandboxDataTimeout)
 	if err != nil {
 		return err
 	}

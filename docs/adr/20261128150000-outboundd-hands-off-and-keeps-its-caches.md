@@ -120,3 +120,30 @@ sit behind `faas_outboundd_handoff_enabled` (control_plane_service, default
 Turning it on: verify a hand-off on a systemd host (reload during a long AI
 stream, caches loaded by the successor), then set the variable in the
 manifest's control plane vars and converge.
+
+## Amendment 2 (2026-12-08): verified on a systemd host; on by default
+
+The check amendment 1 asks for passed on a systemd 255 host with a unit that
+mirrors `faas-outboundd.service`
+(`docs/ops/evidence/20261208-outboundd-handoff-systemd/`).
+
+- **`systemctl reload` during a 20 s AI stream:** the successor became the main
+  process in 0.3 s. The stream finished with every chunk and `[DONE]`, and its
+  usage settled. The old generation exited after its stream.
+- **Through `faas-reload-or-restart`:** the converge handler's path gave the
+  same result.
+- **Caches:** each generation wrote its cached responses for the successor.
+  The successor loaded them, and a repeat call right after the change was a
+  cache hit.
+- **`systemctl restart`:** stopping waited for the stream, wrote the caches
+  for the next start, and the new process loaded them.
+- **Production unit, full caches:** the shipped unit (`User=faas-outboundd`,
+  `ProtectSystem=strict`, `LoadCredential`, the role's drop-in) with a full
+  32 MiB response cache handed off through `faas-reload-or-restart`. Cgroup
+  memory peaked at 191 MiB of the 512 MiB `MemoryMax`, with no OOM kill.
+  Two full 64 MiB semantic indexes would add at most 128 MiB to that.
+
+`faas_outboundd_handoff_enabled` now defaults to `true`. The first converge
+that carries this change renders the drop-in with `1`. A changed drop-in
+forces a restart, so that one converge restarts outboundd; later ones hand
+off. Setting the variable to `false` returns to the amendment 1 behaviour.

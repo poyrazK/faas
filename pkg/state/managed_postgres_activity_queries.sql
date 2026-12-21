@@ -209,3 +209,15 @@ WHERE n.mailed_at IS NULL AND n.recorded_at >= sqlc.arg(since)::timestamptz
   AND (n.cause IN ('app_wake', 'external') OR a.slug IS NOT NULL)
 ORDER BY n.recorded_at, n.database_id
 LIMIT sqlc.arg(row_limit)::int;
+
+-- name: ClaimManagedPostgresAwakeNoticeMail :execrows
+-- Claims one unmailed notice for a direct send (ADR-20261125231222
+-- amendment 2026-12-10); zero rows when it was already mailed.
+UPDATE managed_postgres_awake_notices SET mailed_at = sqlc.arg(mailed_at)::timestamptz
+WHERE database_id = sqlc.arg(database_id)::uuid AND week_start = sqlc.arg(week_start)::date AND mailed_at IS NULL;
+
+-- name: ReleaseManagedPostgresAwakeNoticeMail :execrows
+-- Gives a claim back after its send failed, so the next pass retries it.
+UPDATE managed_postgres_awake_notices SET mailed_at = NULL
+WHERE database_id = sqlc.arg(database_id)::uuid AND week_start = sqlc.arg(week_start)::date
+  AND mailed_at = sqlc.arg(mailed_at)::timestamptz;

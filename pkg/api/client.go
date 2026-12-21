@@ -163,8 +163,11 @@ type Client struct {
 	// person's decision and retry once (WaitForApproval).
 	approvalWait   bool
 	approvalNotify func(AgentApprovalPendingInfo)
-	approvalPoll   time.Duration
-	readRetries    int // opt-in, restricted JSON reads only (WithReadRetries)
+	// environmentChangeNotify is told about a held change a call waits
+	// for (WaitForEnvironmentChange).
+	environmentChangeNotify func(EnvironmentChange)
+	approvalPoll            time.Duration
+	readRetries             int // opt-in, restricted JSON reads only (WithReadRetries)
 }
 
 // WithoutConfigGuard returns a client whose env and secret writes open no
@@ -438,6 +441,15 @@ func (c *Client) doWithClientAndHeadersAndIdempotencyKeyPolicy(ctx context.Conte
 			// the retry may carry the same Idempotency-Key.
 			waitedForApproval = true
 			if waitErr := c.awaitApproval(ctx, pending, err); waitErr != nil {
+				return waitErr
+			}
+			continue
+		}
+		if change, statusPath, ok := pendingEnvironmentChange(err); ok && c.approvalWait && !waitedForApproval {
+			// A held request applies when the same request is repeated
+			// once it is approved (ADR-20261205155648 amendment 6).
+			waitedForApproval = true
+			if waitErr := c.awaitEnvironmentChange(ctx, change, statusPath, err); waitErr != nil {
 				return waitErr
 			}
 			continue
@@ -734,7 +746,7 @@ func apiErrorFromResponse(resp *http.Response, data []byte) error {
 			p.RetryAfterSeconds = &seconds
 		}
 	}
-	for _, name := range []string{"RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", EdgeRulesStateHeader} {
+	for _, name := range []string{"RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", EdgeRulesStateHeader, SandboxWorkspaceCaptureOutcomeHeader} {
 		if value := resp.Header.Get(name); value != "" {
 			p = *p.WithHeader(name, value)
 		}
@@ -1220,6 +1232,114 @@ func (c *Client) GetAPIConsumerUsageStatementHandoff(ctx context.Context, slug, 
 func (c *Client) RevokeAPIConsumer(ctx context.Context, slug, consumerID string) (APIConsumerResponse, error) {
 	var out APIConsumerResponse
 	return out, c.do(ctx, "DELETE", "/v1/apps/"+slug+"/consumers/"+consumerID, nil, &out)
+}
+
+// ListConsumerCredentialFields lists the upstream credentials an app asks
+// its consumers for (ADR-20261206150000).
+func (c *Client) ListConsumerCredentialFields(ctx context.Context, slug string) (ConsumerCredentialFieldsResponse, error) {
+	var out ConsumerCredentialFieldsResponse
+	return out, c.do(ctx, "GET", "/v1/apps/"+url.PathEscape(slug)+"/consumer-credential-fields", nil, &out)
+}
+
+// PutConsumerCredentialField declares or replaces one field.
+func (c *Client) PutConsumerCredentialField(ctx context.Context, slug, name string, req PutConsumerCredentialFieldRequest) (ConsumerCredentialField, error) {
+	var out ConsumerCredentialField
+	return out, c.do(ctx, "PUT", "/v1/apps/"+url.PathEscape(slug)+"/consumer-credential-fields/"+url.PathEscape(name), req, &out)
+}
+
+// DeleteConsumerCredentialField removes a field and every consumer's value.
+func (c *Client) DeleteConsumerCredentialField(ctx context.Context, slug, name string) error {
+	return c.do(ctx, "DELETE", "/v1/apps/"+url.PathEscape(slug)+"/consumer-credential-fields/"+url.PathEscape(name), nil, nil)
+}
+
+// ConsumerCredentials is a consumer's view of its credentials; the client's
+// token is the consumer key.
+func (c *Client) ConsumerCredentials(ctx context.Context, slug string) (ConsumerCredentialsResponse, error) {
+	var out ConsumerCredentialsResponse
+	return out, c.do(ctx, "GET", "/v1/consumer-credentials/"+url.PathEscape(slug), nil, &out)
+}
+
+// PutConsumerCredential stores the consumer's value for one field.
+func (c *Client) PutConsumerCredential(ctx context.Context, slug, name, value string) error {
+	return c.do(ctx, "PUT", "/v1/consumer-credentials/"+url.PathEscape(slug)+"/"+url.PathEscape(name), PutConsumerCredentialRequest{Value: value}, nil)
+}
+
+// DeleteConsumerCredential removes the consumer's value for one field.
+func (c *Client) DeleteConsumerCredential(ctx context.Context, slug, name string) error {
+	return c.do(ctx, "DELETE", "/v1/consumer-credentials/"+url.PathEscape(slug)+"/"+url.PathEscape(name), nil, nil)
+}
+
+// ConsumerTeam reads the caller's team (ADR-20261209184216); all lists
+// removed members too.
+func (c *Client) ConsumerTeam(ctx context.Context, slug string, all bool) (ConsumerTeamResponse, error) {
+	var out ConsumerTeamResponse
+	path := "/v1/consumer-team/" + url.PathEscape(slug) + "/members"
+	if all {
+		path += "?all=true"
+	}
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
+// InviteConsumerTeamMember invites one address to the caller's team.
+func (c *Client) InviteConsumerTeamMember(ctx context.Context, slug string, req InviteConsumerTeamMemberRequest) (InviteConsumerTeamMemberResponse, error) {
+	var out InviteConsumerTeamMemberResponse
+	return out, c.do(ctx, "POST", "/v1/consumer-team/"+url.PathEscape(slug)+"/members", req, &out)
+}
+
+// UpdateConsumerTeamMember changes a member's role or monthly cap.
+func (c *Client) UpdateConsumerTeamMember(ctx context.Context, slug, memberID string, req UpdateConsumerTeamMemberRequest) (ConsumerTeamMember, error) {
+	var out ConsumerTeamMember
+	return out, c.do(ctx, "PATCH", "/v1/consumer-team/"+url.PathEscape(slug)+"/members/"+url.PathEscape(memberID), req, &out)
+}
+
+// RemoveConsumerTeamMember removes a member or cancels an invite.
+func (c *Client) RemoveConsumerTeamMember(ctx context.Context, slug, memberID string) (RemoveConsumerTeamMemberResponse, error) {
+	var out RemoveConsumerTeamMemberResponse
+	return out, c.do(ctx, "DELETE", "/v1/consumer-team/"+url.PathEscape(slug)+"/members/"+url.PathEscape(memberID), nil, &out)
+}
+
+// TransferConsumerTeam hands ownership to an active member.
+func (c *Client) TransferConsumerTeam(ctx context.Context, slug, memberID string) error {
+	return c.do(ctx, "POST", "/v1/consumer-team/"+url.PathEscape(slug)+"/transfer", TransferConsumerTeamRequest{MemberID: memberID}, nil)
+}
+
+// JoinConsumerTeam accepts a team invite with its token; no credential is
+// sent.
+func (c *Client) JoinConsumerTeam(ctx context.Context, slug, token string) (JoinConsumerTeamResponse, error) {
+	var out JoinConsumerTeamResponse
+	return out, c.do(ctx, "POST", "/v1/consumer-signup/"+url.PathEscape(slug)+"/join", JoinConsumerTeamRequest{Token: token}, &out)
+}
+
+// ConsumerTeamUsage reads per-member usage over the last months months.
+func (c *Client) ConsumerTeamUsage(ctx context.Context, slug string, months int) (ConsumerTeamUsageResponse, error) {
+	var out ConsumerTeamUsageResponse
+	return out, c.do(ctx, "GET", "/v1/consumer-team/"+url.PathEscape(slug)+"/usage?months="+strconv.Itoa(months), nil, &out)
+}
+
+// consumerCredentialPageRequest is a hosted-page write: the signed link
+// token and, for a put, the value.
+type consumerCredentialPageRequest struct {
+	Token string `json:"token"`
+	Value string `json:"value,omitempty"`
+}
+
+// ConsumerCredentialPageState reads the hosted credentials page's state with
+// its signed link token. It needs no other credential.
+func (c *Client) ConsumerCredentialPageState(ctx context.Context, slug, token string) (ConsumerCredentialsResponse, error) {
+	var out ConsumerCredentialsResponse
+	return out, c.do(ctx, "GET", "/v1/consumer-signup/"+url.PathEscape(slug)+"/credentials/state?token="+url.QueryEscape(token), nil, &out)
+}
+
+// PutConsumerCredentialFromPage stores a value with the hosted page's signed
+// link token.
+func (c *Client) PutConsumerCredentialFromPage(ctx context.Context, slug, name, token, value string) error {
+	return c.do(ctx, "PUT", "/v1/consumer-signup/"+url.PathEscape(slug)+"/credentials/"+url.PathEscape(name), consumerCredentialPageRequest{Token: token, Value: value}, nil)
+}
+
+// DeleteConsumerCredentialFromPage removes a value with the hosted page's
+// signed link token.
+func (c *Client) DeleteConsumerCredentialFromPage(ctx context.Context, slug, name, token string) error {
+	return c.do(ctx, "DELETE", "/v1/consumer-signup/"+url.PathEscape(slug)+"/credentials/"+url.PathEscape(name), consumerCredentialPageRequest{Token: token}, nil)
 }
 
 // ListConsumerKeys returns the credential metadata for an end-customer identity.
@@ -2155,6 +2275,9 @@ func (c *Client) ScanProjectWithBindingEnvironment(
 	if err := writeProjectAppSlugPrefix(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build app name prefix field: %w", err)
 	}
+	if err := writeProjectAdopt(ctx, w); err != nil {
+		return PlanResponse{}, fmt.Errorf("build adopt field: %w", err)
+	}
 	if err := writeProjectLocalImages(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build local images field: %w", err)
 	}
@@ -2430,6 +2553,21 @@ func (c *Client) UpdateProject(ctx context.Context, slug string, req UpdateProje
 	return out, c.do(ctx, http.MethodPatch, "/v1/projects/"+url.PathEscape(slug), req, &out)
 }
 
+// AddAppToProject moves the standalone app into the project
+// (ADR-20261219113705) and returns the moved app.
+func (c *Client) AddAppToProject(ctx context.Context, project string, req AddProjectAppRequest) (AppResponse, error) {
+	var out AppResponse
+	return out, c.do(ctx, http.MethodPost, "/v1/projects/"+url.PathEscape(project)+"/apps", req, &out)
+}
+
+// StopAppScope stops serving a standalone app's non-production scope
+// (ADR-20261219113705 amendment 1).
+func (c *Client) StopAppScope(ctx context.Context, app, scope string) (StopAppScopeResponse, error) {
+	var out StopAppScopeResponse
+	path := "/v1/apps/" + url.PathEscape(app) + "/environments/" + url.PathEscape(scope) + "/stop"
+	return out, c.do(ctx, http.MethodPost, path, nil, &out)
+}
+
 // ListProjectEnvironments returns the durable environment registry for a
 // project.
 func (c *Client) ListProjectEnvironments(ctx context.Context, projectSlug string) ([]ProjectEnvironmentResponse, error) {
@@ -2626,21 +2764,93 @@ func (c *Client) GetProjectEnvironmentPromotionPreviewWithHealth(ctx context.Con
 // GetProjectEnvironmentPromotionPreviewWithMigration authorizes one backward-compatible
 // source release command against the destination runtime before health-gated cutover.
 func (c *Client) GetProjectEnvironmentPromotionPreviewWithMigration(ctx context.Context, projectSlug, targetEnvironment, sourceEnvironment string, syncConfig, verify, migrate bool, workers ...bool) (ProjectEnvironmentPromotionPreviewResponse, error) {
+	return c.GetProjectEnvironmentPromotionPreviewWithOptions(ctx, projectSlug, targetEnvironment, sourceEnvironment, ProjectEnvironmentPromotionPreviewOptions{
+		SyncConfig: syncConfig, Verify: verify, Migrate: migrate, Workers: len(workers) > 0 && workers[0],
+	})
+}
+
+type ProjectEnvironmentPromotionPreviewOptions struct {
+	SyncConfig, Verify, Migrate, Workers bool
+	BackupMaxAge                         time.Duration // Zero omits the advisory portable backup check.
+	PostgresSchemaBaselines              *ProjectPromotionPostgresSchemaManifest
+	PostgresWriterEvidence               *ProjectPromotionPostgresWriterEvidence
+	PostgresWriterSelection              *ProjectPromotionPostgresWriterSelection
+	PostgresWriterQualificationID        string // Request a verdict only, bound to this source qualification.
+}
+
+// GetProjectEnvironmentPromotionPreviewWithOptions returns a read-only preview
+// with optional backup, schema, and staged writer checks.
+func (c *Client) GetProjectEnvironmentPromotionPreviewWithOptions(ctx context.Context, projectSlug, targetEnvironment, sourceEnvironment string, opts ProjectEnvironmentPromotionPreviewOptions) (ProjectEnvironmentPromotionPreviewResponse, error) {
+	return c.getProjectEnvironmentPromotionPreview(ctx, "/v1/projects", projectSlug, targetEnvironment, sourceEnvironment, opts)
+}
+
+func (c *Client) getProjectEnvironmentPromotionPreview(ctx context.Context, prefix, projectSlug, targetEnvironment, sourceEnvironment string, opts ProjectEnvironmentPromotionPreviewOptions) (ProjectEnvironmentPromotionPreviewResponse, error) {
 	var out ProjectEnvironmentPromotionPreviewResponse
 	query := url.Values{"from": []string{sourceEnvironment}}
-	if len(workers) > 0 && workers[0] {
+	if opts.BackupMaxAge < 0 {
+		return out, ErrValidation("backup_max_age must be a positive duration such as 24h or 7d")
+	}
+	if opts.BackupMaxAge > 0 {
+		query.Set("backup_max_age", opts.BackupMaxAge.String())
+	}
+	if opts.PostgresSchemaBaselines != nil {
+		if !opts.PostgresSchemaBaselines.Valid() {
+			return out, ErrValidation("invalid postgres_schema_baselines manifest")
+		}
+		encoded, err := json.Marshal(opts.PostgresSchemaBaselines)
+		if err != nil {
+			return out, err
+		}
+		query.Set("postgres_schema_baselines", string(encoded))
+	}
+	if selection := opts.PostgresWriterSelection; selection != nil {
+		if opts.PostgresWriterEvidence != nil {
+			return out, ErrValidation("use postgres_writer_selection or postgres_writer_evidence")
+		}
+		if !selection.Valid() {
+			return out, ErrValidation("invalid postgres_writer_selection")
+		}
+		encoded, err := json.Marshal(selection)
+		if err != nil {
+			return out, err
+		}
+		if len(encoded) > MaxPromotionPostgresWriterEvidenceBytes {
+			return out, ErrValidation("postgres_writer_selection exceeds the size limit")
+		}
+		query.Set("postgres_writer_selection", string(encoded))
+	}
+	if opts.PostgresWriterEvidence != nil {
+		if !opts.PostgresWriterEvidence.Valid() {
+			return out, ErrValidation("invalid postgres_writer_evidence manifest")
+		}
+		encoded, err := json.Marshal(opts.PostgresWriterEvidence)
+		if err != nil {
+			return out, err
+		}
+		if len(encoded) > MaxPromotionPostgresWriterEvidenceBytes {
+			return out, ErrValidation("postgres_writer_evidence manifest exceeds the size limit")
+		}
+		query.Set("postgres_writer_evidence", string(encoded))
+	}
+	if opts.PostgresWriterQualificationID != "" {
+		if opts.PostgresWriterEvidence == nil || !ValidPromotionWriterQualificationID(opts.PostgresWriterQualificationID) {
+			return out, ErrValidation("postgres_writer_qualification must be a qualification UUID used with postgres_writer_evidence")
+		}
+		query.Set("postgres_writer_qualification", opts.PostgresWriterQualificationID)
+	}
+	if opts.Workers {
 		query.Set("workers", "true")
 	}
-	if migrate {
+	if opts.Migrate {
 		query.Set("migrate", "true")
 	}
-	if syncConfig {
+	if opts.SyncConfig {
 		query.Set("sync_config", "true")
 	}
-	if verify {
+	if opts.Verify {
 		query.Set("verify", "true")
 	}
-	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotion-preview?" + query.Encode()
+	path := prefix + "/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotion-preview?" + query.Encode()
 	return out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
 
@@ -2715,20 +2925,41 @@ func (c *Client) GetProjectEnvironmentPromotionStatus(ctx context.Context, proje
 // target environment. before is an opaque cursor from NextBefore; status and
 // sourceEnvironment are optional filters.
 func (c *Client) ListProjectEnvironmentPromotions(ctx context.Context, projectSlug, targetEnvironment, before string, limit int, sourceEnvironment, status string) (ProjectEnvironmentPromotionListResponse, error) {
+	return c.ListProjectEnvironmentPromotionsWithOptions(ctx, projectSlug, targetEnvironment,
+		ProjectEnvironmentPromotionHistoryOptions{Before: before, Limit: limit, SourceEnvironment: sourceEnvironment, Status: status})
+}
+
+// ProjectEnvironmentPromotionHistoryOptions selects a page of environment promotion history.
+type ProjectEnvironmentPromotionHistoryOptions struct {
+	Before            string
+	Limit             int
+	SourceEnvironment string
+	Status            string
+	IncludePostgres   bool
+}
+
+func (c *Client) ListProjectEnvironmentPromotionsWithOptions(ctx context.Context, projectSlug, targetEnvironment string, opts ProjectEnvironmentPromotionHistoryOptions) (ProjectEnvironmentPromotionListResponse, error) {
+	return c.listProjectEnvironmentPromotions(ctx, "/v1/projects", projectSlug, targetEnvironment, opts)
+}
+
+func (c *Client) listProjectEnvironmentPromotions(ctx context.Context, prefix, projectSlug, targetEnvironment string, opts ProjectEnvironmentPromotionHistoryOptions) (ProjectEnvironmentPromotionListResponse, error) {
 	var out ProjectEnvironmentPromotionListResponse
-	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotions"
+	path := prefix + "/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotions"
 	query := url.Values{}
-	if before != "" {
-		query.Set("before", before)
+	if opts.Before != "" {
+		query.Set("before", opts.Before)
 	}
-	if limit > 0 {
-		query.Set("limit", strconv.Itoa(limit))
+	if opts.Limit > 0 {
+		query.Set("limit", strconv.Itoa(opts.Limit))
 	}
-	if sourceEnvironment != "" {
-		query.Set("from", sourceEnvironment)
+	if opts.SourceEnvironment != "" {
+		query.Set("from", opts.SourceEnvironment)
 	}
-	if status != "" {
-		query.Set("status", status)
+	if opts.Status != "" {
+		query.Set("status", opts.Status)
+	}
+	if opts.IncludePostgres {
+		query.Set("postgres", "true")
 	}
 	if encoded := query.Encode(); encoded != "" {
 		path += "?" + encoded
@@ -3188,6 +3419,24 @@ func (c *Client) RestartApp(ctx context.Context, slug string) (AppRestartRespons
 func (c *Client) RestartAppFresh(ctx context.Context, slug string) (AppRestartResponse, error) {
 	var out AppRestartResponse
 	return out, c.do(ctx, "POST", "/v1/apps/"+slug+"/restart?fresh=true", nil, &out)
+}
+
+// RestartAppFreshInScope is RestartAppFresh limited to the deployment serving
+// one env scope, so a staging secret change leaves production running. An
+// empty scope, or the default lane, restarts every live deployment.
+// notRunning reports that nothing of the scope was running, so nothing
+// restarted and the response carries no wake id.
+func (c *Client) RestartAppFreshInScope(ctx context.Context, slug, scope string) (out AppRestartResponse, notRunning bool, err error) {
+	if scope == "" || scope == DefaultEnvScope {
+		out, err = c.RestartAppFresh(ctx, slug)
+		return out, false, err
+	}
+	var body struct {
+		AppRestartResponse
+		AppRestartNotRunningResponse
+	}
+	err = c.do(ctx, "POST", "/v1/apps/"+slug+"/restart?fresh=true&scope="+url.QueryEscape(scope), nil, &body)
+	return body.AppRestartResponse, body.NotRunning, err
 }
 
 // GetRuntimeConfigRestartStatus returns the durable status of an accepted
@@ -6383,23 +6632,47 @@ func (c *Client) StorageUsage(ctx context.Context, day string) (StorageUsageList
 	return out, c.do(ctx, "GET", "/v1/usage/storage?"+q.Encode(), nil, &out)
 }
 
-// ListDeployments returns a single page of deployments with a
-// "next_before" cursor (RFC3339Nano). Use ListDeploymentsAll (added in
-// commit 2) to walk every page automatically.
+// ListDeployments returns a single page of account history. Use
+// page.Continuation(before) for the next boundary, or ListDeploymentsAll.
 func (c *Client) ListDeployments(ctx context.Context, before string, limit int) (DeploymentListResponse, error) {
-	var out DeploymentListResponse
-	q := url.Values{}
-	if before != "" {
-		q.Set("before", before)
-	}
-	if limit > 0 {
-		q.Set("limit", strconv.Itoa(limit))
-	}
+	return c.listDeploymentPage(ctx, "/v1/deployments", before, "", DeploymentHistoryFilter{}, limit, false)
+}
+
+// ListDeploymentHistoryPage requests a consistent walk for one app or, when
+// slug is empty, the account. Send "start" on page one, then echo Snapshot
+// along with the cursor. Older servers omit Snapshot and serve live history.
+func (c *Client) ListDeploymentHistoryPage(ctx context.Context, slug, before, snapshot string, limit int) (DeploymentListResponse, error) {
 	path := "/v1/deployments"
-	if encoded := q.Encode(); encoded != "" {
-		path += "?" + encoded
+	if slug != "" {
+		path = "/v1/apps/" + slug + "/deployments"
 	}
-	return out, c.do(ctx, "GET", path, nil, &out)
+	return c.listDeploymentPage(ctx, path, before, snapshot, DeploymentHistoryFilter{}, limit, false)
+}
+
+// ListAppDeploymentHistoryByCommit asks for an exact match before pagination.
+// Legacy servers ignore commit_sha. Callers must verify rows and follow the
+// native cursor even on pages with no matching deployments.
+func (c *Client) ListAppDeploymentHistoryByCommit(ctx context.Context, slug, commitSHA, before, snapshot string, limit int) (DeploymentListResponse, error) {
+	if slug == "" || !ValidSourceConfigurationCommit(commitSHA) {
+		return DeploymentListResponse{}, errors.New("expected an app and a full lowercase commit SHA")
+	}
+	return c.ListFilteredAppDeploymentHistory(ctx, slug, DeploymentHistoryFilter{CommitSHA: commitSHA}, before, snapshot, limit)
+}
+
+// ListFilteredAppDeploymentHistory keeps the selection on every native page.
+// Require explicit support even on an empty response from a legacy server.
+func (c *Client) ListFilteredAppDeploymentHistory(ctx context.Context, slug string, filter DeploymentHistoryFilter, before, snapshot string, limit int) (DeploymentListResponse, error) {
+	if slug == "" {
+		return DeploymentListResponse{}, errors.New("expected an app")
+	}
+	if err := filter.Validate(); err != nil {
+		return DeploymentListResponse{}, err
+	}
+	page, err := c.listDeploymentPage(ctx, "/v1/apps/"+slug+"/deployments", before, snapshot, filter, limit, false)
+	if err == nil && filter.RequiresConfirmation() && !page.FiltersApplied {
+		return DeploymentListResponse{}, ErrDeploymentFiltersUnsupported
+	}
+	return page, err
 }
 
 // ListLatestDeploymentsByApp returns at most one newest deployment for every
@@ -6409,15 +6682,19 @@ func (c *Client) ListLatestDeploymentsByApp(ctx context.Context) (LatestDeployme
 	return out, c.do(ctx, "GET", "/v1/deployments/latest-by-app", nil, &out)
 }
 
-// ListAppDeployments returns one cursor page of deployments for slug. The
-// app-scoped route avoids making app-centric callers scan account-wide pages.
+// ListAppDeployments returns one page for slug. Pass page.Continuation(before)
+// back as before to include older deployments with the same timestamp.
 func (c *Client) ListAppDeployments(ctx context.Context, slug, before string, limit int) (DeploymentListResponse, error) {
 	return c.listAppDeployments(ctx, slug, before, limit, false)
 }
 
 func (c *Client) listAppDeployments(ctx context.Context, slug, before string, limit int, includeProductionGraph bool) (DeploymentListResponse, error) {
+	return c.listDeploymentPage(ctx, "/v1/apps/"+slug+"/deployments", before, "", DeploymentHistoryFilter{}, limit, includeProductionGraph)
+}
+
+func (c *Client) listDeploymentPage(ctx context.Context, path, before, snapshot string, filter DeploymentHistoryFilter, limit int, includeProductionGraph bool) (DeploymentListResponse, error) {
 	var out DeploymentListResponse
-	q := url.Values{}
+	q := filter.query()
 	if before != "" {
 		q.Set("before", before)
 	}
@@ -6427,7 +6704,9 @@ func (c *Client) listAppDeployments(ctx context.Context, slug, before string, li
 	if includeProductionGraph {
 		q.Set("include_production_graph", "true")
 	}
-	path := "/v1/apps/" + slug + "/deployments"
+	if snapshot != "" {
+		q.Set("snapshot", snapshot)
+	}
 	if encoded := q.Encode(); encoded != "" {
 		path += "?" + encoded
 	}
@@ -6632,6 +6911,29 @@ func (c *Client) changeAccountAbuseHold(ctx context.Context, method, accountID, 
 	req.Header.Set("Idempotency-Key", newUUIDv4())
 	req.Header.Set("Content-Type", "application/json")
 	var out AccountAbuseHoldActionResponse
+	return out, c.doReq(c.http, req, &out)
+}
+
+// CloseAccountSandboxSessions closes every sandbox session of an account,
+// paused ones included, via POST
+// /v1/admin/accounts/{id}/sandbox-sessions/close (operator-only). note is the
+// operator's audit note (3..500 chars).
+func (c *Client) CloseAccountSandboxSessions(ctx context.Context, accountID, note string) (AccountSandboxCloseResponse, error) {
+	body, err := json.Marshal(AccountSandboxCloseAction{Note: note})
+	if err != nil {
+		return AccountSandboxCloseResponse{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		c.baseURL+"/v1/admin/accounts/"+url.PathEscape(accountID)+"/sandbox-sessions/close", bytes.NewReader(body))
+	if err != nil {
+		return AccountSandboxCloseResponse{}, err
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	req.Header.Set("Idempotency-Key", newUUIDv4())
+	req.Header.Set("Content-Type", "application/json")
+	var out AccountSandboxCloseResponse
 	return out, c.doReq(c.http, req, &out)
 }
 

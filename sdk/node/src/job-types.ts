@@ -43,7 +43,7 @@ export function renderJobTypes(spec: JobContractSpec, language: 'typescript' | '
     if (output !== names.output)
         declarations.push(names.output + ': TypeAlias = ' + output);
     return [
-        '# Generated from a Gregale job contract.\n# ruff: noqa: F401\nimport json\nfrom typing import Literal, NotRequired, TypeAlias, TypedDict\nfrom faas_sdk.job_runtime import JobContract\n',
+        '# Generated from a Gregale job contract.\n# ruff: noqa: F401\nimport json\nfrom typing import Literal, NotRequired, TypeAlias, TypedDict\nfrom gregale.job_runtime import JobContract\n',
         declarations.join('\n') + '\n' + `${names.contract}: JobContract[${names.input}, ${names.output}] = JobContract(json.loads(${pyString(JSON.stringify(spec))}))\n`,
     ];
 }

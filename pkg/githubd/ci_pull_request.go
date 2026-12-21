@@ -108,10 +108,12 @@ func (c *httpCIPullRequests) CIPullRequest(ctx context.Context, installation int
 
 func decodeCIPullRequest(raw []byte, number int64) (githubdgrpc.CIPullRequest, error) {
 	var payload struct {
-		Number int64  `json:"number"`
-		State  string `json:"state"`
-		Draft  *bool  `json:"draft"`
-		Head   struct {
+		Number         int64  `json:"number"`
+		State          string `json:"state"`
+		Draft          *bool  `json:"draft"`
+		Merged         bool   `json:"merged"`
+		MergeCommitSHA string `json:"merge_commit_sha"`
+		Head           struct {
 			SHA  string       `json:"sha"`
 			Repo gitHubCIRepo `json:"repo"`
 		} `json:"head"`
@@ -131,6 +133,9 @@ func decodeCIPullRequest(raw []byte, number int64) (githubdgrpc.CIPullRequest, e
 	pr := githubdgrpc.CIPullRequest{Number: payload.Number, State: payload.State, Draft: *payload.Draft,
 		HeadSHA: payload.Head.SHA, BaseSHA: payload.Base.SHA, BaseBranch: payload.Base.Ref, HeadRepositoryID: payload.Head.Repo.ID, BaseRepositoryID: payload.Base.Repo.ID,
 		HeadRepository: payload.Head.Repo.FullName, BaseRepository: payload.Base.Repo.FullName}
+	if payload.Merged && pr.State == "closed" && api.ValidSourceConfigurationCommit(payload.MergeCommitSHA) {
+		pr.MergeCommitSHA = payload.MergeCommitSHA
+	}
 	if !pr.Valid(number) {
 		return githubdgrpc.CIPullRequest{}, api.ErrSourceRefUnavailable("Invalid CI pull request provider identity.")
 	}

@@ -188,7 +188,7 @@ func (s BlobJobsOutput) Collect(ctx context.Context, req JobsSourceRequest, job 
 			if err != nil {
 				return Observation{}, err
 			}
-			report, err := parseJUnit(ctx, raw, artifact.ArtifactRef)
+			report, err := ParseJUnit(ctx, raw, artifact.ArtifactRef)
 			if err != nil {
 				return Observation{}, err
 			}

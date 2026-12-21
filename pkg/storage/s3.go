@@ -17,10 +17,12 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 const (
@@ -235,6 +237,45 @@ func (b *S3StorageBackend) Get(ctx context.Context, key string) (io.ReadCloser, 
 	return decodeRemoteArtifact("s3", key, artifact.body, artifact.metadata)
 }
 
+func (b *S3StorageBackend) GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
+	if err := validateKey(key); err != nil {
+		return nil, err
+	}
+	store, ok := b.store.(*awsS3ArtifactStore)
+	if !ok || remoteArtifactCompressed(b.snapshotCompression, key) {
+		return nil, ErrRangeUnsupported
+	}
+	interval := fmt.Sprintf("%d-%d", offset, offset+length-1)
+	out, err := store.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(b.bucket), Key: aws.String(key), Range: aws.String("bytes=" + interval),
+	})
+	if err != nil {
+		return nil, normalizeS3Error(err)
+	}
+	encoded := out.ContentEncoding != nil && *out.ContentEncoding != "" && *out.ContentEncoding != "identity"
+	for name, encoding := range out.Metadata {
+		if strings.EqualFold(name, remoteEncodingMetadata) && encoding != "" && encoding != snapshotCompressionNone {
+			encoded = true
+			break
+		}
+	}
+	if encoded {
+		_ = out.Body.Close()
+		return nil, ErrRangeUnsupported
+	}
+
+	raw, _ := awsmiddleware.GetRawResponse(out.ResultMetadata).(*smithyhttp.Response)
+	if raw != nil && raw.StatusCode == http.StatusOK && aws.ToString(out.ContentRange) == "" {
+		_ = out.Body.Close()
+		return nil, ErrRangeUnsupported
+	}
+	if aws.ToInt64(out.ContentLength) != length || !strings.HasPrefix(aws.ToString(out.ContentRange), "bytes "+interval+"/") {
+		_ = out.Body.Close()
+		return nil, errors.New("storage: s3 returned a different byte range")
+	}
+	return out.Body, nil
+}
+
 func (b *S3StorageBackend) Delete(ctx context.Context, key string) error {
 	if err := validateKey(key); err != nil {
 		return err
@@ -399,33 +440,27 @@ func (s *awsS3ArtifactStore) Put(ctx context.Context, bucket, key string, body i
 		}
 		return cause
 	}
-	var parts []types.CompletedPart
-	for partNumber := int32(1); ; partNumber++ {
-		if partNumber > s3MaxParts {
-			return abort(fmt.Errorf("artifact exceeds %d parts of %d bytes", s3MaxParts, s3PartSize))
-		}
+	sent, err := uploadParts(ctx, body, buf, n, func(ctx context.Context, number int32, data []byte) (string, error) {
 		uploaded, upErr := s.client.UploadPart(ctx, &s3.UploadPartInput{
 			Bucket:        aws.String(bucket),
 			Key:           aws.String(key),
 			UploadId:      uploadID,
-			PartNumber:    aws.Int32(partNumber),
-			Body:          bytes.NewReader(buf[:n]),
-			ContentLength: aws.Int64(int64(n)),
-			ContentMD5:    contentMD5(buf[:n]),
+			PartNumber:    aws.Int32(number),
+			Body:          bytes.NewReader(data),
+			ContentLength: aws.Int64(int64(len(data))),
+			ContentMD5:    contentMD5(data),
 		})
 		if upErr != nil {
-			return abort(normalizeS3Error(upErr))
+			return "", normalizeS3Error(upErr)
 		}
-		parts = append(parts, types.CompletedPart{ETag: uploaded.ETag, PartNumber: aws.Int32(partNumber)})
-		n, err = readPart(ctx, body, buf)
-		if errors.Is(err, io.EOF) && n == 0 {
-			break
-		}
-		if err != nil && !errors.Is(err, io.EOF) {
-			return abort(err)
-		}
-		// A short final read (io.EOF with n > 0) is uploaded by the next
-		// iteration, which then observes EOF with n == 0 and completes.
+		return aws.ToString(uploaded.ETag), nil
+	})
+	if err != nil {
+		return abort(err)
+	}
+	parts := make([]types.CompletedPart, len(sent))
+	for i, p := range sent {
+		parts[i] = types.CompletedPart{ETag: aws.String(p.etag), PartNumber: aws.Int32(p.number)}
 	}
 	if _, err := s.client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
 		Bucket:          aws.String(bucket),

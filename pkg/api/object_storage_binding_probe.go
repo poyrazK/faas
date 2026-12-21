@@ -15,6 +15,19 @@ type ObjectStorageBindingProbeCheck struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// ObjectStorageReadProbeReport describes a single bounded read from an app
+// task. It omits credentials, object names, response data and provider errors.
+type ObjectStorageReadProbeReport struct {
+	Passed       bool   `json:"passed"`
+	Code         string `json:"code"`
+	Prefix       string `json:"prefix"`
+	Bytes        int64  `json:"bytes"`
+	SHA256       string `json:"sha256,omitempty"`
+	App          string `json:"app,omitempty"`
+	TaskID       string `json:"task_id,omitempty"`
+	DeploymentID string `json:"deployment_id,omitempty"`
+}
+
 // ObjectStorageBindingProbeReport excludes endpoint URLs, object names,
 // credentials and provider errors. Empty Mode is the legacy listing canary;
 // write and read_write are explicitly requested disposable-object probes.

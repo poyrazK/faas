@@ -22,7 +22,7 @@ func (h Handler) Agents(w http.ResponseWriter, r *http.Request, acct state.Accou
 	}
 	key, err := h.Store.Get(r.Context(), acct.ID, app.ID)
 	if errors.Is(err, keystore.ErrNotFound) {
-		api.WriteProblem(w, disabledProblem(app.Slug))
+		api.WriteProblem(w, h.disabledProblem(app.Slug))
 		return
 	}
 	if err != nil {
@@ -88,7 +88,7 @@ func (h Handler) putAgent(r *http.Request, accountID string, app state.App, scop
 	case err == nil:
 		return nil
 	case errors.Is(err, keystore.ErrNotFound):
-		return disabledProblem(app.Slug)
+		return h.disabledProblem(app.Slug)
 	case errors.Is(err, keystore.ErrAgentNameTaken):
 		return api.NewProblem(http.StatusConflict, api.CodeDataAPIMCPAgentNameTaken, "Agent name taken",
 			"another connection's scope on "+app.Slug+" is named "+scope.Name).WithHint("Pick another name, or remove that scope first.")
@@ -100,7 +100,7 @@ func (h Handler) putAgent(r *http.Request, accountID string, app state.App, scop
 		return api.NewProblem(http.StatusConflict, api.CodeDataAPIMCPAgentScopesFull, "Too many agent scopes",
 			fmt.Sprintf("%s already has %d agent scopes", app.Slug, held)).
 			WithLimit(api.DataAPIMCPAgentScopesMax, int64(held)).
-			WithDocs("https://gregale.dev/docs/data-api#agent-scopes").
+			WithDocs("https://gregale.dev/docs/data-api-reference#agent-scopes").
 			WithHint("Remove a scope you no longer need with gregale data-api agents remove.")
 	}
 	httpkit.LogCustomerFailure(h.Log, "data api mcp agent scope put", err)
@@ -141,7 +141,7 @@ func (h Handler) SetAgentsMode(w http.ResponseWriter, r *http.Request, acct stat
 	}
 	err := h.Store.SetAgentsOnlyListed(r.Context(), acct.ID, app.ID, req.Mode == api.DataAPIMCPAgentsOnlyListed)
 	if errors.Is(err, keystore.ErrNotFound) {
-		api.WriteProblem(w, disabledProblem(app.Slug))
+		api.WriteProblem(w, h.disabledProblem(app.Slug))
 		return
 	}
 	if err != nil {
@@ -186,8 +186,8 @@ func nonNil(list []string) []string {
 	return list
 }
 
-func disabledProblem(app string) *api.Problem {
+func (h Handler) disabledProblem(app string) *api.Problem {
 	return api.NewProblem(http.StatusConflict, api.CodeDataAPIMCPDisabled, "MCP data tools are off for this Data API",
 		"the owner has not turned on MCP data tools for "+app).
-		WithHint("Run gregale data-api configure " + app + " --mcp on first.")
+		WithHint("Run " + h.configureHint(app) + " first.")
 }

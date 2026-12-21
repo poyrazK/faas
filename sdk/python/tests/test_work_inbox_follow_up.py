@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from faas_sdk.preview import (
+from gregale.preview import (
     ApplicationToolkit,
     ApplicationToolkitError,
     PipelineScope,
@@ -18,7 +18,7 @@ from faas_sdk.preview import (
     WorkInboxSource,
     create_work_inbox,
 )
-from faas_sdk.preview._pipeline_tool_protocol import WIRE
+from gregale.preview._pipeline_tool_protocol import WIRE
 
 CASES = json.loads(
     (Path(__file__).resolve().parents[2] / "request-contracts/work-inbox-follow-up-cases.json").read_text()

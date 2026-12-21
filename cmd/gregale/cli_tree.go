@@ -62,6 +62,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"ai", "Configure the AI gateway", "Data"},
 	{"realtime", "Manage realtime endpoints, channels and connections", "Data"},
 	{"cron", "Schedule requests and commands", "Work"},
+	{"email", "Send transactional email from your verified domains", "Work"},
 	{"trigger", "Run apps from message brokers", "Work"},
 	{"job", "Manage jobs that run to completion", "Work"},
 	{"worker", "Inspect and scale background worker pools", "Work"},
@@ -78,7 +79,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"audit", "Search your account's audit log", "Observe"},
 	{"alert", "Manage alert rules, channels, incidents, SLOs and checks", "Observe"},
 	{"mcp", "Connect agents, host MCP servers, or call MCP tools", "Agents"},
-	{"agent", "Approve or deny the tool calls hosted agent runs wait on", "Agents"},
+	{"agent", "Configure hosted MCP connections, answer agent questions and decide run approvals", "Agents"},
 	{"account", "Manage your account, MFA and data exports", "Account"},
 	{"org", "Manage orgs, members and invitations", "Account"},
 	{"key", "Manage your account's API keys", "Account"},
@@ -114,6 +115,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release recover", "deploy recover"},
 	{"release diff", "deployment diff"},
 	{"release timeline", "deployment timeline"},
+	{"release diagnose", "deployment diagnose"},
+	{"release repair", "deployment repair"},
+	{"release fix submit", "deployment submit-fix"},
+	{"release fix verify", "deployment verify-fix"},
 	{"release event check", "deployment event-check"},
 	{"release event-recovery", "deployment event-recovery"},
 	{"release event-recovery list", "deployment event-recovery preview"},
@@ -128,6 +133,12 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release contract resolve", "deploy resolve-contract"},
 	{"release canary", "canary"},
 	{"release traffic", "traffic"},
+	{"release automation", "release-automation"},
+	{"release checks", "release-checks"},
+	{"release open", "release-open"},
+	{"release stop", "release-stop"},
+	{"release rebuild", "release-rebuild"},
+	{"release follow", "release-follow"},
 	{"release approval", "approvals"},
 	{"release approve", "approvals approve"},
 	{"release reject", "approvals reject"},
@@ -137,6 +148,14 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release schedule", "scheduled-releases"},
 	{"release mirror", "mirror"},
 	{"preview", "preview"},
+	{"preview first run", "preview first"},
+	{"preview build check", "preview check-build"},
+	{"preview route compare", "preview compare-route"},
+	{"preview browser require", "preview require-browser-check"},
+	{"preview browser retry", "preview retry-browser-check"},
+	{"preview fix submit", "preview submit-fix"},
+	{"preview fix track", "preview track-fix"},
+	{"preview fix verify", "preview verify-fix"},
 	{"environment migration recover", "projects environments recover-migration"},
 	{"environment", "projects environments"},
 	// #6612 added `projects preview-secrets`; the tree takes no hyphenated
@@ -181,14 +200,42 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox template", "sandbox-templates"},
 	// ADR-20261122132055: sessions sit under `sandbox session`, since
 	// `sandbox` alone is the agent runs group (owner's call).
+	{"sandbox session repo import", "sandbox-sessions checkout"},
+	// ADR-20261210094342: a running session's network policy.
+	{"sandbox session network update", "sandbox-sessions network"},
+	// #8981's session stacks and workspace baselines: tree names for verbs
+	// outside the rules. The old spellings keep working.
+	{"sandbox session stack start", "sandbox-sessions stack up"},
+	{"sandbox session stack stop", "sandbox-sessions stack down"},
+	{"sandbox session workspace capture", "sandbox-sessions workspace baseline"},
 	{"sandbox session", "sandbox-sessions"},
+	// ADR-20261209094558: checkpoints and named volumes.
+	{"sandbox checkpoint", "sandbox-checkpoints"},
+	{"sandbox volume version list", "sandbox-volumes versions"},
+	{"sandbox volume", "sandbox-volumes"},
+	{"sandbox job artifact get", "sandbox-jobs artifact"},
+	{"sandbox job debug open", "sandbox-jobs debug"},
+	{"sandbox job patch export", "sandbox-jobs patch"},
+	{"sandbox job retry", "sandbox-jobs rerun"},
+	{"sandbox job", "sandbox-jobs"},
 	// ADR-20261206194509: logins in and out as Playwright storageState.
 	{"sandbox browser state import", "sandbox-browser load-state"},
 	{"sandbox browser state export", "sandbox-browser save-state"},
+	{"sandbox browser pdf generate", "sandbox-browser pdf"},
+	{"sandbox browser screenshot capture", "sandbox-browser screenshot"},
+	{"sandbox browser data extract", "sandbox-browser extract"},
+	// ADR-20261211201414 §7: any page action.
+	{"sandbox browser action run", "sandbox-browser act"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
+	// ADR-20261214102716 §6: a session's request rules.
+	{"sandbox browser rule", "sandbox-browser rules"},
 	{"sandbox browser", "sandbox-browser"},
 	{"sandbox desktop", "sandbox-desktop"},
+	// ADR-20261211105334: the account's default web-mode egress policy.
+	{"sandbox egress policy", "sandbox-egress-policy"},
+	// ADR-20261027090013 §12 amendment 2026-12-17: the beta SDK package files.
+	{"sandbox sdk", "sandbox-sdk"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},
@@ -219,6 +266,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"environment env push", "projects environments env push"},
 	{"environment env unset", "projects environments env unset"},
 	{"environment env history", "projects environments env history"},
+	{"environment env version purge", "projects environments env purge-history"},
 	{"domain default set", "domains set-default"},
 	{"domain", "domains"},
 	{"edge rule", "edge-rules"},
@@ -270,6 +318,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"insight cohort list", "insights cohorts list"},
 	{"insight cohort create", "insights cohorts create"},
 	{"insight cohort get", "insights cohorts get"},
+	{"insight cohort update", "insights cohorts update"},
 	{"insight cohort delete", "insights cohorts delete"},
 	{"insight cohort refresh", "insights cohorts refresh"},
 	{"insight saved list", "insights saved list"},
@@ -290,6 +339,7 @@ var cliTreeAliases = []cliTreeAlias{
 	// Data.
 	{"postgres", "postgres"},
 	{"redis", "redis"},
+	{"email", "email"},
 	{"bucket multipart get", "bucket uploads status"},
 	{"bucket multipart cancel", "bucket uploads abort"},
 	{"bucket multipart", "bucket uploads"},
@@ -302,6 +352,19 @@ var cliTreeAliases = []cliTreeAlias{
 	{"bucket object-lock set", "bucket object-lock"},
 	{"bucket inventory get", "bucket reconcile status"},
 	{"bucket inventory", "bucket reconcile"},
+	{"bucket sync check", "bucket sync preflight"},
+	{"bucket sync recovery review", "bucket sync review-candidates"},
+	{"bucket sync recovery apply", "bucket sync apply-review"},
+	{"bucket sync recovery rollback", "bucket sync rollback-review"},
+	{"bucket sync recovery status", "bucket sync recovery-status"},
+	{"bucket sync recovery prune", "bucket sync recovery-cleanup"},
+	{"bucket backup drill run", "bucket backup restore-drill"},
+	{"bucket backup recovery apply", "bucket backup restore-to-bucket-apply"},
+	{"bucket backup recovery plan", "bucket backup restore-to-bucket-plan"},
+	{"bucket backup retention apply", "bucket backup retention-apply"},
+	{"bucket backup retention plan", "bucket backup retention-plan"},
+	{"bucket backup retention review", "bucket backup retention-preview"},
+	{"bucket backup guard clear", "bucket backup retention-unlock"},
 	{"bucket", "bucket"},
 	{"pipeline connection explain", "pipeline connection guide"},
 	{"pipeline index review", "pipeline indexes"},
@@ -423,6 +486,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp connect", "mcp connect"},
 	{"mcp connection", "mcp connections"},
 	{"mcp server invocation run", "mcp invocation-run"},
+	{"mcp server uptime get", "mcp uptime"},
 	{"mcp server", "mcp"},
 	{"mcp client tools", "mcp tools"},
 	{"mcp client call", "mcp call"},
@@ -444,10 +508,13 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp client wait", "mcp task-wait"},
 	{"mcp client respond", "mcp task-respond"},
 	{"mcp client cancel", "mcp task-cancel"},
-	// Hosted agent runs' approvals (ADR-20261027090016 amendment 2).
+	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	{"agent run approval list", "agents runs approvals"},
 	{"agent run approve", "agents runs approve"},
 	{"agent run deny", "agents runs deny"},
+	{"agent input list", "agents inputs list"},
+	{"agent input respond", "agents inputs respond"},
+	{"agent mcp generate", "agents mcp-generate"},
 
 	// Account.
 	{"account mfa", "mfa"},
@@ -523,6 +590,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"api tenant rate-card create", "platform-tenants rate-card-create"},
 	{"api tenant rate-card list", "platform-tenants rate-cards"},
 	{"api tenant plan set", "platform-tenants set-plan"},
+	{"api tenant plan link", "platform-tenants upgrade-link"},
 	{"api tenant spend-cap delete", "platform-tenants spend-cap-delete"},
 	{"api tenant spend-cap set", "platform-tenants spend-cap-set"},
 	{"api tenant statement draft", "platform-tenants statement-draft"},
@@ -601,11 +669,15 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp approval set", "mcp approval-defaults"},
 	{"mcp connection approval get", "mcp connections approvals"},
 	{"mcp connection approval set", "mcp connections approvals"},
+	{"mcp connection limit get", "mcp connections limits"},
+	{"mcp connection limit set", "mcp connections limits"},
 	{"mcp server monitor check", "mcp monitor provider-check"},
 	{"mcp server retirements ack", "mcp retirements acknowledge-manual"},
 	{"mcp server tasks deploy", "mcp tasks release"},
 	// #7335's Task release intent (prepare/get/approve/reject/revoke a
 	// pinned review) and guarded execution take their action as an argument.
+	// Consumer teams (ADR-20261209184216): handing the owner role over.
+	{"mcp server team handoff", "mcp team transfer"},
 	{"mcp server tasks review", "mcp tasks intent"},
 	{"mcp server tasks run", "mcp tasks execution"},
 	// Retained hosted Task source review takes its action as an argument too.
@@ -616,6 +688,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp server approvals set", "mcp approval-channels"},
 	{"mcp observer", "mcp tasks observer"},
 	{"environment check", "projects environments preflight"},
+	{"environment writer evidence", "projects environments writer-evidence"},
 	{"environment cancel", "projects environments abort"},
 	{"environment gitops promotion create", "projects environments gitops promotion-pr"},
 	{"environment gitops recovery create", "projects environments gitops rollback-pr"},
@@ -648,6 +721,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"api route migration check", "routes migration gate"},
 	{"api route migration verify", "routes migration server-check"},
 	{"app binding call", "bindings smoke"},
+	{"app binding object-storage convert", "bindings object-storage keyless"},
 	{"app binding probe-policy set", "bindings probe-policy"},
 	{"app binding verification", "bindings verification-runs"},
 	{"workflow stored failure-recovery evidence", "stored-workflows failure-recovery-evidence"},
@@ -682,6 +756,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release approval disable", "approvals off"},
 	{"release canary evidence", "canary gate"},
 	{"release rollback status", "rollback switch"},
+	{"release rollback target list", "rollback targets"},
 	{"test coverage report", "test coverage-trend"},
 	{"test recovery report", "test recovery-trend"},
 	{"trigger dlq list", "triggers dlq"},
@@ -712,6 +787,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"ai content-policy set", "ai content-policy"},
 	{"ai tag-limit get", "ai tag-limits"},
 	{"ai tag-limit set", "ai tag-limits"},
+	{"ai customer-limit get", "ai customer-limits"},
+	{"ai customer-limit set", "ai customer-limits"},
 	{"ai app-limit get", "ai app-limit"},
 	{"ai app-limit set", "ai app-limit"},
 	{"redis exec", "redis cli"},
@@ -720,6 +797,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"ai request-policy get", "ai request-policy"},
 	{"ai request-policy set", "ai request-policy"},
 	{"api tenant activation get", "platform-tenants activation"},
+	{"api tenant ranking list", "platform-tenants ranking"},
 	{"api tenant activation wait", "platform-tenants activation"},
 	{"workflow stored recovery-policy get", "stored-workflows recovery-policy"},
 	{"workflow stored recovery-policy set", "stored-workflows recovery-policy"},
@@ -785,9 +863,34 @@ var cliTreeAliases = []cliTreeAlias{
 	{"postgres drill status", "postgres restore-drill-status"},
 	{"postgres drill list", "postgres restore-drill-list"},
 	{"postgres drill check", "postgres restore-drill-check"},
+	{"postgres drill policy", "postgres restore-drill-policy"},
 	{"postgres drill plan", "postgres restore-drill-plan"},
 	{"postgres incident get", "postgres incident"},
 	{"postgres migration check", "postgres migration preflight"},
+
+	// Managed PostgreSQL workflows. Earlier spellings remain accepted.
+	{"environment backup alerts", "projects environments backup-alerts"},
+	{"environment backup check", "projects environments backup-check"},
+	{"environment backup coverage", "projects environments backup-coverage"},
+	{"environment backup policy", "projects environments backup-policy"},
+	{"environment backup refresh", "projects environments backup-refresh"},
+	{"postgres backup get", "postgres backup refresh-status"},
+	{"postgres backup schedule issues", "postgres backup-schedule-issues"},
+	{"postgres backup schedule recover", "postgres backup-schedule-recovery"},
+	{"postgres promotion capture", "postgres promotion-capture"},
+	{"postgres promotion capture plan", "postgres promotion-capture preview"},
+	{"postgres recovery ci", "postgres recovery-ci"},
+	{"postgres recovery ci plan", "postgres recovery-ci preflight"},
+	{"postgres recovery ci create", "postgres recovery-ci issue-credential"},
+	{"postgres recovery ci run", "postgres recovery-ci dispatch"},
+	{"postgres recovery export", "postgres recovery-record"},
+	{"postgres drill schedule", "postgres restore-drill-schedule"},
+	{"postgres drill schedule run", "postgres restore-drill-schedule run-now"},
+	{"postgres rehearsal switch plan", "postgres rehearsal preview-switch"},
+	{"postgres rehearsal probe verify", "postgres rehearsal verify-probe"},
+	{"postgres switch", "postgres restore-switch"},
+	{"postgres schema capture", "postgres schema snapshot"},
+	{"postgres schema generate", "postgres schema manifest"},
 
 	// Operator tools live under the hidden admin command (rule 7) and keep
 	// their names; the naming rules cover the customer tree.
@@ -967,6 +1070,10 @@ var cliTreeAliasIndex = sync.OnceValue(func() map[string]cliTreeAlias {
 			index[alias.New] = alias
 		}
 	}
+	// Keep the original release shortcuts runnable. The command tree and
+	// help use the canonical fix subcommands.
+	index["release submit-fix"] = index["release fix submit"]
+	index["release verify-fix"] = index["release fix verify"]
 	return index
 })
 

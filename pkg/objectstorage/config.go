@@ -18,6 +18,10 @@ import (
 
 const minimumOVHAccessLogReportAgeSeconds int64 = 2 * 60 * 60
 
+// SignedPartDownloadsEnabledEnv opts apid in after the serving S3 gateways
+// understand signed part credentials. Older gateways reject their JSON.
+const SignedPartDownloadsEnabledEnv = "FAAS_OBJECT_STORAGE_SIGNED_PART_DOWNLOADS_ENABLED"
+
 // Config contains only non-secret settings and environment variable names.
 // Backend IDs are permanent: retain an old entry while buckets reference it.
 type Config struct {
@@ -36,11 +40,21 @@ type Config struct {
 	// Pools lists, per region, the backends that receive new buckets in fill
 	// order (ADR-20261029174627). A region without a pool uses its default.
 	Pools map[string][]string `json:"pools,omitempty"`
+	// VersionedPools lists, per region, the "always"-versioned backends that
+	// receive buckets created with versioning or Object Lock, in fill order
+	// (ADR-20261220081023). A region without one places them as before.
+	VersionedPools map[string][]string `json:"versioned_pools,omitempty"`
 }
 
 // BackendVersioningUnsupported is BackendConfig.Versioning for a backend
 // whose buckets are never versioned through Gregale.
 const BackendVersioningUnsupported = "unsupported"
+
+// BackendVersioningAlways is BackendConfig.Versioning for a backend whose
+// every bucket is created with versioning Enabled and never suspended. It
+// only receives buckets created asking for versioning or Object Lock, from
+// its region's versioned_pools (ADR-20261220081023).
+const BackendVersioningAlways = "always"
 
 type BackendConfig struct {
 	ObjectLock       ObjectLockConfig `json:"object_lock,omitempty"`
@@ -127,9 +141,13 @@ type Registry struct {
 	backends          map[string]Backend
 	defaults          map[string]string
 	pools             map[string][]string
+	versionedPools    map[string][]string
 	// production is FAAS_ENVIRONMENT=production, where a policy that sells a
 	// plan less than it promises closes provisioning (PlanShortfalls).
 	production bool
+
+	// SignedPartDownloadsEnabled controls issuance by the control plane.
+	SignedPartDownloadsEnabled bool
 }
 
 type Factory func(BackendConfig, func(string) string) (Provider, error)
@@ -172,7 +190,7 @@ func NewRegistry(c Config, getenv func(string) string, factories map[string]Fact
 	if !validRegion.MatchString(c.PublicRegion) {
 		return nil, errors.New("object storage: invalid public_region")
 	}
-	r := &Registry{DefaultRegion: c.DefaultRegion, MaxBucketsPerApp: c.MaxBucketsPerApp, MaxUploadBytes: c.MaxUploadBytes, PublicEndpoint: strings.TrimRight(c.PublicEndpoint, "/"), PublicRegion: c.PublicRegion, backends: map[string]Backend{}, defaults: map[string]string{}, pools: map[string][]string{}}
+	r := &Registry{DefaultRegion: c.DefaultRegion, MaxBucketsPerApp: c.MaxBucketsPerApp, MaxUploadBytes: c.MaxUploadBytes, PublicEndpoint: strings.TrimRight(c.PublicEndpoint, "/"), PublicRegion: c.PublicRegion, backends: map[string]Backend{}, defaults: map[string]string{}, pools: map[string][]string{}, versionedPools: map[string][]string{}}
 	r.MaxSinglePutBytes, r.MaxPartBytes = c.MaxSinglePutBytes, c.MaxPartBytes
 	r.Transfer, err = NormalizeObjectTransfer(c.Transfer, c.MaxSinglePutBytes, c.MaxPartBytes)
 	if err != nil {
@@ -214,6 +232,10 @@ func NewRegistry(c Config, getenv func(string) string, factories map[string]Fact
 		case BackendVersioningUnsupported:
 			if b.Driver != "s3" || b.ObjectLock.Enabled {
 				return nil, fmt.Errorf("object storage: backend %s: versioning %q requires an S3 backend without Object Lock", b.ID, b.Versioning)
+			}
+		case BackendVersioningAlways:
+			if b.Driver != "s3" {
+				return nil, fmt.Errorf("object storage: backend %s: versioning %q requires an S3 backend", b.ID, b.Versioning)
 			}
 		default:
 			return nil, fmt.Errorf("object storage: backend %s has an invalid versioning mode %q", b.ID, b.Versioning)
@@ -358,7 +380,7 @@ func NewRegistry(c Config, getenv func(string) string, factories map[string]Fact
 		if b.ResumableVerifiedDownloads && !b.VerifiedMultipartDownloadSHA256 {
 			return nil, fmt.Errorf("object storage: backend %s needs multipart verification for resumable downloads", b.ID)
 		}
-		r.backends[b.ID] = Backend{ConditionalMultipart: b.ConditionalMultipart, MultipartChecksumSHA256: b.MultipartChecksumSHA256, SignedPutChecksumSHA256: b.SignedPutChecksumSHA256, VerifiedDownloadSHA256: b.VerifiedDownloadSHA256, VerifiedMultipartDownloadSHA256: b.VerifiedMultipartDownloadSHA256, ResumableVerifiedDownloads: b.ResumableVerifiedDownloads, ObjectLock: b.ObjectLock, Encryption: cloneEncryptionConfig(b.Encryption), AllowedOrigins: append([]string(nil), b.AllowedOrigins...), ID: b.ID, Region: b.Region, Namespace: b.Namespace, Fingerprint: fingerprint(b), Provider: p, UsageReportsPath: b.UsageReportsPath, Usage: b.Usage, MaxBuckets: b.MaxBuckets, GatewayCredential: gatewayCredential}
+		r.backends[b.ID] = Backend{ConditionalMultipart: b.ConditionalMultipart, MultipartChecksumSHA256: b.MultipartChecksumSHA256, SignedPutChecksumSHA256: b.SignedPutChecksumSHA256, VerifiedDownloadSHA256: b.VerifiedDownloadSHA256, VerifiedMultipartDownloadSHA256: b.VerifiedMultipartDownloadSHA256, ResumableVerifiedDownloads: b.ResumableVerifiedDownloads, ObjectLock: b.ObjectLock, Encryption: cloneEncryptionConfig(b.Encryption), AllowedOrigins: append([]string(nil), b.AllowedOrigins...), ID: b.ID, Region: b.Region, Namespace: b.Namespace, Fingerprint: fingerprint(b), Provider: p, UsageReportsPath: b.UsageReportsPath, Usage: b.Usage, MaxBuckets: b.MaxBuckets, GatewayCredential: gatewayCredential, Versioning: b.Versioning}
 		configs[b.ID] = b
 	}
 	for region, id := range c.Defaults {
@@ -376,12 +398,16 @@ func NewRegistry(c Config, getenv func(string) string, factories map[string]Fact
 		r.defaults[region] = ids[0]
 		r.pools[region] = append([]string(nil), ids...)
 	}
+	if err := r.loadVersionedPools(c.VersionedPools, configs); err != nil {
+		return nil, err
+	}
 	if _, ok := r.defaults[r.DefaultRegion]; !ok {
 		return nil, errors.New("object storage: default_region is not configured")
 	}
 	// Read only once the configuration is valid: a rejected one reads nothing
 	// from the environment.
 	r.production = productionEnvironment(getenv)
+	r.SignedPartDownloadsEnabled = getenv != nil && getenv(SignedPartDownloadsEnabledEnv) == "1"
 	return r, nil
 }
 
@@ -492,6 +518,23 @@ func (r *Registry) CanProvision(region string) bool {
 	if err != nil {
 		return false
 	}
+	return r.accounted(backends)
+}
+
+// CanProvisionVersioned is CanProvision for region's versioned pool
+// (ADR-20261220081023): its backends need usage accounting like any other.
+// It is false for a region without a versioned pool.
+func (r *Registry) CanProvisionVersioned(region string) bool {
+	if !r.CanProvision(region) {
+		return false
+	}
+	backends := r.VersionedPlacements(region)
+	return len(backends) > 0 && r.accounted(backends)
+}
+
+// accounted reports whether every backend's usage is accounted for: by the
+// gateway's safety accounting, or by the backend's own usage reports.
+func (r *Registry) accounted(backends []Backend) bool {
 	for _, backend := range backends {
 		if !r.Accounting.GatewaySafety() && backend.UsageReportsPath == "" {
 			return false

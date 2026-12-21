@@ -2,7 +2,7 @@
   'use strict';
   const node = (tag, text = '') => { const el = document.createElement(tag); el.textContent = text; return el; };
   const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value) && value !== '00000000-0000-0000-0000-000000000000';
-  const labels = { work_succeeded: 'Run completed', work_failed: 'Run failed', work_cancelled: 'Run cancelled', work_attention: 'Run needs your product team’s attention', help_replied: 'Help request updated', help_resolved: 'Help request resolved' };
+  const labels = { work_succeeded: 'Run completed', work_failed: 'Run failed', work_cancelled: 'Run cancelled', work_attention: 'Run needs your product team’s attention', help_replied: 'Help request updated', help_resolved: 'Help request resolved', trial_ends_soon: 'Trial ends in 3 days', trial_ends_tomorrow: 'Trial ends tomorrow', trial_converted: 'Trial ended; plan continues', trial_fell_back: 'Trial ended; moved to a free plan', key_expires_soon: 'An API key expires within 7 days', key_expires_tomorrow: 'An API key expires tomorrow' };
   globalThis.GregaleProductNotifications = class {
     constructor(host) {
       this.host = host; this.reset(); const $ = host.$;
@@ -23,6 +23,8 @@
       const p = this.host.view()?.access?.permissions || {}, pieces = String(item?.id || '').split('/');
       if (pieces.length !== 2 || !uuid(pieces[1]) || item.reference_id !== pieces[1] || !Object.hasOwn(labels, item.kind) || !/^[a-f0-9]{64}$/.test(item.revision) || typeof item.read !== 'boolean' || !Number.isSafeInteger(item.read_version) || item.read_version < 0 || !Number.isFinite(new Date(item.occurred_at).getTime())) return false;
       if (pieces[0] === 'work') return item.kind.startsWith('work_') && p.view_work === true && !item.help_kind;
+      if (pieces[0] === 'key') return item.kind.startsWith('key_') && p.manage_keys === true && !item.help_kind && !item.feature;
+      if (pieces[0] === 'trial') return item.kind.startsWith('trial_') && p.manage_billing === true && !item.help_kind && !item.feature;
       return pieces[0] === 'help' && item.kind.startsWith('help_') && (item.help_kind === 'workspace' && Object.values(p).some(v => v === true) || item.help_kind === 'run' && p.view_work === true || item.help_kind === 'feature' && (p.run_work === true || p.view_billing === true));
     }
     async action(task) {
@@ -46,8 +48,9 @@
           const row = node('li'), title = node('h3', `${item.read ? 'Read' : 'Unread'} · ${labels[item.kind]}`);
           row.append(title, node('p', `${new Date(item.occurred_at).toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC')} · ${item.reference_id}`));
           if (item.feature) row.append(node('p', `Feature: ${item.feature}`));
-          const open = node('button', item.id.startsWith('work/') ? 'View run' : 'View help request'); open.type = 'button'; open.className = 'secondary';
-          open.onclick = () => this.action(async () => { this.host.current(generation); if (item.id.startsWith('work/')) await this.host.openWork(item.reference_id); else await this.host.openHelp(item.reference_id); });
+          const trial = item.id.startsWith('trial/'), key = item.id.startsWith('key/');
+          const open = node('button', key ? 'View API keys' : trial ? 'View payment method' : item.id.startsWith('work/') ? 'View run' : 'View help request'); open.type = 'button'; open.className = 'secondary';
+          open.onclick = () => this.action(async () => { this.host.current(generation); if (key) this.host.openKeys(); else if (trial) this.host.openPayment(); else if (item.id.startsWith('work/')) await this.host.openWork(item.reference_id); else await this.host.openHelp(item.reference_id); });
           const mark = node('button', item.read ? 'Mark unread' : 'Mark read'); mark.type = 'button'; mark.className = 'secondary'; mark.disabled = this.busy;
           mark.onclick = () => this.action(() => this.mark(item, generation)); this.buttons.push(mark);
           row.append(open, mark); $('notifications-list').append(row);

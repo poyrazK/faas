@@ -13,15 +13,16 @@ import (
 const defaultSourceLimit = 100 << 20
 
 type createUploadArgs struct {
-	App string `json:"app" jsonschema:"App slug to deploy the upload to; created on apply if missing"`
+	App string `json:"app"`
 }
 
 type planUploadDeployArgs struct {
-	App        string       `json:"app" jsonschema:"App slug; created on apply if missing"`
-	Reason     string       `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
-	UploadID   string       `json:"upload_id,omitempty" jsonschema:"An upload_id from gregale_create_source_upload, after uploading"`
-	Files      []inlineFile `json:"files,omitempty" jsonschema:"Or the project's files inline: at most 200 files and 96 KiB"`
-	CreateOnly bool         `json:"create_only,omitempty" jsonschema:"Create the app without deploying"`
+	App         string       `json:"app"`
+	Reason      string       `json:"reason" jsonschema:"Max 280 chars"`
+	UploadID    string       `json:"upload_id,omitempty"`
+	Files       []inlineFile `json:"files,omitempty"`
+	CreateOnly  bool         `json:"create_only,omitempty" jsonschema:"Skip deployment"`
+	FirstDeploy bool         `json:"first_deploy,omitempty" jsonschema:"Undeployed only"`
 }
 
 // registerUploadDeploys lists remote deploys on a hosted grant with write
@@ -30,9 +31,10 @@ func registerUploadDeploys(s *mcp.Server, m *management) {
 	if m.opts.uploads == nil || m.opts.LocalCLI == nil || !m.remote() || !m.opts.AllowWrites {
 		return
 	}
-	registerTool(s, m, "gregale_create_source_upload", "Get a one-time URL to upload a project as a .tar.gz, valid for 15 minutes. Upload it with the returned command, then call gregale_plan_upload_deploy with upload_id. For a few small files, pass them to gregale_plan_upload_deploy instead.", false, m.createSourceUpload)
-	register(s, m, "gregale_plan_upload_deploy", "Review deploying an uploaded project, or files passed inline, as one app; pins the files and the app's release state for 15 minutes. A native resumable upload commit approval extends the same plan to its approval deadline. Apply makes a new or non-serving app live; a serving app is staged at 0% for gregale_promote_deployment.", m.planUploadDeploy)
-	registerTool(s, m, "gregale_apply_upload_deploy", "Apply a reviewed upload deploy plan with a stable idempotency key, creating the app if planned. This can incur build/runtime costs. Retry with the same plan ID after ambiguous errors; follow with gregale_wait_deployment.", false, m.applyLocalDeploy)
+	registerTool(s, m, "gregale_create_source_upload", "Get a 15-minute .tar.gz upload URL by app slug. Pass upload_id to gregale_plan_upload_deploy.", false, m.createSourceUpload)
+	register(s, m, "gregale_plan_upload_deploy", "Review upload_id or up to 200 inline files (96 KiB). Apply creates missing app slugs or stages at 0%. Resume first_deploy by plan ID after approval.", m.planUploadDeploy)
+	registerTool(s, m, "gregale_apply_upload_deploy", "Deploy reviewed source and create app if planned. May incur costs. Reuse plan ID and follow gregale_wait_deployment.", false, m.applyLocalDeploy)
+	registerTool(s, m, continueFirstDeployTool, "Resume a first_deploy upload plan. Set apply only after review or approval. Repeat ID and path to verify the live release, even if private. GET may wake apps and incur costs.", false, m.continueFirstDeploy)
 }
 
 func (m *management) createSourceUpload(ctx context.Context, args createUploadArgs) (any, error) {
@@ -72,7 +74,10 @@ func (m *management) planUploadDeploy(ctx context.Context, args planUploadDeploy
 	if (args.UploadID == "") == (len(args.Files) == 0) {
 		return nil, invalid("invalid_argument", "pass either upload_id or files")
 	}
-	deployArgs := planLocalDeployArgs{uploaded: true, App: args.App, Reason: args.Reason, CreateOnly: args.CreateOnly}
+	if args.FirstDeploy && args.CreateOnly {
+		return nil, invalid("invalid_argument", "first_deploy requires a source deployment")
+	}
+	deployArgs := planLocalDeployArgs{uploaded: true, firstDeploy: args.FirstDeploy, App: args.App, Reason: args.Reason, CreateOnly: args.CreateOnly}
 	target, err := m.preflightDirectoryDeploy(ctx, deployArgs)
 	if err != nil {
 		return nil, err
@@ -81,6 +86,7 @@ func (m *management) planUploadDeploy(ctx context.Context, args planUploadDeploy
 	if err != nil {
 		return nil, err
 	}
+	deployArgs.Path = dir
 	plan, err := m.planDirDeployWithTarget(ctx, dir, deployArgs, target)
 	if err != nil {
 		m.opts.uploads.removeDir(dir)

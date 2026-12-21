@@ -9,13 +9,26 @@ import (
 
 // BuildPRPlan uses only the base revision's opt-in and synthetic fixture.
 func BuildPRPlan(base, head PRSource, attemptID, baseSHA, headSHA string) (api.PostgresMigrationRehearsalRequest, error) {
+	plan, err := BuildNamedPRPlan(base, head, attemptID, baseSHA, headSHA)
+	return plan.Request, err
+}
+
+// NamedPRPlan retains the filenames in execution order for local diagnostics.
+type NamedPRPlan struct {
+	Request   api.PostgresMigrationRehearsalRequest
+	BaseFiles []string
+	HeadFiles []string
+	Traffic   *TrafficWorkload
+}
+
+func BuildNamedPRPlan(base, head PRSource, attemptID, baseSHA, headSHA string) (NamedPRPlan, error) {
 	if base.Config == nil {
-		return api.PostgresMigrationRehearsalRequest{}, prInputError(ErrPRNotOptedIn, "repository_not_opted_in", "base", PRConfigPath,
+		return NamedPRPlan{}, prInputError(ErrPRNotOptedIn, "repository_not_opted_in", "base", PRConfigPath,
 			"To enable rehearsals, commit the rehearsal config on the app's linked production branch and refresh the base ref.")
 	}
 	baseNames, headNames, err := prMigrationNames(base, head)
 	if err != nil {
-		return api.PostgresMigrationRehearsalRequest{}, err
+		return NamedPRPlan{}, err
 	}
 	plan := api.PostgresMigrationRehearsalRequest{
 		AttemptID: attemptID, SourceDatabaseID: base.Config.SourceDatabaseID, BaseSHA: baseSHA, HeadSHA: headSHA,
@@ -23,9 +36,9 @@ func BuildPRPlan(base, head PRSource, attemptID, baseSHA, headSHA string) (api.P
 		FixtureSQL: base.Fixture, BaseSmokeSQL: base.Smoke, HeadSmokeSQL: head.Smoke,
 	}
 	if err := ValidatePlan(plan); err != nil {
-		return api.PostgresMigrationRehearsalRequest{}, prPlanError(err, plan.SourceDatabaseID, baseNames, headNames)
+		return NamedPRPlan{}, prPlanError(err, plan.SourceDatabaseID, baseNames, headNames)
 	}
-	return plan, nil
+	return NamedPRPlan{Request: plan, BaseFiles: baseNames, HeadFiles: headNames, Traffic: base.Traffic}, nil
 }
 
 func prPlanError(err error, database string, baseNames, headNames []string) error {

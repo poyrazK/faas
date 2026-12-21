@@ -2,10 +2,10 @@ from uuid import UUID
 
 import httpx
 
-from faas_sdk import FaaSClient
-from faas_sdk.preview.api.apps import get_route_health_history_entry, list_route_health_history
-from faas_sdk.preview.models import RouteHealthHistoryEntry, RouteHealthHistoryPage
-from faas_sdk.types import Unset
+from gregale import FaaSClient
+from gregale.preview.api.apps import get_route_health_history_entry, list_route_health_history
+from gregale.preview.models import RouteHealthHistoryEntry, RouteHealthHistoryPage
+from gregale.types import Unset
 
 
 def test_saved_route_health_history_requests_and_roundtrip():

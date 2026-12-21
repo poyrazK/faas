@@ -279,8 +279,8 @@ type OpsMetrics struct {
 	// start), rpc_call (vmmd Create{FromSnapshot,ColdBoot} round
 	// trip), rpc_to_running (RPC return → WAKING/COLD_BOOTING → RUNNING
 	// transition), and resume (paused warm-pool VM → RUNNING). Labelled by
-	// {app, phase} — phase is closed-set
-	// {admit_to_rpc, rpc_call, rpc_to_running, resume}. The empty-app
+	// {app, phase}, including the coordinated wake's pre_wake_* and
+	// post_wake_* phases. The empty-app
 	// sentinel is pre-instantiated for every phase value so the §12
 	// wake-latency decomposition dashboard panel surfaces a zero row
 	// from boot. Bucket set reuses the spec §6.3 wake-latency budget
@@ -293,7 +293,7 @@ type OpsMetrics struct {
 	// gateway side and to the events table (BootStarted / BootCompleted
 	// rows in pkg/sched/events.go) — exemplar attachment does NOT
 	// add a wake_id label, so cardinality stays O(autoscale-enabled
-	// apps × 4 phase values).
+	// apps × fixed phase count).
 	wakeRPCDuration *prometheus.HistogramVec
 	// gatewayDrainWaitSeconds (issue #587 / PR-A) — histogram
 	// for the per-daemon graceful-shutdown drain. Closed label
@@ -344,6 +344,13 @@ type OpsMetrics struct {
 	executionQueueDepth      prometheus.Gauge
 	executionQueueOldestWait prometheus.Gauge
 	executionWorkers         prometheus.Gauge
+	// executionRestorePath times successful restores by the start path the
+	// claim resolver chose (template restore or cold boot); its _count is the
+	// start-path counter. executionTemplateReady is 1 per configured template
+	// runtime whose last capture tick left a ready template (ADR-171 am. 2);
+	// absent when no template shape is configured.
+	executionRestorePath   *prometheus.HistogramVec
+	executionTemplateReady *prometheus.GaugeVec
 	// Managed exclusive operations use only closed source/outcome labels;
 	// no account, tenant, policy, key, or operation ID is exported.
 	exclusiveOperationAdmissions *prometheus.CounterVec
@@ -2606,8 +2613,7 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		Buckets: []float64{0.05, 0.1, 0.2, 0.3, 0.35, 0.5, 0.8, 1, 1.5, 3, 5},
 	}, []string{"app", "runner"})
 	guestInitDuration.WithLabelValues("", "")
-	// ADR-097 (P1B): schedd-side wake RPC duration histogram. Phase
-	// ∈ {admit_to_rpc, rpc_call, rpc_to_running, resume}. Bucket set is spec
+	// ADR-097 (P1B): schedd-side wake RPC duration histogram. Bucket set is spec
 	// §6.3 verbatim plus a 0.01 low-end bucket for admit_to_rpc.
 	// Empty-app sentinel rows are pre-instantiated for every phase
 	// value so the wake-latency decomposition dashboard surfaces a
@@ -2625,7 +2631,7 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 	// break the wake-latency panel that ships to day-1.
 	wakeRPCDuration := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    prefix + "_wake_rpc_duration_seconds",
-		Help:    "Wall-clock seconds for each schedd-side wake RPC phase (ADR-097). phase ∈ {pre_wake_authorize, pre_wake_environment, pre_wake_coordinate, pre_wake_transition, before_admission, lock_wait, reads, admit, post_admit, admit_to_rpc, rpc_call, rpc_to_running, resume}; app label is apps.id. pre_wake_* split an EnsureWake RPC before Engine.Wake starts: authorization, the app and admission reads, coordination, and the parked -> active claim (they also ride wake.boot_started as pre_wake_*_ms). before_admission .. post_admit split the work before the boot inputs exist: Wake's fast path, the admission gates and per-app lock, the app/deployment/runtime/snapshot reads, placement plus the instance admission insert, and the reads and writes after admission (they also ride wake.boot_started as pre_rpc_*_ms). admit_to_rpc covers the boot inputs → vmmd RPC start window. rpc_call covers the vmmd Create{FromSnapshot,ColdBoot} round trip. rpc_to_running covers the RPC return → WAKING/COLD_BOOTING → RUNNING transition. resume covers vmmd's in-place warm-pool resume. wake_id is attached as a prometheus.Exemplar on each observation so operators can join to gateway_wake_latency_seconds and to the events table. Bucket set reuses spec §6.3 verbatim with a 0.01 low-end bucket for admit_to_rpc.",
+		Help:    "Wall-clock seconds for each schedd-side wake RPC phase (ADR-097). phase ∈ {pre_wake_authorize, pre_wake_environment, pre_wake_coordinate, pre_wake_transition, before_admission, lock_wait, reads, admit, post_admit, admit_to_rpc, rpc_call, rpc_to_running, resume, post_wake_verify, post_wake_complete}; app label is apps.id. pre_wake_* split an EnsureWake RPC before Engine.Wake starts: authorization, the app and admission reads, coordination, and the parked -> active claim (they also ride wake.boot_started as pre_wake_*_ms). before_admission .. post_admit split the work before the boot inputs exist: Wake's fast path, the admission gates and per-app lock, the app/deployment/runtime/snapshot reads, placement plus the instance admission insert, and the reads and writes after admission (they also ride wake.boot_started as pre_rpc_*_ms). admit_to_rpc covers the boot inputs → vmmd RPC start window. rpc_call covers the vmmd Create{FromSnapshot,ColdBoot} round trip. rpc_to_running covers the RPC return → WAKING/COLD_BOOTING → RUNNING transition. resume covers vmmd's in-place warm-pool resume. For successful parked app activations, post_wake_verify covers lifecycle rechecks and result assembly. post_wake_complete covers the completion attempt, including any immediate webhook relay and audit. wake_id is attached as a prometheus.Exemplar on each observation so operators can join to gateway_wake_latency_seconds and to the events table. Bucket set reuses spec §6.3 verbatim with a 0.01 low-end bucket for admit_to_rpc.",
 		Buckets: []float64{0.01, 0.05, 0.1, 0.2, 0.35, 0.5, 0.8, 1, 1.5, 3, 5},
 	}, []string{"app", "phase"})
 	for _, phase := range []string{"pre_wake_authorize", "pre_wake_environment", "pre_wake_coordinate", "pre_wake_transition", "before_admission", "lock_wait", "reads", "admit", "post_admit"} {
@@ -2635,6 +2641,8 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 	wakeRPCDuration.WithLabelValues("", "rpc_call")
 	wakeRPCDuration.WithLabelValues("", "rpc_to_running")
 	wakeRPCDuration.WithLabelValues("", "resume")
+	wakeRPCDuration.WithLabelValues("", "post_wake_verify")
+	wakeRPCDuration.WithLabelValues("", "post_wake_complete")
 	// Issue #470 / PR C / ADR-074: wake tier mix counter.
 	wakeSnapshotTier := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: prefix + "_wake_snapshot_tier_total",
@@ -2691,6 +2699,15 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		Name: prefix + "_execution_workers",
 		Help: "Configured bounded disposable-execution dispatch workers.",
 	})
+	executionRestorePath := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    prefix + "_execution_restore_seconds",
+		Help:    "Successful disposable execution restores in seconds, labelled by admitted runtime and start path {template, cold_boot}. The count is how many runs started on each path.",
+		Buckets: []float64{0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10, 30},
+	}, []string{"runtime", "path"})
+	executionTemplateReady := prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: prefix + "_execution_template_ready",
+		Help: "1 when this node's last template tick left a ready code-run template for the runtime, else 0. Only configured template runtimes export a series.",
+	}, []string{"runtime"})
 	executionRuntimes := []string{"node22", "node24", "python312", "python313", "unknown"}
 	executionStatuses := []string{"succeeded", "failed", "timed_out", "out_of_memory", "cancelled", "unknown"}
 	executionPhases := []string{"restore", "execute", "teardown", "finalize"}
@@ -2707,6 +2724,9 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 			executionFailures.WithLabelValues(runtime, reason)
 		}
 		executionOutputBytes.WithLabelValues(runtime)
+		for _, path := range []string{ExecutionStartTemplate, ExecutionStartColdBoot} {
+			executionRestorePath.WithLabelValues(runtime, path)
+		}
 	}
 	for _, outcome := range []string{"ok", "error"} {
 		executionSweeps.WithLabelValues(outcome)
@@ -4101,7 +4121,7 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		queue.bindingBlockedLanes, queue.bindingBlockedAgeSeconds,
 		delayedTasks.dispatchTotal, delayedTasks.scheduleLagSeconds,
 		cronDelivery.deliveryTotal, cronDelivery.scheduleLagSeconds,
-		ops, dur, watchdogKills, warmSnapshotErrors, warmPoolSize, warmPoolResumeTotal, frozenFreezeTotal, frozenThawTotal, frozenFastPathSkipped, frozenThawTickets, ownerCacheTotal, frozenParksTotal, frozenCompressTotal, frozenInstances, warmupErrors, livenessRestarts, workloadOOMKills, serviceReplicaStatus, serviceRolloutHandoffPhaseDuration, daemonRestartCount, daemonBuildInfo, daemonUptimeSeconds, daemonReady, daemonReadyReason, faasDeployVersion, bridgeFramingTotal, guestInitDuration, wakeSnapshotTier, wakeColdReason, executionActive, executionTotal, executionPhaseDuration, executionFailures, executionOutputBytes, executionSweeps, executionQueueDepth, executionQueueOldestWait, executionWorkers, wakeFailure, wakeLatency, guestTailSeconds, guestTailFailedTotal, tailCapReached, evictedPriority, evictionFiredTotal, eventsWriteFail, auditWriteFail, cveCheckTotal, cvesOpenTotal,
+		ops, dur, watchdogKills, warmSnapshotErrors, warmPoolSize, warmPoolResumeTotal, frozenFreezeTotal, frozenThawTotal, frozenFastPathSkipped, frozenThawTickets, ownerCacheTotal, frozenParksTotal, frozenCompressTotal, frozenInstances, warmupErrors, livenessRestarts, workloadOOMKills, serviceReplicaStatus, serviceRolloutHandoffPhaseDuration, daemonRestartCount, daemonBuildInfo, daemonUptimeSeconds, daemonReady, daemonReadyReason, faasDeployVersion, bridgeFramingTotal, guestInitDuration, wakeSnapshotTier, wakeColdReason, executionActive, executionTotal, executionPhaseDuration, executionFailures, executionOutputBytes, executionSweeps, executionQueueDepth, executionQueueOldestWait, executionWorkers, executionRestorePath, executionTemplateReady, wakeFailure, wakeLatency, guestTailSeconds, guestTailFailedTotal, tailCapReached, evictedPriority, evictionFiredTotal, eventsWriteFail, auditWriteFail, cveCheckTotal, cvesOpenTotal,
 		writeRedirectTotal, writeRedirectLatency,
 		auditWriteDur, cronFireNowDispatchDur, accountOrgMismatch, requestFailures, requestTotal, stripePushDur, paddlePushDur, polarPushDur,
 		buildDur, buildQueueWait, buildCacheOutcome, builderWarmRestoreTotal,
@@ -4411,7 +4431,7 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 	commonCollectors = append(commonCollectors, requestTelemetryRecorded)
 	requestTelemetryReceivedRequests := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: prefix + "_request_telemetry_received_requests_total",
-		Help: "Requests apid accepted for good from gateway request telemetry, by the gateway's node_id: rows inserted, rows whose plan keeps no telemetry, and rows the debugger ingest cap turned away (all counted toward usage and analytics). Rows apid asks the gateway to retry, and invalid rows, are not counted; a row resent after its answer was lost counts again, so this can read slightly high. Compare with gateway_requests_total by node_id: unlike the gateway's own shipped counter it survives gateway restarts, whose final drain ships after the last scrape. Single-registry: only apid increments.",
+		Help: "Requests apid accepted for good from gateway request telemetry, by the node_id of the instance that served the request (unknown when the gateway answered without one; not the gateway that shipped the row): rows inserted, rows whose plan keeps no telemetry, and rows the debugger ingest cap turned away (all counted toward usage and analytics). Rows apid asks the gateway to retry, and invalid rows, are not counted; a row resent after its answer was lost counts again, so this can read slightly high. Compare its sum with sum(gateway_requests_total{app!=\"-\"}), not per node: unlike the gateway's own shipped counter it survives gateway restarts, whose final drain ships after the last scrape. Single-registry: only apid increments.",
 	}, []string{"node_id"})
 	commonCollectors = append(commonCollectors, requestTelemetryReceivedRequests)
 	// ADR-127 PR-D: gatewayd-public OTel spans writer ingest
@@ -5162,6 +5182,8 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		executionQueueDepth:                schedd,
 		executionQueueOldestWait:           schedd,
 		executionWorkers:                   schedd,
+		executionRestorePath:               schedd,
+		executionTemplateReady:             schedd,
 		wakeRPCDuration:                    schedd,
 		serviceRolloutHandoffPhaseDuration: schedd,
 		workerRecovery.apps:                schedd,
@@ -5704,6 +5726,8 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		executionQueueDepth:                        executionQueueDepth,
 		executionQueueOldestWait:                   executionQueueOldestWait,
 		executionWorkers:                           executionWorkers,
+		executionRestorePath:                       executionRestorePath,
+		executionTemplateReady:                     executionTemplateReady,
 		exclusiveOperationAdmissions:               exclusiveOperationAdmissions,
 		exclusiveOperationDispatches:               exclusiveOperationDispatches,
 		exclusiveOperationRenewals:                 exclusiveOperationRenewals,
@@ -6847,8 +6871,8 @@ func (m *OpsMetrics) GuestInitDuration(app, runner string) prometheus.Observer {
 }
 
 // WakeRPCDuration (ADR-097, P1B) returns the {(app, phase)}-labeled
-// histogram observer for schedd-side wake-phase duration. phase is
-// the closed set {admit_to_rpc, rpc_call, rpc_to_running, resume}; callers
+// histogram observer for schedd-side wake-phase duration. Callers use
+// the closed set of phases registered with the histogram above and
 // attach wake_id as a prometheus.Exemplar via ObserveWithExemplar
 // on the returned observer. The accessor is nil-safe — returns nil
 // on a nil receiver so Engine unit tests that construct the engine
@@ -11458,4 +11482,36 @@ func (m *OpsMetrics) ObserveIssueEvent(outcome string) {
 		return
 	}
 	m.issueEventsRecorded.WithLabelValues(outcome).Inc()
+}
+
+// Execution start paths: the closed path label of
+// <prefix>_execution_restore_seconds.
+const (
+	ExecutionStartTemplate = string(api.ExecutionStartPathTemplate)
+	ExecutionStartColdBoot = string(api.ExecutionStartPathColdBoot)
+)
+
+// ObserveExecutionRestore records one successful restore and the start path
+// the claim resolver chose. Unknown paths are dropped.
+func (m *OpsMetrics) ObserveExecutionRestore(runtime, path string, duration time.Duration) {
+	if m == nil || m.executionRestorePath == nil || duration < 0 {
+		return
+	}
+	if path != ExecutionStartTemplate && path != ExecutionStartColdBoot {
+		return
+	}
+	m.executionRestorePath.WithLabelValues(normalizeExecutionRuntimeLabel(runtime), path).Observe(duration.Seconds())
+}
+
+// SetExecutionTemplateReady reports whether this node holds a ready code-run
+// template for runtime after the latest capture tick.
+func (m *OpsMetrics) SetExecutionTemplateReady(runtime string, ready bool) {
+	if m == nil || m.executionTemplateReady == nil {
+		return
+	}
+	value := 0.0
+	if ready {
+		value = 1
+	}
+	m.executionTemplateReady.WithLabelValues(normalizeExecutionRuntimeLabel(runtime)).Set(value)
 }

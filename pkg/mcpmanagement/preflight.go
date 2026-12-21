@@ -14,10 +14,14 @@ type preflightCheck struct {
 }
 
 type preflightArgs struct {
+	Compact     bool   `json:"compact,omitempty" jsonschema:"Group checks by status, keeping each reason and all review inputs."`
 	App         string `json:"app"`
 	Project     string `json:"project,omitempty"`
 	Environment string `json:"environment,omitempty"`
 	Operation   string `json:"operation,omitempty" jsonschema:"Operation to preview: deploy (default), restart, scale or env_change"`
+	Image       string `json:"image,omitempty" jsonschema:"Digest-pinned OCI image to carry into deployment review. Use without repo or commit_sha."`
+	Repo        string `json:"repo,omitempty" jsonschema:"Bound GitHub repository for a production configuration check, with commit_sha"`
+	CommitSHA   string `json:"commit_sha,omitempty" jsonschema:"Full lowercase commit SHA for a production configuration check, with repo"`
 }
 
 func (m *management) preflightOperation(ctx context.Context, args preflightArgs) (any, error) {
@@ -28,16 +32,25 @@ func (m *management) preflightOperation(ctx context.Context, args preflightArgs)
 	if !api.ValidAppOperation(operation) {
 		return nil, invalid("invalid_argument", "operation must be deploy, restart, scale or env_change")
 	}
-	return m.preflightForOperation(ctx, appArgs{App: args.App, Project: args.Project, Environment: args.Environment}, operation)
+	if args.Image != "" && (operation != "deploy" || args.Repo != "" || args.CommitSHA != "" || len(args.Image) > 512 || !immutableImage.MatchString(args.Image)) {
+		return nil, invalid("invalid_argument", "provide a digest-pinned image for deploy without repo or commit_sha")
+	}
+	if args.Repo != "" || args.CommitSHA != "" {
+		if operation != "deploy" || args.Environment != "" || args.Project != "" || len(args.Repo) > 200 || !sourceRepository.MatchString(args.Repo) || !api.ValidSourceConfigurationCommit(args.CommitSHA) {
+			return nil, invalid("invalid_argument", "committed production configuration requires deploy, app, repo and a full commit_sha")
+		}
+	}
+	return m.preflightForOperation(ctx, appArgs{App: args.App, Project: args.Project, Environment: args.Environment}, operation,
+		deployCandidate{Image: args.Image, Repo: args.Repo, Commit: args.CommitSHA}, args.Compact)
 }
 
 // preflight deliberately probes only reads. Successful reads cannot establish
 // mutation authorization, native qualification, source access or approval.
 func (m *management) preflight(ctx context.Context, args appArgs) (any, error) {
-	return m.preflightForOperation(ctx, args, "deploy")
+	return m.preflightForOperation(ctx, args, "deploy", deployCandidate{}, false)
 }
 
-func (m *management) preflightForOperation(ctx context.Context, args appArgs, operation string) (any, error) {
+func (m *management) preflightForOperation(ctx context.Context, args appArgs, operation string, candidate deployCandidate, compact bool) (any, error) {
 	app, env, err := m.appEnvironment(ctx, args.App, args.Project, args.Environment, false)
 	if err != nil {
 		return nil, err
@@ -89,12 +102,12 @@ func (m *management) preflightForOperation(ctx context.Context, args appArgs, op
 	}
 	checks["release_review"] = readPreflightCheck(err)
 	checks["direct_release"] = preflightCheck{"unknown", "requires_native_admission"}
-	if err == nil && review.Protected {
+	if env.Protected || err == nil && review.Protected {
 		checks["direct_release"] = preflightCheck{"blocked", "protected_environment_requires_promotion"}
 	}
-	_, err = m.contextResourceValue(ctx, args, "health")
+	health, err := m.contextResourceValue(ctx, args, "health")
 	checks["scoped_health"] = readPreflightCheck(err)
-	_, err = m.getOperationalSummary(ctx, args)
+	operations, err := m.getOperationalSummary(ctx, args)
 	checks["scoped_operations"] = readPreflightCheck(err)
 	_, err = m.getRouteBudgets(ctx, args)
 	checks["environment_route_budgets"] = readPreflightCheck(err)
@@ -121,12 +134,53 @@ func (m *management) preflightForOperation(ctx context.Context, args appArgs, op
 		checks["native_admission"] = readPreflightCheck(nativeErr)
 		checks["api_write_authorization"] = readPreflightCheck(nativeErr)
 	}
-	return map[string]any{
+	result := map[string]any{
 		"app_id": app.ID, "scope": normalizedScope(args.Environment), "project_id": env.ProjectID, "environment_id": env.ID,
 		"checked_at": time.Now().UTC(), "basis": "sequential_read_probes", "checks": checks,
 		"operation": operation, "authorization_preview": preview,
-		"limitations": "Native authorization is an operation-specific snapshot, not an admission reservation. Other passed reads establish response compatibility. No plans, source reviews, approvals, probes, or writes were performed. Apply rechecks authorization, quotas, protection and current state. Durable status does not verify future disk writes or restart recovery.",
-	}, nil
+		"limitations": "Native authorization is an operation-specific snapshot. Passed reads establish response compatibility. No plans, approvals, runtime probes or writes were performed. Image availability and build success remain unverified. Apply rechecks authorization, quotas, protection and current state. Durable status does not verify future disk writes or restart recovery.",
+	}
+	var config *api.SourceConfigurationPreflight
+	if candidate.Repo != "" {
+		report, err := m.client.ReviewSourceConfiguration(ctx, args.App, candidate.Repo, candidate.Commit)
+		if err != nil || report.AppID != app.ID {
+			report = api.SourceConfigurationPreflight{AppID: app.ID, App: args.App, Scope: api.DefaultEnvScope,
+				CommitSHA: candidate.Commit, Status: api.SourceConfigurationUnknown, Checks: []api.SourceConfigurationCheck{
+					{Kind: "source", Status: api.SourceConfigurationUnknown, NextAction: "Retry the check after confirming repository and configuration access."},
+				}}
+		}
+		result["configuration_preflight"] = report
+		config = &report
+		result["limitations"] = "Configuration preflight checks declared metadata for the specified commit. It includes no secret values, runtime probes, approvals, or writes. Native admission and runtime verification are separate checks."
+	}
+	if operation == "deploy" {
+		h, _ := health.(api.AppHealthResponse)
+		ops, _ := operations.(api.AppOperationalSummary)
+		assessment, err := m.assessDeploy(ctx, args, app, env, candidate, deployEvidence{
+			checks: checks, review: review, health: h, operations: ops, preview: preview, config: config,
+		})
+		if err != nil {
+			return nil, err
+		}
+		result["deployment_readiness"] = assessment
+		result["checked_at"] = time.Now().UTC()
+	}
+	if compact {
+		// Group only the final projection. Admission and digest computation
+		// above always use the complete evidence.
+		grouped := make(map[string]map[string]string)
+		for name, check := range checks {
+			if grouped[check.Status] == nil {
+				grouped[check.Status] = make(map[string]string)
+			}
+			grouped[check.Status][name] = check.Reason
+		}
+		result["compact"], result["checks"] = true, grouped
+		if config == nil {
+			result["limitations"] = "Read snapshot only. No plan, approval or write. Build, image availability, runtime and durability remain unverified. Apply rechecks admission."
+		}
+	}
+	return result, nil
 }
 
 func validOperationPreview(p api.AppOperationPreview, appID, projectID, envID, scope, operation string) bool {

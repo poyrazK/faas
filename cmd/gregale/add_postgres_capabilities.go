@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/postgressetup"
 )
 
 // addPostgresCapabilities is the subset of the API client add postgres reads.
@@ -23,7 +24,7 @@ type addPostgresCapabilities interface {
 func addPostgresUnsupported(ctx context.Context, client addPostgresCapabilities, region, access, availability, serviceClass string, creating bool) error {
 	replicaOnlyCreate := creating && access == "replica_only"
 	if creating {
-		if err := validateAddPostgresCreateAccess(access, serviceClass); err != nil {
+		if err := postgressetup.ValidateCreateAccess(access, serviceClass); err != nil {
 			return err
 		}
 	}
@@ -41,25 +42,11 @@ func addPostgresUnsupported(ctx context.Context, client addPostgresCapabilities,
 		}
 		return nil //nolint:nilerr // Preserve the server-side validation fallback for existing modes.
 	}
-	if err := validateAddPostgresRegionAccess(capabilities, region, access, creating); err != nil {
+	if err := postgressetup.ValidateRegionAccess(capabilities, region, access, creating); err != nil {
 		return err
 	}
 	if creating && len(capabilities.Availability) > 0 && !slices.Contains(capabilities.Availability, availability) {
 		return fmt.Errorf("--availability %s is not available in region %s; available: %s", availability, region, strings.Join(capabilities.Availability, ", "))
-	}
-	return nil
-}
-
-func validateAddPostgresCreateAccess(access, serviceClass string) error {
-	if access == "replica_only" && serviceClass != "production" {
-		return fmt.Errorf("--access replica_only requires --class production when creating a database")
-	}
-	return nil
-}
-
-func validateAddPostgresRegionAccess(capabilities api.ManagedPostgresCapabilities, region, access string, creating bool) error {
-	if (len(capabilities.CredentialAccess) > 0 || creating && access == "replica_only") && !slices.Contains(capabilities.CredentialAccess, access) {
-		return fmt.Errorf("--access %s is not available in region %s. Available modes are %s", access, region, strings.Join(capabilities.CredentialAccess, ", "))
 	}
 	return nil
 }

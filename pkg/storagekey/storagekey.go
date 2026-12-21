@@ -81,10 +81,24 @@ func SandboxLayerForArch(arch string) string {
 	return "base/sandbox-layer-v1-" + arch + ".ext4"
 }
 
+// PostgresDatabaseTaskLayerForArch is where imaged publishes the platform
+// database task layer: drive1 holding only guest-init's app task marker and
+// a placeholder app manifest, with no customer code (ADR-20261204214006 §5).
+func PostgresDatabaseTaskLayerForArch(arch string) string {
+	return "base/postgres-database-task-layer-v1-" + arch + ".ext4"
+}
+
 // AppLayer is the key of a per-app drive1 ext4 layer:
 // apps/<slug>/<deploymentID>.ext4.
 func AppLayer(slug, deploymentID string) string {
 	return "apps/" + slug + "/" + deploymentID + ".ext4"
+}
+
+// AppBuildImage is the key of the OCI image archive a build keeps for the
+// services that read it as a service:<name> context (ADR-20261209221722):
+// apps/<slug>/<deploymentID>.oci.tar, beside the app layer.
+func AppBuildImage(slug, deploymentID string) string {
+	return "apps/" + slug + "/" + deploymentID + ".oci.tar"
 }
 
 // AppSidecarLayer is the key of one sidecar's ext4 layer (issue #463 /
@@ -99,6 +113,13 @@ func AppSidecarLayer(slug, deploymentID, sidecarName string) string {
 // predate deployments.rootfs_key: layers/<deploymentID>.ext4.
 func Layer(deploymentID string) string {
 	return "layers/" + deploymentID + ".ext4"
+}
+
+// ExecutionMarkerLayer is the platform drive1 of a standard-profile code run
+// (ADR-171): layers/run-<runtime>.ext4, holding only the execution marker
+// that tells guest-init to serve the one-shot executor. imaged publishes it.
+func ExecutionMarkerLayer(runtime string) string {
+	return "layers/run-" + runtime + ".ext4"
 }
 
 // JobLayer is the key of a materialized job image: jobs/<jobID>.ext4.
@@ -393,4 +414,9 @@ func SandboxImageIdentity(imageKey string) string {
 // UUID.
 func SandboxScreenshot(accountID, sandboxID, actionID string) string {
 	return "sandbox-screenshots/" + accountID + "/" + sandboxID + "/" + actionID + ".jpg"
+}
+
+// SandboxPDF is where a pdf action's kept PDF lives (ADR-20261208072512 §3).
+func SandboxPDF(accountID, sandboxID, actionID string) string {
+	return "sandbox-pdfs/" + accountID + "/" + sandboxID + "/" + actionID + ".pdf"
 }

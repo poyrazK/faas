@@ -99,6 +99,100 @@ and [ADR-432](adr/432-event-workflow-starts.md). Independent workflow admission
 and its upgrade requirements are recorded in
 [ADR-648](adr/648-independent-workflow-event-routing.md).
 
+## Platform events
+
+For a hosted agent, [subscribe a conversation thread](agent-event-subscriptions.md#subscribe-to-platform-events)
+to selected production events. Gregale delivers matches directly to the
+agent inbox. The thread has its own receipt history and needs no HTTP handler.
+
+Gregale publishes events about your own resources to your event bus, from
+`gregale.*` sources, so a subscription or a stored workflow can react to them
+without a webhook receiver
+([ADR-20261207230000](adr/20261207230000-platform-events-on-the-event-bus.md)):
+
+| Source | Type | When | `data` |
+|---|---|---|---|
+| `gregale.deployments` | `deployment.live`, `deployment.failed` | A deployment starts serving, or fails | `app_id`, `deployment_id`, `environment`, `status`; `error_code` on failure |
+| `gregale.deployments` | `rollout.completed`, `rollout.aborted` | A rollout reaches 100% or is aborted. A deploy without a canary also completes its rollout when it goes live | `app_id`, `deployment_id`, `environment`, `rollout_state`, `traffic_percent` |
+| `gregale.builds` | `build.succeeded`, `build.failed` | A build finishes | `app_id`, `deployment_id`, `build_id`, `status`; `failure_class` on failure |
+| `gregale.apps` | `app.parked`, `app.woken` | An app finishes parking or waking | `app_id`, `transition_id` |
+| `gregale.jobs` | `job.run_finished` | A job run reaches `succeeded`, `failed`, `cancelled` or `dead_letter` | `job_id`, `run_id`, `status`, `tasks_succeeded`, `tasks_failed`, `tasks_cancelled` |
+| `gregale.issues` | `issue.created`, `issue.regressed`, `issue.resolved`, `issue.reopened`, `issue.ignored`, `issue.assigned` | An issue opens, regresses, changes state or is assigned | `app_id`, `issue_id`, `environment`; `regression_count`, `state`, `fixed_deployment_id`, `assignee_account_id` or `assignee_team_id` where they apply; on `issue.resolved`, `linked_customers` (each linked customer's tenant `id` and `external_ref`, and `auth_app_id` and `auth_org_id` when the customer is an Auth organization) when the issue has any |
+| `gregale.product` | `product.customer.created`, `product.customer.plan_changed`, `product.customer.trial_converted`, `product.customer.trial_fell_back` | A Product Control customer is added, changes plan, or their trial ends | `app_id`, `tenant_id`, `plan`; `previous_plan`, `revision`, `trial` where they apply |
+| `gregale.product` | `product.customer.payment_method_saved`, `product.customer.payment_method_removed`, `product.customer.suspended`, `product.customer.unsuspended` | A customer's payment method or suspension changes | `app_id`, `tenant_id` |
+| `gregale.product` | `product.customer.overdue_blocked`, `product.customer.overdue_unblocked` | An overdue invoice blocks a customer, or the block lifts | `app_id`, `tenant_id`, `document_id`; `due_at` when blocked |
+| `gregale.alerts` | `alert.opened`, `alert.resolved` | An alert rule fires or recovers | `rule_id`, `episode_id`, `opened_at`; `app_id`, `metric`, `resolved_at` where they apply |
+| `gregale.budgets` | `budget.threshold_crossed`, `budget.stopped` | A financial budget crosses a threshold, or stops work | `policy_id`, `revision`, `period_start`; `threshold_millicents`, or `period_end` and `resume_rule` |
+| `gregale.postgres` | `postgres.ready`, `postgres.failed`, `postgres.deleted` | A managed database becomes ready (after it is created, and again after each change such as a resize; `previous_state` tells them apart), fails or is deleted | `database_id`, `state`, `previous_state`; `error_code` on failure |
+| `gregale.domains` | `domain.verified`, `domain.certificate_issued`, `domain.certificate_failed` | A custom domain verifies, or its certificate is issued or fails | `app_id`, `domain`; `cert_expires_at` when issued |
+| `gregale.email` | `email.delivered`, `email.bounced`, `email.complained`, `email.deferred`, `email.expired`, `email.suppressed` | A recipient of a message sent with [Gregale email](email.md) is accepted by the receiving server, bounces, complains, is deferred for a retry, expires undelivered or is skipped as suppressed | `message_id`, `recipient_id`, `domain`; `code` (a machine code such as `dsn_5.1.1` or `smtp_450`) when there is one |
+| `gregale.sandboxes` | `sandbox.ready`, `sandbox.paused`, `sandbox.resumed`, `sandbox.ended` | A sandbox first becomes ready (a fork too), pauses, resumes, or closes, expires or fails. The idle freeze between calls publishes nothing | `sandbox_id`, `labels`; `kind`, `preset`, `forked_from`, or `state` and `outcome_code` when it ends |
+| `gregale.sandboxes` | `sandbox.job.finished`, `sandbox.action.finished`, `sandbox.recording.finished` | A sandbox job succeeds, fails or is cancelled; an action finishes; a browser recording finishes | `sandbox_id`, `labels`; `job_id`, `state`, `exit_code`, `signal`, `failure_code`, `failure_phase`; `action_id`, `kind`, `exit_code`; or `recording_id` |
+| `gregale.sandboxes` | `sandbox.pipeline.finished`, `sandbox.pipeline.superseded`, `sandbox.pipeline.budget_exceeded`, `sandbox.stage.retry_scheduled` | A pipeline ends, is superseded, exceeds budget or schedules a retry | `app_id`, `workflow_name`, `run_id`, `generation` and [outcome or retry metadata](account-webhooks-preview-events.md#sandbox-events) |
+| `gregale.ai` | `ai.customer_limit_threshold`, `ai.customer_limit_reached` | A customer's AI gateway use first reaches 80% of a daily limit, or its first call of the UTC day is refused by one. Each at most once per integration, customer, day and limit | `integration_id`, `tenant_id`, `usage_date`, `limit` (`tokens` or `cost`); `percent` on the threshold |
+| `gregale.analytics` | `cohort.entered`, `cohort.left` | A refresh of an [analytics cohort](flags.md#target-a-cohort) with events on adds or removes a customer. The first computation, and turning events on, publish nothing | `cohort_id`, `cohort` (key), `tenant_id` |
+| `gregale.analytics` | `cohort.changed` | One refresh changed more than 1,000 members: the first 1,000 changes publish as above, then this summary | `cohort_id`, `cohort`, `entered`, `left`, `published`, `truncated` |
+| `gregale.storage` | `object.created`, `object.removed` | See [object storage events](object-storage.md#events-and-notifications) | |
+
+`environment` is `production` for production deployments and issues,
+otherwise their scope. An event of a project environment's deployment, build,
+issue or domain goes only to that environment's subscriptions, and only
+production events start workflows. A domain bound to the production
+environment counts as production. A stage deployment, build or issue whose
+scope matches no project environment publishes nothing. An app's events stay
+inside its company.
+
+```yaml
+event_triggers:
+  - source: gregale.deployments
+    type: deployment.failed
+```
+
+Platform events follow three rules:
+
+- **Kept only when received.** The bus stores an event only when a subscription or
+  workflow receives it at the moment it is published. A matching agent thread
+  stores its own receipt independently of bus retention. A subscription created
+  later cannot replay or backfill platform events nobody received.
+- **Not counted.** Platform events do not count toward your plan's retained
+  event limits or publish rate.
+- **IDs and small facts.** `data` carries resource identifiers (IDs, and a
+  custom domain's hostname), the new state and short codes, never people's
+  names, email or postal addresses, or text a person wrote such as issue
+  titles or alert rule names. Read the rest from the API with the IDs.
+  The one exception is `gregale.sandboxes`: its events carry the sandbox's
+  `labels`, so a receiver can route by them without a lookup. Keep secrets
+  and personal data out of sandbox labels.
+
+Each transition is a new event with its own `id`: a deployment that goes live
+again after a rollback publishes a second `deployment.live`. You cannot publish
+to a `gregale.*` source yourself. Outbound webhooks for the same changes are
+unchanged.
+
+### Start from a starter
+
+Six stored workflow starters react to platform events without handler code.
+Each step calls the provider through an
+[outbound integration](outbound-integrations.md):
+
+```sh
+gregale workflow stored init --list
+gregale workflow stored init --template deploy-failed-slack
+```
+
+| Starter | Reacts to | Calls |
+|---|---|---|
+| `deploy-failed-slack` | `gregale.deployments` `deployment.failed` | Slack `chat.postMessage` |
+| `deploy-failed-github-issue` | `gregale.deployments` `deployment.failed` | GitHub: create an issue |
+| `alert-incident-io` | `gregale.alerts` `alert.*` | incident.io HTTP alert source: fire on `alert.opened`, resolve on `alert.resolved` |
+| `budget-stop-incident-io` | `gregale.budgets` `budget.stopped` | incident.io HTTP alert source |
+| `customer-lifecycle-slack` | `gregale.product` `product.customer.*` | Slack `chat.postMessage` |
+| `issue-resolved-notify-customers` | `gregale.issues` `issue.resolved` | Your Auth app: mail each linked customer organization's owners and admins ([customer updates](application-auth.md#customer-updates)) |
+
+Each starter's README covers the integration setup, and its scenarios simulate
+sample events before you publish
+([stored workflow authoring](stored-workflow-authoring.md)).
+
 ## Internal event subscriptions
 
 Applications can subscribe to events published through Gregale's internal

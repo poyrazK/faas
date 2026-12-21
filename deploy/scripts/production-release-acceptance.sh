@@ -307,17 +307,26 @@ verify_app_policy_controls() {
 
 	# Consumer auth is an independent gateway gate. Verify anonymous traffic is
 	# rejected in required mode, then restore the original optional mode.
-	# Required mode belongs to the internal API consumers capability (rc.302).
-	if capability_released api-consumers; then
-		set_app_policy "$slug" "$receipt" --consumer-auth-mode required
+	# Required mode belongs to the flag-customers capability (rc.302,
+	# ADR-20261210122852 amendment 2).
+	# An apid of the previous release does not know flag-customers, so never
+	# lists it hidden, and refuses required mode by api-consumers: that refusal
+	# skips the check as well.
+	if ! capability_released flag-customers; then
+		echo "consumer auth check skipped: flag-customers is not released to the acceptance account" >&2
+	elif ! set_app_policy "$slug" "$receipt" --consumer-auth-mode required 2>"$workdir/consumer-auth.err"; then
+		if ! grep -q capability_not_released "$receipt" "$workdir/consumer-auth.err"; then
+			cat "$receipt" "$workdir/consumer-auth.err" >&2
+			return 1
+		fi
+		echo "consumer auth check skipped: apid has not released consumer auth to the acceptance account" >&2
+	else
 		jq -e '.consumer_auth_mode == "required"' "$receipt" >/dev/null
 		wait_for_http_status "${app_url%/}/" 401 "$headers" "$body"
 		jq -e '.code == "consumer_key_required"' "$body" >/dev/null
 		set_app_policy "$slug" "$receipt" --consumer-auth-mode optional
 		jq -e '.consumer_auth_mode == "optional"' "$receipt" >/dev/null
 		wait_for_http_status "${app_url%/}/" 200 "$headers" "$body"
-	else
-		echo "consumer auth check skipped: api-consumers is not released to the acceptance account" >&2
 	fi
 
 	# Toggle the plan-enabled transport/telemetry settings together and read

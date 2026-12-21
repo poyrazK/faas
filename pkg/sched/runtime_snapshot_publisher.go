@@ -164,6 +164,7 @@ func (p *RuntimeSnapshotPublisher) PublishRuntimeSnapshot(ctx context.Context, p
 		MemoryMB:            entry.Identity.MemoryMB,
 		EphemeralDiskMB:     entry.Identity.EphemeralDiskMB,
 		FormatVersion:       entry.Identity.FormatVersion,
+		NodeID:              entry.Identity.NodeID,
 		StorageKey:          entry.StorageKey,
 		SnapshotDigest:      entry.SnapshotDigest,
 		MemBytes:            entry.MemBytes,

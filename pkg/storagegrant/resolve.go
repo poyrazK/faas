@@ -104,10 +104,16 @@ func Resolve(key string) Subject {
 		if build, ok := strings.CutSuffix(rest, ".tar.gz"); ok && canonicalUUID(build) {
 			return Subject{Class: ClassBuild, ID: build}
 		}
-	case "sandbox-screenshots":
+	case "sandbox-screenshots", "sandbox-pdfs":
+		// <account>/<session>/<action>.jpg, or .pdf for a pdf action's kept
+		// copy (ADR-20261208072512 §3).
+		ext := ".jpg"
+		if top == "sandbox-pdfs" {
+			ext = ".pdf"
+		}
 		parts := strings.Split(rest, "/")
 		if len(parts) == 3 && canonicalUUID(parts[0]) && canonicalUUID(parts[1]) {
-			if action, ok := strings.CutSuffix(parts[2], ".jpg"); ok && canonicalUUID(action) {
+			if action, ok := strings.CutSuffix(parts[2], ext); ok && canonicalUUID(action) {
 				return Subject{Class: ClassSandboxAccount, ID: parts[0]}
 			}
 		}

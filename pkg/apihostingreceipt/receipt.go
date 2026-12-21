@@ -68,9 +68,29 @@ type SmokeResult struct {
 	// candidate (ADR-20261122220000); absent when the app has no contract or
 	// the capability is not released to it.
 	VerificationContract *verifycontract.Report `json:"verification_contract,omitempty"`
+	PreviewResponseCheck *PreviewResponseCheck  `json:"preview_response_check,omitempty"`
 	// MCPContract is the tool contract gate's check of a listed MCP
 	// server's candidate (ADR-20261127191645); absent for other apps.
 	MCPContract *MCPContractReport `json:"mcp_contract,omitempty"`
+}
+
+// PreviewResponseCheck identifies the chosen GET in the verification report.
+// Only the app-relative path without a query is retained.
+type PreviewResponseCheck struct {
+	Name      string                  `json:"name"`
+	Path      string                  `json:"path,omitempty"`
+	CheckedAt time.Time               `json:"checked_at"`
+	Failure   *PreviewResponseFailure `json:"failure,omitempty"`
+}
+
+// PreviewResponseFailure contains the correlation metadata for a proven
+// failed response. The parent identity prevents a recreated app from
+// gaining access to a previous app's request evidence.
+type PreviewResponseFailure struct {
+	ParentAppID string `json:"parent_app_id"`
+	RequestID   string `json:"request_id"`
+	TraceID     string `json:"trace_id"`
+	LatencyMS   int    `json:"latency_ms"`
 }
 
 // MCPContractReport is a candidate's comparison with the MCP tool contract

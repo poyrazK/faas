@@ -568,7 +568,12 @@ type ServiceReliabilityPolicy struct {
 type CreateAppRequest struct {
 	// ProjectID places a new app in an existing project in the same workspace.
 	ProjectID string `json:"project_id,omitempty"`
-	Slug      string `json:"slug"`
+	// ManagedKind "auth" creates the app for Gregale Auth (`gregale auth
+	// create`): up to ExemptAuthAppsPerAccount such apps run outside the
+	// plan's deployed apps, and one deploys only with a ready auth database
+	// binding (ADR-20261206194000). Requires the application_auth gate.
+	ManagedKind string `json:"managed_kind,omitempty"`
+	Slug        string `json:"slug"`
 	// Visibility controls public versus authenticated private ingress. Empty
 	// defaults to public; internal is available on every plan.
 	Visibility string `json:"visibility,omitempty"`
@@ -820,16 +825,44 @@ type PreviewResourceLinksResponse struct {
 // PreviewEnvironmentStatusResponse reports the complete current-head workload
 // set for a GitHub-managed PR preview. Developer previews have no recorded set.
 type PreviewEnvironmentStatusResponse struct {
-	RootSlug       string                             `json:"root_slug"`
-	RepoFullName   string                             `json:"repo_full_name"`
-	PRNumber       int                                `json:"pr_number"`
-	CommitSHA      string                             `json:"commit_sha"`
-	Phase          string                             `json:"phase"`
-	Ready          bool                               `json:"ready"`
-	Summary        string                             `json:"summary"`
-	LiveWorkloads  int                                `json:"live_workloads"`
-	TotalWorkloads int                                `json:"total_workloads"`
-	Members        []PreviewEnvironmentMemberResponse `json:"members"`
+	RootSlug             string                             `json:"root_slug"`
+	RepoFullName         string                             `json:"repo_full_name"`
+	PRNumber             int                                `json:"pr_number"`
+	CommitSHA            string                             `json:"commit_sha"`
+	Phase                string                             `json:"phase"`
+	Ready                bool                               `json:"ready"`
+	Summary              string                             `json:"summary"`
+	LiveWorkloads        int                                `json:"live_workloads"`
+	TotalWorkloads       int                                `json:"total_workloads"`
+	Members              []PreviewEnvironmentMemberResponse `json:"members"`
+	Diagnosis            *PreviewEnvironmentDiagnosis       `json:"diagnosis,omitempty"`
+	Reproduction         *PreviewReproductionPlan           `json:"reproduction,omitempty"`
+	Feedback             *PreviewFeedback                   `json:"feedback,omitempty"`
+	BrowserCheck         *PreviewBrowserCheck               `json:"browser_check,omitempty"`
+	BrowserCheckRequired bool                               `json:"browser_check_required,omitempty"`
+	BrowserCheckSetup    *PreviewBrowserSetup               `json:"browser_check_setup,omitempty"`
+}
+
+// PreviewEnvironmentDiagnosis describes the recorded PR head using stored evidence.
+type PreviewEnvironmentDiagnosis struct {
+	CommitSHA             string                        `json:"commit_sha"`
+	Phase                 string                        `json:"phase"`
+	VerificationStatus    string                        `json:"verification_status"`
+	Verification          *PreviewVerificationResponse  `json:"verification,omitempty"`
+	WorkloadVerifications []PreviewWorkloadVerification `json:"workload_verifications,omitempty"`
+	Configuration         *PreviewConfigurationReport   `json:"configuration_preflight,omitempty"`
+	Failure               *PreviewEnvironmentFailure    `json:"failure,omitempty"`
+	NextAction            string                        `json:"next_action,omitempty"`
+}
+
+// PreviewEnvironmentFailure identifies the first blocked workload or setup stage.
+type PreviewEnvironmentFailure struct {
+	Stage        string `json:"stage"`
+	Workload     string `json:"workload,omitempty"`
+	ParentApp    string `json:"parent_app,omitempty"`
+	DeploymentID string `json:"deployment_id,omitempty"`
+	CommitSHA    string `json:"commit_sha,omitempty"`
+	LogsURL      string `json:"logs_url,omitempty"`
 }
 
 // PreviewEnvironmentMemberResponse identifies one expected workload and its
@@ -2159,7 +2192,10 @@ type AppResponse struct {
 	ServiceBindingFingerprint string `json:"service_binding_fingerprint,omitempty"`
 	ID                        string `json:"id"`
 	Slug                      string `json:"slug"`
-	Type                      string `json:"type"`
+	// ManagedKind is "auth" for the app a quota owner runs for Gregale Auth
+	// outside its plan's deployed apps (ADR-20261206194000).
+	ManagedKind string `json:"managed_kind,omitempty"`
+	Type        string `json:"type"`
 	// ProjectID is the parent project (ADR-050) as the canonical UUID text
 	// Postgres renders for apps.project_id. Omitted for standalone apps.
 	// Read-only: no app create/update request accepts it.
@@ -2532,6 +2568,13 @@ type LabelsResponse struct {
 // instance and wake timeline.
 type AppRestartResponse struct {
 	WakeID string `json:"wake_id"`
+}
+
+// AppRestartNotRunningResponse is the 200 answer to a restart scoped to one
+// environment that found no instance of it running: nothing restarted, and
+// the environment's next wake boots with the current configuration.
+type AppRestartNotRunningResponse struct {
+	NotRunning bool `json:"not_running"`
 }
 
 // RuntimeConfigRestartStatusResponse reports the durable outbox outcome for
@@ -3491,7 +3534,7 @@ type BuildResponse struct {
 	DurationSeconds int    `json:"duration_seconds,omitempty"`
 	// CacheStatus and CacheKeySHA256 are populated once builderd makes an
 	// exact-source artifact-cache decision. This is separate from the
-	// BuildKit dependency-layer cache. Status is hit|miss|invalidated; key is
+	// BuildKit dependency-layer cache. Status is hit|miss|invalidated|bypassed; key is
 	// the digest of the versioned BuildCacheRecipe.
 	CacheStatus    string `json:"cache_status,omitempty"`
 	CacheKeySHA256 string `json:"cache_key_sha256,omitempty"`
@@ -3603,6 +3646,7 @@ type StartupProbeFailure struct {
 }
 
 type DeploymentResponse struct {
+	TaskRolloutsEnabled bool `json:"task_rollouts_enabled,omitempty"`
 	// StartupProbeFailure is omitted unless the startup probe recorded a non-2xx HTTP response.
 	StartupProbeFailure *StartupProbeFailure `json:"startup_probe_failure,omitempty"`
 
@@ -4075,10 +4119,17 @@ type DeploymentAliasListResponse struct {
 // its own "min_instances required" presence rule. Splitting the
 // DTOs keeps each handler's contract crisp.
 type UpdateDeploymentTrafficRequest struct {
+	StagedPreviewRoute   *StagedPreviewPromotion   `json:"staged_preview_route,omitempty"`
 	EventLossPolicy      *EventLossPromotionPolicy `json:"event_loss_policy,omitempty"`
 	ExpectedMCPReadiness *MCPReadinessExpectation  `json:"expected_mcp_readiness,omitempty"`
 	ExpectedReview       *AppReleaseReview         `json:"expected_review,omitempty"`
-	TrafficPercent       int                       `json:"traffic_percent"`
+	// IncidentRepair schedules verification of the registered repair after an accepted promotion.
+	IncidentRepair *ProductionRepairVerificationTarget `json:"incident_repair,omitempty"`
+	// ComparisonRepair schedules verification for a repair with a retained preview replay.
+	ComparisonRepair *ProductionRepairVerificationTarget `json:"comparison_repair,omitempty"`
+	// PromotionRepair schedules verification for a registered failed-promotion repair.
+	PromotionRepair *ProductionRepairVerificationTarget `json:"promotion_repair,omitempty"`
+	TrafficPercent  int                                 `json:"traffic_percent"`
 	// An explicit empty id requires no live sibling with positive traffic.
 	ExpectedServingDeploymentID *string                     `json:"expected_serving_deployment_id,omitempty"`
 	ExpectedMCPAccessPolicy     *MCPAccessPolicyExpectation `json:"expected_mcp_access_policy,omitempty"`
@@ -4087,6 +4138,46 @@ type UpdateDeploymentTrafficRequest struct {
 	// traffic, mapped to its percent. Any difference at write time is a 409
 	// traffic_serving_changed.
 	ExpectedTraffic map[string]int `json:"expected_traffic,omitempty"`
+}
+
+// QueuedRepair selects the repair bound to a reviewed production traffic write.
+func (r UpdateDeploymentTrafficRequest) QueuedRepair() *ProductionRepairVerificationTarget {
+	if r.ComparisonRepair != nil {
+		return r.ComparisonRepair
+	}
+	if r.PromotionRepair != nil {
+		return r.PromotionRepair
+	}
+	return r.IncidentRepair
+}
+
+// ValidQueuedRepair rejects multiple selectors and mismatched wire fields.
+func (r UpdateDeploymentTrafficRequest) ValidQueuedRepair() bool {
+	target := r.QueuedRepair()
+	if target == nil {
+		return true
+	}
+	if !target.Valid() || !target.QueuesVerification() {
+		return false
+	}
+	switch {
+	case r.ComparisonRepair != nil:
+		return target.FromComparison != "" && r.IncidentRepair == nil && r.PromotionRepair == nil
+	case r.PromotionRepair != nil:
+		return target.FromPromotion != "" && r.IncidentRepair == nil
+	default:
+		return target.FromIncident != ""
+	}
+}
+
+func (r *UpdateDeploymentTrafficRequest) SetQueuedRepair(target *ProductionRepairVerificationTarget) {
+	if target != nil && target.FromComparison != "" {
+		r.ComparisonRepair = target
+	} else if target != nil && target.FromPromotion != "" {
+		r.PromotionRepair = target
+	} else {
+		r.IncidentRepair = target
+	}
 }
 
 // MaxExpectedTrafficReleases bounds expected_traffic; no split serves more
@@ -4126,6 +4217,7 @@ func (r UpdateDeploymentTrafficRequest) ValidateExpectedTraffic() error {
 // caller only supplies the step it observed, so a stale or concurrent worker
 // cannot choose an arbitrary traffic value.
 type AdvanceCanaryRequest struct {
+	ComparisonAdvance *ComparisonCanaryAdvanceGuard `json:"comparison_advance,omitempty"`
 	// Reserved for the lease-bound internal worker; public requests reject true.
 	ProfileGateRollback bool                 `json:"profile_gate_rollback,omitempty"`
 	ProfileGateOverride *ProfileGateOverride `json:"profile_gate_override,omitempty"`
@@ -4381,6 +4473,18 @@ var MirrorAlwaysStrippedHeaders = []string{
 // (per-deployment URL): the response carries the same deployment_id so
 // -C can build a hostname off it without a wire-shape change.
 type RollbackRequest struct {
+	VerifyLiveTraffic           bool    `json:"verify_live_traffic,omitempty"`
+	VerifyLatency               bool    `json:"verify_latency,omitempty"`
+	Progressive                 bool    `json:"progressive,omitempty"`
+	GuardRegressions            bool    `json:"guard_regressions,omitempty"`
+	TrafficWindowSeconds        int32   `json:"traffic_window_seconds,omitempty"`
+	UndoOnLiveTrafficFailure    bool    `json:"undo_on_live_traffic_failure,omitempty"`
+	UndoOnLatencyFailure        bool    `json:"undo_on_latency_failure,omitempty"`
+	UndoOnHealthFailure         bool    `json:"undo_on_health_failure,omitempty"`
+	CutoverWithinSeconds        *int32  `json:"cutover_within_seconds,omitempty"`
+	VerifyBeforeCutover         bool    `json:"verify_before_cutover,omitempty"`
+	Verify                      bool    `json:"verify,omitempty"`
+	LastHealthy                 bool    `json:"last_healthy,omitempty"`
 	ExpectedCurrentDeploymentID *string `json:"expected_current_deployment_id,omitempty"`
 	Reason                      string  `json:"reason,omitempty"`
 	// TargetDeploymentID is the UUID of the deployment to promote back
@@ -4402,17 +4506,27 @@ type RollbackRequest struct {
 	// underlying endpoint already requires MFA + ScopesDeployWrite.
 	AlertRuleID *string `json:"alert_rule_id,omitempty"`
 
-	// AcknowledgeReleases lets the rollback proceed although release
-	// commands ran after its target last served (ADR-1448). Without it such a
-	// rollback is refused with rollback_crosses_release. Automated rollbacks
-	// never set it.
+	// AcknowledgeReleases confirms the release commands a code rollback
+	// crosses (ADR-1448) or a database switch would undo.
 	AcknowledgeReleases bool `json:"acknowledge_releases,omitempty"`
 
 	// RestoreDatabases also restores the app's managed PostgreSQL database
-	// to just before the earliest crossed release and switches the app to
+	// to before the earliest affected release and switches the app to
 	// that copy (ADR-20261023181931). It requires AcknowledgeReleases; the
 	// response carries the switch, and the code rollback happens inside it.
 	RestoreDatabases bool `json:"restore_databases,omitempty"`
+	// RestorePlanHash pins an acknowledged database switch to the reviewed
+	// restore. Omit it for a single, explicitly acknowledged request.
+	RestorePlanHash *string                     `json:"restore_plan_hash,omitempty"`
+	HealthPolicy    *DatabaseSwitchHealthPolicy `json:"health_policy,omitempty"`
+	// PromotionAttemptID binds the rollback's post-cutover GET to a retained
+	// production failure for the exact guarded deployment pair.
+	PromotionAttemptID string `json:"promotion_attempt_id,omitempty"`
+	// ComparisonID requires the exact predecessor of an attributed comparison repair failure.
+	ComparisonID string `json:"comparison_id,omitempty"`
+	// RestoreLastPassing requires the retained production checks to confirm the
+	// explicit target as the last passing release for the promotion's GET.
+	RestoreLastPassing bool `json:"restore_last_passing,omitempty"`
 }
 
 // CapabilityStatus is a customer-visible catalog row with the account's
@@ -4468,6 +4582,20 @@ type AccountAbuseHoldActionResponse struct {
 	Changed   bool              `json:"changed"`
 }
 
+// AccountSandboxCloseAction is an operator's request to close every sandbox
+// session of an account. Note (3..500 characters) is kept in the audit log
+// only; the account sees a fixed outcome message.
+type AccountSandboxCloseAction struct {
+	Note string `json:"note"`
+}
+
+// AccountSandboxCloseResponse lists the sessions an operator close closed or
+// asked agentd to close. A session asked before is not listed again.
+type AccountSandboxCloseResponse struct {
+	AccountID string   `json:"account_id"`
+	Closed    []string `json:"closed"`
+}
+
 // AccountResponse is the whoami payload. Limits is the plan's
 // quota/limit table (RAM MB, max concurrency, included GB-h,
 // deployed-app and developer-environment caps) so the dashboard /account
@@ -4483,6 +4611,7 @@ type AccountResponse struct {
 	AbuseHold     *AccountAbuseHold `json:"abuse_hold,omitempty"`
 	ID            string            `json:"id"`
 	Email         string            `json:"email"`
+	CreatedAt     *time.Time        `json:"created_at,omitempty"`
 	EmailVerified bool              `json:"email_verified"`
 	// DisplayName is the account's optional human name; omitted when unset.
 	DisplayName string `json:"display_name,omitempty"`
@@ -5153,7 +5282,8 @@ type InstanceResponse struct {
 	ParkedAt      string `json:"parked_at,omitempty"`
 	// Resident reports whether the row currently holds host memory. Historical
 	// parked/stopped/failed rows return false when explicitly requested.
-	Resident bool `json:"resident"`
+	Resident  bool                  `json:"resident"`
+	Resources *AppInstanceResources `json:"resources,omitempty"`
 	// WakeID is the per-wake stable identifier minted by schedd at
 	// CreateInstance time (UUIDv7). Distinct from `id` (the row PK):
 	// one row can carry many WakeIDs over its lifetime as the app is
@@ -5245,7 +5375,11 @@ type UsageResponse struct {
 	// AppSlug names the app, including one deleted since (prod hunt r115:
 	// deleted apps printed as bare UUIDs, so their GB-h could not be
 	// reconciled). Empty when the app row is gone.
-	AppSlug   string `json:"app_slug,omitempty"`
+	AppSlug string `json:"app_slug,omitempty"`
+	// Kind is sandbox when the row is a sandbox session's running time
+	// (ADR-20261214155209 amendment 1) and AppID is the session's id;
+	// empty for apps and every other row.
+	Kind      string `json:"kind,omitempty"`
 	MBSeconds int64  `json:"mb_seconds"`
 	Requests  int64  `json:"requests"`
 	// IncludedGBHours is the included quota for the account's plan at the
@@ -5325,15 +5459,14 @@ func (u UsageResponse) TotalEgressGB() float64 {
 
 // DeploymentListResponse is the page shape for GET /v1/deployments and
 // GET /v1/apps/{slug}/deployments.
-// Items is the page (in created_at DESC order); NextBefore is the
-// cursor the caller should pass on the next request to page BACKWARDS
-// (the dashboard's "older deploys" link). Empty NextBefore means the
-// page is the end of the list.
-//
-// Cursor format: RFC3339Nano (matches state.Deployment.CreatedAt).
+// Prefer NextCursor for (created_at, id) descending order. NextBefore
+// remains a bare RFC3339Nano timestamp for older clients.
 type DeploymentListResponse struct {
+	FiltersApplied                       bool                 `json:"filters_applied,omitempty"`
 	Items                                []DeploymentResponse `json:"items"`
 	NextBefore                           string               `json:"next_before,omitempty"`
+	NextCursor                           string               `json:"next_cursor,omitempty"`
+	Snapshot                             string               `json:"snapshot,omitempty"`
 	ProductionGraphDeploymentID          string               `json:"production_graph_deployment_id,omitempty"`
 	ProductionGraphCandidateDeploymentID string               `json:"production_graph_candidate_deployment_id,omitempty"`
 }
@@ -5641,6 +5774,23 @@ type ExecutionUsageSummaryResponse struct {
 	Cancelled    int64 `json:"cancelled"`
 }
 
+// UsageKindSandbox is UsageResponse.Kind for a sandbox session's row.
+const UsageKindSandbox = "sandbox"
+
+// SandboxUsageSummaryResponse is one month of sandbox session running time
+// (ADR-20261214155209 amendment 1). GBHours is what was billed: those
+// usage rows are already part of UsedGBHours and draw on the same
+// allowance. ShadowGBHours is what the sweep measured while billing was in
+// shadow mode: it is not billed and not part of UsedGBHours, and shows
+// what would have been. BillingMode is the platform's mode now (off,
+// shadow or live).
+type SandboxUsageSummaryResponse struct {
+	BillingMode   string  `json:"billing_mode"`
+	Sessions      int64   `json:"sessions"`
+	GBHours       float64 `json:"gb_hours"`
+	ShadowGBHours float64 `json:"shadow_gb_hours"`
+}
+
 // UsageSummaryResponse is the roll-up for the current month (or any
 // month passed as a query param). Used by the dashboard usage page so
 // the customer sees the account summary and its trailing daily trend
@@ -5705,6 +5855,9 @@ type UsageSummaryResponse struct {
 	// Executions is omitted only when the backing store does not implement the
 	// execution usage read seam (for example, a legacy test double).
 	Executions *ExecutionUsageSummaryResponse `json:"executions,omitempty"`
+	// Sandboxes is the month's sandbox session running time
+	// (ADR-20261214155209 amendment 1); omitted while there is none.
+	Sandboxes *SandboxUsageSummaryResponse `json:"sandboxes,omitempty"`
 	// Daily is the trailing 30 UTC calendar days of account usage,
 	// grouped by day. It is additive so existing clients can ignore it.
 	Daily []DailyUsagePoint `json:"daily"`
@@ -7845,6 +7998,8 @@ type ProjectSourceRefScanRequest struct {
 	// Migration leaves the project unbound from unattended GitHub push deploys
 	// and suppresses triggers while the customer verifies the first service.
 	Migration bool `json:"migration,omitempty"`
+	// Adopt is `deploy --project --adopt` (ADR-20261219113705 slice 3).
+	Adopt bool `json:"adopt,omitempty"`
 }
 
 // ProjectInitialSecrets maps exact selected workload names to initial sealed
@@ -7911,6 +8066,13 @@ type SourceRefDeployRequest struct {
 	// triggered a GitHub Actions push. The server verifies this branch still
 	// points at the commit and carries the provenance through final promotion.
 	SourceBranch string `json:"source_branch,omitempty"`
+	// StageVerificationPath requires reviewed zero-traffic staging and an
+	// exact candidate HTTP response before the release can become ready.
+	StageVerificationPath     string `json:"stage_verification_path,omitempty"`
+	StageBrowserCheckSpec     string `json:"stage_browser_check_spec,omitempty"`
+	StageGitHubCheck          string `json:"stage_github_check,omitempty"`
+	StageDeploymentCheck      string `json:"stage_deployment_check,omitempty"`
+	StageVerificationWorkflow bool   `json:"stage_verification_workflow,omitempty"`
 	// Environment selects a registered project environment. The server
 	// resolves it to the deployment's env scope before enqueueing the build.
 	Environment string `json:"environment,omitempty"`
@@ -8024,6 +8186,11 @@ type PlanWorkload struct {
 	// extra_hosts, which its guest applies (ADR-20261208090000).
 	Hostname   string      `json:"hostname,omitempty"`
 	ExtraHosts []HostEntry `json:"extra_hosts,omitempty"`
+	// Ulimits are the service's Compose ulimits (ADR-20261208170000).
+	Ulimits []Ulimit `json:"ulimits,omitempty"`
+	// ContainerOptions are the service's Compose sysctls, capabilities,
+	// shm_size and tmpfs (ADR-20261213183620).
+	ContainerOptions *ContainerOptions `json:"container_options,omitempty"`
 	// Resources are the Compose deploy.replicas and resource limits the
 	// service declares (ADR-20261023120000).
 	Resources           *ComposeResources `json:"resources,omitempty"`
@@ -8235,9 +8402,14 @@ type PlanAsyncRoute struct {
 type PlanAffectedApp struct {
 	Slug            string `json:"slug"`
 	ID              string `json:"id,omitempty"` // empty iff Action == "create"
-	Action          string `json:"action"`       // "create" | "update" | "remove" | "noop"
+	Action          string `json:"action"`       // "create" | "update" | "remove" | "noop" | "adopt"
 	ExistingRootDir string `json:"existing_root_dir,omitempty"`
 }
+
+// PlanAffectedActionAdopt marks a service that `deploy --project --adopt`
+// maps onto one of the caller's standalone apps: the app moves into the
+// project and keeps its ID (ADR-20261219113705 slice 3).
+const PlanAffectedActionAdopt = "adopt"
 
 // QuotaBlock is the limit + observed extension on a plan-quota
 // problem. Mirrors api.Problem.WithLimit — emitted alongside any
@@ -9850,13 +10022,19 @@ var edgeRuleJWTAllowedAlgs = map[string]struct{}{
 
 // EdgeRuleJWTAction validates an inbound Bearer JWT.
 type EdgeRuleJWTAction struct {
-	Issuer                         string             `json:"issuer"`
-	Audience                       []string           `json:"audience,omitempty"`
-	JWKSURL                        string             `json:"jwks_url"`
-	Algorithms                     []string           `json:"algorithms"`
-	RequiredClaims                 map[string]string  `json:"required_claims,omitempty"`
-	PlatformTenantExternalRefClaim string             `json:"platform_tenant_external_ref_claim,omitempty"`
-	MCP                            *MCPResourcePolicy `json:"mcp,omitempty"`
+	Issuer                         string            `json:"issuer"`
+	Audience                       []string          `json:"audience,omitempty"`
+	JWKSURL                        string            `json:"jwks_url"`
+	Algorithms                     []string          `json:"algorithms"`
+	RequiredClaims                 map[string]string `json:"required_claims,omitempty"`
+	PlatformTenantExternalRefClaim string            `json:"platform_tenant_external_ref_claim,omitempty"`
+	// PlatformTenantUnresolved is what a verified token whose claim is
+	// absent or names no tenant does: "" or "reject" answers 403
+	// platform_tenant_identity_rejected; "pass" lets it through unattributed
+	// (ADR-20261209093623, `--customers auth-orgs`). A suspended tenant is
+	// rejected either way.
+	PlatformTenantUnresolved string             `json:"platform_tenant_unresolved,omitempty"`
+	MCP                      *MCPResourcePolicy `json:"mcp,omitempty"`
 	// RequireExp rejects tokens without an `exp` claim. Nil means true: a
 	// token minted without exp would never expire, so accepting one takes
 	// an explicit false (ADR-091 amendment 2026-10-27). Rules saved before
@@ -9936,8 +10114,23 @@ func (a *EdgeRuleJWTAction) Validate() *Problem {
 			return ErrValidation("platform_tenant_external_ref_claim must name a custom JWT claim (1-128 characters, no whitespace), not a registered JWT claim")
 		}
 	}
+	switch a.PlatformTenantUnresolved {
+	case "", EdgeRuleTenantUnresolvedReject:
+	case EdgeRuleTenantUnresolvedPass:
+		if claim == "" {
+			return ErrValidation("platform_tenant_unresolved needs platform_tenant_external_ref_claim")
+		}
+	default:
+		return ErrValidation(`platform_tenant_unresolved must be "reject" or "pass"`)
+	}
 	return nil
 }
+
+// Values of EdgeRuleJWTAction.PlatformTenantUnresolved.
+const (
+	EdgeRuleTenantUnresolvedReject = "reject"
+	EdgeRuleTenantUnresolvedPass   = "pass"
+)
 
 // EdgeRuleIPAction is a CIDR allow/deny evaluator.
 type EdgeRuleIPAction struct {
@@ -11457,11 +11650,23 @@ type EdgeRuleEventResponse struct {
 	WAFRuleIDs    []int    `json:"waf_rule_ids,omitempty"`
 	WAFCategories []string `json:"waf_categories,omitempty"`
 	WAFScore      int      `json:"waf_score,omitempty"`
+	// WAFLocations name where the detection matched, as VARIABLE or
+	// VARIABLE:key (ADR-831 amendment 27); never the matched value.
+	WAFLocations []string `json:"waf_locations,omitempty"`
 }
 
 // WAFSummary renders a detection's detail for people, for example
-// "sqli, xss · CRS 942100, 941100 · score 10"; empty for other events.
+// "sqli, xss · CRS 942100, 941100 · score 10 · in ARGS:q"; empty for other
+// events. A Gregale emergency rule's match (ADR-20261202210153) names the
+// rule: its SecLang id and score say nothing to a customer.
 func (e EdgeRuleEventResponse) WAFSummary() string {
+	in := ""
+	if len(e.WAFLocations) > 0 {
+		in = " · in " + strings.Join(e.WAFLocations, ", ")
+	}
+	if id, ok := EdgeWAFEmergencyRuleIDForUUID(e.RuleID); ok {
+		return EdgeWAFEmergencyRuleLabel(id) + in
+	}
 	if len(e.WAFRuleIDs) == 0 && len(e.WAFCategories) == 0 {
 		return ""
 	}
@@ -11477,7 +11682,7 @@ func (e EdgeRuleEventResponse) WAFSummary() string {
 		parts = append(parts, "CRS "+strings.Join(ids, ", "))
 	}
 	parts = append(parts, "score "+strconv.Itoa(e.WAFScore))
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, " · ") + in
 }
 
 // EdgeRuleEventsResponse is GET /v1/apps/{slug}/edge-rules/events. Since is
@@ -11785,6 +11990,33 @@ type SweepStuckBuildsResponse struct {
 	SweptCount    int    `json:"swept_count"`
 	OlderThanSecs int    `json:"older_than_seconds"`
 	ThresholdISO  string `json:"threshold_iso"`
+}
+
+// OperatorMultipartRecoveryItem projects a durable recovery row by Gregale IDs.
+type OperatorMultipartRecoveryItem struct {
+	UploadID      string     `json:"upload_id"`
+	AccountID     string     `json:"account_id"`
+	AppID         string     `json:"app_id"`
+	BucketID      string     `json:"bucket_id"`
+	Operation     string     `json:"operation"`
+	FirstFailedAt *time.Time `json:"first_failed_at,omitempty"`
+	LastErrorCode string     `json:"last_error_code,omitempty"`
+	RetryAt       time.Time  `json:"retry_at"`
+	LeaseActive   bool       `json:"lease_active"`
+}
+
+type OperatorMultipartRecoveryResponse struct {
+	BackendID      string                          `json:"backend_id"`
+	Items          []OperatorMultipartRecoveryItem `json:"items"`
+	NextOffset     *int                            `json:"next_offset,omitempty"`
+	CooldownUntil  *time.Time                      `json:"cooldown_until,omitempty"`
+	CooldownReason string                          `json:"cooldown_reason,omitempty"`
+}
+
+type OperatorMultipartRetryResponse struct {
+	BackendID string    `json:"backend_id"`
+	UploadID  string    `json:"upload_id"`
+	RetryAt   time.Time `json:"retry_at"`
 }
 
 // GithubRecoveryStatusResponse is the operator-safe projection of githubd's
@@ -13543,6 +13775,8 @@ func AllowedRecoverRolloutAction(v string) bool {
 //     serving siblings regain the residual weight. Exact recovery restores
 //     the selected predecessor to 100%. Requires an active rollout.
 type RecoverRolloutRequest struct {
+	// ComparisonAbort pins the accepted comparison canary and reviewed traffic.
+	ComparisonAbort *ComparisonCanaryAbortGuard `json:"comparison_abort,omitempty"`
 	// ExpectedReview is an optional atomic guard for exact service recovery.
 	ExpectedReview *AppReleaseReview `json:"expected_review,omitempty"`
 	// Action is the closed-set verb ∈ {advance, promote, abort}.
@@ -13660,6 +13894,9 @@ type CreateJobRequest struct {
 	// dispatch tick increments up to (RetryMax+1).
 	// 0 → handler applies the plan cap.
 	RetryMax int `json:"retry_max,omitempty"`
+	// InputPrefix stores a bucket prefix on the job (ADR-20261211103408):
+	// runs that name no inputs, and every cron run, list it.
+	InputPrefix *JobPrefixInput `json:"input_prefix,omitempty"`
 }
 
 // UpdateJobRequest is the PATCH /v1/jobs/{name} body. nil
@@ -13675,6 +13912,12 @@ type UpdateJobRequest struct {
 	TaskTimeoutSec *int                       `json:"task_timeout_sec,omitempty"`
 	MaxParallelism *int                       `json:"max_parallelism,omitempty"`
 	RetryMax       *int                       `json:"retry_max,omitempty"`
+	// InputPrefix replaces the job's stored prefix; ClearInputPrefix removes
+	// it; ResetCheckpoint makes an incremental job's next run list the whole
+	// prefix again (ADR-20261211103408).
+	InputPrefix      *JobPrefixInput `json:"input_prefix,omitempty"`
+	ClearInputPrefix bool            `json:"clear_input_prefix,omitempty"`
+	ResetCheckpoint  bool            `json:"reset_checkpoint,omitempty"`
 	// Status is the open-set {active, paused}. Setting
 	// status='paused' halts future dispatches without
 	// killing live tasks (the dispatch tick skips paused
@@ -13723,6 +13966,10 @@ type CreateJobRunRequest struct {
 	// JSON array of JobRunInput entries. SHA256 pins the exact object bytes.
 	InputManifestURI    string `json:"input_manifest_uri,omitempty"`
 	InputManifestSHA256 string `json:"input_manifest_sha256,omitempty"`
+	// InputPrefix lists a bucket prefix and runs the job over the objects it
+	// selects (ADR-20261211103408). It excludes tasks, inputs and an input
+	// manifest. The run is listed after it is accepted.
+	InputPrefix *JobPrefixInput `json:"input_prefix,omitempty"`
 	// Flexible runs may start tasks only within this window.
 	ExecutionClass string     `json:"execution_class,omitempty"`
 	FailurePolicy  string     `json:"failure_policy,omitempty"`
@@ -13772,6 +14019,8 @@ type JobResponse struct {
 	// list and read while the resource-labels capability is on for the
 	// caller. Labels are not secret.
 	Labels map[string]string `json:"labels,omitempty"`
+	// InputPrefix is the job's stored bucket prefix, when it has one.
+	InputPrefix *JobPrefixInput `json:"input_prefix,omitempty"`
 }
 
 // JobRunResponse is the wire projection of state.JobRun.
@@ -13816,6 +14065,9 @@ type JobRunResponse struct {
 	StartedAt                   string                   `json:"started_at,omitempty"`
 	FinishedAt                  string                   `json:"finished_at,omitempty"`
 	CreatedAt                   string                   `json:"created_at"`
+	// InputListing reports a prefix run's listing. While it lists, the run
+	// has aggregate_status "listing" and no tasks.
+	InputListing *JobRunInputListing `json:"input_listing,omitempty"`
 }
 
 // JobTaskResponse is the wire projection of state.JobTask.

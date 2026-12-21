@@ -216,7 +216,7 @@ func (s *Service) StartOverdueHolds(ctx context.Context, log *slog.Logger) {
 // Control is disabled, when no new starts are admitted anyway.
 func (s *Service) SyncOverdueOnce(ctx context.Context) error {
 	store, ok := s.Host.Store().(state.ProductOverdueStore)
-	if !ok || !s.Enabled {
+	if !ok || !s.On() {
 		return nil
 	}
 	now := time.Now()

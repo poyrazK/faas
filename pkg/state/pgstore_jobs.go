@@ -281,7 +281,11 @@ func (s *PgStore) JobGetByID(ctx context.Context, id string) (Job, error) {
 }
 
 func (s *PgStore) jobByID(ctx context.Context, id string, imageRunHistory bool) (Job, error) {
-	row := s.pool.QueryRow(ctx,
+	return jobByIDWith(ctx, s.pool.QueryRow, id, imageRunHistory)
+}
+
+func jobByIDWith(ctx context.Context, queryRow func(context.Context, string, ...any) pgx.Row, id string, imageRunHistory bool) (Job, error) {
+	row := queryRow(ctx,
 		`select `+jobSelectCols+` from jobs where id = $1::uuid
 		 and (status <> 'deleted' or ($2::boolean and kind = 'image_run'))`,
 		id, imageRunHistory)
@@ -936,6 +940,11 @@ func (s *PgStore) JobRunCreate(ctx context.Context, jobID, accountID, triggerKin
 	if opts.ExpectedImageStorageKey != "" && (imageStatus != "ready" || imageKey != opts.ExpectedImageStorageKey) {
 		return JobRun{}, nil, ErrConflict
 	}
+	if opts.HostedPin != nil {
+		if err := s.checkHostedJobRun(ctx, tx, jobID, accountID, opts.HostedPin); err != nil {
+			return JobRun{}, nil, err
+		}
+	}
 	if exclusiveOperationID != "" {
 		var owned string
 		if err := tx.QueryRow(ctx, `SELECT id::text FROM exclusive_work_operations
@@ -1038,6 +1047,11 @@ func (s *PgStore) JobRunCreate(ctx context.Context, jobID, accountID, triggerKin
 		return JobRun{}, nil, fmt.Errorf("state: scan fanned tasks: %w", err)
 	}
 
+	if pin := opts.HostedPin; pin != nil && pin.Approval != nil {
+		if err := consumeHostedJobApproval(ctx, tx, jobID, accountID, pin.AppID, *pin.Approval); err != nil {
+			return JobRun{}, nil, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return JobRun{}, nil, fmt.Errorf("state: commit job run create: %w", err)
 	}
@@ -1181,6 +1195,13 @@ func (s *PgStore) JobRunReplayFailed(ctx context.Context, sourceRunID, accountID
 		}
 		fanned = append(fanned, created)
 	}
+	sourceIndexes := make([]int32, len(failed))
+	for i, task := range failed {
+		sourceIndexes[i] = int32(task.TaskIndex) //nolint:gosec // task indexes are bounded by tasks per run
+	}
+	if err := replayJobPrefixRunTx(ctx, tx, sourceRunID, run.ID, sourceIndexes); err != nil {
+		return JobRun{}, nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return JobRun{}, nil, err
 	}
@@ -1244,7 +1265,9 @@ func (s *PgStore) JobRunCreateScheduledOccurrence(ctx context.Context, jobID, sc
 
 	status, reason, blocker := "queued", "", ""
 	if options.Disposition != "" {
-		if options.Disposition != "coalesced" && options.Disposition != "missed_deadline" {
+		// skipped_overlap is decided by the caller for prefix jobs, whose
+		// listings the store's overlap check cannot see (ADR-20261211103408).
+		if options.Disposition != "coalesced" && options.Disposition != "missed_deadline" && options.Disposition != "skipped_overlap" {
 			return JobRun{}, false, ErrInvalidArgument
 		}
 		status, reason = options.Disposition, options.Reason
@@ -2353,6 +2376,31 @@ func (s *PgStore) JobTaskFindStuck(ctx context.Context, ttl time.Duration) ([]Jo
 		ttlSecs)
 	if err != nil {
 		return nil, fmt.Errorf("state: find stuck tasks: %w", err)
+	}
+	defer rows.Close()
+	return scanJobTasks(rows)
+}
+
+// JobTaskListClaimedLive returns claimed tasks whose lease is still live and
+// that have an instance, oldest start first. A restarted schedd re-arms exit
+// supervision for these: vmmd keeps their leases fresh, so the stuck-task
+// reaper never sees them.
+func (s *PgStore) JobTaskListClaimedLive(ctx context.Context, limit int) ([]JobTask, error) {
+	if limit <= 0 {
+		limit = 64
+	}
+	rows, err := s.pool.Query(ctx,
+		`select `+jobTaskSelectCols+` from job_tasks
+		  where status = 'claimed'
+		    and lease_token is not null
+		    and instance_id is not null
+		    and lease_expires_at is not null
+		    and lease_expires_at >= now()
+		  order by started_at asc nulls last, run_id, task_index
+		  limit $1`,
+		limit)
+	if err != nil {
+		return nil, fmt.Errorf("state: list live claimed tasks: %w", err)
 	}
 	defer rows.Close()
 	return scanJobTasks(rows)

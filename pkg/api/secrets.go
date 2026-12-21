@@ -9,7 +9,16 @@ import (
 const (
 	SecretClassPersistent = "persistent"
 	SecretClassEphemeral  = "ephemeral"
+	// SecretClassBuild marks a build-only secret: builds read it through
+	// Compose build.secrets, and no app instance, task or sidecar receives it
+	// (ADR-20261209114649).
+	SecretClassBuild = "build"
 )
+
+// ValidSecretClass reports whether class names a secret class.
+func ValidSecretClass(class string) bool {
+	return class == SecretClassPersistent || class == SecretClassEphemeral || class == SecretClassBuild
+}
 
 // Secret DTOs (spec §11/G2). Plaintext VALUES only appear in PutAppSecretRequest
 // and never leave apid except transiently during the seal call
@@ -24,8 +33,9 @@ type PutAppSecretRequest struct {
 	// enforced against Limits.SecretValueMaxBytes BEFORE the seal so
 	// over-cap payloads never reach the seal path.
 	Value string `json:"value"`
-	// SecretClass is an optional snapshot-retention policy. Empty preserves
-	// an existing class and defaults a new secret to persistent.
+	// SecretClass is an optional delivery policy: persistent, ephemeral (never
+	// kept in a snapshot) or build (builds only, never the running app). Empty
+	// preserves an existing class and defaults a new secret to persistent.
 	SecretClass string `json:"secret_class,omitempty"`
 }
 
@@ -69,8 +79,8 @@ func (r PutAppSecretRequest) Validate(maxBytes int) *Problem {
 	if maxBytes > 0 && len(r.Value) > maxBytes {
 		return ErrSecretValueTooLarge(Limits{SecretValueMaxBytes: maxBytes}, len(r.Value))
 	}
-	if r.SecretClass != "" && r.SecretClass != SecretClassPersistent && r.SecretClass != SecretClassEphemeral {
-		return ErrValidation("secret_class must be persistent or ephemeral")
+	if r.SecretClass != "" && !ValidSecretClass(r.SecretClass) {
+		return ErrValidation("secret_class must be persistent, ephemeral or build")
 	}
 	return nil
 }

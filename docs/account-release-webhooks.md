@@ -17,7 +17,7 @@ Choose a non-empty subset of `deployment.live`, `deployment.failed`,
 to all present and future events with an empty filter.
 
 ```sh
-gregale webhooks account add \
+gregale webhook account add \
   --target-url https://platform.example.com/gregale/releases \
   --event deployment.live --event deployment.failed \
   --event rollout.completed --event rollout.aborted \
@@ -36,9 +36,9 @@ never readable through the API.
 The default delivery format is Gregale JSON. `cloudevents` sends CloudEvents
 1.0 structured mode (`application/cloudevents+json`), retaining the same
 signed headers. Release deliveries record the source `app_id` even though the
-subscription itself has no app ID. Account-only events such as Run completion
-have no app ID. If both an app receiver and an account
+subscription itself has no app ID. If both an app receiver and an account
 receiver match an event, each gets an independent delivery ID and retry state.
+A receiver's filter takes up to 24 events.
 
 ## Verify each delivery
 
@@ -58,13 +58,13 @@ body can be older when Gregale retries a delivery.
 ## Operate and recover
 
 ```sh
-gregale webhooks account list
-gregale webhooks account info <webhook-id>
-gregale webhooks account update --disable <webhook-id>
-gregale webhooks account deliveries --page-size 50 <webhook-id>
-gregale webhooks account retry <webhook-id> <dead-delivery-id>
-gregale webhooks account rotate-secret --from-stdin <webhook-id>
-gregale webhooks account rm <webhook-id>
+gregale webhook account list
+gregale webhook account info <webhook-id>
+gregale webhook account update --disable <webhook-id>
+gregale webhook account deliveries --page-size 50 <webhook-id>
+gregale webhook account retry <webhook-id> <dead-delivery-id>
+gregale webhook account secret rotate --from-stdin <webhook-id>
+gregale webhook account rm <webhook-id>
 ```
 
 The delivery list is cursor-paginated and spans all source apps; each row has
@@ -83,25 +83,7 @@ The same operations are available under
 and `/deliveries/{did}/retry` subroutes. These are active-account routes; IDs
 from another account or app-scoped webhooks are not exposed through them.
 
-## Run completion preview
+## Related
 
-When the Run API and V2 preview writers are enabled, an account administrator
-can also select `execution.finished` on these same account receiver routes:
-
-```sh
-gregale webhooks account add \
-  --target-url https://agents.example.com/gregale/completions \
-  --event execution.finished --delivery-format cloudevents
-```
-
-Completion and delivery enqueueing commit atomically, including cancellation,
-timeout, out-of-memory and recovery outcomes. The payload contains receipt
-metadata and an API-relative `receipt_url`, without code, inputs, results or
-artifact bytes. Verify the signature and timestamp, then deduplicate the payload's
-stable `event_id` (the Run ID) before applying effects. Retries, scheduler restarts
-and dead-letter redrive preserve this ID and never submit another Run.
-Delivery remains at least once. Subscribe before the Run finishes; historical
-receipts are not backfilled. Disabling new Run writers preserves pending delivery
-obligations and receiver reads. Runs-only keys cannot administer account receivers.
-See [Run callbacks](executions.md#durable-completion-callbacks) for the payload
-contract and scoped receipt retrieval.
+- [Send app events to your own URL (outbound webhooks)](webhooks.md)
+- [Verify outbound Gregale webhooks](webhook-receiver-verification.md)

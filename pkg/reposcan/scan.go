@@ -143,6 +143,11 @@ type Workload struct {
 	// SecretFiles are the service's Compose secrets, written to /run/secrets
 	// (ADR-20261023090000). They name app secrets, never values.
 	SecretFiles []api.SecretFile
+	// SecretFileSources maps the app secret of each Compose secret declared
+	// with file: to that file, relative to the source root. `gregale deploy`
+	// reads them locally and sends the values (ADR-20261213183620); they are
+	// not part of the plan.
+	SecretFileSources map[string]string
 	// ConfigFiles are the service's Compose configs with their content, baked
 	// into its app layer (ADR-20261206120000).
 	ConfigFiles []api.ConfigFile
@@ -153,6 +158,12 @@ type Workload struct {
 	// extra_hosts, which its guest applies (ADR-20261208090000).
 	Hostname   string
 	ExtraHosts []api.HostEntry
+	// Ulimits are the service's Compose ulimits, which its guest sets on the
+	// app process (ADR-20261208170000).
+	Ulimits []api.Ulimit
+	// ContainerOptions are the service's Compose sysctls, capabilities,
+	// shm_size and tmpfs, which its guest applies (ADR-20261213183620).
+	ContainerOptions *api.ContainerOptions
 	// Resources are the service's Compose deploy.replicas and resource
 	// limits (ADR-20261023120000); nil declares none.
 	Resources *api.ComposeResources

@@ -55,6 +55,67 @@ type AgentEgressGateway struct {
 	// sessions share compute nodes, so every node is a pool node. It and
 	// Node exclude each other.
 	PerNode bool `yaml:"per_node,omitempty"`
+	// IPv6 carries agent VMs' IPv6 egress through a node-placed gateway
+	// (ADR-20261213134629 amendment 2026-12-18): the tunnel's mapped IPv6
+	// addresses, the namespace's IPv6 uplink, the gateway's IPv6 rules,
+	// agentproxyd's IPv6 listeners and vmmd FAAS_AGENT_EGRESS_IPV6. It
+	// needs egress.tenant_ipv6 and Node or PerNode: a gateway host has no
+	// IPv6 addresses to leave from.
+	IPv6 bool `yaml:"ipv6,omitempty"`
+	// Sessions sends sandbox sessions with egress through the gateway:
+	// vmmd FAAS_AGENT_EGRESS_GATEWAY on every client node
+	// (ADR-20261117185346 §3). It takes precedence over
+	// egress.sandbox_node_egress. Off, the gateway and its tunnel come up but
+	// no session uses them, which is how a node is rolled out by hand first
+	// (docs/runbooks/agent-egress-production-rollout.md step 5).
+	Sessions bool `yaml:"sessions,omitempty"`
+}
+
+var (
+	// AgentTunnelIPv6Prefix holds the agent tunnel's IPv6 addresses: each
+	// IPv4 tunnel address in its last 32 bits. It equals
+	// agentproxy.TunnelIPv6Prefix; that package's test pins both.
+	AgentTunnelIPv6Prefix = netip.MustParsePrefix("fd64:fa01::/96")
+	// AgentUplinkIPv6Prefix holds a node-placed gateway's IPv6 uplink, the
+	// IPv4 uplink addresses mapped (agentproxy.UplinkIPv6Prefix).
+	AgentUplinkIPv6Prefix = netip.MustParsePrefix("fd64:fa02::/96")
+)
+
+// MapIPv4 maps an IPv4 address into one of the /96 prefixes above, the
+// IPv4 address in the last 32 bits; the zero Addr for anything else.
+func MapIPv4(prefix netip.Prefix, v4 netip.Addr) netip.Addr {
+	if !v4.Is4() || prefix.Bits() != 96 || !prefix.Addr().Is6() {
+		return netip.Addr{}
+	}
+	b := prefix.Masked().Addr().As16()
+	four := v4.As4()
+	copy(b[12:], four[:])
+	return netip.AddrFrom16(b)
+}
+
+// MapIPv4Prefix maps an IPv4 network into one of the /96 prefixes above.
+func MapIPv4Prefix(prefix netip.Prefix, v4 netip.Prefix) netip.Prefix {
+	a := MapIPv4(prefix, v4.Masked().Addr())
+	if !a.IsValid() {
+		return netip.Prefix{}
+	}
+	return netip.PrefixFrom(a, 96+v4.Bits())
+}
+
+// validateIPv6 checks the ipv6 switch against the placement and the
+// fleet's tenant IPv6.
+func (g *AgentEgressGateway) validateIPv6(tenantIPv6 bool, tenant *TenantEgressGateway) Errors {
+	if g == nil || !g.IPv6 {
+		return nil
+	}
+	var errs Errors
+	if !g.NodePlaced() {
+		errs = append(errs, Error{"egress.agent_gateway.ipv6", "needs node or per_node: a gateway host has no IPv6 addresses to leave from"})
+	}
+	if !tenantIPv6 || tenant != nil {
+		errs = append(errs, Error{"egress.agent_gateway.ipv6", "needs egress.tenant_ipv6 on a fleet without a tenant gateway"})
+	}
+	return errs
 }
 
 // AgentNodeGatewayNetwork holds a node-placed gateway's two local links

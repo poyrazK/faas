@@ -218,6 +218,10 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		status, code, detail = 503, "object_storage_usage_stale", "Storage accounting is not configured or usage data is stale; new provider requests and transfer authorizations are blocked."
 	case errors.Is(err, objectstorage.ErrObjectLockRequiresNewBucket):
 		status, code, detail = 409, "object_lock_requires_new_bucket", "This bucket's storage accepts Object Lock only when a bucket is created, and this bucket was created without it. Create a new bucket with Object Lock (`object_lock: true`, `gregale add bucket --object-lock`) and move the objects there."
+	case errors.Is(err, objectstorage.ErrVersioningUnavailable):
+		status, code, detail = 409, "object_storage_versioning_unavailable", "This region has no versioned storage, so a bucket cannot be created with versioning here. Create it without `versioning`, or in a region that offers it (`gregale capabilities`)."
+	case errors.Is(err, objectstorage.ErrVersioningPermanent):
+		status, code, detail = 409, "object_storage_versioning_permanent", "This bucket was created versioned, and its versioning cannot be suspended. Delete old versions instead, or move the objects to a bucket created without versioning."
 	case errors.Is(err, objectstorage.ErrObjectLockPlan):
 		status, code, detail = 403, "object_lock_plan_limit", "The bucket owner's plan does not include this much Object Lock protection: Free includes none, Hobby 90 days, Pro 1 year and Scale 7 years of retention. Choose a shorter retention or upgrade the plan."
 	case errors.Is(err, state.ErrObjectBudget):
@@ -228,6 +232,14 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		status, code, detail = 409, "object_storage_capacity_reserved", "The object storage capacity limit would be exceeded by this upload reservation."
 	case errors.Is(err, state.ErrNotFound), errors.Is(err, objectstorage.ErrNotFound):
 		status, code, detail = 404, "object_storage_not_found", "Bucket or object not found."
+	case errors.Is(err, state.ErrObjectDownloadBatchChanged):
+		status, code, detail = 409, "object_download_batch_changed", "The recovery token is bound to a different batch of parts."
+	case errors.Is(err, state.ErrObjectDownloadBatchGone):
+		status, code, detail = 410, "object_download_batch_gone", "The original batch was released, expired, or has a used grant."
+	case errors.Is(err, errObjectDownloadPlanExpired):
+		status, code, detail = 412, api.ObjectDownloadPlanExpiredCode, "The download plan expired. Request a fresh plan."
+	case errors.Is(err, errObjectDownloadPlanUnavailable):
+		status, code, detail = 501, "object_download_plan_unavailable", "This API instance cannot verify the download plan."
 	case errors.Is(err, objectstorage.ErrPreconditionFailed):
 		status, code, detail = 412, "object_storage_precondition_failed", "The object no longer matches the requested condition."
 	case errors.Is(err, objectstorage.ErrConditionalConflict):
@@ -242,6 +254,8 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		status, code, detail = 501, "object_storage_unsupported", "This object storage operation is not supported by the selected provider."
 	case errors.Is(err, objectstorage.ErrNotEmpty):
 		status, code, detail = 409, "bucket_not_empty", "Empty the bucket, including any versions, before deleting it."
+	case errors.Is(err, state.ErrObjectDeletionNeedsVersioning):
+		status, code, detail = 412, "object_storage_versioning_required", "A guarded deletion needs versioning Enabled on the bucket. Re-enable versioning, then retry."
 	case errors.Is(err, state.ErrObjectBucketTransition):
 		status, code, detail = 503, "object_storage_bucket_transition", "The bucket is finishing a versioning or capacity inventory; retry after the Retry-After delay."
 		w.Header().Set("Retry-After", strconv.Itoa(api.ObjectBucketTransitionRetryAfterSeconds))
@@ -261,6 +275,9 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		problem.Limit, problem.Observed, problem.LimitKind = &limit.Limit, &limit.Observed, limit.Kind
 		problem.Detail = detail + " Limit: " + limit.Kind + "."
 		problem.DocsURL = api.ObjectStorageLimitsDocsURL
+		if status == http.StatusConflict && limit.Kind == "active_url_capabilities" {
+			problem = problem.WithHeader("Retry-After", "1")
+		}
 	}
 	if errors.Is(err, objectstorage.ErrNotEmpty) {
 		// The refusal named no way to empty the bucket, and the CLI has no
@@ -277,7 +294,11 @@ func BucketProblem(w http.ResponseWriter, err error) {
 }
 
 func decodeBucketRequest(w http.ResponseWriter, r *http.Request, out any) bool {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	return decodeBucketRequestLimit(w, r, out, api.MaxObjectControlRequestBytes)
+}
+
+func decodeBucketRequestLimit(w http.ResponseWriter, r *http.Request, out any, limit int64) bool {
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	d.DisallowUnknownFields()
 	var extra any
 	if d.Decode(out) != nil || d.Decode(&extra) != io.EOF {
@@ -376,6 +397,10 @@ type CreateBucketRequest struct {
 	// accept Object Lock only at creation (ADR-20261119065000). The bucket
 	// is permanently versioned.
 	ObjectLock bool `json:"object_lock,omitempty"`
+	// Versioning asks for a bucket on the region's always-versioned backend,
+	// versioned before it is ready and never suspendable
+	// (ADR-20261220081023).
+	Versioning bool `json:"versioning,omitempty"`
 }
 
 func (s *Service) CreateBucket(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -426,7 +451,7 @@ func (s *Service) CreateBucket(w http.ResponseWriter, r *http.Request, acct stat
 		BucketProblem(w, ErrObjectStorageProviderRefused)
 		return
 	}
-	if req.ObjectLock && !s.objectLockCreationCapable(req.Region) {
+	if req.ObjectLock && !s.objectLockCreationCapable(req) {
 		BucketProblem(w, objectstorage.ErrUnsupported)
 		return
 	}
@@ -503,6 +528,11 @@ func (s *Service) reserveBucket(ctx context.Context, st state.ObjectBucketStore,
 					return old, errors.Join(state.ErrConflict, err)
 				}
 			}
+			// An earlier attempt that placed the bucket on an unversioned
+			// backend must not answer a versioned create (ADR-20261220081023).
+			if req.Versioning && !s.alwaysVersioned(old) {
+				return old, state.ErrConflict
+			}
 			return old, nil
 		}
 	}
@@ -516,6 +546,12 @@ func (s *Service) reserveBucket(ctx context.Context, st state.ObjectBucketStore,
 	}
 	id := uuid.NewString()
 	want := state.ObjectBucket{ID: id, AccountID: account, AppID: app, Name: req.Name, Scope: req.Scope, Region: req.Region, PhysicalName: objectstorage.PhysicalBucketPrefix + strings.ReplaceAll(id, "-", ""), PublicRead: req.Public, ServeAt: req.ServeAt, ObjectLockAtCreation: req.ObjectLock}
+	if versioned, err := s.versionedPlacement(req); err != nil || versioned != nil {
+		if err != nil {
+			return state.ObjectBucket{}, err
+		}
+		return s.reserveVersionedBucket(ctx, st, want, versioned)
+	}
 	return s.ReserveRegionBucket(ctx, st, want)
 }
 
@@ -544,6 +580,22 @@ func (s *Service) ReserveRegionBucket(ctx context.Context, st state.ObjectBucket
 		return b, state.ErrConflict
 	}
 	return b, err
+}
+
+// ReserveBranchBucket reserves an environment branch's copy of source
+// (ADR-20261031193635). A copy of a bucket on an always-versioned backend
+// goes on its region's versioned pool, so the branch keeps the versioning
+// its source can never lose (ADR-20261220081023); any other copy is
+// reserved like a new bucket.
+func (s *Service) ReserveBranchBucket(ctx context.Context, st state.ObjectBucketStore, want, source state.ObjectBucket) (state.ObjectBucket, error) {
+	if !s.alwaysVersioned(source) {
+		return s.ReserveRegionBucket(ctx, st, want)
+	}
+	backends := s.Host.ObjectStorage().VersionedPlacements(want.Region)
+	if len(backends) == 0 {
+		return state.ObjectBucket{}, objectstorage.ErrVersioningUnavailable
+	}
+	return s.reserveVersionedBucket(ctx, st, want, backends)
 }
 
 func (s *Service) ProvisionBucket(ctx context.Context, st state.ObjectBucketStore, b state.ObjectBucket) (state.ObjectBucket, error) {
@@ -788,12 +840,16 @@ func (s *Service) DeleteBucketObject(w http.ResponseWriter, r *http.Request, acc
 
 func (s *Service) SignBucketObject(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	w.Header().Set("Cache-Control", "no-store")
-	var req objectstorage.SignRequest
+	var req api.ObjectRecoverySignRequest
 	if !decodeBucketRequest(w, r, &req) {
 		return
 	}
+	if req.Recovery != nil && !req.ValidRecoveryRead() {
+		BucketProblem(w, objectstorage.ErrInvalid)
+		return
+	}
 	handler := func(w http.ResponseWriter, r *http.Request, acct state.Account) {
-		s.issueSignedBucketObject(w, r, acct, req)
+		s.issueSignedBucketObject(w, r, acct, objectstorage.SignRequest(req.ObjectSignRequest), req.Recovery)
 	}
 	if req.Method == http.MethodPut {
 		s.Host.RequireScope(api.ScopesStorageWriteSurface...)(handler)(w, r, acct)

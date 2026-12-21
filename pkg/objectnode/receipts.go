@@ -31,6 +31,7 @@ type WriteReceipt struct {
 	Object       Object
 	ManifestHash string
 	SettledAt    *time.Time
+	seal         string
 }
 
 type writeReceipt struct {
@@ -119,7 +120,7 @@ func (s *Store) readReceipt(id string) (writeReceipt, error) {
 		return r, ErrCorrupt
 	}
 	sha, err := hex.DecodeString(r.Object.SHA256)
-	if err != nil || len(sha) != sha256.Size || !validObjectETag(r.Object) {
+	if err != nil || len(sha) != sha256.Size || !validObjectETag(r.Object) || !r.Object.loadCompletedParts() {
 		return r, ErrCorrupt
 	}
 	return r, nil
@@ -156,43 +157,68 @@ func (s *Store) receipt(bucket, key, id, kind string) (WriteReceipt, error) {
 	if r.Bucket != bucket || r.Object.Key != key || r.Kind != kind {
 		return WriteReceipt{}, ErrNoReceipt
 	}
-	return WriteReceipt{ID: r.ID, Status: r.Status, Object: r.Object, ManifestHash: r.ManifestHash, SettledAt: r.SettledAt}, nil
+	return WriteReceipt{ID: r.ID, Status: r.Status, Object: r.Object, ManifestHash: r.ManifestHash, SettledAt: r.SettledAt, seal: r.Seal}, nil
 }
 
-func (s *Store) publishTracked(stage, bucket string, o Object, options PutOptions) (Object, error) {
+// receiptJournalSequence runs with the catalog lock held. The index locates a
+// record; the retained journal binds its position to the exact receipt seal.
+func (s *Store) receiptJournalSequence(receipt WriteReceipt) (int64, bool) {
+	index := s.retentionIndex
+	if receipt.seal == "" || index == nil || !index.valid || index.through != s.replication.AppliedSequence {
+		return 0, false
+	}
+	path := "receipts/" + receipt.ID + ".json"
+	ref, ok := index.receipts[path]
+	if !ok || ref.sequence <= s.replication.BaseSequence || ref.sequence > s.replication.AppliedSequence {
+		return 0, false
+	}
+	entry, err := s.readJournal(ref.sequence)
+	if err != nil || entry.Hash != ref.hash || entry.Path != path {
+		return 0, false
+	}
+	var record writeReceipt
+	if decodeBackupRecord(entry.Data, &record) != nil || record.Seal != receipt.seal ||
+		record.Status != ReceiptCommitted && record.Status != ReceiptRejected {
+		return 0, false
+	}
+	return entry.Sequence, true
+}
+
+func (s *Store) publishTracked(stage, bucket string, o Object, options PutOptions) (Object, bool, error) {
 	b, err := s.bucket(bucket)
 	if err != nil {
-		return Object{}, err
+		return Object{}, false, err
 	}
 	r := writeReceipt{Version: 1, ID: options.Receipt, Bucket: bucket, Generation: b.Generation, Status: receiptCommitting, IfMatch: options.IfMatch, IfNoneMatch: options.IfNoneMatch, Object: o}
 	return s.publishRecorded(stage, r, options)
 }
 
-func (s *Store) publishRecorded(stage string, r writeReceipt, options PutOptions) (Object, error) {
+// The publication result is true only for a new terminal outcome.
+func (s *Store) publishRecorded(stage string, r writeReceipt, options PutOptions) (Object, bool, error) {
 	o, bucket := r.Object, r.Bucket
 	r.RequestHash = receiptRequestHash(r)
 	if original, err := s.readReceipt(r.ID); !errors.Is(err, ErrNoReceipt) {
 		if err != nil {
-			return Object{}, err
+			return Object{}, false, err
 		}
 		if original.RequestHash != r.RequestHash {
-			return Object{}, ErrReceiptReuse
+			return Object{}, false, ErrReceiptReuse
 		}
 		if original.Status == ReceiptRejected {
-			return Object{}, ErrPrecondition
+			return Object{}, false, ErrPrecondition
 		}
 		if original.Status != ReceiptCommitted {
-			return Object{}, ErrCorrupt
+			return Object{}, false, ErrCorrupt
 		}
-		return original.Object, nil // Replay never changes the current object.
+		return original.Object, false, nil // Replay never changes the current object.
 	}
 	if err := s.checkNewReceiptID(r.ID); err != nil {
-		return Object{}, err
+		return Object{}, false, err
 	}
 	dir := s.objectPath(bucket, o.Key)
 	previous, err := readObject(dir)
 	if err != nil && !errors.Is(err, ErrNoObject) {
-		return Object{}, err
+		return Object{}, false, err
 	}
 	if err == nil {
 		r.PreviousID = previous.ID
@@ -200,17 +226,17 @@ func (s *Store) publishRecorded(stage string, r writeReceipt, options PutOptions
 	if options.IfNoneMatch == "*" && err == nil || options.IfMatch != "" && (err != nil || options.IfMatch != "*" && options.IfMatch != previous.ETag) {
 		r.Status = ReceiptRejected
 		if err = s.beginReceipt(r); err != nil {
-			return Object{}, err
+			return Object{}, false, err
 		}
-		return Object{}, ErrPrecondition
+		return Object{}, true, ErrPrecondition
 	}
 	if err = s.installTrackedBlob(stage, dir, o.ID); err != nil {
-		return Object{}, err
+		return Object{}, false, err
 	}
 	if err = s.beginReceipt(r); err != nil {
-		return Object{}, err
+		return Object{}, false, err
 	}
-	return o, nil
+	return o, true, nil
 }
 
 func (s *Store) installTrackedBlob(stage, dir, id string) error {

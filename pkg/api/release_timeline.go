@@ -19,6 +19,7 @@ const (
 	ReleasePhaseHeld             = "held"
 	ReleasePhaseRollingOut       = "rolling_out"
 	ReleasePhaseWatching         = "watching"
+	ReleasePhaseStaged           = "staged"
 	ReleasePhaseReleased         = "released"
 )
 
@@ -101,6 +102,7 @@ type ReleaseTimeline struct {
 	EventRecovery       *ReleaseEventRecoveryStatus `json:"event_recovery,omitempty"`
 	// Approval is present when an approval policy gates this release.
 	Approval *ReleaseApprovalStatus `json:"approval,omitempty"`
+	Evidence *ReleaseEvidence       `json:"release_evidence,omitempty"`
 	// Schedule is the release's latest schedule, if it had one.
 	Schedule *ScheduledRelease `json:"schedule,omitempty"`
 	// Gates are the results of the newest decision that judged gates.

@@ -1,0 +1,11 @@
+---
+- name: Validate the follower status reader settings
+  ansible.builtin.assert:
+    that:
+      - faas_object_storage_follower_user is match('^[a-z_][a-z0-9_-]{0,30}$')
+      - faas_object_storage_follower_user != 'root'
+      - faas_object_storage_follower_binary is match('^(/[A-Za-z0-9_.-]+)+$')
+      - faas_object_storage_follower_status_file is match('^(/[A-Za-z0-9_.-]+)+$')
+    fail_msg: >-
+      Set faas_object_storage_follower_user to the unprivileged follow worker
+      account, and provide absolute paths for the executable and status file.

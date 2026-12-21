@@ -3,9 +3,12 @@ package state
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func checkpointObjectCredentialInputFixture(t *testing.T) (ProjectEnvironmentCloneOperation, []ProjectEnvironmentCloneBindings, []ProjectEnvironmentCloneCheckpointObjectVerification) {
@@ -127,5 +130,37 @@ func TestCheckpointObjectCredentialInputsScopeNativeIdentities(t *testing.T) {
 	p[1].Plan.Target.BackendID = "another-backend"
 	if _, err := checkpointObjectCredentialInputs(op, v, p); err != nil {
 		t.Fatal("separate backend identity conflated", err)
+	}
+}
+
+// ADR-20261208152756 amendment 1: a keyless slot expects the keyless variable
+// set, plus the AWS SDK defaults only when the source owned them.
+func TestCheckpointObjectCredentialInputsKeylessSlots(t *testing.T) {
+	op, v, p := checkpointObjectCredentialInputFixture(t)
+	for i := range v {
+		v[i].Buckets[0].Credentials[0].Keyless = true
+		v[i].Buckets[0].Credentials[0].AWSSDKDefaults = v[i].AppID == "writer"
+		v[i].Hash, _ = cloneBindingDefinitionsHash(v[i].ProjectEnvironmentCloneBindingDefinitions)
+	}
+	got, err := checkpointObjectCredentialInputs(op, v, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range got.Buckets {
+		for _, c := range b.Credentials {
+			if c.ManagedAppID == "" {
+				if c.Keyless || len(c.SecretKeys) != 0 {
+					t.Fatal("unmanaged credential became keyless")
+				}
+				continue
+			}
+			want := len(api.ObjectStorageKeylessBindingSuffixes)
+			if c.ManagedAppID == "writer" {
+				want += len(api.ObjectStorageKeylessAWSDefaults)
+			}
+			if !c.Keyless || c.AWSSDKDefaults != (c.ManagedAppID == "writer") || len(c.SecretKeys) != want || slices.Contains(c.SecretKeys, "FILES_SECRET_ACCESS_KEY") {
+				t.Fatalf("keyless slot = %+v", c)
+			}
+		}
 	}
 }

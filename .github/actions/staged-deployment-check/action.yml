@@ -1,0 +1,30 @@
+name: Gregale staged deployment check access
+description: Open the exact zero-traffic candidate for a required GitHub Actions job
+inputs:
+  app:
+    description: Gregale app slug
+    required: true
+  api-base:
+    description: Gregale API base URL
+    default: https://api.gregale.dev
+outputs:
+  deployment-id:
+    description: Exact staged deployment that answered the check
+    value: ${{ steps.access.outputs.deployment-id }}
+  origin:
+    description: Protected deployment URL origin
+    value: ${{ steps.access.outputs.origin }}
+  cookie-jar:
+    description: Runner-local curl cookie jar for the protected origin
+    value: ${{ steps.access.outputs.cookie-jar }}
+runs:
+  using: composite
+  steps:
+    - name: Verify access to the exact staged candidate
+      id: access
+      shell: bash
+      env:
+        GREGALE_CHECK_APP: ${{ inputs.app }}
+        GREGALE_CHECK_API: ${{ inputs.api-base }}
+        GREGALE_CHECK_ACTION: ${{ github.action_path }}
+      run: bash "$GREGALE_CHECK_ACTION/src/access.sh"

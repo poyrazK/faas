@@ -109,11 +109,13 @@ func (s *Service) workloadBucket(ctx context.Context, acct state.Account, owner 
 	return state.ObjectBucket{}, ErrWorkloadBucketNotFound
 }
 
-// IssueWorkloadCredential mints a one-hour S3 credential for one instance of
-// caller on bucket, limited to permission and keyPrefix. The secret is sealed
+// IssueWorkloadCredential mints a short-lived S3 credential for one instance
+// of caller on bucket, limited to permission and keyPrefix. A non-empty
+// bindingID ties it to the keyless binding it came from, whose current
+// permission and prefix then decide at the gateway (ADR-20261208152756 §3). The secret is sealed
 // to the gateway; the caller receives it once, in the AWS container
 // credential shape.
-func (s *Service) IssueWorkloadCredential(ctx context.Context, acct state.Account, caller state.App, instanceID string, bucket state.ObjectBucket, permission, keyPrefix string, now time.Time) (api.ObjectWorkloadCredentialResponse, error) {
+func (s *Service) IssueWorkloadCredential(ctx context.Context, acct state.Account, caller state.App, instanceID string, bucket state.ObjectBucket, permission, keyPrefix, bindingID string, now time.Time) (api.ObjectWorkloadCredentialResponse, error) {
 	store, ok := s.Host.Store().(state.ObjectWorkloadCredentialStore)
 	if !ok || !s.ObjectStorageEnabled() || !s.ObjectStorageSecretSealReady() {
 		return api.ObjectWorkloadCredentialResponse{}, objectstorage.ErrUnavailable
@@ -142,7 +144,7 @@ func (s *Service) IssueWorkloadCredential(ctx context.Context, acct state.Accoun
 	expires := now.Add(WorkloadCredentialTTL)
 	credential := state.ObjectWorkloadCredential{
 		ID: uuid.NewString(), AccountID: acct.ID, BucketID: bucket.ID, CallerAppID: caller.ID, InstanceID: instanceID,
-		AccessKeyID: accessKeyID, SecretSealed: sealed, KID: kid, Permission: permission, KeyPrefix: keyPrefix,
+		AccessKeyID: accessKeyID, SecretSealed: sealed, KID: kid, Permission: permission, KeyPrefix: keyPrefix, BindingID: bindingID,
 		CreatedAt: now, ExpiresAt: expires,
 	}
 	if err := store.CreateObjectWorkloadCredential(ctx, credential); err != nil {
@@ -152,7 +154,7 @@ func (s *Service) IssueWorkloadCredential(ctx context.Context, acct state.Accoun
 	// the secret: a key seen in a bucket's access log traces back to here.
 	s.Host.EmitAudit(ctx, "object_storage.workload_credential_issued", &acct.ID, map[string]any{
 		"actor_id": caller.ID, "caller_app_id": caller.ID, "instance_id": instanceID, "bucket_id": bucket.ID,
-		"credential_id": credential.ID, "access_key_id": accessKeyID, "permission": permission, "key_prefix": keyPrefix, "expires_at": expires,
+		"credential_id": credential.ID, "access_key_id": accessKeyID, "permission": permission, "key_prefix": keyPrefix, "binding_id": bindingID, "expires_at": expires,
 	})
 	return api.ObjectWorkloadCredentialResponse{
 		AccessKeyID: accessKeyID, SecretAccessKey: secretAccessKey, Token: credential.ID, Expiration: expires,

@@ -11,7 +11,9 @@ an account. Every switch below is safe to set before that.
 
 Production state on 2026-12-05: on, agent pool `bhs-3`, flag released to one
 internal account. Persisted workspaces, previews, public TCP ports and
-desktops are still off.
+desktops are still off. Desktops (with request_help) switched on with
+rc.409 and passed section 6 on 2026-12-18, still for the one internal
+account.
 
 ## 0. Prerequisites
 
@@ -52,15 +54,16 @@ release that renders them.
 
 ## 2. schedd on the control plane
 
-No Ansible template renders these yet. Write the drop-in by hand:
+`roles/control_plane_service` renders schedd's
+`60-faas-schedd-agents.conf` from the control-plane vars (production's are
+in `group_vars/control_plane/agent_runs.yml`):
 
-```ini
-# /etc/systemd/system/faas-schedd.service.d/60-agents.conf
-[Service]
-Environment=FAAS_SCHEDD_AGENT_RUNS=1
-Environment=FAAS_SCHEDD_AGENT_RUN_NODES=<compute node names, e.g. bhs-2.faas,bhs-3.faas>
-Environment=FAAS_SCHEDD_SANDBOXES=1
-Environment=FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE=1
+```yaml
+faas_schedd_agent_runs: true
+faas_schedd_agent_run_nodes: [bhs-3.faas, bhs-2.faas]   # schedd node names
+faas_schedd_sandboxes: true
+faas_schedd_sandbox_measured_charge: true
+faas_schedd_sandbox_ephemeral_detach: false
 ```
 
 List a node only once it runs a release with `vmmd_agent_runs` on: an
@@ -68,9 +71,20 @@ older vmmd refuses the session. Turn measured charge on only once every
 listed node publishes its charges (step 1); until then sessions are
 charged `ram_mb` + 8 MB once their start grace ends.
 
+Converge only this role; it restarts schedd when the drop-in changes:
+
 ```bash
-systemctl daemon-reload && systemctl restart faas-schedd
+ansible-playbook -i deploy/ansible/.generated/inventory/hosts.ini deploy/ansible/bootstrap.yml \
+  --limit control_plane -e '{"faas_cp_converge_roles": ["control_plane_service"]}'
 ```
+
+With `faas_schedd_agent_runs` on, the role deletes the 2026-12-04 hand
+drop-in `/etc/systemd/system/faas-schedd.service.d/60-agents.conf`, and
+refuses to while that file sets anything the managed drop-in does not render
+(move such settings, e.g. `FAAS_SCHEDD_AGENT_STEPS`, to their own drop-in
+first). Names that are not compute nodes of the converged inventory are dropped.
+Off, or with none of the listed nodes in the inventory, it renders nothing and
+leaves a hand drop-in alone.
 
 ## 3. agentd on the control plane
 
@@ -78,7 +92,10 @@ systemctl daemon-reload && systemctl restart faas-schedd
 
 ```yaml
 faas_agentd_managed: true
-faas_agentd_env_src: <controller-local file>   # DATABASE_URL=postgres:///faas?host=/run/postgresql&user=faas_shared
+# DATABASE_URL: a local-socket URL with peer authentication carries no
+# secret, so it can live in group_vars; any other URL goes in a
+# controller-local file (faas_agentd_env_src). Set exactly one.
+faas_agentd_database_url: "postgres:///faas?host=/run/postgresql&user=faas_shared"
 faas_agentd_sandboxes: true
 # Optional: sessions this replica holds at once, 1-1000 (default 64). Size it
 # to the sandbox nodes' memory (ADR-20261205174347 §3).
@@ -106,17 +123,68 @@ For a `tcp://` target, the role:
 
 `pki_renew.yml` renews it.
 
-**From the 2026-12-04 hand setup:** delete these stopgap drop-ins after the
-role's first run, then `systemctl daemon-reload && systemctl restart faas-agentd`:
+Production's values are in `group_vars/control_plane/agentd.yml` (managed only
+when `faas_environment` is `production`), so a release's control-plane
+converge runs this role.
 
-- `/etc/systemd/system/faas-agentd.service.d/55-faas-agentd-db.conf`:
-  `faas_agentd_env_src` replaces it.
-- `/etc/systemd/system/faas-agentd.service.d/56-faas-agentd-schedd.conf`:
-  agentd borrowed meterd's leaf; the role's own leaf replaces it.
-- `/etc/systemd/system/faas-agentd.service.d/60-sandboxes.conf`:
-  `faas_agentd_sandboxes` replaces it.
+**From the 2026-12-04 hand setup:** the role retires these drop-ins itself,
+and refuses while one sets anything it does not render
+(`roles/_shared/tasks/retire_hand_dropin.yml`):
 
-Keep `50-faas-agentd.conf`: the role renders that one.
+- `55-faas-agentd-db.conf`: the role's `agentd.env` replaces it;
+- `56-faas-agentd-schedd.conf`, which lent agentd meterd's leaf: retired only
+  for a `tcp://` target, once agentd has its own;
+- `60-sandboxes.conf`, `61-sandbox-concurrency.conf`,
+  `62-sandbox-workspaces.conf`: `50-faas-agentd.conf` renders them.
+
+apid's hand `60-sandbox-web.conf` and `60-sandbox-browser.conf` go the same
+way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
+`FAAS_SANDBOX_BROWSER*` switches into `zz-faas-environment.conf` from
+`faas_sandbox_web_network` and `faas_sandbox_browser*`, and
+`FAAS_SANDBOX_EGRESS_POLICY` (web-mode domain policies) from
+`faas_sandbox_egress_policy`, which needs web mode on;
+`FAAS_SANDBOX_EGRESS_ADDRESS_RULES` (port and IPv4 range rules, needs
+policies on) from `faas_sandbox_egress_address_rules`;
+`FAAS_SANDBOX_EGRESS_IPV6` (IPv6 ranges in those rules, once the compute
+nodes have manifest `egress.tenant_ipv6`) from `faas_sandbox_egress_ipv6`; and
+`FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
+mode) from `faas_sandbox_network_update`; and `FAAS_SANDBOX_EGRESS_PROXIES`
+(customer egress proxies, needs web mode and the agent egress gateway on
+every agent-pool node) from `faas_sandbox_egress_proxies`
+(`group_vars/control_plane/sandbox_sessions.yml`). The converge removes the
+2026-12-20 hand drop-in (`zzz-sandbox-egress-proxies.conf`, which would
+override the rendered value) and restarts apid, so the variable alone decides
+whether proxies are on. With browser sessions on,
+`FAAS_SANDBOX_BROWSER_FORM_ACTIONS`, `FAAS_SANDBOX_BROWSER_REQUEST_RULES` and
+`FAAS_SANDBOX_BROWSER_EXTRACT` come from `faas_sandbox_browser_form_actions`,
+`faas_sandbox_browser_request_rules` and `faas_sandbox_browser_extract`; the
+last also turns on outboundd's extraction worker
+(`98-faas-outboundd-sandbox-extract.conf`, `FAAS_OUTBOUNDD_SANDBOX_EXTRACT`).
+Turn each on only once every compute node runs a release that carries it
+(its vmmd and the agent base image that release pins): the converge does not
+check, and control-plane roles converge before the nodes. Form actions and
+extract are in rc.406; request rules first ship in rc.408. `TestSandboxBrowserFeatures` (tests/journeys)
+checks form actions and request rules on the deployment.
+
+### Previews
+
+`faas_sandbox_previews` (`group_vars/control_plane/sandbox_sessions.yml` for
+apid, `group_vars/compute_nodes/sandbox_previews.yml` for every compute
+node's gatewayd-internal; keep them equal) sets `FAAS_SANDBOX_PREVIEW_DOMAIN`.
+The domain is the deployment's apps domain (`gatewayd_apps_domain`,
+`gregale.app` in production, owner 2026-12-15) unless
+`faas_sandbox_preview_domain` names another. A preview is
+`https://<port>-<sandbox id>.<domain>`: Caddy's `*.gregale.app` site and its
+Cloudflare origin certificate serve it, gatewayd-public hands it to any
+compute node, and gatewayd-internal routes hosts of exactly that form to the
+session's node ahead of app routing. A different domain needs its own
+wildcard DNS record, edge certificate and Caddy site first.
+
+Verify: create a session with `"ports": [3000]`, run
+`python3 -m http.server 3000` in the background, then fetch the port's `url`:
+without its preview token it answers 404; with
+`?gregale_preview_token=<token>` it sets a host-only cookie and redirects
+(303) to the same URL, which then answers the directory listing.
 
 ## 4. Release to an account
 
@@ -145,6 +213,211 @@ internal-maturity flag.
 - The black-box journey `TestSandboxes` (`tests/journeys`,
   `scripts/e2e-journeys.sh`) passes against the deployment.
 
+## 6. Desktops
+
+`faas_sandbox_desktop` in `group_vars/control_plane/sandbox_presets.yml` (Pro
+and Scale; needs `faas_sandbox_previews`, since the live view is a preview).
+Every compute node's imaged stages the desktop base from
+`imaged_sandbox_desktop_base_ref` (`group_vars/compute_nodes/agent_base.yml`)
+at its next join. Before the switch, check each agent-run node:
+`journalctl -u faas-imaged` logs `imaged agent base ready` twice (the agent
+and the desktop base) after its last start, or `imaged: a sandbox base is
+staged` with `base=desktop` when a first attempt failed and a retry staged
+it. Then turn the switch on and converge the control plane: schedd gets
+`FAAS_SCHEDD_SANDBOX_BASES=desktop` and `FAAS_SCHEDD_SANDBOX_BASE_NODES` (the
+agent-run nodes), and apid `FAAS_SANDBOX_DESKTOP_BASE=1`,
+`FAAS_AGENT_DESKTOP_HELP` and `FAAS_AGENT_DESKTOP_TYPE_SECRET`
+(`faas_agent_desktop_help`, `faas_agent_desktop_type_secret`; ADR-20261124075005
+amendment 27). Typed credentials are brokered credentials, so
+`FAAS_AGENT_DESKTOP_TYPE_SECRET` renders on only with `faas_sandbox_credentials`
+(section 8).
+
+Verify on the released account:
+
+- `{"preset":"desktop"}` reaches `ready` (about 7 s on 2026-12-18).
+  `gregale sandbox session exec <id> -- gregale-desktop screenshot` writes a
+  PNG. The HTTP actions API takes only `desktop_request_help` and
+  `desktop_type_secret` on a desktop session; other desktop actions come from
+  the agent tools (`gregale_desktop`, the MCP `act` tool) and hosted runs.
+- `GET /v1/sandboxes/{id}/ports/6080` (or `gregale sandbox session watch
+  <id>`) returns the private noVNC live view with a preview token. With the
+  token the page serves `Gregale desktop` and `/websockify` upgrades to an
+  RFB 003.00x stream; without it the preview answers 404. The desktop live
+  view is this preview, not `POST /v1/sandboxes/{id}/live`, which is the
+  browser's (`FAAS_SANDBOX_BROWSER_LIVE`).
+- `POST /v1/sandboxes/{id}/actions` with
+  `{"kind":"desktop_request_help","reason":"other"}` finishes `done` with
+  `asked: true`, a `sandbox_browser_challenges` row of kind `desktop_help`
+  goes `sent`, and meterd logs `mail.resend.ok` for the help email. In the
+  guest, `gregale-desktop help-status` prints the help state.
+- With credentials on (section 8): create a desktop session with
+  `{"preset":"desktop","credentials":[{"use":"type","name":"login","hosts":["<site>"],"value":"<test value>"}]}`,
+  open a page on that site with a focused field, and send `type_secret` with
+  the name `login`: the field gets the value, and the action result never
+  carries it.
+
+Off: set `faas_agent_desktop_help` / `faas_agent_desktop_type_secret` false
+(or `faas_sandbox_desktop` false for all three) and converge the control
+plane. Turning help off turns desktop runs (section 7) off too, since a run
+asks a person through request_help. Open desktop sessions run to their idle timeout.
+
+## 7. Desktop runs
+
+Hosted computer-use runs (ADR-20261215080439): a desktop session works
+toward a goal with the account's Anthropic AI gateway integration choosing
+each step. They need section 6 done and the desktop image with help status
+(the `imaged_sandbox_desktop_base_ref` pin from main ea47699d38 or later, or
+the release's own `release.sandbox_desktop_digest`) staged on the agent-run
+nodes, and `faas_agent_desktop_help` on: a run asks a person through
+request_help, which agentd sends itself, so every runs switch renders off
+without it. The control-plane play converges apid before agentd, so turn them
+on in two converges:
+
+1. `faas_sandbox_desktop_run_workers: true`
+   (`group_vars/control_plane/sandbox_presets.yml`). agentd gets
+   `FAAS_AGENTD_SANDBOX_DESKTOP_RUNS=1` (tool calls and help waits) and
+   outboundd `FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS=1`
+   (`98-faas-outboundd-desktop-runs.conf`; the model turns). Converge, then
+   check both drop-ins and that agentd and outboundd are active.
+2. `faas_sandbox_desktop_runs: true`. apid gets `FAAS_SANDBOX_DESKTOP_RUNS=1`
+   and serves `POST/GET /v1/sandboxes/{id}/runs`; before that it answers
+   `sandbox_desktop_run_unavailable`.
+
+Verify on the released account, which needs an Anthropic integration:
+
+- On a ready desktop session, `POST /v1/sandboxes/{id}/runs` with `goal`,
+  `integration_id` and `model` returns a run in `queued`. `GET
+  /v1/sandboxes/{id}/runs/{run_id}?wait=30` moves it through `thinking` and
+  `acting` to `succeeded` with a text result. The steps carry actions with
+  screenshot links, and the usage counts calls and tokens.
+- A run whose goal needs a person (a sign-in) reaches `waiting_for_person`
+  and emails the account holder. Connecting to the live view and finishing
+  the step lets it go on.
+- `POST .../runs/{run_id}/cancel` ends a running one in `cancelled`, and a
+  second run on a session with an active one is refused with
+  `sandbox_desktop_run_active`.
+- agentd's `sandbox_desktop_run_actions_total` counts the actions.
+
+Off: `faas_sandbox_desktop_runs: false` closes the routes at the next
+converge; then `faas_sandbox_desktop_run_workers: false` stops the workers.
+
+## 8. Brokered credentials
+
+`faas_sandbox_credentials` in `group_vars/control_plane/sandbox_sessions.yml`
+renders apid's `FAAS_SANDBOX_CREDENTIALS` (ADR-20261208174206). Inline values
+only: secret-group values also need `faas_sandbox_group_credentials_enabled`,
+which gives apid its secretd leaf. Before the switch:
+
+- every agent-run node runs `faas-agentproxyd` (`systemctl is-active
+  faas-agentproxyd`) on a release with brokering (#8625, rc.409 and later);
+- every agent-run node's vmmd sends sessions through the agent gateway:
+  `systemctl show faas-vmmd -p Environment` has `FAAS_AGENT_EGRESS_GATEWAY=1`
+  and `FAAS_AGENT_EGRESS_PROXY_URL` ([agent-egress-production-rollout.md](agent-egress-production-rollout.md)
+  step 5). Without the gateway switch vmmd refuses every session with
+  credentials, typed ones included (`credential_broker_unsupported`), even
+  though agentproxyd is running;
+- apid has `FAAS_FLEET_AGE_RECIPIENT_PATH`; vmmd opens with its host
+  identities, as for sealed app secrets.
+
+Verify on the released account, with a private HTTPS echo you control (one of
+the account's apps that returns its request headers):
+
+- Create a web session with
+  `{"network":{"mode":"web"},"credentials":[{"env":"ECHO_TOKEN","hosts":["<echo host>"],"value":"<test value>"}]}`.
+  `printenv ECHO_TOKEN` in the guest shows a `gregale_ph_` placeholder, never
+  the value.
+- `curl -H "Authorization: Bearer $ECHO_TOKEN" https://<echo host>/` succeeds
+  and the echo shows the real value; the same request to another host carries
+  the placeholder unchanged.
+- A request to the echo's address with a different `Host` header is answered
+  421.
+- agentproxyd's log line for the connection says `brokered: true` and never
+  carries the value or the placeholder.
+
+Off: `faas_sandbox_credentials: false` and converge; apid refuses
+`credentials` again (`sandbox_unsupported`). Running sessions keep theirs until
+they end.
+
+## 9. Sandbox jobs: steps and queue
+
+`faas_sandbox_job_steps` and `faas_sandbox_job_queue` in
+`group_vars/control_plane/sandbox_sessions.yml` render apid's
+`FAAS_SANDBOX_JOB_STEPS` and `FAAS_SANDBOX_JOB_QUEUE` (ADR-20261206154100,
+Rollout). The queue renders on only with steps. Before the switch:
+
+- every apid, agentd and schedd replica runs a release with #8981 (rc.415 and
+  later); older agentd replicas cannot honor queue holds;
+- the #8981 migrations are applied (`sandbox_job_waiters`,
+  `sandbox_job_definitions` and the rest exist).
+
+Verify on the released account, after converging the control plane:
+
+- `systemctl show faas-apid -p Environment` has both switches at `1`.
+- Run the ADR's live check against the API with a test key and a small
+  workspace snapshot: `GREGALE_JOB_TEST_URL`, `GREGALE_JOB_TEST_TOKEN`,
+  `GREGALE_JOB_TEST_SNAPSHOT`, then
+  `go test -run '^TestLiveSandboxJobSteps$' -count=1 ./pkg/apid/sandboxes`.
+- Submit two jobs in one FIFO concurrency group: the second shows
+  `queue.position` 1 while the first runs and starts after it ends
+  (`queue.reason` `released`).
+
+Off: set `faas_sandbox_job_queue: false` first and converge; existing waiters
+still progress. Drain `sandbox_job_waiters` before rolling back agentd or apid.
+Then `faas_sandbox_job_steps: false`; existing jobs run to completion. Drain
+nonterminal jobs that use steps before rolling back to a single-command worker.
+
+## 10. Sandbox pipelines
+
+Pipelines run a stored workflow's sandbox stages as sandbox jobs
+(ADR-20261206154100). Any schedd with workflow dispatch
+(`FAAS_WORKFLOWS_ENABLED=1`, the control plane's and every compute node's) can
+claim a stage. One without `FAAS_SANDBOX_JOB_PIPELINES=1` fails the stage at
+once ("sandbox pipelines are unavailable for this workflow"); one with it
+queues the stage in `sandbox_workflow_stages` for apid, and only an apid with
+`FAAS_SANDBOX_JOB_PIPELINES=1` processes the queue. So schedd and apid share
+one switch, `faas_sandbox_job_pipeline_workers`, in
+`group_vars/control_plane/sandbox_sessions.yml` and
+`group_vars/compute_nodes/sandbox_job_pipelines.yml` (keep the two in step).
+It renders schedd's `zz-faas-sandbox-job-pipelines.conf` on the control plane
+and each compute node, and apid's `FAAS_SANDBOX_JOB_PIPELINES` (only with
+`faas_sandbox_job_steps`). Never leave schedd on with apid off: stages would
+queue unprocessed until each run's sandbox step times out.
+
+Before turning it on:
+
+- every apid, agentd and schedd replica runs rc.415 or later (attempt
+  accounting, archive limits), and steps are on (section 9);
+- nothing is waiting: `SELECT count(*) FROM sandbox_workflow_stages` is 0 and
+  no stored workflow has a sandbox step
+  (`SELECT count(*) FROM stored_workflow_revisions WHERE definition::text LIKE '%"sandbox":%'`).
+  Workflows with sandbox steps are accepted while the switch is off and fail
+  at the step; any that exist will start running jobs once it is on;
+- accounts that run pipelines have the agents capability, as for any sandbox
+  job.
+
+The release that carries the switch converges the control plane and the
+compute nodes at different moments. While apid is still off and a converged
+schedd is on, stages wait in the queue and apid takes them when it restarts;
+while a compute node's schedd is still off, a stage it claims fails at once.
+
+Verify on the released account: every `systemctl show faas-schedd -p
+Environment` and apid's show `FAAS_SANDBOX_JOB_PIPELINES=1`;
+`POST /v1/sandbox-pipelines/check` with the app's ID and its stored workflow
+plans the pipeline without starting anything; then run the workflow and watch
+its sandbox stage become a job that ends `succeeded` and hands its result to
+the next step.
+
+Daily policies are written by customers (`on_exceeded`: `reject` or `warn`).
+A policy created mid-day counts only from its creation, so advise `warn` until
+the next UTC reset.
+
+Off: first stop the runs that reach sandbox steps. Disable or delete the
+stored workflows that have them (their schedules and event triggers keep
+firing otherwise) and let active runs end. When `sandbox_workflow_stages` is
+empty, set `faas_sandbox_job_pipeline_workers: false` in both group_vars files
+and converge; schedd then fails any sandbox step at once instead of queueing
+it.
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions
@@ -155,10 +428,22 @@ to refuse new placements.
 
 - **Persisted workspaces** (`faas_agentd_sandbox_workspaces`): need artifact
   store sizing and a billing decision.
-- **Previews and public TCP ports:** need a preview domain (DNS and TLS) for
-  gatewayd-internal's `sandboxPreviewDomain`. The preview answers' traffic
-  security stamp shipped in #8468.
-- **Desktops:** after previews.
+- **Public TCP ports:** need tcpd on the edge (`faas_sandbox_tcpd_enabled`).
+- **Checkpoints and named volumes:** see
+  [SandboxCheckpointsVolumesSwitchOn](SandboxCheckpointsVolumesSwitchOn.md).
+- **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
+  `faas_sandbox_ubuntu` in `group_vars/control_plane/sandbox_presets.yml`):
+  each renders its digest-pinned image into apid's `zz-faas-environment.conf`
+  (`FAAS_SANDBOX_CODE_INTERPRETER_IMAGE`, `FAAS_SANDBOX_UBUNTU_IMAGE`). Turn
+  one on, converge the control plane, then create a session with
+  `{"preset":"code-interpreter"}` (run `print(1+1)` with `run_code`) or
+  `{"preset":"ubuntu"}` (`ldd --version` answers glibc). The first start on a
+  node pulls the image. To move a pin, take the linux/amd64 child digest of
+  the image's `:latest` from GHCR.
+  Hosted repair (GitHub repair proposals and promotion repair patches on
+  paid accounts, in Ubuntu repair sandboxes) has its own switch,
+  `faas_sandbox_repair` (apid `FAAS_SANDBOX_REPAIR`), which needs
+  `faas_sandbox_ubuntu` on.
 
 ## Sandbox CLI
 

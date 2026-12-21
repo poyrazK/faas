@@ -8,7 +8,43 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
+
+// APISandboxReplayBinding is set by replay admission. It binds a sandbox
+// to the diagnosis, retained artifact, and explicitly supplied fixture.
+type APISandboxReplayBinding struct {
+	PostgresRehearsal *PostgresAppRehearsalPin `json:"postgres_rehearsal,omitempty"`
+	AttemptID         string                   `json:"attempt_id"`
+	ArtifactPin       string                   `json:"artifact_pin"`
+	FixtureSHA256     string                   `json:"fixture_sha256"`
+	ComparisonID      string                   `json:"comparison_id,omitempty"`
+	ParentAppID       string                   `json:"parent_app_id,omitempty"`
+	PreviewAppID      string                   `json:"preview_app_id,omitempty"`
+}
+
+// PostgresAppRehearsalPin records the exact review and source generations
+// admitted for a private, read-only rehearsal.
+type PostgresAppRehearsalPin struct {
+	Request                  api.StartPostgresAppRehearsalRequest `json:"request"`
+	DatabaseHash             string                               `json:"database_hash"`
+	BindingHash              string                               `json:"binding_hash"`
+	RuntimeConfigFingerprint string                               `json:"runtime_config_fingerprint,omitempty"`
+}
+
+func IsPostgresAppRehearsal(app App) bool {
+	replay := app.Manifest.APISandboxReplay
+	return replay != nil && replay.PostgresRehearsal != nil
+}
+
+func (b APISandboxReplayBinding) SourceAppID() string {
+	if b.PreviewAppID != "" {
+		return b.PreviewAppID
+	}
+	return b.ParentAppID
+}
 
 // APISandboxDeploymentStore materializes the retained release artifact without
 // importing its runtime configuration, data, or snapshot.
@@ -96,9 +132,44 @@ func APISandboxSourceSupported(source Deployment) bool {
 }
 
 func apiSandboxArtifactAvailable(source Deployment) bool {
+	return APISandboxSingleProcessArtifact(source) && len(source.ReleaseCommand) > 0
+}
+
+func APISandboxSingleProcessArtifact(source Deployment) bool {
 	sidecars := string(source.Sidecars)
 	return source.DeletedAt == nil && source.RootfsKey != "" && source.RootfsBytes > 0 &&
-		len(source.ReleaseCommand) > 0 && (sidecars == "" || sidecars == "null" || sidecars == "[]")
+		(sidecars == "" || sidecars == "null" || sidecars == "[]")
+}
+
+func APISandboxReplayShape(source Deployment) bool {
+	return apiSandboxReplayShapeInScope(source, DefaultEnvScope)
+}
+
+// PostgresAppRehearsalSourceSupported accepts a live artifact from the
+// selected scope while retaining the single-process replay restrictions.
+func PostgresAppRehearsalSourceSupported(source Deployment, scope string) bool {
+	return source.Status == DeployLive && apiSandboxReplayShapeInScope(source, scope) && APISandboxSingleProcessArtifact(source)
+}
+
+func apiSandboxReplayShapeInScope(source Deployment, scope string) bool {
+	dependencies := strings.TrimSpace(string(source.OverrideMainDependsOn))
+	return (source.Status == DeployLive || source.Status == DeploySuperseded) &&
+		normalizedDeploymentScope(source.Scope) == scope && len(source.ReleaseCommand) == 0 &&
+		(dependencies == "" || dependencies == "null" || dependencies == "[]") &&
+		!source.EnvironmentWorkloadHeld() && !source.EnvironmentWorkloadManaged()
+}
+
+func sandboxReplaySourceMatches(sandbox App, source Deployment) bool {
+	replay := sandbox.Manifest.APISandboxReplay
+	if !sandbox.Manifest.APISandboxRun || replay == nil || replay.ArtifactPin == "" ||
+		(replay.SourceAppID() != "" && replay.SourceAppID() != source.AppID) || APISandboxArtifactPin(source) != replay.ArtifactPin {
+		return false
+	}
+	if pin := replay.PostgresRehearsal; pin != nil && pin.Request.EnvironmentID != "" {
+		return pin.Request.Valid() && pin.Request.AppID == source.AppID &&
+			PostgresAppRehearsalSourceSupported(source, pin.Request.SourceScope())
+	}
+	return APISandboxReplayShape(source) && APISandboxSingleProcessArtifact(source)
 }
 
 func apiSandboxCloneArtifact(source Deployment) projectCloneArtifact {
@@ -120,10 +191,23 @@ func sandboxDeploymentFromSource(source Deployment, input *projectEnvironmentBra
 }
 
 func canSeedAPISandbox(sandbox, parent App, input *projectEnvironmentBranchDeploymentInput) bool {
-	return APISandboxAcceptsRequests(sandbox, time.Now()) &&
-		sandbox.AccountID == input.AccountID && parent.AccountID == input.AccountID &&
-		sandbox.Manifest.APISandboxSourceDeploymentID == input.SandboxSourceID &&
-		APISandboxPreviewParent(parent.Slug) == sandbox.PreviewOfSlug && parent.Status == AppActive && parent.PreviewOfSlug == ""
+	if !APISandboxAcceptsRequests(sandbox, time.Now()) || sandbox.AccountID != input.AccountID ||
+		parent.AccountID != input.AccountID || sandbox.Manifest.APISandboxSourceDeploymentID != input.SandboxSourceID ||
+		parent.Status != AppActive {
+		return false
+	}
+	if binding := sandbox.Manifest.APISandboxReplay; binding != nil && binding.PreviewAppID != "" {
+		return binding.PreviewAppID == parent.ID && parent.OrgID == sandbox.OrgID && parent.RequireAuthn &&
+			parent.PreviewPrNumber > 0 && parent.PreviewPrState == PreviewPrStateOpen &&
+			APISandboxPreviewParent(parent.PreviewOfSlug) == sandbox.PreviewOfSlug
+	}
+	return APISandboxPreviewParent(parent.Slug) == sandbox.PreviewOfSlug && parent.PreviewOfSlug == ""
+}
+
+func sandboxRehearsalReviewMatches(req api.StartPostgresAppRehearsalRequest, source Deployment, review api.AppReleaseReview) bool {
+	return req.MatchesSourceEnvironment(review) && review.AppID == req.AppID &&
+		review.ConfigurationHash == req.ConfigurationHash && len(review.ServingDeploymentIDs) == 1 &&
+		review.ServingDeploymentIDs[0] == source.ID
 }
 
 func (m *MemStore) prepareAPISandboxDeploymentLocked(d Deployment) (Deployment, *Deployment, string, error) {
@@ -141,7 +225,20 @@ func (m *MemStore) prepareAPISandboxDeploymentLocked(d Deployment) (Deployment, 
 			return Deployment{}, &existing, "", nil
 		}
 	}
-	if err := m.validateSandboxCloneSourceLocked(sandbox.ID, source); err != nil {
+	if sandbox.Manifest.APISandboxReplay != nil {
+		if !sandboxReplaySourceMatches(sandbox, source) {
+			return Deployment{}, nil, "", ErrLayerArtifactRetired
+		}
+		if pin := sandbox.Manifest.APISandboxReplay.PostgresRehearsal; pin != nil && pin.Request.EnvironmentID != "" {
+			review, err := m.releaseReviewLocked(source.AppID, pin.Request.SourceScope())
+			if errors.Is(err, ErrNotFound) || err == nil && !sandboxRehearsalReviewMatches(pin.Request, source, review) {
+				return Deployment{}, nil, "", ErrReleaseReviewChanged
+			}
+			if err != nil {
+				return Deployment{}, nil, "", err
+			}
+		}
+	} else if err := m.validateSandboxCloneSourceLocked(sandbox.ID, source); err != nil {
 		return Deployment{}, nil, "", err
 	}
 	if err := m.requireLayerArtifactsRetainedLocked(m.deploymentLayerKeysLocked(source)); err != nil {
@@ -177,7 +274,33 @@ func prepareAPISandboxDeploymentTx(ctx context.Context, tx pgx.Tx, d Deployment)
 	if !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, ErrNotFound) {
 		return Deployment{}, nil, "", mapErr(err)
 	}
-	if err := validateSandboxCloneSourceTx(ctx, tx, sandbox.ID, source); err != nil {
+	if sandbox.Manifest.APISandboxReplay != nil {
+		if !sandboxReplaySourceMatches(sandbox, source) {
+			return Deployment{}, nil, "", ErrLayerArtifactRetired
+		}
+		if pin := sandbox.Manifest.APISandboxReplay.PostgresRehearsal; pin != nil && pin.Request.EnvironmentID != "" {
+			req := pin.Request
+			q := sqlc.New()
+			params := sqlc.LockReviewedEnvironmentParams{AppID: mustPgUUID(source.AppID), Scope: req.SourceScope()}
+			environmentID, err := q.LockReviewedEnvironment(ctx, tx, params)
+			if errors.Is(err, pgx.ErrNoRows) || err == nil && environmentID != req.EnvironmentID {
+				return Deployment{}, nil, "", ErrReleaseReviewChanged
+			}
+			if err != nil {
+				return Deployment{}, nil, "", mapErr(err)
+			}
+			if err := q.LockReviewedRoutePolicy(ctx, tx, sqlc.LockReviewedRoutePolicyParams(params)); err != nil {
+				return Deployment{}, nil, "", mapErr(err)
+			}
+			review, err := readReleaseReview(ctx, tx, source.AppID, req.SourceScope())
+			if errors.Is(err, ErrNotFound) || err == nil && !sandboxRehearsalReviewMatches(req, source, review) {
+				return Deployment{}, nil, "", ErrReleaseReviewChanged
+			}
+			if err != nil {
+				return Deployment{}, nil, "", err
+			}
+		}
+	} else if err := validateSandboxCloneSourceTx(ctx, tx, sandbox.ID, source); err != nil {
 		return Deployment{}, nil, "", err
 	}
 	if err := requireDeploymentLayerArtifactsTx(ctx, tx, source.ID); err != nil {

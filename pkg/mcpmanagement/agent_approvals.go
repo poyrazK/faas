@@ -63,34 +63,35 @@ func (m *management) approvalRecovery(p ToolError) Recovery {
 }
 
 type waitForApprovalArgs struct {
-	ApprovalID  string `json:"approval_id" jsonschema:"approval.id from the error"`
-	WaitSeconds int    `json:"wait_seconds,omitempty" jsonschema:"1 to 50 (default 30)"`
+	ApprovalID  string `json:"approval_id" jsonschema:"From error approval.id"`
+	WaitSeconds int    `json:"wait_seconds,omitempty" jsonschema:"1–50 (default 30)"`
 }
 
 type approvalWaitResult struct {
-	SchemaVersion int      `json:"schema_version"`
-	ApprovalID    string   `json:"approval_id"`
-	Status        string   `json:"status"`
-	Decided       bool     `json:"decided"`
-	Note          string   `json:"note,omitempty"`
-	ReviewURL     string   `json:"review_url,omitempty"`
-	ExpiresAt     string   `json:"expires_at,omitempty"`
-	Instruction   string   `json:"instruction"`
-	Recovery      Recovery `json:"recovery"`
+	SchemaVersion       int                              `json:"schema_version"`
+	ApprovalID          string                           `json:"approval_id"`
+	Status              string                           `json:"status"`
+	Decided             bool                             `json:"decided"`
+	Note                string                           `json:"note,omitempty"`
+	ReviewURL           string                           `json:"review_url,omitempty"`
+	ExpiresAt           string                           `json:"expires_at,omitempty"`
+	Instruction         string                           `json:"instruction"`
+	Recovery            Recovery                         `json:"recovery"`
+	ComparisonExecution *api.ComparisonApprovalExecution `json:"comparison_execution,omitempty"`
 }
 
 type agentActivityArgs struct {
-	Cursor string `json:"cursor,omitempty" jsonschema:"next_before from an earlier page"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"1 to 200 (default 50)"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"next_before"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"1–200 (default 50)"`
 }
 
 func registerAgentApprovals(s *mcp.Server, m *management) {
-	register(s, m, waitForApprovalTool, "Wait for a person to decide the approval request from an approval_required error. Follow recovery: retry_original repeats your call once with the same inputs; stop means tell the user.", m.waitForApproval)
-	register(s, m, agentActivityTool, "List this agent key's write requests of the last 7 days, newest first: method, path, status, approval used.", m.agentActivity)
-	register(s, m, agentBudgetTool, "Show this agent key's monthly budget for always-on cost and what it committed this month. Plans of priced changes show their added cost.", m.agentBudget)
-	register(s, m, planUndoTool, "Plan undoing your own changes (default: the last 24 hours): lists each, newest first, with what undoing it will do. Apply it with gregale_apply_undo and the plan_digest.", m.planUndo)
+	register(s, m, waitForApprovalTool, "Wait for a human decision or approved comparison advance result. Follow recovery.", m.waitForApproval)
+	register(s, m, agentActivityTool, "List this agent's writes, status and approvals over 7 days.", m.agentActivity)
+	register(s, m, agentBudgetTool, "Read this agent's monthly always-on budget and committed cost.", m.agentBudget)
+	register(s, m, planUndoTool, "Review this agent's writes newest first. Pass plan_digest to gregale_apply_undo.", m.planUndo)
 	if m.opts.AllowWrites {
-		registerTool(s, m, applyUndoTool, "Undo your own changes from a plan. If the connection asks approval for undo, production or delete changes, follow the approval_required recovery, then repeat this call with the same inputs.", false, m.applyUndo)
+		registerTool(s, m, applyUndoTool, "Undo this agent's changes with the reviewed plan_digest. On approval_required follow recovery and retry unchanged.", false, m.applyUndo)
 	}
 }
 
@@ -103,10 +104,10 @@ const (
 )
 
 type undoArgs struct {
-	Since      string   `json:"since,omitempty" jsonschema:"RFC 3339 time; default 24 hours ago, at most 7 days"`
-	Entries    []string `json:"entries,omitempty" jsonschema:"activity entry ids to undo instead of a time window"`
-	Force      bool     `json:"force,omitempty" jsonschema:"also undo changes someone changed again since"`
-	PlanDigest string   `json:"plan_digest,omitempty" jsonschema:"plan_digest of the plan to apply (gregale_apply_undo)"`
+	Since      string   `json:"since,omitempty" jsonschema:"RFC3339 (default 24h ago, max 7d)"`
+	Entries    []string `json:"entries,omitempty" jsonschema:"Activity IDs instead of since"`
+	Force      bool     `json:"force,omitempty" jsonschema:"Include changes updated since"`
+	PlanDigest string   `json:"plan_digest,omitempty"`
 }
 
 func (a undoArgs) request() api.AgentUndoRequest {
@@ -144,7 +145,11 @@ func (m *management) waitForApproval(ctx context.Context, args waitForApprovalAr
 		if err != nil {
 			return nil, err
 		}
-		if got.Status != api.AgentApprovalPending || !time.Now().Add(approvalPollInterval).Before(deadline) {
+		waiting := got.Status == api.AgentApprovalPending
+		if e := got.ComparisonExecution; e != nil {
+			waiting = e.Status == api.ComparisonApprovalQueued || e.Status == api.ComparisonApprovalApplying
+		}
+		if !waiting || !time.Now().Add(approvalPollInterval).Before(deadline) {
 			return m.approvalWaitResult(got), nil
 		}
 		timer := time.NewTimer(approvalPollInterval)
@@ -163,6 +168,23 @@ func (m *management) waitForApproval(ctx context.Context, args waitForApprovalAr
 func (m *management) approvalWaitResult(got api.AgentApprovalResponse) approvalWaitResult {
 	out := approvalWaitResult{SchemaVersion: recoveryContractVersion, ApprovalID: m.clean(got.ID), Status: m.clean(got.Status),
 		Note: m.clean(got.Note), ReviewURL: m.clean(got.ReviewURL), ExpiresAt: m.clean(got.ExpiresAt)}
+	if e := got.ComparisonExecution; e != nil {
+		out.ComparisonExecution = &api.ComparisonApprovalExecution{Status: m.clean(e.Status), AuditID: m.clean(e.AuditID), Code: m.clean(e.Code)}
+		out.Decided = true
+		out.Recovery = Recovery{Action: "stop"}
+		switch e.Status {
+		case api.ComparisonApprovalQueued, api.ComparisonApprovalApplying:
+			out.Instruction = "Gregale is applying the reviewed advance. Wait for its audit receipt."
+			out.Recovery = m.recoveryTool(Recovery{Action: "await_approval"}, waitForApprovalTool, map[string]any{"approval_id": got.ID})
+		case api.ComparisonApprovalApplied:
+			out.Instruction = "Gregale applied the reviewed advance. Report the audit receipt."
+		case api.ComparisonApprovalStale:
+			out.Instruction = "The rollout changed. Read the comparison and review the current stage."
+		default:
+			out.Instruction = "Gregale could not apply this advance. Open the approval page for its status."
+		}
+		return out
+	}
 	switch got.Status {
 	case api.AgentApprovalPending:
 		out.Instruction = "Still waiting for a person. Remind the user of the review link, then call this tool again."

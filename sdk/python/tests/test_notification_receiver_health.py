@@ -2,8 +2,8 @@
 
 import pytest
 
-from faas_sdk.preview.models.obs_notification_health import ObsNotificationHealth
-from faas_sdk.types import UNSET
+from gregale.preview.models.obs_notification_health import ObsNotificationHealth
+from gregale.types import UNSET
 
 
 def legacy_snapshot() -> dict:

@@ -53,6 +53,8 @@ metrics_addr = "127.0.0.1:9108"
 # only /i/ and /r/ paths and must be a loopback address: Caddy terminates
 # TLS for the public host in front of it (public_edge role,
 # faas_ai_gateway_public_enabled and faas_ai_gateway_public_upstream).
+# Prefer the manifest's ai_gateway.public_host: it sets this through
+# FAAS_OUTBOUNDD_PUBLIC_LISTEN_ADDR, which overrides the value here.
 # public_listen_addr = "127.0.0.1:8097"
 
 # Required for managed integrations, including integrations customers create

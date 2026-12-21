@@ -39,12 +39,15 @@ func outboundOfferResponse(offer state.OutboundIntegrationOffer) api.OutboundInt
 		// ADR-994 per-end-user limits.
 		AIUserDailyTokenLimit:          copyOutboundDailyLimit(offer.AIUserDailyTokenLimit),
 		AIUserDailyCostLimitMillicents: copyOutboundDailyLimit(offer.AIUserDailyCostLimit),
-		AIRequestLogContent:            offer.AIRequestLogContent,
-		AIContentPolicy:                offer.AIContentPolicy.Normalized(),
-		AILogExport:                    offer.AILogExport,
-		AIAllowUnmetered:               offer.AIAllowUnmetered,
-		AIAutoPromptCache:              offer.AIAutoPromptCache,
-		AISemanticCache:                offer.AISemanticCache,
+		// ADR-20261212122309 per-customer limits.
+		AICustomerDailyTokenLimit:          copyOutboundDailyLimit(offer.AICustomerDailyTokenLimit),
+		AICustomerDailyCostLimitMillicents: copyOutboundDailyLimit(offer.AICustomerDailyCostLimit),
+		AIRequestLogContent:                offer.AIRequestLogContent,
+		AIContentPolicy:                    offer.AIContentPolicy.Normalized(),
+		AILogExport:                        offer.AILogExport,
+		AIAllowUnmetered:                   offer.AIAllowUnmetered,
+		AIAutoPromptCache:                  offer.AIAutoPromptCache,
+		AISemanticCache:                    offer.AISemanticCache,
 		// ADR 20261020202035 per-trace limits.
 		AITraceMaxCalls:             copyOutboundDailyLimit(offer.AITraceMaxCalls),
 		AITraceMaxCostMillicents:    copyOutboundDailyLimit(offer.AITraceMaxCostMillicents),
@@ -522,7 +525,7 @@ func (s *server) putOutboundCredential(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	var req api.PutOutboundCredentialRequest
-	if err := decodeJSONSized(r, &req, 10<<10); err != nil || !outbound.ValidManagedAuthorization(req.Authorization) {
+	if err := decodeJSONSized(r, &req, api.MaxOutboundCredentialRequestBytes); err != nil || !outbound.ValidManagedAuthorization(req.Authorization) {
 		outboundBindingProblem(w, http.StatusBadRequest, api.CodeValidation, "A valid Authorization value is required")
 		return
 	}
@@ -534,7 +537,18 @@ func (s *server) putOutboundCredential(w http.ResponseWriter, r *http.Request, a
 	if !ok {
 		return
 	}
-	if err := store.SetOutboundCredential(r.Context(), acct.ID, integrationID, sealed); errors.Is(err, state.ErrNotFound) {
+	write := store.SetOutboundCredential
+	if values := r.Header.Values("If-None-Match"); len(values) != 0 {
+		if len(values) != 1 || strings.TrimSpace(values[0]) != "*" {
+			outboundBindingProblem(w, http.StatusBadRequest, api.CodeValidation, "Only If-None-Match: * is supported")
+			return
+		}
+		write = store.CreateOutboundCredential
+	}
+	if err := write(r.Context(), acct.ID, integrationID, sealed); errors.Is(err, state.ErrConflict) {
+		outboundBindingProblem(w, http.StatusPreconditionFailed, "outbound_credential_exists", "The integration already has a credential")
+		return
+	} else if errors.Is(err, state.ErrNotFound) {
 		s.notFound(w, "outbound integration not found")
 		return
 	} else if err != nil {

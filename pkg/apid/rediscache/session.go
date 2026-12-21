@@ -12,13 +12,21 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// ReadOnlySessionsFromEnv reads the operator gate for read-only sessions.
-// The service proxy on every node enforces them only from the release that
-// added the check, and release N-1 runs beside N, so apid admits read-only
-// sessions (and the apps:read keys that only get read-only ones) after every
-// gatewayd-internal carries the check.
+// ReadOnlySessionsFromEnv reads the operator gate for read-only sessions. It
+// is on unless FAAS_REDIS_READ_ONLY_SESSIONS is "0", "false", "off" or "no"
+// (ADR-20261116192126 amendment 6). The service proxy enforces read-only
+// sessions from v0.1.18-rc.400; release N-1 runs beside N, so the default
+// turned on only in a later release, when every gatewayd-internal beside it
+// carries the check. An installation whose nodes still run an older
+// gatewayd-internal (one that upgrades past rc.400 in one step) turns it off.
+// Every off spelling turns it off: reading "false" as on would open writes.
 func ReadOnlySessionsFromEnv(getenv func(string) string) bool {
-	return strings.TrimSpace(getenv("FAAS_REDIS_READ_ONLY_SESSIONS")) == "1"
+	switch strings.ToLower(strings.TrimSpace(getenv("FAAS_REDIS_READ_ONLY_SESSIONS"))) {
+	case "0", "false", "off", "no":
+		return false
+	default:
+		return true
+	}
 }
 
 // SessionReadOnly decides a session's mode. A caller that may write gets a

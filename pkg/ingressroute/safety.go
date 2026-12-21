@@ -36,6 +36,12 @@ func PeerFrom(ctx context.Context) (netip.Addr, bool) {
 // The account owner (RequireActiveOwner) and security quarantine
 // (RequireDeployment) are checked by the callers.
 func CheckApp(ctx context.Context, app state.App) error {
+	// A route split's route app answers only through its source app's
+	// hostnames (ADR-20261121170000 amendment 6): a raw port on it would
+	// publish the app the split kept off every host.
+	if app.RouteOfAppID != "" {
+		return fmt.Errorf("%w: app serves one route of another app", ErrRefused)
+	}
 	switch app.PublicAuthMode {
 	case state.AppPublicAuthModeInternalOnly:
 		return fmt.Errorf("%w: app is internal_only", ErrRefused)

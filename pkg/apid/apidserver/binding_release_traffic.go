@@ -44,7 +44,7 @@ func (s *server) bindingReleaseTrafficObservations(r *http.Request, acct state.A
 				ID    string
 				Prior int
 			}{d.ID, d.TrafficPercent})
-			held = append(held, state.AbortedCanaryCandidate(d))
+			held = append(held, state.AbortedCanaryCandidate(d) || d.TrafficPercent == 0 && d.ServingEndedAt == nil)
 		}
 	}
 	weights, err := state.RedistributeManualTraffic(siblings, func(i int) bool { return held[i] }, 100-percent)

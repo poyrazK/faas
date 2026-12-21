@@ -136,6 +136,13 @@ func (s *CutoverService) Reconcile(ctx context.Context, account, id string) (Cut
 		}
 		b := cutoverBinding(c, member)
 		request := bindingCredentialRequest(b, c.Target.ProviderResourceID)
+		if c.State != CutoverCancelling {
+			// The target is a restore copy: its logins get the custom roles
+			// it inherited, adopted first (ADR-20261116213000 amendment 3).
+			if request.CustomRoles, request.CustomRoleDefault, err = customRoleGrants(ctx, s.bindings.databases, backend, c.Target, member.Access, s.bindings.providerTimeout); err != nil {
+				return c, s.release(ctx, c, "custom_roles_unavailable", ErrUnavailable)
+			}
+		}
 		providerCtx, cancel := context.WithTimeout(ctx, s.bindings.providerTimeout)
 		if c.State == CutoverCancelling {
 			err = backend.Provider.RevokeCredentials(providerCtx, request)

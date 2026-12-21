@@ -13,7 +13,7 @@ func (s *server) reviewBindingVerification(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var in api.ReviewBindingVerificationRequest
-	if err := decodeJSONSized(r, &in, api.BindingVerificationRunRequestMaxBytes); err != nil {
+	if err := decodeJSONSized(r, &in, api.BindingVerificationRunRestoreRequestMaxBytes); err != nil {
 		api.WriteProblem(w, api.ErrValidation("invalid verification review request"))
 		return
 	}

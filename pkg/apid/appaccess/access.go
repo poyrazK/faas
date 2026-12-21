@@ -201,6 +201,9 @@ func AuthorizeRoute(r *http.Request, store Store, audit authz.AuditEmitter, acto
 }
 
 func authorize(r *http.Request, store Store, audit authz.AuditEmitter, actor state.Account, app state.App) (state.Account, *api.Problem) {
+	if state.IsPostgresAppRehearsal(app) {
+		return state.Account{}, notFound(r)
+	}
 	_, key, _, ok := authmw.PrincipalFrom(r)
 	if !ok {
 		return state.Account{}, api.ErrCapacity("application authorization requires an authenticated principal")
@@ -209,7 +212,7 @@ func authorize(r *http.Request, store Store, audit authz.AuditEmitter, actor sta
 		return authorizeSupport(r, store, actor, key, app, support)
 	}
 	// A key limited to projects reaches only their apps (ADR-20261104085712).
-	if key != nil && (key.AppID != "" && key.AppID != app.ID || key.OrgID != "" && app.OrgID != "" && key.OrgID != app.OrgID || authmw.AppOutsideKeyProjects(key, app)) {
+	if key != nil && (key.AppID != "" && key.AppID != app.ID || key.OrgID != "" && app.OrgID != "" && key.OrgID != app.OrgID && !authmw.LoginKeyActsAsPerson(r.Context(), store, key, actor.ID) || authmw.AppOutsideKeyProjects(key, app)) {
 		return state.Account{}, notFound(r)
 	}
 	if app.OrgID == "" {

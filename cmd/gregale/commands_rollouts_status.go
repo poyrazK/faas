@@ -14,7 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const rolloutsStatusUsage = "usage: gregale rollouts status <slug> --release ID|vN [--wait] [--timeout 10m] [--poll-interval 2s]"
+const rolloutsStatusUsage = "usage: gregale rollouts status <slug> [--release ID|vN] [--wait] [--timeout 10m] [--poll-interval 2s]"
 
 type rolloutStatusClient interface {
 	GetDeployment(context.Context, string) (api.DeploymentResponse, error)
@@ -94,7 +94,9 @@ func cmdRolloutsStatus(args []string) int {
 		return 0
 	}
 	fs := newFlagSet("rollouts status", flag.ContinueOnError)
-	selection := fs.String("deployment", "", "exact deployment ID or vN")
+	var selection string
+	fs.StringVar(&selection, "deployment", "", "exact deployment ID or vN")
+	fs.StringVar(&selection, "release", "", "exact deployment ID or vN")
 	wait := fs.Bool("wait", false, "wait for the selected rollout to finish")
 	timeout := fs.Duration("timeout", 10*time.Minute, "wait deadline")
 	interval := fs.Duration("poll-interval", 2*time.Second, "poll interval")
@@ -111,7 +113,7 @@ func cmdRolloutsStatus(args []string) int {
 		PrintUsage(os.Stderr, rolloutsStatusUsage, "rollouts")
 		return 1
 	}
-	if slug == "" || *selection == "" || *timeout <= 0 || *interval <= 0 {
+	if slug == "" || *timeout <= 0 || *interval <= 0 {
 		PrintUsage(os.Stderr, rolloutsStatusUsage, "rollouts")
 		return 1
 	}
@@ -130,7 +132,10 @@ func cmdRolloutsStatus(args []string) int {
 		}
 		return printErr("Read app failed", err)
 	}
-	deploymentID, err := resolveBindingDeployment(ctx, client, slug, *selection)
+	if selection == "" {
+		return runActiveProductionRolloutStatus(ctx, signalCtx, client, app, *wait, *interval)
+	}
+	deploymentID, err := resolveBindingDeployment(ctx, client, slug, selection)
 	if err != nil {
 		if signalCtx.Err() != nil {
 			return 130
