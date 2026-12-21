@@ -469,7 +469,8 @@ func (s *server) checkFirstGitPreviewResponse(r *http.Request, acct state.Accoun
 		return api.ErrSourceRefStale("the accepted preview changed during verification")
 	}
 	out.Proof, out.Verified = nil, false
-	out.Verification, out.Status = &result, "response_failed"
+	checkedAt := time.Now().UTC()
+	out.Verification, out.VerificationCheckedAt, out.Status = &result, &checkedAt, "response_failed"
 	if result.HTTPStatus >= 200 && result.HTTPStatus < 300 {
 		out.Verified, out.Status = true, "verified"
 	}
