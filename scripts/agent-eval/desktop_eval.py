@@ -39,7 +39,6 @@ turns, tool use, tokens, cost and time. The variants:
           acts. Whether agentd groups a turn's actions (amendment 1) is the
           harness's FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS; the record's
           variant gains +steps when it does
-  run-batch  run with the batch prompt (amendment 1 §3)
 
   python3 scripts/agent-eval/desktop_eval.py run --variants tree,pixels \\
       --ssh ubuntu@host --ssh-key key.pem --sudo --image gregale/sandbox-desktop:eval
@@ -71,9 +70,9 @@ import agent_eval  # noqa: E402  (shares the Claude command parsing and runner)
 
 TASKS = HERE / "desktop_tasks.json"
 REPO = HERE.parent.parent
-VARIANTS = ("tree", "pixels", "tree-always", "full-size", "one-step", "no-text", "no-choose-file", "hosted", "run", "run-batch")
+VARIANTS = ("tree", "pixels", "tree-always", "full-size", "one-step", "no-text", "no-choose-file", "hosted", "run")
 # The variants that need no local MCP server: the bridge serves them.
-BRIDGE_VARIANTS = {"hosted", "run", "run-batch"}
+BRIDGE_VARIANTS = {"hosted", "run"}
 # $ per million tokens (input, output, cache read) for a run's cost; cache
 # writes are billed as input here, so it is a slight underestimate.
 RUN_PRICES = {"claude-opus-5-5": (4.0, 20.0, 0.20), "claude-sonnet-5-5": (2.0, 10.0, 0.10), "claude-haiku-5-5": (0.10, 0.50, 0.01)}
@@ -204,8 +203,8 @@ class Bridge:
         except EvalError:
             pass
 
-    def run(self, session: str, goal: str, model: str, batch: bool, timeout_s: int) -> dict:
-        return self._post("/run", {"session_id": session, "goal": goal, "model": model, "batch": batch, "timeout_s": timeout_s},
+    def run(self, session: str, goal: str, model: str, timeout_s: int) -> dict:
+        return self._post("/run", {"session_id": session, "goal": goal, "model": model, "timeout_s": timeout_s},
                           timeout_s + 300)
 
     def exec(self, name: str, cmd: list[str], data: bytes | None = None, check: bool = True, timeout: float = 60,
@@ -442,7 +441,7 @@ def run_one_hosted_run(task: dict, variant: str, options) -> dict:
         session, record["open_s"] = bridge.open_api(getattr(options, "resolution", RESOLUTION))
         record["sandbox"] = session
         apply_setup(bridge, session, task["setup"])
-        out = bridge.run(session, task["prompt"], model, variant == "run-batch", task["timeout_s"])
+        out = bridge.run(session, task["prompt"], model, task["timeout_s"])
         if out.get("agentd_steps"):
             record["variant"] = variant + "+steps"
         usage = out.get("usage") or {}
@@ -495,7 +494,7 @@ def run_summary(records: list[dict]) -> str:
 
 
 def run_one(task: dict, variant: str, docker: Docker, options) -> dict:
-    if variant in ("run", "run-batch"):
+    if variant == "run":
         return run_one_hosted_run(task, variant, options)
     hosted = variant == "hosted"
     sandbox = f"gde-{task['id']}-{variant}-{uuid.uuid4().hex[:6]}"

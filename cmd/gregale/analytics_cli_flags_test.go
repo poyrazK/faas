@@ -56,3 +56,36 @@ func TestAnalyticsAppFlagConsumerGroupingAndEmptyClampNote(t *testing.T) {
 		t.Fatalf("empty clamped window lost its note:\n%s", out.String())
 	}
 }
+
+// --status reaches the API as ?status, and a filtered answer names the
+// filter instead of listing the detail it leaves out as unavailable.
+func TestAnalyticsStatusFilter(t *testing.T) {
+	main.ResetJSONOut(t)
+	var query string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/apps/shop/analytics" {
+			http.NotFound(w, r)
+			return
+		}
+		query = r.URL.RawQuery
+		_ = json.NewEncoder(w).Encode(api.RequestAnalyticsResponse{
+			Slug: "shop", Since: "24h", GroupBy: "route", Status: "5xx", Requests: 13,
+			Omitted: []string{"sampled_measures", "dependencies", "compute_cost", "deployment_costs", "route_deployments"},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_test_x")
+	out, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"analytics", "shop", "--status", "5xx"})
+	restore()
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out.String())
+	}
+	if !strings.Contains(query, "status=5xx") {
+		t.Fatalf("query = %q, want status=5xx", query)
+	}
+	if !strings.Contains(out.String(), "Status:     5xx only") || strings.Contains(out.String(), "Unavailable:") {
+		t.Fatalf("filtered output:\n%s", out.String())
+	}
+}

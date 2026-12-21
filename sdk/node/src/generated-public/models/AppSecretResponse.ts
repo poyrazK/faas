@@ -84,5 +84,9 @@ export type AppSecretResponse = {
    * True when this response includes the complete active, secret-authorized runtime roster. The field is absent from older control-plane responses; callers must fail closed when waiting for acknowledgements.
    */
   runtime_reload_targets_complete?: boolean;
+  /**
+   * Source of the provider sync that owns this key, such as doppler:shop/prd. Absent for a key set by hand; a synced key can only be changed in the provider or after it is detached.
+   */
+  synced_by?: string;
 };
 
