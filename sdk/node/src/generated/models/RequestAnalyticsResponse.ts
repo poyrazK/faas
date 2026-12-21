@@ -43,6 +43,10 @@ export type RequestAnalyticsResponse = {
   p95_ms: number;
   p99_ms: number;
   group_by: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'consumer_id';
+  /**
+   * The `status` filter of the request (a code or a class); absent when every status is counted.
+   */
+  status?: string;
   groups: Array<RequestAnalyticsGroup>;
   /**
    * Maximum number of top groups before __other__.

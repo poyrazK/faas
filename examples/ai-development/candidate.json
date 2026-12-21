@@ -1,0 +1,13 @@
+{
+  "change": "tool",
+  "answers": {
+    "total": {
+      "text": "{\"total\":42}",
+      "cost_millicents": 50
+    },
+    "empty": {
+      "text": "empty",
+      "cost_millicents": 35
+    }
+  }
+}

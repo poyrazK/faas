@@ -21,6 +21,7 @@ def _get_kwargs(
     since: str | Unset = "24h",
     until: datetime.datetime | Unset = UNSET,
     group_by: GetAppRequestAnalyticsGroupBy | Unset = "route",
+    status: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -37,6 +38,8 @@ def _get_kwargs(
         json_group_by = group_by
 
     params["group_by"] = json_group_by
+
+    params["status"] = status
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -108,6 +111,7 @@ def sync_detailed(
     since: str | Unset = "24h",
     until: datetime.datetime | Unset = UNSET,
     group_by: GetAppRequestAnalyticsGroupBy | Unset = "route",
+    status: str | Unset = UNSET,
 ) -> Response[Problem | RequestAnalyticsResponse]:
     """Aggregated historical request analytics.
 
@@ -147,6 +151,7 @@ def sync_detailed(
         since (str | Unset):  Default: '24h'.
         until (datetime.datetime | Unset):
         group_by (GetAppRequestAnalyticsGroupBy | Unset):  Default: 'route'.
+        status (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -161,6 +166,7 @@ def sync_detailed(
         since=since,
         until=until,
         group_by=group_by,
+        status=status,
     )
 
     response = client.get_httpx_client().request(
@@ -177,6 +183,7 @@ def sync(
     since: str | Unset = "24h",
     until: datetime.datetime | Unset = UNSET,
     group_by: GetAppRequestAnalyticsGroupBy | Unset = "route",
+    status: str | Unset = UNSET,
 ) -> Problem | RequestAnalyticsResponse | None:
     """Aggregated historical request analytics.
 
@@ -216,6 +223,7 @@ def sync(
         since (str | Unset):  Default: '24h'.
         until (datetime.datetime | Unset):
         group_by (GetAppRequestAnalyticsGroupBy | Unset):  Default: 'route'.
+        status (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -231,6 +239,7 @@ def sync(
         since=since,
         until=until,
         group_by=group_by,
+        status=status,
     ).parsed
 
 
@@ -241,6 +250,7 @@ async def asyncio_detailed(
     since: str | Unset = "24h",
     until: datetime.datetime | Unset = UNSET,
     group_by: GetAppRequestAnalyticsGroupBy | Unset = "route",
+    status: str | Unset = UNSET,
 ) -> Response[Problem | RequestAnalyticsResponse]:
     """Aggregated historical request analytics.
 
@@ -280,6 +290,7 @@ async def asyncio_detailed(
         since (str | Unset):  Default: '24h'.
         until (datetime.datetime | Unset):
         group_by (GetAppRequestAnalyticsGroupBy | Unset):  Default: 'route'.
+        status (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -294,6 +305,7 @@ async def asyncio_detailed(
         since=since,
         until=until,
         group_by=group_by,
+        status=status,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -308,6 +320,7 @@ async def asyncio(
     since: str | Unset = "24h",
     until: datetime.datetime | Unset = UNSET,
     group_by: GetAppRequestAnalyticsGroupBy | Unset = "route",
+    status: str | Unset = UNSET,
 ) -> Problem | RequestAnalyticsResponse | None:
     """Aggregated historical request analytics.
 
@@ -347,6 +360,7 @@ async def asyncio(
         since (str | Unset):  Default: '24h'.
         until (datetime.datetime | Unset):
         group_by (GetAppRequestAnalyticsGroupBy | Unset):  Default: 'route'.
+        status (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -363,5 +377,6 @@ async def asyncio(
             since=since,
             until=until,
             group_by=group_by,
+            status=status,
         )
     ).parsed

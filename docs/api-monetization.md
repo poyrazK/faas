@@ -1057,8 +1057,8 @@ See how reliable and fast a sold MCP server is, from your consumers' real
 calls (Gregale sends no probes, so an idle server shows no calls):
 
 ```bash
-gregale mcp server uptime --app my-mcp             # the last 7 UTC days
-gregale mcp server uptime --app my-mcp --days 30   # up to 90
+gregale mcp server uptime get --app my-mcp             # the last 7 UTC days
+gregale mcp server uptime get --app my-mcp --days 30   # up to 90
 ```
 
 `GET /v1/apps/my-mcp/mcp-status?days=30` returns the same as JSON, and
@@ -1550,10 +1550,22 @@ gregale platform-tenants plan-history --id TENANT_ID
   card from the same minute.
 - **Fees.** `--base-fee-millicents`, `--minimum-millicents` and
   `--prorate-monthly-fees` set the plan card's monthly fees.
+- **AI limits and markup.** `--ai-daily-tokens` and `--ai-daily-cost-millicents`
+  cap each customer on the plan per UTC day in every
+  [AI gateway](ai-gateway-customer-spend.md) integration of your account.
+  `--ai-markup-basis-points` bills their AI use at cost plus that markup
+  (USD request plans). Pass `none` to clear one.
 - **Changing a plan.** `plan-update` changes the plan for future assignments.
   Customers already on it keep their price until you run `set-plan` again.
+  AI daily limits are the exception: they apply to every customer on the plan
+  at once.
 - **Limits.** An account keeps up to 100 tenant plans. A plan's currency must
   match the tenant's existing cards.
+- **Self-serve.** `--self-serve-rank N` (1-20, higher is bigger) offers the
+  plan to customers that change their own plan, through a tenant token or a
+  hosted page link; `none` withdraws it. Upgrades apply now, downgrades next
+  UTC month. See
+  [Let downstream customers change their own plan](platform-tenants.md#let-downstream-customers-change-their-own-plan).
 
 ## Company apps
 

@@ -12,6 +12,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/aidev"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apidgrpc"
 	"github.com/onebox-faas/faas/pkg/capflags"
@@ -241,7 +242,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err != nil {
 			return fmt.Errorf("outboundd: register capability metrics: %w", err)
 		}
-		tools := capabilityTools(log)
+		tools, err := capabilityTools(os.Getenv, pool, log)
+		if err != nil {
+			return err
+		}
 		// The zero value is disabled. Keep its name for rollback decisions
 		// without registering metrics or touching any search integration.
 		search := &outbound.WebSearch{}
@@ -272,6 +276,15 @@ func run(ctx context.Context, log *slog.Logger) error {
 	handler.Metrics = outboundMetrics
 	handler.Log = log
 	handler.MaxBodyBytes = cfg.MaxBodyBytes
+	// ADR-20261219084814 §5: a customer refused by an AI limit its tenant
+	// plan set gets its plan page link, minted by apid's Auth service.
+	// Dialing never blocks; without apid the field is left out.
+	if authClient, dialErr := apidgrpc.DialAuth(ctx, outboundAuthTarget(os.Getenv), nil); dialErr != nil {
+		log.Warn("outboundd: tenant upgrade links off", "err", dialErr)
+	} else {
+		defer func() { _ = authClient.Close() }()
+		handler.TenantUpgradeLinks = apidgrpc.TenantUpgradeLinks{Auth: authClient}
+	}
 	// ADR-1700: the gate and rollout are the live ai_gateway platform flag.
 	handler.AIGatewayFlags = aiGatewayFlags
 	// ADR-20261218233807 §4–5: AI calls of context runs become turns while
@@ -285,6 +298,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 	handler.AgentContextPins = contextStore
 	handler.AgentContextsEnabled = func(accountID string, plan api.Plan) bool {
 		return capabilityFlags.Enabled(api.AgentContextsCapability, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
+	}
+	handler.Development = aidev.New(pool)
+	// The subject carries the plan, as apid's check does, so a flag rule
+	// targeted by plan decides the same way in both daemons. Callers read
+	// the plan with their own rows; this never queries.
+	backend.ComparisonEnabled = func(account string, plan api.Plan) bool {
+		return aiGatewayFlags.Enabled(platformflags.AIGatewayModelComparisons, platformflags.Subject{AccountID: account, Plan: string(plan)})
 	}
 	_, flagVersion, _ := aiGatewayFlags.Snapshot().Definition(platformflags.AIGateway)
 	log.Info("outbound AI gateway release gate", "enabled", aiGatewayFlags.Snapshot().GloballyEnabled(platformflags.AIGateway),
@@ -340,6 +360,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// ADR-20261218233807 §7.1: replay evaluations of context versions.
 	contextEvaluationWorker := &outbound.AgentContextEvaluationWorker{Store: backend, Handler: handler, Log: log}
 	go contextEvaluationWorker.Run(ctx)
+	go backend.RunComparisons(ctx, handler)
+	go backend.RunAgentTrials(ctx, handler)
 	promptEvaluationWorker := &outbound.AIPromptEvaluationWorker{Store: backend, Handler: handler, Log: log}
 	go promptEvaluationWorker.Run(ctx)
 	// ADR 20261021171712: sampled calls are scored by the integration's
@@ -501,6 +523,17 @@ func runAIUsagePrune(ctx context.Context, pruner aiUsagePruner, log *slog.Logger
 		case <-ticker.C:
 		}
 	}
+}
+
+// outboundAuthTarget is apid's Auth socket, which FAAS_APID_AUTH_SOCKET
+// overrides as for the gateways.
+func outboundAuthTarget(getenv func(string) string) string {
+	if getenv != nil {
+		if target := getenv("FAAS_APID_AUTH_SOCKET"); target != "" {
+			return target
+		}
+	}
+	return "/run/faas/auth.sock"
 }
 
 func outboundSpansWriterTarget(getenv func(string) string) string {

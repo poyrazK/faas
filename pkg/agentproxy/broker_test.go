@@ -407,7 +407,7 @@ func TestRenewalKeepsTheBroker(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := reg.Register(node, addr, "acct", "sb-1", nil, b)
+		got, err := reg.Register(node, addr, "acct", "sb-1", nil, b, netip.Addr{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -507,7 +507,7 @@ func TestClientRefusesAGatewayThatIgnoresTheBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := testBrokerSpec(t)
-	if err := c.Register(t.Context(), netip.MustParseAddr("10.78.8.9"), "acct", "sb-1", "", &spec); !errors.Is(err, ErrBrokerIgnored) {
+	if err := c.Register(t.Context(), netip.MustParseAddr("10.78.8.9"), "acct", "sb-1", "", &spec, netip.Addr{}); !errors.Is(err, ErrBrokerIgnored) {
 		t.Fatalf("err = %v", err)
 	}
 }

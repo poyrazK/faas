@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"sort"
 	"time"
@@ -275,11 +276,12 @@ type WorkflowLink struct {
 
 // RunFilter narrows a run listing. Before pages backwards from a run.
 type RunFilter struct {
-	Agent    string
-	State    string
-	TenantID string
-	Before   *Run
-	Limit    int
+	AwaitingApproval bool
+	Agent            string
+	State            string
+	TenantID         string
+	Before           *Run
+	Limit            int
 }
 
 // Store reads and writes agents, agent_versions and agent_runs.
@@ -289,6 +291,22 @@ type Store struct {
 	q        *sqlc.Queries
 	// ephemeralDetach: see WithSandboxEphemeralDetach.
 	ephemeralDetach bool
+	// log reports work the store recovers from without failing the call,
+	// such as a cache entry it could not publish. Nil discards.
+	log *slog.Logger
+}
+
+// WithLogger reports recovered failures (see Store.log) at startup.
+func (s *Store) WithLogger(log *slog.Logger) *Store {
+	s.log = log
+	return s
+}
+
+func (s *Store) logger() *slog.Logger {
+	if s.log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return s.log
 }
 
 // WithAgentPayloadKeys configures hosted tool payload encryption at startup.
@@ -758,7 +776,8 @@ func (s *Store) Run(ctx context.Context, accountID, id string) (Run, error) {
 
 // Runs lists runs newest first.
 func (s *Store) Runs(ctx context.Context, accountID string, f RunFilter) ([]Run, error) {
-	params := sqlc.ListAgentRunsParams{AccountID: accountID, State: optText(f.State), TenantID: optText(f.TenantID), MaxRows: int32(f.Limit)}
+	params := sqlc.ListAgentRunsParams{AccountID: accountID, State: optText(f.State), TenantID: optText(f.TenantID),
+		AwaitingApproval: f.AwaitingApproval, MaxRows: int32(f.Limit)}
 	if f.Agent != "" {
 		agent, err := s.activeAgent(ctx, s.pool, accountID, f.Agent)
 		if errors.Is(err, ErrNotFound) {

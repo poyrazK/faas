@@ -18,6 +18,8 @@ class DataAPIMCPSettingsResponse:
 
     app: str
     enabled: bool
+    environment: str | Unset = UNSET
+    """The stage environment the settings belong to; absent for production."""
     subject: str | Unset = UNSET
     """JWT subject MCP data tools act as; absent for none."""
     read_only: bool | Unset = UNSET
@@ -28,6 +30,8 @@ class DataAPIMCPSettingsResponse:
         app = self.app
 
         enabled = self.enabled
+
+        environment = self.environment
 
         subject = self.subject
 
@@ -45,6 +49,8 @@ class DataAPIMCPSettingsResponse:
                 "enabled": enabled,
             }
         )
+        if environment is not UNSET:
+            field_dict["environment"] = environment
         if subject is not UNSET:
             field_dict["subject"] = subject
         if read_only is not UNSET:
@@ -61,6 +67,8 @@ class DataAPIMCPSettingsResponse:
 
         enabled = d.pop("enabled")
 
+        environment = d.pop("environment", UNSET)
+
         subject = d.pop("subject", UNSET)
 
         read_only = d.pop("read_only", UNSET)
@@ -75,6 +83,7 @@ class DataAPIMCPSettingsResponse:
         data_apimcp_settings_response = cls(
             app=app,
             enabled=enabled,
+            environment=environment,
             subject=subject,
             read_only=read_only,
             updated_at=updated_at,

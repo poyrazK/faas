@@ -22,12 +22,34 @@ type ObjectBucketAllVersionStartStore interface {
 	StartObjectBucketAllVersionAccounting(ctx context.Context, account, bucket string) (bool, error)
 }
 
+// ObjectBucketVersionedStartStore starts a provisioning bucket of an
+// always-versioned backend (ADR-20261220081023) in all-version accounting
+// with versioning Enabled desired and observed, the way
+// ObjectBucketAllVersionStartStore starts a GCS bucket at Suspended. The
+// provider must already report Enabled. It reports false and changes nothing
+// under the same conditions, except that it reports true for a provisioning
+// bucket it already started at Enabled, so a retried provisioning that
+// crashed before the bucket became ready goes on.
+type ObjectBucketVersionedStartStore interface {
+	StartObjectBucketVersionedAccounting(ctx context.Context, account, bucket string) (bool, error)
+}
+
 var (
 	_ ObjectBucketAllVersionStartStore = (*PgStore)(nil)
 	_ ObjectBucketAllVersionStartStore = (*MemStore)(nil)
+	_ ObjectBucketVersionedStartStore  = (*PgStore)(nil)
+	_ ObjectBucketVersionedStartStore  = (*MemStore)(nil)
 )
 
 func (s *PgStore) StartObjectBucketAllVersionAccounting(ctx context.Context, account, bucket string) (bool, error) {
+	return s.startObjectBucketAccounting(ctx, account, bucket, "Suspended")
+}
+
+func (s *PgStore) StartObjectBucketVersionedAccounting(ctx context.Context, account, bucket string) (bool, error) {
+	return s.startObjectBucketAccounting(ctx, account, bucket, "Enabled")
+}
+
+func (s *PgStore) startObjectBucketAccounting(ctx context.Context, account, bucket, status string) (bool, error) {
 	if _, err := uuid.Parse(account); err != nil {
 		return false, ErrNotFound
 	}
@@ -46,14 +68,24 @@ func (s *PgStore) StartObjectBucketAllVersionAccounting(ctx context.Context, acc
 		return false, err
 	}
 	startable, err := q.ObjectBucketAllVersionStartable(ctx, tx, sqlc.ObjectBucketAllVersionStartableParams{BucketID: mustPgUUID(bucket), AccountID: mustPgUUID(account)})
-	if err != nil || !startable {
+	if err != nil {
 		return false, err
+	}
+	if !startable {
+		if status != "Enabled" {
+			return false, nil
+		}
+		v, err := readObjectVersioning(ctx, tx, bucket)
+		if errors.Is(err, ErrNotFound) {
+			return false, nil
+		}
+		return err == nil && startedAtEnabled(v), err
 	}
 	job := mustPgUUID(uuid.NewString())
 	if err = q.ObjectBucketAllVersionStartInventory(ctx, tx, sqlc.ObjectBucketAllVersionStartInventoryParams{ID: job, BucketID: mustPgUUID(bucket)}); err != nil {
 		return false, mapErr(err)
 	}
-	if err = q.ObjectBucketAllVersionStartVersioning(ctx, tx, sqlc.ObjectBucketAllVersionStartVersioningParams{BucketID: mustPgUUID(bucket), CapacityJobID: job}); err != nil {
+	if err = q.ObjectBucketAllVersionStartVersioning(ctx, tx, sqlc.ObjectBucketAllVersionStartVersioningParams{BucketID: mustPgUUID(bucket), Status: status, CapacityJobID: job}); err != nil {
 		return false, mapErr(err)
 	}
 	if err = q.ObjectBucketAllVersionStartUsage(ctx, tx, mustPgUUID(bucket)); err != nil {
@@ -63,6 +95,14 @@ func (s *PgStore) StartObjectBucketAllVersionAccounting(ctx context.Context, acc
 }
 
 func (m *MemStore) StartObjectBucketAllVersionAccounting(ctx context.Context, account, bucket string) (bool, error) {
+	return m.startObjectBucketAccounting(ctx, account, bucket, "Suspended")
+}
+
+func (m *MemStore) StartObjectBucketVersionedAccounting(ctx context.Context, account, bucket string) (bool, error) {
+	return m.startObjectBucketAccounting(ctx, account, bucket, "Enabled")
+}
+
+func (m *MemStore) startObjectBucketAccounting(ctx context.Context, account, bucket, status string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -71,6 +111,9 @@ func (m *MemStore) StartObjectBucketAllVersionAccounting(ctx context.Context, ac
 	b, ok := m.objectBuckets[bucket]
 	if !ok || b.AccountID != account || b.State != "provisioning" {
 		return false, nil
+	}
+	if v, ok := m.objectBucketVersioning[bucket]; ok && status == "Enabled" {
+		return startedAtEnabled(v), nil
 	}
 	if _, ok := m.objectUsage[bucket]; ok {
 		return false, nil
@@ -100,11 +143,17 @@ func (m *MemStore) StartObjectBucketAllVersionAccounting(ctx context.Context, ac
 	m.objectCapacityJobs[job.ID] = job
 	m.markObjectBucketMutatedLocked(job.BucketID)
 	propagated := now
-	m.saveObjectVersioningLocked(ObjectBucketVersioning{ObjectBucketVersioning: api.ObjectBucketVersioning{BucketID: bucket, DesiredStatus: "Suspended", ObservedStatus: "Suspended", State: "ready", Revision: 1, VersionsRequired: true, PropagationUntil: &propagated, CapacityJobID: job.ID, UpdatedAt: now},
+	m.saveObjectVersioningLocked(ObjectBucketVersioning{ObjectBucketVersioning: api.ObjectBucketVersioning{BucketID: bucket, DesiredStatus: status, ObservedStatus: status, State: "ready", Revision: 1, VersionsRequired: true, PropagationUntil: &propagated, CapacityJobID: job.ID, UpdatedAt: now},
 		AccountID: b.AccountID, AppID: b.AppID, RetryAt: now})
 	if m.objectUsage == nil {
 		m.objectUsage = map[string]ObjectBucketUsage{}
 	}
 	m.objectUsage[bucket] = ObjectBucketUsage{Bucket: b, ObservedAt: now, AttemptAt: now, InventoryScope: ObjectInventoryAllVersions}
 	return true, nil
+}
+
+// startedAtEnabled reports a versioning row an always-versioned start wrote:
+// Enabled desired and observed, every version accounted, nothing changing.
+func startedAtEnabled(v ObjectBucketVersioning) bool {
+	return v.State == "ready" && v.DesiredStatus == "Enabled" && v.ObservedStatus == "Enabled" && v.VersionsRequired && v.CapacityJobID != ""
 }

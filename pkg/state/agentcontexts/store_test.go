@@ -40,7 +40,7 @@ func open(t *testing.T) (*agentcontexts.Store, *pgxpool.Pool) {
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL, sealed_at timestamptz NOT NULL DEFAULT now());`); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := migrations.FS.ReadFile("20261218210122914_agent_context_packages.sql")
+	raw, err := migrations.FS.ReadFile("20261221183126100_agent_context_packages.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -148,116 +148,55 @@ timeouts. If customer data needs that shape, wrap it, for example as
   `workflow/<run-id>/<step-name>`, unchanged across attempts. Delivery is at
   least once, as for declarative steps; pass the key to external APIs.
 
-## Run an AI agent
+## Run a sandbox job from Node
 
-`runAgent` (Node) and `run_agent` (Python) run an AI agent inside a workflow.
-Each model call and each tool call is a step, so the agent survives crashes,
-deploys and scale-to-zero. A tool can wait for a person to approve it.
+For accounts with sandbox access, `wf.sandboxJob` runs a command on an immutable source.
+This requires a server with workflow-linked jobs and an SDK build containing
+`sandboxJob`. Keep the job command and repository in trusted application code.
+Use an account key with `sandboxes:write` as `GREGALE_API_KEY` or pass `apiKey`.
+The helper sends the key to Gregale, never to the guest.
 
 ```ts
-import { anthropic, defineAgent, defineTool, defineWorkflow, runAgent } from '@gregale/sdk-node/workflows';
-
-const lookupOrder = defineTool({
-  name: 'lookup_order',
-  description: 'Looks up an order by ID.',
-  inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
-  run: async ({ id }) => orders.get(id),
-});
-
-const refundOrder = defineTool({
-  name: 'refund_order',
-  description: 'Refunds an order.',
-  inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
-  requiresApproval: true,
-  run: async ({ id }, { idempotencyKey }) => payments.refund(id, { idempotencyKey }),
-});
-
-const support = defineAgent({
-  name: 'support',
-  model: anthropic({ model: 'claude-sonnet-5-5', maxTokens: 2048 }),
-  system: 'You answer questions about orders. Refund only when asked.',
-  tools: [lookupOrder, refundOrder],
-  approval: { timeout: '4h', notify: async (request) => slack.post(`Approve ${request.tool}? ${request.event}`) },
-});
-
-export const supportFlow = defineWorkflow('support', async (input: { question: string }, wf) => {
-  const result = await runAgent(wf, support, input.question);
-  return { answer: result.text, stop: result.stopReason };
-});
+const verify = defineWorkflow('verify', async (input: { sha: string }, wf) => {
+  const check = await wf.sandboxJob('tests', {
+    repository: 'acme/shop', ref: input.sha,
+    command: ['sh', '-ec', 'npm ci --ignore-scripts && npm test'],
+    network: { mode: 'registries' },
+    timeoutSeconds: 180, waitTimeout: '5m'
+  })
+  return { jobId: check.id, state: check.state, exitCode: check.exitCode }
+})
 ```
 
-```python
-from gregale.workflows import Agent, ApprovalPolicy, Tool, anthropic, run_agent, workflow
+Pass a full lowercase commit SHA, or use `snapshotId` in place of both
+`repository` and `ref`. A ready `template` selects the runtime. Set `artifact`
+to a relative output directory to receive an `archiveId` when archiving succeeds.
+Call the method directly in the workflow. It records its own submit, wait and
+status steps. To let an agent select a command, use the Node
+[`sandboxTool` helper](code-workflows-agents.md#let-a-node-agent-choose-a-sandbox-command).
 
-support = Agent(
-    name="support",
-    model=anthropic("claude-sonnet-5-5", max_tokens=2048),
-    system="You answer questions about orders. Refund only when asked.",
-    tools=[
-        Tool("lookup_order", "Looks up an order by ID.", ORDER_ID_SCHEMA, lookup_order),
-        Tool("refund_order", "Refunds an order.", ORDER_ID_SCHEMA, refund_order, requires_approval=True),
-    ],
-    approval=ApprovalPolicy(timeout="4h"),
-)
+- A submit retry reuses the same idempotency key. The API binds the job to an active code workflow in the same account. Tenant runs are excluded.
+- The workflow parks without holding an instance. On completion the worker commits the job and a `sandbox.job.<job-id>` event together. The event survives an early finish. No webhook or forwarding app is required.
+- A wake-up triggers an authenticated result read. `failed` and `cancelled` are job outcomes. API errors and mismatched receipts fail the step. Large outputs stay with the job.
+- `waitTimeout` defaults to the command timeout plus two minutes. On expiry the workflow checks the job once and requests cancellation if still active. `cancellation_requested` means cleanup may still be running. A terminal result that won the race is returned as recorded.
+- When the workflow stops, the worker requests cancellation at its next claim, including after a worker restart. An archive lease cannot renew after the parent stops. In-flight work may continue until the current phase or lease ends. Manual reruns are independent.
 
-@workflow("support")
-async def support_flow(input, wf):
-    result = await run_agent(wf, support, input["question"])
-    return {"answer": result.text, "stop": result.stop_reason}
-```
+For an offline test, use `runWorkflowLocally` with an injected `fetch` and
+`events: { ['sandbox.job.' + jobId]: [{ job_id: jobId }] }`. Local waits finish
+immediately. Provide simulated HTTP responses for submission and status.
+To test cancellation, advance the test clock by the wait timeout before
+returning an active job from the status request.
 
-- **Models.** `anthropic(...)` and `openai(...)` read `ANTHROPIC_BASE_URL`/
-  `ANTHROPIC_API_KEY` and `OPENAI_BASE_URL`/`OPENAI_API_KEY`. Run
-  `gregale add ai --app my-app --provider anthropic` once and the app calls the
-  model through the [AI gateway](ai-gateway.md) with no key of its own. For any
-  other provider, pass `customModel(fn)` (`custom_model` in Python). A model
-  call is a step and must end inside one call of the entry handler
-  (`code.timeout`, 30 s by default), so the adapters give up after 25 s
-  (`timeoutMs`, `timeout=` in Python); raise both together for long answers.
-- **Tools** of one turn run at the same time, each as its own step, and retry
-  under the tool's `retry` policy (default 3 attempts). Pass the step's
-  `idempotencyKey` to APIs with side effects. A tool that still fails, an
-  unknown tool or invalid arguments reach the model as an error result, and
-  the run goes on.
-- **Approvals.** A tool with `requiresApproval` runs only after a person sends
-  `{"approved": true}` as the event the run waits for:
+## Guides
 
-  ```sh
-  gregale workflow events RUN_ID agent.support.approval.1.0 --payload '{"approved":true}'
-  ```
+Two guides cover AI agents that run inside code-first workflows:
 
-  The event is `agent.<agent>.approval.<turn>.<call>`; `notify` gets it, so it
-  can link to it. A denial (`{"approved": false, "reason": "..."}`), a
-  timeout (default 1 day) or a `notify` that still fails after its retries
-  gives the model a "not approved" result instead. A workflow that runs the
-  same agent twice must pass a distinct `name` to each run, so an approval
-  for one run cannot approve a call of the other; without one the second
-  run fails.
-- **Limits.** A run records at most 1.5 MiB and 1,000 operations (see
-  [Limits](#limits)). Tool results are cut to `maxResultBytes` (default 16 KiB)
-  before they are recorded, an agent stops after `maxTurns` (default 20)
-  turns, and it stops with `stopReason: "journal_limit"` before it would pass
-  the run's limits. A turn runs only as many of the model's tool calls as fit
-  what is left; the others get a "not run" result and the agent stops. Keep large data in your database or a bucket and give the
-  model an ID.
-- **Desktop.** `desktopTool({ sandboxId, integrationId, model })`
-  (`desktop_tool(sandbox_id, integration_id=..., model=...)` in Python) gives
-  the agent a `use_desktop` tool: the model hands it a goal, the tool starts a
-  hosted computer-use run (`POST /v1/sandboxes/{id}/runs`) on that desktop session
-  and returns the run's answer as text (JSON text with `schema`). It needs an
-  API key with `sandboxes:write` in `GREGALE_API_KEY`. A run can take
-  minutes, or up to 30 more when it asks a person for help. Each attempt of
-  the tool's step takes at most `attemptSeconds` (default 20, requests
-  included; keep it a few seconds under `code.timeout`), then the next
-  attempt waits on the same run. The default `retry` of 25 attempts with
-  exponential back-off spreads them over about 75 minutes; the last attempt
-  cancels a run that is still going. A call that finds another run on the
-  desktop (two `use_desktop` calls in one turn, or another workflow) waits
-  for it the same way.
-- **Result.** `{ text, stopReason, turns, usage, messages }`. `stopReason` is
-  the model's own reason, `max_turns` or `journal_limit`.
-- **Testing.** `runWorkflowLocally` runs an agent with a scripted
-  `customModel` and the approval events you pass in.
+- [Run an AI agent in a durable workflow](code-workflows-agents.md):
+  `runAgent` and `run_agent`, tools that wait for approval, budgets, sandbox
+  commands and shared workspaces.
+- [Keep an AI agent session across workflow runs](code-workflows-agent-sessions.md):
+  session agents, the Agent Playground, streamed assistant text, approvals,
+  patches, cancel and retry.
 
 ## Following runs from the CLI
 
@@ -325,3 +264,11 @@ order or time out, and failed steps retry under their policy. The entry
 handler refuses calls without Gregale's internal workflow headers; pass
 `allowUnverifiedCallers: true` (`allow_unverified_callers=True`) only to call
 it from a local test client.
+
+## Example repository
+
+[gregale-dev/workflow-onboarding-node](https://github.com/gregale-dev/workflow-onboarding-node)
+is an onboarding workflow in Node: it runs a welcome step, waits days for
+an `activated` event, nudges users who haven't activated, and sleeps until
+the trial ends. Clone it, or create your own repository from it as a GitHub
+template.

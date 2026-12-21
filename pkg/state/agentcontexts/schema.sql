@@ -1,5 +1,5 @@
 -- Compile-time projection of the tables the agent context queries read.
--- Runtime schema is owned by migration 20261218210122914 (and, for
+-- Runtime schema is owned by migration 20261221183126100 (and, for
 -- accounts, earlier migrations). This file never executes against a database.
 CREATE TABLE accounts (
  id uuid NOT NULL,

@@ -33,7 +33,9 @@
 //                     completion tokens), the output ceiling it was sent and
 //                     the SHA-256 of the Authorization it received
 //                     (a json_schema response_format answers the prompt's
-//                     page title and first heading as JSON instead)
+//                     page title, first heading and first line of page
+//                     text as JSON instead; a model comparison's judge prompt
+//                     is answered {"winner":"tie"})
 //   POST /v1/embeddings  OpenAI-compatible embeddings stand-in for the Data
 //                     API search journey: each input's vector (of the
 //                     requested dimensions, default 1536) counts its
@@ -46,6 +48,15 @@
 //                     reports the status, the answer and the gateway's
 //                     headers; customer names the platform tenant the call
 //                     serves in X-Gregale-AI-Customer
+//   GET  /ai-rollout?rollout=ID&op=enroll&count=N  enrolls N new tasks (1-50)
+//                     in one of this app's own task canaries through the
+//                     helper at GREGALE_OUTBOUND_URL and reports how many
+//                     landed in each arm, with the control and candidate
+//                     assignments
+//   GET  /ai-rollout?rollout=ID&op=call&task=ID  makes the task's AI call
+//                     through the canary's prompt on the task's route
+//   GET  /ai-rollout?rollout=ID&op=outcome&task=ID&event=ID&status=completed|failed
+//                     reports the task's outcome (completed passes quality)
 //   GET  /grow?mb=N   retains N more MB (1-128, at most 384 in all) and
 //                     reports it with the VM's memory, so a route split
 //                     journey sees which app, sized how, served it
@@ -53,7 +64,7 @@
 
 import http from "node:http";
 import net from "node:net";
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import os from "node:os";
 
@@ -274,17 +285,23 @@ function fakeEmbeddings(req, res) {
 
 // chatContent is the stand-in's answer: "pong", or for a json_schema
 // response_format (sandbox browser extract, ADR-20261210083758) the page
-// title and first heading read from the prompt, so a journey sees the page
-// reached the model.
+// title, first heading and first line of page text read from the prompt, so
+// a journey sees the page reached the model.
 function chatContent(body) {
+  // A model comparison's judge sees both answers between these markers;
+  // the stand-in calls every pair a tie, so a comparison of it passes.
+  const judged = (body.messages || []).some((m) => typeof m.content === "string" && m.content.includes("<<<ANSWER A>>>"));
+  if (judged) return JSON.stringify({ winner: "tie", reason: "e2e stand-in" });
   if (!body.response_format || body.response_format.type !== "json_schema") return "pong";
   const user = [...(body.messages || [])]
     .reverse()
     .find((m) => m.role === "user" && typeof m.content === "string" && m.content.includes("<page>"));
   const text = user ? user.content : "";
   const title = (text.match(/^Page title: (.*)$/m) || [])[1] || "";
-  const heading = (text.slice(text.indexOf("<page>")).match(/^#+ (.*)$/m) || [])[1] || "";
-  return JSON.stringify({ title, heading });
+  const block = text.slice(text.lastIndexOf("<page>") + "<page>".length, text.lastIndexOf("</page>"));
+  const heading = (block.match(/^#+ (.*)$/m) || [])[1] || "";
+  const first = block.split("\n").map((l) => l.trim()).find((l) => l) || "";
+  return JSON.stringify({ title, heading, text: first });
 }
 
 function fakeChatCompletion(req, res) {
@@ -321,6 +338,56 @@ function fakeChatCompletion(req, res) {
       },
     });
   });
+}
+
+// rolloutHelper sends one request to the task-canary helper of one of this
+// app's own rollouts. Only this app's workload identity reaches it, so the
+// rollout and task IDs select nothing a caller could not already ask of the
+// app.
+async function rolloutHelper(method, rollout, task, suffix, body) {
+  const base = process.env.GREGALE_OUTBOUND_URL || "";
+  if (!base) {
+    return { configured: false };
+  }
+  try {
+    const r = await fetch(`${base.replace(/\/+$/, "")}/ai-rollouts/${rollout}/tasks/${task}${suffix}`, {
+      method,
+      headers: body === undefined ? {} : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(30000),
+    });
+    const text = (await r.text()).slice(0, 4096);
+    let parsed = text;
+    try {
+      parsed = JSON.parse(text);
+    } catch {}
+    return { configured: true, status: r.status, body: parsed };
+  } catch (err) {
+    return { configured: true, error: String(err) };
+  }
+}
+
+// enrollRollout enrolls count new tasks one after another and reports the
+// arms they landed in. Nine in ten tasks stay outside a canary ("normal"),
+// so a journey asks for a batch and uses the measured ones.
+async function enrollRollout(rollout, count) {
+  const out = { configured: true, enrolled: 0, arms: {}, measured: [] };
+  for (let i = 0; i < count; i++) {
+    const r = await rolloutHelper("PUT", rollout, randomUUID(), "");
+    if (!r.configured) {
+      return r;
+    }
+    if (r.status !== 200) {
+      out.failure = r;
+      break;
+    }
+    out.enrolled++;
+    out.arms[r.body.arm] = (out.arms[r.body.arm] || 0) + 1;
+    if (r.body.arm === "control" || r.body.arm === "candidate") {
+      out.measured.push(r.body);
+    }
+  }
+  return out;
 }
 
 // callAI calls the AI gateway as the OpenAI SDK would, on a fixed request
@@ -501,6 +568,36 @@ const server = http.createServer((req, res) => {
     case "/source-ip":
       sourceIP().then((out) => json(res, out.ip ? 200 : 502, out));
       return;
+    case "/ai-rollout": {
+      const q = url.searchParams;
+      const rollout = q.get("rollout") || "";
+      const task = q.get("task") || "";
+      const op = q.get("op");
+      if (!uuidPattern.test(rollout) || (op !== "enroll" && !uuidPattern.test(task))) {
+        return json(res, 400, { error: "rollout and task must be UUIDs" });
+      }
+      if (op === "enroll") {
+        const count = Number(q.get("count") || "1");
+        if (!(Number.isInteger(count) && count >= 1 && count <= 50)) {
+          return json(res, 400, { error: "count must be 1 to 50" });
+        }
+        enrollRollout(rollout, count).then((out) => json(res, 200, out));
+        return;
+      }
+      if (op === "call") {
+        rolloutHelper("POST", rollout, task, "/call", {}).then((out) => json(res, 200, out));
+        return;
+      }
+      const event = q.get("event") || "";
+      const status = q.get("status");
+      if (op !== "outcome" || !uuidPattern.test(event) || (status !== "completed" && status !== "failed")) {
+        return json(res, 400, { error: "op must be enroll, call or outcome (with event and status=completed|failed)" });
+      }
+      const outcome = { event_id: event, status };
+      if (status === "completed") outcome.quality_passed = true;
+      rolloutHelper("PUT", rollout, task, "/outcome", outcome).then((out) => json(res, 200, out));
+      return;
+    }
     case "/ai": {
       const raw = url.searchParams.get("max_tokens");
       const maxTokens = raw === null ? null : Number(raw);

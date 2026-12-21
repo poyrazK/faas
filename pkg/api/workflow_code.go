@@ -34,10 +34,11 @@ var (
 // the default policy for the workflow's steps; its attempt count also bounds
 // consecutive entry-handler failures.
 type WorkflowCodeSpec struct {
-	Run     string             `json:"run,omitempty" yaml:"run,omitempty" toml:"run,omitempty"`
-	Path    string             `json:"path,omitempty" yaml:"path,omitempty" toml:"path,omitempty"`
-	Timeout time.Duration      `json:"timeout,omitempty" yaml:"timeout,omitempty" toml:"timeout,omitempty"`
-	Retry   *WorkflowRetrySpec `json:"retry,omitempty" yaml:"retry,omitempty" toml:"retry,omitempty"`
+	AgentSession bool               `json:"agent_session,omitempty" yaml:"agent_session,omitempty" toml:"agent_session,omitempty"`
+	Run          string             `json:"run,omitempty" yaml:"run,omitempty" toml:"run,omitempty"`
+	Path         string             `json:"path,omitempty" yaml:"path,omitempty" toml:"path,omitempty"`
+	Timeout      time.Duration      `json:"timeout,omitempty" yaml:"timeout,omitempty" toml:"timeout,omitempty"`
+	Retry        *WorkflowRetrySpec `json:"retry,omitempty" yaml:"retry,omitempty" toml:"retry,omitempty"`
 }
 
 // UnmarshalJSON accepts duration strings ("60s", "1d") and rejects unknown
@@ -49,16 +50,17 @@ func (c *WorkflowCodeSpec) UnmarshalJSON(data []byte) error {
 	}
 	for key := range fields {
 		switch key {
-		case "run", "path", "timeout", "retry":
+		case "run", "path", "timeout", "retry", "agent_session":
 		default:
 			return fmt.Errorf("workflow code: unknown field %q", key)
 		}
 	}
 	var wire struct {
-		Run     string             `json:"run"`
-		Path    string             `json:"path"`
-		Timeout json.RawMessage    `json:"timeout"`
-		Retry   *WorkflowRetrySpec `json:"retry"`
+		AgentSession bool               `json:"agent_session"`
+		Run          string             `json:"run"`
+		Path         string             `json:"path"`
+		Timeout      json.RawMessage    `json:"timeout"`
+		Retry        *WorkflowRetrySpec `json:"retry"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
@@ -67,7 +69,7 @@ func (c *WorkflowCodeSpec) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
-	*c = WorkflowCodeSpec{Run: wire.Run, Path: wire.Path, Timeout: timeout, Retry: wire.Retry}
+	*c = WorkflowCodeSpec{Run: wire.Run, Path: wire.Path, Timeout: timeout, Retry: wire.Retry, AgentSession: wire.AgentSession}
 	return nil
 }
 
@@ -78,11 +80,12 @@ func (c WorkflowCodeSpec) MarshalJSON() ([]byte, error) {
 		timeout = c.Timeout.String()
 	}
 	return json.Marshal(struct {
-		Run     string             `json:"run,omitempty"`
-		Path    string             `json:"path,omitempty"`
-		Timeout any                `json:"timeout,omitempty"`
-		Retry   *WorkflowRetrySpec `json:"retry,omitempty"`
-	}{c.Run, c.Path, timeout, c.Retry})
+		AgentSession bool               `json:"agent_session,omitempty"`
+		Run          string             `json:"run,omitempty"`
+		Path         string             `json:"path,omitempty"`
+		Timeout      any                `json:"timeout,omitempty"`
+		Retry        *WorkflowRetrySpec `json:"retry,omitempty"`
+	}{c.AgentSession, c.Run, c.Path, timeout, c.Retry})
 }
 
 // UnmarshalYAML decodes through the JSON wire shape so YAML and JSON share

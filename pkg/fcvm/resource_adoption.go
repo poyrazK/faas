@@ -922,6 +922,13 @@ func adoptionExeIdentity(procDir string, want resourceProcessIdentity) (resource
 		return resourceFileIdentity{}, err
 	}
 	info, err := os.Stat(filepath.Join(procDir, strconv.Itoa(want.PID), "exe"))
+	// An exited guest that is not reaped yet still has its stat file but no
+	// executable. It is as gone as an absent PID: a code run that hit its
+	// deadline logged "adoption operation intent not committed" for the stop
+	// of a Firecracker that was already dead (prod 2026-12-19).
+	if processExited(err) {
+		return resourceFileIdentity{}, errAdoptionRecordStale
+	}
 	if err != nil {
 		return resourceFileIdentity{}, fmt.Errorf("stat guest executable: %w", err)
 	}

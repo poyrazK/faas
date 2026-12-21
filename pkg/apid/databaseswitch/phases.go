@@ -67,10 +67,12 @@ func (w *Worker) restore(ctx context.Context, sw state.DatabaseSwitch) state.Dat
 func (w *Worker) stage(ctx context.Context, sw state.DatabaseSwitch) state.DatabaseSwitch {
 	if sw.CutoverID == "" {
 		c, err := w.Cutovers.Prepare(ctx, managedpostgres.PrepareCutoverRequest{ID: sw.ID, AccountID: sw.AccountID, AppID: sw.AppID,
-			Scope: sw.Scope, SourceDatabaseID: sw.SourceDatabaseID, TargetDatabaseID: sw.TargetDatabaseID})
+			Scope: sw.Scope, SourceDatabaseID: sw.SourceDatabaseID, TargetDatabaseID: sw.TargetDatabaseID, ExpectedSourceHash: sw.ReviewedSourceHash})
 		switch {
+		case errors.Is(err, managedpostgres.ErrRestoreSwitchPlanChanged):
+			return w.beginAbort(sw, "restore_switch_plan_changed", "The reviewed source or bindings changed. Preview the restore switch again.")
 		case err == nil:
-			if sw.MigrationOperationID != "" && c.ID != sw.ID {
+			if (sw.MigrationOperationID != "" || sw.ReviewedSourceHash != "") && c.ID != sw.ID {
 				return w.beginAbort(sw, codeStagingFailed, "Another cutover already owns the app environment.")
 			}
 			sw.CutoverID = c.ID
@@ -132,10 +134,30 @@ func (w *Worker) verify(ctx context.Context, sw state.DatabaseSwitch) state.Data
 		return w.beginAbort(sw, codeCutoverCancelled, "The cutover was cancelled.")
 	}
 	sw.LastErrorCode = c.LastErrorCode
+	// A claim raises attempt_count before its probe runs and leaves the last
+	// code in place, so a held lease means the attempt being counted has not
+	// answered yet. ReleaseCutover restarts the count at the first refusal, so
+	// it counts refusals in a row, not earlier unavailable attempts.
+	if c.LastErrorCode == managedpostgres.CutoverCodeCredentialRefused && c.AttemptCount >= api.DatabaseSwitchCredentialRefusals && !c.LeaseUntil.After(w.now()) {
+		return w.beginAbort(sw, codeVerificationFailed, refusedCredentialDetail(c))
+	}
 	if w.now().Sub(sw.PhaseStartedAt) > phaseUnfencedTimeoutLimit {
 		return w.beginAbort(sw, codeVerificationFailed, "The copy's credentials could not be verified in time.")
 	}
 	return w.wait(sw)
+}
+
+// refusedCredentialDetail names the staged credential the verifier refused:
+// the first one without verification evidence, as verifyClaim checks them in
+// order. The refusal reason is in apid's "managed postgres cutover released"
+// warning and secretd's refusal log, both keyed by the cutover ID.
+func refusedCredentialDetail(c managedpostgres.Cutover) string {
+	for _, m := range c.Credentials {
+		if m.VerifiedAt.IsZero() {
+			return fmt.Sprintf("The copy's %s credential (%s access) was refused by the credential verifier %d times; the app keeps serving its current database. Cutover %s.", m.EnvironmentKey, m.Access, c.AttemptCount, c.ID)
+		}
+	}
+	return fmt.Sprintf("The copy's credentials were refused by the credential verifier %d times; the app keeps serving its current database. Cutover %s.", c.AttemptCount, c.ID)
 }
 
 // fence installs the app-wide admission fence. From here the app does not
@@ -154,6 +176,9 @@ func (w *Worker) fence(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 		return w.advanceTo(sw, state.DatabaseSwitchVerifying)
 	}
 	f, err := w.Cutovers.Fence(ctx, sw.AccountID, sw.CutoverID)
+	if errors.Is(err, managedpostgres.ErrRestoreSwitchPlanChanged) {
+		return w.beginAbort(sw, "restore_switch_plan_changed", "The reviewed release, source or bindings changed. Preview the restore switch again.")
+	}
 	if errors.Is(err, managedpostgres.ErrConflict) {
 		sw = w.retry(sw, "fence_conflict")
 		if sw.AttemptCount >= 3 && sw.Phase == state.DatabaseSwitchFencing {

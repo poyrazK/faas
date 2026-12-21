@@ -242,7 +242,7 @@ func TestSandboxAdoptionBlockOnlyWhenAdoptable(t *testing.T) {
 	}{
 		{"switch off", false, func(*Instance) {}},
 		{"owner has not marked it", true, func(i *Instance) { i.sandboxSession = nil }},
-		{"agent tunnel", true, func(i *Instance) { i.agentEgressIP = netip.MustParseAddr("100.64.0.9") }},
+		{"agent tunnel with the gateway off", true, func(i *Instance) { i.agentEgressIP = netip.MustParseAddr("100.64.0.9") }},
 		{"not a session", true, func(i *Instance) { i.SandboxID = "" }},
 	}
 	for _, tc := range tests {

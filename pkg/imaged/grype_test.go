@@ -40,7 +40,11 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // grypeSampleJSON is the fixture used by TestScanResult_ParseGrypeJSON.
@@ -419,5 +423,29 @@ func TestVulnFixedInPrefersGrypeSuggestedVersion(t *testing.T) {
 				t.Fatalf("vulnFixedIn = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A package installed in more places than the path bound keeps its finding
+// with the first paths: failing the whole scan made every rescan sweep run
+// Grype again on an image that can never pass.
+func TestParseGrypeOutput_PathsBeyondBoundAreCut(t *testing.T) {
+	locs := make([]string, 0, api.ApplicationStandardScanMaxPaths+40)
+	for i := range api.ApplicationStandardScanMaxPaths + 40 {
+		locs = append(locs, fmt.Sprintf(`{"path":"/app/node_modules/p%d/package.json"}`, i))
+	}
+	raw := `{"matches":[{"vulnerability":{"id":"CVE-2026-0001","severity":"High"},` +
+		`"artifact":{"name":"left-pad","version":"1.0.0","locations":[` + strings.Join(locs, ",") + `]}}],` +
+		`"descriptor":{"name":"grype","version":"0.116.0","db":{"status":"valid","version":"6","built":"2026-12-19T10:00:00Z"}}}`
+	res, err := parseGrypeOutput([]byte(raw), "/tmp/rootfs")
+	if err != nil {
+		t.Fatalf("parseGrypeOutput: %v", err)
+	}
+	if len(res.Vulnerabilities) != 1 {
+		t.Fatalf("findings = %d, want 1", len(res.Vulnerabilities))
+	}
+	paths := res.Vulnerabilities[0].Paths
+	if len(paths) != api.ApplicationStandardScanMaxPaths || paths[0] != "/app/node_modules/p0/package.json" {
+		t.Fatalf("paths = %d (first %q), want the first %d", len(paths), paths[0], api.ApplicationStandardScanMaxPaths)
 	}
 }

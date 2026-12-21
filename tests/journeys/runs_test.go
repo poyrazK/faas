@@ -61,7 +61,7 @@ func TestDisposableCodeRuns(t *testing.T) {
 	})
 
 	s.step("python_run", func(t *testing.T) {
-		src := "import sys\nprint('" + marker + "-py', sys.version_info[0])\n"
+		src := "import sys\ndef main(input, context):\n    print('" + marker + "-py', sys.version_info[0])\n"
 		res := tg.ok(t, 3*time.Minute, "run", "--runtime", "python313", "--source", src, "--wait")
 		doc := object(t, res.stdout)
 		if str(doc, "status") != "succeeded" || !strings.Contains(str(doc, "stdout"), marker+"-py 3") {
@@ -70,7 +70,7 @@ func TestDisposableCodeRuns(t *testing.T) {
 	})
 
 	s.check("node_run", func(t *testing.T) {
-		src := "console.log('" + marker + "-node', process.versions.node.split('.')[0])\n"
+		src := "export default () => { console.log('" + marker + "-node', process.versions.node.split('.')[0]) }\n"
 		res := tg.ok(t, 3*time.Minute, "run", "--runtime", "node22", "--source", src, "--wait")
 		doc := object(t, res.stdout)
 		if str(doc, "status") != "succeeded" || !strings.Contains(str(doc, "stdout"), marker+"-node 22") {
@@ -78,13 +78,12 @@ func TestDisposableCodeRuns(t *testing.T) {
 		}
 	})
 
-	// ADR-171: all four runtimes are offered. node24 runs twice: it is the
-	// runtime production captures templates for, so with capture on the
-	// second run can restore from one (the API does not say which path ran).
+	// ADR-171: all four runtimes are offered. node24 runs twice, so a second
+	// run in one runtime is covered whichever way it starts.
 	for _, rt := range []struct{ step, name, src, want string }{
-		{"python312_run", "python312", "import sys\nprint('" + marker + "-py312', sys.version_info[0], sys.version_info[1])\n", marker + "-py312 3 12"},
-		{"node24_run", "node24", "console.log('" + marker + "-node24', process.versions.node.split('.')[0])\n", marker + "-node24 24"},
-		{"node24_second_run", "node24", "console.log('" + marker + "-node24', process.versions.node.split('.')[0])\n", marker + "-node24 24"},
+		{"python312_run", "python312", "import sys\ndef main(input, context):\n    print('" + marker + "-py312', sys.version_info[0], sys.version_info[1])\n", marker + "-py312 3 12"},
+		{"node24_run", "node24", "export default () => { console.log('" + marker + "-node24', process.versions.node.split('.')[0]) }\n", marker + "-node24 24"},
+		{"node24_second_run", "node24", "export default () => { console.log('" + marker + "-node24', process.versions.node.split('.')[0]) }\n", marker + "-node24 24"},
 	} {
 		s.check(rt.step, func(t *testing.T) {
 			doc := object(t, tg.ok(t, 3*time.Minute, "run", "--runtime", rt.name, "--source", rt.src, "--wait").stdout)
@@ -94,14 +93,52 @@ func TestDisposableCodeRuns(t *testing.T) {
 		})
 	}
 
+	s.check("default_runs_start_from_templates", func(t *testing.T) {
+		// ADR-171 amendments 5 and 6: nodes capture a template for the default
+		// shape of every runtime, and a receipt's start_path says whether the
+		// run restored from one. A run may still cold boot (a node captures
+		// its template on a timer, and cold boot is always the fallback), so
+		// each runtime gets a few tries; never restoring is the failure, as
+		// when the only template shape matched no default run.
+		sources := map[string]string{
+			"node22":    "export default () => { console.log('" + marker + "-tpl') }\n",
+			"node24":    "export default () => { console.log('" + marker + "-tpl') }\n",
+			"python312": "def main(input, context):\n    print('" + marker + "-tpl')\n",
+			"python313": "def main(input, context):\n    print('" + marker + "-tpl')\n",
+		}
+		for _, rt := range []string{"node22", "node24", "python312", "python313"} {
+			var seen []string
+			restored := false
+			for try := 0; try < 6 && !restored; try++ {
+				if try > 0 {
+					time.Sleep(15 * time.Second)
+				}
+				doc := object(t, tg.ok(t, 3*time.Minute, "run", "--runtime", rt, "--source", sources[rt], "--wait").stdout)
+				if str(doc, "status") != "succeeded" {
+					t.Fatalf("%s run = %s", rt, compact(doc))
+				}
+				path := str(doc, "start_path")
+				if path == "" {
+					t.Skipf("the target's run receipts have no start_path (it predates ADR-171 amendment 6)")
+				}
+				seen = append(seen, path)
+				restored = path == "template"
+			}
+			if !restored {
+				t.Errorf("%s: no default run restored from a template in %d tries (start_path: %s)", rt, len(seen), strings.Join(seen, ", "))
+			}
+		}
+	})
+
 	s.check("no_network", func(t *testing.T) {
 		// ADR-171: runs are networkless. Any outbound connection must fail.
 		src := "import socket\n" +
-			"try:\n" +
-			"    socket.create_connection(('1.1.1.1', 443), timeout=3)\n" +
-			"    print('NETWORK_REACHED')\n" +
-			"except OSError as e:\n" +
-			"    print('network-blocked', type(e).__name__)\n"
+			"def main(input, context):\n" +
+			"    try:\n" +
+			"        socket.create_connection(('1.1.1.1', 443), timeout=3)\n" +
+			"        print('NETWORK_REACHED')\n" +
+			"    except OSError as e:\n" +
+			"        print('network-blocked', type(e).__name__)\n"
 		doc := object(t, tg.ok(t, 3*time.Minute, "run", "--runtime", "python313", "--source", src, "--wait").stdout)
 		out := str(doc, "stdout")
 		if str(doc, "status") != "succeeded" || strings.Contains(out, "NETWORK_REACHED") || !strings.Contains(out, "network-blocked") {
@@ -110,7 +147,7 @@ func TestDisposableCodeRuns(t *testing.T) {
 	})
 
 	s.check("failing_program", func(t *testing.T) {
-		src := "import sys\nprint('" + marker + "-fail')\nsys.exit(3)\n"
+		src := "import sys\ndef main(input, context):\n    print('" + marker + "-fail')\n    sys.exit(3)\n"
 		res := tg.run(t, 3*time.Minute, "run", "--runtime", "python313", "--source", src, "--wait")
 		if res.exit == 0 {
 			t.Fatalf("a program exiting 3 left the CLI at exit 0: %s", tail(string(res.stdout), 1000))
@@ -126,7 +163,7 @@ func TestDisposableCodeRuns(t *testing.T) {
 
 	var detached string
 	s.step("detached_run_listed_and_read", func(t *testing.T) {
-		src := "print('" + marker + "-detached')\n"
+		src := "def main(input, context):\n    print('" + marker + "-detached')\n"
 		doc := object(t, tg.ok(t, time.Minute, "run", "--runtime", "python313", "--source", src).stdout)
 		detached = str(doc, "id")
 		if detached == "" {
@@ -153,7 +190,7 @@ func TestDisposableCodeRuns(t *testing.T) {
 	s.check("cancel", func(t *testing.T) {
 		// Sleep past the plan's ceiling and cancel at once: the run must end
 		// cancelled, not timed_out.
-		src := "import time\ntime.sleep(600)\n"
+		src := "import time\ndef main(input, context):\n    time.sleep(600)\n"
 		doc := object(t, tg.ok(t, time.Minute, "run", "--runtime", "python313", "--source", src, "--timeout-ms", maxTimeoutMS).stdout)
 		id := str(doc, "id")
 		if id == "" {

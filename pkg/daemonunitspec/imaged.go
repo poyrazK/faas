@@ -64,11 +64,15 @@ func UnitImaged() daemonunit.Unit {
 		WatchdogSec: "300s",
 		// imaged reconciles every runtime base assigned to the node before
 		// sd_notify(READY=1). A new generation can require OCI downloads,
-		// extraction, content validation and vulnerability scans. The
-		// dependency-aware verifier already allows twenty minutes for this
-		// bounded work; keep systemd from killing a healthy reconciliation
-		// at its 90-second default before that verifier can observe it.
-		TimeoutStartSec: "20min",
+		// extraction, content validation and vulnerability scans, and the
+		// agent drives (the 4.7 GB agent base and the 1.8 GB sandbox
+		// desktop) are staged here too: the release pre-stage leaves them to
+		// the serving imaged. On the rc.415 roll (2026-12-20) the first node
+		// rebuilt both for the release's guest-init in about 26 minutes and
+		// the second fetched and verified the new copies in about 13; at 20
+		// minutes systemd killed bhs-2's healthy reconciliation and failed
+		// the node roll. Keep systemd from killing a healthy reconciliation.
+		TimeoutStartSec: "45min",
 
 		Slice: "faas-cp.slice",
 		// imaged is bounded by its slice, as vmmd is. Its own memory is
@@ -171,6 +175,7 @@ func UnitImaged() daemonunit.Unit {
 		ProtectKernelTunables: true,
 		ProtectKernelModules:  true,
 		ProtectKernelLogs:     true,
+		SystemCallLog:         syscallLogOutsideServiceSet(),
 		ProtectControlGroups:  true,
 		// Two directives of the standard set are left out on purpose:
 		//

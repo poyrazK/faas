@@ -153,3 +153,16 @@ func TestParseResponse(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261215080439 amendment 2 — one prompt, §3's, with typed
+// credentials appended by name.
+func TestSystemPrompt(t *testing.T) {
+	plain := desktoprun.System(nil)
+	if !strings.Contains(plain, "End each group of actions with a screenshot") || strings.Contains(plain, "%!") {
+		t.Errorf("prompt changed or misformatted:\n%s", plain)
+	}
+	typed := desktoprun.System([]desktoprun.TypedCredential{{Name: "gh", Hosts: []string{"github.com"}}})
+	if !strings.HasPrefix(typed, plain) || !strings.Contains(typed, "- gh: secret for github.com") {
+		t.Errorf("typed credentials lost:\n%s", typed)
+	}
+}

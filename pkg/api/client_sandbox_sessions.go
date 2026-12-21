@@ -72,14 +72,16 @@ func (c *Client) CloseSandboxPort(ctx context.Context, id string, port int) erro
 
 // SandboxForegroundExecResult answers a foreground sandbox command.
 type SandboxForegroundExecResult struct {
-	Stdout          string  `json:"stdout"`
-	Stderr          string  `json:"stderr"`
-	ExitCode        int     `json:"exit_code"`
-	Signal          int     `json:"signal,omitempty"`
-	TimedOut        bool    `json:"timed_out,omitempty"`
-	Killed          bool    `json:"killed,omitempty"`
-	OutputTruncated bool    `json:"output_truncated,omitempty"`
-	WallTimeSeconds float64 `json:"wall_time_s"`
+	SandboxCommandTermination
+	Stdout          string               `json:"stdout"`
+	Stderr          string               `json:"stderr"`
+	ExitCode        int                  `json:"exit_code"`
+	Signal          int                  `json:"signal,omitempty"`
+	TimedOut        bool                 `json:"timed_out,omitempty"`
+	Killed          bool                 `json:"killed,omitempty"`
+	OutputTruncated bool                 `json:"output_truncated,omitempty"`
+	WallTimeSeconds float64              `json:"wall_time_s"`
+	Usage           *SandboxCommandUsage `json:"usage,omitempty"`
 }
 
 // SandboxData makes one JSON data-plane call on a session with its session

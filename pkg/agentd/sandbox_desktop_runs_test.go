@@ -78,6 +78,9 @@ func TestDesktopRunActionMapsMembers(t *testing.T) {
 			if refusal != "" || kind != tc.kind {
 				t.Fatalf("got %q (refusal %q), want %q", kind, refusal, tc.kind)
 			}
+			if kind == "desktop_screenshot" && !args.Screenshot {
+				t.Fatalf("%s does not ask vmmd for the screen", tc.member)
+			}
 			if tc.member == "zoom" && (crop == nil || crop.Width != 200 || crop.Height != 100) {
 				t.Fatalf("zoom crop %+v", crop)
 			}

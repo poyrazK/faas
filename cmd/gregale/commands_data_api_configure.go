@@ -178,6 +178,7 @@ func cmdDataAPIConfigure(args []string) int {
 	noAllowWithoutRLS := fs.Bool("no-allow-without-rls", false, "require row-level security on every relation again")
 	aggregates := fs.String("aggregates", "", "on or off; on also enables the SQL deadline")
 	queryShapes := fs.String("query-shapes", "", "on or off: log each request's query shape (columns and operators, never values) for data-api insights")
+	engineBatching := fs.String("engine-batching", "", "on or off: send each request's database transaction in one round trip (on unless turned off)")
 	publicReadCache := fs.String("public-read-cache", "", "edge freshness for public reads and RPC calls such as 30s, or off")
 	usageReporting := fs.String("usage-reporting", "", "on or off: report usage to the platform")
 	monthlyCaps := fs.String("monthly-caps", "", "requests=N[,anonymous=N] or off: monthly owner caps (turns usage reporting on)")
@@ -197,9 +198,9 @@ func cmdDataAPIConfigure(args []string) int {
 	anonymousOff := *noPublicRead && *noPublicRPC
 	rowSecurityUnchanged := *allowWithoutRLS == "" && !*noAllowWithoutRLS
 	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || api.ValidateScope(*scope) != nil || (*publicRead != "" && *noPublicRead) || (*publicRPC != "" && *noPublicRPC) || (*allowWithoutRLS != "" && *noAllowWithoutRLS) ||
-		(*publicRead == "" && !*noPublicRead && *publicRPC == "" && !*noPublicRPC && rowSecurityUnchanged && *aggregates == "" && *queryShapes == "" && *publicReadCache == "" && *usageReporting == "" && *monthlyCaps == "" && *sharedBudget == "" && scale.empty() && mcp.mode == "") || !dataAPIDiagnosticAllowed(*aggregates, "", "on", "off") || !dataAPIDiagnosticAllowed(*queryShapes, "", "on", "off") ||
+		(*publicRead == "" && !*noPublicRead && *publicRPC == "" && !*noPublicRPC && rowSecurityUnchanged && *aggregates == "" && *queryShapes == "" && *engineBatching == "" && *publicReadCache == "" && *usageReporting == "" && *monthlyCaps == "" && *sharedBudget == "" && scale.empty() && mcp.mode == "") || !dataAPIDiagnosticAllowed(*aggregates, "", "on", "off") || !dataAPIDiagnosticAllowed(*queryShapes, "", "on", "off") || !dataAPIDiagnosticAllowed(*engineBatching, "", "on", "off") ||
 		(anonymousOff && *publicReadCache != "") || !dataAPIDiagnosticAllowed(*usageReporting, "", "on", "off") || (*usageReporting == "off" && *monthlyCaps != "" && *monthlyCaps != "off") {
-		PrintUsage(os.Stderr, "usage: gregale data-api configure NAME [--public-read SCHEMA.RELATION[,...] | --no-public-read] [--public-rpc SCHEMA.FUNCTION[,...] | --no-public-rpc] [--allow-without-rls SCHEMA.RELATION[,...] | --no-allow-without-rls] [--public-read-cache DURATION|off] [--aggregates on|off] [--query-shapes on|off] [--usage-reporting on|off] [--monthly-caps requests=N[,anonymous=N]|off] [--pool N|default] [--server-key-concurrency N|default] [--server-key-rate-limit N[,burst=M]|off] [--mcp on|off [--mcp-subject SUBJECT] [--mcp-read-only]] [--scope SCOPE] [--no-restart]", "data-api")
+		PrintUsage(os.Stderr, "usage: gregale data-api configure NAME [--public-read SCHEMA.RELATION[,...] | --no-public-read] [--public-rpc SCHEMA.FUNCTION[,...] | --no-public-rpc] [--allow-without-rls SCHEMA.RELATION[,...] | --no-allow-without-rls] [--public-read-cache DURATION|off] [--aggregates on|off] [--query-shapes on|off] [--engine-batching on|off] [--usage-reporting on|off] [--monthly-caps requests=N[,anonymous=N]|off] [--pool N|default] [--server-key-concurrency N|default] [--server-key-rate-limit N[,burst=M]|off] [--mcp on|off [--mcp-subject SUBJECT] [--mcp-read-only]] [--scope SCOPE] [--no-restart]", "data-api")
 		return 1
 	}
 	if err := mcp.validate(*scope); err != nil {
@@ -298,6 +299,9 @@ func cmdDataAPIConfigure(args []string) int {
 	if err = configureDataAPIQueryShapes(ctx, client, app, *scope, *queryShapes, &receipt); err != nil {
 		return printErr("Could not store the query shapes setting", err)
 	}
+	if err = configureDataAPIEngineBatching(ctx, client, app, *scope, *engineBatching, &receipt); err != nil {
+		return printErr("Could not store the engine batching setting", err)
+	}
 	if *allowWithoutRLS != "" {
 		err = client.SetSecretWithScope(ctx, app, "DATA_API_ALLOW_WITHOUT_RLS", *allowWithoutRLS, *scope)
 		receipt.AllowWithoutRLS = strings.Split(*allowWithoutRLS, ",")
@@ -323,11 +327,11 @@ func cmdDataAPIConfigure(args []string) int {
 	if err = configureDataAPIScale(ctx, client, app, *scope, capacity, &receipt); err != nil {
 		return printErr("Could not configure capacity", err)
 	}
-	if err = configureDataAPIMCP(ctx, client, app, mcp, &receipt); err != nil {
+	if err = configureDataAPIMCP(ctx, client, app, *scope, mcp, &receipt); err != nil {
 		return printErr("Could not configure MCP data tools", err)
 	}
 	if !*noRestart {
-		restart, parked, restartErr := restartDataAPISettings(ctx, client, app)
+		restart, parked, restartErr := restartDataAPISettingsInScope(ctx, client, app, *scope)
 		if restartErr != nil {
 			return printErr("Settings stored; fresh restart failed", restartErr)
 		}
@@ -664,7 +668,7 @@ func cmdDataAPIServerKey(args []string) int {
 	if !*noRestart {
 		var restart api.AppRestartResponse
 		var parked bool
-		restart, parked, restartErr = restartDataAPISettings(ctx, client, app)
+		restart, parked, restartErr = restartDataAPISettingsInScope(ctx, client, app, *scope)
 		receipt.Restarted, receipt.Parked, receipt.WakeID = restartErr == nil && !parked, parked, restart.WakeID
 	}
 	// A created key is shown once, so it is printed even when the restart
@@ -695,6 +699,25 @@ func cmdDataAPIServerKey(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "Run gregale data-api refresh %s to apply the change.\n", app)
 	}
 	return 0
+}
+
+// configureDataAPIEngineBatching turns engine batching on or off
+// (ADR-20261220183129); mode "" leaves it as it is. The runtime batches
+// unless told not to, so on removes the opt-out and off stores it.
+func configureDataAPIEngineBatching(ctx context.Context, client *api.Client, app, scope, mode string, receipt *dataAPIConfigureReceipt) error {
+	var err error
+	switch mode {
+	case "":
+		return nil
+	case "on":
+		err = unsetDataAPISetting(ctx, client, app, dataAPIEngineBatchingKey, scope)
+	default:
+		err = client.SetSecretWithScope(ctx, app, dataAPIEngineBatchingKey, "0", scope)
+	}
+	if err == nil {
+		receipt.Changed = append(receipt.Changed, "engine_batching")
+	}
+	return err
 }
 
 // configureDataAPIQueryShapes turns the runtime's query-shape log fields on

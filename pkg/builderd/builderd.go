@@ -203,6 +203,7 @@ type Builderd struct {
 	store                  state.Store
 	notif                  Notifier
 	vm                     VM
+	vmmInterruptions       vmmInterruptionTracker
 	cache                  *Cache
 	detector               *Detector
 	resid                  ResidencyProbe

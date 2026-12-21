@@ -102,6 +102,10 @@ func readPostgresDoctor(ctx context.Context, client *Client, ref, slug, scope, r
 	bindingCheck := checkPostgresDoctorBindings(ctx, client, &report)
 	releaseCheck := report.CheckRelease(ctx, client, app.ProjectID != "")
 	report.SetChecks(databaseCheck, bindingCheck, releaseCheck)
+	report.ReadRecovery(ctx, client)
+	if action := report.Recovery.Action; action != nil {
+		action.CommandArgs = devSetupProfileArgs(action.CommandArgs)
+	}
 	return report, nil
 }
 
@@ -179,6 +183,12 @@ func renderPostgresDoctor(w io.Writer, r postgresDoctorReport) {
 		renderPostgresRestoreVerification(w, *r.LatestRestoreVerification)
 	}
 	renderPostgresRestoreDrillSummary(w, r.LatestRestoreDrillAttempt, r.LatestRestoreDrill)
+	if recovery := r.Recovery; recovery != nil {
+		_, _ = fmt.Fprintf(w, "  Recovery status %s (%s)\n", recovery.Status, recovery.Code)
+		if action := recovery.Action; action != nil {
+			_, _ = fmt.Fprintf(w, "    Next check %s\n", devSetupShellCommand(action.CommandArgs))
+		}
+	}
 	_, _ = fmt.Fprintf(w, "  Runtime key %s\n", r.RuntimeKey)
 	for _, binding := range r.Bindings {
 		_, _ = fmt.Fprintf(w, "  Binding %s (%s, %s)", binding.EnvironmentKey, binding.Access, binding.State)

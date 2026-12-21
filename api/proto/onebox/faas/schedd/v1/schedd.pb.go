@@ -4230,8 +4230,12 @@ type SandboxRunStart struct {
 	// first page, as the JSON list of api.SandboxBrowserRequestRule; empty
 	// for none. vmmd validates it and passes it to the guest base64.
 	BrowserRequestRules []byte `protobuf:"bytes,47,opt,name=browser_request_rules,json=browserRequestRules,proto3" json:"browser_request_rules,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// ADR-20261220090000 §3: "shared" or "dedicated" when the session asked for
+	// a static egress address; schedd places it only on the nodes holding that
+	// address. Empty (and an older agentd) places it anywhere.
+	StaticEgress  string `protobuf:"bytes,48,opt,name=static_egress,json=staticEgress,proto3" json:"static_egress,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SandboxRunStart) Reset() {
@@ -4549,6 +4553,13 @@ func (x *SandboxRunStart) GetBrowserRequestRules() []byte {
 		return x.BrowserRequestRules
 	}
 	return nil
+}
+
+func (x *SandboxRunStart) GetStaticEgress() string {
+	if x != nil {
+		return x.StaticEgress
+	}
+	return ""
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -8439,8 +8450,10 @@ type AgentRunBooted struct {
 	// credentials_update relays vmmd's RunSandboxBooted.credentials_update
 	// (ADR-20261210094342 §3).
 	CredentialsUpdate bool `protobuf:"varint,14,opt,name=credentials_update,json=credentialsUpdate,proto3" json:"credentials_update,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// ipv6 relays vmmd's RunSandboxBooted.ipv6 (ADR-20261213134629 §7).
+	Ipv6          bool `protobuf:"varint,15,opt,name=ipv6,proto3" json:"ipv6,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AgentRunBooted) Reset() {
@@ -8539,6 +8552,13 @@ func (x *AgentRunBooted) GetNetworkUpdate() bool {
 func (x *AgentRunBooted) GetCredentialsUpdate() bool {
 	if x != nil {
 		return x.CredentialsUpdate
+	}
+	return false
+}
+
+func (x *AgentRunBooted) GetIpv6() bool {
+	if x != nil {
+		return x.Ipv6
 	}
 	return false
 }
@@ -13334,7 +13354,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xa3\x0e\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xc8\x0e\n" +
 	"\x0fSandboxRunStart\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1d\n" +
@@ -13382,7 +13402,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x0fcredentials_set\x18. \x01(\tR\x0ecredentialsSet\x12\x16\n" +
 	"\x06docker\x18% \x01(\bR\x06docker\x12Q\n" +
 	"\rnamed_volumes\x18& \x03(\v2,.onebox.faas.schedd.v1.SandboxRunNamedVolumeR\fnamedVolumes\x122\n" +
-	"\x15browser_request_rules\x18/ \x01(\fR\x13browserRequestRules\"\xcb\x01\n" +
+	"\x15browser_request_rules\x18/ \x01(\fR\x13browserRequestRules\x12#\n" +
+	"\rstatic_egress\x180 \x01(\tR\fstaticEgress\"\xcb\x01\n" +
 	"\x15SandboxRunNamedVolume\x12\x1b\n" +
 	"\tvolume_id\x18\x01 \x01(\tR\bvolumeId\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1d\n" +
@@ -13703,7 +13724,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05frame\"E\n" +
 	"\x0eAgentRunPlaced\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x17\n" +
-	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\xda\x02\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\xee\x02\n" +
 	"\x0eAgentRunBooted\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x17\n" +
 	"\aboot_ms\x18\x02 \x01(\x03R\x06bootMs\x12\x1e\n" +
@@ -13716,7 +13737,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\fegress_proxy\x18\a \x01(\bR\vegressProxy\x12+\n" +
 	"\x11credential_broker\x18\f \x01(\bR\x10credentialBroker\x12%\n" +
 	"\x0enetwork_update\x18\r \x01(\bR\rnetworkUpdate\x12-\n" +
-	"\x12credentials_update\x18\x0e \x01(\bR\x11credentialsUpdate\">\n" +
+	"\x12credentials_update\x18\x0e \x01(\bR\x11credentialsUpdate\x12\x12\n" +
+	"\x04ipv6\x18\x0f \x01(\bR\x04ipv6\">\n" +
 	"\x0eAgentRunOutput\x12\x16\n" +
 	"\x06stream\x18\x01 \x01(\tR\x06stream\x12\x14\n" +
 	"\x05chunk\x18\x02 \x01(\fR\x05chunk\"(\n" +

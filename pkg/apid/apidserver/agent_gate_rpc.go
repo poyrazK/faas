@@ -57,7 +57,7 @@ func (a agentRequestsForGateways) DecideAgentRequest(ctx context.Context, accoun
 func (s spansIngest) authOptions() []receivers.AuthOption {
 	return []receivers.AuthOption{receivers.WithAgentRequests(s.agents), receivers.WithOAuthConsumers(s.consumers),
 		receivers.WithUpgradeLinks(s.upgrades), receivers.WithCredentialLinks(s.credentialLinks), receivers.WithOAuthLinks(s.links), receivers.WithAccountTools(s.accountTools),
-		receivers.WithSandboxResumer(s.sandboxResumer)}
+		receivers.WithSandboxResumer(s.sandboxResumer), receivers.WithTenantUpgradeLinks(s.tenantUpgrades)}
 }
 
 // oauthConsumersForGateways returns nil (Unavailable) when the store cannot

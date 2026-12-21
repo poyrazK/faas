@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -84,6 +85,12 @@ type Handler struct {
 	pipelineDeliveryMu     sync.Mutex
 	pipelineCallbackCursor string
 	TaskCallbacks          TaskCallbackStore
+	MCPConnections         MCPConnectionCatalog
+	InvokeMCP              agentmcp.Invoke
+	Observations           *Observations
+	DeliverMCP             func(context.Context, agentmcp.Send) error
+	ApprovalInbox          state.HostedApprovalInboxStore
+	HostedApprovalActive   func(context.Context, state.HostedApprovalScope) (bool, error)
 	TaskExecutions         TaskExecutionReader
 	StartTask              TaskStarter
 	TaskToolEnabled        bool
@@ -100,6 +107,28 @@ type Handler struct {
 	// tool answers that browser sandboxes are off.
 	Browse       BrowseAdmitter
 	SandboxTasks SandboxTaskStore
+	// RunCalls checks the run behind a capability gateway tool call
+	// (run_calls.go, ADR-20261027090016 amendment 4) and RunAccount loads
+	// its account when the agents capability is on for it; without both the
+	// route answers capacity_unavailable. RunBrowse admits a run's
+	// gregale_browse task.
+	RunCalls   RunCallStore
+	RunAccount func(ctx context.Context, accountID string) (state.Account, bool)
+	RunBrowse  RunBrowseAdmitter
+	// RunBrowserOpen and RunSessionAct admit an agent run's gregale_browser
+	// session and record its actions (amendment 4, rollout step 5); the
+	// sandboxes handler's AdmitRunBrowserSession and RunSessionAction.
+	RunBrowserOpen RunBrowserOpener
+	RunSessionAct  RunSessionActor
+	// RunExecOpen admits an agent run's gregale_sandbox session; the
+	// sandboxes handler's AdmitRunExecSession, once exec sessions are on.
+	RunExecOpen RunExecOpener
+	// RunDesktopOpen admits an agent run's gregale_desktop session, and
+	// RunScreenshots reads its actions' screenshots for the gateway; the
+	// sandboxes handler's AdmitRunDesktopSession and RunActionScreenshot,
+	// once desktops are on.
+	RunDesktopOpen RunDesktopOpener
+	RunScreenshots RunScreenshotReader
 	// BrowserOpen admits gregale_browser's sessions (browser_tool.go) and
 	// BrowserSessions records their actions and settles the ended ones;
 	// without both the tool answers that browser sessions are off.
@@ -396,6 +425,11 @@ func (h *Handler) runFilter(r *http.Request, acct state.Account) (agentstore.Run
 	}
 	q := r.URL.Query()
 	f := agentstore.RunFilter{Agent: q.Get("agent"), State: q.Get("state"), Limit: limit}
+	// Waiting for a tool decision is a view of a running agent, not a
+	// lifecycle transition. Other calls on the run may still be executing.
+	if f.State == "awaiting_approval" {
+		f.State, f.AwaitingApproval = agentstore.StateRunning, true
+	}
 	if f.State != "" && !runStates[f.State] {
 		return f, api.ErrValidation("state is not a run state")
 	}

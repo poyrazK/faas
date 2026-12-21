@@ -248,6 +248,9 @@ func (s *stubVmmdClient) RestoreExecution(context.Context, *vmmdpb.RestoreExecut
 func (*stubVmmdClient) CaptureExecutionTemplate(context.Context, *vmmdpb.CaptureExecutionTemplateRequest, ...grpc.CallOption) (*vmmdpb.CaptureExecutionTemplateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "Run template capture is not used by forwarding tests")
 }
+func (*stubVmmdClient) DescribeExecutionBase(context.Context, *vmmdpb.DescribeExecutionBaseRequest, ...grpc.CallOption) (*vmmdpb.DescribeExecutionBaseResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "Run base description is not used by forwarding tests")
+}
 func (s *stubVmmdClient) RestoreAppTask(context.Context, *vmmdpb.RestoreAppTaskRequest, ...grpc.CallOption) (*vmmdpb.RestoreAppTaskResponse, error) {
 	panic("RestoreAppTask: not stubbed in handler integration test")
 }

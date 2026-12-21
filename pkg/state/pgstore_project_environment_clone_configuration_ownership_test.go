@@ -79,7 +79,7 @@ func TestPgCloneConfigurationOwnershipAtomicReplayAndTampering(t *testing.T) {
 	for _, fault := range []string{"none", "variable", "secret", "policy", "receipt", "extra"} {
 		t.Run(fault, func(t *testing.T) {
 			s, pool, l, appID := configurationOwnershipFixture(t)
-			env, err := s.MaterializeProjectEnvironmentCloneForLease(t.Context(), l, nil, 0, limits)
+			env, err := s.MaterializeProjectEnvironmentCloneForLease(t.Context(), l, nil, 0, limits, nil)
 			if err != nil {
 				t.Fatal("original materialization", err)
 			}
@@ -97,7 +97,7 @@ func TestPgCloneConfigurationOwnershipAtomicReplayAndTampering(t *testing.T) {
 					t.Fatal("receipt exposed configuration")
 				}
 			}
-			replay, err := s.MaterializeProjectEnvironmentCloneForLease(t.Context(), l, nil, 0, limits)
+			replay, err := s.MaterializeProjectEnvironmentCloneForLease(t.Context(), l, nil, 0, limits, nil)
 			if err != nil || replay.ID != env.ID {
 				t.Fatal("lost materialization reply", err)
 			}
@@ -116,7 +116,7 @@ func TestPgCloneConfigurationOwnershipAtomicReplayAndTampering(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			replay, err = s.MaterializeProjectEnvironmentCloneForLease(t.Context(), l, nil, 0, limits)
+			replay, err = s.MaterializeProjectEnvironmentCloneForLease(t.Context(), l, nil, 0, limits, nil)
 			if fault == "none" {
 				if err != nil || replay.ID != env.ID {
 					t.Fatal(err)
@@ -158,7 +158,7 @@ func TestPgCloneConfigurationOwnershipWriteRollbackAndForeignScope(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = s.MaterializeProjectEnvironmentCloneForLease(t.Context(), l, nil, 0, limits); err == nil {
+			if _, err = s.MaterializeProjectEnvironmentCloneForLease(t.Context(), l, nil, 0, limits, nil); err == nil {
 				t.Fatal("unsafe materialization committed")
 			}
 			var exists bool
@@ -195,7 +195,7 @@ func TestPgCloneConfigurationOwnershipMigrationRefusesEvidence(t *testing.T) {
 		}
 	}
 	_ = tx.Rollback(t.Context())
-	if _, err = s.MaterializeProjectEnvironmentCloneForLease(t.Context(), l, nil, 0, limits); err != nil {
+	if _, err = s.MaterializeProjectEnvironmentCloneForLease(t.Context(), l, nil, 0, limits, nil); err != nil {
 		t.Fatal(err)
 	}
 	tx, err = pool.Begin(t.Context())

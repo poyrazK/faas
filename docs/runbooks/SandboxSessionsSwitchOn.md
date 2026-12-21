@@ -148,11 +148,19 @@ policies on) from `faas_sandbox_egress_address_rules`;
 `FAAS_SANDBOX_EGRESS_IPV6` (IPv6 ranges in those rules, once the compute
 nodes have manifest `egress.tenant_ipv6`) from `faas_sandbox_egress_ipv6`; and
 `FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
-mode) from `faas_sandbox_network_update`
-(`group_vars/control_plane/sandbox_sessions.yml`). With browser sessions on,
-`FAAS_SANDBOX_BROWSER_FORM_ACTIONS`, `FAAS_SANDBOX_BROWSER_REQUEST_RULES` and
+mode) from `faas_sandbox_network_update`; and `FAAS_SANDBOX_EGRESS_PROXIES`
+(customer egress proxies, needs web mode and the agent egress gateway on
+every agent-pool node) from `faas_sandbox_egress_proxies`
+(`group_vars/control_plane/sandbox_sessions.yml`). The converge removes the
+2026-12-20 hand drop-in (`zzz-sandbox-egress-proxies.conf`, which would
+override the rendered value) and restarts apid, so the variable alone decides
+whether proxies are on. With browser sessions on,
+`FAAS_SANDBOX_BROWSER_FORM_ACTIONS`, `FAAS_SANDBOX_BROWSER_REQUEST_RULES`,
+`FAAS_SANDBOX_BROWSER_LIVE` (live view and takeover links; the converge
+removes the 2026-12-21 hand drop-in `zzz-sandbox-browser-live.conf`) and
 `FAAS_SANDBOX_BROWSER_EXTRACT` come from `faas_sandbox_browser_form_actions`,
-`faas_sandbox_browser_request_rules` and `faas_sandbox_browser_extract`; the
+`faas_sandbox_browser_request_rules`, `faas_sandbox_browser_live` and
+`faas_sandbox_browser_extract`; the
 last also turns on outboundd's extraction worker
 (`98-faas-outboundd-sandbox-extract.conf`, `FAAS_OUTBOUNDD_SANDBOX_EXTRACT`).
 Turn each on only once every compute node runs a release that carries it
@@ -223,10 +231,9 @@ it. Then turn the switch on and converge the control plane: schedd gets
 agent-run nodes), and apid `FAAS_SANDBOX_DESKTOP_BASE=1`,
 `FAAS_AGENT_DESKTOP_HELP` and `FAAS_AGENT_DESKTOP_TYPE_SECRET`
 (`faas_agent_desktop_help`, `faas_agent_desktop_type_secret`; ADR-20261124075005
-amendment 27). Typed credentials are brokered credentials: apid refuses every
-`credentials` entry until `FAAS_SANDBOX_CREDENTIALS=1`, which needs agentproxyd
-on the agent-run nodes (ADR-20261208174206). Turn
-`faas_agent_desktop_type_secret` on only after that.
+amendment 27). Typed credentials are brokered credentials, so
+`FAAS_AGENT_DESKTOP_TYPE_SECRET` renders on only with `faas_sandbox_credentials`
+(section 8).
 
 Verify on the released account:
 
@@ -246,9 +253,11 @@ Verify on the released account:
   `asked: true`, a `sandbox_browser_challenges` row of kind `desktop_help`
   goes `sent`, and meterd logs `mail.resend.ok` for the help email. In the
   guest, `gregale-desktop help-status` prints the help state.
-- With brokered and typed credentials on: a typed credential (`use: "type"`,
-  bound to a site) on create, then `type_secret` into a field on that site,
-  types the value; the action result and the trace never carry it.
+- With credentials on (section 8): create a desktop session with
+  `{"preset":"desktop","credentials":[{"use":"type","name":"login","hosts":["<site>"],"value":"<test value>"}]}`,
+  open a page on that site with a focused field, and send `type_secret` with
+  the name `login`: the field gets the value, and the action result never
+  carries it.
 
 Off: set `faas_agent_desktop_help` / `faas_agent_desktop_type_secret` false
 (or `faas_sandbox_desktop` false for all three) and converge the control
@@ -294,6 +303,195 @@ Verify on the released account, which needs an Anthropic integration:
 
 Off: `faas_sandbox_desktop_runs: false` closes the routes at the next
 converge; then `faas_sandbox_desktop_run_workers: false` stops the workers.
+
+### Step grouping
+
+`faas_sandbox_desktop_run_steps: true` (ADR-20261215080439 amendment 1)
+renders `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS=1` in `50-faas-agentd.conf`,
+and only while `FAAS_AGENTD_SANDBOX_DESKTOP_RUNS` is on. agentd then runs a
+turn's consecutive clicks, typing and keys as one `desktop_steps` action and
+answers a turn that ends with an action with the screen after it.
+
+Converge only while no run is mid-turn. A group's idempotency key
+(`run:<id>:<step>:g<n>`) differs from a single block's (`…:<n>`), so a turn
+whose block acted before the old agentd saved its result would act again
+after the restart (a second click or a repeated text). Before the converge,
+on the control plane:
+
+```sql
+SELECT id, state FROM sandbox_desktop_runs
+WHERE state NOT IN ('succeeded', 'failed', 'cancelled');
+```
+
+It must return no rows (cancel any with `gregale sandbox desktop runs cancel`),
+and start no run until agentd has restarted. The same holds for turning the
+switch off.
+
+It needs a
+release with #9034 (runs ask vmmd for their screenshots), so check after the
+converge that:
+
+- agentd's drop-in has the switch on and agentd restarted active.
+- A run whose model types and presses keys in one turn shows one
+  `desktop_steps` action for them (`GET /v1/sandboxes/{id}/actions`) and every
+  block's tool result in the run's step; a turn ending in a click has an image
+  on its last block.
+
+Off: `faas_sandbox_desktop_run_steps: false`; runs go back to one action per
+block at the next converge.
+
+## 8. Brokered credentials
+
+`faas_sandbox_credentials` in `group_vars/control_plane/sandbox_sessions.yml`
+renders apid's `FAAS_SANDBOX_CREDENTIALS` (ADR-20261208174206). Inline values
+only: secret-group values also need `faas_sandbox_group_credentials_enabled`,
+which gives apid its secretd leaf. Before the switch:
+
+- every agent-run node runs `faas-agentproxyd` (`systemctl is-active
+  faas-agentproxyd`) on a release with brokering (#8625, rc.409 and later);
+- every agent-run node's vmmd sends sessions through the agent gateway:
+  `systemctl show faas-vmmd -p Environment` has `FAAS_AGENT_EGRESS_GATEWAY=1`
+  and `FAAS_AGENT_EGRESS_PROXY_URL` ([agent-egress-production-rollout.md](agent-egress-production-rollout.md)
+  step 5). Without the gateway switch vmmd refuses every session with
+  credentials, typed ones included (`credential_broker_unsupported`), even
+  though agentproxyd is running;
+- apid has `FAAS_FLEET_AGE_RECIPIENT_PATH`; vmmd opens with its host
+  identities, as for sealed app secrets.
+
+Verify on the released account, with a private HTTPS echo you control (one of
+the account's apps that returns its request headers):
+
+- Create a web session with
+  `{"network":{"mode":"web"},"credentials":[{"env":"ECHO_TOKEN","hosts":["<echo host>"],"value":"<test value>"}]}`.
+  `printenv ECHO_TOKEN` in the guest shows a `gregale_ph_` placeholder, never
+  the value.
+- `curl -H "Authorization: Bearer $ECHO_TOKEN" https://<echo host>/` succeeds
+  and the echo shows the real value; the same request to another host carries
+  the placeholder unchanged.
+- A request to the echo's address with a different `Host` header is answered
+  421.
+- agentproxyd's log line for the connection says `brokered: true` and never
+  carries the value or the placeholder.
+
+Off: `faas_sandbox_credentials: false` and converge; apid refuses
+`credentials` again (`sandbox_unsupported`). Running sessions keep theirs until
+they end.
+
+## 9. Sandbox jobs: steps and queue
+
+`faas_sandbox_job_steps` and `faas_sandbox_job_queue` in
+`group_vars/control_plane/sandbox_sessions.yml` render apid's
+`FAAS_SANDBOX_JOB_STEPS` and `FAAS_SANDBOX_JOB_QUEUE` (ADR-20261206154100,
+Rollout). The queue renders on only with steps. Before the switch:
+
+- every apid, agentd and schedd replica runs a release with #8981 (rc.415 and
+  later); older agentd replicas cannot honor queue holds;
+- the #8981 migrations are applied (`sandbox_job_waiters`,
+  `sandbox_job_definitions` and the rest exist).
+
+Verify on the released account, after converging the control plane:
+
+- `systemctl show faas-apid -p Environment` has both switches at `1`.
+- Run the ADR's live check against the API with a test key and a small
+  workspace snapshot: `GREGALE_JOB_TEST_URL`, `GREGALE_JOB_TEST_TOKEN`,
+  `GREGALE_JOB_TEST_SNAPSHOT`, then
+  `go test -run '^TestLiveSandboxJobSteps$' -count=1 ./pkg/apid/sandboxes`.
+- Submit two jobs in one FIFO concurrency group: the second shows
+  `queue.position` 1 while the first runs and starts after it ends
+  (`queue.reason` `released`).
+
+Off: set `faas_sandbox_job_queue: false` first and converge; existing waiters
+still progress. Drain `sandbox_job_waiters` before rolling back agentd or apid.
+Then `faas_sandbox_job_steps: false`; existing jobs run to completion. Drain
+nonterminal jobs that use steps before rolling back to a single-command worker.
+
+## 10. Sandbox pipelines
+
+Pipelines run a stored workflow's sandbox stages as sandbox jobs
+(ADR-20261206154100). Any schedd with workflow dispatch
+(`FAAS_WORKFLOWS_ENABLED=1`, the control plane's and every compute node's) can
+claim a stage. One without `FAAS_SANDBOX_JOB_PIPELINES=1` fails the stage at
+once ("sandbox pipelines are unavailable for this workflow"); one with it
+queues the stage in `sandbox_workflow_stages` for apid, and only an apid with
+`FAAS_SANDBOX_JOB_PIPELINES=1` processes the queue. So schedd and apid share
+one switch, `faas_sandbox_job_pipeline_workers`, in
+`group_vars/control_plane/sandbox_sessions.yml` and
+`group_vars/compute_nodes/sandbox_job_pipelines.yml` (keep the two in step).
+It renders schedd's `zz-faas-sandbox-job-pipelines.conf` on the control plane
+and each compute node, and apid's `FAAS_SANDBOX_JOB_PIPELINES` (only with
+`faas_sandbox_job_steps`). Never leave schedd on with apid off: stages would
+queue unprocessed until each run's sandbox step times out.
+
+Before turning it on:
+
+- every apid, agentd and schedd replica runs rc.415 or later (attempt
+  accounting, archive limits), and steps are on (section 9);
+- nothing is waiting: `SELECT count(*) FROM sandbox_workflow_stages` is 0 and
+  no stored workflow has a sandbox step
+  (`SELECT count(*) FROM stored_workflow_revisions WHERE definition::text LIKE '%"sandbox":%'`).
+  Workflows with sandbox steps are accepted while the switch is off and fail
+  at the step; any that exist will start running jobs once it is on;
+- accounts that run pipelines have the agents capability, as for any sandbox
+  job.
+
+The release that carries the switch converges the control plane and the
+compute nodes at different moments. While apid is still off and a converged
+schedd is on, stages wait in the queue and apid takes them when it restarts;
+while a compute node's schedd is still off, a stage it claims fails at once.
+
+Verify on the released account: every `systemctl show faas-schedd -p
+Environment` and apid's show `FAAS_SANDBOX_JOB_PIPELINES=1`;
+`POST /v1/sandbox-pipelines/check` with the app's ID and its stored workflow
+plans the pipeline without starting anything; then run the workflow and watch
+its sandbox stage become a job that ends `succeeded` and hands its result to
+the next step.
+
+Daily policies are written by customers (`on_exceeded`: `reject` or `warn`).
+A policy created mid-day counts only from its creation, so advise `warn` until
+the next UTC reset.
+
+Off: first stop the runs that reach sandbox steps. Disable or delete the
+stored workflows that have them (their schedules and event triggers keep
+firing otherwise) and let active runs end. When `sandbox_workflow_stages` is
+empty, set `faas_sandbox_job_pipeline_workers: false` in both group_vars files
+and converge; schedd then fails any sandbox step at once instead of queueing
+it.
+
+## 11. Sandbox job secrets
+
+A sandbox job can name a sandbox-only credential, `PROJECT/ENVIRONMENT/KEY`
+in an existing project environment, and the worker passes its value to the
+command as an environment variable (ADR-20261206154100,
+[release compatibility](../release-compatibility.md#sandbox-job-secret-references)).
+`faas_sandbox_job_secrets` in `group_vars/control_plane/sandbox_sessions.yml`
+renders apid's `FAAS_SANDBOX_JOB_SECRETS`; it does not need steps. The switch
+gates provisioning (`PUT /v1/sandbox-job-secrets/...`) and admission of jobs
+with `secrets`. With it off, apid still runs admitted jobs, enforces output
+access and accepts revocation.
+
+Before turning it on: every apid replica runs rc.415 or later and the
+`sandbox_job_secrets` table exists (`SELECT to_regclass('sandbox_job_secrets')`).
+Values are sealed to the same account recipients as env secrets, so nothing
+else needs provisioning.
+
+Verify: `systemctl show faas-apid -p Environment` shows
+`FAAS_SANDBOX_JOB_SECRETS=1`. With an account-wide key holding
+`secrets:write`, `printf %s VALUE | gregale sandbox job secret set
+demo/test/TOKEN --from-stdin` answers `Stored demo/test/TOKEN (version 1)`;
+`gregale sandbox job run --secret TOKEN=demo/test/TOKEN -- sh -c 'test -n "$TOKEN"'`
+succeeds; a session-scoped or `secrets:read`-less key is refused (403). The
+`TestSandboxJobs` journey's `secret_reference` step checks all of this and
+revokes its credential.
+
+Commands can print the value: logs and reports of jobs with bindings need
+`secrets:read`, reports are download-only, and the job's session refuses data
+tokens and forks.
+
+Off: set `faas_sandbox_job_secrets: false` and converge; new provisioning and
+admission stop. Before rolling apid back to a release without these checks,
+also drain the jobs that carry bindings
+(`SELECT count(*) FROM sandbox_jobs WHERE request ? 'secret_bindings' AND state NOT IN ('succeeded', 'failed', 'cancelled')`
+reaches 0) and delete their reports or let them expire.
 
 ## Off switch
 

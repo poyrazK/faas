@@ -66,6 +66,7 @@ func (s *MemoryStore) ReserveCutover(_ context.Context, r PrepareCutoverRequest,
 		return Cutover{}, false, ErrConflict
 	}
 	c := Cutover{ID: r.ID, AccountID: r.AccountID, AppID: r.AppID, Scope: r.Scope, Source: source, Target: target, State: CutoverPreparing, RetryAt: now, CreatedAt: now, UpdatedAt: now}
+	var members []Binding
 	for _, b := range s.bindings {
 		if b.DatabaseID == target.ID && b.State != BindingStateDeleted {
 			return Cutover{}, false, ErrConflict
@@ -76,7 +77,11 @@ func (s *MemoryStore) ReserveCutover(_ context.Context, r PrepareCutoverRequest,
 		if b.AccountID != r.AccountID || b.State != BindingStateReady || b.RotationPreviousGeneration != 0 || b.LeaseToken != "" || s.bindingCutoverPinned(b.ID) {
 			return Cutover{}, false, ErrConflict
 		}
+		members = append(members, b)
 		c.Credentials = append(c.Credentials, CutoverCredential{ID: uuid.NewString(), SourceBindingID: b.ID, SourceCredentialGeneration: b.CredentialGeneration, EnvironmentKey: b.EnvironmentKey, Access: b.Access, State: "pending"})
+	}
+	if r.ExpectedSourceHash != "" && RestoreSwitchSourceHash(source, members) != r.ExpectedSourceHash {
+		return Cutover{}, false, ErrRestoreSwitchPlanChanged
 	}
 	if len(c.Credentials) == 0 {
 		return Cutover{}, false, ErrConflict
@@ -193,6 +198,10 @@ func (s *MemoryStore) ReleaseCutover(_ context.Context, claim Cutover, code stri
 	}
 	c.LeaseToken = ""
 	c.LeaseUntil = time.Time{}
+	// As ReleaseManagedPostgresCutover: count refusals in a row.
+	if code == CutoverCodeCredentialRefused && c.LastErrorCode != CutoverCodeCredentialRefused {
+		c.AttemptCount = 1
+	}
 	c.LastErrorCode = code
 	c.RetryAt = retry
 	c.UpdatedAt = now

@@ -98,6 +98,9 @@ class AppSecretResponse:
     runtime_reload_targets_complete: bool | Unset = UNSET
     """True when this response includes the complete active, secret-authorized runtime roster. The field is absent
     from older control-plane responses; callers must fail closed when waiting for acknowledgements."""
+    synced_by: str | Unset = UNSET
+    """Source of the provider sync that owns this key, such as doppler:shop/prd. Absent for a key set by hand; a
+    synced key can only be changed in the provider or after it is detached."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -174,6 +177,8 @@ class AppSecretResponse:
 
         runtime_reload_targets_complete = self.runtime_reload_targets_complete
 
+        synced_by = self.synced_by
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -223,6 +228,8 @@ class AppSecretResponse:
             field_dict["runtime_reload_observations"] = runtime_reload_observations
         if runtime_reload_targets_complete is not UNSET:
             field_dict["runtime_reload_targets_complete"] = runtime_reload_targets_complete
+        if synced_by is not UNSET:
+            field_dict["synced_by"] = synced_by
 
         return field_dict
 
@@ -342,6 +349,8 @@ class AppSecretResponse:
 
         runtime_reload_targets_complete = d.pop("runtime_reload_targets_complete", UNSET)
 
+        synced_by = d.pop("synced_by", UNSET)
+
         app_secret_response = cls(
             key=key,
             scope=scope,
@@ -368,6 +377,7 @@ class AppSecretResponse:
             last_runtime_reload_instance_id=last_runtime_reload_instance_id,
             runtime_reload_observations=runtime_reload_observations,
             runtime_reload_targets_complete=runtime_reload_targets_complete,
+            synced_by=synced_by,
         )
 
         app_secret_response.additional_properties = d

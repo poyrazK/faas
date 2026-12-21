@@ -3,6 +3,7 @@ package postgresdiagnosis
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -36,7 +37,28 @@ type Report struct {
 	LatestRestoreVerification *api.ManagedPostgresRestoreVerification `json:"latest_restore_verification,omitempty"`
 	LatestRestoreDrill        *api.ManagedPostgresRestoreDrillRun     `json:"latest_restore_drill,omitempty"`
 	LatestRestoreDrillAttempt *api.ManagedPostgresRestoreDrillRun     `json:"latest_restore_drill_attempt,omitempty"`
+	Recovery                  *RecoveryGuidance                       `json:"recovery,omitempty"`
 	Checks                    []Check                                 `json:"checks"`
+}
+
+// RecoveryGuidance is the recorded recovery verdict and its read-only next step.
+type RecoveryGuidance struct {
+	Status string                             `json:"status"`
+	Code   string                             `json:"code"`
+	Action *api.ManagedPostgresRecoveryAction `json:"action,omitempty"`
+}
+
+// ReadRecovery adds the same recovery guidance the dashboard and recovery
+// tools surface. Recovery evidence is independent of runtime binding health.
+func (r *Report) ReadRecovery(ctx context.Context, client *api.Client) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	brief, err := client.GetManagedPostgresRecoveryStatus(ctx, r.Organization, r.Database.ID, 0)
+	if err != nil {
+		r.Recovery = &RecoveryGuidance{Status: "unknown", Code: "restore_recovery_status_unavailable"}
+		return
+	}
+	r.Recovery = &RecoveryGuidance{Status: brief.Database.Status, Code: brief.Database.Code, Action: brief.Action}
 }
 
 type Probe struct {

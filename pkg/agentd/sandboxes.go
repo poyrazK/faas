@@ -51,6 +51,10 @@ type SandboxStore interface {
 	FinishSandbox(ctx context.Context, id, token, state, code, message string) error
 	PauseLostSandbox(ctx context.Context, id, token string, retention time.Duration) (bool, error)
 	ExpireSandboxLeases(ctx context.Context) (requeued, failed, expired int64, err error)
+	// CloseEndedRunSandboxSessions ends the sessions agent runs opened
+	// through the capability gateway once their run is over
+	// (ADR-20261027090016 amendment 4).
+	CloseEndedRunSandboxSessions(ctx context.Context) (closed, asked int64, err error)
 	ReserveSandboxSnapshot(ctx context.Context, r agentstore.SnapshotReservation) (agentstore.SandboxSnapshot, error)
 	CompleteReservedSandboxSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string, unpackedBytes *int64) error
 	DeleteReservedSandboxSnapshot(ctx context.Context, id, key string) error
@@ -160,6 +164,11 @@ type SandboxConfig struct {
 	// the desktop sessions it holds (ADR-20261215080439;
 	// FAAS_AGENTD_SANDBOX_DESKTOP_RUNS).
 	DesktopRuns bool
+	// DesktopRunSteps runs a run turn's consecutive screen-changing actions
+	// as one desktop_steps action and answers the turn's last action with
+	// the screen (ADR-20261215080439 amendment 1;
+	// FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS).
+	DesktopRunSteps bool
 }
 
 func (c SandboxConfig) withDefaults() SandboxConfig {
@@ -342,8 +351,20 @@ func (s *Sandboxes) SweepOnce(ctx context.Context) error {
 	if requeued+failed+expired > 0 {
 		s.log.Info("agentd: expired sandbox leases", "requeued", requeued, "failed", failed, "expired", expired)
 	}
-	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepBrowserProfiles(ctx), s.sweepBrowserRecordings(ctx), s.sweepScreenshots(ctx), s.sweepExtractions(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx),
+	return errors.Join(err, s.sweepRunSessions(ctx), s.sweepSnapshots(ctx), s.sweepBrowserProfiles(ctx), s.sweepBrowserRecordings(ctx), s.sweepScreenshots(ctx), s.sweepExtractions(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx),
 		s.sweepVolumes(ctx), s.sweepForks(ctx), s.sweepCheckpoints(ctx), s.meterStorage(ctx))
+}
+
+// sweepRunSessions ends the sessions that agent runs opened through the
+// capability gateway and whose run has ended or was asked to cancel. A
+// claimed session's holder sees the request on its next lease renewal and
+// tears the VM down, as for a close apid asked for.
+func (s *Sandboxes) sweepRunSessions(ctx context.Context) error {
+	closed, asked, err := s.store.CloseEndedRunSandboxSessions(ctx)
+	if closed+asked > 0 {
+		s.log.Info("agentd: closing sessions of ended agent runs", "closed_queued", closed, "asked_to_close", asked)
+	}
+	return err
 }
 
 func (s *Sandboxes) sweep(ctx context.Context) {
@@ -579,6 +600,9 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	if cmd, ready, timeout, ok := desktopCommands(claim); ok {
 		start.StartCmd, start.ReadyCmd, start.ReadyTimeoutMs = cmd, ready, timeout.Milliseconds()
 	}
+	// ADR-20261220090000 §3: schedd places the session on its static egress
+	// address's nodes.
+	start.StaticEgress = claim.StaticEgress
 	if claim.VolumeGB > 0 {
 		// The session's /workspace is its volume, backed up while a
 		// persistent session runs (ADR-20261122132055 §4). A fork's starts
@@ -855,7 +879,8 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			}
 			// The VM's network flags land before the row says ready, so a
 			// change made as soon as it does is not refused as unsupported.
-			s.networkBooted(ctx, ss, ev.GetBooted().GetNetworkUpdate(), ev.GetBooted().GetCredentialsUpdate())
+			b := ev.GetBooted()
+			s.networkBooted(ctx, ss, agentstore.SandboxNetworkBoot{Live: b.GetNetworkUpdate(), Credentials: b.GetCredentialsUpdate(), IPv6: b.GetIpv6()})
 			switch {
 			case ss.claim.Reattach != nil:
 				// The session is ready where it was; only its stream is new.

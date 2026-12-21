@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +21,7 @@ import (
 )
 
 const (
-	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|doctor|attach|import|export|list|get|usage|stats|pause|resume|fork|network|port-forward|rm> [args]"
+	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|events|service|stack|workspace|doctor|attach|import|export|list|get|usage|stats|pause|resume|fork|network|port-forward|rm> [args]"
 	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--dialogs accept|dismiss|leave] [--request-rules FILE] [--block TYPES] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N]"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--no-wait] [--wait-timeout D]"
@@ -49,6 +50,14 @@ func cmdSandboxSessions(args []string) int {
 		return cmdSandboxSessionExec(args[1:])
 	case "logs":
 		return cmdSandboxSessionLogs(args[1:])
+	case "events":
+		return cmdSandboxSessionEvents(args[1:])
+	case "service":
+		return cmdSandboxSessionService(args[1:])
+	case "stack":
+		return cmdSandboxSessionStack(args[1:])
+	case "workspace":
+		return cmdSandboxSessionWorkspace(args[1:])
 	case "doctor":
 		return cmdSandboxSessionDoctor(args[1:])
 	case "attach":
@@ -489,6 +498,20 @@ func printSandboxSession(s api.Sandbox) {
 	}
 	row("created", s.CreatedAt.UTC().Format(time.RFC3339))
 	row("expires", s.ExpiresAt.UTC().Format(time.RFC3339))
+	row("network", sandboxSessionNetwork(s.Network))
+	if s.Browser {
+		row("browser", "on")
+	}
+	row("device", sandboxSessionDevice(s))
+	row("locale", s.Locale)
+	row("timezone", s.Timezone)
+	row("labels", sandboxSessionLabelText(s.Labels))
+	if s.Record {
+		row("record", "on")
+	}
+	if s.MaxActions > 0 {
+		row("max_actions", fmt.Sprint(s.MaxActions))
+	}
 	if s.PausedAt != nil {
 		row("paused", sandboxSessionTime(s.PausedAt))
 		row("durability", s.Durability)
@@ -503,6 +526,41 @@ func printSandboxSession(s api.Sandbox) {
 	if s.Outcome != nil {
 		row("outcome", strings.TrimSpace(s.Outcome.Code+" "+s.Outcome.Message))
 	}
+}
+
+// sandboxSessionNetwork is the session's network mode with its egress
+// proxy, if it leaves through one.
+func sandboxSessionNetwork(n api.SandboxNetwork) string {
+	if n.EgressProxy != "" {
+		return n.Mode + " via proxy " + n.EgressProxy
+	}
+	return n.Mode
+}
+
+// sandboxSessionDevice is a browser session's device and viewport.
+func sandboxSessionDevice(s api.Sandbox) string {
+	var parts []string
+	if s.Device != "" {
+		parts = append(parts, s.Device)
+	}
+	if v := s.Viewport; v != nil && v.Width > 0 {
+		vp := fmt.Sprintf("%dx%d", v.Width, v.Height)
+		if v.Scale > 0 && v.Scale != 1 {
+			vp += fmt.Sprintf(" @%gx", v.Scale)
+		}
+		parts = append(parts, vp)
+	}
+	return strings.Join(parts, " ")
+}
+
+// sandboxSessionLabelText prints labels as sorted key=value pairs.
+func sandboxSessionLabelText(labels map[string]string) string {
+	pairs := make([]string, 0, len(labels))
+	for k, v := range labels {
+		pairs = append(pairs, k+"="+v)
+	}
+	slices.Sort(pairs)
+	return strings.Join(pairs, " ")
 }
 
 func cmdSandboxSessionPauseResume(args []string, pause bool) int {

@@ -29,6 +29,15 @@ const exportPrefix = "gregale-e2e"
 // ends. It skips t when event sources are not available to the account.
 func (j *flagsJourney) ingestKey(t *testing.T, name string) string {
 	t.Helper()
+	return j.ingestKeyUntil(t, t, name)
+}
+
+// ingestKeyUntil creates an ingest key and deletes it when owner ends. A
+// step whose key later steps use passes the parent test as owner: a key
+// deleted with its step answers 401 to every later batch (prod load run
+// 2026-12-20).
+func (j *flagsJourney) ingestKeyUntil(t, owner *testing.T, name string) string {
+	t.Helper()
 	res := j.tg.run(t, time.Minute, "--json", "insight", "key", "create", name, "--project", j.project)
 	if res.exit != 0 {
 		p := res.problem()
@@ -45,8 +54,8 @@ func (j *flagsJourney) ingestKey(t *testing.T, name string) string {
 	if !strings.HasPrefix(key, "gik_s_") {
 		t.Fatalf("ingest key = %s, want a gik_s_ server key", j.tg.redact(compact(created)))
 	}
-	t.Cleanup(func() {
-		j.tg.run(t, time.Minute, "insight", "key", "delete", str(created, "id"), "--project", j.project)
+	owner.Cleanup(func() {
+		j.tg.run(owner, time.Minute, "insight", "key", "delete", str(created, "id"), "--project", j.project)
 	})
 	return key
 }

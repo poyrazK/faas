@@ -58,7 +58,7 @@ print(env.from_string(pathlib.Path(sys.argv[1]).read_text()).render(**json.loads
 		{filepath.Join(roles, "agent_egress_client", "templates", "wg-agent.conf.j2"), []string{
 			"Address = 10.78.8.1/32, fd64:fa01::a4e:801/128\n",
 			"PostUp = ip -6 route replace default dev %i table 51821\n",
-			"PreDown = ip -6 route flush table 51821\n",
+			"PreDown = ip -6 route flush table 51821 || true\n",
 			"AllowedIPs = 0.0.0.0/0, ::/0\n",
 		}},
 		{filepath.Join(roles, "agent_egress_node_gateway", "templates", "gateway.conf.j2"), []string{
@@ -85,6 +85,7 @@ print(env.from_string(pathlib.Path(sys.argv[1]).read_text()).render(**json.loads
 		}},
 		{filepath.Join(roles, "nftables", "templates", "policy_nftables.conf.j2"), []string{
 			`iifname "agwup-h" ip6 saddr fd64:fa02::a4f:ff04/126 oifname "eth0" accept comment "faas agent gateway uplink"`,
+			`iifname "agwup-h" icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } ip6 hoplimit 255 accept comment "faas agent gateway uplink neighbor discovery"`,
 			`ip6 saddr fd64:fa02::a4f:ff04/126 oifname "eth0" masquerade`,
 		}},
 		{filepath.Join(roles, "vmmd_service", "templates", "99-faas-egress.conf.j2"), []string{

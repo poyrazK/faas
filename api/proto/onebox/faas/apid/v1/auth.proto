@@ -143,6 +143,12 @@ service Auth {
   // required" refusal. Same messages and errors as ConsumerUpgradeLink.
   rpc ConsumerCredentialsLink(ConsumerUpgradeLinkRequest) returns (ConsumerUpgradeLinkResponse);
 
+  // PlatformTenantUpgradeLink returns the hosted plan page link of a
+  // platform tenant (ADR-20261219084814 §5), or an empty url when the
+  // tenant has no bigger plan to move to. Gateways put it in a tenant
+  // budget refusal and outboundd in a plan-sourced AI limit refusal.
+  rpc PlatformTenantUpgradeLink(PlatformTenantUpgradeLinkRequest) returns (ConsumerUpgradeLinkResponse);
+
   // LinkOAuthConsumer points a verified OAuth caller of an app's MCP server
   // at the consumer whose key the caller proved (ADR-20261124094745), and
   // revokes the consumer the caller's first sign-in enrolled. The gateway
@@ -200,6 +206,11 @@ message ConsumerUpgradeLinkRequest {
   string account_id = 1;
   string app_id = 2;
   string consumer_id = 3;
+}
+
+message PlatformTenantUpgradeLinkRequest {
+  string account_id = 1;
+  string tenant_id = 2;
 }
 
 message ConsumerUpgradeLinkResponse {

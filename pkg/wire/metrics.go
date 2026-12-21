@@ -344,6 +344,13 @@ type OpsMetrics struct {
 	executionQueueDepth      prometheus.Gauge
 	executionQueueOldestWait prometheus.Gauge
 	executionWorkers         prometheus.Gauge
+	// executionRestorePath times successful restores by the start path the
+	// claim resolver chose (template restore or cold boot); its _count is the
+	// start-path counter. executionTemplateReady is 1 per configured template
+	// runtime whose last capture tick left a ready template (ADR-171 am. 2);
+	// absent when no template shape is configured.
+	executionRestorePath   *prometheus.HistogramVec
+	executionTemplateReady *prometheus.GaugeVec
 	// Managed exclusive operations use only closed source/outcome labels;
 	// no account, tenant, policy, key, or operation ID is exported.
 	exclusiveOperationAdmissions *prometheus.CounterVec
@@ -2692,6 +2699,15 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		Name: prefix + "_execution_workers",
 		Help: "Configured bounded disposable-execution dispatch workers.",
 	})
+	executionRestorePath := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    prefix + "_execution_restore_seconds",
+		Help:    "Successful disposable execution restores in seconds, labelled by admitted runtime and start path {template, cold_boot}. The count is how many runs started on each path.",
+		Buckets: []float64{0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10, 30},
+	}, []string{"runtime", "path"})
+	executionTemplateReady := prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: prefix + "_execution_template_ready",
+		Help: "1 when this node's last template tick left a ready code-run template for the runtime, else 0. Only configured template runtimes export a series.",
+	}, []string{"runtime"})
 	executionRuntimes := []string{"node22", "node24", "python312", "python313", "unknown"}
 	executionStatuses := []string{"succeeded", "failed", "timed_out", "out_of_memory", "cancelled", "unknown"}
 	executionPhases := []string{"restore", "execute", "teardown", "finalize"}
@@ -2708,6 +2724,9 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 			executionFailures.WithLabelValues(runtime, reason)
 		}
 		executionOutputBytes.WithLabelValues(runtime)
+		for _, path := range []string{ExecutionStartTemplate, ExecutionStartColdBoot} {
+			executionRestorePath.WithLabelValues(runtime, path)
+		}
 	}
 	for _, outcome := range []string{"ok", "error"} {
 		executionSweeps.WithLabelValues(outcome)
@@ -4102,7 +4121,7 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		queue.bindingBlockedLanes, queue.bindingBlockedAgeSeconds,
 		delayedTasks.dispatchTotal, delayedTasks.scheduleLagSeconds,
 		cronDelivery.deliveryTotal, cronDelivery.scheduleLagSeconds,
-		ops, dur, watchdogKills, warmSnapshotErrors, warmPoolSize, warmPoolResumeTotal, frozenFreezeTotal, frozenThawTotal, frozenFastPathSkipped, frozenThawTickets, ownerCacheTotal, frozenParksTotal, frozenCompressTotal, frozenInstances, warmupErrors, livenessRestarts, workloadOOMKills, serviceReplicaStatus, serviceRolloutHandoffPhaseDuration, daemonRestartCount, daemonBuildInfo, daemonUptimeSeconds, daemonReady, daemonReadyReason, faasDeployVersion, bridgeFramingTotal, guestInitDuration, wakeSnapshotTier, wakeColdReason, executionActive, executionTotal, executionPhaseDuration, executionFailures, executionOutputBytes, executionSweeps, executionQueueDepth, executionQueueOldestWait, executionWorkers, wakeFailure, wakeLatency, guestTailSeconds, guestTailFailedTotal, tailCapReached, evictedPriority, evictionFiredTotal, eventsWriteFail, auditWriteFail, cveCheckTotal, cvesOpenTotal,
+		ops, dur, watchdogKills, warmSnapshotErrors, warmPoolSize, warmPoolResumeTotal, frozenFreezeTotal, frozenThawTotal, frozenFastPathSkipped, frozenThawTickets, ownerCacheTotal, frozenParksTotal, frozenCompressTotal, frozenInstances, warmupErrors, livenessRestarts, workloadOOMKills, serviceReplicaStatus, serviceRolloutHandoffPhaseDuration, daemonRestartCount, daemonBuildInfo, daemonUptimeSeconds, daemonReady, daemonReadyReason, faasDeployVersion, bridgeFramingTotal, guestInitDuration, wakeSnapshotTier, wakeColdReason, executionActive, executionTotal, executionPhaseDuration, executionFailures, executionOutputBytes, executionSweeps, executionQueueDepth, executionQueueOldestWait, executionWorkers, executionRestorePath, executionTemplateReady, wakeFailure, wakeLatency, guestTailSeconds, guestTailFailedTotal, tailCapReached, evictedPriority, evictionFiredTotal, eventsWriteFail, auditWriteFail, cveCheckTotal, cvesOpenTotal,
 		writeRedirectTotal, writeRedirectLatency,
 		auditWriteDur, cronFireNowDispatchDur, accountOrgMismatch, requestFailures, requestTotal, stripePushDur, paddlePushDur, polarPushDur,
 		buildDur, buildQueueWait, buildCacheOutcome, builderWarmRestoreTotal,
@@ -5163,6 +5182,8 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		executionQueueDepth:                schedd,
 		executionQueueOldestWait:           schedd,
 		executionWorkers:                   schedd,
+		executionRestorePath:               schedd,
+		executionTemplateReady:             schedd,
 		wakeRPCDuration:                    schedd,
 		serviceRolloutHandoffPhaseDuration: schedd,
 		workerRecovery.apps:                schedd,
@@ -5705,6 +5726,8 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		executionQueueDepth:                        executionQueueDepth,
 		executionQueueOldestWait:                   executionQueueOldestWait,
 		executionWorkers:                           executionWorkers,
+		executionRestorePath:                       executionRestorePath,
+		executionTemplateReady:                     executionTemplateReady,
 		exclusiveOperationAdmissions:               exclusiveOperationAdmissions,
 		exclusiveOperationDispatches:               exclusiveOperationDispatches,
 		exclusiveOperationRenewals:                 exclusiveOperationRenewals,
@@ -11459,4 +11482,36 @@ func (m *OpsMetrics) ObserveIssueEvent(outcome string) {
 		return
 	}
 	m.issueEventsRecorded.WithLabelValues(outcome).Inc()
+}
+
+// Execution start paths: the closed path label of
+// <prefix>_execution_restore_seconds.
+const (
+	ExecutionStartTemplate = string(api.ExecutionStartPathTemplate)
+	ExecutionStartColdBoot = string(api.ExecutionStartPathColdBoot)
+)
+
+// ObserveExecutionRestore records one successful restore and the start path
+// the claim resolver chose. Unknown paths are dropped.
+func (m *OpsMetrics) ObserveExecutionRestore(runtime, path string, duration time.Duration) {
+	if m == nil || m.executionRestorePath == nil || duration < 0 {
+		return
+	}
+	if path != ExecutionStartTemplate && path != ExecutionStartColdBoot {
+		return
+	}
+	m.executionRestorePath.WithLabelValues(normalizeExecutionRuntimeLabel(runtime), path).Observe(duration.Seconds())
+}
+
+// SetExecutionTemplateReady reports whether this node holds a ready code-run
+// template for runtime after the latest capture tick.
+func (m *OpsMetrics) SetExecutionTemplateReady(runtime string, ready bool) {
+	if m == nil || m.executionTemplateReady == nil {
+		return
+	}
+	value := 0.0
+	if ready {
+		value = 1
+	}
+	m.executionTemplateReady.WithLabelValues(normalizeExecutionRuntimeLabel(runtime)).Set(value)
 }

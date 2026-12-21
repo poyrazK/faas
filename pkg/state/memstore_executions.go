@@ -532,8 +532,12 @@ func (m *MemStore) claimExecution(owner, accountID string, claimedAt time.Time, 
 	}, nil
 }
 
-func (m *MemStore) MarkExecutionRunning(_ context.Context, executionID, leaseToken string, startedAt time.Time) (Execution, error) {
-	if executionID == "" || leaseToken == "" || startedAt.IsZero() {
+func (m *MemStore) MarkExecutionRunning(ctx context.Context, executionID, leaseToken string, startedAt time.Time) (Execution, error) {
+	return m.MarkExecutionRunningVia(ctx, executionID, leaseToken, "", startedAt)
+}
+
+func (m *MemStore) MarkExecutionRunningVia(_ context.Context, executionID, leaseToken string, startPath api.ExecutionStartPath, startedAt time.Time) (Execution, error) {
+	if executionID == "" || leaseToken == "" || startedAt.IsZero() || (startPath != "" && !startPath.Valid()) {
 		return Execution{}, ErrExecutionInvalid
 	}
 	m.mu.Lock()
@@ -550,6 +554,7 @@ func (m *MemStore) MarkExecutionRunning(_ context.Context, executionID, leaseTok
 	}
 	row.Status = api.ExecutionStatusRunning
 	row.StartedAt = &startedAt
+	row.StartPath = startPath
 	row.UpdatedAt = startedAt
 	m.executions[row.ID] = row
 	m.appendExecutionEventLocked(row.AccountID, row.ID, ExecutionEventStatus, executionStatusPayload(row.Status), startedAt)
