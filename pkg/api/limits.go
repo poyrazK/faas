@@ -13993,6 +13993,25 @@ const (
 	// gains in 24 hours from token subjects of its listing's external
 	// OAuth issuer (slice 5a-2).
 	AgentA2AOAuthConsumersPerDay = 200
+	// Outbound A2A (slice 5c). AgentA2ARemotesPerOrg bounds the outside
+	// agents one organization allows at a time; AgentA2AOutboundOpenPerRemote
+	// the open tasks its agents have with one of them. An allowance's
+	// per-task estimate is at most AgentA2AEstimateMaxCents; the outside
+	// agent's card at most AgentA2ACardMaxBytes; its credential (API key,
+	// bearer token or client secret) at most AgentA2ACredentialMaxBytes.
+	// apid asks for an open task's state every AgentA2AOutboundPollFastSeconds
+	// for its first AgentA2AOutboundPollFastWindowSeconds, then every
+	// AgentA2AOutboundPollSlowSeconds. One outside answer is read up to
+	// AgentA2AResponseMaxBytes.
+	AgentA2ARemotesPerOrg                 = 50
+	AgentA2AOutboundOpenPerRemote         = 16
+	AgentA2AEstimateMaxCents              = 100_000
+	AgentA2ACardMaxBytes                  = 64 << 10
+	AgentA2ACredentialMaxBytes            = 4096
+	AgentA2AOutboundPollFastSeconds       = 5
+	AgentA2AOutboundPollFastWindowSeconds = 120
+	AgentA2AOutboundPollSlowSeconds       = 30
+	AgentA2AResponseMaxBytes              = 1 << 20
 	// Agent artifact transfers are bounded independently of inbox messages.
 	AgentArtifactMaxBytes            = 8 << 20
 	AgentArtifactMaxNameBytes        = 128

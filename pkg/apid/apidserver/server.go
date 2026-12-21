@@ -4276,6 +4276,11 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/orgs/{slug}/agent-allowances", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOrgRoute((*agents.Handler).ListAllowances)))))
 	mux.HandleFunc("POST /v1/orgs/{slug}/agent-allowances/{id}/update", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOrgRoute((*agents.Handler).UpdateAllowance)))))
 	mux.HandleFunc("POST /v1/orgs/{slug}/agent-allowances/{id}/revoke", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOrgRoute((*agents.Handler).RevokeAllowance)))))
+	// ADR-20261218143724 slice 5c: outside A2A agents an organization allows.
+	mux.HandleFunc("POST /v1/orgs/{slug}/agent-remotes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentRemoteRoute((*agents.Handler).CreateA2ARemote)))))
+	mux.HandleFunc("GET /v1/orgs/{slug}/agent-remotes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentRemoteRoute((*agents.Handler).ListA2ARemotes)))))
+	mux.HandleFunc("POST /v1/orgs/{slug}/agent-remotes/{id}/update", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentRemoteRoute((*agents.Handler).UpdateA2ARemote)))))
+	mux.HandleFunc("POST /v1/orgs/{slug}/agent-remotes/{id}/revoke", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentRemoteRoute((*agents.Handler).RevokeA2ARemote)))))
 	mux.HandleFunc("GET /v1/orgs/{slug}/agent-approvals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOrgRoute((*agents.Handler).ListHandoffApprovals)))))
 	mux.HandleFunc("POST /v1/orgs/{slug}/agent-approvals/{id}/approve", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOrgRoute((*agents.Handler).ApproveHandoff)))))
 	mux.HandleFunc("POST /v1/orgs/{slug}/agent-approvals/{id}/deny", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOrgRoute((*agents.Handler).DenyHandoff)))))

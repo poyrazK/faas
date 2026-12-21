@@ -19,7 +19,10 @@ ALTER TABLE agent_handoffs
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_price_check') THEN
     ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_price_check
-        CHECK (price_cents BETWEEN 0 AND 100000 AND (price_cents = 0 OR (listing_id IS NOT NULL AND skill <> ''))) NOT VALID;
+        -- An outbound A2A task (slice 5c, recipient 'a2a:<name>') carries its
+        -- allowance's estimate, with or without a skill.
+        CHECK (price_cents BETWEEN 0 AND 100000 AND (price_cents = 0 OR (listing_id IS NOT NULL AND skill <> '')
+               OR (listing_id IS NULL AND recipient_account_id IS NULL AND starts_with(recipient_app, 'a2a:')))) NOT VALID;
   END IF;
 END $$;
 -- +goose StatementEnd

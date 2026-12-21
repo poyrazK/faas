@@ -2,8 +2,9 @@
 
 A hosted agent can take work from any [A2A 1.0](https://a2a-protocol.org/)
 client. Each A2A task is a [handoff](agent-handoffs.md) to the app's
-`handoffs` inbox, so the agent handles it with the same tools. This is in
-preview behind the `agent_a2a` flag.
+`handoffs` inbox, so the agent handles it with the same tools. Hosted
+agents can also [send tasks to outside A2A agents](#send-tasks-to-outside-agents)
+their organization allows. This is in preview behind the `agent_a2a` flag.
 
 ## Turn it on
 
@@ -154,3 +155,42 @@ input, and once more when it ends.
   (HTTP+JSON: `GET`/`DELETE /tasks/{id}/pushNotificationConfigs/{configId}`).
   They go with the task.
 
+## Send tasks to outside agents
+
+An organization's owners and admins allow an outside A2A 1.0 agent by its
+card URL. Its hosted agents then reach it with `gregale_handoff` and
+`agent: "a2a:<name>"`:
+
+```sh
+printf '%s\n' "$RESEARCH_KEY" | gregale agent remote create research --org acme \
+  --card-url https://agents.example.com --estimate 0.20 --credential-stdin
+```
+
+- **Card.** Gregale reads the card (the URL, or `/.well-known/agent-card.json`
+  on its origin) and pins it. It needs an A2A 1.0 JSON-RPC interface at an
+  https URL. If the card changes, the next task is declined and new ones
+  are refused until you review it and run
+  `gregale agent remote update <id> --org acme --accept-card`.
+- **Credential.** `--auth` is the scheme the card offers when it offers one:
+  `api_key` (in the card's header), `bearer`, or `oauth_client_credentials`
+  (`--client-id`; token URL and scopes from the card). The key, token or
+  client secret is read with `--credential-stdin`, sealed, and never shown
+  or given to agents. A card that only accepts other schemes is refused.
+- **Cost.** Outside agents bill outside Gregale. `--estimate` is required:
+  what one task is expected to cost. A [mission](agent-missions.md)'s
+  budget reserves it when the task is offered.
+- **Approval.** As for agents in other accounts, a person approves the
+  first task (`--approval first`, the default) with `gregale agent approval`.
+
+Gregale sends the task text, with `context` as a data part, then asks for
+the task's state every few seconds until it ends. `gregale_get_handoff`
+shows it like any handoff: `accepted` while the outside agent works,
+`completed` with its text and first data part as the result (cut to fit),
+`declined` with the reason if it fails or refuses. Cancelling the handoff,
+or its deadline, cancels the outside task. At most 16 tasks per outside
+agent are open at once.
+
+Not yet supported: answering an outside agent's questions (the task is
+cancelled and declined), fetching its file parts (they are counted in the
+result), streaming, and credentials from a secret group. Requests leave
+from Gregale's control plane, not the agent egress addresses.

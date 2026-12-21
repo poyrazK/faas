@@ -83,6 +83,14 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		}
 		return s.platformFlagFor(platformflags.AgentCrossAccount, appFlagSubject(acct, app))
 	}
+	// ADR-20261218143724 slice 5c: outside A2A agents need agent_a2a.
+	h.A2AOutboundReleased = func(ctx context.Context, acct state.Account, appID string) bool {
+		app, err := s.store.AppByID(ctx, appID)
+		if err != nil || app.AccountID != acct.ID {
+			return false
+		}
+		return s.platformFlagFor(platformflags.AgentA2A, appFlagSubject(acct, app))
+	}
 	h.SchedulesEnabled = func() bool { return s.realtime.HistoryPreviewEnabled }
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
 	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep
@@ -564,9 +572,19 @@ func (s *server) agentListingRoute(serve func(*agents.Handler, http.ResponseWrit
 // route: the org is loaded from {slug} and only its owners and admins may
 // act (ADR-20261218143724 §3.1).
 func (s *server) agentOrgRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account, string)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return s.agentOrgFlagRoute(platformflags.AgentCrossAccount, "agents in other accounts are not available for this account", serve)
+}
+
+// agentRemoteRoute serves an organization's outside A2A agent route once
+// the agent_a2a flag is on (ADR-20261218143724 slice 5c).
+func (s *server) agentRemoteRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account, string)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return s.agentOrgFlagRoute(platformflags.AgentA2A, "outside A2A agents are not available for this account", serve)
+}
+
+func (s *server) agentOrgFlagRoute(flag, off string, serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account, string)) func(http.ResponseWriter, *http.Request, state.Account) {
 	return s.loadOrg(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
-		if !s.platformFlagFor(platformflags.AgentCrossAccount, flagSubject(r, acct)) {
-			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "agents in other accounts are not available for this account"))
+		if !s.platformFlagFor(flag, flagSubject(r, acct)) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", off))
 			return
 		}
 		if !s.requireOrgAction(w, r, authz.OrgActionManageAppSecurity) {

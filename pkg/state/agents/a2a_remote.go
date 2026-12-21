@@ -1,0 +1,391 @@
+package agents
+
+// ADR-20261218143724 slice 5c: outside A2A agents a calling organization
+// allows, and the outbound tasks its agents send them. An outbound task is
+// a handoff of the sending thread whose recipient columns name the sending
+// app (they reference apps and endpoints); recipient_app is "a2a:<name>"
+// and recipient_call, once the outside agent answers, its task id. apid
+// sends, polls and cancels it in the handoff delivery pass.
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+)
+
+// A2ARemotePrefix marks a handoff target that is an outside A2A agent the
+// sender's organization allows: "a2a:<name>".
+const A2ARemotePrefix = "a2a:"
+
+const (
+	A2AAuthNone              = "none"
+	A2AAuthAPIKey            = "api_key"
+	A2AAuthBearer            = "bearer"
+	A2AAuthClientCredentials = "oauth_client_credentials"
+)
+
+var (
+	// ErrA2ARemoteExists is a second live allowance with one name.
+	ErrA2ARemoteExists = errors.New("this organization already allows an outside agent with this name; revoke it first or pick another name")
+	// ErrA2ARemoteChanged refuses a task to an outside agent whose card
+	// changed since it was allowed.
+	ErrA2ARemoteChanged = errors.New("the outside agent's card changed since it was allowed; an owner or admin must review it with `gregale agent remote update --accept-card` before new tasks")
+	// ErrA2AOutboundContract refuses an output contract on a task to an
+	// outside agent, which cannot be held to it.
+	ErrA2AOutboundContract = errors.New("tasks to outside agents take no result_schema or required files")
+)
+
+// A2ARemote is an organization's allowance for one outside A2A agent.
+type A2ARemote struct {
+	ID              string    `json:"id"`
+	Name            string    `json:"name"`
+	CardURL         string    `json:"card_url"`
+	EndpointURL     string    `json:"endpoint_url"`
+	CardDigest      string    `json:"card_digest"`
+	Skills          []string  `json:"skills"`
+	Approval        string    `json:"approval"`
+	FirstApprovedAt time.Time `json:"first_approved_at,omitzero"`
+	EstimateCents   int64     `json:"estimate_cents"`
+	AuthScheme      string    `json:"auth_scheme"`
+	AuthHeader      string    `json:"auth_header,omitempty"`
+	TokenURL        string    `json:"token_url,omitempty"`
+	ClientID        string    `json:"client_id,omitempty"`
+	Scopes          string    `json:"scopes,omitempty"`
+	// ChangedDigest is the digest of a newer card seen since; new tasks are
+	// refused until the card is accepted again.
+	ChangedDigest string    `json:"changed_digest,omitempty"`
+	ChangedAt     time.Time `json:"changed_at,omitzero"`
+	CreatedAt     time.Time `json:"created_at"`
+	RevokedAt     time.Time `json:"revoked_at,omitzero"`
+}
+
+// A2ARemoteAuth is the credential sent to the outside agent. Secret is the
+// API key, bearer token or OAuth client secret; it is sealed at rest and
+// never shown again.
+type A2ARemoteAuth struct {
+	Scheme, Header, TokenURL, ClientID, Scopes string
+	Secret                                     []byte
+}
+
+// A2ARemoteCard is a fetched card: the canonical JSON, its digest, the
+// JSON-RPC endpoint and the skill ids.
+type A2ARemoteCard struct {
+	JSON        []byte
+	Digest      string
+	EndpointURL string
+	Skills      []string
+}
+
+type A2ARemoteIn struct {
+	AccountID, OrgID, Name, CardURL, Approval, CreatedBy string
+	Card                                                 A2ARemoteCard
+	EstimateCents                                        int64
+	Auth                                                 A2ARemoteAuth
+}
+
+// A2ARemoteUpdate changes a live allowance; nil fields stay.
+type A2ARemoteUpdate struct {
+	Approval      *string
+	EstimateCents *int64
+	// Card re-pins the outside agent's current card.
+	Card *A2ARemoteCard
+	Auth *A2ARemoteAuth
+}
+
+// A2ARemoteSecret is a remote with its credential opened, for the client.
+type A2ARemoteSecret struct {
+	A2ARemote
+	AccountID string
+	Secret    []byte
+}
+
+func a2aRemoteRow(r sqlc.AgentA2aRemote) A2ARemote {
+	return A2ARemote{ID: r.ID.String(), Name: r.Name, CardURL: r.CardUrl, EndpointURL: r.EndpointUrl, CardDigest: r.CardDigest,
+		Skills: nonNil(r.Skills), Approval: r.Approval, FirstApprovedAt: r.FirstApprovedAt.Time.UTC(), EstimateCents: r.EstimateCents,
+		AuthScheme: r.AuthScheme, AuthHeader: r.AuthHeader, TokenURL: r.TokenUrl, ClientID: r.ClientID, Scopes: r.Scopes,
+		ChangedDigest: r.ChangedDigest, ChangedAt: r.ChangedAt.Time.UTC(), CreatedAt: r.CreatedAt.Time.UTC(), RevokedAt: r.RevokedAt.Time.UTC()}
+}
+
+func (s *Store) sealA2ACredential(accountID, id string, secret []byte) ([]byte, error) {
+	if len(secret) == 0 {
+		return nil, nil
+	}
+	return s.payloads.Seal("a2a-remote-credential", secret, api.AgentA2ACredentialMaxBytes, accountID, id)
+}
+
+// CreateA2ARemote allows an outside A2A agent for an organization's agents.
+func (s *Store) CreateA2ARemote(ctx context.Context, in A2ARemoteIn) (A2ARemote, error) {
+	id := uuid.New().String()
+	sealed, err := s.sealA2ACredential(in.AccountID, id, in.Auth.Secret)
+	if err != nil {
+		return A2ARemote{}, err
+	}
+	var r sqlc.AgentA2aRemote
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		n, err := s.q.CountAgentA2ARemotes(ctx, tx, eventID(in.OrgID))
+		if err != nil {
+			return err
+		}
+		if n >= api.AgentA2ARemotesPerOrg {
+			return &LimitError{Limit: "AgentA2ARemotesPerOrg", Max: api.AgentA2ARemotesPerOrg, Observed: int(n) + 1}
+		}
+		r, err = s.q.InsertAgentA2ARemote(ctx, tx, sqlc.InsertAgentA2ARemoteParams{ID: eventID(id), AccountID: eventID(in.AccountID),
+			OrgID: eventID(in.OrgID), Name: in.Name, CardUrl: in.CardURL, EndpointUrl: in.Card.EndpointURL, Card: in.Card.JSON,
+			CardDigest: in.Card.Digest, Skills: nonNil(in.Card.Skills), Approval: in.Approval, EstimateCents: in.EstimateCents,
+			AuthScheme: in.Auth.Scheme, AuthHeader: in.Auth.Header, TokenUrl: in.Auth.TokenURL, ClientID: in.Auth.ClientID,
+			Scopes: in.Auth.Scopes, Credential: sealed, CreatedBy: eventID(in.CreatedBy)})
+		return err
+	})
+	if uniqueViolation(err) {
+		return A2ARemote{}, ErrA2ARemoteExists
+	}
+	if err != nil {
+		return A2ARemote{}, err
+	}
+	return a2aRemoteRow(r), nil
+}
+
+// A2ARemotes returns an organization's outside agents, newest first.
+func (s *Store) A2ARemotes(ctx context.Context, orgID string) ([]A2ARemote, error) {
+	rows, err := s.q.ListAgentA2ARemotes(ctx, s.pool, eventID(orgID))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]A2ARemote, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, a2aRemoteRow(r))
+	}
+	return out, nil
+}
+
+// OrgA2ARemote is one live allowance of the organization.
+func (s *Store) OrgA2ARemote(ctx context.Context, orgID, id string) (A2ARemote, error) {
+	r, err := s.q.OrgAgentA2ARemote(ctx, s.pool, sqlc.OrgAgentA2ARemoteParams{ID: eventID(id), OrgID: eventID(orgID)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return A2ARemote{}, ErrNotFound
+	}
+	if err != nil {
+		return A2ARemote{}, err
+	}
+	return a2aRemoteRow(r), nil
+}
+
+// UpdateA2ARemote changes a live allowance. Accepting a new card clears a
+// recorded change; open tasks run on either way.
+func (s *Store) UpdateA2ARemote(ctx context.Context, orgID, id string, u A2ARemoteUpdate) (A2ARemote, error) {
+	cur, err := s.q.OrgAgentA2ARemote(ctx, s.pool, sqlc.OrgAgentA2ARemoteParams{ID: eventID(id), OrgID: eventID(orgID)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return A2ARemote{}, ErrNotFound
+	}
+	if err != nil {
+		return A2ARemote{}, err
+	}
+	p := sqlc.UpdateAgentA2ARemoteParams{ID: cur.ID, OrgID: cur.OrgID}
+	if u.Approval != nil {
+		p.Approval = pgtype.Text{String: *u.Approval, Valid: true}
+	}
+	if u.EstimateCents != nil {
+		p.EstimateCents = pgtype.Int8{Int64: *u.EstimateCents, Valid: true}
+	}
+	if c := u.Card; c != nil {
+		p.Card, p.Skills = c.JSON, nonNil(c.Skills)
+		p.CardDigest = pgtype.Text{String: c.Digest, Valid: true}
+		p.EndpointUrl = pgtype.Text{String: c.EndpointURL, Valid: true}
+	}
+	if a := u.Auth; a != nil {
+		p.SetAuth, p.AuthScheme, p.AuthHeader, p.TokenUrl, p.ClientID, p.Scopes = true, a.Scheme, a.Header, a.TokenURL, a.ClientID, a.Scopes
+		if p.Credential, err = s.sealA2ACredential(cur.AccountID.String(), id, a.Secret); err != nil {
+			return A2ARemote{}, err
+		}
+	}
+	r, err := s.q.UpdateAgentA2ARemote(ctx, s.pool, p)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return A2ARemote{}, ErrNotFound
+	}
+	if err != nil {
+		return A2ARemote{}, err
+	}
+	return a2aRemoteRow(r), nil
+}
+
+// RevokeA2ARemote ends an allowance; its open tasks are cancelled on their
+// next read and the outside agent is asked to cancel them.
+func (s *Store) RevokeA2ARemote(ctx context.Context, orgID, id string, now time.Time) (A2ARemote, error) {
+	r, err := s.q.RevokeAgentA2ARemote(ctx, s.pool, sqlc.RevokeAgentA2ARemoteParams{At: eventTime(now), ID: eventID(id), OrgID: eventID(orgID)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return A2ARemote{}, ErrNotFound
+	}
+	if err != nil {
+		return A2ARemote{}, err
+	}
+	return a2aRemoteRow(r), nil
+}
+
+// A2ARemoteForTask is the allowance behind an outbound task with its
+// credential opened, revoked or not.
+func (s *Store) A2ARemoteForTask(ctx context.Context, remoteID string) (A2ARemoteSecret, error) {
+	r, err := s.q.AgentA2ARemote(ctx, s.pool, eventID(remoteID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return A2ARemoteSecret{}, ErrNotFound
+	}
+	if err != nil {
+		return A2ARemoteSecret{}, err
+	}
+	secret, err := s.payloads.Open(ctx, "a2a-remote-credential", r.Credential, r.AccountID.String(), r.ID.String())
+	if err != nil {
+		return A2ARemoteSecret{}, err
+	}
+	return A2ARemoteSecret{A2ARemote: a2aRemoteRow(r), AccountID: r.AccountID.String(), Secret: secret}, nil
+}
+
+// MarkA2ARemoteChanged records that the outside agent now serves a card
+// with another digest.
+func (s *Store) MarkA2ARemoteChanged(ctx context.Context, remoteID, digest string, now time.Time) error {
+	return s.q.MarkAgentA2ARemoteChanged(ctx, s.pool, sqlc.MarkAgentA2ARemoteChangedParams{ID: eventID(remoteID), Digest: digest, At: eventTime(now)})
+}
+
+// a2aRemoteRoute resolves "a2a:<name>" to the sender organization's live
+// allowance. The outbound task records the sending app as its nominal
+// recipient.
+func (s *Store) a2aRemoteRoute(ctx context.Context, tx pgx.Tx, in HandoffOffer, now time.Time) (sqlc.AgentHandoffRouteRow, crossRoute, error) {
+	o := in.Sender
+	name := strings.TrimPrefix(in.Agent, A2ARemotePrefix)
+	if !in.Outbound {
+		return sqlc.AgentHandoffRouteRow{}, crossRoute{}, ErrNotFound
+	}
+	if len(in.Contract.ResultSchema) > 0 || len(in.Contract.Publications) > 0 {
+		return sqlc.AgentHandoffRouteRow{}, crossRoute{}, ErrA2AOutboundContract
+	}
+	c, err := s.q.AgentA2ARemoteRoute(ctx, tx, sqlc.AgentA2ARemoteRouteParams{Name: name, SenderEndpoint: eventID(o.EndpointID), AccountID: eventID(o.AccountID)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sqlc.AgentHandoffRouteRow{}, crossRoute{}, ErrNotFound
+	}
+	if err != nil {
+		return sqlc.AgentHandoffRouteRow{}, crossRoute{}, err
+	}
+	if c.ChangedAt.Valid {
+		return sqlc.AgentHandoffRouteRow{}, crossRoute{}, ErrA2ARemoteChanged
+	}
+	if in.Skill != "" && len(c.Skills) > 0 && !containsString(c.Skills, in.Skill) {
+		return sqlc.AgentHandoffRouteRow{}, crossRoute{}, fmt.Errorf("%w: name one of %v", ErrListingSkill, c.Skills)
+	}
+	open, err := s.q.CountOpenAgentA2AOutbound(ctx, tx, sqlc.CountOpenAgentA2AOutboundParams{RemoteID: c.RemoteID, AsOf: eventTime(now)})
+	if err != nil {
+		return sqlc.AgentHandoffRouteRow{}, crossRoute{}, err
+	}
+	if open >= api.AgentA2AOutboundOpenPerRemote {
+		return sqlc.AgentHandoffRouteRow{}, crossRoute{}, &LimitError{Limit: "AgentA2AOutboundOpenPerRemote", Max: api.AgentA2AOutboundOpenPerRemote, Observed: int(open) + 1}
+	}
+	cr := crossRoute{remote: c.RemoteID, skill: in.Skill, priceCents: c.EstimateCents}
+	if c.Approval == ApprovalAlways || c.Approval == ApprovalFirst && !c.FirstApprovedAt.Valid {
+		cr.holds = append(cr.holds, HoldCaller)
+	}
+	route := sqlc.AgentHandoffRouteRow{SenderID: c.SenderID, SenderApp: c.SenderApp, OrgID: c.OrgID, RecipientID: c.SenderID,
+		RecipientEndpoint: c.SenderEndpoint}
+	return route, cr, nil
+}
+
+func containsString(v []string, s string) bool {
+	for _, x := range v {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// recheckA2ARemote cancels an open outbound task whose allowance was
+// revoked. Only the sending thread reads an outbound task.
+func (s *Store) recheckA2ARemote(ctx context.Context, r sqlc.AgentHandoff, h Handoff, now time.Time) (sqlc.AgentHandoff, Handoff, error) {
+	rem, err := s.q.AgentA2ARemote(ctx, s.pool, r.A2aRemoteID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return r, h, err
+	}
+	if err == nil && !rem.RevokedAt.Valid || !h.FinishedAt.IsZero() && h.FinishedAt.Year() > 1 {
+		return r, h, nil
+	}
+	cancelled, err := s.q.CancelRevokedAgentHandoff(ctx, s.pool, sqlc.CancelRevokedAgentHandoffParams{AsOf: eventTime(now), ID: r.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r, h, nil
+	}
+	if err != nil {
+		return r, h, err
+	}
+	return cancelled, handoffRow(cancelled), nil
+}
+
+// outboundTx runs an outbound transition with its mission timeline entry.
+func (s *Store) outboundTx(ctx context.Context, kind string, fn func(pgx.Tx) (sqlc.AgentHandoff, error), now time.Time) (Handoff, error) {
+	var r sqlc.AgentHandoff
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var e error
+		if r, e = fn(tx); e != nil {
+			return e
+		}
+		state := r.State
+		if kind != "" {
+			state = kind
+		}
+		return s.q.InsertAgentMissionHandoffEvent(ctx, tx, sqlc.InsertAgentMissionHandoffEventParams{
+			At: eventTime(now), Kind: "handoff_" + state, HandoffID: r.ID})
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Handoff{}, ErrHandoffConflict
+	}
+	if err != nil {
+		return Handoff{}, err
+	}
+	return s.openHandoff(ctx, r, handoffRow(r))
+}
+
+// AcceptA2AOutbound records that the outside agent took the task.
+func (s *Store) AcceptA2AOutbound(ctx context.Context, id, taskID, remoteState string, pollAt, now time.Time) (Handoff, error) {
+	return s.outboundTx(ctx, HandoffAccepted, func(tx pgx.Tx) (sqlc.AgentHandoff, error) {
+		return s.q.AcceptAgentA2AOutbound(ctx, tx, sqlc.AcceptAgentA2AOutboundParams{ID: eventID(id), AsOf: eventTime(now),
+			TaskID: taskID, RemoteState: remoteState, PollAt: eventTime(pollAt)})
+	}, now)
+}
+
+// FinishA2AOutbound ends an outbound task with the outside agent's
+// outcome. result is the JSON the sending thread reads; senderAccount
+// keys its seal.
+func (s *Store) FinishA2AOutbound(ctx context.Context, senderAccount, id, state string, result []byte, taskID, remoteState string, now time.Time) (Handoff, error) {
+	body, err := s.payloads.Seal("handoff-result", result, 1280, senderAccount, id)
+	if err != nil {
+		return Handoff{}, err
+	}
+	return s.outboundTx(ctx, "", func(tx pgx.Tx) (sqlc.AgentHandoff, error) {
+		return s.q.FinishAgentA2AOutbound(ctx, tx, sqlc.FinishAgentA2AOutboundParams{ID: eventID(id), AsOf: eventTime(now), FinalState: state,
+			ResultBody: body, TaskID: taskID, RemoteState: remoteState})
+	}, now)
+}
+
+// SetA2AOutboundPoll records the outside task's state and the next check.
+func (s *Store) SetA2AOutboundPoll(ctx context.Context, id, remoteState string, pollAt time.Time) error {
+	return s.q.SetAgentA2AOutboundPoll(ctx, s.pool, sqlc.SetAgentA2AOutboundPollParams{ID: eventID(id), RemoteState: remoteState, PollAt: eventTime(pollAt)})
+}
+
+// ClaimA2AOutboundPolls leases open outbound tasks due for a check.
+func (s *Store) ClaimA2AOutboundPolls(ctx context.Context, now time.Time, limit int32) ([]Handoff, error) {
+	rows, err := s.q.ClaimAgentA2AOutboundPolls(ctx, s.pool, sqlc.ClaimAgentA2AOutboundPollsParams{AsOf: eventTime(now), MaxRows: limit})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Handoff, 0, len(rows))
+	for _, r := range rows {
+		h, err := s.openHandoff(ctx, r, handoffRow(r))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, nil
+}

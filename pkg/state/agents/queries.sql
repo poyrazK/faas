@@ -3599,12 +3599,12 @@ SELECT count(*)::integer FROM agent_handoffs WHERE account_id = $1 AND created_a
 INSERT INTO agent_handoffs (account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call,
  sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint,
  request_body, created_at, expires_at, next_attempt_at, result_schema, required_artifacts,
- recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents)
+ recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_remote_id)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
  CASE WHEN cardinality(sqlc.arg(holds)::text[]) = 0 THEN $16::timestamptz END,
  sqlc.narg(result_schema),sqlc.arg(required_artifacts)::text[],
  sqlc.narg(recipient_account_id),sqlc.narg(listing_id),sqlc.narg(allowance_id),sqlc.arg(holds)::text[],
- sqlc.arg(share_topics)::text[], sqlc.arg(skill), sqlc.arg(price_cents))
+ sqlc.arg(share_topics)::text[], sqlc.arg(skill), sqlc.arg(price_cents), sqlc.narg(a2a_remote_id))
 RETURNING *;
 
 -- name: AgentHandoffByCall :one
@@ -4724,13 +4724,15 @@ SELECT (coalesce((SELECT sum(h.price_cents) FROM agent_handoffs h WHERE h.allowa
 
 -- name: AgentMissionPriceCents :one
 -- Prices of handoffs to other accounts that the mission's own threads sent:
--- reserved while open, charged once completed. An outside member's own
+-- reserved while open, charged once completed. An outside A2A agent's
+-- estimate (slice 5c) stays counted once that agent took the task. An outside member's own
 -- paid handoffs are its account's, not the mission's.
 SELECT (coalesce((SELECT sum(h.price_cents) FROM agent_handoffs h
    JOIN agent_mission_threads t ON t.handoff_id = h.id
    JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside AND h.a2a_consumer_id IS NULL
-   WHERE t.mission_id = sqlc.arg(mission_id) AND h.price_cents > 0 AND h.finished_at IS NULL
-     AND h.expires_at > sqlc.arg(as_of)::timestamptz), 0)
+   WHERE t.mission_id = sqlc.arg(mission_id) AND h.price_cents > 0
+     AND ((h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)::timestamptz)
+       OR (h.a2a_remote_id IS NOT NULL AND h.accepted_at IS NOT NULL))), 0)
  + coalesce((SELECT sum(c.price_cents) FROM agent_task_charges c WHERE c.mission_id = sqlc.arg(mission_id)), 0))::bigint AS cents;
 
 -- name: AgentMissionPriceLines :many
@@ -4739,8 +4741,9 @@ SELECT app, sum(cents)::bigint AS cents FROM (
   SELECT h.recipient_app AS app, h.price_cents AS cents FROM agent_handoffs h
    JOIN agent_mission_threads t ON t.handoff_id = h.id
    JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside AND h.a2a_consumer_id IS NULL
-   WHERE t.mission_id = sqlc.arg(mission_id) AND h.price_cents > 0 AND h.finished_at IS NULL
-     AND h.expires_at > sqlc.arg(as_of)::timestamptz
+   WHERE t.mission_id = sqlc.arg(mission_id) AND h.price_cents > 0
+     AND ((h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)::timestamptz)
+       OR (h.a2a_remote_id IS NOT NULL AND h.accepted_at IS NOT NULL))
   UNION ALL
   SELECT a.slug, c.price_cents FROM agent_task_charges c JOIN apps a ON a.id = c.app_id WHERE c.mission_id = sqlc.arg(mission_id)
 ) x GROUP BY app ORDER BY app;
@@ -5058,3 +5061,112 @@ SELECT a.account_id, a.id, sqlc.arg(external_ref), sqlc.arg(name) FROM apps a WH
 ON CONFLICT (app_id, (COALESCE(environment_id, '00000000-0000-0000-0000-000000000000'::uuid)), external_ref)
  DO UPDATE SET external_ref = EXCLUDED.external_ref
 RETURNING id, (status = 'active' AND revoked_at IS NULL)::boolean AS active;
+
+-- ADR-20261218143724 slice 5c: outside A2A agents an organization allows,
+-- and the outbound tasks its agents send them.
+
+-- name: InsertAgentA2ARemote :one
+INSERT INTO agent_a2a_remotes (id, account_id, org_id, name, card_url, endpoint_url, card, card_digest, skills, approval,
+ estimate_cents, auth_scheme, auth_header, token_url, client_id, scopes, credential, created_by)
+VALUES (sqlc.arg(id), sqlc.arg(account_id), sqlc.arg(org_id), sqlc.arg(name), sqlc.arg(card_url), sqlc.arg(endpoint_url), sqlc.arg(card),
+ sqlc.arg(card_digest), sqlc.arg(skills)::text[], sqlc.arg(approval), sqlc.arg(estimate_cents), sqlc.arg(auth_scheme),
+ sqlc.arg(auth_header), sqlc.arg(token_url), sqlc.arg(client_id), sqlc.arg(scopes), sqlc.narg(credential), sqlc.narg(created_by))
+RETURNING *;
+
+-- name: ListAgentA2ARemotes :many
+SELECT * FROM agent_a2a_remotes WHERE org_id = $1 ORDER BY created_at DESC, id DESC LIMIT 200;
+
+-- name: AgentA2ARemote :one
+SELECT * FROM agent_a2a_remotes WHERE id = $1;
+
+-- name: OrgAgentA2ARemote :one
+SELECT * FROM agent_a2a_remotes WHERE id = sqlc.arg(id) AND org_id = sqlc.arg(org_id) AND revoked_at IS NULL;
+
+-- name: UpdateAgentA2ARemote :one
+-- A null argument keeps the column. A new card (card_digest) clears a
+-- recorded change: the organization re-approved the outside agent.
+UPDATE agent_a2a_remotes SET
+ approval = coalesce(sqlc.narg(approval), approval),
+ estimate_cents = coalesce(sqlc.narg(estimate_cents), estimate_cents),
+ card = coalesce(sqlc.narg(card), card),
+ card_digest = coalesce(sqlc.narg(card_digest), card_digest),
+ endpoint_url = coalesce(sqlc.narg(endpoint_url), endpoint_url),
+ skills = coalesce(sqlc.narg(skills)::text[], skills),
+ changed_digest = CASE WHEN sqlc.narg(card_digest)::text IS NULL THEN changed_digest ELSE '' END,
+ changed_at = CASE WHEN sqlc.narg(card_digest)::text IS NULL THEN changed_at END,
+ auth_scheme = CASE WHEN sqlc.arg(set_auth)::boolean THEN sqlc.arg(auth_scheme) ELSE auth_scheme END,
+ auth_header = CASE WHEN sqlc.arg(set_auth) THEN sqlc.arg(auth_header) ELSE auth_header END,
+ token_url = CASE WHEN sqlc.arg(set_auth) THEN sqlc.arg(token_url) ELSE token_url END,
+ client_id = CASE WHEN sqlc.arg(set_auth) THEN sqlc.arg(client_id) ELSE client_id END,
+ scopes = CASE WHEN sqlc.arg(set_auth) THEN sqlc.arg(scopes) ELSE scopes END,
+ credential = CASE WHEN sqlc.arg(set_auth) THEN sqlc.narg(credential) ELSE credential END
+ WHERE id = sqlc.arg(id) AND org_id = sqlc.arg(org_id) AND revoked_at IS NULL
+RETURNING *;
+
+-- name: RevokeAgentA2ARemote :one
+UPDATE agent_a2a_remotes SET revoked_at = sqlc.arg(at)::timestamptz
+ WHERE id = sqlc.arg(id) AND org_id = sqlc.arg(org_id) AND revoked_at IS NULL
+RETURNING *;
+
+-- name: ApproveAgentA2ARemoteFirst :exec
+UPDATE agent_a2a_remotes SET first_approved_at = coalesce(first_approved_at, sqlc.arg(at)::timestamptz) WHERE id = $1;
+
+-- name: MarkAgentA2ARemoteChanged :exec
+-- The outside agent's card no longer has the pinned digest: new tasks are
+-- refused until the organization re-approves it.
+UPDATE agent_a2a_remotes SET changed_digest = sqlc.arg(digest), changed_at = coalesce(changed_at, sqlc.arg(at)::timestamptz)
+ WHERE id = sqlc.arg(id) AND revoked_at IS NULL AND card_digest <> sqlc.arg(digest);
+
+-- name: AgentA2ARemoteRoute :one
+-- The sending thread's app and its organization's live allowance for the
+-- outside agent called name.
+SELECT s.id AS sender_id, s.slug AS sender_app, s.org_id, origin.id AS sender_endpoint, r.id AS remote_id, r.skills,
+ r.approval, r.first_approved_at, r.estimate_cents, r.changed_at
+ FROM managed_realtime_endpoints origin JOIN apps s ON s.id = origin.app_id AND s.account_id = origin.account_id
+ JOIN agent_a2a_remotes r ON r.org_id = s.org_id AND r.name = sqlc.arg(name) AND r.revoked_at IS NULL
+ WHERE origin.id = sqlc.arg(sender_endpoint) AND origin.account_id = sqlc.arg(account_id) AND origin.enabled
+ AND s.status <> 'deleted' AND s.preview_of_slug IS NULL
+ AND NOT EXISTS (SELECT 1 FROM scenario_test_action_policies p WHERE p.app_id = s.id);
+
+-- name: CountOpenAgentA2AOutbound :one
+SELECT count(*)::integer FROM agent_handoffs
+ WHERE a2a_remote_id = sqlc.arg(remote_id) AND finished_at IS NULL AND expires_at > sqlc.arg(as_of)::timestamptz;
+
+-- name: AcceptAgentA2AOutbound :one
+-- The outside agent took the task: recipient_call is its task id.
+UPDATE agent_handoffs SET state = 'accepted', accepted_at = sqlc.arg(as_of)::timestamptz, recipient_call = sqlc.arg(task_id),
+ recipient_issued_at = sqlc.arg(as_of), a2a_remote_state = sqlc.arg(remote_state), a2a_poll_at = sqlc.arg(poll_at)::timestamptz,
+ next_attempt_at = sqlc.arg(as_of)
+ WHERE id = sqlc.arg(id) AND a2a_remote_id IS NOT NULL AND state = 'pending' AND expires_at > sqlc.arg(as_of)
+RETURNING *;
+
+-- name: FinishAgentA2AOutbound :one
+-- The outside task ended. A task that ends in its first answer is
+-- accepted and finished at once.
+UPDATE agent_handoffs SET state = sqlc.arg(final_state), result_body = sqlc.narg(result_body),
+ finished_at = sqlc.arg(as_of)::timestamptz, next_attempt_at = sqlc.arg(as_of),
+ a2a_remote_state = sqlc.arg(remote_state), a2a_poll_at = NULL,
+ accepted_at = CASE WHEN recipient_call <> '' THEN accepted_at WHEN sqlc.arg(task_id)::text <> '' THEN sqlc.arg(as_of) END,
+ recipient_issued_at = CASE WHEN recipient_call <> '' THEN recipient_issued_at WHEN sqlc.arg(task_id) <> '' THEN sqlc.arg(as_of) END,
+ recipient_call = CASE WHEN recipient_call <> '' THEN recipient_call ELSE sqlc.arg(task_id) END
+ WHERE id = sqlc.arg(id) AND a2a_remote_id IS NOT NULL AND finished_at IS NULL AND expires_at > sqlc.arg(as_of)
+RETURNING *;
+
+-- name: SetAgentA2AOutboundPoll :exec
+UPDATE agent_handoffs SET a2a_remote_state = sqlc.arg(remote_state), a2a_poll_at = sqlc.arg(poll_at)::timestamptz
+ WHERE id = sqlc.arg(id) AND a2a_remote_id IS NOT NULL AND state = 'accepted';
+
+-- name: ClaimAgentA2AOutboundPolls :many
+-- Open outbound tasks due for a status check; the lease keeps other apids
+-- off them while one asks.
+WITH due AS (
+ SELECT h.id FROM agent_handoffs h WHERE h.a2a_poll_at <= sqlc.arg(as_of)::timestamptz AND h.state = 'accepted'
+ AND h.a2a_remote_id IS NOT NULL AND h.expires_at > sqlc.arg(as_of)
+ ORDER BY h.a2a_poll_at, h.id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED
+)
+UPDATE agent_handoffs SET a2a_poll_at = sqlc.arg(as_of)::timestamptz + interval '60 seconds'
+ WHERE id IN (SELECT due.id FROM due)
+RETURNING *;
+
+-- name: CountAgentA2ARemotes :one
+SELECT count(*)::integer FROM agent_a2a_remotes WHERE org_id = $1 AND revoked_at IS NULL;

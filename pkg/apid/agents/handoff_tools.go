@@ -57,8 +57,8 @@ func handoffTools() []rapTool {
 	ref := map[string]any{"handoff_id": id}
 	text := map[string]any{"type": "string", "minLength": 1, "maxLength": api.AgentHandoffBodyMaxBytes}
 	return []rapTool{
-		objectTool(toolHandoff, "Offer work to another opted-in hosted agent in this account and organization, or to another account's agent listed for this account and allowed by its organization (other_account in gregale_find_agent; a person may need to approve it first, see awaiting_approval in gregale_get_handoff). Send only non-secret context. The agent uses its own permissions. Returns a handoff_id and subscribes to progress.", map[string]any{
-			"agent": map[string]any{"type": "string", "description": "Receiving production app slug", "maxLength": api.AppSlugMaxLength},
+		objectTool(toolHandoff, "Offer work to another opted-in hosted agent in this account and organization, or to another account's agent listed for this account and allowed by its organization (other_account in gregale_find_agent; a person may need to approve it first, see awaiting_approval in gregale_get_handoff), or to an outside A2A agent your organization allows, as \"a2a:<name>\" (its answer comes back as text and data; it bills outside Gregale). Send only non-secret context. The agent uses its own permissions. Returns a handoff_id and subscribes to progress.", map[string]any{
+			"agent": map[string]any{"type": "string", "description": "Receiving production app slug, or a2a:<name> for an allowed outside A2A agent", "maxLength": api.AppSlugMaxLength + len(agentstore.A2ARemotePrefix)},
 			"task":  text, "context": map[string]any{"type": "object", "description": "Non-secret structured input; checked against the skill's input_schema when skill is set"},
 			"skill":         map[string]any{"type": "string", "maxLength": api.AgentSkillIDMaxBytes, "description": "A skill from the agent's card (gregale_find_agent)"},
 			"expires_in":    map[string]any{"type": "string", "description": "Duration from 1s through 24h, default 2h. Applies even after acceptance."},
@@ -203,6 +203,12 @@ func handoffContent(v any) ([]byte, error) {
 
 var errHandoffArgs = errors.New("invalid handoff arguments")
 
+// validRemoteTarget is "a2a:<name>", an outside agent's allowance name.
+func validRemoteTarget(agent string) bool {
+	name, ok := strings.CutPrefix(agent, agentstore.A2ARemotePrefix)
+	return ok && api.ValidAppSlug(name)
+}
+
 func parseHandoffOffer(inv rapInvocation, actor agentstore.HandoffParty, skill *api.AgentCardSkill, crossAccount bool) (agentstore.HandoffOffer, error) {
 	var args struct {
 		Agent     string          `json:"agent"`
@@ -212,7 +218,7 @@ func parseHandoffOffer(inv rapInvocation, actor agentstore.HandoffParty, skill *
 		Topics    []string        `json:"share_topics"`
 		handoffTask
 	}
-	if !eventArgs(inv.Arguments, &args) || !api.ValidAppSlug(args.Agent) || strings.TrimSpace(args.Task) == "" {
+	if !eventArgs(inv.Arguments, &args) || !api.ValidAppSlug(args.Agent) && !validRemoteTarget(args.Agent) || strings.TrimSpace(args.Task) == "" {
 		return agentstore.HandoffOffer{}, fmt.Errorf("%w: supply agent, task and optionally a context object and expires_in", errHandoffArgs)
 	}
 	ttl := api.AgentHandoffDefaultSeconds * time.Second
@@ -335,14 +341,16 @@ func (h *Handler) handoffTool(ctx context.Context, grant CallbackToken, inv rapI
 		IssuerAccount: grant.IssuerAccountID, IssuerRevision: grant.IssuerOrgVersion, RevokedBefore: revoked}}
 	var r agentstore.Handoff
 	var skill *api.AgentCardSkill
-	cross := false
+	route := handoffRouting{}
 	if inv.Operation == toolHandoff {
-		if skill, err = h.checkHandoffSkill(ctx, grant, inv, caller); err == nil {
-			cross, err = h.crossAccountReleased(ctx, grant, caller)
+		if handoffTarget(inv) {
+			route.outbound, err = h.a2aOutboundReleased(ctx, grant, caller)
+		} else if skill, err = h.checkHandoffSkill(ctx, grant, inv, caller); err == nil {
+			route.cross, err = h.crossAccountReleased(ctx, grant, caller)
 		}
 	}
 	if err == nil {
-		r, err = h.doHandoff(ctx, actor, inv, skill, cross)
+		r, err = h.doHandoff(ctx, actor, inv, skill, route)
 	}
 	if err != nil {
 		return h.handoffError(ctx, grant, inv, caller, err)
@@ -366,17 +374,31 @@ func (h *Handler) handoffTool(ctx context.Context, grant CallbackToken, inv rapI
 	return problem
 }
 
-func (h *Handler) doHandoff(ctx context.Context, actor agentstore.HandoffParty, inv rapInvocation, skill *api.AgentCardSkill, cross bool) (agentstore.Handoff, error) {
+// handoffRouting is which targets beyond the account's own agents the
+// sending app may reach: other accounts' listed agents (cross) and outside
+// A2A agents (outbound).
+type handoffRouting struct{ cross, outbound bool }
+
+// handoffTarget reports whether the offer names an outside A2A agent.
+func handoffTarget(inv rapInvocation) bool {
+	var args struct {
+		Agent string `json:"agent"`
+	}
+	return json.Unmarshal(inv.Arguments, &args) == nil && strings.HasPrefix(args.Agent, agentstore.A2ARemotePrefix)
+}
+
+func (h *Handler) doHandoff(ctx context.Context, actor agentstore.HandoffParty, inv rapInvocation, skill *api.AgentCardSkill, route handoffRouting) (agentstore.Handoff, error) {
 	now := h.now().UTC().Truncate(time.Microsecond)
 	store := h.handoffStore()
 	if inv.Operation == toolRequestInput {
 		return h.requestA2AInput(ctx, actor, inv, now)
 	}
 	if inv.Operation == toolHandoff {
-		offer, err := parseHandoffOffer(inv, actor, skill, cross)
+		offer, err := parseHandoffOffer(inv, actor, skill, route.cross)
 		if err != nil {
 			return agentstore.Handoff{}, err
 		}
+		offer.Outbound = route.outbound
 		return store.CreateHandoff(ctx, offer, now)
 	}
 	a, err := parseHandoffAction(inv, actor)
@@ -460,7 +482,8 @@ func (h *Handler) handoffError(ctx context.Context, g CallbackToken, inv rapInvo
 	case errors.Is(err, errHandoffArgs), errors.As(err, &limit), errors.Is(err, agentstore.ErrListingSkill),
 		errors.Is(err, agentstore.ErrShareTopics), errors.Is(err, agentstore.ErrTopicAudience),
 		errors.Is(err, agentstore.ErrSkillRequired), errors.As(err, &allowance),
-		errors.Is(err, agentstore.ErrNotA2A), errors.Is(err, agentstore.ErrA2AInputPending):
+		errors.Is(err, agentstore.ErrNotA2A), errors.Is(err, agentstore.ErrA2AInputPending),
+		errors.Is(err, agentstore.ErrA2ARemoteChanged), errors.Is(err, agentstore.ErrA2AOutboundContract):
 		return h.answerTool(ctx, g, inv, err.Error())
 	default:
 		return h.problem(caller.Account, inv.Operation, err)

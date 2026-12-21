@@ -13,8 +13,49 @@
 -- is replaced by agent_handoffs_distinct_apps_check, which exempts A2A
 -- tasks. 20261220120000200 validates both checks, drops the old one and
 -- builds the list index.
+--
+-- Slice 5c (outbound): agent_a2a_remotes is a calling organization's
+-- allowance for an outside A2A agent, found by card URL. It pins the card
+-- (card_digest is the SHA-256 of its canonical JSON) and holds the
+-- credential to send, sealed, with a per-task cost estimate the mission
+-- budget reserves. An outbound task is a handoff of the sending thread
+-- with a2a_remote_id set; its recipient columns name the sending app and
+-- endpoint (they reference apps and endpoints), recipient_app is
+-- 'a2a:<name>' and recipient_call, once the outside agent answers, is its
+-- task id. a2a_remote_state is the outside task's last A2A state and
+-- a2a_poll_at when apid next asks for it.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
+CREATE TABLE IF NOT EXISTS agent_a2a_remotes (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    org_id uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    name text NOT NULL CHECK (name ~ '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'),
+    card_url text NOT NULL CHECK (char_length(card_url) BETWEEN 9 AND 2048 AND card_url ~ '^https?://'),
+    endpoint_url text NOT NULL CHECK (char_length(endpoint_url) BETWEEN 9 AND 2048 AND endpoint_url ~ '^https?://'),
+    card jsonb NOT NULL CHECK (octet_length(card::text) <= 65536),
+    card_digest text NOT NULL CHECK (card_digest ~ '^[0-9a-f]{64}$'),
+    skills text[] NOT NULL DEFAULT '{}' CHECK (cardinality(skills) <= 64),
+    approval text NOT NULL DEFAULT 'first' CHECK (approval IN ('first','always','never')),
+    first_approved_at timestamptz,
+    estimate_cents bigint NOT NULL CHECK (estimate_cents BETWEEN 0 AND 100000),
+    auth_scheme text NOT NULL CHECK (auth_scheme IN ('none','api_key','bearer','oauth_client_credentials')),
+    auth_header text NOT NULL DEFAULT '' CHECK (char_length(auth_header) <= 128),
+    token_url text NOT NULL DEFAULT '' CHECK (char_length(token_url) <= 2048),
+    client_id text NOT NULL DEFAULT '' CHECK (char_length(client_id) <= 512),
+    scopes text NOT NULL DEFAULT '' CHECK (char_length(scopes) <= 1024),
+    credential bytea CHECK (octet_length(credential) <= 8192),
+    changed_digest text NOT NULL DEFAULT '' CHECK (changed_digest = '' OR changed_digest ~ '^[0-9a-f]{64}$'),
+    changed_at timestamptz,
+    created_by uuid,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    revoked_at timestamptz,
+    CHECK ((auth_scheme = 'none') = (credential IS NULL)),
+    CHECK ((auth_scheme = 'api_key') = (auth_header <> '')),
+    CHECK ((auth_scheme = 'oauth_client_credentials') = (token_url <> '' AND client_id <> '')),
+    CHECK ((changed_at IS NULL) = (changed_digest = ''))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS agent_a2a_remotes_live_idx ON agent_a2a_remotes (org_id, name) WHERE revoked_at IS NULL;
 -- +goose StatementBegin
 ALTER TABLE agent_handoffs
     ADD COLUMN IF NOT EXISTS a2a_consumer_id uuid,
@@ -29,8 +70,23 @@ ALTER TABLE agent_handoffs
     ADD COLUMN IF NOT EXISTS a2a_answer_message text NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS a2a_turns integer NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS a2a_answered integer NOT NULL DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS a2a_delivered integer NOT NULL DEFAULT 0;
+    ADD COLUMN IF NOT EXISTS a2a_delivered integer NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS a2a_remote_id uuid,
+    ADD COLUMN IF NOT EXISTS a2a_remote_state text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS a2a_poll_at timestamptz;
 DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_a2a_remote_fkey') THEN
+    ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_a2a_remote_fkey FOREIGN KEY (a2a_remote_id)
+        REFERENCES agent_a2a_remotes(id) ON DELETE CASCADE NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_a2a_remote_check') THEN
+    ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_a2a_remote_check CHECK (
+      (a2a_remote_id IS NULL AND a2a_remote_state = '' AND a2a_poll_at IS NULL AND NOT starts_with(recipient_app, 'a2a:')
+        AND (cardinality(holds) = 0 OR recipient_account_id IS NOT NULL))
+      OR (a2a_remote_id IS NOT NULL AND a2a_consumer_id IS NULL AND holds <@ ARRAY['caller']::text[] AND listing_id IS NULL AND allowance_id IS NULL
+        AND recipient_account_id IS NULL AND sender_app_id = recipient_app_id AND sender_endpoint = recipient_endpoint
+        AND starts_with(recipient_app, 'a2a:') AND char_length(a2a_remote_state) <= 64)) NOT VALID;
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_a2a_check') THEN
     ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_a2a_check CHECK (
       (a2a_consumer_id IS NULL AND a2a_caller_account IS NULL AND a2a_context_id = ''
@@ -50,14 +106,14 @@ DO $$ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_distinct_apps_check') THEN
     ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_distinct_apps_check
-        CHECK (sender_app_id <> recipient_app_id OR a2a_consumer_id IS NOT NULL) NOT VALID;
+        CHECK (sender_app_id <> recipient_app_id OR a2a_consumer_id IS NOT NULL OR a2a_remote_id IS NOT NULL) NOT VALID;
   END IF;
 END $$;
 -- +goose StatementEnd
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
-DELETE FROM agent_handoffs WHERE a2a_consumer_id IS NOT NULL;
+DELETE FROM agent_handoffs WHERE a2a_consumer_id IS NOT NULL OR a2a_remote_id IS NOT NULL;
 -- +goose StatementBegin
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_check1') THEN
@@ -69,6 +125,11 @@ ALTER TABLE agent_handoffs
     DROP CONSTRAINT IF EXISTS agent_handoffs_a2a_check,
     DROP CONSTRAINT IF EXISTS agent_handoffs_distinct_apps_check,
     DROP CONSTRAINT IF EXISTS agent_handoffs_a2a_input_check,
+    DROP CONSTRAINT IF EXISTS agent_handoffs_a2a_remote_check,
+    DROP CONSTRAINT IF EXISTS agent_handoffs_a2a_remote_fkey,
+    DROP COLUMN IF EXISTS a2a_poll_at,
+    DROP COLUMN IF EXISTS a2a_remote_state,
+    DROP COLUMN IF EXISTS a2a_remote_id,
     DROP COLUMN IF EXISTS a2a_delivered,
     DROP COLUMN IF EXISTS a2a_answered,
     DROP COLUMN IF EXISTS a2a_turns,
@@ -78,3 +139,4 @@ ALTER TABLE agent_handoffs
     DROP COLUMN IF EXISTS a2a_context_id,
     DROP COLUMN IF EXISTS a2a_caller_account,
     DROP COLUMN IF EXISTS a2a_consumer_id;
+DROP TABLE IF EXISTS agent_a2a_remotes;

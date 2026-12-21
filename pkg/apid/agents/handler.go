@@ -67,7 +67,11 @@ type Handler struct {
 	A2APushClient *http.Client
 	// A2AOAuth verifies tokens of a listing's external OAuth issuer
 	// (slice 5a-2); nil uses JWKS over the egress-guarded client.
-	A2AOAuth      A2ATokenVerifier
+	A2AOAuth A2ATokenVerifier
+	// A2AClient calls outside A2A agents for outbound tasks (slice 5c); nil
+	// uses the shared egress-guarded client without redirects.
+	A2AClient     *http.Client
+	a2aTokens     a2aTokenCache
 	AgentsEnabled func(ctx context.Context, accountID string) (bool, error)
 	Now           func() time.Time
 	// Revocations records closed threads; without it the callback routes
@@ -105,8 +109,11 @@ type Handler struct {
 	// CrossAccountReleased decides the agent_cross_account platform flag
 	// (ADR-20261218143724 §3). Nil keeps handoffs inside the account.
 	CrossAccountReleased MissionsReleasedFunc
-	taskDeliveryMu       sync.Mutex
-	taskCallbackCursor   string
+	// A2AOutboundReleased decides the agent_a2a platform flag for a sending
+	// app (ADR-20261218143724 §5.2). Nil leaves outside agents unreachable.
+	A2AOutboundReleased MissionsReleasedFunc
+	taskDeliveryMu      sync.Mutex
+	taskCallbackCursor  string
 	// GitHubSubscriptions holds gregale_github_subscribe's subscriptions
 	// (github_subscribe_tool.go); nil leaves the tool unavailable.
 	GitHubSubscriptions GitHubSubscriptionStore

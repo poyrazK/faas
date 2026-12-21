@@ -305,7 +305,11 @@ func (s *Store) ReleaseHold(ctx context.Context, sc HoldScope, id string, now ti
 		if err != nil {
 			return err
 		}
-		if sc.Hold == HoldCaller {
+		if sc.Hold == HoldCaller && r.A2aRemoteID.Valid {
+			if err := s.q.ApproveAgentA2ARemoteFirst(ctx, tx, sqlc.ApproveAgentA2ARemoteFirstParams{ID: r.A2aRemoteID, At: eventTime(now)}); err != nil {
+				return err
+			}
+		} else if sc.Hold == HoldCaller {
 			if err := s.q.ApproveAgentAllowanceFirst(ctx, tx, sqlc.ApproveAgentAllowanceFirstParams{ID: r.AllowanceID, At: eventTime(now)}); err != nil {
 				return err
 			}

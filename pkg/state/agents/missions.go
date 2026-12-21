@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -438,7 +439,10 @@ func (s *Store) admitMissionHandoff(ctx context.Context, tx pgx.Tx, member sqlc.
 	if depth := int(member.Depth) + 1; depth > int(m.MaxDepth) {
 		return refuse("mission_depth_exceeded", "max_depth", int(m.MaxDepth), depth)
 	}
-	if !m.AllowRevisits && (route.RecipientID == member.AppID || slices.Contains(member.Lineage, route.RecipientID)) {
+	// An outside A2A agent (slice 5c) is outside the chain; its nominal
+	// recipient is the sending app itself.
+	outside := strings.HasPrefix(recipient, A2ARemotePrefix)
+	if !m.AllowRevisits && !outside && (route.RecipientID == member.AppID || slices.Contains(member.Lineage, route.RecipientID)) {
 		return refuse("mission_cycle", "allow_revisits", 0, 1)
 	}
 	c, err := s.q.AgentMissionCounts(ctx, tx, sqlc.AgentMissionCountsParams{MissionID: m.ID, AsOf: eventTime(now),

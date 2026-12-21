@@ -15,6 +15,8 @@ SET statement_timeout = 0;
 ALTER TABLE agent_handoffs VALIDATE CONSTRAINT agent_handoffs_a2a_check;
 ALTER TABLE agent_handoffs VALIDATE CONSTRAINT agent_handoffs_distinct_apps_check;
 ALTER TABLE agent_handoffs VALIDATE CONSTRAINT agent_handoffs_a2a_input_check;
+ALTER TABLE agent_handoffs VALIDATE CONSTRAINT agent_handoffs_a2a_remote_check;
+ALTER TABLE agent_handoffs VALIDATE CONSTRAINT agent_handoffs_a2a_remote_fkey;
 -- +goose StatementBegin
 DO $$ BEGIN
  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_check1'
@@ -39,6 +41,20 @@ END $$;
 CREATE INDEX CONCURRENTLY IF NOT EXISTS agent_handoffs_a2a_consumer_idx ON agent_handoffs (a2a_consumer_id, listing_id, created_at DESC, id DESC)
     WHERE a2a_consumer_id IS NOT NULL;
 
+-- Slice 5c: the outbound tasks apid asks the outside agent about.
+-- +goose StatementBegin
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+            WHERE c.relname = 'agent_handoffs_a2a_poll_idx' AND NOT i.indisvalid) THEN
+  EXECUTE 'DROP INDEX agent_handoffs_a2a_poll_idx';
+ END IF;
+END $$;
+-- +goose StatementEnd
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS agent_handoffs_a2a_poll_idx ON agent_handoffs (a2a_poll_at)
+    WHERE a2a_poll_at IS NOT NULL;
+
 -- +goose Down
 SET lock_timeout = '5s';
+DROP INDEX CONCURRENTLY IF EXISTS agent_handoffs_a2a_poll_idx;
 DROP INDEX CONCURRENTLY IF EXISTS agent_handoffs_a2a_consumer_idx;

@@ -213,6 +213,9 @@ What differs from a handoff inside one account:
   (`gregale agent allowance revoke`) cancels open offers the next time
   either side reads them. The receiving thread then loses access.
 - Each side's compute, model and sandbox use is billed to that side.
+- To hand work to an agent outside Gregale over A2A, the organization
+  allows it with `gregale agent remote create`, and the agent hands off to
+  `a2a:<name>`. See [Send tasks to outside agents](agent-a2a.md#send-tasks-to-outside-agents).
 
 ### Files across accounts
 

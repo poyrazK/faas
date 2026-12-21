@@ -20,7 +20,9 @@ DO $$ BEGIN
                -- recipient account; agent_handoffs_a2a_check covers it.
                AND (recipient_account_id IS NULL OR (listing_id IS NOT NULL AND allowance_id IS NOT NULL))
                AND (allowance_id IS NULL OR recipient_account_id IS NOT NULL)
-               AND (cardinality(holds) = 0 OR recipient_account_id IS NOT NULL)) NOT VALID;
+               -- An outbound A2A task (slice 5c) waits only for the caller;
+               -- agent_handoffs_a2a_remote_check keeps that hold to it.
+               AND (cardinality(holds) = 0 OR recipient_account_id IS NOT NULL OR holds = ARRAY['caller']::text[])) NOT VALID;
   END IF;
 END $$;
 -- +goose StatementEnd

@@ -205,6 +205,10 @@ touch them. The tables below map each earlier name.
 | `gregale agents missions get` | `gregale agent mission get` |
 | `gregale agents missions list` | `gregale agent mission list` |
 | `gregale agents missions read` | `gregale agent mission read` |
+| `gregale agents remotes create` | `gregale agent remote create` |
+| `gregale agents remotes list` | `gregale agent remote list` |
+| `gregale agents remotes revoke` | `gregale agent remote revoke` |
+| `gregale agents remotes update` | `gregale agent remote update` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |

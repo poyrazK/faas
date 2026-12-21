@@ -76,6 +76,10 @@ type Handoff struct {
 	InputTurns, Answered, AnswersDelivered int
 	// InputFiles are an A2A task's ready file parts (slice 5b-2).
 	InputFiles []A2AFile
+	// Remote marks an outbound task to an outside A2A agent (slice 5c): the
+	// allowance's id. Recipient.CallID is the outside task's id once it
+	// answered; RemoteState its last A2A state.
+	Remote, RemoteState string
 }
 
 type HandoffOffer struct {
@@ -90,6 +94,9 @@ type HandoffOffer struct {
 	// account's listed agent (the agent_cross_account flag).
 	Skill        string
 	CrossAccount bool
+	// Outbound allows "a2a:<name>", an outside A2A agent the sender's
+	// organization allows (the agent_a2a flag, slice 5c).
+	Outbound bool
 	// ShareTopics names mission topics to share with a receiving thread in
 	// another account.
 	ShareTopics []string
@@ -107,6 +114,9 @@ func handoffRow(r sqlc.AgentHandoff) Handoff {
 	}
 	if r.A2aConsumerID.Valid {
 		h.A2AConsumer = r.A2aConsumerID.String()
+	}
+	if r.A2aRemoteID.Valid {
+		h.Remote, h.RemoteState = r.A2aRemoteID.String(), r.A2aRemoteState
 	}
 	h.Sender = HandoffParty{App: r.SenderApp, CallID: r.SenderCall, IssuedAt: r.SenderIssuedAt.Time.UTC(),
 		EventOwner: EventOwner{AccountID: r.AccountID.String(), EndpointID: r.SenderEndpoint.String(), ThreadID: r.SenderThread,
@@ -236,7 +246,7 @@ func (s *Store) insertHandoff(ctx context.Context, tx pgx.Tx, in HandoffOffer, n
 		CreatedAt: eventTime(now), ExpiresAt: eventTime(now.Add(in.Lifetime)),
 		ResultSchema: in.Contract.ResultSchema, RequiredArtifacts: nonNil(in.Contract.Publications),
 		RecipientAccountID: cross.account, ListingID: cross.listing, AllowanceID: cross.allowance, Holds: nonNil(cross.holds),
-		ShareTopics: nonNil(in.ShareTopics), Skill: cross.skill, PriceCents: cross.priceCents})
+		ShareTopics: nonNil(in.ShareTopics), Skill: cross.skill, PriceCents: cross.priceCents, A2aRemoteID: cross.remote})
 	if err != nil {
 		return Handoff{}, err
 	}
@@ -279,6 +289,15 @@ func (s *Store) Handoff(ctx context.Context, o EventOwner, id string, now time.T
 			return Handoff{}, ErrNotFound
 		}
 		return s.readA2A(ctx, r, false, now)
+	} else if r.A2aRemoteID.Valid {
+		// The recipient columns of an outbound task are nominal; only the
+		// sending thread reads it.
+		if !h.Sender.matches(o) {
+			return Handoff{}, ErrNotFound
+		}
+		if r, h, err = s.recheckA2ARemote(ctx, r, h, now); err != nil {
+			return Handoff{}, err
+		}
 	} else if r.ListingID.Valid {
 		if r, h, err = s.recheckCrossAccount(ctx, r, h, o, now); err != nil {
 			return Handoff{}, err
@@ -521,9 +540,11 @@ func (s *Store) shareHandoffFiles(ctx context.Context, tx pgx.Tx, h Handoff, a H
 // within the account.
 type crossRoute struct {
 	account, listing, allowance pgtype.UUID
-	holds                       []string
-	skill                       string
-	priceCents                  int64
+	// remote is the outside A2A agent's allowance (slice 5c).
+	remote     pgtype.UUID
+	holds      []string
+	skill      string
+	priceCents int64
 }
 
 // handoffRoute resolves the receiving agent: an app of the sender's account
@@ -531,6 +552,9 @@ type crossRoute struct {
 // for the sender's account and allowed by the sender's organization.
 func (s *Store) handoffRoute(ctx context.Context, tx pgx.Tx, in HandoffOffer, now time.Time) (sqlc.AgentHandoffRouteRow, crossRoute, error) {
 	o := in.Sender
+	if strings.HasPrefix(in.Agent, A2ARemotePrefix) {
+		return s.a2aRemoteRoute(ctx, tx, in, now)
+	}
 	route, err := s.q.AgentHandoffRoute(ctx, tx, sqlc.AgentHandoffRouteParams{
 		SenderEndpoint: eventID(o.EndpointID), AccountID: eventID(o.AccountID), Agent: in.Agent})
 	if err == nil || !errors.Is(err, pgx.ErrNoRows) {

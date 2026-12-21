@@ -1043,7 +1043,7 @@ CREATE TABLE agent_handoffs (
     finished_at timestamptz,
     next_attempt_at timestamptz,
     UNIQUE (sender_endpoint, sender_thread, sender_call),
-    CHECK (sender_app_id <> recipient_app_id OR a2a_consumer_id IS NOT NULL),
+    CHECK (sender_app_id <> recipient_app_id OR a2a_consumer_id IS NOT NULL OR a2a_remote_id IS NOT NULL),
     result_schema jsonb,
     required_artifacts text[] NOT NULL DEFAULT '{}',
     recipient_account_id uuid,
@@ -1062,6 +1062,9 @@ CREATE TABLE agent_handoffs (
     a2a_turns integer NOT NULL DEFAULT 0,
     a2a_answered integer NOT NULL DEFAULT 0,
     a2a_delivered integer NOT NULL DEFAULT 0,
+    a2a_remote_id uuid,
+    a2a_remote_state text NOT NULL DEFAULT '',
+    a2a_poll_at timestamptz,
     CHECK ((state IN ('completed','expired','cancelled','declined')) = (finished_at IS NOT NULL)),
     CHECK ((state IN ('completed','declined')) = (result_body IS NOT NULL)),
     CHECK ((accepted_at IS NOT NULL) = (recipient_issued_at IS NOT NULL AND recipient_call <> '')),
@@ -1497,6 +1500,31 @@ CREATE TABLE agent_listings (
     oauth_jwks_url text NOT NULL DEFAULT ''
 );
 
+CREATE TABLE agent_a2a_remotes (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    name text NOT NULL,
+    card_url text NOT NULL,
+    endpoint_url text NOT NULL,
+    card jsonb NOT NULL,
+    card_digest text NOT NULL,
+    skills text[] NOT NULL DEFAULT '{}',
+    approval text NOT NULL DEFAULT 'first',
+    first_approved_at timestamptz,
+    estimate_cents bigint NOT NULL,
+    auth_scheme text NOT NULL,
+    auth_header text NOT NULL DEFAULT '',
+    token_url text NOT NULL DEFAULT '',
+    client_id text NOT NULL DEFAULT '',
+    scopes text NOT NULL DEFAULT '',
+    credential bytea,
+    changed_digest text NOT NULL DEFAULT '',
+    changed_at timestamptz,
+    created_by uuid,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    revoked_at timestamptz
+);
 CREATE TABLE agent_allowances (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL,

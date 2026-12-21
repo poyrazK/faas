@@ -253,3 +253,17 @@ func (h *Handler) crossAccountReleased(ctx context.Context, g CallbackToken, cal
 	}
 	return endpoint.AccountID == caller.Account.ID && h.CrossAccountReleased(ctx, caller.Account, endpoint.AppID), nil
 }
+
+// a2aOutboundReleased decides the agent_a2a flag for the sending app
+// (ADR-20261218143724 slice 5c): outside A2A agents are reachable only
+// with it.
+func (h *Handler) a2aOutboundReleased(ctx context.Context, g CallbackToken, caller *CallbackCaller) (bool, error) {
+	if h.A2AOutboundReleased == nil {
+		return false, nil
+	}
+	endpoint, err := h.Inbox.ManagedRealtimeEndpointByID(ctx, g.EndpointID)
+	if err != nil {
+		return false, err
+	}
+	return endpoint.AccountID == caller.Account.ID && h.A2AOutboundReleased(ctx, caller.Account, endpoint.AppID), nil
+}

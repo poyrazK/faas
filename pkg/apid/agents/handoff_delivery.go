@@ -68,7 +68,7 @@ func (h *Handler) DeliverHandoffs(ctx context.Context) (int, error) {
 	n := 0
 	for _, leased := range batch {
 		owner := leased.Sender.EventOwner
-		if leased.State == agentstore.HandoffPending {
+		if leased.State == agentstore.HandoffPending && leased.Remote == "" {
 			owner = leased.Recipient.EventOwner
 		}
 		r, err := store.Handoff(ctx, owner, leased.ID, h.now())
@@ -96,12 +96,18 @@ func (h *Handler) DeliverHandoffs(ctx context.Context) (int, error) {
 	if err := h.deliverA2APushes(ctx); err != nil {
 		failures = append(failures, fmt.Errorf("a2a push: %w", err))
 	}
+	if err := h.pollA2AOutbound(ctx); err != nil {
+		failures = append(failures, fmt.Errorf("a2a outbound: %w", err))
+	}
 	return n, errors.Join(failures...)
 }
 
 func (h *Handler) deliverHandoff(ctx context.Context, r agentstore.Handoff) error {
 	if r.A2AConsumer != "" {
 		return h.deliverA2A(ctx, r)
+	}
+	if r.Remote != "" {
+		return h.deliverA2AOutbound(ctx, r)
 	}
 	sender, err := h.liveHandoffParty(ctx, r.Sender)
 	if err != nil {

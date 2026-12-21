@@ -42,6 +42,32 @@ type AgentA2aPushConfig struct {
 	LastStatus    int32
 }
 
+type AgentA2aRemote struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	OrgID           pgtype.UUID
+	Name            string
+	CardUrl         string
+	EndpointUrl     string
+	Card            []byte
+	CardDigest      string
+	Skills          []string
+	Approval        string
+	FirstApprovedAt pgtype.Timestamptz
+	EstimateCents   int64
+	AuthScheme      string
+	AuthHeader      string
+	TokenUrl        string
+	ClientID        string
+	Scopes          string
+	Credential      []byte
+	ChangedDigest   string
+	ChangedAt       pgtype.Timestamptz
+	CreatedBy       pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+	RevokedAt       pgtype.Timestamptz
+}
+
 type AgentAllowance struct {
 	ID                pgtype.UUID
 	AccountID         pgtype.UUID
@@ -273,6 +299,9 @@ type AgentHandoff struct {
 	A2aTurns           int32
 	A2aAnswered        int32
 	A2aDelivered       int32
+	A2aRemoteID        pgtype.UUID
+	A2aRemoteState     string
+	A2aPollAt          pgtype.Timestamptz
 }
 
 type AgentHumanInput struct {

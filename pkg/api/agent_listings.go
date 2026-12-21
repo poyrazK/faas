@@ -162,3 +162,87 @@ func (c *Client) DecideAgentHandoffApproval(ctx context.Context, org, id, verb s
 	var out AgentHeldHandoff
 	return out, c.do(ctx, "POST", orgAgentPath(org, "/agent-approvals/"+url.PathEscape(id)+"/"+verb), nil, &out)
 }
+
+// AgentA2ARemote lets an organization's agents send tasks to an outside
+// A2A agent (ADR-20261218143724 slice 5c), as "a2a:<name>". It pins the
+// agent's card: a card with another digest refuses new tasks until an
+// owner or admin accepts it. The credential is never returned.
+type AgentA2ARemote struct {
+	ID              string    `json:"id"`
+	Name            string    `json:"name"`
+	CardURL         string    `json:"card_url"`
+	EndpointURL     string    `json:"endpoint_url"`
+	CardDigest      string    `json:"card_digest"`
+	Skills          []string  `json:"skills"`
+	Approval        string    `json:"approval"`
+	FirstApprovedAt time.Time `json:"first_approved_at,omitzero"`
+	// EstimateCents is what one task is expected to cost outside Gregale;
+	// a mission's budget reserves it. Gregale never bills it.
+	EstimateCents int64  `json:"estimate_cents"`
+	AuthScheme    string `json:"auth_scheme"`
+	AuthHeader    string `json:"auth_header,omitempty"`
+	TokenURL      string `json:"token_url,omitempty"`
+	ClientID      string `json:"client_id,omitempty"`
+	Scopes        string `json:"scopes,omitempty"`
+	// ChangedDigest is a newer card's digest seen since it was allowed.
+	ChangedDigest string    `json:"changed_digest,omitempty"`
+	ChangedAt     time.Time `json:"changed_at,omitzero"`
+	CreatedAt     time.Time `json:"created_at"`
+	RevokedAt     time.Time `json:"revoked_at,omitzero"`
+}
+
+// AgentA2ARemoteAuth is the credential sent to the outside agent:
+// auth_scheme none, api_key (header from the card, or auth_header),
+// bearer, or oauth_client_credentials (token URL and scopes from the card
+// unless given). credential is the API key, token or client secret.
+type AgentA2ARemoteAuth struct {
+	AuthScheme string `json:"auth_scheme,omitempty"`
+	AuthHeader string `json:"auth_header,omitempty"`
+	TokenURL   string `json:"token_url,omitempty"`
+	ClientID   string `json:"client_id,omitempty"`
+	Scopes     string `json:"scopes,omitempty"`
+	Credential string `json:"credential,omitempty"`
+}
+
+type CreateAgentA2ARemoteRequest struct {
+	Name     string `json:"name"`
+	CardURL  string `json:"card_url"`
+	Approval string `json:"approval,omitempty"`
+	// EstimateCents is required, and may be 0.
+	EstimateCents *int64 `json:"estimate_cents"`
+	AgentA2ARemoteAuth
+}
+
+// UpdateAgentA2ARemoteRequest changes a live allowance; omitted fields stay.
+// AcceptCard pins the agent's current card again. Auth replaces the
+// credential.
+type UpdateAgentA2ARemoteRequest struct {
+	Approval      *string             `json:"approval,omitempty"`
+	EstimateCents *int64              `json:"estimate_cents,omitempty"`
+	AcceptCard    bool                `json:"accept_card,omitempty"`
+	Auth          *AgentA2ARemoteAuth `json:"auth,omitempty"`
+}
+
+type AgentA2ARemoteList struct {
+	Items []AgentA2ARemote `json:"items"`
+}
+
+func (c *Client) CreateAgentA2ARemote(ctx context.Context, org string, req CreateAgentA2ARemoteRequest) (AgentA2ARemote, error) {
+	var out AgentA2ARemote
+	return out, c.do(ctx, "POST", orgAgentPath(org, "/agent-remotes"), req, &out)
+}
+
+func (c *Client) ListAgentA2ARemotes(ctx context.Context, org string) (AgentA2ARemoteList, error) {
+	var out AgentA2ARemoteList
+	return out, c.do(ctx, "GET", orgAgentPath(org, "/agent-remotes"), nil, &out)
+}
+
+func (c *Client) UpdateAgentA2ARemote(ctx context.Context, org, id string, req UpdateAgentA2ARemoteRequest) (AgentA2ARemote, error) {
+	var out AgentA2ARemote
+	return out, c.do(ctx, "POST", orgAgentPath(org, "/agent-remotes/"+url.PathEscape(id)+"/update"), req, &out)
+}
+
+func (c *Client) RevokeAgentA2ARemote(ctx context.Context, org, id string) (AgentA2ARemote, error) {
+	var out AgentA2ARemote
+	return out, c.do(ctx, "POST", orgAgentPath(org, "/agent-remotes/"+url.PathEscape(id)+"/revoke"), nil, &out)
+}
