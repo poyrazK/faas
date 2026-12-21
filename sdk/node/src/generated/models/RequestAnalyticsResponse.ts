@@ -5,6 +5,7 @@
 import type { RequestAnalyticsComputeCost } from './RequestAnalyticsComputeCost.js';
 import type { RequestAnalyticsDeploymentCostBreakdown } from './RequestAnalyticsDeploymentCostBreakdown.js';
 import type { RequestAnalyticsGroup } from './RequestAnalyticsGroup.js';
+import type { RequestAnalyticsPreviousPeriod } from './RequestAnalyticsPreviousPeriod.js';
 import type { RequestAnalyticsRoute } from './RequestAnalyticsRoute.js';
 import type { RequestAnalyticsTelemetryGap } from './RequestAnalyticsTelemetryGap.js';
 /**
@@ -47,6 +48,7 @@ export type RequestAnalyticsResponse = {
    * The `status` filter of the request (a code or a class); absent when every status is counted.
    */
   status?: string;
+  previous?: RequestAnalyticsPreviousPeriod;
   groups: Array<RequestAnalyticsGroup>;
   /**
    * Maximum number of top groups before __other__.
