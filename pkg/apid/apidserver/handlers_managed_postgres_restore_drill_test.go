@@ -29,11 +29,14 @@ type restoreDrillAPIProvider struct {
 }
 
 func (p *restoreDrillAPIProvider) QueryReadOnly(_ context.Context, req managedpostgres.ReadOnlyQueryRequest) (managedpostgres.ReadOnlyQueryResult, error) {
-	if req.SQL == api.ManagedPostgresSchemaSQL {
+	if req.SQL == api.ManagedPostgresSchemaSQL || req.SQL == api.ManagedPostgresRelationSchemaSQL || req.SQL == api.ManagedPostgresMigrationSchemaSQL {
 		if p.schemaColumnType == "" {
 			return managedpostgres.ReadOnlyQueryResult{}, managedpostgres.ErrUnavailable
 		}
 		records := [][]string{{"schema", "", "public", ""}, {"relation", "orders", "", "r"}, {"column", "orders", "id", p.schemaColumnType}}
+		if req.SQL == api.ManagedPostgresMigrationSchemaSQL {
+			records = append(records, []string{"relation_identity", "orders", "", "12345"})
+		}
 		result := managedpostgres.ReadOnlyQueryResult{RowCount: len(records)}
 		for _, name := range []string{"kind", "relation", "name", "definition"} {
 			result.Columns = append(result.Columns, managedpostgres.QueryColumn{Name: name, Type: "text"})

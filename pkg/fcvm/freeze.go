@@ -65,6 +65,13 @@ type FreezeOptions struct {
 	// (ADR-20261205174347 §5). A squeeze that cannot run or fails is logged
 	// and the freeze goes on.
 	Squeeze bool
+	// DropCaches drops the guest's clean page cache before the squeeze
+	// (ADR-20261205174347 amendment 5). The squeeze presses a guest to drop
+	// its cache only when its free memory is below the balloon's target, so
+	// a lightly used session keeps all of it, and the part the compressed
+	// pool cannot shrink stays in memory. A drop that cannot run or fails is
+	// logged and the freeze goes on.
+	DropCaches bool
 }
 
 // FreezeReport describes one Freeze. Byte counts are the VM cgroup's charge
@@ -80,6 +87,14 @@ type FreezeReport struct {
 	SwappedBytes int64
 	// Squeeze is the balloon squeeze before the pause; zero without one.
 	Squeeze BalloonSqueeze
+	// DropCaches is the time the guest's cache drop took; zero without one.
+	DropCaches time.Duration
+}
+
+// vmCacheDropper is the optional VMM capability FreezeOptions.DropCaches
+// uses.
+type vmCacheDropper interface {
+	DropGuestCaches(ctx context.Context, l Lease) error
 }
 
 // vmSqueezer is the optional VMM capability FreezeOptions.Squeeze uses.
@@ -163,18 +178,27 @@ func (m *Manager) Freeze(ctx context.Context, instance string, opts FreezeOption
 		return FreezeReport{}, fmt.Errorf("freeze %s: %w", instance, err)
 	}
 	var squeeze BalloonSqueeze
+	var dropped time.Duration
+	if opts.DropCaches {
+		dropped = m.dropCachesBeforeFreeze(operationCtx, inst)
+		// A call that arrived during the drop does not also wait out the
+		// squeeze.
+		if m.forwardsInFlight(instance) {
+			return FreezeReport{DropCaches: dropped}, fmt.Errorf("freeze %s: %w", instance, ErrInstanceBusy)
+		}
+	}
 	if opts.Squeeze {
 		squeeze = m.squeezeBeforeFreeze(operationCtx, inst)
-		// The squeeze takes seconds; a forward that arrived meanwhile
-		// keeps the guest running.
-		if m.forwardsInFlight(instance) {
-			return FreezeReport{Squeeze: squeeze}, fmt.Errorf("freeze %s: %w", instance, ErrInstanceBusy)
-		}
+	}
+	// The squeeze takes seconds; a forward that arrived meanwhile keeps the
+	// guest running.
+	if opts.Squeeze && m.forwardsInFlight(instance) {
+		return FreezeReport{Squeeze: squeeze, DropCaches: dropped}, fmt.Errorf("freeze %s: %w", instance, ErrInstanceBusy)
 	}
 	// Last before the pause: a bridge with work keeps the guest running, and
 	// an idle one refuses new work from here on (instance_frozen).
 	if !m.freezeBridges(operationCtx, instance) {
-		return FreezeReport{Squeeze: squeeze}, fmt.Errorf("freeze %s: %w", instance, ErrInstanceBusy)
+		return FreezeReport{Squeeze: squeeze, DropCaches: dropped}, fmt.Errorf("freeze %s: %w", instance, ErrInstanceBusy)
 	}
 	// Every failure from here reopens the gates, even one whose resume fails:
 	// the instance is not marked frozen, so nothing else would reopen them.
@@ -190,7 +214,7 @@ func (m *Manager) Freeze(ctx context.Context, instance string, opts FreezeOption
 	m.cancelFrameworkReadyLoop(instance)
 
 	rep, pausedAt, err := m.pauseForFreeze(operationCtx, f, inst, opts)
-	rep.Squeeze = squeeze
+	rep.Squeeze, rep.DropCaches = squeeze, dropped
 	if err != nil {
 		return rep, errors.Join(fmt.Errorf("freeze %s: %w", instance, err), m.unfreeze(ctx, inst))
 	}
@@ -205,8 +229,57 @@ func (m *Manager) Freeze(ctx context.Context, instance string, opts FreezeOption
 		"after_bytes", rep.AfterBytes, "swapped_bytes", rep.SwappedBytes,
 		"squeeze_ms", rep.Squeeze.Took.Milliseconds(), "squeeze_target_mib", rep.Squeeze.TargetMiB,
 		"squeeze_reached_mib", rep.Squeeze.ReachedMiB, "squeeze_anon_before_bytes", rep.Squeeze.BeforeAnonBytes,
-		"squeeze_anon_after_bytes", rep.Squeeze.AfterAnonBytes)
+		"squeeze_anon_after_bytes", rep.Squeeze.AfterAnonBytes, "drop_caches_ms", rep.DropCaches.Milliseconds())
 	return rep, nil
+}
+
+// CompressFrozen compresses a frozen instance's memory into memory-only swap
+// and reports whether it was frozen; a running instance is left alone, where
+// Freeze with Reclaim would pause it. vmmd uses it for sandbox sessions
+// frozen while the node had memory to spare (ADR-20261205174347 amendment
+// 3). It fails with ErrCompressUnavailable on a host whose swap is not
+// memory-only, and with ErrInstanceBusy while another operation holds the
+// instance.
+func (m *Manager) CompressFrozen(ctx context.Context, instance string) (FreezeReport, bool, error) {
+	f, ok := m.vmm.(vmFreezer)
+	if !ok {
+		return FreezeReport{}, false, fmt.Errorf("compress %s: VMM cannot freeze", instance)
+	}
+	_, inst, flight, err := m.registerLiveInstanceFlight(ctx, instance)
+	if err != nil {
+		return FreezeReport{}, false, fmt.Errorf("compress %s: %w", instance, err)
+	}
+	defer m.finishInstanceFlight(instance, flight)
+	// The pass holds the instance for up to FreezeReclaimBudget. Publish the
+	// freeze gate for it, so a call that arrives meanwhile waits in
+	// AwaitFrozen and then thaws, instead of finding the instance busy.
+	gate, frozen := m.announceCompress(inst)
+	if !frozen {
+		return FreezeReport{}, false, nil
+	}
+	if gate != nil {
+		defer m.settleFreeze(inst, gate)
+	}
+	rep, err := m.compressFrozen(f, inst)
+	if err != nil {
+		return rep, true, fmt.Errorf("compress %s: %w", instance, err)
+	}
+	return rep, true, nil
+}
+
+// announceCompress reports whether inst is frozen and, when it is and no
+// other gate is up, publishes the gate AwaitFrozen waits on.
+func (m *Manager) announceCompress(inst *Instance) (gate chan struct{}, frozen bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !inst.Frozen {
+		return nil, false
+	}
+	if inst.freezing == nil {
+		gate = make(chan struct{})
+		inst.freezing = gate
+	}
+	return gate, true
 }
 
 // SqueezeRunning squeezes a running instance's balloon (ADR-20261205174347
@@ -246,6 +319,25 @@ func (m *Manager) squeezeBeforeFreeze(ctx context.Context, inst *Instance) Ballo
 		m.log.Warn("freeze: balloon squeeze failed", "instance", inst.Lease.Instance, "err", err)
 	}
 	return rep
+}
+
+// dropCachesBeforeFreeze drops the page cache of a guest about to be frozen
+// and returns how long that took. A VMM without the capability, a VM that is
+// not a sandbox session and a failed drop all leave the freeze to go on.
+func (m *Manager) dropCachesBeforeFreeze(ctx context.Context, inst *Instance) time.Duration {
+	d, ok := m.vmm.(vmCacheDropper)
+	if !ok {
+		return 0
+	}
+	started := time.Now()
+	switch err := d.DropGuestCaches(ctx, inst.Lease); {
+	case errors.Is(err, ErrDropCachesUnavailable):
+		m.log.Debug("freeze: guest cache drop unavailable", "instance", inst.Lease.Instance, "err", err)
+		return 0
+	case err != nil:
+		m.log.Warn("freeze: guest cache drop failed", "instance", inst.Lease.Instance, "err", err)
+	}
+	return time.Since(started)
 }
 
 // freezeRefusal names why an instance cannot be frozen, or returns "". Only
@@ -634,6 +726,10 @@ const (
 	reclaimChunkBytes = 16 << 20
 	reclaimBudget     = 2 * time.Second
 )
+
+// FreezeReclaimBudget is the longest one compression of a frozen instance
+// runs. A FreezeReport whose Reclaim reached it stopped with pages left.
+const FreezeReclaimBudget = reclaimBudget
 
 // procMeminfoPath is replaced in tests.
 var procMeminfoPath = "/proc/meminfo"

@@ -148,7 +148,10 @@ func (f *grantS3) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 type grantS3Granter struct {
-	s3    *grantS3
+	s3 *grantS3
+	// mu guards n and asked: a multipart upload asks for part grants from
+	// several goroutines.
+	mu    sync.Mutex
 	n     int
 	asked []storagegrant.Op
 }
@@ -159,9 +162,11 @@ func (g *grantS3Granter) GrantObjects(_ context.Context, reqs []storagegrant.Req
 		if err := r.Validate(); err != nil {
 			return nil, err
 		}
+		g.mu.Lock()
 		g.asked = append(g.asked, r.Op)
 		g.n++
 		token := strconv.Itoa(g.n)
+		g.mu.Unlock()
 		g.s3.mu.Lock()
 		g.s3.tokens[token] = r
 		g.s3.mu.Unlock()

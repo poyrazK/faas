@@ -104,7 +104,7 @@ These terms replace `ram_mb + 8` for a session, behind schedd `FAAS_SCHEDD_SANDB
 
 | Session state | Charge |
 |---|---|
-| sampled (running, frozen or compressed) | max(anon + shmem + file_mapped + zswap pool bytes of its VM cgroup, `SandboxChargeFloorMB`) + 8 MB. file_mapped is the guest memory a VM restored from a snapshot has read but not written: the restore maps the snapshot file privately. |
+| sampled (running, frozen or compressed) | max(anon + shmem + file_mapped + zswap pool bytes of its VM cgroup, `SandboxChargeFloorMB`) + 8 MB; amendment 4 also counts unmapped swap cache. file_mapped is the guest memory a VM restored from a snapshot has read but not written: the restore maps the snapshot file privately. |
 | admitted, no sample yet | `SandboxStartChargeMB` + 8 MB |
 
 The charge is capped at `ram_mb` + 8 MB.
@@ -304,3 +304,80 @@ A schedd charging sessions on a peer node uses the published charges, if `vm_cha
 - **Rollback.** An older vmmd does not look in the slice. Before rolling vmmd back past this release, turn the switch off and let the sessions in the slice end.
 - **Flat tenant cgroups.** With them on, the switch has no effect: the slice would compete with per-VM weights (`ram_mb / 16`, thousands on a full host), and both its weights would need resizing first.
 - `TestSandboxSliceWeightsMatchAPI` keeps the unit's `CPUWeight=2` and the role's plan sub-slice default equal to the `pkg/api` constants.
+
+## Amendment 3 (2026-12-20): reclaim only above a watermark
+
+**Finding.** §5.2 left "compress only above `SandboxCompressWatermarkPercent`" as a later step, and #8481 squeezes and compresses on every sandbox freeze. Production (bhs-3, 13 h, 21 sessions, 2026-12-20) paid that on a node whose tenant memory was 97% free: 2 GB sessions hit the 3 s squeeze cap and then spent 1.5–2.0 s in `memory.reclaim`.
+
+Measured on the test host (`TestMetalSandboxFreezeReclaimBench`, Firecracker 1.17, guest kernel 6.18.54, zswap zstd, memory-only swap; a nested KVM guest shared with other work, so modes were interleaved and only the comparison holds; n=5, median (min–max)):
+
+| | pause only | squeeze + reclaim |
+|---|---|---|
+| 1 GB session: freeze | 2 ms (2–3) | 2698 ms (2453–3104) |
+| host CPU per freeze | 1 ms | 2311 ms (2166–2822) |
+| charge after | 430 MB | 18 MB |
+| first request after thaw | 3 ms (2–4) | 119 ms (105–133) |
+| re-read of the workspace after thaw | 3 ms (3–4) | 645 ms (599–667) |
+| guest CPU for the thaw | 55 ms | 702 ms |
+| 2 GB session: freeze | 2 ms (2–5) | 3383 ms (2759–3491) |
+| charge after | 495 MB | 18 MB |
+| first request after thaw | 5 ms (3–8) | 123 ms (111–201) |
+
+Reclaiming anon pages only (`swappiness=200`), to keep the drive's host page cache, was no better: 1 GB 986 ms (714–3115), 2 GB 2653 ms (2000–3055). The time is compression, not page cache.
+
+**Decision.** `FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT` (vmmd; group_vars `vmmd_sandbox_reclaim_watermark_percent`, 0..`api.SandboxReclaimWatermarkPercentMax` = 80). With it above 0, vmmd squeezes and compresses sessions only while `faas-tenant.slice`'s charged memory (anon + shmem + file_mapped + zswap from its `memory.stat`, §4's charge for the whole slice) is at least that percent of the node's admission ceiling.
+- Below the watermark a freeze only pauses the guest, and running sessions are not squeezed every `SandboxRunningSqueezeSec`.
+- A session frozen below the watermark is remembered. Each session's squeeze tick checks the watermark, and once the node is above it the session is compressed where it sits, still frozen (`Manager.CompressFrozen`; a session that thawed meanwhile is left alone).
+  - A paused guest cannot be squeezed, so it keeps its page cache and one pass stops at the 2 s reclaim budget: measured on the same host, a worked 1 GB session went from 428 to 64 MB (59–71) and a 2 GB one from 497 to 122 MB (46–137), against 18 MB with the squeeze. A pass that used its whole budget is followed by another at the next tick, up to 4 passes per freeze, so a session whose memory does not compress stops costing CPU.
+  - Its first request after the thaw took 94–111 ms and the workspace re-read 28 ms, against 113 ms and 400–650 ms after a squeeze: the guest's own page cache came back from zswap instead of from the drive.
+- The slice's `memory.stat` unreadable, or no admission ceiling, reclaims as before.
+- 0 keeps #8481's behaviour: reclaim on every freeze. It is the default in code and in group_vars; 60 (`SandboxCompressWatermarkPercent` in §5.2's table) is the proposed value and setting it is the owner's call.
+
+**What it costs.** Below the watermark a frozen session is charged its working size (430–495 MB above, against 18 MB), so the node reaches the watermark with fewer sessions. From there each idle session gets its first compression within one squeeze tick (`SandboxRunningSqueezeSec`, 120 s), and ends larger than a squeezed one (64–122 MB against 18 MB after one pass). The 90% stop for new sessions (§4) and the pressure pause above `SandboxPressurePauseWatermarkPercent` are unchanged; the cap at 80 keeps the reclaim ahead of both.
+
+**Rejected (amendment 3).**
+- A lower squeeze target (host-backed pages instead of `MemAvailable`): the squeeze is 0.3–0.6 s of the 2.7–3.4 s; the compression is the rest.
+- Anon-only reclaim: measured above, no gain.
+- Compressing in the background right after every freeze: the same CPU, spent on a node with nothing to gain from it.
+
+**Known gap (amendment 3), to close before the watermark is set above 0.** The compression still owed to a session frozen below the watermark is kept in memory by that session's `RunSandbox` stream. If the stream ends or vmmd restarts before the node rises above the watermark, the session stays uncompressed, and charged at its working size, until its next freeze. The fix is a pass over frozen sessions owned by the manager instead of by each stream.
+
+## Amendment 4 (2026-12-20): the charge counts swap cache the compressed pool refused
+
+**Context.** The tenant slice's swap is memory only (`memory.zswap.writeback=0`). A page zswap cannot shrink (a downloaded archive, an image, random bytes in the guest's page cache) is refused by the pool, and with no device to write it to it stays in memory as swap cache: unmapped, so `memory.stat`'s `anon` does not count it, and not in `zswap` either. §4's charge, anon + shmem + file_mapped + zswap, therefore read a frozen session as lighter than it was, and measured admission (ADR-909) admitted against the lower figure.
+
+Measured on the test host (`TestMetalSandboxFreezeReclaimBench`, `FAAS_TEST_SANDBOX_BENCH_WORK=light`: a 1 GB session that cached a 100 MB file of random bytes, frozen with squeeze and reclaim): §4's sum 20 MB; `memory.current` 129 MB, of which `inactive_anon` and `swapcached` 100 MB; nothing written to a swap device. On production (bhs-3, the same day) a session read 35 MB by §4's sum and held 56 MB, and a test session that cached the same file froze to about 150 MB in vmmd's own log.
+
+The squeeze does not remove such pages when the guest has free memory to spare: the balloon's target is `MemAvailable` less the headroom, and a guest whose free memory alone covers it is never pressed to drop its page cache.
+
+**Decision.** A VM's anonymous and shmem pages are the larger of `anon + shmem` and `active_anon + inactive_anon`; the charge is that plus `file_mapped` plus the zswap pool (`leakcheck.StatCharge`, used for each VM's charge and for amendment 3's watermark). The anon LRU lists hold every anonymous, shmem and swap cache page once, mapped or not; the larger of the two is taken because pages a reclaim pass has isolated are briefly on neither list. A running VM reads as before.
+
+**What it costs.** Frozen sessions that hold incompressible data are charged what they hold, so a node admits fewer of them than it did on paper. No plan limit, bill or metric name changes.
+
+## Amendment 5 (2026-12-20): drop the guest's page cache before the squeeze
+
+**Context.** Amendment 4 charges a frozen session the incompressible cache it holds; this removes it. The squeeze presses a guest to drop its page cache only when its free memory is below the balloon's target (`MemAvailable` less the headroom), so a lightly used session keeps all of its cache through the freeze.
+
+Measured on production (bhs-2, one 1 GB session, a 100 MB file of random bytes cached, five idle freezes each way, alternating; the cache was dropped per file from inside the guest):
+
+| | cache kept | cache dropped | warm |
+|---|---|---|---|
+| frozen `memory.current` | 149–162 MB | 38–51 MB | |
+| reclaim | 2.1–2.3 s | 0.45–0.55 s | |
+| `node -e 0` after the thaw | 82–153 ms | 148–178 ms | 20–28 ms |
+| re-read of the file after the thaw | 9–24 ms | 46–49 ms | 1.2–1.8 ms |
+| a process spawn after the thaw | 1.9–3.4 ms | 2.5–2.8 ms | 0.5–0.7 ms |
+
+On the test host the same session froze to 25 MB in place of 129 MB, and its re-read took about 540 ms in place of 11–14 ms: nested virtualization overstates the cost.
+
+**Decision.** `FAAS_SANDBOX_FREEZE_DROP_CACHES` (vmmd; group_vars `vmmd_sandbox_freeze_drop_caches`, off). With it on, a freeze that squeezes and compresses first writes 1 to the guest's `/proc/sys/vm/drop_caches`, as root over the session's sandbox port (`FreezeOptions.DropCaches`, `JailerVMM.DropGuestCaches`).
+- It runs only on a freeze that reclaims, so with amendment 3's watermark set the cache is dropped only while the node is above it.
+- A `sync` runs first, for at most 2 s. Only clean pages can be dropped, and a file written shortly before the session went idle is still dirty at the freeze (the guest's flusher writes pages 30 s old, every 5 s): without the sync a session on the test host that had just written a 100 MB file kept 97 of its 121 MB. The sync is bounded because one over much dirty data could outlast the freeze; what it has not written by then stays cached.
+- The sync and the drop together have 3 s. A drop that fails or times out is logged and the freeze goes on with the cache kept; a call that arrives meanwhile refuses the freeze, as during the squeeze.
+- Only sandbox session guests: an app VM has no sandbox port. The running-session squeeze (§5.1) does not drop caches.
+
+**What it costs.** The session's first file reads after a thaw come from its drives again: about 70 ms on a first `node` start and about 30 ms per 100 MB re-read in the table above. Turning it on is the owner's call.
+
+**Rejected (amendment 5).**
+- A smaller squeeze headroom: 16, 32 and 64 MiB all froze a worked session to 17 MB on the test host; the headroom is not what keeps the cache.
+- Reading swapped memory back at the thaw, to pay for the drop's reads in advance: it made the first call slower (171–204 ms against 113 ms on the test host).
