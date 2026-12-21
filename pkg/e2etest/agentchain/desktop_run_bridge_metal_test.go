@@ -7,7 +7,7 @@
 // environment), and the bridge stands in for outboundd's model call: the
 // request desktoprun.Request builds, sent to Anthropic's Messages API with
 // FAAS_E2E_ANTHROPIC_API_KEY instead of through the AI gateway.
-// scripts/agent-eval/desktop_eval.py --variants run,run-batch uses it.
+// scripts/agent-eval/desktop_eval.py --variants run uses it.
 package agentchain_test
 
 import (
@@ -116,11 +116,13 @@ type desktopRunEvalRequest struct {
 	Goal      string `json:"goal"`
 	Model     string `json:"model"`
 	MaxSteps  int    `json:"max_steps"`
-	Batch     bool   `json:"batch"`
 	TimeoutS  int    `json:"timeout_s"`
 	// Script, when set, stands in for the model: each entry is one turn's
 	// tool calls (computer toolset members), then the run answers.
 	Script [][]scriptedCall `json:"script,omitempty"`
+	// OpenAIScript stands in for an OpenAI model (amendment 3): each entry
+	// is one turn's Responses output items, stored unchanged.
+	OpenAIScript []json.RawMessage `json:"openai_script,omitempty"`
 }
 
 type scriptedCall struct {
@@ -153,13 +155,13 @@ type desktopRunEvalResult struct {
 func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequest) (desktopRunEvalResult, error) {
 	res := desktopRunEvalResult{AgentdSteps: os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS") == "1"}
 	key := os.Getenv("FAAS_E2E_ANTHROPIC_API_KEY")
-	if key == "" && req.Script == nil {
+	if key == "" && req.Script == nil && req.OpenAIScript == nil {
 		return res, errors.New("set FAAS_E2E_ANTHROPIC_API_KEY for hosted runs")
 	}
 	if req.Model == "" {
 		req.Model = "scripted"
 	}
-	if req.Goal == "" && req.Script != nil {
+	if req.Goal == "" && (req.Script != nil || req.OpenAIScript != nil) {
 		req.Goal = "scripted run"
 	}
 	if req.MaxSteps <= 0 {
@@ -203,10 +205,12 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 			res.ActS = append(res.ActS, time.Since(acting).Seconds())
 		}
 		called := time.Now()
-		if req.Script != nil {
+		if req.OpenAIScript != nil {
+			err = scriptedOpenAIDesktopRunTurn(ctx, d.agents, c, req.OpenAIScript)
+		} else if req.Script != nil {
 			err = scriptedDesktopRunTurn(ctx, d.agents, c, req.Script)
 		} else {
-			err = thinkDesktopRun(ctx, d.agents, key, c, req.Batch)
+			err = thinkDesktopRun(ctx, d.agents, key, c)
 		}
 		res.ModelS += time.Since(called).Seconds()
 		if err != nil {
@@ -238,12 +242,12 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 
 // thinkDesktopRun is one model turn of a claimed run, as outboundd's worker
 // takes it (pkg/outbound think), without the AI gateway.
-func thinkDesktopRun(ctx context.Context, store *agentstore.Store, key string, c agentstore.ClaimedSandboxDesktopRun, batch bool) error {
+func thinkDesktopRun(ctx context.Context, store *agentstore.Store, key string, c agentstore.ClaimedSandboxDesktopRun) error {
 	steps, err := store.SandboxDesktopRunSteps(ctx, c.ID)
 	if err != nil {
 		return err
 	}
-	in := desktoprun.Input{Model: c.Model, Goal: c.Goal, Batch: batch}
+	in := desktoprun.Input{Model: c.Model, Goal: c.Goal}
 	for _, st := range steps {
 		step := desktoprun.Step{Content: st.Content}
 		for _, r := range st.Results {
@@ -314,6 +318,102 @@ func scriptedDesktopRunTurn(ctx context.Context, store *agentstore.Store, c agen
 	c.Steps = len(steps)
 	_, err = store.RecordSandboxDesktopRunTurn(ctx, c, agentstore.SandboxDesktopRunTurn{Content: content})
 	return err
+}
+
+// scriptedOpenAIDesktopRunTurn stores the OpenAI script's next turn, or
+// answers once the script is done.
+func scriptedOpenAIDesktopRunTurn(ctx context.Context, store *agentstore.Store, c agentstore.ClaimedSandboxDesktopRun, script []json.RawMessage) error {
+	steps, err := store.SandboxDesktopRunSteps(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	if len(steps) >= len(script) {
+		answer := "scripted"
+		_, err := store.FinishClaimedSandboxDesktopRun(ctx, c, agentstore.SandboxDesktopRunOutcome{Answer: &answer})
+		return err
+	}
+	c.Steps = len(steps)
+	_, err = store.RecordSandboxDesktopRunTurn(ctx, c, agentstore.SandboxDesktopRunTurn{Content: script[len(steps)]})
+	return err
+}
+
+// runScriptedOpenAIDesktopRun is a hosted run with scripted OpenAI turns
+// (ADR-20261215080439 amendment 3): agentd acts on computer_call actions,
+// a call whose action fails still answers with the screen, and the
+// Responses request built from the stored results carries every call's
+// screenshot and the failure.
+func runScriptedOpenAIDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
+	t.Helper()
+	session, err := openAPIDesktop(ctx, d, "1280x800")
+	if err != nil {
+		t.Fatalf("open an API desktop: %v", err)
+	}
+	defer func() { _, _ = d.http(ctx, http.MethodDelete, "/v1/sandboxes/"+session, nil, http.StatusOK) }()
+	if res, err := desktopStoreAction(ctx, d, session, "terminal-openai", "desktop_launch", agentstore.SandboxActionArgs{App: "xfce4-terminal"}); err != nil ||
+		res.ExitCode == nil || *res.ExitCode != 0 {
+		t.Fatalf("start a terminal: %v %+v", err, res)
+	}
+	script := []json.RawMessage{
+		json.RawMessage(`[{"type":"reasoning","id":"rs_0","summary":[],"encrypted_content":"e0"},
+			{"type":"computer_call","id":"cu_0","call_id":"c0","pending_safety_checks":[],"actions":[{"type":"screenshot"}]}]`),
+		json.RawMessage(`[{"type":"computer_call","id":"cu_1","call_id":"c1","pending_safety_checks":[],"actions":[
+			{"type":"move","x":640,"y":400},
+			{"type":"type","text":"echo openai-ok > /tmp/run-openai-check"},
+			{"type":"keypress","keys":["ENTER"]}]}]`),
+		json.RawMessage(`[{"type":"computer_call","id":"cu_2","call_id":"c2","pending_safety_checks":[],"actions":[
+			{"type":"click","button":"left","x":5000,"y":10},
+			{"type":"type","text":"echo never >> /tmp/run-openai-check"}]}]`),
+	}
+	res, err := driveDesktopRun(ctx, d, desktopRunEvalRequest{SessionID: session, OpenAIScript: script, TimeoutS: 300})
+	if err != nil || res.State != api.SandboxDesktopRunSucceeded {
+		t.Fatalf("scripted OpenAI run: %v %+v", err, res)
+	}
+	steps, err := d.agents.SandboxDesktopRunSteps(ctx, res.RunID)
+	if err != nil || len(steps) != len(script) {
+		t.Fatalf("run steps: %v (%d)", err, len(steps))
+	}
+	in := desktoprun.Input{Model: "scripted", Goal: "scripted run"}
+	for i, st := range steps {
+		step := desktoprun.Step{Content: st.Content}
+		var shot bool
+		for _, r := range st.Results {
+			// Steps keep screenshots by reference; the worker's claim reads
+			// them in. A stand-in image marks one that exists.
+			image := ""
+			if r.ShotSeq != 0 {
+				image = "SHOT"
+			}
+			step.Results = append(step.Results, desktoprun.Result{ToolUseID: r.ToolUseID, Toolset: r.Toolset, IsError: r.IsError, Text: r.Text, Image: image})
+			if strings.HasSuffix(r.ToolUseID, "#shot") {
+				shot = r.ShotSeq != 0 && !r.IsError
+			}
+			if i < 2 && r.IsError {
+				t.Errorf("step %d %s %s failed: %s", i, r.ToolUseID, r.Member, r.Text)
+			}
+		}
+		if !shot {
+			t.Errorf("step %d's computer_call got no screen: %+v", i, st.Results)
+		}
+		in.Steps = append(in.Steps, step)
+	}
+	last := steps[2].Results
+	if len(last) != 3 || !last[0].IsError || last[1].Text != desktoprun.NotExecuted {
+		t.Errorf("the failed call answered %+v", last)
+	}
+	body, err := desktoprun.OpenAIRequest(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(body), `"type":"computer_call_output"`); n != 3 || !strings.Contains(string(body), "An action failed") ||
+		strings.Count(string(body), "base64,SHOT") != 3 ||
+		!strings.Contains(string(body), `"encrypted_content":"e0"`) {
+		t.Errorf("the Responses request has %d computer_call_output items: %.2000s", n, body)
+	}
+	got, err := d.exec(ctx, session, []string{"cat", "/tmp/run-openai-check"}, false, false, 20*time.Second)
+	if err != nil || got.Stdout != "openai-ok\n" {
+		t.Fatalf("the typed command did not run once: %v %q", err, got.Stdout)
+	}
+	t.Logf("scripted OpenAI run, agentd steps %t: %d actions, %.1f s in all", res.AgentdSteps, res.Actions, res.AgentS)
 }
 
 // anthropicMessages posts one Messages request.

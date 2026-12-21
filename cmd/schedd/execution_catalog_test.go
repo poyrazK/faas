@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/imagechain"
@@ -115,4 +116,103 @@ func TestExecutionArtifactCatalogNeedsKernelDigest(t *testing.T) {
 			t.Fatalf("kernel digest %q accepted", bad)
 		}
 	}
+}
+
+type fakeNodeBases struct {
+	calls int
+	base  sched.ExecutionBase
+	err   error
+	node  string
+}
+
+func (f *fakeNodeBases) DescribeExecutionBase(_ context.Context, nodeID, _ string) (sched.ExecutionBase, error) {
+	f.calls++
+	f.node = nodeID
+	return f.base, f.err
+}
+
+// ADR-171 amendment 7: production 2026-12-21, rc.415 beside rc.416. The
+// current producer named the other node's node24 base, so every template
+// capture on this node failed the backing check and every run cold booted.
+func TestExecutionArtifactCatalogKeysByTheBaseThisNodeBoots(t *testing.T) {
+	kernel, fleet, fleetInit := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	local, localInit := strings.Repeat("d", 64), strings.Repeat("e", 64)
+	key := "base/runner-node24-" + runtime.GOARCH + ".ext4"
+	env := map[string]string{executionKernelDigestEnv: kernel}
+	shape := api.ExecutionSnapshotShape{Runtime: api.ExecutionRuntimeNode24, MemoryMB: 128, EphemeralDiskMB: 64}
+	newCatalog := func(t *testing.T, bases nodeExecutionBases) *executionArtifactCatalog {
+		t.Helper()
+		c, err := newExecutionArtifactCatalog(fakeBaseProducers{key: catalogProducer(key, fleet, fleetInit)}, "1.17.0", func(k string) string { return env[k] }, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.withNodeBases(bases, "bhs-3")
+	}
+
+	t.Run("node_base_wins_over_the_fleet_producer", func(t *testing.T) {
+		bases := &fakeNodeBases{base: sched.ExecutionBase{BaseDigest: "sha256:" + strings.ToUpper(local), GuestInitDigest: localInit}}
+		got, err := newCatalog(t, bases).resolve(context.Background(), api.ExecutionRuntimeNode24, shape)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.BaseImageDigest != local || got.GuestExecutorDigest != localInit || got.BaseKey != key {
+			t.Fatalf("artifacts = %+v, want this node's base %s / guest-init %s", got, local, localInit)
+		}
+		if bases.node != "bhs-3" {
+			t.Fatalf("asked node %q, want this node", bases.node)
+		}
+	})
+	t.Run("answers_are_cached_for_claims", func(t *testing.T) {
+		bases := &fakeNodeBases{base: sched.ExecutionBase{BaseDigest: local, GuestInitDigest: localInit}}
+		c := newCatalog(t, bases)
+		now := time.Unix(1_000, 0)
+		c.now = func() time.Time { return now }
+		for range 3 {
+			if _, err := c.resolve(context.Background(), api.ExecutionRuntimeNode24, shape); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if bases.calls != 1 {
+			t.Fatalf("vmmd asked %d times within the TTL, want 1", bases.calls)
+		}
+		now = now.Add(nodeExecutionBaseTTL)
+		if _, err := c.resolve(context.Background(), api.ExecutionRuntimeNode24, shape); err != nil {
+			t.Fatal(err)
+		}
+		if bases.calls != 2 {
+			t.Fatalf("vmmd asked %d times after the TTL, want 2", bases.calls)
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		base sched.ExecutionBase
+		err  error
+	}{
+		{"older_vmmd_keeps_the_producer", sched.ExecutionBase{}, errors.New("rpc error: code = Unimplemented")},
+		{"unadopted_base_keeps_the_producer", sched.ExecutionBase{}, errors.New("rpc error: code = FailedPrecondition")},
+		{"malformed_answer_keeps_the_producer", sched.ExecutionBase{BaseDigest: "nothex", GuestInitDigest: localInit}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bases := &fakeNodeBases{base: tc.base, err: tc.err}
+			c := newCatalog(t, bases)
+			got, err := c.resolve(context.Background(), api.ExecutionRuntimeNode24, shape)
+			if err != nil {
+				t.Fatalf("a node that cannot name its base must not fail the run: %v", err)
+			}
+			if got.BaseImageDigest != fleet || got.GuestExecutorDigest != fleetInit {
+				t.Fatalf("artifacts = %+v, want the fleet producer", got)
+			}
+			if _, err := c.resolve(context.Background(), api.ExecutionRuntimeNode24, shape); err != nil || bases.calls != 1 {
+				t.Fatalf("failure not cached: calls=%d err=%v", bases.calls, err)
+			}
+		})
+	}
+	t.Run("no_node_id_keeps_the_producer", func(t *testing.T) {
+		bases := &fakeNodeBases{base: sched.ExecutionBase{BaseDigest: local, GuestInitDigest: localInit}}
+		c, _ := newExecutionArtifactCatalog(fakeBaseProducers{key: catalogProducer(key, fleet, fleetInit)}, "1.17.0", func(k string) string { return env[k] }, nil)
+		got, err := c.withNodeBases(bases, " ").resolve(context.Background(), api.ExecutionRuntimeNode24, shape)
+		if err != nil || got.BaseImageDigest != fleet || bases.calls != 0 {
+			t.Fatalf("artifacts = %+v, calls=%d, err=%v", got, bases.calls, err)
+		}
+	})
 }

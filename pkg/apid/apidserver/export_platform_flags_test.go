@@ -223,3 +223,14 @@ func (r *server) IssueSlackSettingRefused(kind string, acct state.Account, app s
 	}
 	return w.Code, w.Body.String()
 }
+
+// WaitImageBases drains background image-base saves, so a test's spool
+// TempDir is not removed while a save still writes into it.
+func (r *server) WaitImageBases() {
+	r.imageBasesMu.Lock()
+	store := r.imageBases
+	r.imageBasesMu.Unlock()
+	if store != nil {
+		store.Wait()
+	}
+}

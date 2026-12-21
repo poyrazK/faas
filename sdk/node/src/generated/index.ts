@@ -100,6 +100,7 @@ export type { AgentGitHubActionsTrustResponse } from './models/AgentGitHubAction
 export type { AgentHumanAnswer } from './models/AgentHumanAnswer.js';
 export type { AgentHumanInput } from './models/AgentHumanInput.js';
 export type { AgentLimitValue } from './models/AgentLimitValue.js';
+export type { AgentMCPOAuthBinding } from './models/AgentMCPOAuthBinding.js';
 export type { AgentUndoItem } from './models/AgentUndoItem.js';
 export type { AgentUndoPlan } from './models/AgentUndoPlan.js';
 export type { AgentUndoRequest } from './models/AgentUndoRequest.js';
@@ -833,6 +834,7 @@ export type { CreateScenarioObjectsRequest } from './models/CreateScenarioObject
 export type { CreateScenarioPostgresRequest } from './models/CreateScenarioPostgresRequest.js';
 export type { CreateSecretGroupLinkRequest } from './models/CreateSecretGroupLinkRequest.js';
 export type { CreateSecretGroupRequest } from './models/CreateSecretGroupRequest.js';
+export type { CreateSecretSyncRequest } from './models/CreateSecretSyncRequest.js';
 export type { CreateSLORequest } from './models/CreateSLORequest.js';
 export type { CreateStatementInvoiceRequest } from './models/CreateStatementInvoiceRequest.js';
 export type { CreateSupportTicketRequest } from './models/CreateSupportTicketRequest.js';
@@ -1131,6 +1133,7 @@ export type { DeploymentSummaryResponse } from './models/DeploymentSummaryRespon
 export type { DeploymentWorkerDrainStatus } from './models/DeploymentWorkerDrainStatus.js';
 export type { DeployTokenResponse } from './models/DeployTokenResponse.js';
 export type { DetachEnvironmentGitSourceRequest } from './models/DetachEnvironmentGitSourceRequest.js';
+export type { DetachSecretSyncKeyRequest } from './models/DetachSecretSyncKeyRequest.js';
 export type { DevBridgeActivity } from './models/DevBridgeActivity.js';
 export type { DevBridgeCredentials } from './models/DevBridgeCredentials.js';
 export type { DevBridgeDependency } from './models/DevBridgeDependency.js';
@@ -4220,6 +4223,8 @@ export type { RequestAnalyticsDependencyDeploymentObservation } from './models/R
 export type { RequestAnalyticsDeploymentCost } from './models/RequestAnalyticsDeploymentCost.js';
 export type { RequestAnalyticsDeploymentCostBreakdown } from './models/RequestAnalyticsDeploymentCostBreakdown.js';
 export type { RequestAnalyticsGroup } from './models/RequestAnalyticsGroup.js';
+export type { RequestAnalyticsGroupPrevious } from './models/RequestAnalyticsGroupPrevious.js';
+export type { RequestAnalyticsPreviousPeriod } from './models/RequestAnalyticsPreviousPeriod.js';
 export type { RequestAnalyticsResponse } from './models/RequestAnalyticsResponse.js';
 export type { RequestAnalyticsRoute } from './models/RequestAnalyticsRoute.js';
 export type { RequestAnalyticsRouteDeploymentObservation } from './models/RequestAnalyticsRouteDeploymentObservation.js';
@@ -4496,6 +4501,7 @@ export type { RunControlCapabilities } from './models/RunControlCapabilities.js'
 export type { RunHistoryEntry } from './models/RunHistoryEntry.js';
 export type { RunHistoryResponse } from './models/RunHistoryResponse.js';
 export type { RunManagedPostgresRestoreDrillScheduleRequest } from './models/RunManagedPostgresRestoreDrillScheduleRequest.js';
+export type { RunSecretSyncRequest } from './models/RunSecretSyncRequest.js';
 export type { RunStoredWorkflowTestsRequest } from './models/RunStoredWorkflowTestsRequest.js';
 export type { RuntimeConfigRestartStatusResponse } from './models/RuntimeConfigRestartStatusResponse.js';
 export type { RuntimePolicyComponentStatus } from './models/RuntimePolicyComponentStatus.js';
@@ -4622,6 +4628,11 @@ export type { SecretRotationReportResponse } from './models/SecretRotationReport
 export type { SecretRotationTarget } from './models/SecretRotationTarget.js';
 export type { SecretRuntimeReloadObservation } from './models/SecretRuntimeReloadObservation.js';
 export type { SecretScanResult } from './models/SecretScanResult.js';
+export type { SecretSync } from './models/SecretSync.js';
+export type { SecretSyncPlan } from './models/SecretSyncPlan.js';
+export type { SecretSyncResponse } from './models/SecretSyncResponse.js';
+export type { SecretSyncsResponse } from './models/SecretSyncsResponse.js';
+export type { SecretSyncTarget } from './models/SecretSyncTarget.js';
 export type { SecurityActivityEvent } from './models/SecurityActivityEvent.js';
 export type { SecurityActivityResponse } from './models/SecurityActivityResponse.js';
 export type { SecurityQuarantineRecoveryRequest } from './models/SecurityQuarantineRecoveryRequest.js';
@@ -4717,6 +4728,7 @@ export type { SetRunAttributionBindingRequest } from './models/SetRunAttribution
 export type { SetRunBudgetRequest } from './models/SetRunBudgetRequest.js';
 export type { SetSecretGroupValueRequest } from './models/SetSecretGroupValueRequest.js';
 export type { SetSecretRotationPolicyRequest } from './models/SetSecretRotationPolicyRequest.js';
+export type { SetSecretSyncTokenRequest } from './models/SetSecretSyncTokenRequest.js';
 export type { SetServiceWakeAheadRequest } from './models/SetServiceWakeAheadRequest.js';
 export type { SetStoredWorkflowEnabledRequest } from './models/SetStoredWorkflowEnabledRequest.js';
 export type { SetStoredWorkflowFailurePolicyRequest } from './models/SetStoredWorkflowFailurePolicyRequest.js';

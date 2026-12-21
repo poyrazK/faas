@@ -36,7 +36,7 @@ const DEFAULT_ATTEMPT_SECONDS = 20;
 export interface DesktopToolOptions {
   /** The desktop sandbox session the runs use (gregale_create_sandbox preset desktop). */
   sandboxId: string;
-  /** One of the account's Anthropic AI gateway integrations; the run's model is called through it. */
+  /** One of the account's Anthropic or OpenAI AI gateway integrations; the run's model is called through it. */
   integrationId: string;
   /** A model that takes the computer toolset, such as claude-sonnet-5-5. */
   model: string;

@@ -862,6 +862,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		ctx = state.WithBackgroundWork(ctx)
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCronActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runJobPrefixLister(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretSyncLoop(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresChangesActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEventSubscriptionActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSafeProjectReleaseWorker(ctx) })
@@ -1118,7 +1119,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 			srv.logArchive = archiveClient
 			srv.analyticsArchive = archiveClient
 		}
-		reportLogArchiveEnabled(srv, archiveClient != nil)
+		reportLogArchiveEnabled(srv, archiveClient != nil &&
+			logArchiveBucketReachable(ctx, archiveClient, archiveCfg.Bucket, log))
 		// After the archive client is set: the attacher reads it once.
 		startRuntimeIssueEvidence(ctx, srv, log)
 		startFeatureFlagAutoAdvancer(ctx, srv, log)

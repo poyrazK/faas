@@ -3820,3 +3820,11 @@ var RenderIssueDetail = renderIssueDetail
 
 // RenderProjectEnvironmentCloneOperation prints a clone's receipt.
 var RenderProjectEnvironmentCloneOperation = renderProjectEnvironmentCloneOperation
+
+// PageLoadProblem exposes pageLoadProblem (the browser's page-load failure
+// classification) to package main_test.
+var PageLoadProblem = pageLoadProblem
+var HumanControlProblem = humanControlProblem
+
+// PrintSandboxSession exposes the session get text printer.
+var PrintSandboxSession = printSandboxSession

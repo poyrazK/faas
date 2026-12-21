@@ -256,13 +256,16 @@ type MemStore struct {
 	spendCapNotices     map[string]spendCapMemoryNotice
 	// totpLastSteps is each account's last accepted TOTP step
 	// (AcceptTOTPStep), created on first use.
-	totpLastSteps                        map[string]int64
-	migrationContracts                   map[string]projectMigrationContract
-	projectCanaries                      map[string]projectCanaryRecord
-	workerReleasePins                    map[string]projectWorkerReleasePin
-	workerJobEvidence                    map[string]projectWorkerJobObservation
-	projectSubmissions                   map[string]projectSubmissionEntry
-	projectReleaseAdditions              map[string]projectReleaseAdditionRecord
+	totpLastSteps           map[string]int64
+	migrationContracts      map[string]projectMigrationContract
+	projectCanaries         map[string]projectCanaryRecord
+	workerReleasePins       map[string]projectWorkerReleasePin
+	workerJobEvidence       map[string]projectWorkerJobObservation
+	projectSubmissions      map[string]projectSubmissionEntry
+	projectReleaseAdditions map[string]projectReleaseAdditionRecord
+	// projectPendingMembers maps a pending member's app ID to its project
+	// (ADR-20261219113705 slice 2).
+	projectPendingMembers                map[string]string
 	releaseWorkerDrains                  map[string]bool
 	releaseWorkerCandidates              map[string]string
 	releaseSecretBundles                 map[string]releaseSecretBundle
@@ -1760,8 +1763,12 @@ type MemStore struct {
 	// projectEnvironmentSecretAges remembers, per key, when each value it
 	// held was first set (value hash → time), as the version table does in
 	// Postgres (ADR-20261205144951).
-	projectEnvironmentSecretAges         map[string]map[string]time.Time
-	secretGroups                         map[string]SecretGroup
+	projectEnvironmentSecretAges map[string]map[string]time.Time
+	secretGroups                 map[string]SecretGroup
+	// Secret syncs, their run leases and the keys each owns (ADR-20261218082208).
+	secretSyncs                          map[string]SecretSync
+	secretSyncLeases                     map[string]memSecretSyncLease
+	secretSyncKeys                       map[memSecretSyncKeyRef]memSecretSyncKey
 	secretGroupValues                    map[string]SecretGroupValue
 	secretRotationPolicies               map[string]SecretRotationPolicy
 	secretRotationDigestClaims           map[string]time.Time
@@ -5876,6 +5883,8 @@ func (m *MemStore) createAppIfUnderQuotaLocked(ctx context.Context, app App, lim
 			return App{}, ErrConflict
 		}
 	}
+	app.allowManagedProject = managedProjectAdditionsAllowed(ctx)
+	pendingMember := app.AddToProject && m.projectManagedLocked(app.ProjectID)
 	app, err := m.prepareAppIfUnderQuotaLocked(app, limits, m.apps)
 	if err != nil {
 		return App{}, err
@@ -5889,6 +5898,9 @@ func (m *MemStore) createAppIfUnderQuotaLocked(ctx context.Context, app App, lim
 	m.ensureServiceAddressIndexLocked(&app)
 	app = m.recordAPISandboxAppLocked(app)
 	m.apps[app.ID] = app
+	if pendingMember {
+		m.recordPendingMemberLocked(app.ID, app.ProjectID)
+	}
 	return app, nil
 }
 
@@ -5953,15 +5965,10 @@ func (m *MemStore) prepareAppIfUnderQuotaLocked(app App, limits api.Limits, apps
 		if !ok || project.AccountID != app.AccountID || project.OrgID != app.OrgID {
 			return App{}, ErrNotFound
 		}
-		if project.RepoFullName != "" {
+		if m.projectManagedLocked(project.ID) && !app.allowManagedProject {
 			return App{}, ErrProjectAppManaged
 		}
-		for _, release := range m.projectReleaseSets {
-			if release.ProjectID == app.ProjectID && release.Active {
-				return App{}, ErrProjectAppManaged
-			}
-		}
-		app.AddToProject = false
+		app.AddToProject, app.allowManagedProject = false, false
 	}
 	limits, _, err := m.resolveAppQuotaLocked(&app, limits)
 	if err != nil {

@@ -182,7 +182,7 @@ gregale init --agents --name my-api
 
 Deploy an app, function, or project
 
-`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--local-images] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--first-deploy-target <ID|new>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--event-fixtures <PATH>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--max-event-loss <N>] [--postgres-capacity] [--postgres-pool-max <N>] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
+`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--local-images] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--adopt] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--first-deploy-target <ID|new>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--event-fixtures <PATH>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--max-event-loss <N>] [--postgres-capacity] [--postgres-pool-max <N>] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
 
 Source defaults to committed HEAD when origin exists; otherwise local files. Use --source=worktree to include local changes.
 
@@ -254,6 +254,7 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--persist-exclude` | save --exclude slugs for future project deploys |  |
 | `--project-slug <SLUG>` | kebab slug for the project (one-key provision) |  |
 | `--prefix <PREFIX>` | name new project apps &lt;prefix&gt;&lt;service&gt; (overrides x-gregale-slug-prefix) |  |
+| `--adopt` | move your standalone apps named like new services into the project (they keep URLs, domains, secrets and history) |  |
 | `--rollout <MODE>` | how this release reaches traffic: safe (adaptive canary with rollback; waits for 100%), fast (5% -&gt; 50% -&gt; 100%) or immediate; default: the app release policy | one of `safe` · `fast` · `immediate` |
 | `--override-freeze <REASON>` | release to production during a deploy freeze; the reason is audited |  |
 | `--at <WHEN>` | build now and start the production rollout at this time: +2h, 02:00, &#34;2026-10-22 02:00&#34; (local) or RFC 3339; freezes are checked then |  |
@@ -10921,7 +10922,7 @@ An API with storage buckets is refused before anything is revoked: delete its bu
 
 Change access, aggregates, usage reporting or caps
 
-`gregale data-api configure [--public-read <SCHEMA.RELATION[,...]>] [--no-public-read] [--public-rpc <SCHEMA.FUNCTION[,...]>] [--no-public-rpc] [--allow-without-rls <SCHEMA.RELATION[,...]>] [--no-allow-without-rls] [--public-read-cache <DURATION|off>] [--usage-reporting <on|off>] [--shared-budget <POLICY>] [--monthly-caps <requests=N[,anonymous=N]|off>] [--aggregates <on|off>] [--query-shapes <on|off>] [--pool <N|default>] [--server-key-concurrency <N|default>] [--server-key-rate-limit <N[,burst=M]|off>] [--mcp <on|off>] [--mcp-subject <SUBJECT>] [--mcp-read-only] [--env <SCOPE>] [--no-restart] <name>`
+`gregale data-api configure [--public-read <SCHEMA.RELATION[,...]>] [--no-public-read] [--public-rpc <SCHEMA.FUNCTION[,...]>] [--no-public-rpc] [--allow-without-rls <SCHEMA.RELATION[,...]>] [--no-allow-without-rls] [--public-read-cache <DURATION|off>] [--usage-reporting <on|off>] [--shared-budget <POLICY>] [--monthly-caps <requests=N[,anonymous=N]|off>] [--aggregates <on|off>] [--query-shapes <on|off>] [--engine-batching <on|off>] [--pool <N|default>] [--server-key-concurrency <N|default>] [--server-key-rate-limit <N[,burst=M]|off>] [--mcp <on|off>] [--mcp-subject <SUBJECT>] [--mcp-read-only] [--env <SCOPE>] [--no-restart] <name>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -10937,6 +10938,7 @@ Change access, aggregates, usage reporting or caps
 | `--monthly-caps <requests=N[,anonymous=N]|off>` | monthly owner caps; reached caps answer 429 until the next UTC month |  |
 | `--aggregates <on|off>` | aggregate queries; on also enables the SQL deadline | one of `on` · `off` |
 | `--query-shapes <on|off>` | log query shapes for data-api insights (on for new Data APIs) | one of `on` · `off` |
+| `--engine-batching <on|off>` | send each request&#39;s database transaction in one round trip (on unless turned off) | one of `on` · `off` |
 | `--pool <N|default>` | engine connections per instance, 1 to 8 (default 2) |  |
 | `--server-key-concurrency <N|default>` | admission slots server keys may hold together (default: all but one) |  |
 | `--server-key-rate-limit <N[,burst=M]|off>` | requests per second per server key; refusals answer 429 |  |
@@ -11884,6 +11886,91 @@ Manage tokens that let dev, CI or notebooks call the AI gateway
 | `--integration <INTEGRATION>` | limit the token to this AI integration (repeat) |  |
 
 List, create or revoke tokens; a token acts as the app.
+
+### ai studies
+
+Compare two AI routes by what an app&#39;s tasks cost and how they end (internal opt-in)
+
+`gregale ai studies [--app <SLUG>] [--task-type <NAME>] [--control <ROUTE>] [--candidate <ROUTE>] [--min-completion <N>] [--min-quality <N>] [--max-p95-ms <N>] [--deadline-minutes <N>] [--status <STATUS>] [--quality <RESULT>] [--event <UUID>] <list|create|show|start|outcome> [<study-id>] [<task-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | the app whose tasks are measured |  |
+| `--task-type <NAME>` | the one kind of task measured, such as support-reply |  |
+| `--control <ROUTE>` | the AI route tasks use today |  |
+| `--candidate <ROUTE>` | the AI route to compare with it |  |
+| `--min-completion <N>` | lowest acceptable share of tasks completed, 1 to 100 percent |  |
+| `--min-quality <N>` | lowest acceptable share of completed tasks passing their quality check, 1 to 100 percent |  |
+| `--max-p95-ms <N>` | highest acceptable p95 time to complete a task, in milliseconds |  |
+| `--deadline-minutes <N>` | how long to wait for a task&#39;s outcome, 1 to 10080 |  |
+| `--status <STATUS>` | outcome: completed or failed | one of `completed` · `failed` |
+| `--quality <RESULT>` | outcome: passed or failed, for a completed task | one of `passed` · `failed` |
+| `--event <UUID>` | outcome: the event&#39;s UUID, so a retry is not a second report |  |
+
+A study changes no traffic: your app starts each task, sends the task&#39;s AI calls to the route it is assigned with the trace it is given, and reports the outcome.
+
+show prints both arms and a recommendation.
+
+### ai task-canaries
+
+Send a measured share of an app&#39;s tasks to a second AI route (internal opt-in)
+
+`gregale ai task-canaries [--app <SLUG>] [--task-type <NAME>] [--control <ROUTE>] [--candidate <ROUTE>] [--min-completion <N>] [--min-quality <N>] [--max-p95-ms <N>] [--deadline-minutes <N>] [--release <ID>] [--prompt <ID>] [--prompt-version <N>] [--enrollment-minutes <N>] [--success-rule <NAME>] [--comparison <ID>] [--max-pass-loss <POINTS>] [--agent-receipt <RECEIPT>] [--eligible-per-day <N>] [--expected-completion <N>] [--quality-failures <N>] [--control-cost <USD>] [--candidate-cost <USD>] [--revision <N>] <list|plan|launch|show|promote|stop> [<canary-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | the app whose tasks are measured |  |
+| `--task-type <NAME>` | the one kind of task measured, such as support-reply |  |
+| `--control <ROUTE>` | the AI route tasks use today |  |
+| `--candidate <ROUTE>` | the AI route to compare with it |  |
+| `--min-completion <N>` | lowest acceptable share of tasks completed, 1 to 100 percent |  |
+| `--min-quality <N>` | lowest acceptable share of completed tasks passing their quality check, 1 to 100 percent |  |
+| `--max-p95-ms <N>` | highest acceptable p95 time to complete a task, in milliseconds |  |
+| `--deadline-minutes <N>` | how long to wait for a task&#39;s outcome, 1 to 10080 |  |
+| `--release <ID>` | the app&#39;s live production deployment the canary is pinned to (also --deployment) |  |
+| `--prompt <ID>` | the managed prompt&#39;s ID; its live version must call the control route |  |
+| `--prompt-version <N>` | the prompt&#39;s live version |  |
+| `--enrollment-minutes <N>` | how long new tasks join the canary, 1 to 10080 |  |
+| `--success-rule <NAME>` | a name for the rule your app uses to call a task completed |  |
+| `--comparison <ID>` | launch: a passed model comparison of the two routes, as evidence |  |
+| `--max-pass-loss <POINTS>` | launch: most percentage points of quality passes the candidate may lose |  |
+| `--agent-receipt <RECEIPT>` | launch: the receipt of a passed agent rehearsal, where required |  |
+| `--eligible-per-day <N>` | plan: tasks of this type the app starts per day |  |
+| `--expected-completion <N>` | plan: share of tasks you expect to complete, 1 to 100 percent |  |
+| `--quality-failures <N>` | plan: completed candidate tasks you expect to fail their quality check |  |
+| `--control-cost <USD>` | plan: average AI cost of one control task in US dollars |  |
+| `--candidate-cost <USD>` | plan: average AI cost of one candidate task in US dollars |  |
+| `--revision <N>` | promote: the canary&#39;s revision in the review you are approving |  |
+
+plan forecasts the sample and spend and starts nothing. launch is your approval to send measured tasks to the candidate route.
+
+show prints the review; promote needs the --revision that review printed.
+
+### ai dev
+
+Issue expiring AI credentials for a laptop or CI, and pin CI fixture suites (internal opt-in)
+
+`gregale ai dev [--app <SLUG>] [--name <NAME>] [--integration <ID>] [--environment <ENV>] [--model <MODEL>] [--budget <USD>] [--hours <N>] [--approve-preview] [--token-out <PRIVATE_FILE>] [--suite <NAME>] [--version <N>] [--file <PATH>] [--digest <SHA256>] <status|issue|revoke|approve|check> [<credential-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | the app the credential acts as |  |
+| `--name <NAME>` | issue: credential name |  |
+| `--integration <ID>` | issue: the AI integration the credential may call |  |
+| `--environment <ENV>` | issue: development (default), production or preview | one of `development` · `production` · `preview` |
+| `--model <MODEL>` | issue: a model the credential may call (repeat, at most 8) |  |
+| `--budget <USD>` | issue: the most the credential may spend, in US dollars (at most 10) |  |
+| `--hours <N>` | issue: lifetime, 1 to 168 hours (default 1) |  |
+| `--approve-preview` | issue: approve live AI calls from this preview app |  |
+| `--token-out <PRIVATE_FILE>` | issue: write the credential to this new private file instead of printing it |  |
+| `--suite <NAME>` | approve, check: the fixture suite&#39;s name |  |
+| `--version <N>` | approve, check: the suite version |  |
+| `--file <PATH>` | approve, check: the fixture file to take the SHA-256 of |  |
+| `--digest <SHA256>` | approve, check: the SHA-256 of the fixture file, in hex |  |
+
+A credential is limited to one app, integration, environment, model list and budget, and is shown once.
+
+approve pins a reviewed fixture file by its SHA-256; check fails when the file is no longer that version.
 
 ### ai logs
 
@@ -14586,13 +14673,15 @@ Show app metrics, request breakdowns and the service map
 
 Break down past requests by route, country, referrer or status
 
-`gregale metric requests [--since <WINDOW>] [--until <TIMESTAMP>] [--by <DIMENSION>] [--range <WINDOW>] [<slug>]`
+`gregale metric requests [--since <WINDOW>] [--until <TIMESTAMP>] [--by <DIMENSION>] [--status <STATUS>] [--compare] [--range <WINDOW>] [<slug>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--since <WINDOW>` | lookback window |  |
 | `--until <TIMESTAMP>` | exclusive RFC3339 end |  |
 | `--by <DIMENSION>` | grouping dimension | one of `route` · `country` · `referrer_host` · `ua_family` · `status` · `consumer_id` |
+| `--status <STATUS>` | only requests answered with this status code or class, such as 404 or 5xx (with --by route or status) |  |
+| `--compare` | compare with the previous window of the same length |  |
 | `--range <WINDOW>` | lookback window; same as --since (gregale metric --range) |  |
 
 ### metric resources

@@ -34,6 +34,7 @@ type WorkflowResumeOptions struct {
 	RunID, AppID, AccountID string
 	PlatformTenantID        string
 	ExpectedResumeCount     int
+	hosted                  *hostedWorkflowResumePin
 }
 
 type WorkflowResumeStore interface {
@@ -251,6 +252,13 @@ func (m *MemStore) resumeWorkflowRunLocked(opts WorkflowResumeOptions, operation
 	if opts.PlatformTenantID != "" && run.PlatformTenantID != opts.PlatformTenantID {
 		return nil, nil, 0, ErrWorkflowRunNotFound
 	}
+	if opts.hosted != nil {
+		deployment := m.deployments[run.DeploymentID]
+		if app.Status != AppActive || app.PreviewOfSlug != "" || app.OrgID != "" && app.OrgID != opts.hosted.orgID ||
+			run.PlatformTenantID != "" || deployment.AppID != app.ID || deployment.Scope != api.DefaultEnvScope || deployment.DeletedAt != nil {
+			return nil, nil, 0, ErrWorkflowRunNotFound
+		}
+	}
 	target := m.workflowRecoveryTargetLocked(run)
 	if operation {
 		// Customer Operations retain their pinned deployment across releases;
@@ -263,6 +271,11 @@ func (m *MemStore) resumeWorkflowRunLocked(opts WorkflowResumeOptions, operation
 	spec, names, err := workflowResumePlan(run, m.workflowSteps[run.ID], opts.ExpectedResumeCount, account.Plan)
 	if err != nil {
 		return nil, nil, 0, err
+	}
+	if opts.hosted != nil {
+		if err := opts.hosted.check(run, m.workflowSteps[run.ID], names); err != nil {
+			return nil, nil, 0, err
+		}
 	}
 	for key, record := range m.workflowStepAttempts {
 		if key.runID == run.ID && record.Status == WorkflowAttemptStatusRunning {

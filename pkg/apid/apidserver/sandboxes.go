@@ -162,7 +162,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		Log: s.log,
 	}
 	if pool != nil {
-		store := agentstore.New(pool)
+		store := agentstore.New(pool).WithLogger(s.log)
 		h.Store, h.Jobs, h.SourceSnapshots = store, store, store
 		h.JobSecrets = &sandboxes.SandboxJobSecretService{
 			Enabled: strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_SECRETS")) == "1",
@@ -242,6 +242,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	// sessions, under the same switches and plan limits.
 	if s.agentAPI != nil && h.Store != nil {
 		s.agentAPI.Browse = h.AdmitBrowse
+		// ADR-20261027090016 amendment 4: an agent run's gregale_browse
+		// through the capability gateway admits the same task.
+		s.agentAPI.RunBrowse = h.AdmitRunBrowse
+		// Rollout step 5: a run's gregale_browser sessions and actions.
+		s.agentAPI.RunBrowserOpen, s.agentAPI.RunSessionAct = h.AdmitRunBrowserSession, h.RunSessionAction
 		// ADR-20261117065818 §3: gregale_browser opens its sessions the
 		// same way.
 		s.agentAPI.BrowserOpen = h.AdmitBrowserSession
@@ -253,6 +258,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// are on.
 		if h.DesktopBase {
 			s.agentAPI.DesktopOpen = h.AdmitDesktopSession
+			// ADR-20261027090016 amendment 4, rollout step 5: an agent
+			// run's gregale_desktop, and its screenshots for the gateway.
+			s.agentAPI.RunDesktopOpen, s.agentAPI.RunScreenshots = h.AdmitRunDesktopSession, h.RunActionScreenshot
 			// Amendment 23: its steps action, once the runtime runs them.
 			s.agentAPI.DesktopSteps = strings.TrimSpace(getenv("FAAS_AGENT_DESKTOP_STEPS")) == "1"
 			// Amendment 25: find_text and clicks by text, likewise.
@@ -265,6 +273,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261207200000: gregale_sandbox, once its switch is on.
 		if strings.TrimSpace(getenv("FAAS_AGENT_SANDBOX_TOOL")) == "1" {
 			s.agentAPI.ExecOpen = h.AdmitExecSession
+			// ADR-20261027090016 amendment 4, rollout step 5: an agent
+			// run's gregale_sandbox, under the same switch.
+			s.agentAPI.RunExecOpen = h.AdmitRunExecSession
 		}
 	}
 	return nil

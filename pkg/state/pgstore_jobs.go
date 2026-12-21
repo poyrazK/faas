@@ -281,7 +281,11 @@ func (s *PgStore) JobGetByID(ctx context.Context, id string) (Job, error) {
 }
 
 func (s *PgStore) jobByID(ctx context.Context, id string, imageRunHistory bool) (Job, error) {
-	row := s.pool.QueryRow(ctx,
+	return jobByIDWith(ctx, s.pool.QueryRow, id, imageRunHistory)
+}
+
+func jobByIDWith(ctx context.Context, queryRow func(context.Context, string, ...any) pgx.Row, id string, imageRunHistory bool) (Job, error) {
+	row := queryRow(ctx,
 		`select `+jobSelectCols+` from jobs where id = $1::uuid
 		 and (status <> 'deleted' or ($2::boolean and kind = 'image_run'))`,
 		id, imageRunHistory)
@@ -936,6 +940,11 @@ func (s *PgStore) JobRunCreate(ctx context.Context, jobID, accountID, triggerKin
 	if opts.ExpectedImageStorageKey != "" && (imageStatus != "ready" || imageKey != opts.ExpectedImageStorageKey) {
 		return JobRun{}, nil, ErrConflict
 	}
+	if opts.HostedPin != nil {
+		if err := s.checkHostedJobRun(ctx, tx, jobID, accountID, opts.HostedPin); err != nil {
+			return JobRun{}, nil, err
+		}
+	}
 	if exclusiveOperationID != "" {
 		var owned string
 		if err := tx.QueryRow(ctx, `SELECT id::text FROM exclusive_work_operations
@@ -1038,6 +1047,11 @@ func (s *PgStore) JobRunCreate(ctx context.Context, jobID, accountID, triggerKin
 		return JobRun{}, nil, fmt.Errorf("state: scan fanned tasks: %w", err)
 	}
 
+	if pin := opts.HostedPin; pin != nil && pin.Approval != nil {
+		if err := consumeHostedJobApproval(ctx, tx, jobID, accountID, pin.AppID, *pin.Approval); err != nil {
+			return JobRun{}, nil, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return JobRun{}, nil, fmt.Errorf("state: commit job run create: %w", err)
 	}

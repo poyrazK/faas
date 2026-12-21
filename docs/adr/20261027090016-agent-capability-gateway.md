@@ -1,6 +1,6 @@
 # ADR-20261027090016 · The agent capability gateway: one policy, budget and audit for models, tools, web and data
 
-- **Status:** proposed (owner decision D19, 2026-10-19). §6 amended the same day: where audit records and counters are stored. Amendment 1 (2026-11-19): what is already built, and the first slice. Amendment 2 (2026-11-19): run approvals without a freeze state.
+- **Status:** proposed (owner decision D19, 2026-10-19). §6 amended the same day: where audit records and counters are stored. Amendment 1 (2026-11-19): what is already built, and the first slice. Amendment 2 (2026-11-19): run approvals without a freeze state. Amendment 4 (2026-12-16, proposed): one tool catalog behind the gateway, the RAP toolset and the hosted MCP server.
 - **Date:** 2026-10-19
 - **Amends (when accepted):**
   - ADR-20261027090010 §7: model calls join one per-run capability policy and budget;
@@ -531,3 +531,275 @@ works beside the previous release:
 ### Metrics
 
 `agent_run_deadline_credit_seconds_total`: credit agentd sent to vmmd.
+
+## Amendment 4 (2026-12-16, proposed) · One tool catalog behind three doors
+
+Status: proposed. The owner settled its four open points on 2026-12-16
+(see "Owner decisions" below). Rollout steps 1 to 5 land together in one
+PR, one commit per step (owner decision, 2026-12-17).
+Steps 4 and 5 need `make test-metal` and `make leakcheck` on a native KVM
+host before their switches go on in production.
+
+Amendment 1 left two tool surfaces side by side: this gateway for VM agents
+(MCP) and the RAP toolset in apid for stateless agents, and said neither
+replaces the other "in this slice". Since then the surfaces have drifted
+apart:
+
+| Door | Who calls it | Tools on main today |
+|---|---|---|
+| Gateway (`/mcp` on the relay, outboundd) | A harness in an agent run VM | `web_fetch` |
+| RAP toolset (`/v1/agent-tools`, apid) | A stateless agent | `gregale_sleep`, `gregale_run`, `gregale_github_subscribe`, `gregale_browse`, `gregale_browser`, and behind switches `gregale_desktop`, `gregale_sandbox`, `gregale_pipeline`, `gregale_task` |
+| Hosted MCP server (`pkg/mcpmanagement`, toolset `sandbox`) | An agent outside Gregale, with an agent key | Sandbox sessions and one tool per browser action (`gregale_sandbox_browser_click`, …) |
+
+A Claude Code or Codex run, the harnesses most sellers will use, gets the
+one tool. The browser, desktop and sandbox tools exist but only a stateless
+agent can reach them. Open PR #8828 adds more tool families to the RAP
+toolset alone, which widens the gap.
+
+This amendment does not change §1's decision. It carries out the part of §1
+that says built-in tools are "executed by outboundd, or the owning daemon
+behind it", for the tools apid already owns.
+
+### The rule
+
+1. **One catalog.** A new package, `pkg/agenttools`, declares every agent
+   tool once: name, description, input schema, its actions, its class
+   (below), whether it is sensitive (§3), and the limit names that bound it.
+   It holds declarations only: no handler, no I/O.
+2. **Three doors render the same catalog.** apid's RAP manifest, the
+   gateway's `tools/list` and the hosted MCP server's `sandbox` toolset are
+   generated from it. No door declares a schema of its own.
+3. **Existing names stay.** The RAP toolset and the gateway render a tool
+   with an `action` argument (`gregale_browser`). The hosted MCP server
+   keeps one tool per action (`gregale_sandbox_browser_click`). The catalog
+   holds the action list; each door's renderer maps it. Nothing a client
+   uses today is renamed.
+4. **A parity test keeps them together.** For every catalog action, each
+   door either offers it or names it in an explicit exclusion list with a
+   reason. It is the same kind of guard as `TestEveryToolHasAToolset`.
+
+### Tool classes
+
+A tool's class says which doors may list it.
+
+| Class | Meaning | Gateway | RAP |
+|---|---|---|---|
+| `call` | Answers within the call's timeout (`web_fetch`, `gregale_browse`, one `gregale_browser`, `gregale_desktop` or `gregale_sandbox` action) | Yes | Yes |
+| `wait` | Answers when something later happens (`gregale_sleep`, `gregale_github_subscribe`) | No | Yes |
+| `spawn` | Starts work that can outlive the call (`gregale_run`, `gregale_task`, `gregale_pipeline`) | No | Yes |
+
+`wait` and `spawn` stay off the gateway in this amendment. A VM run cannot
+hold an MCP call open for days, and sub-agents from a VM run are open
+question 3 of this ADR. Both belong to a later amendment on waiting and
+waking.
+
+### How the gateway runs a tool that apid owns
+
+A browser or sandbox session is customer intent, so apid admits it
+(CLAUDE.md, component ownership). outboundd must not write session rows.
+
+1. **Admit.** outboundd calls a new apid route,
+   `POST /v1/agent-tools/run-calls`, with the tool, its arguments, the MCP
+   call ID and the run's verified claims (`AgentRunIdentity`), lease token
+   included. apid checks that the run is running under that lease, which is
+   the check outboundd makes on every relay request, and that the version's
+   policy lists the tool. It refuses any other caller like an unknown route.
+   (Owner decision 2 below.)
+2. **Link.** apid admits the action exactly as the RAP path does (the same
+   `AdmitBrowse`, `BrowserOpen`, `ExecOpen`), and links it to
+   `(run_id, call_id)` in the admitting transaction, as
+   `agent_sandbox_task_calls` links a task to a thread today. A retried call
+   finds its action. A task is linked in `agent_run_sandbox_task_calls`
+   (step 3). A session the run drives is linked in
+   `agent_run_sandbox_sessions` (step 5), with the tool that opened it; each
+   action on it is a `sandbox_actions` row whose idempotency key is made
+   from the call's ID, as an HTTP API action's is.
+3. **Wait.** The admit route returns at once. outboundd waits for the
+   action's end and reads the ended action's result. It does not hold a
+   request open in apid: apid's request budget
+   (`api.RequestBudgetApidDefault`, 5 s) would cut a blocking call.
+   `gregale_browse` is a task session, which has no end notification today,
+   so outboundd reads the task's row every `AgentCapabilityResultPollMillis`
+   (rollout step 4; the run-approval wait polls the same way). The
+   action-backed tools of step 5 read the action's row the same way. The
+   action-end notification (ADR-20261124075005 amendment 20) is sent only
+   for an action that answers a thread, and a run's action answers none, as
+   an HTTP API action does not; the HTTP API's own wait polls too. So that
+   a quick action answers quickly, the first read comes after an eighth of
+   `AgentCapabilityResultPollMillis` and the wait doubles up to it.
+4. **Answer.** outboundd returns the result as the MCP tool result, at most
+   `AgentCapabilityResultMaxBytes`. The RAP path keeps its
+   `AgentCallbackPayloadMaxBytes` cap and `result_url`. A gateway result
+   carries no `result_url`, `screenshot_url` or `pdf_url`: each is read with
+   an account credential, and a run in a VM holds none. For the same
+   reason the gateway's `gregale_browser` takes no `screenshot`,
+   `full_page`, `pdf` or `record`, and has no `pdf` action. The catalog
+   derives that declaration from its own (`agenttools.BrowserGateway`), and
+   apid refuses those arguments from a run. A result that is too large is
+   shortened in the same order behind both doors.
+
+   The gateway's `gregale_sandbox` takes no `credentials`
+   (`agenttools.SandboxGateway`). They attach the account's secret group
+   values to a session. An app that holds the account's credential may ask
+   for that; a run in a VM reads untrusted content and holds no credential,
+   so until taint ships (rollout step 6) it may not. Its exec is bounded by
+   the call: `timeout_s` is at most `AgentRunToolExecTimeoutSec`, which is
+   also the default, so an exec ends before the gateway's call does. A
+   longer command belongs in the run's own VM. It also has no
+   `checkpoint`, `list_checkpoints`, `restore` or `fork`
+   (`agenttools.SandboxGatewayOmitsActions`): a checkpoint belongs to the
+   RAP thread that saved it, and a run has no thread.
+
+   The gateway's `gregale_desktop` returns the screen as a picture in the
+   tool's result (owner decision, 2026-12-17): MCP image content beside the
+   text, a JPEG of at most `AgentCapabilityImageMaxBytes`. A gateway tool
+   that has a picture implements `ImageCapabilityTool`; the gateway leaves
+   out a picture over the cap. outboundd holds no object-storage credential,
+   so it reads the action's kept screenshot from apid:
+   `POST /v1/agent-tools/run-screenshots`, host-to-host and authenticated by
+   the run's lease like the admit route. apid serves it only for a session
+   the run opened with `gregale_desktop`, scaled or cropped as the
+   screenshot endpoint's `?fit` and `?crop` do, and answers anyone else
+   like an unknown route. `zoom` records no action: the admit route answers
+   at once with the kept screenshot's action and the region, and outboundd
+   reads that region. A screenshot that cannot be read does not fail the
+   action; the result says so in `screenshot_error`.
+
+   The gateway declares `gregale_desktop` with none of its switched actions
+   (`agenttools.DesktopGateway`): no `steps`, `find_text`, `choose_file`,
+   `request_help` or `type_secret`, and so no `credentials`. A run is handed
+   no account secret to type, and nobody is watching a run to help it. apid
+   refuses them from a run.
+
+Policy, the tool-call budget, approval and decision rows are unchanged: the
+gateway's handler applies them before step 1, as it does for `web_fetch`.
+
+### Sessions a run opens
+
+- A session opened through the gateway belongs to the run's account and is
+  linked to the run. Only that run may act on it. A property test: no
+  argument a run sends can name another run's session. Another run's
+  session, another tool's and one that does not exist get the same refusal.
+  The HTTP API does not act on a session a run opened, as it does not on an
+  agent thread's.
+- A run holds at most `AgentRunToolSessionsMax` such sessions open. A
+  `gregale_browse` task is not one of them: it ends with its fetch.
+- When the run ends or is asked to cancel, agentd closes its sessions: its
+  session sweep closes a queued one and asks a claimed one's holder to
+  close it, with the outcome code `run_ended`. `make leakcheck` covers
+  this: a cancelled run leaves no session, netns or cgroup.
+- These sessions count against `AgentRunConcurrentPerAccount` with runs, as
+  sessions do today (owner decision 1 below).
+- They egress as browser sessions do today, under the session's `web`
+  network mode, and not from the control-plane host. So `gregale_browse`
+  does not share `web_fetch`'s reason to stay off in production
+  (amendment 1, item 4 of the slice).
+
+### Security
+
+- **No credential enters the VM,** as before. The run names a session by an
+  ID that is only valid for that run.
+- **Default deny is unchanged.** A version whose policy does not name a tool
+  does not see it.
+- **Sensitivity.** The catalog marks `gregale_browser`, `gregale_desktop`
+  and `gregale_sandbox` sensitive: each can send or submit. `web_fetch` and
+  `gregale_browse` only read. Until taint ships (rollout step 6), a seller
+  who wants a person to decide sets the tool's mode to `approve`.
+- **Page text is untrusted content.** It is what taint will key on.
+
+### Limits (`pkg/api/limits.go`, proposed)
+
+| Name | Value | Meaning |
+|---|---|---|
+| `AgentCapabilityResultMaxBytes` | 256 KiB | One gateway tool result; equals `SandboxTaskOutputMaxBytes`; in `limits.go` since rollout step 4 |
+| `AgentCapabilityImageMaxBytes` | 1 MiB | The picture one gateway tool result may carry beside its text; equals `SandboxScreenshotMaxBytes`; in `limits.go` since rollout step 5 |
+| `AgentCapabilityResultPollMillis` | 500 | How often the gateway reads an action it waits for; in `limits.go` since rollout step 4 |
+| `AgentRunToolSessionsMax` | 0 / 1 / 2 / 4 | Sessions one run may hold open through tools (Free / Hobby / Pro / Scale); in `limits.go` since rollout step 5 |
+| `AgentRunToolCallIDMaxBytes` | 512 | The gateway's ID of one call that apid admits; in `limits.go` since rollout step 3 |
+| `AgentCapabilitySessionStartSec` | 30 s | How much longer than `SandboxTaskTimeoutSec` one call of a session-backed tool may take, for its admission, queue wait and boot; equals `SandboxStartChargeGraceSec`; in `limits.go` since the review of rollout step 5 |
+| `AgentRunToolExecTimeoutSec` | 0 / 45 / 100 / 100 | The longest, and the default, `gregale_sandbox` exec of a run through the gateway; at least 15 s under `SandboxTaskTimeoutSec`; in `limits.go` since rollout step 5 |
+
+The gateway's single one-minute `ToolTimeout` becomes a per-tool value from
+the catalog. A session-backed tool takes the plan's `SandboxTaskTimeoutSec`
+plus `AgentCapabilitySessionStartSec`: the task's own timer starts once its
+session runs, so the call also covers apid's admission, the session's wait
+in the queue and its boot. The relay's write deadline is moved for a run
+whose listed tools can take longer than a minute.
+
+### Metrics
+
+No new metric names. `outbound_capability_calls_total{source,decision}` and
+`outbound_capability_call_seconds{source}` gain the `source` value
+`agent_tools`, beside `builtin`.
+
+### Rollout
+
+Each step is one commit behind the internal `agents` capability. Steps 1
+to 5 land together in one PR (owner decision, 2026-12-17).
+
+1. This amendment.
+2. `pkg/agenttools`, with apid's RAP manifest generated from it. A golden
+   test: the manifest is byte-for-byte what main serves today.
+3. apid: the run-call route and the run link (one append-only migration),
+   for `gregale_browse` only.
+4. outboundd: `gregale_browse` as a `CapabilityTool`, behind
+   `FAAS_OUTBOUND_AGENT_TOOL_BROWSE` (off). It touches VM lifecycle, so it
+   needs `make test-metal` and `make leakcheck` on a native KVM host.
+5. `gregale_browser`, then `gregale_sandbox`, then `gregale_desktop`, each
+   with its own switch. `gregale_browser` is behind
+   `FAAS_OUTBOUND_AGENT_TOOL_BROWSER` (off), with one append-only migration
+   for the session link, which the other two tools share. Like step 4 it
+   needs `make test-metal` and `make leakcheck` on a native KVM host.
+   `gregale_sandbox` is behind `FAAS_OUTBOUND_AGENT_TOOL_SANDBOX` (off) and
+   apid's existing `FAAS_AGENT_SANDBOX_TOOL`; it adds no migration.
+   `gregale_desktop` is behind `FAAS_OUTBOUND_AGENT_TOOL_DESKTOP` (off) and
+   apid's desktops (`FAAS_SANDBOX_DESKTOP_BASE`); it adds no migration and
+   one host-to-host route for screenshots. Its screenshots reach the VM
+   inline in the tool result (owner decision, 2026-12-17).
+6. The hosted MCP server's `sandbox` toolset rendered from the catalog, with
+   the parity test.
+7. The preset default policy and the customer page.
+
+Acceptance for step 4: a Codex preset run whose policy allows
+`gregale_browse` reads a page that needs JavaScript; the call is counted
+against the run's budget; cancelling the run closes the browser session.
+
+### Owner decisions (2026-12-16)
+
+1. **Concurrency: count tool sessions as today.** A session a run opens
+   counts against `AgentRunConcurrentPerAccount` like any other, and the
+   financial model does not change. On Hobby, with 2 concurrent runs and
+   sessions, a run that opens a browser uses both. A per-run grant was the
+   alternative; it would need the model's agreement and is not taken.
+2. **Call path: HTTP, authenticated by the run's lease.** outboundd calls
+   apid's listener, the path §1 already names for management tools. An
+   intent row that apid picks up was the alternative; it adds a queue and a
+   writer question and is not taken.
+
+   **Correction found in rollout step 3, accepted by the owner
+   (2026-12-16).** This decision first read "with outboundd's workload
+   identity". outboundd has no identity of its own to present. ADR-250's
+   assertions are minted by vmmd about a workload, live at most five
+   minutes, and are bound to outboundd's audience, so outboundd can neither
+   mint one nor forward the run's. The call is therefore authenticated by
+   the run's lease token: it is host-to-host material that never reaches
+   the guest, it names exactly one run, and it stops working when the run
+   ends or is cancelled. A new outboundd-to-apid credential, which must be
+   provisioned on every node, was the other alternative and is not taken.
+
+   **Wait by polling, accepted by the owner (2026-12-17).** This amendment
+   first had outboundd wait for the action's end on a `pg_notify` channel.
+   A task session has no end notification, so `gregale_browse` reads the
+   task's row every `AgentCapabilityResultPollMillis`, as the run-approval
+   wait does. A trigger on `sandbox_sessions` with one more migration was
+   the alternative and is not taken.
+
+   Step 5's tools poll as well (see "Wait" above). The owner's acceptance
+   was given for `gregale_browse`; for the action-backed tools it is built
+   this way and awaits the owner's word.
+3. **Sandbox sessions as callers are a separate step.** A harness the
+   customer runs inside a sandbox session has no relay identity
+   (amendment 1), so it gets no gateway. Until sessions get one, it uses the
+   hosted MCP server with an agent key.
+4. **PR #8828 lands by family.** Each of its tool families declares its
+   class in the catalog and lands as its own PR, after rollout step 2.

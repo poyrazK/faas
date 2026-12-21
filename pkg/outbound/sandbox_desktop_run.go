@@ -3,7 +3,8 @@ package outbound
 // Hosted computer-use runs on a sandbox desktop (ADR-20261215080439 §3):
 // the worker claims a run that waits for the model, asks the caller's model
 // what to do next through the account's own Anthropic integration with the
-// computer toolset, and stores the turn for agentd to act on, or ends the
+// computer toolset (or OpenAI integration with the computer tool, amendment
+// 3), and stores the turn for agentd to act on, or ends the
 // run with its answer. The calls go through the handler in process with the
 // internal principal (ADR-1340), so the integration's budgets, guardrails
 // and content policy apply; they settle under the "sandbox_desktop_run"
@@ -85,9 +86,6 @@ type SandboxDesktopRunWorker struct {
 	// api.SandboxExtractWorkersPerNode when zero.
 	Workers int
 	Log     *slog.Logger
-	// Batch is FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUN_STEPS: the run prompt asks
-	// for a turn's actions together (ADR-20261215080439 amendment 1 §3).
-	Batch bool
 }
 
 // Run processes runs with Workers loops, and sweeps once a minute, until
@@ -186,14 +184,19 @@ func (w *SandboxDesktopRunWorker) think(ctx context.Context, job SandboxDesktopR
 			return nil, runFailure(api.CodeSandboxDesktopRunFailed, "schema "+err.Error(), usage)
 		}
 	}
-	in := desktoprun.Input{Model: job.Model, Goal: job.Goal, Schema: job.Schema, Typed: job.Typed, Steps: job.Steps, Batch: w.Batch}
+	in := desktoprun.Input{Model: job.Model, Goal: job.Goal, Schema: job.Schema, Typed: job.Typed, Steps: job.Steps}
+	build, parse, path := desktoprun.Request, desktoprun.ParseResponse, "/v1/messages"
+	if integration.AIProvider == api.OutboundAIProviderOpenAI {
+		// Amendment 3: OpenAI's computer tool through the Responses API.
+		build, parse, path = desktoprun.OpenAIRequest, desktoprun.ParseOpenAIResponse, "/v1/responses"
+	}
 	var requestID string
 	for attempt := range 2 {
-		body, err := desktoprun.Request(in)
+		body, err := build(in)
 		if err != nil {
 			return nil, runFailure(api.CodeSandboxDesktopRunFailed, "the model request could not be built", usage)
 		}
-		call := w.Handler.internalCall(ctx, principal, integration.ID, replayAttempt{path: "/v1/messages", body: body, model: job.Model},
+		call := w.Handler.internalCall(ctx, principal, integration.ID, replayAttempt{path: path, body: body, model: job.Model},
 			time.Duration(api.SandboxDesktopRunCallTimeoutSec)*time.Second)
 		usage.Calls++
 		if call.callID != "" {
@@ -202,7 +205,7 @@ func (w *SandboxDesktopRunWorker) think(ctx context.Context, job SandboxDesktopR
 		if failed := runCallFailure(call, usage); failed != nil {
 			return nil, failed
 		}
-		turn, err := desktoprun.ParseResponse(call.body)
+		turn, err := parse(call.body)
 		if err != nil {
 			return nil, runFailure(api.CodeSandboxDesktopRunFailed, err.Error(), usage)
 		}
@@ -243,7 +246,8 @@ func (w *SandboxDesktopRunWorker) think(ctx context.Context, job SandboxDesktopR
 }
 
 // integration is the run's integration when it is one of the account's
-// own Anthropic integrations (§3), or the run's failure.
+// own Anthropic (§3) or OpenAI (amendment 3) integrations, or the run's
+// failure.
 func (w *SandboxDesktopRunWorker) integration(ctx context.Context, job SandboxDesktopRunJob) (Integration, *SandboxDesktopRunOutcome) {
 	var usage api.SandboxDesktopRunUsage
 	integration, err := w.Handler.Resolver.Integration(ctx, job.IntegrationID)
@@ -254,9 +258,9 @@ func (w *SandboxDesktopRunWorker) integration(ctx context.Context, job SandboxDe
 	case err != nil || !internalAllowed(integration, principal):
 		return Integration{}, runFailure(api.CodeSandboxDesktopRunIntegration,
 			"the AI integration "+job.IntegrationID+" is not one of this account's AI gateway integrations", usage)
-	case integration.AIProvider != api.OutboundAIProviderAnthropic:
+	case !desktoprun.Provider(integration.AIProvider):
 		return Integration{}, runFailure(api.CodeSandboxDesktopRunIntegration,
-			"the AI integration "+job.IntegrationID+" is a "+integration.AIProvider+" integration; desktop runs use Anthropic's computer use", usage)
+			"the AI integration "+job.IntegrationID+" is a "+integration.AIProvider+" integration; desktop runs use Anthropic's or OpenAI's computer use", usage)
 	}
 	return integration, nil
 }

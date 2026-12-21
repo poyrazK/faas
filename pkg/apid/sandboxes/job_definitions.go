@@ -22,6 +22,7 @@ type jobDefinitionStore interface {
 	SandboxJobDefinition(context.Context, string, string, int) (api.SandboxJobDefinition, error)
 	SandboxJobDefinitionHistory(context.Context, string, string, api.SandboxJobDefinitionHistoryOptions) (api.SandboxJobDefinitionHistory, error)
 	ListSandboxJobDefinitions(context.Context, string) (api.SandboxJobDefinitionList, error)
+	DeleteSandboxJobDefinition(context.Context, string, string) error
 }
 
 var _ jobDefinitionStore = (*agentstore.Store)(nil)
@@ -65,6 +66,9 @@ func (h *Handler) definitionError(w http.ResponseWriter, acct state.Account, err
 		api.WriteProblem(w, protectedDefinition("Stage changes as a draft and promote it under the saved protection policy."))
 	case errors.Is(err, agentstore.ErrSandboxJobDefinitionConflict):
 		api.WriteProblem(w, jobDefinitionConflict())
+	case errors.Is(err, agentstore.ErrSandboxJobDefinitionInUse):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeSandboxJobDefinitionInUse, "Sandbox job definition in use",
+			"An unfinished job runs this definition or a stored workflow names it. Let the job finish and remove the workflow step first."))
 	default:
 		api.WriteProblem(w, h.problem(acct, "sandbox.job.definition", err))
 	}
@@ -125,6 +129,36 @@ func (h *Handler) saveJobDefinition(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	httpkit.WriteJSON(w, http.StatusOK, def)
+}
+
+// DeleteJobDefinition removes a definition and every revision, freeing its
+// name. Protected definitions and ones still in use are refused.
+func (h *Handler) DeleteJobDefinition(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	store := h.definitions(w)
+	if store == nil {
+		return
+	}
+	name := r.PathValue("name")
+	if prob := api.ValidateSandboxJobDefinitionRef(name, 0); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if r.URL.RawQuery != "" {
+		api.WriteProblem(w, api.ErrValidation("deleting removes every revision and accepts no query parameters"))
+		return
+	}
+	if err := store.DeleteSandboxJobDefinition(r.Context(), acct.ID, name); err != nil {
+		if errors.Is(err, agentstore.ErrSandboxJobDefinitionProtected) {
+			api.WriteProblem(w, protectedDefinition("Remove the definition's protection before deleting it."))
+			return
+		}
+		h.definitionError(w, acct, err)
+		return
+	}
+	if h.Audit != nil {
+		h.Audit(r.Context(), "sandbox.job_definition.deleted", acct.ID, map[string]any{"name": name})
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) RollbackJobDefinition(w http.ResponseWriter, r *http.Request, acct state.Account) {

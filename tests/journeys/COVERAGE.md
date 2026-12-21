@@ -89,34 +89,38 @@ Not covered: captures from an app, JSON assertions, failing verdicts, cost
 and flagged-rate canary rollback.
 
 The same ADR's three app-level surfaces each have a full-tier journey on an
-app of their own with AI integrations on the shared probe (API only: none has
-CLI commands yet). `TestAITaskStudies` (dark behind
+app of their own with AI integrations on the shared probe, driven with
+`gregale ai studies`, `ai dev` and `ai task-canaries` (the integrations,
+bindings and prompt cleanup stay on the API). `TestAITaskStudies` (dark behind
 `ai_gateway_task_outcomes`): `deploy_app`, `task_studies_enabled`,
 `create_routes` (two routes, each over one integration bound to the app, and
-an AI access token), `create_study`, `unbound_route_refused` (400 for a route
+an AI access token), `create_study`, `unbound_route_refused` (`validation_failed` for a route
 the app is not bound to), `start_tasks` (until each arm has one),
 `replayed_start_keeps_assignment`, `call_with_task_trace` (the task's call on
 its assigned route through the public host, naming the study's trace),
 `report_outcomes` (one completed, one failed; the same event twice is
-accepted), `second_outcome_refused` (409) and
+accepted), `second_outcome_refused` (a conflict) and
 `report_shows_outcomes_and_spend` (each arm's task, call and settled spend).
 `TestAIDevelopmentCredentials` (dark behind
 `ai_gateway_dev_credentials_and_ci`): `deploy_app`, `development_enabled`,
 `issue_credential` (one model, development, USD 0.05, one hour),
 `call_with_credential` (public host), `other_environment_refused` and
 `other_model_refused` (403 `outbound_ai_development_scope`),
-`overview_counts_the_call`, `suite_verifies_only_its_digest` (approve, verify,
-409 for another digest or a replacement, 403 for an unapproved version),
+`overview_counts_the_call`, `suite_verifies_only_its_digest` (`ai dev approve`
+and `check` on a fixture file; a conflict for an edited file or a
+replacement, `outbound_ai_development_restricted` for an unapproved version),
 `revoke_credential` and `revoked_credential_refused` (401).
 `TestAITaskCanaries` (dark behind `ai_gateway_task_canaries`, with
 `ai_gateway_agent_rehearsals` off): `deploy_app`, `task_canaries_enabled`,
 `create_routes_and_prompt` (a managed prompt on the control route),
-`launch_canary`, `second_canary_on_prompt_refused` (409), `app_enrolls_tasks`
+`launch_canary`, `second_canary_on_prompt_refused` (a conflict), `app_enrolls_tasks`
 (the app, through the helper at `GREGALE_OUTBOUND_URL`, until each measured
 arm has one), `app_calls_through_canary`, `app_reports_outcomes`,
-`review_shows_both_arms`, `promotion_without_evidence_refused` (409),
+`review_shows_both_arms`, `promotion_without_evidence_refused` (`promote
+--revision`, a conflict),
 `stop_canary` and `stopped_canary_serves_normal_traffic`. Not covered: the
-Free pilot's own OpenAI key, preview credentials, budget exhaustion, a canary
+Free pilot's own OpenAI key, preview credentials, `--token-out`, budget
+exhaustion, `ai task-canaries plan`, a canary
 launched from a comparison, CI evidence or an agent rehearsal, the planner,
 agent trials, a promotion, quality-cost and fallback reviews.
 
@@ -332,6 +336,15 @@ fill a form (ADR-20261211201414); a `confirm()`, opened by a click on a snapshot
 and its check skips: request rules are left out of the create, form actions
 skip their checks.
 
+`TestSandboxBrowserRegressions` (full tier) holds the rc.415 hand-test fixes
+(#9079) on an `iphone-15` browser session serving its own pages: a same-origin
+iframe's button is in the snapshot and its ref clicks; `tab_open` lists the
+new tab with its url; a 100-entry network read past 64 KiB comes back whole; a
+viewport screenshot is the whole 393x852 CSS viewport; `gregale sandbox
+browser action run ... wait` exits 1 when its text never appears; and
+navigating to a closed port fails with `page_load_failed`. The guest fixes
+ship with the agent-base image, so an older image fails these checks.
+
 `TestSandboxBrowserRecording` (full tier) starts a browser session with
 `record: true` (ADR-20261201081510), loads a few pages it serves on the
 guest's loopback, closes the session and waits for the recording to finish:
@@ -350,6 +363,27 @@ labelled session, and checks the function's log for `sandbox.ready` and
 carrying the session's label, and that the webhook payload's `event_id`
 equals the bus event's `id` (ADR-20261210083328 amendment 1). It skips where
 events, account webhooks or sessions are not offered.
+
+`TestSandboxJobs` (full tier, ADR-20261206154100) runs multi-step sandbox
+jobs from a version 1 definition (`gregale sandbox job run --file`):
+`steps_outputs_cache_miss` (two steps share the source, the cache is a saved
+miss and `outputs.read` is `true`), `cache_hit` (a new sandbox restores the
+marker from the cache) and `fifo_queue_and_cancel_waiting` (three jobs in one
+`queue` group: the second waits at position 1 and ends `released` after the
+first, the third is cancelled while waiting with reason `cancelled`) and
+`secret_reference` (`gregale sandbox job secret set` in an existing
+unprotected non-production environment of a project no journey made; a job checks the value by its digest
+and its receipt names the reference at version 1; a key without
+`secrets:read` gets `insufficient_scope`; after `revoke` a new job gets
+`sandbox_job_secret_unavailable`) and `pipeline` (two saved definitions
+bound to the shared probe app, a stored workflow `build` → `verify`:
+`POST /v1/sandbox-pipelines/check` plans both stages, the run succeeds, build
+saves `dist` and `outputs.files`, verify starts from `dist`, reads
+`.gregale-inputs.json` and returns `verified`; deleting a definition the
+workflow names is `sandbox_job_definition_in_use`, and after the workflow is
+deleted both definitions delete and read 404). It skips where jobs, steps,
+queueing, job secrets or pipelines are not offered (`sandbox_unsupported`),
+and the secret step also where the account has no such environment.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not

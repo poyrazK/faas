@@ -66,7 +66,7 @@ func cmdSandboxBrowserRecordingList(args []string) int {
 	}
 	for _, r := range out.Items {
 		_, _ = fmt.Fprintf(osStdout, "%-36s %-9s %8s %10s  %s\n", r.SandboxID, r.State, formatRecordingDuration(r.DurationMS),
-			formatIECBytes(r.Bytes), r.StartedAt.Local().Format(time.DateTime))
+			formatIECBytes(r.Bytes), r.StartedAt.UTC().Format(time.RFC3339))
 	}
 	if out.Next != "" {
 		_, _ = fmt.Fprintf(os.Stderr, "More: gregale sandbox browser recordings list --before %s\n", out.Next)
@@ -98,7 +98,7 @@ func cmdSandboxBrowserRecordingGet(args []string) int {
 	_, _ = fmt.Fprintf(osStdout, "  %s, %d frames, %s in %d segments\n", formatRecordingDuration(rec.DurationMS), rec.Frames,
 		formatIECBytes(rec.Bytes), len(rec.Segments))
 	if rec.ExpiresAt != nil {
-		_, _ = fmt.Fprintf(osStdout, "  kept until %s\n", rec.ExpiresAt.Local().Format(time.DateOnly))
+		_, _ = fmt.Fprintf(osStdout, "  kept until %s\n", rec.ExpiresAt.UTC().Format(time.DateOnly))
 	}
 	_, _ = fmt.Fprintf(osStdout, "  replay: %s%s\n", client.BaseURL(), rec.PlayerURL)
 	return 0

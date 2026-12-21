@@ -82,7 +82,9 @@ func (s *server) refineProductionBuildPreview(ctx context.Context, acct state.Ac
 		buildIDs[app.ID] = true
 	}
 	projectBuildPartition(plan, config, func(app api.PlanAffectedApp) (bool, bool) {
-		return app.Action == "create" || buildIDs[app.ID], false
+		// An adopted app is not a member yet, so the source diff never
+		// sees it; the apply always builds it.
+		return app.Action == "create" || app.Action == api.PlanAffectedActionAdopt || buildIDs[app.ID], false
 	})
 	plan.FeatureHints = append(plan.FeatureHints, api.FeatureHint{
 		ID:      featurehints.IDProjectApplyOnlySecrets,
@@ -247,7 +249,7 @@ func projectBuildPartition(plan *scanPlanResponse, config map[string][]string, d
 			})
 			continue
 		}
-		if attempted || app.Action == "create" {
+		if attempted || app.Action == "create" || app.Action == api.PlanAffectedActionAdopt {
 			continue
 		}
 		app.Action = "noop"

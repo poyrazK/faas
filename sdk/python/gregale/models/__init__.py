@@ -611,21 +611,8 @@ from .connection_budget_inventory import ConnectionBudgetInventory
 from .connection_budget_runtime_observations import ConnectionBudgetRuntimeObservations
 from .connection_budget_runtime_observations_source import ConnectionBudgetRuntimeObservationsSource
 from .connection_budget_runtime_observations_state import ConnectionBudgetRuntimeObservationsState
-from .consumer_credential_field import ConsumerCredentialField
-from .consumer_credential_field_delivery import ConsumerCredentialFieldDelivery
-from .consumer_credential_fields_response import ConsumerCredentialFieldsResponse
-from .consumer_credential_status import ConsumerCredentialStatus
-from .consumer_credentials_response import ConsumerCredentialsResponse
 from .consumer_identity import ConsumerIdentity
 from .consumer_identity_list_response import ConsumerIdentityListResponse
-from .consumer_team_member import ConsumerTeamMember
-from .consumer_team_member_role import ConsumerTeamMemberRole
-from .consumer_team_member_status import ConsumerTeamMemberStatus
-from .consumer_team_response import ConsumerTeamResponse
-from .consumer_team_response_your_role import ConsumerTeamResponseYourRole
-from .consumer_team_usage_member import ConsumerTeamUsageMember
-from .consumer_team_usage_member_role import ConsumerTeamUsageMemberRole
-from .consumer_team_usage_response import ConsumerTeamUsageResponse
 from .container_options import ContainerOptions
 from .control_project_release_action import ControlProjectReleaseAction
 from .control_workflow_recovery_policy_request import ControlWorkflowRecoveryPolicyRequest
@@ -1439,6 +1426,7 @@ from .get_app_log_drain_analytics_window import GetAppLogDrainAnalyticsWindow
 from .get_app_metrics_range import GetAppMetricsRange
 from .get_app_operation_preview_operation import GetAppOperationPreviewOperation
 from .get_app_pre_auth_observations_range import GetAppPreAuthObservationsRange
+from .get_app_request_analytics_compare import GetAppRequestAnalyticsCompare
 from .get_app_request_analytics_group_by import GetAppRequestAnalyticsGroupBy
 from .get_app_request_analytics_timeseries_bucket import GetAppRequestAnalyticsTimeseriesBucket
 from .get_app_request_analytics_timeseries_group_by import GetAppRequestAnalyticsTimeseriesGroupBy
@@ -1541,9 +1529,6 @@ from .instance_response_lifecycle_failure_reason_type_2_type_1 import InstanceRe
 from .instance_response_lifecycle_failure_reason_type_3_type_1 import InstanceResponseLifecycleFailureReasonType3Type1
 from .invitation_list_response import InvitationListResponse
 from .invitation_with_token_response import InvitationWithTokenResponse
-from .invite_consumer_team_member_request import InviteConsumerTeamMemberRequest
-from .invite_consumer_team_member_request_role import InviteConsumerTeamMemberRequestRole
-from .invite_consumer_team_member_response import InviteConsumerTeamMemberResponse
 from .invite_member_request import InviteMemberRequest
 from .invite_member_request_role import InviteMemberRequestRole
 from .invocation import Invocation
@@ -3304,9 +3289,6 @@ from .put_app_registry_credential_request import PutAppRegistryCredentialRequest
 from .put_app_secret_reference_request import PutAppSecretReferenceRequest
 from .put_app_secret_request import PutAppSecretRequest
 from .put_app_secret_request_secret_class import PutAppSecretRequestSecretClass
-from .put_consumer_credential_field_request import PutConsumerCredentialFieldRequest
-from .put_consumer_credential_field_request_delivery import PutConsumerCredentialFieldRequestDelivery
-from .put_consumer_credential_request import PutConsumerCredentialRequest
 from .put_issue_saved_view_request import PutIssueSavedViewRequest
 from .put_issue_team_request import PutIssueTeamRequest
 from .put_job_registry_credential_request import PutJobRegistryCredentialRequest
@@ -3588,7 +3570,6 @@ from .release_timeline_event_kind import ReleaseTimelineEventKind
 from .release_timeline_phase import ReleaseTimelinePhase
 from .release_traffic_deployment import ReleaseTrafficDeployment
 from .release_traffic_snapshot import ReleaseTrafficSnapshot
-from .remove_consumer_team_member_response import RemoveConsumerTeamMemberResponse
 from .rename_app_request import RenameAppRequest
 from .reorder_deployment_body import ReorderDeploymentBody
 from .reorder_deployment_response_200 import ReorderDeploymentResponse200
@@ -3608,6 +3589,8 @@ from .request_analytics_deployment_cost import RequestAnalyticsDeploymentCost
 from .request_analytics_deployment_cost_breakdown import RequestAnalyticsDeploymentCostBreakdown
 from .request_analytics_group import RequestAnalyticsGroup
 from .request_analytics_group_method import RequestAnalyticsGroupMethod
+from .request_analytics_group_previous import RequestAnalyticsGroupPrevious
+from .request_analytics_previous_period import RequestAnalyticsPreviousPeriod
 from .request_analytics_response import RequestAnalyticsResponse
 from .request_analytics_response_group_by import RequestAnalyticsResponseGroupBy
 from .request_analytics_response_sampled_measures import RequestAnalyticsResponseSampledMeasures
@@ -4217,7 +4200,6 @@ from .traffic_runtime_status import TrafficRuntimeStatus
 from .traffic_runtime_status_enforcement_status import TrafficRuntimeStatusEnforcementStatus
 from .traffic_runtime_status_scope import TrafficRuntimeStatusScope
 from .traffic_runtime_status_state import TrafficRuntimeStatusState
-from .transfer_consumer_team_request import TransferConsumerTeamRequest
 from .transfer_ownership_request import TransferOwnershipRequest
 from .trigger_kind import TriggerKind
 from .ulimit import Ulimit
@@ -4284,8 +4266,6 @@ from .update_app_webhook_request import UpdateAppWebhookRequest
 from .update_app_webhook_request_delivery_format import UpdateAppWebhookRequestDeliveryFormat
 from .update_app_webhook_request_event_filter_item import UpdateAppWebhookRequestEventFilterItem
 from .update_app_webhook_request_retry_policy import UpdateAppWebhookRequestRetryPolicy
-from .update_consumer_team_member_request import UpdateConsumerTeamMemberRequest
-from .update_consumer_team_member_request_role import UpdateConsumerTeamMemberRequestRole
 from .update_cors_preset_request import UpdateCorsPresetRequest
 from .update_cron_request import UpdateCronRequest
 from .update_deployment_min_instances_body import UpdateDeploymentMinInstancesBody
@@ -5203,21 +5183,8 @@ __all__ = (
     "ConnectionBudgetRuntimeObservations",
     "ConnectionBudgetRuntimeObservationsSource",
     "ConnectionBudgetRuntimeObservationsState",
-    "ConsumerCredentialField",
-    "ConsumerCredentialFieldDelivery",
-    "ConsumerCredentialFieldsResponse",
-    "ConsumerCredentialsResponse",
-    "ConsumerCredentialStatus",
     "ConsumerIdentity",
     "ConsumerIdentityListResponse",
-    "ConsumerTeamMember",
-    "ConsumerTeamMemberRole",
-    "ConsumerTeamMemberStatus",
-    "ConsumerTeamResponse",
-    "ConsumerTeamResponseYourRole",
-    "ConsumerTeamUsageMember",
-    "ConsumerTeamUsageMemberRole",
-    "ConsumerTeamUsageResponse",
     "ContainerOptions",
     "ControlProjectReleaseAction",
     "ControlWorkflowRecoveryPolicyRequest",
@@ -6003,6 +5970,7 @@ __all__ = (
     "GetAppMetricsRange",
     "GetAppOperationPreviewOperation",
     "GetAppPreAuthObservationsRange",
+    "GetAppRequestAnalyticsCompare",
     "GetAppRequestAnalyticsGroupBy",
     "GetAppRequestAnalyticsTimeseriesBucket",
     "GetAppRequestAnalyticsTimeseriesGroupBy",
@@ -6103,9 +6071,6 @@ __all__ = (
     "InstanceResponseLifecycleFailureReasonType3Type1",
     "InvitationListResponse",
     "InvitationWithTokenResponse",
-    "InviteConsumerTeamMemberRequest",
-    "InviteConsumerTeamMemberRequestRole",
-    "InviteConsumerTeamMemberResponse",
     "InviteMemberRequest",
     "InviteMemberRequestRole",
     "Invocation",
@@ -7718,9 +7683,6 @@ __all__ = (
     "PutAppSecretReferenceRequest",
     "PutAppSecretRequest",
     "PutAppSecretRequestSecretClass",
-    "PutConsumerCredentialFieldRequest",
-    "PutConsumerCredentialFieldRequestDelivery",
-    "PutConsumerCredentialRequest",
     "PutIssueSavedViewRequest",
     "PutIssueTeamRequest",
     "PutJobRegistryCredentialRequest",
@@ -7974,7 +7936,6 @@ __all__ = (
     "ReleaseTimelinePhase",
     "ReleaseTrafficDeployment",
     "ReleaseTrafficSnapshot",
-    "RemoveConsumerTeamMemberResponse",
     "RenameAppRequest",
     "ReorderDeploymentBody",
     "ReorderDeploymentResponse200",
@@ -7994,6 +7955,8 @@ __all__ = (
     "RequestAnalyticsDeploymentCostBreakdown",
     "RequestAnalyticsGroup",
     "RequestAnalyticsGroupMethod",
+    "RequestAnalyticsGroupPrevious",
+    "RequestAnalyticsPreviousPeriod",
     "RequestAnalyticsResponse",
     "RequestAnalyticsResponseGroupBy",
     "RequestAnalyticsResponseSampledMeasures",
@@ -8581,7 +8544,6 @@ __all__ = (
     "TrafficRuntimeStatusEnforcementStatus",
     "TrafficRuntimeStatusScope",
     "TrafficRuntimeStatusState",
-    "TransferConsumerTeamRequest",
     "TransferOwnershipRequest",
     "TriggerKind",
     "Ulimit",
@@ -8644,8 +8606,6 @@ __all__ = (
     "UpdateAppWebhookRequestDeliveryFormat",
     "UpdateAppWebhookRequestEventFilterItem",
     "UpdateAppWebhookRequestRetryPolicy",
-    "UpdateConsumerTeamMemberRequest",
-    "UpdateConsumerTeamMemberRequestRole",
     "UpdateCorsPresetRequest",
     "UpdateCronRequest",
     "UpdateDeploymentMinInstancesBody",
