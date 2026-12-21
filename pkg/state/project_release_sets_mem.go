@@ -117,7 +117,7 @@ func (m *MemStore) publishProjectReleaseWithIDLocked(ctx context.Context, accoun
 		if !slices.Contains(environmentApps, app.ID) {
 			continue
 		}
-		if omitted[app.ID] || m.skipPendingMemberLocked(app.ID, environment, byApp) {
+		if omitted[app.ID] || m.skipPendingMemberLocked(app.ID, environment, byApp, true) {
 			continue
 		}
 		count++
@@ -179,8 +179,6 @@ func (m *MemStore) publishProjectReleaseWithIDLocked(ctx context.Context, accoun
 	if err := m.checkProjectRollbackReleasesLocked(projectID, environment, previousID, members, false); err != nil {
 		return ProjectReleaseSet{}, err
 	}
-	// Checks done: the pending members this release includes join it.
-	m.clearJoinedPendingMembersLocked(environment, byApp)
 	if previousID != "" {
 		previous := m.projectReleaseSets[previousID]
 		previous.Active = false
@@ -298,7 +296,7 @@ func (m *MemStore) validateProjectReleaseFallbackLocked(projectID, environment s
 	for _, member := range expected {
 		fallback[member.AppID] = member.DeploymentID
 	}
-	appIDs = slices.DeleteFunc(appIDs, func(id string) bool { return m.skipPendingMemberLocked(id, environment, fallback) })
+	appIDs = slices.DeleteFunc(appIDs, func(id string) bool { return m.skipPendingMemberLocked(id, environment, fallback, false) })
 	return m.validateProjectReleaseFallbackForAppsLocked(appIDs, environment, expected)
 }
 
@@ -394,7 +392,7 @@ func (m *MemStore) publishProjectReleaseSetPinsLocked(accountID, projectID, envi
 		if excluded[app.ID] || app.ProjectID != projectID || app.AccountID != accountID || app.Status == AppDeleted || app.PreviewOfSlug != "" {
 			continue
 		}
-		if !slices.Contains(environmentApps, app.ID) || m.skipPendingMemberLocked(app.ID, environment, byApp) {
+		if !slices.Contains(environmentApps, app.ID) || m.skipPendingMemberLocked(app.ID, environment, byApp, true) {
 			continue
 		}
 		count++
@@ -440,7 +438,6 @@ func (m *MemStore) publishProjectReleaseSetPinsLocked(accountID, projectID, envi
 			return ProjectReleaseSet{}, err
 		}
 	}
-	m.clearJoinedPendingMembersLocked(environment, byApp)
 	if previousID != "" {
 		previous := m.projectReleaseSets[previousID]
 		previous.Active = false

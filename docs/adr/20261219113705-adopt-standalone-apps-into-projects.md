@@ -226,9 +226,13 @@ the move or the insert.
 
 Production publication (`deploy --project`, a promotion, a clone
 publication, a staged activation) drops a pending app from its
-full-membership check when the release leaves it out, and clears the pending
-row of every app the release includes. Non-production environments need no
-change, because their app set already holds only apps deployed there.
+full-membership check when the release leaves it out. The first production
+release that includes the app makes it a full member (it joins). Its row
+stays, so a rollback still works: a release may leave a joined app out only
+when its members are exactly those of a production release created before
+the join, which is a rollback to that release. Any other release must
+include it. Non-production environments need no change, because their app
+set already holds only apps deployed there.
 
 The store does not add a pending app to a release by itself, which differs
 from the Design section. Callers compare member lists: a staged activation

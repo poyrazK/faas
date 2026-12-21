@@ -202,7 +202,7 @@ func (m *MemStore) environmentGitOpsReleaseMembersLocked(source EnvironmentGitSo
 	appIDs := make([]string, 0)
 	for appID, app := range m.apps {
 		if !excluded[appID] && app.AccountID == source.AccountID && app.ProjectID == source.ProjectID && app.Status != AppDeleted && app.PreviewOfSlug == "" &&
-			!m.skipPendingMemberLocked(appID, source.EnvironmentSlug, candidateTargets) {
+			!m.skipPendingMemberLocked(appID, source.EnvironmentSlug, candidateTargets, false) {
 			appIDs = append(appIDs, appID)
 		}
 	}

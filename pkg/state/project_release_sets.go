@@ -261,12 +261,12 @@ func publishProjectReleaseWithIDTx(ctx context.Context, tx pgx.Tx, accountID, pr
 	for _, appRow := range appRows {
 		allAppIDs = append(allAppIDs, appRow.id)
 	}
-	appRows, joinedPending, err := skipPendingMembers(ctx, tx, projectID, environment, appRows, func(app struct {
+	appRows, err = skipPendingMembers(ctx, tx, projectID, environment, appRows, func(app struct {
 		id       string
 		manifest []byte
 	}) string {
 		return app.id
-	}, byApp)
+	}, byApp, true)
 	if err != nil {
 		return ProjectReleaseSet{}, err
 	}
@@ -296,9 +296,6 @@ func publishProjectReleaseWithIDTx(ctx context.Context, tx pgx.Tx, accountID, pr
 	}
 	if len(appRows) != len(byApp) {
 		return ProjectReleaseSet{}, ErrConflict
-	}
-	if err := clearPendingMembersTx(ctx, tx, joinedPending); err != nil {
-		return ProjectReleaseSet{}, err
 	}
 	if beforePublish != nil {
 		if err := beforePublish(ctx, tx); err != nil {
@@ -470,7 +467,7 @@ func (s *PgStore) deactivateProjectReleaseSet(ctx context.Context, accountID, pr
 	for _, member := range expectedFallback {
 		fallbackMembers[member.AppID] = member.DeploymentID
 	}
-	appIDs, _, err = skipPendingMembers(ctx, tx, projectID, environment, appIDs, func(id string) string { return id }, fallbackMembers)
+	appIDs, err = skipPendingMembers(ctx, tx, projectID, environment, appIDs, func(id string) string { return id }, fallbackMembers, false)
 	if err != nil {
 		return ProjectReleaseSet{}, err
 	}
@@ -801,20 +798,17 @@ func (s *PgStore) publishProjectReleaseSetPinsTx(ctx context.Context, tx pgx.Tx,
 	}) bool {
 		return !slices.Contains(environmentApps, app.id)
 	})
-	appRows, joinedPending, err := skipPendingMembers(ctx, tx, projectID, environment, appRows, func(app struct {
+	appRows, err = skipPendingMembers(ctx, tx, projectID, environment, appRows, func(app struct {
 		id       string
 		manifest []byte
 	}) string {
 		return app.id
-	}, byApp)
+	}, byApp, true)
 	if err != nil {
 		return ProjectReleaseSet{}, err
 	}
 	if len(appRows) != len(byApp) {
 		return ProjectReleaseSet{}, ErrConflict
-	}
-	if err := clearPendingMembersTx(ctx, tx, joinedPending); err != nil {
-		return ProjectReleaseSet{}, err
 	}
 	for _, appRow := range appRows {
 		depID, ok := byApp[appRow.id]

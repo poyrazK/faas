@@ -110,8 +110,18 @@ func projectPendingMembers(t *testing.T, store state.Store) {
 		t.Fatalf("release with web: %v", err)
 	}
 	wantPending(auth.ID)
-	if err := publish(apiMember); !errors.Is(err, state.ErrConflict) {
-		t.Fatalf("release leaving out the joined web = %v, want ErrConflict", err)
+	// A new release that leaves the joined web out is incomplete.
+	newerAPI := state.ProjectReleaseMember{AppID: apiApp.ID, DeploymentID: liveProduction(apiApp).ID}
+	if err := publish(newerAPI); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("new release leaving out the joined web = %v, want ErrConflict", err)
+	}
+	// Restoring a release from before web joined is a rollback and publishes.
+	if err := publish(apiMember); err != nil {
+		t.Fatalf("roll back to the release before web joined: %v", err)
+	}
+	wantPending(auth.ID)
+	if err := publish(newerAPI, webMember); err != nil {
+		t.Fatalf("roll forward with web: %v", err)
 	}
 
 	// A repository-linked project manages its apps before its first release.
