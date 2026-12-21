@@ -155595,6 +155595,10 @@ components:
           type: boolean
           default: false
           description: "Prepare a manual migration: preserve repository service names, suggest project-prefixed app names, leave the project unbound from GitHub push deployments and suppress schedules and async routes. Credentials remain inside the GitHub integration."
+        adopt:
+          type: boolean
+          default: false
+          description: "Move the caller's standalone apps whose names match new services into the project instead of refusing the plan (deploy --project --adopt)."
 
     SourceReviewRequest:
       description: Git repository and revision selectors to resolve without creating a deployment.
@@ -156907,6 +156911,8 @@ components:
           update — scan workload, existing app matches.
           remove — existing app, no scan workload, not protected by --exclude.
           noop — operator excluded via --exclude, or no scan change.
+          adopt — scan workload that `deploy --project --adopt` maps onto a
+            standalone app of the same name; the app moves into the project.
         id is empty for action == create. existing_root_dir is populated
         only when the existing app's root_dir differs from the scan root_dir
         (monorepo collision surface).
@@ -156919,7 +156925,7 @@ components:
           pattern: '^[a-f0-9]{32}$'
         action:
           type: string
-          enum: [create, update, remove, noop]
+          enum: [create, update, remove, noop, adopt]
         existing_root_dir:
           type: string
           description: "RootDir of the existing app row. Empty for create. Populated only when it differs from the scan-time RootDir."

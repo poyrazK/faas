@@ -91,6 +91,14 @@ export type Problem = {
    * Deployable roots found by a first Git deploy plan that needs a source_root. Re-plan with one.
    */
   workload_candidates?: Array<FirstGitWorkloadCandidate>;
+  /**
+   * A first Git deploy plan found the framework but no start command it can trust. Re-plan with start_command.
+   */
+  start_command_required?: boolean;
+  /**
+   * The best guess at the start command when start_command_required is set. Confirm it or choose another.
+   */
+  suggested_start_command?: string;
   run_budget?: RunBudgetRefusal;
   /**
    * Observed channel head on realtime_sequence_conflict.
