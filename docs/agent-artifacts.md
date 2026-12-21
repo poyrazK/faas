@@ -29,6 +29,10 @@ The result contains `artifact_id`, `name`, `bytes`, `sha256` and
 `expires_at`. The result arrives after the file is stored. A repeated
 delivery with the same tool call ID queues no second transfer.
 
+To keep a separate copy beyond the seven-day retention period, the
+owning thread can [request an upload to a private bucket](agent-storage.md#upload-a-saved-artifact).
+The account owner must approve the exact file and destination.
+
 ## Give another agent access
 
 For jobs assigned to available workers, [attach input files and share

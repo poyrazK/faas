@@ -179,6 +179,13 @@ func (m *MemStore) ListWorkflowRuns(_ context.Context, appID string, opts ListWo
 		if r.AppID != appID {
 			continue
 		}
+		if opts.ProductionOnly {
+			dep := m.deployments[r.DeploymentID]
+			_, operation := m.operationForWorkflowLocked(r.ID)
+			if operation || r.PlatformTenantID != "" || dep.AppID != r.AppID || dep.Scope != api.DefaultEnvScope || dep.DeletedAt != nil {
+				continue
+			}
+		}
 		if opts.PlatformTenantID != "" && r.PlatformTenantID != opts.PlatformTenantID {
 			continue
 		}

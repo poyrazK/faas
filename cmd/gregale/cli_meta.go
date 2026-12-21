@@ -6592,8 +6592,17 @@ var cliCommands = []cliCommand{
 		// (pkg/productcap/catalog.json) keeps it out of customer discovery.
 		Name:    "agents",
 		DocSlug: "agents",
-		Short:   "Answer hosted agent questions and decide run approvals",
+		Short:   "Configure hosted MCP connections, answer agent questions and decide run approvals",
 		Subcommands: []cliSub{
+			{Name: "mcp-generate", Short: "Print a read-only MCP connection as a Run task manifest offline", Positionals: []string{"<connection>"},
+				Flags: []cliFlag{
+					{Name: "version", Short: "Immutable connection version", Value: "N"},
+					{Name: "endpoint", Short: "Agent inbox endpoint UUID", Value: "UUID"},
+					{Name: "integration", Short: "Managed outbound integration UUID with Runs access", Value: "UUID"},
+					{Name: "path", Short: "Literal provider path, defaults to /mcp", Value: "PATH"},
+					{Name: "tools", Short: "Comma-separated names of reviewed read-only tools", Value: "NAMES"},
+				},
+				Examples: []string{"gregale agent mcp generate docs --version 1 --endpoint $ENDPOINT_ID --integration $INTEGRATION_ID --tools search,get_page"}},
 			{Name: "inputs", Short: "Respond to questions from hosted agents", Subcommands: []cliSub{
 				{Name: subList, Short: "List pending questions, earliest deadline first",
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},

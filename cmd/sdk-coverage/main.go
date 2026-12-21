@@ -1054,6 +1054,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/anonymous/sessions": "CreateAnonymousSession",
 	"POST /v1/account/claim-link": "CreateClaimLink",
 	// Reviewed agent-tool publication, grants, invocation and execution credentials.
+	"PUT /v1/agent-tools/mcp/connections/{id}":                 "BindHostedAgentMCPOAuth",
 	"DELETE /v1/tool-grants/{id}":                              "RevokeToolGrant",
 	"DELETE /v1/tool-oauth-connections/{id}":                   "RevokeToolOAuthConnection",
 	"GET /v1/delegated-tool-connections/{grant}":               "GetDelegatedToolConnection",

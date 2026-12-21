@@ -18,6 +18,7 @@
     {"path": "agent-api-key", "source": "docs/agent-api-key.md"},
     {"path": "agent-approval-settings", "source": "docs/agent-approval-settings.md"},
     {"path": "agent-approval-requests", "source": "docs/agent-approval-requests.md"},
+    {"path": "agent-mcp-actions", "source": "docs/agent-mcp-actions.md"},
     {"path": "agent-budget", "source": "docs/agent-budget.md"},
     {"path": "agent-budget-pricing", "source": "docs/agent-budget-pricing.md"},
     {"path": "agent-guardrails", "source": "docs/agent-guardrails.md"},
