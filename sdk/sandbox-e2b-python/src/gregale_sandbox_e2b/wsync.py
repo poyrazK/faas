@@ -129,10 +129,30 @@ def valid_version(v: str) -> bool:
     return m is not None and (m.group(3) is None or m.group(1) == "f")
 
 
+def _not_utf8(name: str) -> bool:
+    return any(c == "\ufffd" or "\ud800" <= c <= "\udfff" for c in name)
+
+
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _is_staging_name(name: str) -> bool:
+    """A name a sync makes for its own use (a staging directory, a git
+    bundle on its way in), skipped at any depth."""
+    if not name.startswith(STAGING_PREFIX):
+        return False
+    rest = name[len(STAGING_PREFIX):]
+    if rest.startswith("bundle-"):
+        rest = rest[len("bundle-"):]
+    return _UUID.fullmatch(rest) is not None
+
+
 def valid_path(p: str) -> bool:
     """A clean, slash-separated, relative path inside the sync root. Line
-    breaks are refused: a fetch names its paths one per line."""
-    if p in ("", ".") or any(c in p for c in "\\\0\n\r"):
+    breaks are refused: a fetch names its paths one per line. So is a name
+    that is not UTF-8 (U+FFFD once it has been through JSON, a surrogate as
+    Python reads it from disk): the two sides would name different paths."""
+    if p in ("", ".") or any(c in p for c in "\\\0\n\r") or _not_utf8(p):
         return False
     return all(s not in ("", ".", "..") for s in p.split("/"))
 
@@ -361,7 +381,8 @@ class Matcher:
 
     def _ignored_one(self, parts: List[str], is_dir: bool) -> bool:
         name = parts[-1]
-        if name == ".git" or (len(parts) == 1 and name.startswith(STAGING_PREFIX)):
+        # .git in any letter case: a case-insensitive filesystem opens .GIT as .git.
+        if name.lower() == ".git" or _is_staging_name(name) or (len(parts) == 1 and name.startswith(STAGING_PREFIX)):
             return True
         ignored = False
         for p in self._patterns:
@@ -476,8 +497,9 @@ def scan(root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0) 
         for it in items:
             r = it.name if rel == "" else f"{rel}/{it.name}"
             is_dir = it.is_dir(follow_symlinks=False)
-            # A name with a line break could never be fetched: both sides skip it.
-            if matcher.ignored_entry(r, is_dir) or "\n" in it.name or "\r" in it.name:
+            # A name with a line break could never be fetched, and one that is
+            # not UTF-8 names a different path on the other side: both skip them.
+            if matcher.ignored_entry(r, is_dir) or "\n" in it.name or "\r" in it.name or _not_utf8(it.name):
                 continue
             if is_dir:
                 try:
@@ -875,14 +897,24 @@ def apply_pull(
             else:
                 if hashlib.sha256(op.data).hexdigest() != op.hash:
                     raise ValueError(f"{op.path} did not arrive as sent; run the sync again")
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, op.mode)
+                # Only the executable bit is synced; the rest of the sandbox's mode stays there.
+                mode = 0o755 if (op.mode or 0) & 0o111 else 0o644
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
                 with os.fdopen(fd, "wb") as f:
                     f.write(op.data)
-                os.chmod(tmp, op.mode)
+                os.chmod(tmp, mode)
                 res.bytes += len(op.data)
             staged.append((dest, tmp, op))
         if want:
             raise ValueError("the sandbox did not send every file asked for: the sandbox changed while syncing; run the sync again")
+        # A path beneath another the same pull writes would be written through it, were it a link.
+        dests = {dest for dest, _, _ in staged}
+        for dest, _, _ in staged:
+            parent = posixpath.dirname(dest)
+            while parent:
+                if parent in dests:
+                    raise ValueError(f"{dest} is beneath {parent}, which the same sync writes as a file or link")
+                parent = posixpath.dirname(parent)
         links = {dest for dest, _, op in staged if op.type == "symlink"}
         for dest, _, op in staged:
             if op.type == "symlink" and _link_climbs_through_link(root, dest, op.target, links, deleted):

@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { promises as fsp, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, promises as fsp, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -405,6 +405,52 @@ test('a pulled link may not climb out through another link', async () => {
   await assert.rejects(pull([linkOp('a/b/l1', '../..'), linkOp('l2', 'a/b/l1/c/../../..')]), /climbs out of another link/);
   assert.equal((await pull([linkOp('a/b/l1', '../..'), linkOp('l3', 'a/b/l1/x')])).applied, true);
   assert.equal((await pull([linkOp('a/b/up', '../c')])).applied, true);
+});
+
+test('a pull may not write a path beneath a link the same pull writes', async () => {
+  const dir = await tmpdir();
+  await fsp.mkdir(path.join(dir, 'keep'));
+  const ops = [linkOp('l', 'keep'), fileOp('l/x', 'evil')];
+  await assert.rejects(
+    w.applyPull(dir, ops, {
+      want: new Map(ops.map((o) => [o.path, w.streamOpVersion(o)])),
+      expect: new Map(ops.map((o) => [o.path, w.ABSENT])),
+      rename: new Map(),
+    }),
+    /is beneath l, which the same sync writes/,
+  );
+  assert.equal(existsSync(path.join(dir, 'keep', 'x')), false);
+  assert.equal(existsSync(path.join(dir, 'l')), false);
+});
+
+test('a pulled file takes only the executable bit of the mode the sandbox sent', async () => {
+  const dir = await tmpdir();
+  const ops = [
+    { ...fileOp('open.txt', 'o'), mode: 0o666 },
+    { ...fileOp('run.sh', 'r'), mode: 0o777 },
+    { ...fileOp('locked.txt', 'l'), mode: 0 },
+  ];
+  const res = await w.applyPull(dir, ops, {
+    want: new Map(ops.map((o) => [o.path, w.streamOpVersion(o)])),
+    expect: new Map(ops.map((o) => [o.path, w.ABSENT])),
+    rename: new Map(),
+  });
+  assert.equal(res.applied, true, JSON.stringify(res));
+  const mode = (p: string) => statSync(path.join(dir, p)).mode & 0o777;
+  assert.deepEqual([mode('open.txt'), mode('run.sh'), mode('locked.txt')], [0o644, 0o755, 0o644]);
+});
+
+test('.git in any letter case, nested staging names and names that are not UTF-8 are never synced', () => {
+  const m = new w.Matcher([]);
+  const id = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  const hash = 'a'.repeat(64);
+  const entry = (p: string): w.Entry => ({ path: p, type: 'file', mode: 0o644, hash });
+  for (const p of ['.GIT/hooks/pre-commit', 'sub/.Git/config', `app/${w.STAGING_PREFIX}${id}/0`, `app/${w.STAGING_PREFIX}bundle-${id}`, 'dir/caf\ufffd.txt']) {
+    assert.equal(w.syncableRemoteEntry(entry(p), m), false, p);
+  }
+  for (const p of ['.github/ci.yml', `app/${w.STAGING_PREFIX}notes/n`, 'dir/café.txt']) {
+    assert.equal(w.syncableRemoteEntry(entry(p), m), true, p);
+  }
 });
 
 test('a nested ignore file in a directory named with glob characters applies to it', () => {

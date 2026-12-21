@@ -69,11 +69,22 @@ export function validVersion(v: string): boolean {
 
 /**
  * A clean, slash-separated, relative path inside the sync root (Go's fs.ValidPath and more). Line
- * breaks are refused: a fetch names its paths one per line.
+ * breaks are refused: a fetch names its paths one per line. So is U+FFFD, which is how a name that
+ * is not UTF-8 reads once decoded: the two sides would name different paths.
  */
 export function validPath(p: string): boolean {
-  if (p === '' || p === '.' || /[\\\0\n\r]/.test(p)) return false;
+  if (p === '' || p === '.' || /[\\\0\n\r\ufffd]/.test(p)) return false;
   return p.split('/').every((s) => s !== '' && s !== '.' && s !== '..');
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** A name a sync makes for its own use (a staging directory, a git bundle on its way in), skipped at any depth. */
+function isStagingName(name: string): boolean {
+  if (!name.startsWith(STAGING_PREFIX)) return false;
+  let rest = name.slice(STAGING_PREFIX.length);
+  if (rest.startsWith('bundle-')) rest = rest.slice('bundle-'.length);
+  return UUID_RE.test(rest);
 }
 
 export const hashLink = (target: string) => createHash('sha256').update(target).digest('hex');
@@ -319,7 +330,8 @@ export class Matcher {
 
   #ignoredOne(parts: string[], isDir: boolean): boolean {
     const name = parts[parts.length - 1]!;
-    if (name === '.git' || (parts.length === 1 && name.startsWith(STAGING_PREFIX))) return true;
+    // .git in any letter case: a case-insensitive filesystem opens .GIT as .git.
+    if (name.toLowerCase() === '.git' || isStagingName(name) || (parts.length === 1 && name.startsWith(STAGING_PREFIX))) return true;
     let ignored = false;
     for (const p of this.#patterns) {
       if (p.dirOnly && !isDir) continue;
@@ -420,8 +432,9 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
     for (const d of names) {
       const r = rel === '' ? d.name : `${rel}/${d.name}`;
       const isDir = d.isDirectory();
-      // A name with a line break could never be fetched: both sides skip it.
-      if (matcher.ignoredEntry(r, isDir) || /[\n\r]/.test(d.name)) continue;
+      // A name with a line break could never be fetched, and one that is not UTF-8 (read here as
+      // U+FFFD) names a different path on the other side: both sides skip them.
+      if (matcher.ignoredEntry(r, isDir) || /[\n\r\ufffd]/.test(d.name)) continue;
       const full = path.join(dir, d.name);
       if (isDir) {
         let data: string | undefined;
@@ -898,13 +911,23 @@ export async function applyPull(
         await fsp.symlink(op.target!, tmp);
       } else {
         if (createHash('sha256').update(op.data!).digest('hex') !== op.hash) throw new Error(`${op.path} did not arrive as sent; run the sync again`);
-        await fsp.writeFile(tmp, op.data!, { mode: op.mode });
-        await fsp.chmod(tmp, op.mode);
+        // Only the executable bit is synced; the rest of the sandbox's mode stays there.
+        const mode = ((op.mode ?? 0) & 0o111) !== 0 ? 0o755 : 0o644;
+        await fsp.writeFile(tmp, op.data!, { mode });
+        await fsp.chmod(tmp, mode);
         res.bytes += op.data!.length;
       }
       staged.push({ dest, tmp, op });
     }
     if (want.size > 0) throw new Error('the sandbox did not send every file asked for: the sandbox changed while syncing; run the sync again');
+    // A path beneath another the same pull writes would be written through it, were it a link.
+    const dests = new Set(staged.map((s) => s.dest));
+    for (const s of staged) {
+      for (let i = s.dest.lastIndexOf('/'); i > 0; i = s.dest.lastIndexOf('/', i - 1)) {
+        const parent = s.dest.slice(0, i);
+        if (dests.has(parent)) throw new Error(`${s.dest} is beneath ${parent}, which the same sync writes as a file or link`);
+      }
+    }
     const links = new Set(staged.filter((s) => s.op.type === 'symlink').map((s) => s.dest));
     for (const s of staged) {
       if (s.op.type === 'symlink' && (await linkClimbsThroughLink(root, s.dest, s.op.target!, links, deleted))) {

@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import tempfile
 import unittest
 from typing import Any, Callable, Dict, List, Optional
@@ -236,6 +237,44 @@ class VectorsTest(unittest.TestCase):
             pull({"a/b/l1": "../..", "l2": "a/b/l1/c/../../.."})
         self.assertTrue(pull({"a/b/l1": "../..", "l3": "a/b/l1/x"}).applied)
         self.assertTrue(pull({"a/b/up": "../c"}).applied)
+
+    def test_pull_refuses_a_path_beneath_a_link_it_writes(self) -> None:
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.mkdir(os.path.join(d, "keep"))
+        data = b"evil"
+        ops = [
+            w.StreamOp(kind="put", path="l", type="symlink", target="keep"),
+            w.StreamOp(kind="put", path="l/x", type="file", mode=0o644, size=len(data), hash=hashlib.sha256(data).hexdigest(), data=data),
+        ]
+        with self.assertRaisesRegex(ValueError, "is beneath l, which the same sync writes"):
+            w.apply_pull(d, ops, {o.path: w.stream_op_version(o) for o in ops}, {o.path: w.ABSENT for o in ops}, {})
+        self.assertFalse(os.path.lexists(os.path.join(d, "keep", "x")))
+        self.assertFalse(os.path.lexists(os.path.join(d, "l")))
+
+    def test_pulled_file_takes_only_the_executable_bit(self) -> None:
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        ops = []
+        for name, mode in (("open.txt", 0o666), ("run.sh", 0o777), ("locked.txt", 0)):
+            data = name.encode()
+            ops.append(w.StreamOp(kind="put", path=name, type="file", mode=mode, size=len(data), hash=hashlib.sha256(data).hexdigest(), data=data))
+        res = w.apply_pull(d, ops, {o.path: w.stream_op_version(o) for o in ops}, {o.path: w.ABSENT for o in ops}, {})
+        self.assertTrue(res.applied, res)
+        modes = [stat.S_IMODE(os.stat(os.path.join(d, n)).st_mode) for n in ("open.txt", "run.sh", "locked.txt")]
+        self.assertEqual(modes, [0o644, 0o755, 0o644])
+
+    def test_git_case_staging_names_and_non_utf8_are_never_synced(self) -> None:
+        m = w.Matcher([])
+        uid = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+        def entry(p: str) -> w.Entry:
+            return w.Entry(path=p, type="file", mode=0o644, hash="a" * 64)
+
+        for p in (".GIT/hooks/pre-commit", "sub/.Git/config", f"app/{w.STAGING_PREFIX}{uid}/0", f"app/{w.STAGING_PREFIX}bundle-{uid}", "dir/caf\ufffd.txt", "dir/caf\udce9.txt"):
+            self.assertFalse(w.syncable_remote_entry(entry(p), m), p)
+        for p in (".github/ci.yml", f"app/{w.STAGING_PREFIX}notes/n", "dir/caf\u00e9.txt"):
+            self.assertTrue(w.syncable_remote_entry(entry(p), m), p)
 
     def test_nested_ignore_in_glob_named_directory(self) -> None:
         cases = [
