@@ -1245,6 +1245,28 @@ func (q *Queries) BeginSandboxSessionPause(ctx context.Context, db DBTX, arg Beg
 	return result.RowsAffected(), nil
 }
 
+const bindSandboxToolGrant = `-- name: BindSandboxToolGrant :execrows
+UPDATE sandbox_tool_grants SET grantee_id=$1::text::uuid
+ WHERE id=$2::text::uuid AND grantee_kind='account' AND grantee_id=$3::text::uuid
+   AND revoked_at IS NULL
+`
+
+type BindSandboxToolGrantParams struct {
+	GranteeID string
+	ID        string
+	PendingID string
+}
+
+// A pending grant to an email becomes the grant of the account that proved
+// the email, on its first use (ADR-20261218142233 §7).
+func (q *Queries) BindSandboxToolGrant(ctx context.Context, db DBTX, arg BindSandboxToolGrantParams) (int64, error) {
+	result, err := db.Exec(ctx, bindSandboxToolGrant, arg.GranteeID, arg.ID, arg.PendingID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const bumpAgentVersion = `-- name: BumpAgentVersion :one
 UPDATE agents SET latest_version=latest_version+1, updated_at=now()
  WHERE id=$1::text::uuid AND account_id=$2::text::uuid AND state='active'
@@ -15775,18 +15797,25 @@ func (q *Queries) RenewSandboxSessionLease(ctx context.Context, db DBTX, arg Ren
 const replaceSandboxToolGrant = `-- name: ReplaceSandboxToolGrant :execrows
 UPDATE sandbox_tool_grants SET revoked_at=now()
  WHERE tool_id=$1::text::uuid AND grantee_kind=$2::text
-   AND grantee_id=$3::text::uuid AND revoked_at IS NULL
+   AND (grantee_id=$3::text::uuid OR grantee_id=NULLIF($4::text, '')::uuid) AND revoked_at IS NULL
 `
 
 type ReplaceSandboxToolGrantParams struct {
 	ToolID      string
 	GranteeKind string
 	GranteeID   string
+	PendingID   string
 }
 
-// A grant to a grantee that already has one replaces it.
+// A grant to a grantee that already has one replaces it, and a grant to an
+// account replaces the pending grant to its email (pending_id).
 func (q *Queries) ReplaceSandboxToolGrant(ctx context.Context, db DBTX, arg ReplaceSandboxToolGrantParams) (int64, error) {
-	result, err := db.Exec(ctx, replaceSandboxToolGrant, arg.ToolID, arg.GranteeKind, arg.GranteeID)
+	result, err := db.Exec(ctx, replaceSandboxToolGrant,
+		arg.ToolID,
+		arg.GranteeKind,
+		arg.GranteeID,
+		arg.PendingID,
+	)
 	if err != nil {
 		return 0, err
 	}

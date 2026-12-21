@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -30,7 +31,7 @@ func (s *toolStore) GrantSandboxTool(_ context.Context, a agentstore.SandboxTool
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
 	s.grants = slices.DeleteFunc(s.grants, func(g agentstore.SandboxToolGrant) bool {
-		return g.ToolID == a.ToolID && g.GranteeKind == a.GranteeKind && g.GranteeID == a.GranteeID
+		return g.ToolID == a.ToolID && g.GranteeKind == a.GranteeKind && (g.GranteeID == a.GranteeID || g.GranteeID == a.PendingID)
 	})
 	if len(s.grants) >= a.GrantsMax {
 		return agentstore.SandboxToolGrant{}, &agentstore.LimitError{Limit: "SandboxToolGrantsMax", Max: a.GrantsMax, Observed: len(s.grants) + 1}
@@ -70,6 +71,18 @@ func (s *toolStore) GrantedSandboxTools(_ context.Context, callerID string, orgI
 	return out, nil
 }
 
+func (s *toolStore) BindSandboxToolGrant(_ context.Context, id, pendingID, accountID string) error {
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	for i := range s.grants {
+		if s.grants[i].ID == id && s.grants[i].GranteeID == pendingID {
+			s.grants[i].GranteeID = accountID
+			return nil
+		}
+	}
+	return agentstore.ErrNotFound
+}
+
 // toolAccounts knows the owner, one grantee and nobody else.
 type toolAccounts struct{}
 
@@ -79,7 +92,8 @@ func (toolAccounts) AccountByID(_ context.Context, id string) (state.Account, er
 
 func (toolAccounts) AccountByEmail(_ context.Context, email string) (state.Account, error) {
 	if email == granteeEmail {
-		return state.Account{ID: grantee, Email: email, Plan: api.PlanPro}, nil
+		verified := time.Unix(1, 0)
+		return state.Account{ID: grantee, Email: email, Plan: api.PlanPro, EmailVerifiedAt: &verified}, nil
 	}
 	return state.Account{}, state.ErrNotFound
 }
@@ -209,7 +223,6 @@ func TestGrantToolChecksItsRequest(t *testing.T) {
 		`{"grantee":"` + granteeEmail + `","calls_per_day":1,"max_version":0,"min_version":-1}`: api.CodeValidation,
 		`{"grantee":"` + granteeEmail + `","calls_per_day":1,"min_version":3,"max_version":2}`:  api.CodeValidation,
 		`{"grantee":"` + granteeEmail + `","calls_per_day":1,"expires_in_days":400}`:            api.CodeValidation,
-		`{"grantee":"nobody@example.com","calls_per_day":1}`:                                    api.CodeSandboxToolGranteeNotFound,
 		`{"grantee":"no-such-org","calls_per_day":1}`:                                           api.CodeSandboxToolGranteeNotFound,
 		`{"calls_per_day":1}`: api.CodeValidation,
 	} {
@@ -243,4 +256,53 @@ func TestRevokedGrantStopsCalls(t *testing.T) {
 	if callAs(t, f, proAccount(grantee), "owner.analyze-report", `{"input":{"ticker":"ACME"}}`, &p); p.Code != api.CodeSandboxToolNotFound {
 		t.Fatalf("after revoke = %+v", p)
 	}
+}
+
+// A grant to an email answers alike whether an account has it or not: one
+// no account has proved is pending, and the account that later proves the
+// email finds the tool granted, bound to it on that first use.
+func TestGrantToUnprovedEmailIsPending(t *testing.T) {
+	f, ts := readyTool(t, &guest{stdout: `{"score":0.9}`})
+	f.h.ToolAccounts = toolAccounts{}
+	var known, unknown api.SandboxToolGrant
+	if code := grantCall(t, f, `{"grantee":"`+granteeEmail+`","calls_per_day":1}`, &known); code != http.StatusCreated {
+		t.Fatalf("grant to a known email = %d", code)
+	}
+	if code := grantCall(t, f, `{"grantee":"Later@Example.com","calls_per_day":1}`, &unknown); code != http.StatusCreated ||
+		unknown.Grantee != (api.SandboxToolGrantee{Kind: known.Grantee.Kind, Label: "later@example.com"}) {
+		t.Fatalf("grant to an unknown email = %d %+v, want the shape of %+v", code, unknown, known.Grantee)
+	}
+	pending := agentstore.SandboxToolGrantPendingID("later@example.com")
+	if ts.grants[1].GranteeID != pending {
+		t.Fatalf("unknown email recorded under %q, want pending %q", ts.grants[1].GranteeID, pending)
+	}
+	// Granting the email again replaces the pending grant.
+	if code := grantCall(t, f, `{"grantee":"later@example.com","calls_per_day":2}`, &unknown); code != http.StatusCreated || len(ts.grants) != 2 {
+		t.Fatalf("regrant = %d, %d grants", code, len(ts.grants))
+	}
+	later := proAccount("44444444-4444-4444-4444-444444444444")
+	later.Email = "later@example.com"
+	var none api.ListGrantedSandboxToolsResponse
+	if listGrantedAs(t, f, later, &none); len(none.Tools) != 0 {
+		t.Fatalf("an unverified account saw a pending grant: %+v", none)
+	}
+	verified := time.Unix(2, 0)
+	later.EmailVerifiedAt = &verified
+	var listed api.ListGrantedSandboxToolsResponse
+	if listGrantedAs(t, f, later, &listed); len(listed.Tools) != 1 || listed.Tools[0].Name != ownerHandle+".analyze-report" {
+		t.Fatalf("granted to the proved email = %+v", listed)
+	}
+	if ts.grants[1].GranteeID != later.ID {
+		t.Fatalf("pending grant bound to %q, want %q", ts.grants[1].GranteeID, later.ID)
+	}
+}
+
+func listGrantedAs(t *testing.T, f *fixture, acct state.Account, out any) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	f.h.ListGrantedTools(w, httptest.NewRequest(http.MethodGet, "/v1/sandbox-tools/granted", nil), acct)
+	if w.Code != http.StatusOK {
+		t.Fatalf("list granted = %d %s", w.Code, w.Body)
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), out)
 }

@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -77,7 +78,7 @@ func (h *Handler) CallTool(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, h.toolProblem(create.payer, "sandbox.tool.call", name, err))
 		return
 	}
-	if !created && !toolCallIsFor(c, acct, name) {
+	if !created && !h.toolCallIsFor(r.Context(), c, acct, name) {
 		api.WriteProblem(w, api.ErrIdempotencyKeyReused())
 		return
 	}
@@ -103,7 +104,7 @@ func (h *Handler) repeatedToolCall(w http.ResponseWriter, r *http.Request, store
 		return false
 	case err != nil:
 		api.WriteProblem(w, h.toolProblem(acct, "sandbox.tool.call", name, err))
-	case !toolCallIsFor(c, acct, name):
+	case !h.toolCallIsFor(r.Context(), c, acct, name):
 		api.WriteProblem(w, api.ErrIdempotencyKeyReused())
 	default:
 		h.writeToolCall(w, r, store, c, wait, false)
@@ -112,13 +113,9 @@ func (h *Handler) repeatedToolCall(w http.ResponseWriter, r *http.Request, store
 }
 
 // toolCallIsFor reports whether c is a call acct made of name: its own tool
-// TOOL, or OWNER.TOOL of another account.
-func toolCallIsFor(c agentstore.SandboxToolCall, acct state.Account, name string) bool {
-	handle, tool := api.SplitSandboxToolName(name)
-	if handle == "" {
-		return c.AccountID == acct.ID && c.ToolName == name
-	}
-	return c.AccountID != acct.ID && c.ToolName == tool
+// TOOL, or OWNER.TOOL where OWNER is the account c's tool belongs to.
+func (h *Handler) toolCallIsFor(ctx context.Context, c agentstore.SandboxToolCall, acct state.Account, name string) bool {
+	return c.CallerAccountID == acct.ID && h.toolCallNamed(ctx, acct, c, name)
 }
 
 // toolCall is a call about to be recorded: the version it runs and the
@@ -358,11 +355,21 @@ func (h *Handler) RunToolCalls(ctx context.Context) {
 	if !ok || !h.toolsOn() || h.JobClient == nil || h.JobAccount == nil {
 		return
 	}
+	var wg sync.WaitGroup
+	for i := range toolCallWorkers {
+		wg.Go(func() { h.runToolCallWorker(ctx, store, i == 0) })
+	}
+	wg.Wait()
+}
+
+// runToolCallWorker steps leased calls until ctx ends; the one that prunes
+// also drops old calls every hour.
+func (h *Handler) runToolCallWorker(ctx context.Context, store ToolStore, prunes bool) {
 	ticker := time.NewTicker(toolPollDelay)
 	defer ticker.Stop()
 	var nextPrune time.Time
 	for ctx.Err() == nil {
-		if !h.now().Before(nextPrune) {
+		if prunes && !h.now().Before(nextPrune) {
 			pruneCtx, stop := context.WithTimeout(ctx, 3*time.Second)
 			if err := store.PruneSandboxToolCalls(pruneCtx); err == nil {
 				nextPrune = h.now().Add(time.Hour)
@@ -409,10 +416,6 @@ func (h *Handler) ProcessToolCall(ctx context.Context, store ToolStore) error {
 // stepToolCall advances c by one run step and records its result once the
 // run ends.
 func (h *Handler) stepToolCall(ctx context.Context, store ToolStore, c *agentstore.SandboxToolCall) (time.Duration, error) {
-	acct, err := h.JobAccount(ctx, c.AccountID)
-	if err != nil {
-		return 0, err
-	}
 	spec := toolRunSpec{AccountID: c.AccountID, VersionID: c.VersionID, ToolName: c.ToolName, N: c.N,
 		CheckpointID: c.ReadyCheckpointID, Command: c.Command, TimeoutSec: c.TimeoutSec, OutputSchema: c.OutputSchema,
 		Input: c.Input, ExpiresAt: c.CreatedAt.Add(toolCallBudget(c.TimeoutSec)).Add(time.Minute), Files: true}
@@ -423,6 +426,12 @@ func (h *Handler) stepToolCall(ctx context.Context, store ToolStore, c *agentsto
 	}
 	if code, msg := toolCallOverdue(c, h.now()); code != "" {
 		return h.failToolCall(ctx, store, spec, c, code, msg)
+	}
+	// The account is read after the checks above, so a call whose account
+	// is gone still ends on time instead of failing this step forever.
+	acct, err := h.JobAccount(ctx, c.AccountID)
+	if err != nil {
+		return 0, err
 	}
 	delay, res, err := h.stepToolRun(ctx, store, acct, spec, &c.Run, func() error {
 		return store.SaveSandboxToolCall(ctx, *c, 0, false)
@@ -456,6 +465,16 @@ func (h *Handler) stepToolCall(ctx context.Context, store ToolStore, c *agentsto
 // already exited may still take to collect its files and be judged.
 const toolCallCollectSlack = 2 * time.Minute
 
+// toolCallPollSlack is how long past its budget a command not yet seen to
+// exit may still be found exited: the session's own timeout ends it at the
+// budget, and a busy worker polls it a little later. It stays inside the
+// session's minute past the budget.
+const toolCallPollSlack = 30 * time.Second
+
+// toolCallWorkers is how many call steps run at once, so one slow step
+// does not hold up the polls of the others.
+const toolCallWorkers = 4
+
 // toolCallOverdue says whether c ran out of time. A command not sent within
 // the start allowance never starts, so one that is sent has its whole
 // timeout_sec inside the budget; one that exited is judged on its output
@@ -466,7 +485,7 @@ func toolCallOverdue(c *agentstore.SandboxToolCall, now time.Time) (string, stri
 	switch {
 	case c.Run.Handle == "" && !c.Run.Dispatching && elapsed > start:
 		return api.SandboxToolCallErrTimeout, fmt.Sprintf("the call's session did not start within %s", start)
-	case !c.Run.Exited && elapsed > budget:
+	case !c.Run.Exited && elapsed > budget+toolCallPollSlack:
 		return api.SandboxToolCallErrTimeout, fmt.Sprintf("the call did not finish within %s", budget)
 	case elapsed > budget+toolCallCollectSlack:
 		return api.SandboxToolCallErrTimeout, fmt.Sprintf("the call's files were not collected within %s", budget+toolCallCollectSlack)

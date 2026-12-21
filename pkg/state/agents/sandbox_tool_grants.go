@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -67,10 +68,36 @@ func (g SandboxToolGrant) Covers(n int, now time.Time) bool {
 }
 
 // SandboxToolGrantCreate grants the owner's tool ToolID. GrantsMax is the
-// plan's SandboxToolGrantsMax.
+// plan's SandboxToolGrantsMax. PendingID, on a grant to an account, is the
+// pending grantee id of its email: that pending grant is replaced too.
 type SandboxToolGrantCreate struct {
 	SandboxToolGrant
 	GrantsMax int
+	PendingID string
+}
+
+// SandboxToolGrantPendingID is the grantee id of a grant to an email no
+// account has proved yet: a name-based UUID of the email, which no account
+// id (random UUIDs) takes. The grant is bound to the account on its first
+// use, so the owner learns nothing about whether the email has an account.
+func SandboxToolGrantPendingID(email string) string {
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("gregale:sandbox-tool-grant:"+strings.ToLower(strings.TrimSpace(email)))).String()
+}
+
+// BindSandboxToolGrant makes grant id, pending under pendingID, the grant
+// of accountID. ErrNotFound: it is no longer pending.
+func (s *Store) BindSandboxToolGrant(ctx context.Context, id, pendingID, accountID string) error {
+	if !isUUID(id) || !isUUID(pendingID) || !isUUID(accountID) {
+		return ErrNotFound
+	}
+	n, err := s.q.BindSandboxToolGrant(ctx, s.pool, sqlc.BindSandboxToolGrantParams{ID: id, PendingID: pendingID, GranteeID: accountID})
+	if err != nil {
+		return fmt.Errorf("bind tool grant: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // GrantSandboxTool records a grant, replacing the grantee's live one.
@@ -81,7 +108,7 @@ func (s *Store) GrantSandboxTool(ctx context.Context, a SandboxToolGrantCreate) 
 	var id string
 	err := s.locked(ctx, a.AccountID, func(tx pgx.Tx) error {
 		replaced, err := s.q.ReplaceSandboxToolGrant(ctx, tx, sqlc.ReplaceSandboxToolGrantParams{ToolID: a.ToolID,
-			GranteeKind: a.GranteeKind, GranteeID: a.GranteeID})
+			GranteeKind: a.GranteeKind, GranteeID: a.GranteeID, PendingID: a.PendingID})
 		if err != nil {
 			return fmt.Errorf("replace tool grant: %w", err)
 		}

@@ -5491,10 +5491,18 @@ SELECT count(*) FROM sandbox_tool_calls
 SELECT count(*) FROM sandbox_tool_grants WHERE tool_id=sqlc.arg(tool_id)::text::uuid AND revoked_at IS NULL;
 
 -- name: ReplaceSandboxToolGrant :execrows
--- A grant to a grantee that already has one replaces it.
+-- A grant to a grantee that already has one replaces it, and a grant to an
+-- account replaces the pending grant to its email (pending_id).
 UPDATE sandbox_tool_grants SET revoked_at=now()
  WHERE tool_id=sqlc.arg(tool_id)::text::uuid AND grantee_kind=sqlc.arg(grantee_kind)::text
-   AND grantee_id=sqlc.arg(grantee_id)::text::uuid AND revoked_at IS NULL;
+   AND (grantee_id=sqlc.arg(grantee_id)::text::uuid OR grantee_id=NULLIF(sqlc.arg(pending_id)::text, '')::uuid) AND revoked_at IS NULL;
+
+-- name: BindSandboxToolGrant :execrows
+-- A pending grant to an email becomes the grant of the account that proved
+-- the email, on its first use (ADR-20261218142233 §7).
+UPDATE sandbox_tool_grants SET grantee_id=sqlc.arg(grantee_id)::text::uuid
+ WHERE id=sqlc.arg(id)::text::uuid AND grantee_kind='account' AND grantee_id=sqlc.arg(pending_id)::text::uuid
+   AND revoked_at IS NULL;
 
 -- name: InsertSandboxToolGrant :one
 INSERT INTO sandbox_tool_grants (tool_id, account_id, grantee_kind, grantee_id, grantee_label, min_version, max_version,

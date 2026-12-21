@@ -18,6 +18,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/mcptoolscan"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/sandboxtool"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -117,6 +118,10 @@ func (h *Handler) PublishTool(w http.ResponseWriter, r *http.Request, acct state
 			"the session has brokered credentials and a version must carry none; publish from a session without them"))
 		return
 	}
+	if prob := h.syncToolSource(r.Context(), acct, sb); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	tool, v, err := store.PublishSandboxTool(r.Context(), agentstore.SandboxToolPublish{AccountID: acct.ID, Name: body.Name,
 		SessionID: sb.ID, Command: pub.Command, Description: body.Description, InputSchema: body.InputSchema,
 		OutputSchema: nullableSchema(body.OutputSchema), Examples: body.Examples, TimeoutSec: pub.TimeoutSec,
@@ -127,6 +132,36 @@ func (h *Handler) PublishTool(w http.ResponseWriter, r *http.Request, acct state
 	}
 	h.auditTool(r.Context(), "sandbox.tool.published", acct.ID, tool.Name, v.N, sb.ID)
 	httpkit.WriteJSON(w, http.StatusAccepted, api.PublishSandboxToolResponse{Tool: toolView(tool, nil), Version: toolVersionView(v)})
+}
+
+// toolSourceSyncTimeout bounds the guest sync before a publish.
+const toolSourceSyncTimeout = 30 * time.Second
+
+// syncToolSource flushes the session's page cache to its disk before the
+// source checkpoint is captured: the version boots that disk without the
+// session's memory, so a write still only in the page cache would be lost
+// (ADR-20261218142233 §5). Only a running session can be synced.
+func (h *Handler) syncToolSource(ctx context.Context, acct state.Account, sb agentstore.Sandbox) *api.Problem {
+	notRunning := api.NewProblem(http.StatusConflict, api.CodeSandboxToolInvalid, "Sandbox tool source is not running",
+		"a version is published from a running session, whose files are flushed to its disk first; resume it and publish again")
+	if sb.State != agentstore.SandboxReady || h.JobClient == nil {
+		return notRunning
+	}
+	token := h.view(acct, sb, true).Token
+	if token == "" {
+		return notRunning
+	}
+	body := struct {
+		Cmd       []string `json:"cmd"`
+		TimeoutMS int      `json:"timeout_ms"`
+	}{[]string{"sync"}, int(toolSourceSyncTimeout / time.Millisecond)}
+	raw, err := h.JobClient.SandboxData(ctx, sb.ID, token, http.MethodPost, "/exec", nil, body)
+	var res sandboxproto.ExecResult
+	if err != nil || json.Unmarshal(raw, &res) != nil || res.ExitCode != 0 || res.TimedOut || res.Killed {
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxToolInvalid, "Sandbox tool source could not be synced",
+			"the session's files could not be flushed to its disk; publish again")
+	}
+	return nil
 }
 
 // toolSafetyProblem runs the MCP tool safety scan (ADR-20261128135329) over

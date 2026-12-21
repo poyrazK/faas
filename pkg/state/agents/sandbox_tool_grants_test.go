@@ -166,3 +166,53 @@ func TestSandboxCheckpointWarmNodes(t *testing.T) {
 		t.Fatalf("unknown checkpoint = %v", err)
 	}
 }
+
+// A grant to an email no account has proved is pending under its pending
+// id; a grant to the account replaces it, and binding moves a pending grant
+// to the account once (ADR-20261218142233 §7).
+func TestSandboxToolPendingGrant(t *testing.T) {
+	pool := open(t)
+	ctx := t.Context()
+	var toolID string
+	if err := pool.QueryRow(ctx, `INSERT INTO sandbox_tools (account_id, name) VALUES ($1, 'pending-tool') RETURNING id::text`,
+		account).Scan(&toolID); err != nil {
+		t.Fatal(err)
+	}
+	store := agents.New(pool)
+	pending := agents.SandboxToolGrantPendingID("Later@Example.com")
+	if pending != agents.SandboxToolGrantPendingID("later@example.com") {
+		t.Fatal("pending id depends on the email's case")
+	}
+	grant := func(id string) agents.SandboxToolGrant {
+		t.Helper()
+		g, err := store.GrantSandboxTool(ctx, agents.SandboxToolGrantCreate{GrantsMax: 1, PendingID: pending,
+			SandboxToolGrant: agents.SandboxToolGrant{ToolID: toolID, AccountID: account, GranteeKind: agents.SandboxToolGranteeAccount,
+				GranteeID: id, GranteeLabel: "later@example.com", MinVersion: 1, CallsPerDay: 2, ExpiresAt: time.Now().Add(time.Hour)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	p := grant(pending)
+	if granted, err := store.GrantedSandboxTools(ctx, other, []string{pending}); err != nil || len(granted) != 1 || granted[0].ID != p.ID {
+		t.Fatalf("pending grant listed = %+v, %v", granted, err)
+	}
+	// A grant to the account replaces its email's pending grant (GrantsMax 1).
+	direct := grant(other)
+	if err := store.BindSandboxToolGrant(ctx, p.ID, pending, other); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("bind of a replaced grant = %v", err)
+	}
+	if err := store.RevokeSandboxToolGrant(ctx, account, toolID, direct.ID); err != nil {
+		t.Fatal(err)
+	}
+	p = grant(pending)
+	if err := store.BindSandboxToolGrant(ctx, p.ID, pending, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BindSandboxToolGrant(ctx, p.ID, pending, other); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("second bind = %v", err)
+	}
+	if granted, err := store.GrantedSandboxTools(ctx, other, nil); err != nil || len(granted) != 1 || granted[0].GranteeID != other {
+		t.Fatalf("bound grant = %+v, %v", granted, err)
+	}
+}

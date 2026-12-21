@@ -33,11 +33,13 @@ type toolStore struct {
 	checkpoints map[string]*agentstore.SandboxCheckpoint
 	starts      []agentstore.SandboxCheckpointStart
 	published   *agentstore.SandboxToolPublish
-	seq         int
-	calls       []*agentstore.SandboxToolCall
-	grants      []agentstore.SandboxToolGrant
-	deleted     []int
-	fenceErr    error
+	// guest is the fixture's sandbox data API.
+	guest    *guest
+	seq      int
+	calls    []*agentstore.SandboxToolCall
+	grants   []agentstore.SandboxToolGrant
+	deleted  []int
+	fenceErr error
 }
 
 func newToolStore(f *fakeStore) *toolStore {
@@ -206,6 +208,8 @@ type guest struct {
 	cmds   [][]string
 	// files: the command left files under SandboxToolFilesDir.
 	files bool
+	// syncs counts the publish's syncs of the source session.
+	syncs int
 }
 
 func (g *guest) serve(t *testing.T) *httptest.Server {
@@ -218,8 +222,14 @@ func (g *guest) serve(t *testing.T) *httptest.Server {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		if !body.Background {
-			// The files check runs in the foreground.
+			// The publish's sync and the files check run in the foreground.
 			g.mu.Lock()
+			if slices.Equal(body.Cmd, []string{"sync"}) {
+				g.syncs++
+				g.mu.Unlock()
+				_ = json.NewEncoder(w).Encode(sandboxproto.ExecResult{})
+				return
+			}
 			exit := 1
 			if g.files && slices.Contains(body.Cmd, api.SandboxToolFilesDir) {
 				exit = 0
@@ -268,6 +278,7 @@ func toolFixture(t *testing.T, g *guest) (*fixture, *toolStore) {
 	f.h.Store, f.h.Persistent, f.h.Checkpoints, f.h.Tools = ts, true, true, true
 	f.h.JobAccount = func(context.Context, string) (state.Account, error) { return pro(), nil }
 	f.h.JobClient = api.NewClient(g.serve(t).URL, "").SetCompletionCache(nil)
+	ts.guest = g
 	f.store.sessions = append(f.store.sessions, agentstore.Sandbox{ID: toolSource, AccountID: account, State: agentstore.SandboxReady})
 	return f, ts
 }
@@ -350,6 +361,9 @@ func publishAndBoot(t *testing.T, f *fixture, ts *toolStore) agentstore.SandboxT
 	if code := f.call(t, f.h.PublishTool, pro(), http.MethodPost, "/v1/sandbox-tools", publishBody, "", &res); code != http.StatusAccepted ||
 		res.Version.State != api.SandboxToolPublishing || res.Version.N != 1 {
 		t.Fatalf("publish = %d %+v", code, res)
+	}
+	if g := ts.guest; g != nil && g.syncs != 1 {
+		t.Fatalf("the source session was synced %d times before the publish, want 1", g.syncs)
 	}
 	if got := ts.published.Command; strings.Join(got, " ") != "python3 analyze.py" || ts.published.TimeoutSec != 60 {
 		t.Fatalf("recorded command %v timeout %d", got, ts.published.TimeoutSec)

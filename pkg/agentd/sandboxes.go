@@ -1658,9 +1658,11 @@ func localFork(claim agentstore.SandboxClaim) bool {
 }
 
 // diskOnlyRestored reports a disk-only start that booted by restoring its
-// capture's memory: a node that ignored disk_only.
+// capture's memory: a node that ignored disk_only. Only the first start,
+// from the checkpoint's capture, is disk-only; a later resume of the
+// session restores its own pause capture, as any resume does.
 func diskOnlyRestored(claim agentstore.SandboxClaim, method string) bool {
-	return claim.DiskOnly && claim.Reattach == nil && method == vmmdWakeRestore
+	return claim.DiskOnly && claim.ForkOf != "" && !claim.Resuming && claim.Reattach == nil && method == vmmdWakeRestore
 }
 
 // checkpointWarmthStore reads the nodes that lately started a checkpoint;

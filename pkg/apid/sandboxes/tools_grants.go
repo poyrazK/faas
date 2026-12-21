@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -37,6 +38,7 @@ type ToolGrantStore interface {
 	SandboxToolGrants(ctx context.Context, toolID string) ([]agentstore.SandboxToolGrant, error)
 	RevokeSandboxToolGrant(ctx context.Context, accountID, toolID, id string) error
 	GrantedSandboxTools(ctx context.Context, callerID string, orgIDs []string) ([]agentstore.SandboxToolGrant, error)
+	BindSandboxToolGrant(ctx context.Context, id, pendingID, accountID string) error
 }
 
 // grants returns the tool store when grants are on for acct, or writes
@@ -90,7 +92,11 @@ func (h *Handler) GrantTool(w http.ResponseWriter, r *http.Request, acct state.A
 	}
 	g.ToolID, g.AccountID, g.MinVersion, g.MaxVersion, g.CallsPerDay = tool.ID, acct.ID, max(body.MinVersion, 1), body.MaxVersion, body.CallsPerDay
 	g.ExpiresAt, g.PriceMillicents = h.now().Add(time.Duration(days)*24*time.Hour), body.PriceMillicents
-	out, err := gs.GrantSandboxTool(r.Context(), agentstore.SandboxToolGrantCreate{SandboxToolGrant: g, GrantsMax: api.SandboxToolGrantsMax[idx]})
+	create := agentstore.SandboxToolGrantCreate{SandboxToolGrant: g, GrantsMax: api.SandboxToolGrantsMax[idx]}
+	if g.GranteeKind == api.SandboxToolGranteeAccount {
+		create.PendingID = agentstore.SandboxToolGrantPendingID(g.GranteeLabel)
+	}
+	out, err := gs.GrantSandboxTool(r.Context(), create)
 	if err != nil {
 		api.WriteProblem(w, h.toolProblem(acct, "sandbox.tool.grant", name, err))
 		return
@@ -116,23 +122,35 @@ func grantRequestProblem(body api.GrantSandboxToolRequest) *api.Problem {
 }
 
 // grantee resolves ref: an email names an account, anything else an org.
+// A grant to an email answers the same whether an account has it or not
+// (ADR-20261218142233 §7): one no account has proved is pending under the
+// email's pending id and bound to the account that proves it, on its first
+// use.
 func (h *Handler) grantee(ctx context.Context, acct state.Account, ref string) (agentstore.SandboxToolGrant, *api.Problem) {
 	ref = strings.TrimSpace(ref)
-	notFound := api.NewProblem(http.StatusNotFound, api.CodeSandboxToolGranteeNotFound, "Grantee not found",
-		fmt.Sprintf("no account has the email, and no org the slug, %q", ref))
 	if strings.Contains(ref, "@") {
-		a, err := h.ToolAccounts.AccountByEmail(ctx, strings.ToLower(ref))
-		if errors.Is(err, state.ErrNotFound) {
-			return agentstore.SandboxToolGrant{}, notFound
+		email := strings.ToLower(ref)
+		if len(email) > 320 || !utf8.ValidString(email) || strings.ContainsAny(email, " \t\r\n\x00") {
+			return agentstore.SandboxToolGrant{}, api.ErrValidation("grantee must be an email or an org slug")
 		}
-		if err != nil {
-			return agentstore.SandboxToolGrant{}, h.problem(acct, "sandbox.tool.grant", err)
-		}
-		if a.ID == acct.ID {
+		if strings.EqualFold(email, acct.Email) {
 			return agentstore.SandboxToolGrant{}, api.ErrValidation("an account can already call its own tools")
 		}
-		return agentstore.SandboxToolGrant{GranteeKind: api.SandboxToolGranteeAccount, GranteeID: a.ID, GranteeLabel: a.Email}, nil
+		g := agentstore.SandboxToolGrant{GranteeKind: api.SandboxToolGranteeAccount, GranteeID: agentstore.SandboxToolGrantPendingID(email),
+			GranteeLabel: email}
+		a, err := h.ToolAccounts.AccountByEmail(ctx, email)
+		switch {
+		case err != nil && !errors.Is(err, state.ErrNotFound):
+			return agentstore.SandboxToolGrant{}, h.problem(acct, "sandbox.tool.grant", err)
+		case err == nil && a.ID == acct.ID:
+			return agentstore.SandboxToolGrant{}, api.ErrValidation("an account can already call its own tools")
+		case err == nil && a.EmailVerifiedAt != nil:
+			g.GranteeID = a.ID
+		}
+		return g, nil
 	}
+	notFound := api.NewProblem(http.StatusNotFound, api.CodeSandboxToolGranteeNotFound, "Grantee not found",
+		fmt.Sprintf("no org has the slug %q", ref))
 	o, err := h.ToolAccounts.OrgBySlug(ctx, ref)
 	if errors.Is(err, state.ErrNotFound) || err == nil && (o.DeletedPending || o.Status == state.OrgStatusDeletedPending) {
 		return agentstore.SandboxToolGrant{}, notFound
@@ -238,6 +256,12 @@ func (h *Handler) grantedTools(ctx context.Context, store ToolStore, acct state.
 	for _, o := range orgs {
 		ids = append(ids, o.ID)
 	}
+	pending := ""
+	if acct.EmailVerifiedAt != nil && acct.Email != "" {
+		// Grants to the email made before the account proved it.
+		pending = agentstore.SandboxToolGrantPendingID(acct.Email)
+		ids = append(ids, pending)
+	}
 	all, err := gs.GrantedSandboxTools(ctx, acct.ID, ids)
 	if err != nil {
 		return nil, err
@@ -245,6 +269,15 @@ func (h *Handler) grantedTools(ctx context.Context, store ToolStore, acct state.
 	seen := map[string]int{}
 	out := make([]agentstore.SandboxToolGrant, 0, len(all))
 	for _, g := range all {
+		if pending != "" && g.GranteeID == pending {
+			// Bound before use, so its calls and charges name the account.
+			// One that cannot be bound (the account already has its own
+			// grant of the tool) is skipped.
+			if err := gs.BindSandboxToolGrant(ctx, g.ID, pending, acct.ID); err != nil {
+				continue
+			}
+			g.GranteeID = acct.ID
+		}
 		i, dup := seen[g.ToolID]
 		switch {
 		case !dup:
