@@ -1326,6 +1326,8 @@ type Querier interface {
 	// Each tenant's UTC days since since on which an AI customer limit (its own,
 	// its plan's or the integration's) refused a call.
 	CountPlatformTenantAILimitRefusals(ctx context.Context, db DBTX, arg CountPlatformTenantAILimitRefusalsParams) ([]CountPlatformTenantAILimitRefusalsRow, error)
+	CountPlatformTenantFeatureRoutes(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
+	CountPlatformTenantFeatures(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	// Each tenant's exported statements still unpaid past their due date, as of
 	// a fresh payment status (the overdue rule of ADR-1324 without its grace).
 	CountPlatformTenantOverdueStatements(ctx context.Context, db DBTX, arg CountPlatformTenantOverdueStatementsParams) ([]CountPlatformTenantOverdueStatementsRow, error)
@@ -5594,8 +5596,6 @@ type Querier interface {
 	// summary fields cross this boundary; source input/results/capabilities do not.
 	ListPlatformTenantCustomerOperationsBySubject(ctx context.Context, db DBTX, arg ListPlatformTenantCustomerOperationsBySubjectParams) ([][]byte, error)
 	ListPlatformTenantFeatureGrants(ctx context.Context, db DBTX, arg ListPlatformTenantFeatureGrantsParams) ([]PlatformTenantFeatureGrant, error)
-	// An app's feature routes. The join drops routes left by an app that moved
-	// to another account: their features belong to the old one.
 	ListPlatformTenantFeatureRoutes(ctx context.Context, db DBTX, appID pgtype.UUID) ([]PlatformTenantFeatureRoute, error)
 	ListPlatformTenantFeatures(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]PlatformTenantFeature, error)
 	// Accounts with platform tenants after after, in ID order: the hourly pass
@@ -5985,9 +5985,10 @@ type Querier interface {
 	// per-account advisory lock so the active-fork limits hold under concurrent
 	// requests; expired-but-unswept rows do not count against the limits.
 	LockAccountAppForks(ctx context.Context, db DBTX, accountID pgtype.UUID) error
-	// Locks the account row, so concurrent creates cannot both pass the catalog
-	// limit, and counts the catalog (ADR-20261221215854 §1).
-	LockAccountPlatformTenantFeatures(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
+	// Serializes creates in one account, so two cannot both pass the catalog
+	// limit (ADR-20261221215854 §1). The count is a second statement: this one's
+	// snapshot predates the wait for the lock.
+	LockAccountPlatformTenantFeatures(ctx context.Context, db DBTX, accountID pgtype.UUID) (pgtype.UUID, error)
 	// Orders hosted write admission against callback revocation, including the
 	// first revocation of a thread with no row yet.
 	LockAgentCallbackThread(ctx context.Context, db DBTX, arg LockAgentCallbackThreadParams) error
@@ -6045,9 +6046,9 @@ type Querier interface {
 	// order as ApplyProjectPlan.
 	LockAppHealthAccount(ctx context.Context, db DBTX, accountID string) error
 	LockAppHealthCollection(ctx context.Context, db DBTX, arg LockAppHealthCollectionParams) (LockAppHealthCollectionRow, error)
-	// Locks the account's app and counts its feature routes (§2). No row: not
-	// the account's app.
-	LockAppPlatformTenantFeatureRoutes(ctx context.Context, db DBTX, arg LockAppPlatformTenantFeatureRoutesParams) (int64, error)
+	// Serializes route creates in one app (§2). No row: not a live app of the
+	// account.
+	LockAppPlatformTenantFeatureRoutes(ctx context.Context, db DBTX, arg LockAppPlatformTenantFeatureRoutesParams) (pgtype.UUID, error)
 	// ADR-1741: an admission insert decided from schedd's owner cache commits
 	// only while the app's generation is the one the decision read.
 	LockAppRuntimeGeneration(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)

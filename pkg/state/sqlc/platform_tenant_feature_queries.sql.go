@@ -11,6 +11,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countPlatformTenantFeatureRoutes = `-- name: CountPlatformTenantFeatureRoutes :one
+SELECT count(*) FROM platform_tenant_feature_routes WHERE app_id = $1
+`
+
+func (q *Queries) CountPlatformTenantFeatureRoutes(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countPlatformTenantFeatureRoutes, appID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPlatformTenantFeatures = `-- name: CountPlatformTenantFeatures :one
+SELECT count(*) FROM platform_tenant_features WHERE account_id = $1
+`
+
+func (q *Queries) CountPlatformTenantFeatures(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countPlatformTenantFeatures, accountID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deletePlatformTenantFeature = `-- name: DeletePlatformTenantFeature :exec
 DELETE FROM platform_tenant_features WHERE account_id = $1 AND key = $2
 `
@@ -126,7 +148,7 @@ func (q *Queries) InsertPlatformTenantFeatureRoute(ctx context.Context, db DBTX,
 const listPlatformTenantFeatureGrants = `-- name: ListPlatformTenantFeatureGrants :many
 SELECT tenant_id, feature_key, account_id, granted_by, expires_at, created_at FROM platform_tenant_feature_grants
 WHERE account_id = $1 AND tenant_id = $2
-ORDER BY feature_key
+ORDER BY feature_key COLLATE "C"
 `
 
 type ListPlatformTenantFeatureGrantsParams struct {
@@ -162,14 +184,11 @@ func (q *Queries) ListPlatformTenantFeatureGrants(ctx context.Context, db DBTX, 
 }
 
 const listPlatformTenantFeatureRoutes = `-- name: ListPlatformTenantFeatureRoutes :many
-SELECT r.id, r.account_id, r.app_id, r.method, r.path, r.feature_key, r.created_at FROM platform_tenant_feature_routes r
-JOIN apps a ON a.id = r.app_id AND a.account_id = r.account_id
-WHERE r.app_id = $1
-ORDER BY r.path, r.method, r.feature_key
+SELECT id, account_id, app_id, method, path, feature_key, created_at FROM platform_tenant_feature_routes
+WHERE app_id = $1
+ORDER BY path COLLATE "C", method, feature_key COLLATE "C"
 `
 
-// An app's feature routes. The join drops routes left by an app that moved
-// to another account: their features belong to the old one.
 func (q *Queries) ListPlatformTenantFeatureRoutes(ctx context.Context, db DBTX, appID pgtype.UUID) ([]PlatformTenantFeatureRoute, error) {
 	rows, err := db.Query(ctx, listPlatformTenantFeatureRoutes, appID)
 	if err != nil {
@@ -199,7 +218,7 @@ func (q *Queries) ListPlatformTenantFeatureRoutes(ctx context.Context, db DBTX, 
 }
 
 const listPlatformTenantFeatures = `-- name: ListPlatformTenantFeatures :many
-SELECT account_id, key, name, created_at, updated_at FROM platform_tenant_features WHERE account_id = $1 ORDER BY key
+SELECT account_id, key, name, created_at, updated_at FROM platform_tenant_features WHERE account_id = $1 ORDER BY key COLLATE "C"
 `
 
 func (q *Queries) ListPlatformTenantFeatures(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]PlatformTenantFeature, error) {
@@ -229,22 +248,22 @@ func (q *Queries) ListPlatformTenantFeatures(ctx context.Context, db DBTX, accou
 }
 
 const lockAccountPlatformTenantFeatures = `-- name: LockAccountPlatformTenantFeatures :one
-SELECT (SELECT count(*) FROM platform_tenant_features f WHERE f.account_id = a.id)::bigint AS features
-FROM accounts a WHERE a.id = $1 FOR UPDATE OF a
+SELECT id FROM accounts WHERE id = $1 FOR NO KEY UPDATE
 `
 
-// Locks the account row, so concurrent creates cannot both pass the catalog
-// limit, and counts the catalog (ADR-20261221215854 §1).
-func (q *Queries) LockAccountPlatformTenantFeatures(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error) {
+// Serializes creates in one account, so two cannot both pass the catalog
+// limit (ADR-20261221215854 §1). The count is a second statement: this one's
+// snapshot predates the wait for the lock.
+func (q *Queries) LockAccountPlatformTenantFeatures(ctx context.Context, db DBTX, accountID pgtype.UUID) (pgtype.UUID, error) {
 	row := db.QueryRow(ctx, lockAccountPlatformTenantFeatures, accountID)
-	var features int64
-	err := row.Scan(&features)
-	return features, err
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const lockAppPlatformTenantFeatureRoutes = `-- name: LockAppPlatformTenantFeatureRoutes :one
-SELECT (SELECT count(*) FROM platform_tenant_feature_routes r WHERE r.app_id = a.id)::bigint AS routes
-FROM apps a WHERE a.id = $1 AND a.account_id = $2 FOR UPDATE OF a
+SELECT id FROM apps
+WHERE id = $1 AND account_id = $2 AND status <> 'deleted' FOR NO KEY UPDATE
 `
 
 type LockAppPlatformTenantFeatureRoutesParams struct {
@@ -252,13 +271,13 @@ type LockAppPlatformTenantFeatureRoutesParams struct {
 	AccountID pgtype.UUID
 }
 
-// Locks the account's app and counts its feature routes (§2). No row: not
-// the account's app.
-func (q *Queries) LockAppPlatformTenantFeatureRoutes(ctx context.Context, db DBTX, arg LockAppPlatformTenantFeatureRoutesParams) (int64, error) {
+// Serializes route creates in one app (§2). No row: not a live app of the
+// account.
+func (q *Queries) LockAppPlatformTenantFeatureRoutes(ctx context.Context, db DBTX, arg LockAppPlatformTenantFeatureRoutesParams) (pgtype.UUID, error) {
 	row := db.QueryRow(ctx, lockAppPlatformTenantFeatureRoutes, arg.AppID, arg.AccountID)
-	var routes int64
-	err := row.Scan(&routes)
-	return routes, err
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const lockPlatformTenantFeature = `-- name: LockPlatformTenantFeature :one
@@ -287,7 +306,7 @@ SELECT t.account_id,
        ARRAY(SELECT g.feature_key FROM platform_tenant_feature_grants g
              WHERE g.tenant_id = t.id AND g.account_id = t.account_id
                AND (g.expires_at IS NULL OR g.expires_at > $1::timestamptz)
-             ORDER BY g.feature_key)::text[] AS granted,
+             ORDER BY g.feature_key COLLATE "C")::text[] AS granted,
        LEAST((SELECT min(a.effective_from) FROM platform_tenant_plan_assignments a
               WHERE a.tenant_id = t.id AND a.effective_from > $1::timestamptz),
              (SELECT min(g.expires_at) FROM platform_tenant_feature_grants g

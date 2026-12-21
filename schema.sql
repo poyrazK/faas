@@ -68080,7 +68080,7 @@ CREATE TABLE public.platform_tenant_feature_grants (
     granted_by text NOT NULL,
     expires_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT platform_tenant_feature_grants_by_chk CHECK ((char_length(granted_by) <= 200))
+    CONSTRAINT platform_tenant_feature_grants_by_chk CHECK (((char_length(granted_by) >= 1) AND (char_length(granted_by) <= 200)))
 );
 
 
