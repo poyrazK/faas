@@ -135,6 +135,7 @@ touch them. The tables below map each earlier name.
 | `gregale release-gates` | `gregale release gate` |
 | `gregale release-open` | `gregale release open` |
 | `gregale release-rebuild` | `gregale release rebuild` |
+| `gregale release-stop` | `gregale release stop` |
 | `gregale route-resources` | `gregale metric resources` |
 | `gregale routes` | `gregale api route` |
 | `gregale runs` | `gregale sandbox` |
@@ -184,6 +185,7 @@ touch them. The tables below map each earlier name.
 | `gregale account slo` | `gregale alert slo list --account` |
 | `gregale agents inputs list` | `gregale agent input list` |
 | `gregale agents inputs respond` | `gregale agent input respond` |
+| `gregale agents mcp-generate` | `gregale agent mcp generate` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |
@@ -648,6 +650,7 @@ touch them. The tables below map each earlier name.
 | `gregale platform-tenants trial-end` | `gregale api tenant trial end` |
 | `gregale platform-tenants trial-set` | `gregale api tenant trial set` |
 | `gregale platform-tenants trial` | `gregale api tenant trial get` |
+| `gregale platform-tenants upgrade-link` | `gregale api tenant plan link` |
 | `gregale postgres app-wake` | `gregale postgres app-wake set` |
 | `gregale postgres backup refresh-status` | `gregale postgres backup get` |
 | `gregale postgres backup-schedule-issues` | `gregale postgres backup schedule issues` |
@@ -759,6 +762,9 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-jobs rerun` | `gregale sandbox job retry` |
 | `gregale sandbox-sessions checkout` | `gregale sandbox session repo import` |
 | `gregale sandbox-sessions network` | `gregale sandbox session network update` |
+| `gregale sandbox-sessions stack down` | `gregale sandbox session stack stop` |
+| `gregale sandbox-sessions stack up` | `gregale sandbox session stack start` |
+| `gregale sandbox-sessions workspace baseline` | `gregale sandbox session workspace capture` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
 | `gregale sandbox-volumes versions` | `gregale sandbox volume version list` |
 | `gregale secret-group purge-history` | `gregale secret-group version purge` |

@@ -153,20 +153,25 @@ func handleLoadOrg(cfg LoadOrgConfig, r OrgResolver, w http.ResponseWriter, req 
 		return
 	}
 
-	// (2) Read the slug from header (preferred) or query, then
-	// trim + length-cap. Empty / whitespace-only / oversize →
-	// passthrough (the SQL CHECK rejects oversize values with a
-	// non-ErrNotFound error, which would otherwise surface as 500).
-	slug := strings.TrimSpace(req.Header.Get(cfg.HeaderName))
+	// (2) Read the slug, then trim + length-cap. Empty /
+	// whitespace-only / oversize → passthrough (the SQL CHECK rejects
+	// oversize values with a non-ErrNotFound error, which would
+	// otherwise surface as 500).
+	//
+	// Org-scoped routes carry their authoritative slug in the Go 1.22
+	// ServeMux path value, and it wins: a route that names an
+	// organization in its URL acts on that organization. The header
+	// (preferred) and query hints only choose the organization for
+	// routes without one. Letting the hint win acted on the hinted
+	// organization while handlers and gates read the URL's (org review
+	// 2026-12-19): a project move checked the caller's role in the
+	// hinted organization and then moved into the URL's.
+	slug := strings.TrimSpace(req.PathValue("slug"))
 	if slug == "" {
-		slug = strings.TrimSpace(req.URL.Query().Get(cfg.QueryName))
+		slug = strings.TrimSpace(req.Header.Get(cfg.HeaderName))
 	}
 	if slug == "" {
-		// Org-scoped routes already carry their authoritative slug in the
-		// Go 1.22 ServeMux path value. Requiring every client to duplicate it
-		// in X-Active-Org left the normal CLI path without a membership and
-		// caused the downstream authorization gate to return a wiring 500.
-		slug = strings.TrimSpace(req.PathValue("slug"))
+		slug = strings.TrimSpace(req.URL.Query().Get(cfg.QueryName))
 	}
 	if slug == "" || len(slug) > maxSlugLen {
 		// Passthrough: no active org requested (or the hint is

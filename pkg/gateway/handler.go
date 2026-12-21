@@ -1101,6 +1101,10 @@ type Handler struct {
 	// (ADR-20261124094745); nil leaves it out.
 	upgradeLinks     ConsumerUpgradeLinker
 	upgradeLinkCache *upgradeLinkCache
+	// tenantUpgradeLinks adds upgrade_url to tenant budget refusals
+	// (ADR-20261219084814 §5).
+	tenantUpgradeLinks     TenantUpgradeLinker
+	tenantUpgradeLinkCache *upgradeLinkCache
 	// consumerCredentials stamps consumer credential references and
 	// refuses calls missing a required one (ADR-20261206150000); nil
 	// leaves requests as they are.
@@ -9411,16 +9415,25 @@ func (h *Handler) observeCustomerRequest(r *http.Request, status int, plan strin
 				// writer and bills every row; keep unanswered responses out of it.
 				row.UsageOutboxed = true
 			}
-			if h.requestTelemetry != nil {
-				h.requestTelemetry.RecordFromObserve(row)
-				if h.requestTelemetry.enabled() {
-					h.metrics.IncRequestTelemetryRecorded()
-				}
-			}
+			h.recordRequestTelemetry(row)
 			if !row.PlatformRefusal && !row.DeploymentPinned {
 				h.countInstanceRoute(acctUUID, appUUID, plan, row.InstanceID, row.Route, row.Method, row.ReceivedAt, elapsed)
 			}
 		}
+	}
+}
+
+// recordRequestTelemetry hands one row to the request telemetry recorder and
+// counts it in gateway_request_telemetry_recorded_total. Every path that
+// records a row goes through here, so the counter FaasRequestTelemetryUnaccounted
+// reads covers public requests and service calls alike.
+func (h *Handler) recordRequestTelemetry(row RequestTelemetryRow) {
+	if h.requestTelemetry == nil {
+		return
+	}
+	h.requestTelemetry.RecordFromObserve(row)
+	if h.requestTelemetry.enabled() {
+		h.metrics.IncRequestTelemetryRecorded()
 	}
 }
 

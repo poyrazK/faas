@@ -663,6 +663,11 @@ const (
 	NewSignInLookback   = 90 * 24 * time.Hour
 )
 
+// An organization name is at most OrgNameMaxChars characters
+// (ValidateOrgName). It goes into invitation mail sent to any address, so a
+// name may not carry a message, a link or markup (org review 2026-12-19).
+const OrgNameMaxChars = 64
+
 // The security activity view (ADR 20261108150000) shows at most
 // SecurityActivityMaxEvents events from the last SecurityActivityLookback.
 const (
@@ -2474,6 +2479,20 @@ const (
 // PlatformTenantPlansMax bounds the tenant plans one account keeps
 // (ADR-1307).
 const PlatformTenantPlansMax = 100
+
+// Self-serve tenant plan changes (ADR-20261219084814).
+const (
+	// PlatformTenantSelfServePlanRankMax bounds a plan's self_serve_rank:
+	// ranks 1..20 order the plans tenants may pick.
+	PlatformTenantSelfServePlanRankMax = 20
+	// PlatformTenantSelfServePlanChangesPerDay bounds one tenant's own plan
+	// changes per UTC day, upgrades, downgrades and cancels together.
+	PlatformTenantSelfServePlanChangesPerDay = 10
+	// PlatformTenantUpgradeLinkTTL is how long a tenant upgrade link opens;
+	// gateways reuse one per tenant for PlatformTenantUpgradeLinkCacheTTL.
+	PlatformTenantUpgradeLinkTTL      = 24 * time.Hour
+	PlatformTenantUpgradeLinkCacheTTL = 10 * time.Minute
+)
 
 type ProfilingLimits struct {
 	Enabled          bool
@@ -4412,6 +4431,18 @@ const (
 	// run before it fails as interrupted, how many samples run at once, and
 	// the share of judge errors above which an evaluation fails.
 	OutboundAIEvaluationSampleMax               = 50
+	AIComparisonMaxCases                        = 10
+	AIComparisonMaxBytes                        = 64 << 10
+	AIComparisonMaxText                         = 8192
+	AIComparisonOutputTokens                    = 1024
+	AIComparisonCoverage                        = 80
+	AIComparisonMaxCost                         = 1_000_000 // USD 10 per run, further restricted by integration budgets.
+	AIComparisonCaptureWindow                   = 100
+	AIComparisonLifetimeMinutes                 = 30
+	AIComparisonRunMinutes                      = 10 // a run is claimed only while it fits in the lifetime
+	AIComparisonResultMinutes                   = 30 // a finished result can start a canary this long after it finishes
+	AIComparisonMinCostDelta                    = 1  // millicent per call
+	AIComparisonMaxCostIncrease                 = 1000
 	OutboundAIEvaluationSampleDefault           = 20
 	OutboundAIEvaluationMaxLossRateDefault      = 20
 	OutboundAIEvaluationsPerDay                 = 20
@@ -13483,6 +13514,21 @@ var (
 	// hold rules with a port or an address range (ADR-20261211105334 §2):
 	// arbitrary-port egress from Free signups is the common scanning path.
 	SandboxEgressAddressRules = [4]bool{false, true, true, true}
+	// SandboxStaticEgressShared says whether a plan's sessions may ask for
+	// static_egress "shared", the published pool of the compute nodes' own
+	// addresses (ADR-20261220090000 §1). Included in paid plans; Free keeps
+	// the node address, since abuse from the pool harms every customer that
+	// allowlists it.
+	SandboxStaticEgressShared = [4]bool{false, true, true, true}
+	// SandboxStaticEgressDedicated says whether a plan's sessions may ask for
+	// static_egress "dedicated", an address of the account's own
+	// (ADR-20261220090000 §1), while apid's FAAS_SANDBOX_DEDICATED_EGRESS is
+	// on.
+	SandboxStaticEgressDedicated = [4]bool{false, true, true, true}
+	// SandboxDedicatedEgressCentsPerMonth is the charge for one dedicated
+	// sandbox egress address, prorated by the day it is assigned
+	// (ADR-20261220090000 §6): $5 a month.
+	SandboxDedicatedEgressCentsPerMonth = 500
 	// SandboxEgressRangeMinPrefixV4 and SandboxEgressRangeMinPrefixV6 are
 	// the widest ranges one rule may name (ADR-20261211105334 §1), so a rule
 	// cannot open a port to a large share of the internet.
@@ -14186,6 +14232,14 @@ const (
 	// it runs. On bhs-3 a squeeze right after a build took a session from
 	// 547 to 163 MB, and the next build ran 787 ms against ~630 ms.
 	SandboxRunningSqueezeSec = 120
+	// SandboxReclaimWatermarkPercentMax bounds vmmd's
+	// FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT (ADR-20261205174347 amendment
+	// 3): with a watermark set, sandbox sessions are squeezed and compressed
+	// only while the tenant slice's charged memory is at least that share
+	// of the node's admission ceiling. Above 80 the reclaim would start
+	// after schedd's SandboxThawHeadroomPercent stop for new sessions
+	// (90%) had nearly been reached, leaving it no room to work.
+	SandboxReclaimWatermarkPercentMax = 80
 
 	// AgentdSandboxConcurrencyDefault is the sessions one agentd replica
 	// holds at once unless FAAS_AGENTD_SANDBOX_CONCURRENCY sets it, up to
@@ -23422,6 +23476,33 @@ const (
 	ExecutionTaskCallbackMaxBytes        = 4096
 	ExecutionTaskCallbackBatch           = 64
 	ExecutionTaskCallbackIntervalSeconds = 5
+
+	// A hosted MCP connection is one immutable Run task. Bound discovery
+	// work inside a single invocation and keep summaries small for RAP.
+	AgentMCPToolsMax        = 32
+	AgentMCPConnectionsPage = 8
+	AgentMCPCatalogPages    = 8
+	// AgentMCPCursorMaxBytes bounds a provider's tools/list nextCursor.
+	AgentMCPCursorMaxBytes = 1024
+)
+
+// Owner-reviewed hosted MCP actions (agent_mcp_actions).
+const (
+	// AgentMCPActionApprovalWindow is how long an owner has to decide a
+	// proposed action, capped by the agent's callback token expiry.
+	AgentMCPActionApprovalWindow = 10 * time.Minute
+	// AgentMCPActionMinApprovalWindow refuses a proposal whose callback token
+	// would leave the owner less time than this to decide.
+	AgentMCPActionMinApprovalWindow = 30 * time.Second
+	// AgentMCPActionDispatchTimeout starts at the durable approval decision
+	// and covers audit, provider work and result persistence.
+	AgentMCPActionDispatchTimeout = time.Minute
+	// AgentMCPActionRetentionSeconds keeps settled actions and receipts.
+	AgentMCPActionRetentionSeconds = 7 * 24 * 60 * 60
+	// AgentMCPNotificationBatch is how many action notices one claim takes.
+	AgentMCPNotificationBatch = 16
+	// AgentMCPNotificationRetrySeconds spaces redelivery of an unacknowledged notice.
+	AgentMCPNotificationRetrySeconds = 30
 )
 
 var ExecutionTaskNamesByPlan = [...]int{0, 5, 25, 100}
@@ -23866,3 +23947,29 @@ const AuthCustomerOrgsListed = 100
 // PlatformTenantUserRetention is how long per-user request minutes (subject
 // digests) are kept before meterd deletes them (ADR-20261209093623 slice 3).
 const PlatformTenantUserRetention = 90 * 24 * time.Hour
+
+// AI gateway development credentials (ADR-20261217191000) and task
+// canaries (ADR-20261217234800).
+const (
+	// The Free BYOK pilot: total spend in millicents, calls, lifetime, and
+	// the request policy of the integration it provisions.
+	AIDevelopmentPilotBudget        = 10_000
+	AIDevelopmentPilotCalls         = 10
+	AIDevelopmentPilotHours         = 24
+	AIDevelopmentPilotRatePerSecond = 1
+	AIDevelopmentPilotBurst         = 2
+	AIDevelopmentPilotMaxInFlight   = 2
+	// Live development credentials per app, and calls per credential.
+	AIDevelopmentMaxTokens        = 20
+	AIDevelopmentMaxCallsPerToken = 1000
+	AIDevelopmentIssueMaxBytes    = 12 << 10
+	// One development call: request body and output ceiling, and the
+	// pilot's tighter ones.
+	AIDevelopmentMaxRequestBytes      = 32 << 10
+	AIDevelopmentMaxOutputTokens      = 1024
+	AIDevelopmentPilotMaxRequestBytes = 4 << 10
+	AIDevelopmentPilotMaxOutputTokens = 256
+	// Task canaries: logical calls per task, and an outcome report's size.
+	AITaskMaxCallsPerTask = 64
+	AITaskOutcomeMaxBytes = 1024
+)

@@ -241,7 +241,7 @@ func (s *PgStore) Customer360Activity(ctx context.Context, accountID, tenantID s
 	}
 	out := make([]Customer360Activity, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, Customer360Activity{ID: issueID(r.ID), Kind: r.Kind, At: r.ReceivedAt.Time.UTC(), AppID: r.AppID, Plan: r.Plan, Status: r.Status})
+		out = append(out, Customer360Activity{ID: r.ID, Kind: r.Kind, At: r.At.Time.UTC(), AppID: r.AppID, Plan: r.Plan, Status: r.Status})
 	}
 	return out, nil
 }

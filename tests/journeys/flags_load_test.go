@@ -51,7 +51,7 @@ func TestFlagsAnalyticsLoad(t *testing.T) {
 			t.Logf("warning: cleanup could not delete project %s (%s)", j.project, res.problem())
 		}
 	})
-	l := &flagsLoad{j: j}
+	l := &flagsLoad{j: j, t: t}
 	s := newStory(t)
 	if !s.step("deploy_project", j.deploy) {
 		return
@@ -103,6 +103,7 @@ const (
 // flagsLoad is the load run's state and its measurements.
 type flagsLoad struct {
 	j      *flagsJourney
+	t      *testing.T // the whole run; the ingest key lives as long as it
 	key    string
 	result flagsLoadResult
 }
@@ -117,18 +118,21 @@ type flagsLoadResult struct {
 }
 
 type flagsLoadReads struct {
-	Requests         int64         `json:"requests"`
-	Status           map[int]int64 `json:"status"`
-	Errors           int64         `json:"transport_errors"`
-	P50, P95, P99    time.Duration `json:"-"`
-	P50MS            int64         `json:"p50_ms"`
-	P95MS            int64         `json:"p95_ms"`
-	P99MS            int64         `json:"p99_ms"`
-	Tracked          int64         `json:"tracked"`
-	OldVersion       int64         `json:"old_config_version"`
-	NewVersion       int64         `json:"new_config_version"`
-	SlowestFreshness string        `json:"slowest_instance_to_new_version"`
-	StaleAfterBound  int           `json:"instances_stale_after_bound"`
+	Requests      int64         `json:"requests"`
+	Status        map[int]int64 `json:"status"`
+	Errors        int64         `json:"transport_errors"`
+	P50, P95, P99 time.Duration `json:"-"`
+	P50MS         int64         `json:"p50_ms"`
+	P95MS         int64         `json:"p95_ms"`
+	P99MS         int64         `json:"p99_ms"`
+	Tracked       int64         `json:"tracked"`
+	// SDKDropped is the events the instances' SDKs queued but could not
+	// deliver (droppedEvents(), summed over instances).
+	SDKDropped       int64  `json:"sdk_dropped"`
+	OldVersion       int64  `json:"old_config_version"`
+	NewVersion       int64  `json:"new_config_version"`
+	SlowestFreshness string `json:"slowest_instance_to_new_version"`
+	StaleAfterBound  int    `json:"instances_stale_after_bound"`
 }
 
 type flagsLoadIngest struct {
@@ -162,8 +166,14 @@ func (l *flagsLoad) scaleOut(t *testing.T) {
 	}
 	// One instance absorbs the read rate on its own (prod load run
 	// 2026-12-16: 43,318 reads, 1 instance), so keep several warm.
-	if res := l.j.tg.run(t, time.Minute, "app", "scale", l.j.app, "--min", strconv.Itoa(flagsLoadWarm)); res.exit != 0 {
-		t.Logf("app scale --min %d: %s (the plan's ceiling applies)", flagsLoadWarm, res.problem())
+	// A plan with a lower instance ceiling (Hobby: 2) refuses the larger
+	// number; warm as many as it allows, down to 2.
+	for warm := flagsLoadWarm; warm >= 2; warm-- {
+		res := l.j.tg.run(t, time.Minute, "app", "scale", l.j.app, "--min", strconv.Itoa(warm))
+		if res.exit == 0 {
+			break
+		}
+		t.Logf("app scale --min %d: %s (the plan's ceiling applies)", warm, res.problem())
 	}
 }
 
@@ -176,6 +186,7 @@ func (l *flagsLoad) runtimeReads(t *testing.T) {
 		latencies []time.Duration
 		status    = map[int]int64{}
 		instances = map[string]time.Time{} // instance -> first response on the new version
+		dropped   = map[string]int64{}     // instance -> its SDK's dropped events so far
 		seen      = map[string]bool{}
 		oldV      int64
 		newV      atomic.Int64
@@ -202,6 +213,7 @@ func (l *flagsLoad) runtimeReads(t *testing.T) {
 					Instance      string `json:"instance"`
 					ConfigVersion int64  `json:"config_version"`
 					Tracked       bool   `json:"tracked"`
+					Dropped       int64  `json:"dropped"`
 				}
 				_ = json.Unmarshal(r.body, &doc)
 				if doc.Tracked {
@@ -212,6 +224,7 @@ func (l *flagsLoad) runtimeReads(t *testing.T) {
 				latencies = append(latencies, r.elapsed)
 				if doc.Instance != "" {
 					seen[doc.Instance] = true
+					dropped[doc.Instance] = max(dropped[doc.Instance], doc.Dropped)
 					if published.Load() == 0 && doc.ConfigVersion > oldV {
 						oldV = doc.ConfigVersion
 					}
@@ -241,6 +254,9 @@ func (l *flagsLoad) runtimeReads(t *testing.T) {
 	res.P50MS, res.P95MS, res.P99MS = res.P50.Milliseconds(), res.P95.Milliseconds(), res.P99.Milliseconds()
 	res.OldVersion, res.NewVersion = oldV, newV.Load()
 	l.result.Instances = len(seen)
+	for _, n := range dropped {
+		res.SDKDropped += n
+	}
 	slowest := time.Duration(0)
 	for inst := range seen {
 		at, ok := instances[inst]
@@ -251,8 +267,13 @@ func (l *flagsLoad) runtimeReads(t *testing.T) {
 		slowest = max(slowest, at.Sub(pub))
 	}
 	res.SlowestFreshness = slowest.Round(time.Second).String()
-	t.Logf("runtime reads: %d requests from %d instances, status %v, p95 %s, slowest instance to version %d: %s",
-		res.Requests, len(seen), status, res.P95, res.NewVersion, res.SlowestFreshness)
+	t.Logf("runtime reads: %d requests from %d instances, status %v, p95 %s, slowest instance to version %d: %s, SDK dropped %d of %d tracked",
+		res.Requests, len(seen), status, res.P95, res.NewVersion, res.SlowestFreshness, res.SDKDropped, res.Tracked)
+	// A dropped batch is lost for good (the SDK never retries), so more than
+	// a sliver means delivery does not keep up with the load.
+	if res.SDKDropped*100 > res.Tracked {
+		t.Errorf("the SDKs dropped %d of %d tracked events (over 1%%)", res.SDKDropped, res.Tracked)
+	}
 	for code, n := range status {
 		if code >= 500 {
 			t.Errorf("%d /checkout requests answered %d", n, code)
@@ -345,7 +366,9 @@ func (l *flagsLoad) pace(name string, rate int, d time.Duration, last func(api.F
 }
 
 func (l *flagsLoad) ingestAtLimit(t *testing.T) {
-	l.key = l.j.ingestKey(t, "e2e-load")
+	// The key outlives this step: ingest_above_limit and quota_drops send
+	// with it.
+	l.key = l.j.ingestKeyUntil(t, l.t, "e2e-load")
 	res := l.pace(flagsLoadEvent, int(api.AnalyticsIngestKeyRequestsPerSecond), flagsLoadIngestFor, nil)
 	l.result.IngestAtLimit = res
 	t.Logf("ingest at the limit: %+v", res)
@@ -392,8 +415,10 @@ func (l *flagsLoad) ingestAboveLimit(t *testing.T) {
 // series and the export.
 func (l *flagsLoad) countsMatch(t *testing.T) {
 	want := map[string]int{
-		flagsLoadEvent:      int(l.result.IngestAtLimit.Accepted + l.result.AboveLimit.Accepted),
-		flagsLoadTrackEvent: int(l.result.Reads.Tracked),
+		flagsLoadEvent: int(l.result.IngestAtLimit.Accepted + l.result.AboveLimit.Accepted),
+		// The SDKs' own drops are reported by runtime_reads; the series must
+		// hold every event they delivered.
+		flagsLoadTrackEvent: int(l.result.Reads.Tracked - l.result.Reads.SDKDropped),
 	}
 	l.result.Counts = map[string][3]int{}
 	for name, accepted := range want {

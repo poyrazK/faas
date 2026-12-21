@@ -71,6 +71,46 @@ func addAppToProject(t *testing.T, store state.Store) {
 		t.Fatalf("move with staging deployments = %v, want ProjectAppScopedError [qa staging]", err)
 	}
 
+	// Amendment 1: --stop-scopes ends the scopes and moves in one step.
+	stopped, err := adder.AddAppToProject(ctx, state.ProjectAppAddition{AccountID: acct.ID, OrgID: org.ID, ProjectID: project.ID, AppID: scoped.ID, StopScopes: true, Principal: acct.ID})
+	if err != nil || stopped.ProjectID != project.ID {
+		t.Fatalf("move with stop scopes = project %q %v", stopped.ProjectID, err)
+	}
+	deployments, err := store.ListDeploymentsForApp(ctx, scoped.ID, 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range deployments {
+		if want := !state.IsProductionScope(d.Scope); want != (d.Status == state.DeployCancelled) {
+			t.Fatalf("after the move, %s deployment is %s", d.Scope, d.Status)
+		}
+	}
+
+	// A build-only Compose service ends "built" and never serves.
+	buildOnly := standalone("add-app-build-only", "staging")
+	built, err := store.ListDeploymentsForApp(ctx, buildOnly.ID, 50, 0)
+	if err != nil || len(built) != 1 {
+		t.Fatalf("build-only deployments = %v %v", built, err)
+	}
+	if err := store.UpdateDeploymentStatus(ctx, built[0].ID, state.DeployBuilt, ""); err != nil {
+		t.Fatal(err)
+	}
+	// Other builds of the scope read it, so it holds the move back until the
+	// scope is stopped, which hides it.
+	if _, err := add(buildOnly); !errors.As(err, &scopedErr) || !slices.Equal(scopedErr.Scopes, []string{"staging"}) {
+		t.Fatalf("move with a build-only staging deployment = %v, want ProjectAppScopedError [staging]", err)
+	}
+	stopper := store.(state.AppScopeStopper)
+	if _, err := stopper.StopAppScope(ctx, state.AppScopeStop{AccountID: acct.ID, OrgID: org.ID, AppID: buildOnly.ID, Scope: "staging", Principal: acct.ID}); err != nil {
+		t.Fatalf("stop the build-only scope: %v", err)
+	}
+	if hidden, err := store.(state.BuiltDeploymentStore).LatestBuiltDeploymentForScope(ctx, buildOnly.ID, "staging"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("build-only staging deployment after the stop = %s %v, want hidden (ErrNotFound)", hidden.ID, err)
+	}
+	if _, err := add(buildOnly); err != nil {
+		t.Fatalf("move after stopping the build-only scope: %v", err)
+	}
+
 	if _, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, OrgID: org.ID, ProjectID: project.ID, Slug: "add-app-other", WorkloadName: "add-app-taken", RAMMB: 256}); err != nil {
 		t.Fatal(err)
 	}
@@ -88,5 +128,36 @@ func addAppToProject(t *testing.T, store state.Store) {
 	}
 	if _, err := add(foreign); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("move another owner's app = %v, want ErrNotFound", err)
+	}
+
+	// Slice 3: a batch moves every app or none, and a dry run moves nothing.
+	good, refused := standalone("add-app-batch-good", "production"), standalone("add-app-batch-scoped", "production", "staging")
+	batch := func(projectID string, apps ...state.App) []state.ProjectAppAddition {
+		adds := make([]state.ProjectAppAddition, 0, len(apps))
+		for _, app := range apps {
+			adds = append(adds, state.ProjectAppAddition{AccountID: acct.ID, OrgID: org.ID, ProjectID: projectID, AppID: app.ID})
+		}
+		return adds
+	}
+	standaloneStill := func(app state.App) {
+		t.Helper()
+		if got, err := store.AppByID(ctx, app.ID); err != nil || got.ProjectID != "" {
+			t.Fatalf("%s project = %q %v, want still standalone", app.Slug, got.ProjectID, err)
+		}
+	}
+	var additionErr *state.ProjectAppAdditionError
+	if _, err := adder.AddAppsToProject(ctx, batch(project.ID, good, refused), false); !errors.As(err, &additionErr) || additionErr.AppID != refused.ID || !errors.As(err, &scopedErr) {
+		t.Fatalf("batch with a scoped app = %v, want ProjectAppAdditionError for %s", err, refused.ID)
+	}
+	standaloneStill(good)
+	if _, err := adder.AddAppsToProject(ctx, batch(project.ID, good), true); err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	standaloneStill(good)
+	if _, err := adder.AddAppsToProject(ctx, batch("", refused), true); !errors.As(err, &scopedErr) {
+		t.Fatalf("dry run without a project = %v, want ProjectAppScopedError", err)
+	}
+	if moved, err := adder.AddAppsToProject(ctx, batch(project.ID, good), false); err != nil || len(moved) != 1 || moved[0].ProjectID != project.ID {
+		t.Fatalf("batch move = %+v %v", moved, err)
 	}
 }

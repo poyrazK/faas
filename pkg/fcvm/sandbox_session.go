@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -158,6 +159,10 @@ type SandboxWakeRequest struct {
 	// the guest; a node or guest that cannot refuses the session.
 	CredentialsSealed []byte
 	CredentialsSet    string
+	// DedicatedEgress is the account's dedicated egress address the session
+	// leaves from (ADR-20261220090000 §5), checked by vmmd against this
+	// node's inventory. A node without its own agent gateway refuses it.
+	DedicatedEgress netip.Addr
 	// Locale is a browser session's locale, timezone and location, which
 	// gregale-browser's start command carries (ADR-20261204171327 §3).
 	Locale api.SandboxLocaleSettings
@@ -305,7 +310,8 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		sandboxVolume: req.Volume, sandboxNamedVolumes: req.NamedVolumes, sandboxLayerBytes: layerBytes,
 		sandboxColdLayerKey: sandboxColdLayerKey(req),
 		sandboxTrackDirty:   req.Snapshot != nil, sandboxEgressProxy: upstream, sandboxBroker: broker,
-		sandboxDocker: req.Docker && req.Network != api.SandboxNetworkNone,
+		sandboxDedicatedEgress: req.DedicatedEgress,
+		sandboxDocker:          req.Docker && req.Network != api.SandboxNetworkNone,
 	})
 	if err != nil {
 		return nil, err

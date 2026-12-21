@@ -149,6 +149,14 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 		// agent used (upstreamAddr).
 		rec.Egress = p.addressFor(reg.Addr)
 	}
+	if reg.Egress.IsValid() {
+		// A dedicated address is IPv4 only (ADR-20261220090000 §5): never
+		// carry the session out from a shared IPv6 address instead.
+		if !dst.Addr().Is4() {
+			return OutcomeBadDestination
+		}
+		rec.Egress = reg.Egress
+	}
 	if dst.Port() == 443 && reg.Broker.Brokers(host) {
 		return p.serveBrokered(ctx, conn, prefix, host, dst, reg, rec)
 	}

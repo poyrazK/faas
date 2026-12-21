@@ -31,3 +31,56 @@ tests:
               summary: "No ready code-run template for node24 on bhs-2:9102"
               description: "schedd's template capture loop has not held a ready node24 template on this node for 30 minutes, so those runs cold boot. Check schedd's journal for execution template release unresolved, publication failed or template platform account unavailable, and vmmd's for native snapshot errors."
               runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md"
+
+  # ADR-171 amendments 5 and 6: a ready template that no run restores from.
+  - name: a ready template with only cold boots warns; one that serves restores, a busy shape mix below the floor, and a template not ready do not
+    interval: 1m
+    input_series:
+      # bhs-2 node24: ready, one cold boot a minute, never a restore.
+      - series: schedd_execution_template_ready{job="schedd-compute",instance="bhs-2:9102",runtime="node24"}
+        values: 1x120
+      - series: schedd_execution_restore_seconds_count{job="schedd-compute",instance="bhs-2:9102",runtime="node24",path="cold_boot"}
+        values: 0+1x120
+      - series: schedd_execution_restore_seconds_count{job="schedd-compute",instance="bhs-2:9102",runtime="node24",path="template"}
+        values: 0x120
+      # bhs-3 node24: ready, cold boots for other shapes, restores too.
+      - series: schedd_execution_template_ready{job="schedd-compute",instance="bhs-3:9102",runtime="node24"}
+        values: 1x120
+      - series: schedd_execution_restore_seconds_count{job="schedd-compute",instance="bhs-3:9102",runtime="node24",path="cold_boot"}
+        values: 0+1x120
+      - series: schedd_execution_restore_seconds_count{job="schedd-compute",instance="bhs-3:9102",runtime="node24",path="template"}
+        values: 0+1x120
+      # bhs-2 python313: ready, a few cold boots an hour, below the floor.
+      - series: schedd_execution_template_ready{job="schedd-compute",instance="bhs-2:9102",runtime="python313"}
+        values: 1x120
+      - series: schedd_execution_restore_seconds_count{job="schedd-compute",instance="bhs-2:9102",runtime="python313",path="cold_boot"}
+        values: 0+0x30 1+0x30 2+0x58
+      - series: schedd_execution_restore_seconds_count{job="schedd-compute",instance="bhs-2:9102",runtime="python313",path="template"}
+        values: 0x120
+      # bhs-2 node22: cold boots only, but its template is not ready; that
+      # is FaasExecutionTemplateNotReady's case, not this alert's.
+      - series: schedd_execution_template_ready{job="schedd-compute",instance="bhs-2:9102",runtime="node22"}
+        values: 0x120
+      - series: schedd_execution_restore_seconds_count{job="schedd-compute",instance="bhs-2:9102",runtime="node22",path="cold_boot"}
+        values: 0+1x120
+      - series: schedd_execution_restore_seconds_count{job="schedd-compute",instance="bhs-2:9102",runtime="node22",path="template"}
+        values: 0x120
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: FaasExecutionTemplateUnused
+        exp_alerts: []
+      - eval_time: 100m
+        alertname: FaasExecutionTemplateUnused
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              component: schedd
+              family: code_run_templates
+              public_status: internal
+              job: schedd-compute
+              instance: "bhs-2:9102"
+              runtime: node24
+            exp_annotations:
+              summary: "node24 runs on bhs-2:9102 cold boot although a template is ready"
+              description: "schedd has held a ready node24 template on this node for an hour, and in that hour at least 20 runs cold booted and none restored from it. The captured shapes probably match no run that customers send: compare faas_execution_template_shapes with the memory and ephemeral disk of recent runs."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md#faasexecutiontemplateunused"

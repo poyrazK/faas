@@ -156,8 +156,75 @@ from .agent_undo_item_status import AgentUndoItemStatus
 from .agent_undo_plan import AgentUndoPlan
 from .agent_undo_request import AgentUndoRequest
 from .agent_undo_result import AgentUndoResult
+from .ai_agent_trial_arm import AIAgentTrialArm
+from .ai_agent_trial_arm_trials_type_0_item import AIAgentTrialArmTrialsType0Item
+from .ai_agent_trial_arm_trials_type_0_item_status import AIAgentTrialArmTrialsType0ItemStatus
+from .ai_agent_trial_arm_trials_type_0_item_steps_item import AIAgentTrialArmTrialsType0ItemStepsItem
+from .ai_agent_trial_job import AIAgentTrialJob
+from .ai_agent_trial_job_plan import AIAgentTrialJobPlan
+from .ai_agent_trial_job_report import AIAgentTrialJobReport
+from .ai_agent_trial_job_report_action import AIAgentTrialJobReportAction
+from .ai_agent_trial_job_report_source import AIAgentTrialJobReportSource
+from .ai_agent_trial_job_state import AIAgentTrialJobState
+from .ai_agent_trial_request import AIAgentTrialRequest
+from .ai_agent_trial_request_suite import AIAgentTrialRequestSuite
+from .ai_agent_trial_request_suite_version import AIAgentTrialRequestSuiteVersion
+from .ai_agent_trial_target import AIAgentTrialTarget
+from .ai_comparison import AIComparison
+from .ai_comparison_answer import AIComparisonAnswer
+from .ai_comparison_excluded import AIComparisonExcluded
+from .ai_comparison_pair import AIComparisonPair
+from .ai_comparison_previews import AIComparisonPreviews
+from .ai_comparison_request import AIComparisonRequest
+from .ai_comparison_request_expected import AIComparisonRequestExpected
+from .ai_comparison_state import AIComparisonState
+from .ai_comparison_target import AIComparisonTarget
+from .ai_comparison_verdict import AIComparisonVerdict
 from .ai_deployment_usage import AIDeploymentUsage
 from .ai_deployment_usage_list import AIDeploymentUsageList
+from .ai_development_call import AIDevelopmentCall
+from .ai_development_overview import AIDevelopmentOverview
+from .ai_development_secret import AIDevelopmentSecret
+from .ai_development_suite import AIDevelopmentSuite
+from .ai_development_token import AIDevelopmentToken
+from .ai_development_token_environment import AIDevelopmentTokenEnvironment
+from .ai_task_agent_pins import AITaskAgentPins
+from .ai_task_assignment import AITaskAssignment
+from .ai_task_assignment_arm import AITaskAssignmentArm
+from .ai_task_config import AITaskConfig
+from .ai_task_fallback_arm import AITaskFallbackArm
+from .ai_task_fallback_group import AITaskFallbackGroup
+from .ai_task_fallback_review import AITaskFallbackReview
+from .ai_task_group import AITaskGroup
+from .ai_task_group_arm import AITaskGroupArm
+from .ai_task_group_dimension import AITaskGroupDimension
+from .ai_task_metrics import AITaskMetrics
+from .ai_task_outcome import AITaskOutcome
+from .ai_task_outcome_status import AITaskOutcomeStatus
+from .ai_task_plan import AITaskPlan
+from .ai_task_plan_request import AITaskPlanRequest
+from .ai_task_plan_simulation import AITaskPlanSimulation
+from .ai_task_plan_status import AITaskPlanStatus
+from .ai_task_quality_arm import AITaskQualityArm
+from .ai_task_quality_projection import AITaskQualityProjection
+from .ai_task_quality_projection_break_even_status import AITaskQualityProjectionBreakEvenStatus
+from .ai_task_quality_review import AITaskQualityReview
+from .ai_task_quality_review_action import AITaskQualityReviewAction
+from .ai_task_recommendation import AITaskRecommendation
+from .ai_task_recommendation_action import AITaskRecommendationAction
+from .ai_task_report import AITaskReport
+from .ai_task_rollout import AITaskRollout
+from .ai_task_rollout_config import AITaskRolloutConfig
+from .ai_task_rollout_config_ci import AITaskRolloutConfigCi
+from .ai_task_rollout_decision import AITaskRolloutDecision
+from .ai_task_rollout_decision_action import AITaskRolloutDecisionAction
+from .ai_task_rollout_launch import AITaskRolloutLaunch
+from .ai_task_rollout_list import AITaskRolloutList
+from .ai_task_rollout_review import AITaskRolloutReview
+from .ai_task_rollout_review_targets_item import AITaskRolloutReviewTargetsItem
+from .ai_task_rollout_state import AITaskRolloutState
+from .ai_task_study import AITaskStudy
+from .ai_task_study_list import AITaskStudyList
 from .alert_anomaly_deployment_context import AlertAnomalyDeploymentContext
 from .alert_anomaly_deployment_promotion import AlertAnomalyDeploymentPromotion
 from .alert_anomaly_evaluation import AlertAnomalyEvaluation
@@ -2783,6 +2850,7 @@ from .execution_response import ExecutionResponse
 from .execution_response_packages import ExecutionResponsePackages
 from .execution_response_profile import ExecutionResponseProfile
 from .execution_response_runtime import ExecutionResponseRuntime
+from .execution_response_start_path import ExecutionResponseStartPath
 from .execution_response_status import ExecutionResponseStatus
 from .execution_result_validation import ExecutionResultValidation
 from .execution_result_validation_message import ExecutionResultValidationMessage
@@ -5993,6 +6061,7 @@ from .platform_tenant_overdue_hold_list_response import PlatformTenantOverdueHol
 from .platform_tenant_overdue_hold_response import PlatformTenantOverdueHoldResponse
 from .platform_tenant_plan_assignment_list_response import PlatformTenantPlanAssignmentListResponse
 from .platform_tenant_plan_assignment_response import PlatformTenantPlanAssignmentResponse
+from .platform_tenant_plan_assignment_response_source import PlatformTenantPlanAssignmentResponseSource
 from .platform_tenant_plan_budget import PlatformTenantPlanBudget
 from .platform_tenant_plan_list_response import PlatformTenantPlanListResponse
 from .platform_tenant_plan_request import PlatformTenantPlanRequest
@@ -6037,6 +6106,12 @@ from .platform_tenant_self_deployment_response import PlatformTenantSelfDeployme
 from .platform_tenant_self_deployment_response_status import PlatformTenantSelfDeploymentResponseStatus
 from .platform_tenant_self_hostname_response import PlatformTenantSelfHostnameResponse
 from .platform_tenant_self_hostname_response_action import PlatformTenantSelfHostnameResponseAction
+from .platform_tenant_self_plan import PlatformTenantSelfPlan
+from .platform_tenant_self_plan_change import PlatformTenantSelfPlanChange
+from .platform_tenant_self_plan_change_kind import PlatformTenantSelfPlanChangeKind
+from .platform_tenant_self_plan_change_request import PlatformTenantSelfPlanChangeRequest
+from .platform_tenant_self_plan_response import PlatformTenantSelfPlanResponse
+from .platform_tenant_self_plan_tier_mode import PlatformTenantSelfPlanTierMode
 from .platform_tenant_self_statement_list_response import PlatformTenantSelfStatementListResponse
 from .platform_tenant_spend_cap_response import PlatformTenantSpendCapResponse
 from .platform_tenant_statement_finalized_webhook_payload import PlatformTenantStatementFinalizedWebhookPayload
@@ -6065,6 +6140,8 @@ from .platform_tenant_surface_deployment_changed_webhook_payload_deployment_stat
 )
 from .platform_tenant_surface_response import PlatformTenantSurfaceResponse
 from .platform_tenant_trial_response import PlatformTenantTrialResponse
+from .platform_tenant_upgrade_link_response import PlatformTenantUpgradeLinkResponse
+from .platform_tenant_upgrade_page_change_request import PlatformTenantUpgradePageChangeRequest
 from .platform_tenant_usage_bucket_response import PlatformTenantUsageBucketResponse
 from .platform_tenant_usage_response import PlatformTenantUsageResponse
 from .platform_tenant_webhook_list_response import PlatformTenantWebhookListResponse
@@ -8604,6 +8681,7 @@ from .step_durable_entity_registry_cleanup_body import StepDurableEntityRegistry
 from .step_durable_entity_registry_cleanup_response_200 import StepDurableEntityRegistryCleanupResponse200
 from .step_durable_entity_retirement_body import StepDurableEntityRetirementBody
 from .step_durable_entity_retirement_response_200 import StepDurableEntityRetirementResponse200
+from .stop_app_scope_response import StopAppScopeResponse
 from .storage_usage_list_response import StorageUsageListResponse
 from .storage_usage_response import StorageUsageResponse
 from .stored_workflow_check_attempt import StoredWorkflowCheckAttempt
@@ -8915,6 +8993,12 @@ from .udp_listener_response_protocol import UDPListenerResponseProtocol
 from .ulimit import Ulimit
 from .ulimit_name import UlimitName
 from .unclaimed_limits import UnclaimedLimits
+from .unfinished_item import UnfinishedItem
+from .unfinished_item_kind import UnfinishedItemKind
+from .unfinished_next import UnfinishedNext
+from .unfinished_next_action import UnfinishedNextAction
+from .unfinished_next_arguments import UnfinishedNextArguments
+from .unfinished_work import UnfinishedWork
 from .unlink_account_sign_in_method_provider import UnlinkAccountSignInMethodProvider
 from .unregister_managed_realtime_push_device_response_200 import UnregisterManagedRealtimePushDeviceResponse200
 from .update_account_billing_info_request import UpdateAccountBillingInfoRequest
@@ -9525,8 +9609,75 @@ __all__ = (
     "AgentUndoPlan",
     "AgentUndoRequest",
     "AgentUndoResult",
+    "AIAgentTrialArm",
+    "AIAgentTrialArmTrialsType0Item",
+    "AIAgentTrialArmTrialsType0ItemStatus",
+    "AIAgentTrialArmTrialsType0ItemStepsItem",
+    "AIAgentTrialJob",
+    "AIAgentTrialJobPlan",
+    "AIAgentTrialJobReport",
+    "AIAgentTrialJobReportAction",
+    "AIAgentTrialJobReportSource",
+    "AIAgentTrialJobState",
+    "AIAgentTrialRequest",
+    "AIAgentTrialRequestSuite",
+    "AIAgentTrialRequestSuiteVersion",
+    "AIAgentTrialTarget",
+    "AIComparison",
+    "AIComparisonAnswer",
+    "AIComparisonExcluded",
+    "AIComparisonPair",
+    "AIComparisonPreviews",
+    "AIComparisonRequest",
+    "AIComparisonRequestExpected",
+    "AIComparisonState",
+    "AIComparisonTarget",
+    "AIComparisonVerdict",
     "AIDeploymentUsage",
     "AIDeploymentUsageList",
+    "AIDevelopmentCall",
+    "AIDevelopmentOverview",
+    "AIDevelopmentSecret",
+    "AIDevelopmentSuite",
+    "AIDevelopmentToken",
+    "AIDevelopmentTokenEnvironment",
+    "AITaskAgentPins",
+    "AITaskAssignment",
+    "AITaskAssignmentArm",
+    "AITaskConfig",
+    "AITaskFallbackArm",
+    "AITaskFallbackGroup",
+    "AITaskFallbackReview",
+    "AITaskGroup",
+    "AITaskGroupArm",
+    "AITaskGroupDimension",
+    "AITaskMetrics",
+    "AITaskOutcome",
+    "AITaskOutcomeStatus",
+    "AITaskPlan",
+    "AITaskPlanRequest",
+    "AITaskPlanSimulation",
+    "AITaskPlanStatus",
+    "AITaskQualityArm",
+    "AITaskQualityProjection",
+    "AITaskQualityProjectionBreakEvenStatus",
+    "AITaskQualityReview",
+    "AITaskQualityReviewAction",
+    "AITaskRecommendation",
+    "AITaskRecommendationAction",
+    "AITaskReport",
+    "AITaskRollout",
+    "AITaskRolloutConfig",
+    "AITaskRolloutConfigCi",
+    "AITaskRolloutDecision",
+    "AITaskRolloutDecisionAction",
+    "AITaskRolloutLaunch",
+    "AITaskRolloutList",
+    "AITaskRolloutReview",
+    "AITaskRolloutReviewTargetsItem",
+    "AITaskRolloutState",
+    "AITaskStudy",
+    "AITaskStudyList",
     "AlertAnomalyDeploymentContext",
     "AlertAnomalyDeploymentPromotion",
     "AlertAnomalyEvaluation",
@@ -12064,6 +12215,7 @@ __all__ = (
     "ExecutionResponsePackages",
     "ExecutionResponseProfile",
     "ExecutionResponseRuntime",
+    "ExecutionResponseStartPath",
     "ExecutionResponseStatus",
     "ExecutionResultValidation",
     "ExecutionResultValidationMessage",
@@ -15074,6 +15226,7 @@ __all__ = (
     "PlatformTenantOverdueHoldResponse",
     "PlatformTenantPlanAssignmentListResponse",
     "PlatformTenantPlanAssignmentResponse",
+    "PlatformTenantPlanAssignmentResponseSource",
     "PlatformTenantPlanBudget",
     "PlatformTenantPlanListResponse",
     "PlatformTenantPlanRequest",
@@ -15116,6 +15269,12 @@ __all__ = (
     "PlatformTenantSelfDeploymentResponseStatus",
     "PlatformTenantSelfHostnameResponse",
     "PlatformTenantSelfHostnameResponseAction",
+    "PlatformTenantSelfPlan",
+    "PlatformTenantSelfPlanChange",
+    "PlatformTenantSelfPlanChangeKind",
+    "PlatformTenantSelfPlanChangeRequest",
+    "PlatformTenantSelfPlanResponse",
+    "PlatformTenantSelfPlanTierMode",
     "PlatformTenantSelfStatementListResponse",
     "PlatformTenantSpendCapResponse",
     "PlatformTenantStatementFinalizedWebhookPayload",
@@ -15134,6 +15293,8 @@ __all__ = (
     "PlatformTenantSurfaceDeploymentChangedWebhookPayloadDeploymentStatus",
     "PlatformTenantSurfaceResponse",
     "PlatformTenantTrialResponse",
+    "PlatformTenantUpgradeLinkResponse",
+    "PlatformTenantUpgradePageChangeRequest",
     "PlatformTenantUsageBucketResponse",
     "PlatformTenantUsageResponse",
     "PlatformTenantWebhookListResponse",
@@ -17555,6 +17716,7 @@ __all__ = (
     "StepDurableEntityRegistryCleanupResponse200",
     "StepDurableEntityRetirementBody",
     "StepDurableEntityRetirementResponse200",
+    "StopAppScopeResponse",
     "StorageUsageListResponse",
     "StorageUsageResponse",
     "StoredWorkflowCheckAttempt",
@@ -17856,6 +18018,12 @@ __all__ = (
     "Ulimit",
     "UlimitName",
     "UnclaimedLimits",
+    "UnfinishedItem",
+    "UnfinishedItemKind",
+    "UnfinishedNext",
+    "UnfinishedNextAction",
+    "UnfinishedNextArguments",
+    "UnfinishedWork",
     "UnlinkAccountSignInMethodProvider",
     "UnregisterManagedRealtimePushDeviceResponse200",
     "UpdateAccountBillingInfoRequest",

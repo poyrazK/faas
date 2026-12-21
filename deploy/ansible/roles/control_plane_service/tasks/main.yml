@@ -518,6 +518,18 @@
     - faas_environment == 'production'
     - faas_sandbox_browser | default(false) | bool
 
+# The 2026-12-20 hand drop-in that turned customer egress proxies on. It sorts
+# after zz-faas-environment.conf and would override it, so it goes whatever
+# faas_sandbox_egress_proxies says: the variable alone decides, and turning
+# it off takes effect.
+- name: control_plane_service — retire apid's hand sandbox egress proxies drop-in
+  ansible.builtin.include_tasks: ../../_shared/tasks/retire_hand_dropin.yml
+  vars:
+    hand_dropin: /etc/systemd/system/faas-apid.service.d/zzz-sandbox-egress-proxies.conf
+    hand_dropin_keys: [FAAS_SANDBOX_EGRESS_PROXIES]
+    hand_dropin_notify: restart faas-apid
+  when: faas_environment == 'production'
+
 - name: control_plane_service — remove apid's deployment environment when unset
   notify: restart faas-apid
   ansible.builtin.file:
@@ -1067,6 +1079,20 @@
     path: "/etc/systemd/system/faas-schedd.service.d/{{ item }}"
     state: absent
   loop: "{{ ['60-agents.conf'] if (faas_schedd_agent_runs_on | bool) else ['60-faas-schedd-agents.conf'] }}"
+
+# ADR-20261206154100: schedd queues the sandbox pipeline stages it claims for
+# apid. One switch with apid's and every compute node's schedd
+# (group_vars/control_plane/sandbox_sessions.yml, runbook section 10).
+- name: control_plane_service — install schedd's sandbox pipeline switch
+  notify: restart faas-schedd
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/faas-schedd.service.d/zz-faas-sandbox-job-pipelines.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Service]
+      Environment=FAAS_SANDBOX_JOB_PIPELINES={{ '1' if (faas_sandbox_job_pipeline_workers | default(false) | bool) else '0' }}
 
 # ADR-1027: schedd's database scheduler, from the manifest's database hosts
 # (faas_schedd_database_scheduler, rendered by `gregalectl manifest ansible`).

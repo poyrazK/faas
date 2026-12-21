@@ -167,6 +167,18 @@ type Config struct {
 	// (ADR-20261205174347 §5). Off by default (built dark);
 	// FAAS_SANDBOX_FREEZE_RECLAIM=1 overrides TOML.
 	SandboxFreezeReclaim bool `toml:"sandbox_freeze_reclaim"`
+	// SandboxReclaimWatermarkPercent gates that reclaim on node memory
+	// (ADR-20261205174347 amendment 3): sessions are squeezed and compressed
+	// only while the tenant slice's charged memory is at least this share
+	// of the admission ceiling. 0, the default, reclaims on every freeze.
+	// FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT overrides TOML.
+	SandboxReclaimWatermarkPercent int `toml:"sandbox_reclaim_watermark_percent"`
+	// SandboxFreezeDropCaches drops a session guest's clean page cache
+	// before that squeeze, so a frozen session does not hold cache the
+	// compressed pool cannot shrink (ADR-20261205174347 amendment 5). It
+	// acts only on a freeze that reclaims. Off by default (built dark);
+	// FAAS_SANDBOX_FREEZE_DROP_CACHES=1 overrides TOML.
+	SandboxFreezeDropCaches bool `toml:"sandbox_freeze_drop_caches"`
 	// SandboxCPUSlice launches sandbox session VMs in
 	// faas-tenant-sandbox.slice, so they yield CPU to apps on a shared node
 	// (ADR-20261205174347 amendment 2). Off by default; an older vmmd does
@@ -1390,6 +1402,23 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_FREEZE_RECLAIM must be a boolean (got %q)", v)
 		}
 		c.SandboxFreezeReclaim = enabled
+	}
+	if v := os.Getenv("FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT"); v != "" {
+		pct, perr := strconv.Atoi(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT must be an integer (got %q)", v)
+		}
+		c.SandboxReclaimWatermarkPercent = pct
+	}
+	if v := os.Getenv("FAAS_SANDBOX_FREEZE_DROP_CACHES"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_FREEZE_DROP_CACHES must be a boolean (got %q)", v)
+		}
+		c.SandboxFreezeDropCaches = enabled
+	}
+	if c.SandboxReclaimWatermarkPercent < 0 || c.SandboxReclaimWatermarkPercent > api.SandboxReclaimWatermarkPercentMax {
+		return nil, fmt.Errorf("vmmd: sandbox reclaim watermark %d%% is outside 0..%d", c.SandboxReclaimWatermarkPercent, api.SandboxReclaimWatermarkPercentMax)
 	}
 	if v := os.Getenv("FAAS_SANDBOX_CPU_SLICE"); v != "" {
 		enabled, perr := strconv.ParseBool(v)

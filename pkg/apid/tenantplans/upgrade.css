@@ -1,0 +1,22 @@
+body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 2rem 1rem; background: #f6f7f9; color: #111; }
+.card { max-width: 36rem; margin: 0 auto; background: #fff; border-radius: 12px; padding: 2rem; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
+.eyebrow { text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.75rem; color: #555; margin: 0; }
+h1 { font-size: 1.5rem; margin: 0.25rem 0 0.75rem; }
+fieldset { border: 0; padding: 0; margin: 0 0 1rem; }
+legend { font-weight: 600; margin-bottom: 0.5rem; }
+.plan { display: grid; grid-template-columns: auto 1fr; gap: 0.15rem 0.6rem; padding: 0.75rem; border: 1px solid #ddd; border-radius: 8px; margin-bottom: 0.5rem; cursor: pointer; }
+.plan .muted { grid-column: 2; }
+.muted { color: #555; font-size: 0.9rem; }
+.notice { background: #fff7e0; border-radius: 6px; padding: 0.5rem 0.75rem; }
+.error { color: #b00020; }
+button { font: inherit; padding: 0.6rem 1.2rem; border: 0; border-radius: 8px; background: #111; color: #fff; cursor: pointer; }
+button:disabled { opacity: 0.5; }
+footer { text-align: center; margin-top: 1.5rem; }
+@media (prefers-color-scheme: dark) {
+  body { background: #111; color: #eee; }
+  .card { background: #1b1b1b; }
+  .plan { border-color: #333; }
+  .muted, .eyebrow { color: #aaa; }
+  .notice { background: #3a3220; }
+  button { background: #eee; color: #111; }
+}

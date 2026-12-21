@@ -2213,6 +2213,7 @@ export type { StartupProbeFailure } from './models/StartupProbeFailure.js';
 export type { StatusIncident } from './models/StatusIncident.js';
 export type { StatusPage } from './models/StatusPage.js';
 export type { StatusUptimeBucket } from './models/StatusUptimeBucket.js';
+export type { StopAppScopeResponse } from './models/StopAppScopeResponse.js';
 export type { StorageUsageListResponse } from './models/StorageUsageListResponse.js';
 export type { StorageUsageResponse } from './models/StorageUsageResponse.js';
 export type { StoredWorkflowCheckAttempt } from './models/StoredWorkflowCheckAttempt.js';
@@ -2275,6 +2276,9 @@ export type { TransferConsumerTeamRequest } from './models/TransferConsumerTeamR
 export type { TransferOwnershipRequest } from './models/TransferOwnershipRequest.js';
 export type { TriggerKind } from './models/TriggerKind.js';
 export type { Ulimit } from './models/Ulimit.js';
+export type { UnfinishedItem } from './models/UnfinishedItem.js';
+export type { UnfinishedNext } from './models/UnfinishedNext.js';
+export type { UnfinishedWork } from './models/UnfinishedWork.js';
 export type { UpdateAccountBillingInfoRequest } from './models/UpdateAccountBillingInfoRequest.js';
 export type { UpdateAccountReleaseWebhookRequest } from './models/UpdateAccountReleaseWebhookRequest.js';
 export type { UpdateAlertRuleRequest } from './models/UpdateAlertRuleRequest.js';

@@ -441,6 +441,9 @@ var routeExclude = map[string]bool{
 	"GET /v1/consumer-signup/{slug}/listing/page":                                  true, // hosted HTML MCP listing page over the documented listing API (ADR-20261126175800)
 	"GET /v1/consumer-signup/{slug}/listing.js":                                    true,
 	"GET /v1/consumer-signup/{slug}/listing.css":                                   true,
+	"GET /v1/platform-tenant-upgrade":                                              true, // hosted HTML tenant plan page over the documented page API (ADR-20261219084814)
+	"GET /v1/platform-tenant-upgrade.js":                                           true,
+	"GET /v1/platform-tenant-upgrade.css":                                          true,
 	"GET /v1/consumer-email/{slug}/unsubscribe":                                    true,
 	"POST /v1/consumer-email/{slug}/unsubscribe":                                   true,
 	"GET /v1/consumer-signup/{slug}/credentials":                                   true, // hosted HTML credentials page over the documented credential API (ADR-20261206150000)
@@ -609,6 +612,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-egress-proxies":                         true,
 	"POST /v1/sandbox-egress-proxies":                        true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":               true,
+	"GET /v1/sandbox-egress-addresses":                       true, // ADR-20261220090000, dark behind FAAS_SANDBOX_STATIC_EGRESS
 	"GET /v1/sandbox-browser-challenge-channels":             true,
 	"PUT /v1/sandbox-browser-challenge-channels":             true,
 	"GET /v1/orgs/{organization}/browser-profiles":           true,
@@ -747,6 +751,9 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/gitlab/connection":                                  true, // GitLab.com session-only disconnect
 	"POST /v1/gitlab/disconnect":                                    true, // GitLab.com session + CSRF form
 	"POST /dashboard/install/connect":                               true, // GitHub App "Connect GitHub" button (PR-C)
+	"GET /dashboard/agent-mcp":                                      true, // Session-authenticated approval inbox.
+	"GET /dashboard/agent-mcp/{id}":                                 true, // Session-authenticated approval review.
+	"POST /dashboard/agent-mcp/{id}":                                true, // Fresh session and CSRF-protected decision.
 	"GET /dashboard/dev-bridges":                                    true, // ADR-379 HTML session inventory
 	"GET /dashboard/service-map":                                    true, // ADR-1131 HTML view of GET /v1/service-map
 	"GET /dashboard/dev-bridges/{id}":                               true, // ADR-379 HTML activity projection
@@ -1478,9 +1485,14 @@ var codeExclude = map[string]bool{
 // to a standalone Go struct: aliases, inline anonymous structs, or pure-
 // documentation shapes (such as error envelopes).
 var schemaSpecOnly = map[string]bool{
-	"AgentHumanAnswer": true, // String or field map carried as json.RawMessage.
-	"RunBudgetKind":    true, // Closed route selector; Go clients use a string.
-	"RunBindingKind":   true, // Closed route selector; Go clients use a string.
+	// AI evaluation pilot envelopes are built inline by their handlers.
+	"AIDevelopmentSecret": true,
+	"AITaskRolloutList":   true,
+	"AITaskStudyList":     true,
+	"AITaskRolloutLaunch": true, // RolloutConfig plus a write-only agent receipt.
+	"AgentHumanAnswer":    true, // String or field map carried as json.RawMessage.
+	"RunBudgetKind":       true, // Closed route selector; Go clients use a string.
+	"RunBindingKind":      true, // Closed route selector; Go clients use a string.
 	// Canary modes are string values in ObjectStorageReleaseRequirements.
 	"ObjectStorageReleaseRequirementsAdditionalProperty": true,
 	// Browser management envelopes are anonymous structs in
@@ -2212,6 +2224,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "github_ci_gate.go"),
 		filepath.Join(root, "pkg", "api", "github_push_release.go"),
 		filepath.Join(root, "pkg", "api", "first_git_preview.go"),
+		filepath.Join(root, "pkg", "api", "unfinished.go"),
 		filepath.Join(root, "pkg", "api", "first_git_actions.go"),
 		filepath.Join(root, "pkg", "api", "first_git_production_tracking.go"),
 		filepath.Join(root, "pkg", "api", "github_release_check.go"),
@@ -3156,6 +3169,49 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 			t.Fatalf("missing agent DTO %s", goName)
 		}
 		dtos[schemaName] = agentDTOs[goName]
+	}
+
+	// AI evaluation pilot types keep Go names in their own packages.
+	for _, pkg := range []struct {
+		files []string
+		names map[string]string
+	}{
+		{[]string{"pkg/aitasks/types.go", "pkg/aitasks/report.go", "pkg/aitasks/fallback_review.go", "pkg/aitasks/quality_cost.go",
+			"pkg/aitasks/rollout.go", "pkg/aitasks/rollout_review.go", "pkg/aitasks/plan.go"}, map[string]string{
+			"Config": "AITaskConfig", "Study": "AITaskStudy", "Assignment": "AITaskAssignment", "Outcome": "AITaskOutcome",
+			"Metrics": "AITaskMetrics", "Group": "AITaskGroup", "Recommendation": "AITaskRecommendation", "Report": "AITaskReport",
+			"FallbackReview": "AITaskFallbackReview", "FallbackGroup": "AITaskFallbackGroup", "FallbackArm": "AITaskFallbackArm",
+			"QualityArm": "AITaskQualityArm", "QualityProjection": "AITaskQualityProjection", "QualityReview": "AITaskQualityReview",
+			"RolloutConfig": "AITaskRolloutConfig", "Rollout": "AITaskRollout", "Review": "AITaskRolloutReview",
+			"Decision": "AITaskRolloutDecision", "PlanRequest": "AITaskPlanRequest", "Plan": "AITaskPlan",
+		}},
+		{[]string{"pkg/aidev/store.go"}, map[string]string{
+			"Issue": "AIDevelopmentIssue", "Token": "AIDevelopmentToken", "Call": "AIDevelopmentCall",
+			"Overview": "AIDevelopmentOverview", "Suite": "AIDevelopmentSuite",
+		}},
+		{[]string{"pkg/agenttrial/store.go", "pkg/agenttrial/simulation.go"}, map[string]string{
+			"Request": "AIAgentTrialRequest", "Target": "AIAgentTrialTarget", "Arm": "AIAgentTrialArm", "Job": "AIAgentTrialJob",
+		}},
+		{[]string{"pkg/agentcheck/evidence.go"}, map[string]string{"Pins": "AITaskAgentPins"}},
+		{[]string{"pkg/api/outbound_ai_comparisons.go"}, map[string]string{
+			"AIComparison": "AIComparison", "AIComparisonAnswer": "AIComparisonAnswer", "AIComparisonPair": "AIComparisonPair",
+			"AIComparisonRequest": "AIComparisonRequest", "AIComparisonTarget": "AIComparisonTarget",
+		}},
+	} {
+		var files []string
+		for _, f := range pkg.files {
+			files = append(files, filepath.Join(root, filepath.FromSlash(f)))
+		}
+		found, err := scanDTOs(files)
+		if err != nil {
+			t.Fatalf("scan AI evaluation DTOs: %v", err)
+		}
+		for goName, schemaName := range pkg.names {
+			if found[goName] == nil {
+				t.Fatalf("missing AI evaluation DTO %s", goName)
+			}
+			dtos[schemaName] = found[goName]
+		}
 	}
 
 	var missingInSpec []string
