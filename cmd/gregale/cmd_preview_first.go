@@ -174,10 +174,8 @@ func renderFirstGitPreview(out api.FirstGitPreview) {
 	if out.HeadStatus == "changed" || out.HeadStatus == "closed" {
 		_, _ = fmt.Fprintf(osStdout, "Source head status: %s %s\n", out.HeadStatus, out.CurrentHeadSHA)
 	}
-	if out.Verification != nil {
-		_, _ = fmt.Fprintf(osStdout, "GET %s returned HTTP %d from deployment %s\n", out.CheckPath, out.Verification.HTTPStatus, out.Verification.DeploymentID)
-	} else if out.Proof != nil {
-		_, _ = fmt.Fprintf(osStdout, "GET %s returned HTTP %d from deployment %s\n", out.Proof.CheckedPath, out.Proof.HTTPStatus, out.Proof.DeploymentID)
+	for _, line := range out.ResponseEvidence() {
+		_, _ = fmt.Fprintln(osStdout, line)
 	}
 	if out.RepositoryPreviews {
 		_, _ = fmt.Fprintf(osStdout, "Private previews are enabled for eligible pull requests into %s. The workspace plan allows %d concurrent previews.\n",

@@ -10,12 +10,15 @@ import type { AppSecretRevocationResponse } from '../models/AppSecretRevocationR
 import type { ConfigRollbackResponse } from '../models/ConfigRollbackResponse.js';
 import type { CreateSecretGroupLinkRequest } from '../models/CreateSecretGroupLinkRequest.js';
 import type { CreateSecretGroupRequest } from '../models/CreateSecretGroupRequest.js';
+import type { CreateSecretSyncRequest } from '../models/CreateSecretSyncRequest.js';
+import type { DetachSecretSyncKeyRequest } from '../models/DetachSecretSyncKeyRequest.js';
 import type { EnvExecResponse } from '../models/EnvExecResponse.js';
 import type { ListSecretsForAccountResponse } from '../models/ListSecretsForAccountResponse.js';
 import type { PutAppSecretReferenceRequest } from '../models/PutAppSecretReferenceRequest.js';
 import type { PutAppSecretRequest } from '../models/PutAppSecretRequest.js';
 import type { RotateAppSecretRequest } from '../models/RotateAppSecretRequest.js';
 import type { RotateAppSecretResponse } from '../models/RotateAppSecretResponse.js';
+import type { RunSecretSyncRequest } from '../models/RunSecretSyncRequest.js';
 import type { SecretEntryRequest } from '../models/SecretEntryRequest.js';
 import type { SecretEntryResponse } from '../models/SecretEntryResponse.js';
 import type { SecretEntryStatus } from '../models/SecretEntryStatus.js';
@@ -33,8 +36,11 @@ import type { SecretHistoryPurgeResponse } from '../models/SecretHistoryPurgeRes
 import type { SecretRotationPoliciesResponse } from '../models/SecretRotationPoliciesResponse.js';
 import type { SecretRotationPolicy } from '../models/SecretRotationPolicy.js';
 import type { SecretRotationReportResponse } from '../models/SecretRotationReportResponse.js';
+import type { SecretSyncResponse } from '../models/SecretSyncResponse.js';
+import type { SecretSyncsResponse } from '../models/SecretSyncsResponse.js';
 import type { SetSecretGroupValueRequest } from '../models/SetSecretGroupValueRequest.js';
 import type { SetSecretRotationPolicyRequest } from '../models/SetSecretRotationPolicyRequest.js';
+import type { SetSecretSyncTokenRequest } from '../models/SetSecretSyncTokenRequest.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
@@ -2536,6 +2542,248 @@ export class SecretsService {
         403: `code: plan_limit_secret_group_keys`,
         404: `code: not_found`,
         409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List your secret syncs.
+   * Ongoing syncs from a provider (Doppler) into an app's secrets.
+   * Tokens and values are never returned.
+   *
+   * @returns SecretSyncsResponse The syncs.
+   * @throws ApiError
+   */
+  public static listSecretSyncs(): CancelablePromise<SecretSyncsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/secret-syncs',
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Sync an app's secrets from a Doppler config.
+   * Checks the token with one read, saves the sync and applies its first
+   * run. With dry_run the plan is returned and nothing is saved. An
+   * existing key is skipped and named unless adopt is set.
+   *
+   * @returns SecretSyncResponse The dry run's plan.
+   * @throws ApiError
+   */
+  public static createSecretSync({
+    requestBody,
+  }: {
+    requestBody: CreateSecretSyncRequest,
+  }): CancelablePromise<SecretSyncResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/secret-syncs',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: plan_limit_secret_syncs`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a secret sync.
+   * The sync's status, last run and the keys it manages.
+   * @returns SecretSyncResponse The sync, its status and the keys it manages.
+   * @throws ApiError
+   */
+  public static getSecretSync({
+    id,
+  }: {
+    /**
+     * ID of the sync to read or delete.
+     */
+    id: string,
+  }): CancelablePromise<SecretSyncResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/secret-syncs/{id}',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Delete a secret sync.
+   * Stops the sync. The keys it managed stay as ordinary secrets.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteSecretSync({
+    id,
+  }: {
+    /**
+     * ID of the sync to read or delete.
+     */
+    id: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/secret-syncs/{id}',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Run a secret sync now.
+   * Reads the source and applies changes now. confirm_removals applies a
+   * run held as paused_large_removal once.
+   *
+   * @returns SecretSyncResponse The sync and the run's plan.
+   * @throws ApiError
+   */
+  public static runSecretSync({
+    id,
+    requestBody,
+  }: {
+    /**
+     * ID of the sync to run.
+     */
+    id: string,
+    requestBody?: RunSecretSyncRequest,
+  }): CancelablePromise<SecretSyncResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/secret-syncs/{id}/run',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Replace a secret sync's provider token.
+   * Checks the token with one read, saves it and re-enables a disabled sync.
+   * @returns SecretSyncResponse The sync with its new token saved.
+   * @throws ApiError
+   */
+  public static setSecretSyncToken({
+    id,
+    requestBody,
+  }: {
+    /**
+     * ID of the sync whose token to replace.
+     */
+    id: string,
+    requestBody: SetSecretSyncTokenRequest,
+  }): CancelablePromise<SecretSyncResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/secret-syncs/{id}/token',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Stop a secret sync from managing one key.
+   * The key keeps its value as an ordinary secret.
+   * @returns SecretSyncResponse The sync without the detached key.
+   * @throws ApiError
+   */
+  public static detachSecretSyncKey({
+    id,
+    requestBody,
+  }: {
+    /**
+     * ID of the sync to detach a key from.
+     */
+    id: string,
+    requestBody: DetachSecretSyncKeyRequest,
+  }): CancelablePromise<SecretSyncResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/secret-syncs/{id}/detach',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

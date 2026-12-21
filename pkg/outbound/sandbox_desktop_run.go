@@ -85,9 +85,6 @@ type SandboxDesktopRunWorker struct {
 	// api.SandboxExtractWorkersPerNode when zero.
 	Workers int
 	Log     *slog.Logger
-	// Batch is FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUN_STEPS: the run prompt asks
-	// for a turn's actions together (ADR-20261215080439 amendment 1 §3).
-	Batch bool
 }
 
 // Run processes runs with Workers loops, and sweeps once a minute, until
@@ -186,7 +183,7 @@ func (w *SandboxDesktopRunWorker) think(ctx context.Context, job SandboxDesktopR
 			return nil, runFailure(api.CodeSandboxDesktopRunFailed, "schema "+err.Error(), usage)
 		}
 	}
-	in := desktoprun.Input{Model: job.Model, Goal: job.Goal, Schema: job.Schema, Typed: job.Typed, Steps: job.Steps, Batch: w.Batch}
+	in := desktoprun.Input{Model: job.Model, Goal: job.Goal, Schema: job.Schema, Typed: job.Typed, Steps: job.Steps}
 	var requestID string
 	for attempt := range 2 {
 		body, err := desktoprun.Request(in)

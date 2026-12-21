@@ -17,7 +17,7 @@ CREATE OR REPLACE FUNCTION platform_event_drops_unreceived(source text) RETURNS 
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
                             'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai',
-                            'gregale.analytics', 'gregale.customers') $$;
+                            'gregale.analytics', 'gregale.secrets', 'gregale.customers') $$;
 
 CREATE INDEX IF NOT EXISTS platform_tenant_health_days_account_day_idx
     ON platform_tenant_health_days (account_id, day);
@@ -33,5 +33,5 @@ CREATE OR REPLACE FUNCTION platform_event_drops_unreceived(source text) RETURNS 
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
                             'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai',
-                            'gregale.analytics') $$;
+                            'gregale.analytics', 'gregale.secrets') $$;
 -- +goose StatementEnd
