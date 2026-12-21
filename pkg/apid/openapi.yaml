@@ -27314,6 +27314,26 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /v1/platform-tenant-self/health:
+    get:
+      tags: [platform-tenants]
+      operationId: getPlatformTenantSelfHealth
+      summary: Read this tenant's own health score.
+      description: |
+        Requires a tenant-bound access token with platform_tenant:health:read.
+        The score is recomputed every hour. It leaves out the owner's margin,
+        so it can be higher than the score the owner sees. A tenant that has
+        not been scored yet has band `unknown`.
+      responses:
+        '200':
+          description: The tenant's score, band and reasons.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantSelfHealthResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /v1/platform-tenant-self/plan-changes:
     post:
       tags: [platform-tenants]
@@ -130794,6 +130814,28 @@ components:
         kind: { type: string, enum: [upgrade, downgrade, cancel] }
         effective_from: { type: string, format: date-time }
 
+    PlatformTenantSelfHealthResponse:
+      description: "A tenant's own health score: 100 minus the points each reason cost."
+      type: object
+      required: [tenant_id, score, band, reasons]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        score: { type: integer, minimum: 0, maximum: 100 }
+        band: { type: string, enum: [healthy, at_risk, critical, unknown], description: "healthy from 70, at_risk from 40, critical below; unknown with too little data." }
+        reasons:
+          type: array
+          description: "What cost the score points, largest first, at most 5."
+          items: { $ref: '#/components/schemas/CustomerHealthReason' }
+        computed_at: { type: string, format: date-time, description: "When the score was computed; absent while unknown." }
+
+    CustomerHealthReason:
+      type: object
+      required: [code, points]
+      properties:
+        code: { type: string, enum: [usage_down, errors_worse, open_issues, limits_hit, invoice_overdue, trial_ending, suspended], description: "Stable reason code." }
+        points: { type: integer, minimum: 1, maximum: 100, description: "Points the reason cost." }
+        observed: { type: integer, format: int64, description: "The value behind it: a drop in percent, a count, or days left." }
+
     PlatformTenantSelfPlanResponse:
       description: "The tenant's plan, any pending change and the plans it may pick."
       type: object
@@ -130911,7 +130953,7 @@ components:
           type: array
           minItems: 1
           uniqueItems: true
-          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage] }
+          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage, platform_tenant:health:read] }
         expires_at: { type: string, format: date-time, description: Defaults to 90 days from creation; maximum 365 days. }
 
     PlatformTenantAccessTokenResponse:
@@ -130925,7 +130967,7 @@ components:
         prefix: { type: string, pattern: '^fp_tenant_[0-9a-f]{8}$' }
         scopes:
           type: array
-          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage] }
+          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage, platform_tenant:health:read] }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
         last_used_at: { type: string, format: date-time }
@@ -130942,7 +130984,7 @@ components:
         prefix: { type: string, pattern: '^fp_tenant_[0-9a-f]{8}$' }
         scopes:
           type: array
-          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage] }
+          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage, platform_tenant:health:read] }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
         last_used_at: { type: string, format: date-time }

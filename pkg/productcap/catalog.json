@@ -1344,7 +1344,10 @@
       "plans": [],
       "docs_url": "/docs/platform-tenants",
       "acceptance_test": "pkg/apid/customers/health_score_test.go::TestScoreHealth",
-      "parent": "customer-360"
+      "parent": "customer-360",
+      "routes": [
+        "/v1/platform-tenant-self/health"
+      ]
     },
     {
       "id": "customer-support",

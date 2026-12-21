@@ -3,6 +3,7 @@ package apidserver_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,5 +66,52 @@ func TestCustomer360HealthScore(t *testing.T) {
 	}
 	if h, err := store.PlatformTenantHealth(ctx, acct.ID, risky.ID); err != nil || h.Owner.Score != 55 {
 		t.Fatalf("stored health after the pass = %+v, %v", h, err)
+	}
+}
+
+// adr: 20261220191127 — §4: a tenant token with platform_tenant:health:read
+// reads its own score: the tenant view, never the owner's margin reason, and
+// unknown before the first score. Another scope is refused.
+func TestPlatformTenantSelfHealth(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	store, acct := *e.Store(), *e.Acct()
+	ctx := context.Background()
+	tenant := tenantJSON[api.PlatformTenantResponse](t, e, http.MethodPost, "/v1/account/platform-tenants",
+		api.CreatePlatformTenantRequest{ExternalRef: "self-health", Name: "Self health"}, http.StatusCreated)
+	mint := func(name, scope string) string {
+		return tenantJSON[api.CreatePlatformTenantAccessTokenResponse](t, e, http.MethodPost,
+			"/v1/account/platform-tenants/"+tenant.ID+"/access-tokens",
+			api.CreatePlatformTenantAccessTokenRequest{Name: name, Scopes: []string{scope}}, http.StatusCreated).Token
+	}
+	token := mint("health", api.ScopePlatformTenantHealthRead)
+	const path = "/v1/platform-tenant-self/health"
+
+	first := decodeInto[api.PlatformTenantSelfHealthResponse](t, selfServeCall(t, e, http.MethodGet, path, token, nil), http.StatusOK)
+	if first.TenantID != tenant.ID || first.Band != api.CustomerHealthUnknown || first.Reasons == nil || first.ComputedAt != nil {
+		t.Fatalf("unscored self health = %+v", first)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	drop := int64(60)
+	usage := api.CustomerHealthReason{Code: api.CustomerHealthReasonUsageDown, Points: 30, Observed: &drop}
+	margin := api.CustomerHealthReason{Code: api.CustomerHealthReasonNegativeMargin, Points: 15, Private: true}
+	if err := store.SavePlatformTenantHealth(ctx, state.PlatformTenantHealth{AccountID: acct.ID, TenantID: tenant.ID, ComputedAt: now,
+		Owner: api.CustomerHealth{Score: 55, Band: api.CustomerHealthAtRisk, Reasons: []api.CustomerHealthReason{usage, margin}},
+		// A private reason stored in the tenant view by mistake still never leaves.
+		Tenant: api.CustomerHealth{Score: 70, Band: api.CustomerHealthHealthy, Reasons: []api.CustomerHealthReason{usage, margin}}}); err != nil {
+		t.Fatal(err)
+	}
+	rec := selfServeCall(t, e, http.MethodGet, path, token, nil)
+	if strings.Contains(rec.Body.String(), "margin") || strings.Contains(rec.Body.String(), "trend") {
+		t.Fatalf("self health leaks owner data: %s", rec.Body)
+	}
+	got := decodeInto[api.PlatformTenantSelfHealthResponse](t, rec, http.StatusOK)
+	if got.Score != 70 || got.Band != api.CustomerHealthHealthy || len(got.Reasons) != 1 || got.Reasons[0].Code != api.CustomerHealthReasonUsageDown ||
+		got.ComputedAt == nil || !got.ComputedAt.Equal(now) {
+		t.Fatalf("self health = %+v", got)
+	}
+
+	if rec := selfServeCall(t, e, http.MethodGet, path, mint("plans", api.ScopePlatformTenantPlanRead), nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("plan token read health: %d %s", rec.Code, rec.Body)
 	}
 }

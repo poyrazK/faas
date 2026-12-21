@@ -1,6 +1,9 @@
 package api
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // Customer health bands (ADR-20261220191127 §1).
 const (
@@ -111,4 +114,18 @@ type CustomerHealthPoint struct {
 type Customer360HealthScore struct {
 	CustomerHealth
 	Trend []CustomerHealthPoint `json:"trend"`
+}
+
+// PlatformTenantSelfHealthResponse is a tenant's own health score
+// (GET /v1/platform-tenant-self/health): the owner's negative-margin signal
+// is neither counted nor listed. A tenant not scored yet has band unknown.
+type PlatformTenantSelfHealthResponse struct {
+	TenantID string `json:"tenant_id"`
+	CustomerHealth
+}
+
+// GetPlatformTenantSelfHealth reads the tenant token's own health score.
+func (c *Client) GetPlatformTenantSelfHealth(ctx context.Context) (PlatformTenantSelfHealthResponse, error) {
+	var out PlatformTenantSelfHealthResponse
+	return out, c.do(ctx, "GET", "/v1/platform-tenant-self/health", nil, &out)
 }
