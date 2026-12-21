@@ -293,7 +293,7 @@ export function createEngineBatching({ connection, env = process.env, connectTim
     // listen starts the loopback listener and returns the engine's URL.
     listen: () => new Promise((resolve, reject) => {
       server.once('error', reject)
-      server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve(engineBatchingURL(connection, server.address().port)) })
+      server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve(engineBatchingURL(connection, server.address().port)) }) // gregale:local-only — the engine's own database proxy inside the VM, never gateway traffic
     }),
     // closeConnections ends every session: a VM snapshot must not capture one.
     closeConnections() { for (const socket of sockets) socket.destroy() },
