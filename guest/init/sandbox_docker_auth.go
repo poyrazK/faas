@@ -44,7 +44,7 @@ func (s *sandboxServer) installDockerAuths(auths []sandboxproto.DockerAuth, caPE
 			}
 		}
 	}
-	if err := writeDockerConfig(filepath.Join(s.fsRoot, sandboxRootHome), auths, 0); err != nil {
+	if err := writeDockerConfig(filepath.Join(s.fsRoot, sandboxRootHome), auths, -1); err != nil {
 		return fmt.Errorf("root's docker config: %w", err)
 	}
 	if s.home != "" {
@@ -58,7 +58,7 @@ func (s *sandboxServer) installDockerAuths(auths []sandboxproto.DockerAuth, caPE
 // writeDockerConfig adds auths to home/.docker/config.json, keeping what is
 // there. A credential store configured for every registry would hide the
 // auths, so each registry is pinned to the file. owner >= 0 owns what it
-// creates.
+// creates; guest-init is root, so root's config passes -1.
 func writeDockerConfig(home string, auths []sandboxproto.DockerAuth, owner int) error {
 	dir := filepath.Join(home, ".docker")
 	//nolint:forbidigo // the session user's own Docker config
