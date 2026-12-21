@@ -29,6 +29,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
 const (
@@ -38,15 +40,16 @@ const (
 	// a few seconds' staleness is harmless; a longer interval wakes the
 	// guest less.
 	sandboxBalloonStatsIntervalS = 5
-	// squeezeHeadroomMiB stays with the guest beyond what it holds now, so
-	// processes left running in the session keep room to allocate while
-	// the balloon is inflated.
-	squeezeHeadroomMiB = 64
 	// squeezeMinMiB is the smallest target worth a squeeze.
 	squeezeMinMiB = 64
 	// squeezeSlackMiB counts a fill as complete within this many MiB.
 	squeezeSlackMiB = 16
 )
+
+// squeezeHeadroomMiB stays with the guest beyond what it holds now, so
+// processes left running in the session keep room to allocate while the
+// balloon is inflated. A variable so the freeze bench can compare values.
+var squeezeHeadroomMiB = 64
 
 // The squeeze's waits; variables so tests can shorten them.
 var (
@@ -63,6 +66,51 @@ var (
 // has no balloon, or its balloon does not report statistics (a VM booted, or
 // captured, before sandbox balloon statistics were on).
 var ErrSqueezeUnavailable = errors.New("balloon squeeze unavailable")
+
+// ErrDropCachesUnavailable reports a VM whose guest cannot be asked to drop
+// its page cache: only a sandbox session's guest takes operations from vmmd.
+var ErrDropCachesUnavailable = errors.New("guest cache drop unavailable")
+
+// dropGuestCachesBudget bounds the guest's cache drop before a freeze.
+// Its sync takes at most two seconds of it; a guest that takes longer is
+// frozen with its cache.
+var dropGuestCachesBudget = 3 * time.Second
+
+// dropGuestCachesScript syncs for at most two seconds and then drops the
+// clean page cache. Only clean pages can be dropped, and a file written
+// shortly before the session went idle is still dirty at the freeze (the
+// guest's flusher writes pages 30 s old, every 5 s): without the sync a
+// session that had written a 100 MB file kept 97 of its 121 MB (EC2 box,
+// 2026-12-20). The sync is bounded because one over much dirty data could
+// outlast the freeze; what it has not written by then stays cached.
+const dropGuestCachesScript = `sync & s=$!; i=0
+while kill -0 $s 2>/dev/null && [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done
+echo 1 > /proc/sys/vm/drop_caches`
+
+// DropGuestCaches syncs (bounded) and drops a sandbox session guest's clean
+// page cache, as root inside the guest.
+func (v *JailerVMM) DropGuestCaches(ctx context.Context, l Lease) error {
+	if !isSandboxSessionInstance(l.Instance) {
+		return fmt.Errorf("drop caches %s: not a sandbox session: %w", l.Instance, ErrDropCachesUnavailable)
+	}
+	ctx, cancel := context.WithTimeout(ctx, dropGuestCachesBudget)
+	defer cancel()
+	conn, err := v.DialSandbox(ctx, l.Instance)
+	if err != nil {
+		return fmt.Errorf("drop caches %s: %w", l.Instance, err)
+	}
+	defer func() { _ = conn.Close() }()
+	var res sandboxproto.ExecResult
+	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: []string{"/bin/sh", "-c", dropGuestCachesScript},
+		RunAs: sandboxproto.RunAsRoot, TimeoutMillis: dropGuestCachesBudget.Milliseconds(), MaxOutputBytes: 4096}
+	if err := sandboxproto.Do(ctx, conn, op, func(uint32, []byte) error { return nil }, &res); err != nil {
+		return fmt.Errorf("drop caches %s: %w", l.Instance, err)
+	}
+	if res.ExitCode != 0 || res.TimedOut {
+		return fmt.Errorf("drop caches %s: exited %d (timed out %v)", l.Instance, res.ExitCode, res.TimedOut)
+	}
+	return nil
+}
 
 // BalloonSqueeze describes one squeeze.
 type BalloonSqueeze struct {
