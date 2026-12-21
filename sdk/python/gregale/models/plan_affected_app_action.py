@@ -1,8 +1,9 @@
 from typing import Literal
 
-PlanAffectedAppAction = Literal["create", "noop", "remove", "update"]
+PlanAffectedAppAction = Literal["adopt", "create", "noop", "remove", "update"]
 
 PLAN_AFFECTED_APP_ACTION_VALUES: set[PlanAffectedAppAction] = {
+    "adopt",
     "create",
     "noop",
     "remove",

@@ -1,7 +1,7 @@
 # ADR-20261219113705: Adopt standalone apps into projects
 
 Date: 2026-12-19
-Status: Accepted (decisions taken 2026-12-19); slice 1 done, amendment 1 in progress
+Status: Accepted (decisions taken 2026-12-19); slice 1 and amendment 1 done, slice 3 in progress
 
 ## Context
 
@@ -177,3 +177,40 @@ stopped.
 
 No migration or runtime key: the route is new, and an older apid answers
 404 for it, which the CLI shows.
+
+## Amendment 2 (2026-12-20): compose adoption as built (slice 3)
+
+`gregale deploy --project --adopt` sends `adopt` with the scan; the plan
+token carries it to apply, and a token and request that disagree are stale.
+The scan maps a selected service onto one of the caller's standalone apps
+when the service has no app name yet (no existing member, explicit slug or
+prefix), is not a function, and its name is the app's slug. Such a service
+shows in the plan as action `adopt` with the app's ID, and does not count as
+a new app against the app quota. A client that sends `adopt=false` (the CLI
+always sends the field) gets `project_app_adoption_required` (409,
+`fix_commands`: `gregale deploy --project --adopt`) instead of a suffixed
+name. A client that sends no field (the dashboard, older CLIs, a
+connected-repository scan without `--adopt`) and the GitHub push reconcile
+keep the suffixed name: they cannot ask to adopt, and must not start failing
+on a name they already resolved.
+
+The scan also refuses what the apply's move would: it requires the caller's
+verified email and, in a company project, the role that configures the
+project (as `project add-app` does), and it runs the move as a dry run
+(`AddAppsToProject` with `dryRun`, rolled back) against the existing project,
+or against the apps alone for a new one.
+
+The apply moves every adopted app in one transaction (`AddAppsToProject`),
+all or none, after the project row exists and before reconcile, so reconcile
+treats them as existing members. The deploy builds each one from its row as
+reconcile left it, even when its settings did not change. The same refusals
+apply: a scoped app names its scopes with `gregale release stop`, and a
+managed project refuses until slice 2. A reconcile failure after the move
+leaves the apps in the project, serving their old deployments, and the next
+deploy builds them.
+
+Three deploy modes refuse adoption (`project_app_adoption_unsupported`)
+until slice 2: a repository-linked deploy, an atomic release (`--atomic`),
+whose release set must hold the project's whole membership, and a
+non-production environment (`--env`), because an app joins a project through
+its production deploy.
