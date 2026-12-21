@@ -1,0 +1,15 @@
+{
+  "id": "evt-sample",
+  "source": "gregale.customers",
+  "type": "customer.health_band_changed",
+  "data": {
+    "tenant_id": "tenant-42",
+    "band": "at_risk",
+    "previous_band": "healthy",
+    "score": 50,
+    "reasons": [
+      "usage_down",
+      "errors_worse"
+    ]
+  }
+}
