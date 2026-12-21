@@ -406,10 +406,14 @@ export function userAgentMetadata(ua, desktopUA) {
 // screenshotParams are Page.captureScreenshot's for a page whose viewport
 // is view: a high-density device is captured at one image pixel per CSS
 // pixel, so a phone's screenshot stays the size of its viewport rather than
-// three times it, and within the action's size cap.
+// three times it, and within the action's size cap. The clip is rendered
+// beyond the viewport, as fullPageParams: only then does Chromium render it
+// at device pixels before the 1/dpr scale; without it the clip is already in
+// CSS pixels and the scale shrank an iPhone's 393x852 viewport to 131x284.
 export function screenshotParams(view) {
   const params = { format: 'jpeg', quality: 70 };
   if (view && view.dpr > 1 && view.width > 0 && view.height > 0) {
+    params.captureBeyondViewport = true;
     params.clip = { x: view.x, y: view.y, width: view.width, height: view.height, scale: 1 / view.dpr };
   }
   return params;
@@ -1004,7 +1008,7 @@ async function fetchMain(argv) {
     chromium.kill('SIGKILL');
     rmSync(profileDir(), { recursive: true, force: true });
   }
-  process.exit(code);
+  exitAfterFlush(code);
 }
 
 // ACT_KINDS are the actions act takes (ADR-20261117065818 §1); ACT_KEYS the
@@ -1271,6 +1275,14 @@ export function actArgs(argv) {
   return out;
 }
 
+// exitAfterFlush exits with code once stdout has handed the OS everything
+// written to it. process.exit drops what a pipe has not taken yet, so an
+// answer over the 64 KiB pipe buffer (a network page, a response body, an
+// extract page) reached vmmd cut short and apid dropped it as not JSON.
+export function exitAfterFlush(code) {
+  process.stdout.write('', () => process.exit(code));
+}
+
 // uploadPath reports whether p is a file upload may hand a page: a clean
 // path under /workspace, as vmmd validated it.
 export function uploadPath(p) {
@@ -1284,7 +1296,21 @@ export function uploadPath(p) {
 export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX) {
   return `(() => {
   const maxChars = ${Number(maxChars)}, limit = ${Number(limit)};
-  for (const el of document.querySelectorAll('[data-gregale-ref]')) el.removeAttribute('data-gregale-ref');
+  // The page and its rendered same-origin iframes, to FRAME_DEPTH: refs are
+  // stamped in each, and a frame's text follows the page's under its URL.
+  const docs = [];
+  const visit = (doc, depth) => {
+    docs.push(doc);
+    if (depth >= ${FRAME_DEPTH}) return;
+    for (const f of doc.querySelectorAll('iframe,frame')) {
+      let inner = null;
+      try { inner = f.contentDocument; } catch (e) { inner = null; }
+      const box = f.getBoundingClientRect();
+      if (inner && box.width > 0 && box.height > 0) visit(inner, depth + 1);
+    }
+  };
+  visit(document, 0);
+  for (const doc of docs) for (const el of doc.querySelectorAll('[data-gregale-ref]')) el.removeAttribute('data-gregale-ref');
   const sel = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[contenteditable=""],[contenteditable=true],' +
     '[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[role=switch],' +
     '[role=textbox],[role=combobox],[role=searchbox]';
@@ -1305,9 +1331,9 @@ export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX) {
   };
   const elements = [];
   let more = false;
-  for (const el of document.querySelectorAll(sel)) {
+  for (const el of docs.flatMap((doc) => Array.from(doc.querySelectorAll(sel)))) {
     const box = el.getBoundingClientRect();
-    const style = getComputedStyle(el);
+    const style = el.ownerDocument.defaultView.getComputedStyle(el);
     if (box.width === 0 || box.height === 0 || style.visibility === 'hidden' || style.display === 'none' || el.disabled) continue;
     if (elements.length >= limit) { more = true; break; }
     const ref = elements.length + 1;
@@ -1323,11 +1349,44 @@ export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX) {
     if (role === 'checkbox' || role === 'radio') e.checked = !!el.checked;
     elements.push(e);
   }
-  const all = Array.from(document.body ? document.body.innerText : '');
+  let page = document.body ? document.body.innerText : '';
+  for (const doc of docs.slice(1)) {
+    const text = doc.body ? doc.body.innerText.trim() : '';
+    if (text) page += '\\n\\n[frame ' + doc.location.href + ']\\n' + text;
+  }
+  const all = Array.from(page);
   return { url: location.href, title: document.title.slice(0, 1024), elements, more_elements: more,
     text: all.slice(0, maxChars).join(''), truncated: all.length > maxChars };
 })()`;
 }
+
+// FRAME_DEPTH is how deep a snapshot and a ref's lookup go into same-origin
+// iframes: a page's iframe, its iframes, and theirs.
+export const FRAME_DEPTH = 3;
+
+// FRAME_FIND is a page function that finds a query's element in the page or
+// in a same-origin iframe of it (a cross-origin one throws on contentDocument
+// and is skipped), and answers it with the offset of its frame's viewport in
+// the page's, so a point inside a frame is in the page's coordinates.
+export const FRAME_FIND = `((q) => {
+  const walk = (doc, dx, dy, depth) => {
+    const el = doc.querySelector(q);
+    if (el) return { el, dx, dy };
+    if (depth >= ${FRAME_DEPTH}) return null;
+    for (const f of doc.querySelectorAll('iframe,frame')) {
+      let inner = null;
+      try { inner = f.contentDocument; } catch (e) { inner = null; }
+      if (!inner) continue;
+      const b = f.getBoundingClientRect();
+      const cs = f.ownerDocument.defaultView.getComputedStyle(f);
+      const r = walk(inner, dx + b.left + f.clientLeft + (parseFloat(cs.paddingLeft) || 0),
+        dy + b.top + f.clientTop + (parseFloat(cs.paddingTop) || 0), depth + 1);
+      if (r) return r;
+    }
+    return null;
+  };
+  return walk(document, 0, 0, 0);
+})`;
 
 // refQuery is the CSS query for a ref's element.
 export function refQuery(ref) {
@@ -1344,11 +1403,14 @@ export function refScript(ref) {
 // attribute it marked a selector's element with (ADR-20261211201414 §1).
 export function pointScript(query) {
   return `(() => {
-  const el = document.querySelector('${query}');
-  if (!el) return null;
-  el.scrollIntoView({ block: 'center', inline: 'center' });
-  const box = el.getBoundingClientRect();
-  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  const find = ${FRAME_FIND};
+  const hit = find('${query}');
+  if (!hit) return null;
+  hit.el.scrollIntoView({ block: 'center', inline: 'center' });
+  // Scrolling can move the frame the element is in: read its offset again.
+  const at = find('${query}') || hit;
+  const box = at.el.getBoundingClientRect();
+  return { x: at.dx + box.left + box.width / 2, y: at.dy + box.top + box.height / 2 };
 })()`;
 }
 
@@ -1356,11 +1418,12 @@ export function pointScript(query) {
 // holds, so type replaces it.
 function clearScript(query) {
   return `(() => {
-  const el = document.querySelector('${query}');
-  if (!el) return false;
+  const hit = ${FRAME_FIND}('${query}');
+  if (!hit) return false;
+  const el = hit.el;
   el.focus();
   if ('value' in el && typeof el.select === 'function') { el.select(); }
-  else if (el.isContentEditable) { document.getSelection().selectAllChildren(el); }
+  else if (el.isContentEditable) { el.ownerDocument.getSelection().selectAllChildren(el); }
   return true;
 })()`;
 }
@@ -1450,10 +1513,18 @@ export function reconcileTabs(kept, pages, max = TABS_MAX) {
 
 // tabsView is the snapshot's tabs, numbered from 1 in the order they
 // opened.
-export function tabsView(state, pages) {
+// current, the snapshot of the active tab, fills that tab's URL and title
+// when the target list has none yet: a tab a click just opened is listed
+// before it commits its first navigation.
+export function tabsView(state, pages, current = null) {
   const byID = new Map(pages.map((p) => [p.id, p]));
-  return state.order.map((id, i) => ({ tab: i + 1, url: byID.get(id)?.url || '', title: Array.from(byID.get(id)?.title || '').slice(0, 200).join(''),
-    active: id === state.active }));
+  return state.order.map((id, i) => {
+    const active = id === state.active;
+    const fill = active && current && !byID.get(id)?.url;
+    const url = (fill ? current.url : byID.get(id)?.url) || '';
+    const title = (fill ? current.title : byID.get(id)?.title) || '';
+    return { tab: i + 1, url, title: Array.from(title).slice(0, 200).join(''), active };
+  });
 }
 
 async function pageTargets(port) {
@@ -1499,7 +1570,7 @@ async function connect(target) {
 // runs on the element with the values as call arguments: data, never
 // script.
 const SELECT_FN = `function (values) {
-  if (!(this instanceof HTMLSelectElement)) return 'ref is not a select';
+  if (this.tagName !== 'SELECT') return 'ref is not a select';
   const want = new Set(values.map((v) => String(v).trim()));
   let n = 0;
   for (const o of this.options) {
@@ -1549,10 +1620,10 @@ const VALID_SELECTOR_FN = `function (sel) { try { this.querySelector(sel); retur
 // a click toggles it through with attr: the element, or the label of an
 // input with no box.
 const CHECK_FN = `function (attr) {
-  for (const old of document.querySelectorAll('[' + attr + ']')) old.removeAttribute(attr);
+  for (const old of this.ownerDocument.querySelectorAll('[' + attr + ']')) old.removeAttribute(attr);
   let kind = '';
   let checked = false;
-  if (this instanceof HTMLInputElement && (this.type === 'checkbox' || this.type === 'radio')) {
+  if (this.tagName === 'INPUT' && (this.type === 'checkbox' || this.type === 'radio')) {
     kind = this.type;
     checked = this.checked;
   } else {
@@ -1569,7 +1640,7 @@ const CHECK_FN = `function (attr) {
   return { kind, checked };
 }`;
 
-const FILE_INPUT_FN = `function () { return this instanceof HTMLInputElement && this.type === 'file' ? (this.multiple ? 'multiple' : 'single') : ''; }`;
+const FILE_INPUT_FN = `function () { return this.tagName === 'INPUT' && this.type === 'file' ? (this.multiple ? 'multiple' : 'single') : ''; }`;
 const HAS_TEXT_FN = `function (t) { return (this.body ? this.body.innerText : '').includes(t); }`;
 const URL_HAS_FN = `function (t) { return this.location.href.includes(t); }`;
 
@@ -1735,7 +1806,7 @@ export async function actOn(port, args, dialogs = null) {
       }
       return { objectId: result.objectId, value: r.result.value };
     };
-    const refObject = () => `document.querySelector('${query}')`;
+    const refObject = () => `(${FRAME_FIND}('${query}') || {}).el`;
     // mark marks the element a selector names with attr and answers its
     // query, or fails saying why no element was marked.
     const mark = async (sel, attr, any) => {
@@ -1998,7 +2069,7 @@ export async function actOn(port, args, dialogs = null) {
       }
       const snap = await evaluate(snapshotScript(args.maxChars));
       const page = { url: snap.url, title: snap.title, status, elements: snap.elements, more_elements: snap.more_elements,
-        text: snap.text, truncated: snap.truncated, tabs: tabsView(after.state, after.pages) };
+        text: snap.text, truncated: snap.truncated, tabs: tabsView(after.state, after.pages, snap) };
       if (blocked > 0) {
         page.popups_blocked = blocked;
       }
@@ -2925,7 +2996,7 @@ async function actMain(argv) {
   if (began) {
     recordEvent('action_end', { action_id: actionId, exit_code: code });
   }
-  process.exit(code);
+  exitAfterFlush(code);
 }
 
 // --- Session recording (ADR-20261201081510) ---------------------------------
@@ -3406,7 +3477,8 @@ async function profileLoad() {
       const status = JSON.parse(readFileSync(done, 'utf8'));
       rmSync(done, { force: true });
       process.stdout.write(JSON.stringify(status) + '\n');
-      process.exit(status.ok ? 0 : 1);
+      exitAfterFlush(status.ok ? 0 : 1);
+      return;
     }
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -4730,7 +4802,7 @@ async function captureActMain(argv) {
   if (began) {
     recordEvent('action_end', { action_id: args.actionId, exit_code: code });
   }
-  process.exit(code);
+  exitAfterFlush(code);
 }
 
 // ---- Request control (ADR-20261214102716) ----------------------------------
@@ -5132,7 +5204,8 @@ async function requestRulesMain(argv) {
     const out = args.get ? await captureRead('/request-rules')
       : await captureWrite('/request-rules', { revision: args.revision, rules: args.rules, resync: args.resync });
     process.stdout.write(JSON.stringify(out) + '\n');
-    process.exit(0);
+    exitAfterFlush(0);
+    return;
   } catch (err) {
     console.log(/ENOENT|ECONNREFUSED|no such capture read/.test(err.message)
       ? "this session's browser predates request rules; create a new session" : err.message);
@@ -5566,7 +5639,7 @@ async function storageStateActMain(argv) {
   if (began) {
     recordEvent('action_end', { action_id: args.actionId, exit_code: code });
   }
-  process.exit(code);
+  exitAfterFlush(code);
 }
 
 // --- PDFs (ADR-20261208072512 §2) -------------------------------------------
@@ -5824,7 +5897,7 @@ async function pdfActMain(argv) {
   if (began) {
     recordEvent('action_end', { action_id: args.actionId, exit_code: code });
   }
-  process.exit(code);
+  exitAfterFlush(code);
 }
 
 // --- Extraction (ADR-20261210083758 §2) -------------------------------------
@@ -6085,7 +6158,7 @@ async function extractActMain(argv) {
   if (began) {
     recordEvent('action_end', { action_id: args.actionId, exit_code: code });
   }
-  process.exit(code);
+  exitAfterFlush(code);
 }
 
 async function main(argv) {

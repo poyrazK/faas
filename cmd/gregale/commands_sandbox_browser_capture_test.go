@@ -22,6 +22,8 @@ import (
 type fakeCaptureAPI struct {
 	mu   sync.Mutex
 	reqs []api.SandboxActionRequest
+	// pages, when set, answers network reads by their cursor and limit.
+	pages func(api.SandboxBrowserCapture) string
 }
 
 func (f *fakeCaptureAPI) serve(t *testing.T) {
@@ -48,8 +50,15 @@ func (f *fakeCaptureAPI) serve(t *testing.T) {
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/sbx-1/actions/"):
 			seq, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/sbx-1/actions/"))
 			zero := 0
-			_ = json.NewEncoder(w).Encode(api.SandboxActionResult{State: "done", ExitCode: &zero,
-				Result: json.RawMessage(results[f.reqs[seq-1].Kind])})
+			req := f.reqs[seq-1]
+			result := results[req.Kind]
+			if f.pages != nil && req.Kind == "network" {
+				result = f.pages(req.SandboxBrowserCapture)
+			} else if (req.Kind == "network" || req.Kind == "console") && req.After > 0 {
+				// The capture's end: nothing after the last entry.
+				result = `{"entries":[],"next_after":` + strconv.FormatInt(req.After, 10) + `}`
+			}
+			_ = json.NewEncoder(w).Encode(api.SandboxActionResult{State: "done", ExitCode: &zero, Result: json.RawMessage(result)})
 		default:
 			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
 		}
@@ -73,21 +82,27 @@ func TestSandboxBrowserCaptureReads(t *testing.T) {
 		!strings.Contains(lines[1], "ERR") || !strings.Contains(lines[1], "(net::ERR_FAILED)") {
 		t.Fatalf("network exit %d, output:\n%s", code, out)
 	}
-	if got := f.reqs[0]; got.Kind != "network" || got.SandboxBrowserCapture != (api.SandboxBrowserCapture{Limit: 20, URLContains: "api/", ErrorsOnly: true}) {
+	// Without --after the read pages to the capture's end at the largest
+	// page, then prints the newest --limit.
+	want := api.SandboxBrowserCapture{Limit: api.SandboxBrowserCaptureReadMax, URLContains: "api/", ErrorsOnly: true}
+	if got := f.reqs[0]; got.Kind != "network" || got.SandboxBrowserCapture != want {
 		t.Fatalf("network sent %+v", got)
+	}
+	if want.After = 5; f.reqs[1].SandboxBrowserCapture != want {
+		t.Fatalf("network's second read sent %+v", f.reqs[1])
 	}
 
 	out, restore = main.CaptureStdout(t)
 	code = main.Run([]string{"sandbox-browser", "logs", "sbx-1", "--level", "error"})
 	restore()
 	if code != 0 || !strings.Contains(out.String(), "exception") || !strings.Contains(out.String(), "boom  (https://e.com/app.js:7)") ||
-		f.reqs[1].Level != "error" {
-		t.Fatalf("console exit %d, sent %+v, output:\n%s", code, f.reqs[1], out)
+		f.reqs[2].Level != "error" {
+		t.Fatalf("console exit %d, sent %+v, output:\n%s", code, f.reqs[2], out)
 	}
 
 	file := filepath.Join(t.TempDir(), "body")
-	if code := main.Run([]string{"sandbox-browser", "read", "sbx-1", "--entry", "4", "--output", file}); code != 0 || f.reqs[2].Entry != 4 {
-		t.Fatalf("body exit %d, sent %+v", code, f.reqs[2])
+	if code := main.Run([]string{"sandbox-browser", "read", "sbx-1", "--entry", "4", "--output", file}); code != 0 || f.reqs[4].Entry != 4 {
+		t.Fatalf("body exit %d, sent %+v", code, f.reqs[4])
 	}
 	if data, err := os.ReadFile(file); err != nil || string(data) != "hello" {
 		t.Fatalf("body file %q, %v", data, err)
@@ -96,7 +111,7 @@ func TestSandboxBrowserCaptureReads(t *testing.T) {
 	out, restore = main.CaptureStdout(t)
 	code = main.Run([]string{"sandbox-browser", "export", "sbx-1", "--path", "/workspace/a.har"})
 	restore()
-	if code != 0 || strings.TrimSpace(out.String()) != "/workspace/a.har" || f.reqs[3].Path != "/workspace/a.har" {
+	if code != 0 || strings.TrimSpace(out.String()) != "/workspace/a.har" || f.reqs[5].Path != "/workspace/a.har" {
 		t.Fatalf("har exit %d, output:\n%s", code, out)
 	}
 
@@ -110,8 +125,8 @@ func TestSandboxBrowserCaptureReads(t *testing.T) {
 			t.Errorf("%v succeeded", args)
 		}
 	}
-	if len(f.reqs) != 4 {
-		t.Fatalf("a refused command sent a read: %+v", f.reqs[4:])
+	if len(f.reqs) != 6 {
+		t.Fatalf("a refused command sent a read: %+v", f.reqs[6:])
 	}
 }
 
@@ -133,5 +148,46 @@ func TestSandboxBrowserFollowPrintsARequestOnceItEnds(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 2 || !strings.Contains(lines[0], "https://e.com/b") || !strings.Contains(lines[1], "net::ERR_FAILED") {
 		t.Fatalf("follow printed:\n%s", out)
+	}
+}
+
+// `requests` lists the newest entries: it pages to the capture's end, keeps
+// each request's latest version, and halves its page when an agent-base
+// that predates the stdout flush cut the answer short (an empty result).
+// --after keeps the one page from that cursor.
+func TestSandboxBrowserRequestsListsTheNewest(t *testing.T) {
+	entry := func(seq int, state string) string {
+		return `{"seq":` + strconv.Itoa(seq) + `,"state":"` + state + `","method":"GET","url":"https://e.com/` + strconv.Itoa(seq) + `"}`
+	}
+	f := &fakeCaptureAPI{pages: func(c api.SandboxBrowserCapture) string {
+		switch {
+		case c.Limit > 100:
+			return "" // cut at 64 KiB by an older agent-base
+		case c.After == 0:
+			return `{"entries":[` + entry(1, "pending") + `,` + entry(2, "done") + `],"next_after":2}`
+		case c.After == 2:
+			return `{"entries":[` + entry(3, "done") + `,` + entry(1, "failed") + `],"next_after":4}`
+		default:
+			return `{"entries":[],"next_after":4}`
+		}
+	}}
+	f.serve(t)
+	out, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"sandbox-browser", "requests", "sbx-1", "--limit", "2"})
+	restore()
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if code != 0 || len(lines) != 2 || !strings.Contains(lines[0], "https://e.com/3") || !strings.Contains(lines[1], "https://e.com/1") ||
+		strings.Contains(out.String(), "https://e.com/2") {
+		t.Fatalf("newest read exit %d, output:\n%s", code, out)
+	}
+	if f.reqs[0].Limit != api.SandboxBrowserCaptureReadMax || f.reqs[1].Limit >= f.reqs[0].Limit {
+		t.Fatalf("an empty answer did not shrink the page: %+v", f.reqs[:2])
+	}
+	n := len(f.reqs)
+	out, restore = main.CaptureStdout(t)
+	code = main.Run([]string{"sandbox-browser", "requests", "sbx-1", "--after", "2", "--limit", "5"})
+	restore()
+	if code != 0 || len(f.reqs) != n+1 || f.reqs[n].After != 2 || !strings.Contains(out.String(), "https://e.com/3") {
+		t.Fatalf("--after read exit %d, sent %+v, output:\n%s", code, f.reqs[n:], out)
 	}
 }
