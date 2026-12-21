@@ -33,7 +33,7 @@ func (s *server) addAppToProject(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, api.ErrCapacity("moving apps into projects is unavailable"))
 		return
 	}
-	moved, err := adder.AddAppToProject(r.Context(), state.ProjectAppAddition{
+	moved, err := adder.AddAppToProject(s.managedProjectContext(r.Context()), state.ProjectAppAddition{
 		AccountID: project.AccountID, OrgID: project.OrgID, ProjectID: project.ID, AppID: app.ID,
 		StopScopes: req.StopScopes, Principal: actorAccount(r, acct).ID,
 	})

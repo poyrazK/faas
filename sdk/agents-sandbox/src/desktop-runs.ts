@@ -1,6 +1,6 @@
 // Hosted computer-use runs (ADR-20261215080439): give a desktop session a
 // goal and Gregale runs the model loop through one of the account's
-// Anthropic AI gateway integrations.
+// Anthropic or OpenAI AI gateway integrations.
 
 import type { SandboxApi } from './api.js';
 
@@ -16,7 +16,7 @@ export type GregaleDesktopRunState =
 export interface GregaleDesktopRunOptions {
   /** What the run is to get done on the desktop, in words. */
   goal: string;
-  /** One of the account's Anthropic AI gateway integrations. */
+  /** One of the account's Anthropic or OpenAI AI gateway integrations. */
   integrationId: string;
   /** A model that takes the computer toolset, such as claude-sonnet-5-5. */
   model: string;

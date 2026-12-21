@@ -52,6 +52,10 @@ type SandboxStore interface {
 	FinishSandbox(ctx context.Context, id, token, state, code, message string) error
 	PauseLostSandbox(ctx context.Context, id, token string, retention time.Duration) (bool, error)
 	ExpireSandboxLeases(ctx context.Context) (requeued, failed, expired int64, err error)
+	// CloseEndedRunSandboxSessions ends the sessions agent runs opened
+	// through the capability gateway once their run is over
+	// (ADR-20261027090016 amendment 4).
+	CloseEndedRunSandboxSessions(ctx context.Context) (closed, asked int64, err error)
 	ReserveSandboxSnapshot(ctx context.Context, r agentstore.SnapshotReservation) (agentstore.SandboxSnapshot, error)
 	CompleteReservedSandboxSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string, unpackedBytes *int64) error
 	DeleteReservedSandboxSnapshot(ctx context.Context, id, key string) error
@@ -351,8 +355,20 @@ func (s *Sandboxes) SweepOnce(ctx context.Context) error {
 	if requeued+failed+expired > 0 {
 		s.log.Info("agentd: expired sandbox leases", "requeued", requeued, "failed", failed, "expired", expired)
 	}
-	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepBrowserProfiles(ctx), s.sweepBrowserRecordings(ctx), s.sweepScreenshots(ctx), s.sweepExtractions(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx),
+	return errors.Join(err, s.sweepRunSessions(ctx), s.sweepSnapshots(ctx), s.sweepBrowserProfiles(ctx), s.sweepBrowserRecordings(ctx), s.sweepScreenshots(ctx), s.sweepExtractions(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx),
 		s.sweepVolumes(ctx), s.sweepForks(ctx), s.sweepCheckpoints(ctx), s.meterStorage(ctx))
+}
+
+// sweepRunSessions ends the sessions that agent runs opened through the
+// capability gateway and whose run has ended or was asked to cancel. A
+// claimed session's holder sees the request on its next lease renewal and
+// tears the VM down, as for a close apid asked for.
+func (s *Sandboxes) sweepRunSessions(ctx context.Context) error {
+	closed, asked, err := s.store.CloseEndedRunSandboxSessions(ctx)
+	if closed+asked > 0 {
+		s.log.Info("agentd: closing sessions of ended agent runs", "closed_queued", closed, "asked_to_close", asked)
+	}
+	return err
 }
 
 func (s *Sandboxes) sweep(ctx context.Context) {

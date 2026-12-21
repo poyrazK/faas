@@ -106,6 +106,7 @@ gregale_rollback_sandbox_job_definition
 gregale_run_sandbox_code
 gregale_run_sandbox_command
 gregale_run_sandbox_job_definition
+gregale_run_secret_sync
 gregale_run_workflow_tests
 gregale_sandbox_browser_click
 gregale_sandbox_browser_drag

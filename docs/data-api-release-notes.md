@@ -39,6 +39,17 @@ hosted deployments or replace native KVM release acceptance.
   longer gets a healthy runtime restarted, with its in-flight requests
   dropped. Existing deployments switch on their next deploy.
 
+## Engine batching
+
+[ADR 20261220183129](adr/20261220183129-data-api-engine-batching.md): the
+runtime sends a request's transaction to the database in one round trip
+instead of four or five, and a read no longer waits for its commit. Measured
+locally with 8 ms each way to the database: a read's median fell from 80 ms to
+23 ms and four callers went from 48 to 155 requests a second on the same
+pool. Answers are unchanged. It is on by default; existing deployments switch
+on their next deploy, and `gregale data-api configure NAME --engine-batching
+off` turns it off.
+
 ## Hosted engine fixes: TLS roots and snapshot-safe sessions
 
 [ADR 20261026131131](adr/20261026131131-data-api-hosted-tls-roots-and-snapshot-sessions.md)

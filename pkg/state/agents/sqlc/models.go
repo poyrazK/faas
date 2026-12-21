@@ -496,6 +496,24 @@ type AgentRunOutput struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type AgentRunSandboxSession struct {
+	SandboxID pgtype.UUID
+	AccountID pgtype.UUID
+	RunID     pgtype.UUID
+	CallID    string
+	Tool      string
+	CreatedAt pgtype.Timestamptz
+}
+
+type AgentRunSandboxTaskCall struct {
+	SandboxID pgtype.UUID
+	AccountID pgtype.UUID
+	RunID     pgtype.UUID
+	CallID    string
+	Tool      string
+	CreatedAt pgtype.Timestamptz
+}
+
 type AgentRunUsage struct {
 	RunID               pgtype.UUID
 	AccountID           pgtype.UUID
@@ -1592,6 +1610,13 @@ type SandboxWorkspaceSnapshot struct {
 
 type ScenarioTestActionPolicy struct {
 	AppID pgtype.UUID
+}
+
+type StoredWorkflow struct {
+	AppID     pgtype.UUID
+	Name      string
+	Draft     []byte
+	Published []byte
 }
 
 type UsageMinute struct {

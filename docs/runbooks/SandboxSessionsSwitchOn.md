@@ -267,8 +267,8 @@ asks a person through request_help. Open desktop sessions run to their idle time
 ## 7. Desktop runs
 
 Hosted computer-use runs (ADR-20261215080439): a desktop session works
-toward a goal with the account's Anthropic AI gateway integration choosing
-each step. They need section 6 done and the desktop image with help status
+toward a goal with the account's Anthropic (or OpenAI, ADR amendment 3) AI
+gateway integration choosing each step. They need section 6 done and the desktop image with help status
 (the `imaged_sandbox_desktop_base_ref` pin from main ea47699d38 or later, or
 the release's own `release.sandbox_desktop_digest`) staged on the agent-run
 nodes, and `faas_agent_desktop_help` on: a run asks a person through
@@ -303,6 +303,42 @@ Verify on the released account, which needs an Anthropic integration:
 
 Off: `faas_sandbox_desktop_runs: false` closes the routes at the next
 converge; then `faas_sandbox_desktop_run_workers: false` stops the workers.
+
+### Step grouping
+
+`faas_sandbox_desktop_run_steps: true` (ADR-20261215080439 amendment 1)
+renders `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS=1` in `50-faas-agentd.conf`,
+and only while `FAAS_AGENTD_SANDBOX_DESKTOP_RUNS` is on. agentd then runs a
+turn's consecutive clicks, typing and keys as one `desktop_steps` action and
+answers a turn that ends with an action with the screen after it.
+
+Converge only while no run is mid-turn. A group's idempotency key
+(`run:<id>:<step>:g<n>`) differs from a single block's (`…:<n>`), so a turn
+whose block acted before the old agentd saved its result would act again
+after the restart (a second click or a repeated text). Before the converge,
+on the control plane:
+
+```sql
+SELECT id, state FROM sandbox_desktop_runs
+WHERE state NOT IN ('succeeded', 'failed', 'cancelled');
+```
+
+It must return no rows (cancel any with `gregale sandbox desktop runs cancel`),
+and start no run until agentd has restarted. The same holds for turning the
+switch off.
+
+It needs a
+release with #9034 (runs ask vmmd for their screenshots), so check after the
+converge that:
+
+- agentd's drop-in has the switch on and agentd restarted active.
+- A run whose model types and presses keys in one turn shows one
+  `desktop_steps` action for them (`GET /v1/sandboxes/{id}/actions`) and every
+  block's tool result in the run's step; a turn ending in a click has an image
+  on its last block.
+
+Off: `faas_sandbox_desktop_run_steps: false`; runs go back to one action per
+block at the next converge.
 
 ## 8. Brokered credentials
 

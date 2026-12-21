@@ -32676,6 +32676,16 @@ paths:
           required: false
           schema: { type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id], default: route }
           description: "Bounded top-N grouping dimension. Defaults to route."
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' }
+          description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default) or status. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected."
+        - name: compare
+          in: query
+          required: false
+          schema: { type: string, enum: [previous] }
+          description: "`previous` adds the window of the same length just before this one: its totals in `previous` and each group's counts in `groups[].previous`. Read from the analytics rollups with the same `group_by` and `status`. When that window starts before the plan's retention or the rollups do not cover it, `previous` is absent and `omitted` names `previous_period`."
       x-since: 2026-09
       responses:
         '400': { $ref: '#/components/responses/ValidationFailed' }
@@ -33221,6 +33231,11 @@ paths:
           required: false
           schema: { type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id] }
           description: "Return grouped series for the selected dimension. Omitted preserves the app-wide points shape; route/method filters require group_by=route or omission."
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' }
+          description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route or status, or omission. Counts come from the analytics rollups; a window they do not cover is rejected."
       x-since: 2026-09
       responses:
         '400': { $ref: '#/components/responses/ValidationFailed' }
@@ -72485,6 +72500,172 @@ paths:
                 next_before: null
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/secret-syncs:
+    get:
+      tags: [secrets]
+      operationId: listSecretSyncs
+      summary: List your secret syncs.
+      description: |
+        Ongoing syncs from a provider (Doppler) into an app's secrets.
+        Tokens and values are never returned.
+      responses:
+        '200':
+          description: The syncs.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    post:
+      tags: [secrets]
+      operationId: createSecretSync
+      summary: Sync an app's secrets from a Doppler config.
+      description: |
+        Checks the token with one read, saves the sync and applies its first
+        run. With dry_run the plan is returned and nothing is saved. An
+        existing key is skipped and named unless adopt is set.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSecretSyncRequest' }
+      responses:
+        '200':
+          description: The dry run's plan.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncResponse' }
+        '201':
+          description: The new sync and its first run's plan.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/PlanLimitSecretSyncs' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/secret-syncs/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID of the sync to read or delete.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [secrets]
+      operationId: getSecretSync
+      summary: Read a secret sync.
+      description: The sync's status, last run and the keys it manages.
+      responses:
+        '200':
+          description: The sync, its status and the keys it manages.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [secrets]
+      operationId: deleteSecretSync
+      summary: Delete a secret sync.
+      description: Stops the sync. The keys it managed stay as ordinary secrets.
+      responses:
+        '204': { description: The sync was deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/secret-syncs/{id}/run:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID of the sync to run.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [secrets]
+      operationId: runSecretSync
+      summary: Run a secret sync now.
+      description: |
+        Reads the source and applies changes now. confirm_removals applies a
+        run held as paused_large_removal once.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RunSecretSyncRequest' }
+      responses:
+        '200':
+          description: The sync and the run's plan.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/secret-syncs/{id}/token:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID of the sync whose token to replace.
+        schema: { type: string, format: uuid }
+    put:
+      tags: [secrets]
+      operationId: setSecretSyncToken
+      summary: Replace a secret sync's provider token.
+      description: Checks the token with one read, saves it and re-enables a disabled sync.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetSecretSyncTokenRequest' }
+      responses:
+        '200':
+          description: The sync with its new token saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/secret-syncs/{id}/detach:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID of the sync to detach a key from.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [secrets]
+      operationId: detachSecretSyncKey
+      summary: Stop a secret sync from managing one key.
+      description: The key keeps its value as an ordinary secret.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DetachSecretSyncKeyRequest' }
+      responses:
+        '200':
+          description: The sync without the detached key.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /v1/secrets:
@@ -152240,6 +152421,108 @@ components:
         suppressed: { type: boolean }
         reason: { type: string }
 
+    SecretSyncTarget:
+      type: object
+      description: Where a sync writes. An app scope (app, scope), a project environment (project, environment) or a personal secret group (group).
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [app, project_environment, secret_group] }
+        app: { type: string, description: Slug of the app the sync writes to. }
+        scope: { type: string, description: The secret scope; default when omitted. }
+        project: { type: string, description: Slug of the project whose environment the sync writes to. }
+        environment: { type: string, description: The project environment the sync writes to. }
+        group: { type: string, description: Name of the secret group the sync writes to. }
+
+    CreateSecretSyncRequest:
+      type: object
+      description: Creates a sync from a provider source into an app scope, a project environment or a secret group.
+      required: [source, target, token]
+      properties:
+        source: { type: string, description: 'doppler:<project>/<config>', example: 'doppler:shop/prd' }
+        target: { $ref: '#/components/schemas/SecretSyncTarget' }
+        token: { type: string, description: A Doppler service token for that config. Sealed at once and never returned. }
+        only: { type: array, items: { type: string }, maxItems: 200, description: Sync only these keys (after the prefix). }
+        prefix: { type: string, description: Prefix added to every key. }
+        adopt: { type: boolean, description: Take over existing keys of the same name instead of skipping them. }
+        restart_on_change: { type: boolean, description: Request a scoped fresh restart when a run changes a value (a group restarts its linked apps). Refused for a project environment. }
+        dry_run: { type: boolean, description: Return the plan and save nothing. }
+
+    SetSecretSyncTokenRequest:
+      type: object
+      description: Replaces a sync's provider token.
+      required: [token]
+      properties:
+        token: { type: string }
+
+    RunSecretSyncRequest:
+      type: object
+      description: Options for running a sync now.
+      properties:
+        confirm_removals: { type: boolean, description: Apply a run held as paused_large_removal once. }
+
+    DetachSecretSyncKeyRequest:
+      type: object
+      description: Names the key a sync stops managing.
+      required: [key]
+      properties:
+        key: { type: string }
+
+    SecretSyncPlan:
+      type: object
+      description: A run's plan, key names only.
+      required: [create, update, adopt, remove, skipped_existing, skipped_invalid, skipped_empty, duplicates, too_large, large_removal]
+      properties:
+        create: { type: array, items: { type: string } }
+        update: { type: array, items: { type: string } }
+        adopt: { type: array, items: { type: string } }
+        remove: { type: array, items: { type: string } }
+        skipped_existing: { type: array, items: { type: string } }
+        skipped_invalid: { type: array, items: { type: string } }
+        skipped_empty: { type: array, items: { type: string } }
+        duplicates: { type: array, items: { type: string } }
+        too_large: { type: array, items: { type: string } }
+        large_removal: { type: boolean }
+
+    SecretSync:
+      type: object
+      description: An ongoing secret sync. Never carries the token or a value.
+      required: [id, provider, source, target, only, restart_on_change, interval_seconds, status, last_changed_keys, next_run_at, keys, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        provider: { type: string, enum: [doppler] }
+        source: { type: string }
+        target: { $ref: '#/components/schemas/SecretSyncTarget' }
+        prefix: { type: string }
+        only: { type: array, items: { type: string } }
+        restart_on_change: { type: boolean }
+        interval_seconds: { type: integer }
+        status: { type: string, enum: [active, failing, paused_large_removal, disabled] }
+        last_error_code:
+          type: string
+          enum: [provider_auth_failed, provider_not_found, provider_rate_limited, provider_unavailable, source_invalid, target_limit]
+        last_changed_keys: { type: array, items: { type: string } }
+        last_run_at: { type: string, format: date-time }
+        last_success_at: { type: string, format: date-time }
+        failing_since: { type: string, format: date-time }
+        next_run_at: { type: string, format: date-time }
+        keys: { type: array, items: { type: string }, description: The keys this sync manages. }
+        created_at: { type: string, format: date-time }
+
+    SecretSyncResponse:
+      type: object
+      description: One sync, and the plan of the run a create, dry run or run made.
+      properties:
+        sync: { $ref: '#/components/schemas/SecretSync' }
+        plan: { $ref: '#/components/schemas/SecretSyncPlan' }
+        dry_run: { type: boolean }
+
+    SecretSyncsResponse:
+      type: object
+      description: The account's secret syncs.
+      required: [syncs]
+      properties:
+        syncs: { type: array, items: { $ref: '#/components/schemas/SecretSync' } }
+
     SecretGroup:
       description: A secret group shared across projects and apps. Values are never returned.
       type: object
@@ -162392,6 +162675,7 @@ components:
           description: "Complete current roster of active runtimes authorized for this secret by the deployment scope and env_secrets allowlist. Missing guest reports are represented explicitly."
           items: { $ref: '#/components/schemas/SecretRuntimeReloadObservation' }
         runtime_reload_targets_complete: { type: boolean, description: "True when this response includes the complete active, secret-authorized runtime roster. The field is absent from older control-plane responses; callers must fail closed when waiting for acknowledgements." }
+        synced_by: { type: string, description: "Source of the provider sync that owns this key, such as doppler:shop/prd. Absent for a key set by hand; a synced key can only be changed in the provider or after it is detached." }
 
     SecretRuntimeReloadObservation:
       description: "Non-sensitive active main or explicitly authorized sidecar workload target and optional guest-init projection/signal outcome plus application-owned reload acknowledgement. An application acknowledgement is a self-attestation, not independent verification."
@@ -167142,6 +167426,32 @@ components:
         guest_cpu_avg_ms: { type: [integer, 'null'], minimum: 0 }
         guest_cpu_p95_ms: { type: [integer, 'null'], minimum: 0 }
         guest_peak_rss_max_mb: { type: [integer, 'null'], minimum: 0 }
+        previous: { $ref: '#/components/schemas/RequestAnalyticsGroupPrevious' }
+
+    RequestAnalyticsGroupPrevious:
+      type: object
+      description: "One group's counts in the previous window (compare=previous). Absent when unknown: the group was not among the previous window's top groups and the rest were folded into __other__. A group the previous window did not see reports zero."
+      required: [requests, error_requests, error_rate_pct, p95_ms]
+      properties:
+        requests: { type: integer, format: int64, minimum: 0 }
+        error_requests: { type: integer, format: int64, minimum: 0 }
+        error_rate_pct: { type: number, format: double, minimum: 0, maximum: 100 }
+        p95_ms: { type: integer, minimum: 0 }
+
+    RequestAnalyticsPreviousPeriod:
+      type: object
+      description: "Totals of the window of the same length just before the analytics window (compare=previous). Past the minute tier's horizon its edges widen to whole hours, so it can be up to an hour longer."
+      required: [from, until, requests, error_requests, error_rate_pct, cold_boots, p50_ms, p95_ms, p99_ms]
+      properties:
+        from: { type: string, format: date-time, description: "Inclusive start of the previous window." }
+        until: { type: string, format: date-time, description: "Exclusive end of the previous window; the analytics window starts here or within the hour before." }
+        requests: { type: integer, format: int64, minimum: 0 }
+        error_requests: { type: integer, format: int64, minimum: 0 }
+        error_rate_pct: { type: number, format: double, minimum: 0, maximum: 100 }
+        cold_boots: { type: integer, format: int64, minimum: 0 }
+        p50_ms: { type: integer, minimum: 0 }
+        p95_ms: { type: integer, minimum: 0 }
+        p99_ms: { type: integer, minimum: 0 }
 
     RouteCustomerObservation:
       type: object
@@ -167776,6 +168086,8 @@ components:
         p95_ms: { type: integer, minimum: 0 }
         p99_ms: { type: integer, minimum: 0 }
         group_by: { type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id] }
+        status: { type: string, description: "The `status` filter of the request (a code or a class); absent when every status is counted." }
+        previous: { $ref: '#/components/schemas/RequestAnalyticsPreviousPeriod' }
         groups:
           type: array
           items: { $ref: '#/components/schemas/RequestAnalyticsGroup' }
@@ -168178,6 +168490,7 @@ components:
           description: Included for an ungrouped series filtered to an exact route and method.
           $ref: '#/components/schemas/RequestAnalyticsWindowTotals'
         group_by: { type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id] }
+        status: { type: string, description: "The `status` filter the series was read with (a code or a class); absent when the series counts every status." }
         series:
           type: array
           items: { $ref: '#/components/schemas/RequestAnalyticsTimeseriesSeries' }
@@ -192032,6 +192345,12 @@ components:
 
     PlanLimitSecretGroups:
       description: 'code: plan_limit_secret_groups'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+    PlanLimitSecretSyncs:
+      description: 'code: plan_limit_secret_syncs'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

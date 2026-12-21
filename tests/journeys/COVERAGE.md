@@ -89,34 +89,38 @@ Not covered: captures from an app, JSON assertions, failing verdicts, cost
 and flagged-rate canary rollback.
 
 The same ADR's three app-level surfaces each have a full-tier journey on an
-app of their own with AI integrations on the shared probe (API only: none has
-CLI commands yet). `TestAITaskStudies` (dark behind
+app of their own with AI integrations on the shared probe, driven with
+`gregale ai studies`, `ai dev` and `ai task-canaries` (the integrations,
+bindings and prompt cleanup stay on the API). `TestAITaskStudies` (dark behind
 `ai_gateway_task_outcomes`): `deploy_app`, `task_studies_enabled`,
 `create_routes` (two routes, each over one integration bound to the app, and
-an AI access token), `create_study`, `unbound_route_refused` (400 for a route
+an AI access token), `create_study`, `unbound_route_refused` (`validation_failed` for a route
 the app is not bound to), `start_tasks` (until each arm has one),
 `replayed_start_keeps_assignment`, `call_with_task_trace` (the task's call on
 its assigned route through the public host, naming the study's trace),
 `report_outcomes` (one completed, one failed; the same event twice is
-accepted), `second_outcome_refused` (409) and
+accepted), `second_outcome_refused` (a conflict) and
 `report_shows_outcomes_and_spend` (each arm's task, call and settled spend).
 `TestAIDevelopmentCredentials` (dark behind
 `ai_gateway_dev_credentials_and_ci`): `deploy_app`, `development_enabled`,
 `issue_credential` (one model, development, USD 0.05, one hour),
 `call_with_credential` (public host), `other_environment_refused` and
 `other_model_refused` (403 `outbound_ai_development_scope`),
-`overview_counts_the_call`, `suite_verifies_only_its_digest` (approve, verify,
-409 for another digest or a replacement, 403 for an unapproved version),
+`overview_counts_the_call`, `suite_verifies_only_its_digest` (`ai dev approve`
+and `check` on a fixture file; a conflict for an edited file or a
+replacement, `outbound_ai_development_restricted` for an unapproved version),
 `revoke_credential` and `revoked_credential_refused` (401).
 `TestAITaskCanaries` (dark behind `ai_gateway_task_canaries`, with
 `ai_gateway_agent_rehearsals` off): `deploy_app`, `task_canaries_enabled`,
 `create_routes_and_prompt` (a managed prompt on the control route),
-`launch_canary`, `second_canary_on_prompt_refused` (409), `app_enrolls_tasks`
+`launch_canary`, `second_canary_on_prompt_refused` (a conflict), `app_enrolls_tasks`
 (the app, through the helper at `GREGALE_OUTBOUND_URL`, until each measured
 arm has one), `app_calls_through_canary`, `app_reports_outcomes`,
-`review_shows_both_arms`, `promotion_without_evidence_refused` (409),
+`review_shows_both_arms`, `promotion_without_evidence_refused` (`promote
+--revision`, a conflict),
 `stop_canary` and `stopped_canary_serves_normal_traffic`. Not covered: the
-Free pilot's own OpenAI key, preview credentials, budget exhaustion, a canary
+Free pilot's own OpenAI key, preview credentials, `--token-out`, budget
+exhaustion, `ai task-canaries plan`, a canary
 launched from a comparison, CI evidence or an agent rehearsal, the planner,
 agent trials, a promotion, quality-cost and fallback reviews.
 
@@ -371,9 +375,15 @@ first, the third is cancelled while waiting with reason `cancelled`) and
 unprotected non-production environment of a project no journey made; a job checks the value by its digest
 and its receipt names the reference at version 1; a key without
 `secrets:read` gets `insufficient_scope`; after `revoke` a new job gets
-`sandbox_job_secret_unavailable`). It skips where jobs, steps, queueing or
-job secrets are not offered (`sandbox_unsupported`), and the secret step also
-where the account has no such environment.
+`sandbox_job_secret_unavailable`) and `pipeline` (two saved definitions
+bound to the shared probe app, a stored workflow `build` → `verify`:
+`POST /v1/sandbox-pipelines/check` plans both stages, the run succeeds, build
+saves `dist` and `outputs.files`, verify starts from `dist`, reads
+`.gregale-inputs.json` and returns `verified`; deleting a definition the
+workflow names is `sandbox_job_definition_in_use`, and after the workflow is
+deleted both definitions delete and read 404). It skips where jobs, steps,
+queueing, job secrets or pipelines are not offered (`sandbox_unsupported`),
+and the secret step also where the account has no such environment.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not

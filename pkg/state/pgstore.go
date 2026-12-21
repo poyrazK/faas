@@ -2840,8 +2840,10 @@ func createAppIfUnderQuotaTx(ctx context.Context, tx pgx.Tx, app App, limits api
 		return App{}, fmt.Errorf("state: lock account %s: %w", app.AccountID, err)
 	}
 
+	pendingMember := false
 	if app.AddToProject {
-		if err := validateProjectAppCreateTx(ctx, tx, app); err != nil {
+		var err error
+		if pendingMember, err = validateProjectAppCreateTx(ctx, tx, app); err != nil {
 			return App{}, err
 		}
 	}
@@ -3101,6 +3103,11 @@ func createAppIfUnderQuotaTx(ctx context.Context, tx pgx.Tx, app App, limits api
 			}); err != nil {
 				return App{}, fmt.Errorf("state: reserve sandbox run: %w", mapErr(err))
 			}
+		}
+	}
+	if pendingMember {
+		if err := insertPendingProjectMemberTx(ctx, tx, created, PendingMemberSourceCreate); err != nil {
+			return App{}, err
 		}
 	}
 	return created, nil

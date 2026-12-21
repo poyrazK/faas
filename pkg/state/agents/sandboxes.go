@@ -142,6 +142,9 @@ type Sandbox struct {
 	// MaxActions is the session's own action cap (ADR-20261203195815 §4);
 	// 0 is the plan's.
 	MaxActions int
+	// EgressProxy names the account egress proxy a web session leaves
+	// through (ADR-20261202083459 §1); "" for none.
+	EgressProxy string
 }
 
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
@@ -759,7 +762,7 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
 		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker,
 		RequestRulesRevision: row.BrowserRequestRulesRevision, RequestRulesAppliedRevision: row.BrowserRequestRulesApplied, StaticEgress: row.StaticEgress,
-		Record: row.Record, MaxActions: int(row.MaxActions)}
+		Record: row.Record, MaxActions: int(row.MaxActions), EgressProxy: row.EgressProxy}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
 	}

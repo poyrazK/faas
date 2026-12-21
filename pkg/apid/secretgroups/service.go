@@ -56,6 +56,20 @@ type SealedKeyGate interface {
 	SealedKeyProblem(ctx context.Context, exists func(context.Context) (bool, error), key string) *api.Problem
 }
 
+// SyncedKeyGuard is the optional Host seam that refuses a hand edit of a key
+// a secret sync owns in the group (ADR-20261218082208 §4).
+type SyncedKeyGuard interface {
+	SyncedKeyProblem(ctx context.Context, ownerID, group, key string) *api.Problem
+}
+
+// syncedKeyProblem asks the SyncedKeyGuard, if the Host has one.
+func (s Service) syncedKeyProblem(ctx context.Context, owner Owner, group, key string) *api.Problem {
+	if guard, ok := s.Host.(SyncedKeyGuard); ok {
+		return guard.SyncedKeyProblem(ctx, owner.ID, group, key)
+	}
+	return nil
+}
+
 // Service is the secret groups surface.
 type Service struct{ Host Host }
 
@@ -190,6 +204,10 @@ func (s Service) write(w http.ResponseWriter, r *http.Request, owner Owner, rota
 	if !s.admitKey(w, r, groups, owner, exists, name, key, rotate) {
 		return
 	}
+	if problem := s.syncedKeyProblem(r.Context(), owner, name, key); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	sealed, problem := s.Host.Seal(owner.ID, key, req.Value, owner.Limits.SecretValueMaxBytes)
 	if problem != nil {
 		api.WriteProblem(w, problem)
@@ -259,6 +277,10 @@ func (s Service) DeleteValue(w http.ResponseWriter, r *http.Request, acct state.
 	}
 	groups, ok := s.store(w)
 	if !ok {
+		return
+	}
+	if problem := s.syncedKeyProblem(r.Context(), owner, name, key); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	purge := r.URL.Query().Get("purge_history") == "true"

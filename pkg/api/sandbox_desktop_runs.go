@@ -202,9 +202,9 @@ func ErrSandboxDesktopRunNotFound() *Problem {
 }
 
 // ErrSandboxDesktopRunIntegration refuses an integration a run cannot use:
-// not the account's, or not an Anthropic one (§3).
+// not the account's, or not an Anthropic (§3) or OpenAI (amendment 3) one.
 func ErrSandboxDesktopRunIntegration(id, why string) *Problem {
 	return NewProblem(http.StatusUnprocessableEntity, CodeSandboxDesktopRunIntegration, "AI integration cannot run a desktop",
-		"integration_id "+id+" "+why+"; desktop runs use Anthropic's computer use, so name an Anthropic integration "+
+		"integration_id "+id+" "+why+"; desktop runs use Anthropic's or OpenAI's computer use, so name an Anthropic or OpenAI integration "+
 			"(gregale ai integration list)").WithDocs(SandboxDesktopRunsDocsURL)
 }
