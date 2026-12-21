@@ -254,3 +254,16 @@ func TestBrowserStartCommandCarriesCaptureBodies(t *testing.T) {
 		t.Errorf("a plan without a body budget keeps bodies: %q", got)
 	}
 }
+
+// adr: 20261128180713 §4 — a session that lets agents type into payment
+// frames says so in the start command's environment; one that does not
+// adds nothing.
+func TestBrowserStartCommandCarriesPaymentFrames(t *testing.T) {
+	req := sandboxBrowserCommands(SandboxWakeRequest{Plan: api.PlanPro, Browser: true, PaymentFrames: true})
+	if !strings.HasPrefix(req.StartCmd, "GREGALE_BROWSER_PAYMENT_FRAMES=1 GREGALE_BROWSER_DOWNLOAD_MAX_MB=") {
+		t.Errorf("start command %q does not allow payment frames", req.StartCmd)
+	}
+	if req := sandboxBrowserCommands(SandboxWakeRequest{Plan: api.PlanPro, Browser: true}); strings.Contains(req.StartCmd, "PAYMENT") {
+		t.Errorf("a session that does not allow payment frames allows them: %q", req.StartCmd)
+	}
+}

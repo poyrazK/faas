@@ -16014,8 +16014,8 @@ type RunSandboxStart struct {
 	// command.
 	BrowserCaptureBodies bool `protobuf:"varint,37,opt,name=browser_capture_bodies,json=browserCaptureBodies,proto3" json:"browser_capture_bodies,omitempty"`
 	// ADR-20261128180713 §4: the browser's agents may type into payment
-	// providers' frames; vmmd adds --payment-frames to the session's type
-	// and select commands.
+	// providers' frames; vmmd puts GREGALE_BROWSER_PAYMENT_FRAMES=1 in
+	// gregale-browser's start command, which act asks for it.
 	BrowserPaymentFrames bool `protobuf:"varint,49,opt,name=browser_payment_frames,json=browserPaymentFrames,proto3" json:"browser_payment_frames,omitempty"`
 	// ADR-20261206152828 §2: how the browser answers its pages' JavaScript
 	// dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in

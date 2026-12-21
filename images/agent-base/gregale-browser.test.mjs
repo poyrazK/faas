@@ -12,7 +12,8 @@ process.env.GREGALE_BROWSER_PORT = '19222';
 process.env.GREGALE_BROWSER_MCP_PORT = '18931';
 process.env.GREGALE_BROWSER_STATE = mkdtempSync(join(tmpdir(), 'gb-state-'));
 const { MCP_TOOLS, mcpAct, mcpImage, mcpInlineSnapshot, mcpMessages, mcpResult, mcpServerArgs } = await import('./gregale-browser.mjs');
-const { CROSS_FRAMES_MAX, crossRoot, frameIndex, frameSnapshot, paymentFrame } = await import('./gregale-browser.mjs');
+const { CROSS_FRAMES_MAX, captureServer, crossRoot, frameIndex, frameSnapshot, mcpPaymentProblem, paymentFrame, paymentFramesSetting,
+  sessionPaymentFrames } = await import('./gregale-browser.mjs');
 const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay, pointScript, refQuery,
   rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
 
@@ -1874,8 +1875,8 @@ test('paymentFrame names a payment provider host and nothing else', () => {
   assert.equal(paymentFrame('https://shop.example/'), '');
   assert.equal(paymentFrame('about:blank'), '');
   assert.equal(paymentFrame('not a url'), '');
-  assert.equal(actArgs(['type', '--ref', '3', '--payment-frames', '--', '4242']).paymentFrames, true);
-  assert.equal(actArgs(['type', '--ref', '3', '--', '4242']).paymentFrames, undefined);
+  assert.equal(paymentFramesSetting({ GREGALE_BROWSER_PAYMENT_FRAMES: '1' }), true);
+  assert.equal(paymentFramesSetting({}), false);
 });
 
 test('crossRoot is a frame its parent cannot script', () => {
@@ -1894,7 +1895,7 @@ test('snapshotScript numbers refs from start', () => {
 // fakeFrames is a CDP stand-in for a tab: frames are its frame trees by
 // session ('' the tab's), owners their owners' boxes by frame id, remotes
 // the out-of-process frames it attaches (frame id, session, parent).
-function fakeFrames({ trees, owners, remotes = [], snapshots = {} }) {
+function fakeFrames({ trees, owners, remotes = [], snapshots = {}, focus = {} }) {
   const listeners = new Map();
   const sent = [];
   const cdp = {
@@ -1928,6 +1929,12 @@ function fakeFrames({ trees, owners, remotes = [], snapshots = {} }) {
         case 'Page.createIsolatedWorld':
           return { executionContextId: 100 + sent.length };
         case 'Runtime.evaluate': {
+          if (params.expression === 'document.hasFocus()') {
+            return { result: { value: !!focus[s] } };
+          }
+          if (!/start = \d+/.test(params.expression)) {
+            return { result: { value: true } };
+          }
           const start = Number(/start = (\d+)/.exec(params.expression)[1]);
           const snap = snapshots[s];
           return { result: { value: { ...snap, elements: snap.elements.map((e, i) => ({ ...e, ref: start + i })) } } };
@@ -2009,4 +2016,65 @@ test('frameSnapshot numbers frame elements on and keeps maxChars', async () => {
   const full = await frameSnapshot(cdp, frames, { elements: [{ ref: 1 }, { ref: 2 }], more_elements: false, text: '', truncated: false }, 100, 2);
   assert.equal(full.elements.length, 2);
   assert.equal(full.more_elements, true);
+});
+
+test('frameSnapshot clears every frame first and hides payment field values', async () => {
+  const { cdp, sent } = fakeFrames({
+    trees: {}, owners: {},
+    snapshots: {
+      S1: { url: 'https://js.stripe.com/card', elements: [{ role: 'textbox', name: 'Card', value: '4242 4242 4242 4242' }],
+        more_elements: false, text: 'Card', truncated: false },
+      S2: { url: 'https://login.example/', elements: [{ role: 'textbox', name: 'Email', value: 'a@b.example' }],
+        more_elements: false, text: 'Sign in', truncated: false },
+    },
+  });
+  const frames = [{ url: 'https://js.stripe.com/card', origin: 'https://js.stripe.com', contextId: 5, session: 'S1' },
+    { url: 'https://login.example/', origin: 'https://login.example', contextId: 6, session: 'S2' }];
+  const snap = await frameSnapshot(cdp, frames, { elements: [], more_elements: false, text: '', truncated: false }, 1000);
+  assert.equal(snap.elements[0].value, undefined, 'a payment frame field value reached the snapshot');
+  assert.equal(snap.elements[1].value, 'a@b.example');
+  const evals = sent.filter(([m]) => m === 'Runtime.evaluate').map(([, p, sess]) => [sess, /removeAttribute/.test(p.expression)]);
+  // Both frames are cleared before either is numbered.
+  assert.deepEqual(evals.slice(0, 2), [['S1', true], ['S2', true]]);
+  // A frame past the element limit is cleared even though it is not numbered.
+  const limited = fakeFrames({ trees: {}, owners: {}, snapshots: {} });
+  await frameSnapshot(limited.cdp, frames, { elements: [{ ref: 1 }], more_elements: false, text: '', truncated: false }, 100, 1);
+  assert.equal(limited.sent.filter(([m, p]) => m === 'Runtime.evaluate' && /removeAttribute/.test(p.expression)).length, 2);
+});
+
+test('mcpPaymentProblem refuses MCP typing into frames beside a payment frame', async () => {
+  const tree = node('top', 'https://shop.example/', [node('pay', 'https://js.stripe.com/card')]);
+  const withPay = () => fakeFrames({ trees: { '': tree }, owners: { pay: { x: 0, y: 0, w: 300, h: 100 } }, focus: { '': true } });
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { ref: 'f1e3', text: '4242' }), /payment frame on js\.stripe\.com/);
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_select_option', { ref: 'f2e1', values: ['US'] }), /allow_payment_frames/);
+  assert.equal(await mcpPaymentProblem(withPay().cdp, 'browser_type', { ref: 'e3', text: 'hi' }), '');
+  assert.equal(await mcpPaymentProblem(withPay().cdp, 'browser_click', { ref: 'f1e3' }), '');
+  // In-process frames share the tab's session, so focus there is the frame's.
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_press_key', { key: '4' }), /browser_press_key/);
+  const unfocused = fakeFrames({ trees: { '': tree }, owners: { pay: { x: 0, y: 0, w: 300, h: 100 } } });
+  assert.equal(await mcpPaymentProblem(unfocused.cdp, 'browser_press_key', { key: '4' }), '');
+  const plain = fakeFrames({ trees: { '': node('top', 'https://shop.example/', [node('ads', 'https://ads.example/')]) },
+    owners: { ads: { x: 0, y: 0, w: 300, h: 100 } } });
+  assert.equal(await mcpPaymentProblem(plain.cdp, 'browser_type', { ref: 'f1e3', text: 'hi' }), '');
+});
+
+test('start answers act the session payment frames setting', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-settings-'));
+  const socket = join(dir, 'capture.sock');
+  const capture = await import('./gregale-browser.mjs');
+  const server = captureServer(capture.captureStore(), socket, () => {}, null, null, { paymentFrames: true });
+  await new Promise((r) => server.once('listening', r));
+  try {
+    assert.equal(await sessionPaymentFrames(socket), true);
+  } finally {
+    server.close();
+  }
+  const off = captureServer(capture.captureStore(), socket, () => {}, null, null, { paymentFrames: false });
+  await new Promise((r) => off.once('listening', r));
+  try {
+    assert.equal(await sessionPaymentFrames(socket), false);
+  } finally {
+    off.close();
+  }
+  assert.equal(await sessionPaymentFrames(join(dir, 'none.sock')), false, 'no answer is no');
 });

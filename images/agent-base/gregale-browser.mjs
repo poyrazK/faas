@@ -1073,12 +1073,6 @@ export function actArgs(argv) {
       out.submit = true;
       continue;
     }
-    if (flag === '--payment-frames') {
-      // vmmd adds it for a session created with allow_payment_frames
-      // (ADR-20261128180713 §4).
-      out.paymentFrames = true;
-      continue;
-    }
     if (flag === '--full-page') {
       // ADR-20261208072512 §1: the screenshot is the whole page.
       out.fullPage = true;
@@ -1435,6 +1429,71 @@ export function paymentFrame(url) {
   return '';
 }
 
+// paymentFramesSetting is start's GREGALE_BROWSER_PAYMENT_FRAMES=1, which
+// vmmd puts in its command for a session created with allow_payment_frames
+// (ADR-20261128180713 §4).
+export function paymentFramesSetting(env = process.env) {
+  return env.GREGALE_BROWSER_PAYMENT_FRAMES === '1';
+}
+
+// sessionPaymentFrames asks start whether the session's agents may type
+// into payment frames; act runs apart from start and has none of its
+// environment. No answer is no.
+export async function sessionPaymentFrames(socket = captureSocket()) {
+  try {
+    return (await captureRead('/settings', socket)).payment_frames === true;
+  } catch {
+    return false;
+  }
+}
+
+// PAYMENT_TYPING_TOOLS are the Playwright MCP tools that put text or a
+// choice into a page (ADR-20261128180713 §4).
+const PAYMENT_TYPING_TOOLS = new Set(['browser_type', 'browser_select_option', 'browser_press_key']);
+
+// mcpPaymentProblem is why an MCP typing tool is refused on the tab: its
+// ref is in a frame (Playwright numbers frame refs f<N>e<M>) while the tab
+// has a payment provider's frame, or, for a key, a payment frame has the
+// focus. '' when it may go ahead.
+export async function mcpPaymentProblem(cdp, tool, toolArgs) {
+  if (!PAYMENT_TYPING_TOOLS.has(tool)) {
+    return '';
+  }
+  const pay = (await frameIndex(cdp).list().catch(() => [])).filter((f) => paymentFrame(f.url));
+  if (!pay.length) {
+    return '';
+  }
+  let host = '';
+  if (tool === 'browser_press_key') {
+    for (const f of pay) {
+      if (await evalIn(cdp, f, 'document.hasFocus()').catch(() => false)) {
+        host = paymentFrame(f.url);
+        break;
+      }
+    }
+  } else if (typeof toolArgs?.ref === 'string' && /^f\d+e\d+$/.test(toolArgs.ref)) {
+    host = paymentFrame(pay[0].url);
+  }
+  return host ? `${tool} targets a frame on a page with a payment frame on ${host}; agents do not type into payment frames ` +
+    'unless the session allows them (allow_payment_frames); a person can fill it in the live view' : '';
+}
+
+// CLEAR_REFS removes a snapshot's refs from a document and its rendered
+// same-origin iframes, to FRAME_DEPTH.
+const CLEAR_REFS = `(() => {
+  const visit = (doc, depth) => {
+    for (const el of doc.querySelectorAll('[data-gregale-ref]')) el.removeAttribute('data-gregale-ref');
+    if (depth >= ${FRAME_DEPTH}) return;
+    for (const f of doc.querySelectorAll('iframe,frame')) {
+      let inner = null;
+      try { inner = f.contentDocument; } catch (e) { inner = null; }
+      if (inner) visit(inner, depth + 1);
+    }
+  };
+  visit(document, 0);
+  return true;
+})()`;
+
 // crossRoot reports whether a frame is one its parent's scripts cannot
 // reach: its origin is not its parent's, or either is opaque.
 export function crossRoot(origin, parentOrigin) {
@@ -1589,6 +1648,12 @@ export async function evalIn(cdp, frame, expression, what = 'the snapshot script
 export async function frameSnapshot(cdp, frames, snap, maxChars, limit = ACT_ELEMENTS_MAX) {
   let text = snap.text;
   let truncated = snap.truncated;
+  // Every frame's old refs go first, so a frame this snapshot does not
+  // number (past the limit, or its script failed) keeps none another
+  // frame now has.
+  for (const f of frames) {
+    await evalIn(cdp, f, CLEAR_REFS).catch(() => {});
+  }
   for (const f of frames) {
     if (snap.elements.length >= limit) {
       snap.more_elements = true;
@@ -1599,8 +1664,15 @@ export async function frameSnapshot(cdp, frames, snap, maxChars, limit = ACT_ELE
       continue;
     }
     const origin = f.origin && f.origin !== 'null' ? f.origin : (() => { try { return new URL(f.url).origin; } catch { return ''; } })();
+    // A payment frame's field values (a card a person typed in the live
+    // view) never reach the agent.
+    const payment = !!paymentFrame(f.url);
     for (const e of r.elements) {
-      snap.elements.push({ ...e, frame: origin });
+      const el = { ...e, frame: origin };
+      if (payment) {
+        delete el.value;
+      }
+      snap.elements.push(el);
     }
     snap.more_elements = snap.more_elements || r.more_elements;
     if (r.text.trim() && !truncated) {
@@ -2013,9 +2085,9 @@ export async function actOn(port, args, dialogs = null) {
     };
     // noPayment refuses typing into a payment provider's frame unless the
     // session allows it; a person can still type there in the live view.
-    const noPayment = () => {
+    const noPayment = async () => {
       const host = frame ? paymentFrame(frame.url) : '';
-      if (host && !args.paymentFrames) {
+      if (host && !(await sessionPaymentFrames())) {
         throw new Error(`${what()} is in a payment frame on ${host}; agents do not type into payment frames unless the ` +
           'session allows them (allow_payment_frames); a person can fill it in the live view');
       }
@@ -2217,7 +2289,7 @@ export async function actOn(port, args, dialogs = null) {
           break;
         }
         case 'type': {
-          noPayment();
+          await noPayment();
           await point();
           if (!(await evaluate(clearScript(query)))) {
             throw refError();
@@ -2230,7 +2302,7 @@ export async function actOn(port, args, dialogs = null) {
           break;
         }
         case 'select': {
-          noPayment();
+          await noPayment();
           await point();
           const r = await callOn(refObject(), SELECT_FN, [args.values]);
           if (!r) {
@@ -2626,6 +2698,20 @@ function clearMCPOutput(dir = stateDir()) {
 
 export async function mcpAct(port, args, deadline) {
   const started = await ensureMCPServer(port, deadline);
+  if (PAYMENT_TYPING_TOOLS.has(args.tool) && !(await sessionPaymentFrames())) {
+    const page = (await pageTargets(port).catch(() => []))[0];
+    const ws = page ? await connect(page).catch(() => null) : null;
+    if (ws) {
+      try {
+        const problem = await mcpPaymentProblem(cdpSession(ws), args.tool, args.arguments);
+        if (problem) {
+          throw new Error(problem);
+        }
+      } finally {
+        ws.close();
+      }
+    }
+  }
   const screenshot = args.tool === 'browser_take_screenshot';
   // ADR-20261208072512 §1: browser_take_screenshot's fullPage, nothing else.
   const callArgs = screenshot ? { type: 'jpeg', ...(args.arguments?.fullPage === true ? { fullPage: true } : {}) } : args.arguments;
@@ -4854,7 +4940,8 @@ export function captureQuery(params) {
 // captureServer serves store, and dialogs' routes (ADR-20261206152828 §3),
 // on a unix socket only start's user reaches. A socket it cannot serve
 // leaves the browser running without capture reads.
-export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m), dialogs = null, rules = null) {
+export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m), dialogs = null, rules = null,
+  settings = { paymentFrames: paymentFramesSetting() }) {
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://capture');
     const q = captureQuery(u.searchParams);
@@ -4882,6 +4969,10 @@ export function captureServer(store, path = captureSocket(), log = (m) => proces
           break;
         case '/origins':
           out = { origins: store.origins() };
+          break;
+        case '/settings':
+          // ADR-20261128180713 §4: what act asks start for.
+          out = { payment_frames: settings.paymentFrames === true };
           break;
         default:
           status = 404;
