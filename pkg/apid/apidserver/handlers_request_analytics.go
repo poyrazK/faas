@@ -13,6 +13,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -180,10 +181,22 @@ func (s *server) getAppRequestAnalytics(w http.ResponseWriter, r *http.Request, 
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
+	if window.Status, err = parseRequestAnalyticsStatus(r, groupBy); err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
+	switch r.URL.Query().Get("compare") {
+	case "":
+	case "previous":
+		window.ComparePrevious = true
+	default:
+		api.WriteProblem(w, api.ErrValidation("compare must be previous"))
+		return
+	}
 	response, err := s.requestAnalyticsResponse(r.Context(), app, acct, window, groupBy)
 	if err != nil {
 		s.log.Warn("request analytics read failed", "app_id", app.ID, "err", err)
-		api.WriteProblem(w, routeAnalyticsProblem(err, "request analytics"))
+		api.WriteProblem(w, requestAnalyticsProblem(err, "request analytics"))
 		return
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -223,6 +236,10 @@ func (s *server) getAppRequestAnalyticsTimeseries(w http.ResponseWriter, r *http
 		api.WriteProblem(w, api.ErrValidation("route and method filters require group_by=route"))
 		return
 	}
+	if window.Status, err = parseRequestAnalyticsStatus(r, groupBy); err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
 	bucket := time.Hour
 	switch r.URL.Query().Get("bucket") {
 	case "", "1h":
@@ -240,10 +257,33 @@ func (s *server) getAppRequestAnalyticsTimeseries(w http.ResponseWriter, r *http
 	response, err := s.requestAnalyticsTimeseriesResponse(r.Context(), app, acct, window, groupBy, route, method, bucket)
 	if err != nil {
 		s.log.Warn("request analytics timeseries read failed", "app_id", app.ID, "err", err)
-		api.WriteProblem(w, routeAnalyticsProblem(err, "request analytics timeseries"))
+		api.WriteProblem(w, requestAnalyticsProblem(err, "request analytics timeseries"))
 		return
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+// parseRequestAnalyticsStatus reads the ?status filter (a code or a class,
+// 404 or 4xx). Only the rollups' route rows carry a status, so the filter
+// goes with group_by route or status, or with an ungrouped series.
+func parseRequestAnalyticsStatus(r *http.Request, groupBy string) (analyticsrollup.StatusFilter, error) {
+	filter, err := analyticsrollup.ParseStatusFilter(r.URL.Query().Get("status"))
+	if err != nil {
+		return analyticsrollup.StatusFilter{}, err
+	}
+	if filter.Active() && !analyticsrollup.SupportsStatusFilter(groupBy) {
+		return analyticsrollup.StatusFilter{}, fmt.Errorf("the status filter requires group_by=route or group_by=status")
+	}
+	return filter, nil
+}
+
+// requestAnalyticsProblem is routeAnalyticsProblem, plus the answer for a
+// status filter over a window the rollups do not cover.
+func requestAnalyticsProblem(err error, what string) *api.Problem {
+	if errors.Is(err, analyticsrollup.ErrStatusFilterUncovered) {
+		return api.ErrValidation("the status filter is not available for this window; retry with a shorter ?since")
+	}
+	return routeAnalyticsProblem(err, what)
 }
 
 func parseRequestAnalyticsGroupBy(raw, defaultValue string) (string, error) {
@@ -284,6 +324,12 @@ type requestAnalyticsWindow struct {
 	Since          time.Duration
 	RequestedSince string
 	WindowClamped  bool
+	// Status narrows the read to requests answered with these statuses.
+	Status analyticsrollup.StatusFilter
+	// Retention is the plan's telemetry retention the window was clamped to.
+	Retention time.Duration
+	// ComparePrevious adds the previous window of the same length.
+	ComparePrevious bool
 }
 
 // parseRequestAnalyticsWindow accepts the legacy duration form (24h, 7d) and
@@ -301,6 +347,7 @@ func parseRequestAnalyticsWindowWithDefault(r *http.Request, now time.Time, rete
 	}
 	window.From, window.Until = analyticsrollup.AlignWindow(window.From, window.Until, window.AsOf, retention)
 	window.Since = window.Until.Sub(window.From)
+	window.Retention = retention
 	return window, nil
 }
 
@@ -452,8 +499,14 @@ func (s *server) requestAnalyticsResponse(ctx context.Context, app state.App, ac
 	if !sampledOK {
 		omitted = append(omitted, "sampled_measures")
 	}
+	// Dependencies, costs and deployment detail describe all of a route's
+	// requests, so a status-filtered answer leaves them out.
+	routeDetail := groupBy == "route" && !window.Status.Active()
+	if groupBy == "route" && !routeDetail {
+		omitted = append(omitted, "dependencies", "compute_cost", "deployment_costs", "route_deployments")
+	}
 	dependenciesTruncated := false
-	if groupBy == "route" && len(routes) > 0 {
+	if routeDetail && len(routes) > 0 {
 		dependencyRows, err := analyticsrollup.OptionalRead(ctx, func(ctx context.Context) ([]sqlc.ListRequestTelemetryDependencySpansRow, error) {
 			return s.store.ListRequestTelemetryDependencySpans(ctx, sqlc.ListRequestTelemetryDependencySpansParams{
 				AppID:        params.AppID,
@@ -485,7 +538,7 @@ func (s *server) requestAnalyticsResponse(ctx context.Context, app state.App, ac
 
 	var computeCost *api.RequestAnalyticsComputeCost
 	var deploymentCosts *api.RequestAnalyticsDeploymentCostBreakdown
-	if groupBy == "route" {
+	if routeDetail {
 		// Usage and request analytics use the exact same bounded window. The
 		// app's raw RAM-hours are valued at Gregale's current compute overage
 		// rate, then distributed across routes by observed request time
@@ -623,8 +676,18 @@ func (s *server) requestAnalyticsResponse(ctx context.Context, app state.App, ac
 		}
 	}
 
+	var previous *api.RequestAnalyticsPreviousPeriod
+	if window.ComparePrevious {
+		if previous, err = s.attachRequestAnalyticsPrevious(ctx, app, acct, window, groupBy, groups); err != nil {
+			return api.RequestAnalyticsResponse{}, err
+		}
+		if previous == nil {
+			omitted = append(omitted, "previous_period")
+		}
+	}
 	telemetryComplete, telemetryGaps := s.requestAnalyticsCompleteness(ctx, app.ID, window)
 	return api.RequestAnalyticsResponse{
+		Previous:              previous,
 		Omitted:               omitted,
 		SampledMeasures:       requestAnalyticsSampledMeasuresState(sampledOK),
 		TelemetryComplete:     telemetryComplete,
@@ -642,6 +705,7 @@ func (s *server) requestAnalyticsResponse(ctx context.Context, app state.App, ac
 		P95MS:                 int(summary.P95Ms),
 		P99MS:                 int(summary.P99Ms),
 		GroupBy:               groupBy,
+		Status:                window.Status.Label,
 		Groups:                groups,
 		GroupsLimit:           requestAnalyticsGroupLimit,
 		GroupsTruncated:       groupsTruncated,
@@ -1240,6 +1304,7 @@ func (s *server) requestAnalyticsTimeseriesResponse(ctx context.Context, app sta
 		Slug:              app.Slug,
 		Route:             route,
 		Method:            method,
+		Status:            window.Status.Label,
 		Since:             echoDebugSince(window.RequestedSince, window.Since),
 		From:              window.From.Format(time.RFC3339Nano),
 		Until:             window.Until.Format(time.RFC3339Nano),
@@ -1286,6 +1351,7 @@ func (s *server) requestAnalyticsGroupedTimeseriesResponse(ctx context.Context, 
 		Slug:              app.Slug,
 		Route:             route,
 		Method:            method,
+		Status:            window.Status.Label,
 		GroupBy:           groupBy,
 		Since:             echoDebugSince(window.RequestedSince, window.Since),
 		From:              window.From.Format(time.RFC3339Nano),

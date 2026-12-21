@@ -565,6 +565,22 @@ CREATE TABLE agent_sandbox_task_calls (
  delivered_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE agent_run_sandbox_task_calls (
+ sandbox_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ run_id uuid NOT NULL,
+ call_id text NOT NULL,
+ tool text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_run_sandbox_sessions (
+ sandbox_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ run_id uuid NOT NULL,
+ call_id text NOT NULL,
+ tool text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE sandbox_actions (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  session_id uuid NOT NULL,
@@ -1492,4 +1508,12 @@ CREATE TABLE usage_minutes (
  meter_kind text NOT NULL DEFAULT 'app',
  sandbox_id uuid,
  PRIMARY KEY (instance_id, minute)
+);
+-- Stored workflows a sandbox job definition delete checks for references
+-- (ADR-20261206154100); owned by the stored workflow migrations.
+CREATE TABLE stored_workflows (
+ app_id uuid NOT NULL,
+ name text NOT NULL,
+ draft jsonb NOT NULL,
+ published jsonb
 );

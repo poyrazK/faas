@@ -17,9 +17,12 @@ import (
 // cache and a structured output file, then the same job again to restore the
 // cache, then three jobs in one FIFO concurrency group where the second
 // waits for the first and the third is cancelled while it waits, then a job
-// that reads a provisioned sandbox job secret. It skips where sandbox jobs,
-// their steps, their queue or their secrets are not offered
-// (FAAS_SANDBOX_JOB_STEPS, FAAS_SANDBOX_JOB_QUEUE, FAAS_SANDBOX_JOB_SECRETS).
+// that reads a provisioned sandbox job secret, then a two-stage pipeline (a
+// stored workflow of sandbox stages), then a job that boots a sandbox
+// template's build. It skips where sandbox jobs, their steps, their queue,
+// their secrets, pipelines or templates are not offered
+// (FAAS_SANDBOX_JOB_STEPS, FAAS_SANDBOX_JOB_QUEUE, FAAS_SANDBOX_JOB_SECRETS,
+// FAAS_SANDBOX_JOB_PIPELINES, FAAS_SANDBOX_JOB_TEMPLATES).
 func TestSandboxJobs(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
@@ -31,6 +34,8 @@ func TestSandboxJobs(t *testing.T) {
 	s.check("cache_hit", j.cacheHit)
 	s.check("fifo_queue_and_cancel_waiting", j.fifoQueue)
 	s.check("secret_reference", j.secretReference)
+	s.check("pipeline", j.pipeline)
+	s.check("template", j.template)
 }
 
 type sandboxJobsJourney struct {
@@ -56,7 +61,9 @@ type sandboxJobView struct {
 		Position int    `json:"position"`
 		Reason   string `json:"reason"`
 	} `json:"queue"`
-	Secrets []struct {
+	Template        string `json:"template"`
+	TemplateBuildID string `json:"template_build_id"`
+	Secrets         []struct {
 		Env       string `json:"env"`
 		Reference string `json:"reference"`
 		BindingID string `json:"binding_id"`
@@ -129,7 +136,7 @@ func (j *sandboxJobsJourney) runJob(t *testing.T, path string, detach bool) sand
 // or the job option under test.
 func (j *sandboxJobsJourney) skipUnoffered(t *testing.T, res cliResult) {
 	t.Helper()
-	switch code := res.problemCode(); {
+	switch code := jobProblemCode(res); {
 	case code == "sandbox_unsupported":
 		t.Skipf("this sandbox job option is not offered here: %s", res.problem())
 	case code == "capacity" && strings.Contains(res.problem(), "jobs"):
@@ -287,16 +294,16 @@ func (j *sandboxJobsJourney) secretReference(t *testing.T) {
 	// Binding a secret needs secrets:read as well as the job route's scope.
 	limited := j.tg.scopedKey(t, "sbxjob-nosecret", "sandboxes:write", "sandboxes:read")
 	if res := j.tg.runAs(t, limited, sandboxJobWait, "sandbox", "job", "run", "--json", "--file", path); res.exit == 0 ||
-		res.problemCode() != "insufficient_scope" {
-		t.Errorf("job with a secret under a key without secrets:read: exit %d, code %q, want insufficient_scope", res.exit, res.problemCode())
+		jobProblemCode(res) != "insufficient_scope" {
+		t.Errorf("job with a secret under a key without secrets:read: exit %d, code %q, want insufficient_scope: %s", res.exit, jobProblemCode(res), tail(string(res.stderr), 500))
 	}
 
 	if res := revoke(); res.exit != 0 {
 		t.Fatalf("sandbox job secret revoke %s exited %d: %s", ref, res.exit, res.problem())
 	}
 	if res := j.tg.run(t, sandboxJobWait, "sandbox", "job", "run", "--json", "--file", path); res.exit == 0 ||
-		res.problemCode() != "sandbox_job_secret_unavailable" {
-		t.Errorf("job after revoking its secret: exit %d, code %q, want sandbox_job_secret_unavailable", res.exit, res.problemCode())
+		jobProblemCode(res) != "sandbox_job_secret_unavailable" {
+		t.Errorf("job after revoking its secret: exit %d, code %q, want sandbox_job_secret_unavailable: %s", res.exit, jobProblemCode(res), tail(string(res.stderr), 500))
 	}
 }
 
@@ -333,6 +340,54 @@ func (j *sandboxJobsJourney) secretEnvironment(t *testing.T) string {
 	}
 	t.Skip("the account has no unprotected non-production project environment to hold a sandbox job secret")
 	return ""
+}
+
+// template publishes a one-layer sandbox template, runs a job in its build
+// and checks the job saw the template's file and records the pinned build.
+func (j *sandboxJobsJourney) template(t *testing.T) {
+	name := j.key + "-tpl"
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "e2b.Dockerfile"),
+		[]byte("FROM ubuntu:24.04\nRUN echo template-ok > /opt/journey-marker\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := j.tg.run(t, 25*time.Minute, "sandbox", "template", "publish", dir, "--name", name, "--wait-timeout", "20m", "--json")
+	t.Cleanup(func() {
+		if res := j.tg.run(t, time.Minute, "sandbox", "template", "delete", name); res.exit != 0 {
+			t.Logf("warning: cleanup could not delete sandbox template %s: %s", name, res.problem())
+		}
+	})
+	if res.exit != 0 || field(object(t, res.stdout), "ready") != true {
+		t.Fatalf("sandbox template publish exited %d: %s", res.exit, res.problem())
+	}
+	job := j.runJob(t, j.definition(t, map[string]any{
+		"template":    name,
+		"command":     []string{"sh", "-ec", `printf '{"marker":"%s"}' "$(cat /opt/journey-marker)" > out.json`},
+		"output_file": "out.json",
+	}), false)
+	if job.State != "succeeded" || string(job.Outputs["marker"]) != `"template-ok"` {
+		t.Fatalf("template job %s: state %s, outputs %s", job.ID, job.State, job.Outputs)
+	}
+	if job.Template != name || job.TemplateBuildID == "" {
+		t.Errorf("template job %s records template %q, build %q", job.ID, job.Template, job.TemplateBuildID)
+	}
+}
+
+// jobProblemCode is the problem code of a refused sandbox job command. A job
+// run prints the source snapshot and recovery key to stderr before the
+// problem, so the problem is stderr's last line, not all of it.
+func jobProblemCode(res cliResult) string {
+	if code := res.problemCode(); code != "" {
+		return code
+	}
+	lines := strings.Split(strings.TrimSpace(string(res.stderr)), "\n")
+	var p struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal([]byte(lines[len(lines)-1]), &p) != nil {
+		return ""
+	}
+	return p.Code
 }
 
 func (v sandboxJobView) Done() bool {

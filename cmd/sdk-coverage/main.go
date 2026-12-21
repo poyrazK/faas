@@ -373,6 +373,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
+	"POST /v1/agent-tools/run-calls":                            true, // host-to-host: capability gateway
+	"POST /v1/agent-tools/run-screenshots":                      true, // host-to-host: capability gateway
 	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
 	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
 	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
@@ -728,6 +730,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandbox-job-definitions/{name}/simulate-retries":     true,
 	"POST /v1/sandbox-job-definitions/{name}/simulate-timeouts":    true,
 	"PUT /v1/sandbox-job-definitions/{name}":                       true,
+	"DELETE /v1/sandbox-job-definitions/{name}":                    true,
 	"PUT /v1/sandbox-job-definitions/{name}/draft":                 true,
 	"GET /v1/sandbox-job-definitions/{name}/protection":            true,
 	"PUT /v1/sandbox-job-definitions/{name}/protection":            true,
@@ -2986,6 +2989,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/account/platform-tenants/{id}/plan-assignments":                              "ListPlatformTenantPlanAssignments",
 	"POST /v1/account/platform-tenants/{id}/plan-assignments":                             "AssignPlatformTenantPlan",
 	"POST /v1/account/platform-tenants/{id}/upgrade-link":                                 "MintPlatformTenantUpgradeLink",
+	"GET /v1/platform-tenant-self/health":                                                 "GetPlatformTenantSelfHealth",
 	"GET /v1/platform-tenant-self/plan":                                                   "GetPlatformTenantSelfPlan",
 	"POST /v1/platform-tenant-self/plan-changes":                                          "ChangePlatformTenantSelfPlan",
 	"GET /v1/platform-tenant-upgrade/plans":                                               "GetPlatformTenantUpgrade",

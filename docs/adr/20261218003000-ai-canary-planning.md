@@ -56,3 +56,13 @@ assumptions for the simulation. The reported count uses the live statistical
 decision function. It assumes representative independent tasks and stable
 operation. It cannot predict operational stops, later drift or approval.
 Control and candidate observations exclude ordinary and promoted tasks.
+
+## Amendment 1 (2026-12-21): CLI command
+
+`gregale ai task-canaries plan` sends the forecast request: the proposed
+launch configuration as the same flags `launch` takes, plus
+`--eligible-per-day`, `--expected-completion`, `--quality-failures` and the
+optional `--control-cost` and `--candidate-cost` in US dollars. Like the
+endpoint it enrolls nothing and calls no provider, and it answers 404 while
+`ai_gateway_canary_planning` is off. A simulation from history
+(`history_id`) and `control_quality_failures` are not in the CLI yet.

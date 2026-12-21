@@ -6151,11 +6151,16 @@ func (c *Client) GetAppRequestAnalytics(ctx context.Context, slug, since string)
 
 // AppRequestAnalyticsOptions carries the optional historical analytics
 // window. Since accepts a duration (24h, 7d) or an RFC3339 start timestamp;
-// Until is an optional RFC3339 exclusive upper bound.
+// Until is an optional RFC3339 exclusive upper bound. Status keeps only the
+// requests answered with one HTTP status code (404) or class (4xx, 5xx);
+// it goes with GroupBy route or status. Compare "previous" adds the window
+// of the same length just before (RequestAnalyticsResponse.Previous).
 type AppRequestAnalyticsOptions struct {
 	Since   string
 	Until   string
 	GroupBy string
+	Status  string
+	Compare string
 }
 
 // GetAppRequestAnalyticsOpts returns the bounded historical request analytics
@@ -6173,6 +6178,12 @@ func (c *Client) GetAppRequestAnalyticsOpts(ctx context.Context, slug string, op
 	if opts.GroupBy != "" {
 		q.Set("group_by", opts.GroupBy)
 	}
+	if opts.Status != "" {
+		q.Set("status", opts.Status)
+	}
+	if opts.Compare != "" {
+		q.Set("compare", opts.Compare)
+	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
@@ -6182,13 +6193,15 @@ func (c *Client) GetAppRequestAnalyticsOpts(ctx context.Context, slug string, op
 // AppRequestAnalyticsTimeseriesOptions carries the optional historical
 // analytics window and exact route/method drill-down for the zero-filled
 // hourly series. Route and Method must be supplied together; empty values
-// request the app-wide series.
+// request the app-wide series. Status is the same filter as
+// AppRequestAnalyticsOptions.Status.
 type AppRequestAnalyticsTimeseriesOptions struct {
 	Since   string
 	Until   string
 	Route   string
 	Method  string
 	GroupBy string
+	Status  string
 }
 
 // GetAppRequestAnalyticsTimeseries returns the zero-filled hourly request
@@ -6212,6 +6225,9 @@ func (c *Client) GetAppRequestAnalyticsTimeseries(ctx context.Context, slug stri
 	}
 	if opts.GroupBy != "" {
 		q.Set("group_by", opts.GroupBy)
+	}
+	if opts.Status != "" {
+		q.Set("status", opts.Status)
 	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()

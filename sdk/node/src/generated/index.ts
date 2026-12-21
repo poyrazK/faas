@@ -851,6 +851,7 @@ export type { CronRun } from './models/CronRun.js';
 export type { CSRFTokenResponse } from './models/CSRFTokenResponse.js';
 export type { CustomDomainHostsResponse } from './models/CustomDomainHostsResponse.js';
 export type { CustomDomainResponse } from './models/CustomDomainResponse.js';
+export type { CustomerHealthReason } from './models/CustomerHealthReason.js';
 export type { CustomMetricListResponse } from './models/CustomMetricListResponse.js';
 export type { CustomMetricRequest } from './models/CustomMetricRequest.js';
 export type { CustomMetricResponse } from './models/CustomMetricResponse.js';
@@ -3317,6 +3318,7 @@ export type { PlatformTenantSelfConsumerResponse } from './models/PlatformTenant
 export type { PlatformTenantSelfConsumerRevocationResponse } from './models/PlatformTenantSelfConsumerRevocationResponse.js';
 export type { PlatformTenantSelfConsumersResponse } from './models/PlatformTenantSelfConsumersResponse.js';
 export type { PlatformTenantSelfDeploymentResponse } from './models/PlatformTenantSelfDeploymentResponse.js';
+export type { PlatformTenantSelfHealthResponse } from './models/PlatformTenantSelfHealthResponse.js';
 export type { PlatformTenantSelfHostnameResponse } from './models/PlatformTenantSelfHostnameResponse.js';
 export type { PlatformTenantSelfPlan } from './models/PlatformTenantSelfPlan.js';
 export type { PlatformTenantSelfPlanChange } from './models/PlatformTenantSelfPlanChange.js';
@@ -4223,6 +4225,8 @@ export type { RequestAnalyticsDependencyDeploymentObservation } from './models/R
 export type { RequestAnalyticsDeploymentCost } from './models/RequestAnalyticsDeploymentCost.js';
 export type { RequestAnalyticsDeploymentCostBreakdown } from './models/RequestAnalyticsDeploymentCostBreakdown.js';
 export type { RequestAnalyticsGroup } from './models/RequestAnalyticsGroup.js';
+export type { RequestAnalyticsGroupPrevious } from './models/RequestAnalyticsGroupPrevious.js';
+export type { RequestAnalyticsPreviousPeriod } from './models/RequestAnalyticsPreviousPeriod.js';
 export type { RequestAnalyticsResponse } from './models/RequestAnalyticsResponse.js';
 export type { RequestAnalyticsRoute } from './models/RequestAnalyticsRoute.js';
 export type { RequestAnalyticsRouteDeploymentObservation } from './models/RequestAnalyticsRouteDeploymentObservation.js';

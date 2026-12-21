@@ -214,3 +214,52 @@ until slice 2: a repository-linked deploy, an atomic release (`--atomic`),
 whose release set must hold the project's whole membership, and a
 non-production environment (`--env`), because an app joins a project through
 its production deploy.
+
+## Amendment 3 (2026-12-21): pending members as built (slice 2)
+
+`project_pending_members` (app, account, project, source `add_app` or
+`create`, added_at) records an app that joined a managed project, meaning a
+repository-linked project or one with an active release set. `project
+add-app`, `deploy --project --adopt` and app creation with `--project`
+(`auth create`, `data-api create`) write the row in the same transaction as
+the move or the insert.
+
+Production publication (`deploy --project`, a promotion, a clone
+publication, a staged activation) drops a pending app from its
+full-membership check when the release leaves it out. The first production
+release that includes the app makes it a full member (it joins). Its row
+stays, so a rollback still works: a release may leave a joined app out only
+when its members are exactly those of a production release created before
+the join, which is a rollback to that release. Any other release must
+include it. Non-production environments need no change, because their app
+set already holds only apps deployed there.
+
+The store does not add a pending app to a release by itself, which differs
+from the Design section. Callers compare member lists: a staged activation
+checks that the members it publishes are the ones it staged, and a rollback
+or fallback restores a list it read earlier. A member the store added would
+break both. A pending app therefore joins through the member list its caller
+builds. A caller that lists every project app in the environment includes it;
+`POST /v1/projects/{slug}/environments/{environment}/release-sets` already
+requires a deployment for each. A fallback or rollback leaves
+pending rows alone, and its full-membership check skips pending apps that
+are not in the fallback. Every fallback check, including a first release's
+and a promotion's, does the same. A GitOps workload-graph activation and a
+staged release (`release stage`) leave out a pending app that the graph or
+the stage manifest does not name. An adopted app that the compose file does not name
+stays pending and keeps serving its own deployment.
+
+`project_add_app_managed_enabled` (hot runtime key, Feature flags, default
+off) gates every managed addition. While it is off the store refuses one with
+`project_app_managed`, as before, so an apid of release N-1, which would
+refuse to publish around a member it does not know, never meets one. apid
+passes the key to the store through the request context
+(`state.WithManagedProjectAdditions`). Turn it on once every apid runs this
+release.
+
+`deploy --project --adopt` still refuses a repository-linked deploy and an
+atomic release (`project_app_adoption_unsupported`). Both publish the
+project's whole membership from a source that does not know the moved app:
+the repository's workflow and the atomic plan. Lifting either is a later
+slice. Into an existing managed project, `deploy --project --adopt` without
+`--atomic` moves the apps as pending members.

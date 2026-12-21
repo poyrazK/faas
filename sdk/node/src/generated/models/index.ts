@@ -852,6 +852,7 @@ export type { CustomMetricSeriesPoint } from './CustomMetricSeriesPoint.js';
 export type { CustomMetricSeriesResponse } from './CustomMetricSeriesResponse.js';
 export type { CustomMetricSeriesValue } from './CustomMetricSeriesValue.js';
 export type { CustomStage } from './CustomStage.js';
+export type { CustomerHealthReason } from './CustomerHealthReason.js';
 export type { DNSRecordInstruction } from './DNSRecordInstruction.js';
 export type { DailyUsageListResponse } from './DailyUsageListResponse.js';
 export type { DailyUsagePoint } from './DailyUsagePoint.js';
@@ -3311,6 +3312,7 @@ export type { PlatformTenantSelfConsumerResponse } from './PlatformTenantSelfCon
 export type { PlatformTenantSelfConsumerRevocationResponse } from './PlatformTenantSelfConsumerRevocationResponse.js';
 export type { PlatformTenantSelfConsumersResponse } from './PlatformTenantSelfConsumersResponse.js';
 export type { PlatformTenantSelfDeploymentResponse } from './PlatformTenantSelfDeploymentResponse.js';
+export type { PlatformTenantSelfHealthResponse } from './PlatformTenantSelfHealthResponse.js';
 export type { PlatformTenantSelfHostnameResponse } from './PlatformTenantSelfHostnameResponse.js';
 export type { PlatformTenantSelfPlan } from './PlatformTenantSelfPlan.js';
 export type { PlatformTenantSelfPlanChange } from './PlatformTenantSelfPlanChange.js';
@@ -4217,6 +4219,8 @@ export type { RequestAnalyticsDependencyDeploymentObservation } from './RequestA
 export type { RequestAnalyticsDeploymentCost } from './RequestAnalyticsDeploymentCost.js';
 export type { RequestAnalyticsDeploymentCostBreakdown } from './RequestAnalyticsDeploymentCostBreakdown.js';
 export type { RequestAnalyticsGroup } from './RequestAnalyticsGroup.js';
+export type { RequestAnalyticsGroupPrevious } from './RequestAnalyticsGroupPrevious.js';
+export type { RequestAnalyticsPreviousPeriod } from './RequestAnalyticsPreviousPeriod.js';
 export type { RequestAnalyticsResponse } from './RequestAnalyticsResponse.js';
 export type { RequestAnalyticsRoute } from './RequestAnalyticsRoute.js';
 export type { RequestAnalyticsRouteDeploymentObservation } from './RequestAnalyticsRouteDeploymentObservation.js';
