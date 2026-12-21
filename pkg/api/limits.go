@@ -13809,6 +13809,13 @@ var (
 	// capability gateway (ADR-20261027090016 Limits), by plan.
 	AgentToolCallsPerRunMax = [4]int{0, 1_000, 5_000, 20_000}
 
+	// AgentPresetDefaultToolCalls is the tool-call budget of the presets'
+	// default capability policy (ADR-20261027090016 amendment 4 rollout
+	// step 7): a run whose seller set no policy calls its read-only tools
+	// without approval, so the default bounds how many it may make, below
+	// AgentToolCallsPerRunMax. A seller's own policy sets its own budget.
+	AgentPresetDefaultToolCalls = 100
+
 	// AgentRunToolCallIDMaxBytes bounds the gateway's ID of one tool call
 	// that apid admits for a run (ADR-20261027090016 amendment 4), as a
 	// stateless agent's tool call ID is bounded.
