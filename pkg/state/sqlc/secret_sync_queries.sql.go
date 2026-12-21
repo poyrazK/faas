@@ -24,7 +24,7 @@ WHERE s.id IN (
     LIMIT $4::integer
     FOR UPDATE SKIP LOCKED
 )
-RETURNING s.id, s.account_id, s.provider, s.source_ref, s.target_kind, s.app_id, s.scope, s.project_environment_id, s.key_prefix, s.only_keys, s.restart_on_change, s.token_sealed, s.webhook_secret_sealed, s.interval_seconds, s.status, s.applied_digest, s.last_error_code, s.last_changed_keys, s.last_run_at, s.last_success_at, s.failing_since, s.next_run_at, s.lease_owner, s.lease_until, s.created_by, s.created_at, s.updated_at, s.secret_group_id
+RETURNING s.id, s.account_id, s.provider, s.source_ref, s.target_kind, s.app_id, s.scope, s.project_environment_id, s.key_prefix, s.only_keys, s.restart_on_change, s.token_sealed, s.webhook_secret_sealed, s.interval_seconds, s.status, s.applied_digest, s.last_error_code, s.last_changed_keys, s.last_run_at, s.last_success_at, s.failing_since, s.next_run_at, s.lease_owner, s.lease_until, s.created_by, s.created_at, s.updated_at, s.secret_group_id, s.failure_notified_at
 `
 
 type ClaimDueSecretSyncsParams struct {
@@ -79,6 +79,7 @@ func (q *Queries) ClaimDueSecretSyncs(ctx context.Context, db DBTX, arg ClaimDue
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.SecretGroupID,
+			&i.FailureNotifiedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -96,7 +97,7 @@ UPDATE secret_syncs SET
     lease_until = $2::timestamptz
 WHERE account_id = $3::uuid AND id = $4::uuid
   AND (lease_until IS NULL OR lease_until <= $5::timestamptz)
-RETURNING id, account_id, provider, source_ref, target_kind, app_id, scope, project_environment_id, key_prefix, only_keys, restart_on_change, token_sealed, webhook_secret_sealed, interval_seconds, status, applied_digest, last_error_code, last_changed_keys, last_run_at, last_success_at, failing_since, next_run_at, lease_owner, lease_until, created_by, created_at, updated_at, secret_group_id
+RETURNING id, account_id, provider, source_ref, target_kind, app_id, scope, project_environment_id, key_prefix, only_keys, restart_on_change, token_sealed, webhook_secret_sealed, interval_seconds, status, applied_digest, last_error_code, last_changed_keys, last_run_at, last_success_at, failing_since, next_run_at, lease_owner, lease_until, created_by, created_at, updated_at, secret_group_id, failure_notified_at
 `
 
 type ClaimSecretSyncParams struct {
@@ -147,8 +148,31 @@ func (q *Queries) ClaimSecretSync(ctx context.Context, db DBTX, arg ClaimSecretS
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SecretGroupID,
+		&i.FailureNotifiedAt,
 	)
 	return i, err
+}
+
+const claimSecretSyncFailureNotice = `-- name: ClaimSecretSyncFailureNotice :execrows
+UPDATE secret_syncs SET failure_notified_at = $1::timestamptz
+WHERE id = $2::uuid AND failure_notified_at IS NULL
+  AND (status = 'disabled' OR (status = 'failing' AND failing_since <= $3::timestamptz))
+`
+
+type ClaimSecretSyncFailureNoticeParams struct {
+	At            pgtype.Timestamptz
+	ID            pgtype.UUID
+	FailingBefore pgtype.Timestamptz
+}
+
+// Claims the failure email so one apid sends it once; zero rows means it was
+// already claimed or the sync recovered.
+func (q *Queries) ClaimSecretSyncFailureNotice(ctx context.Context, db DBTX, arg ClaimSecretSyncFailureNoticeParams) (int64, error) {
+	result, err := db.Exec(ctx, claimSecretSyncFailureNotice, arg.At, arg.ID, arg.FailingBefore)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const claimSecretSyncKey = `-- name: ClaimSecretSyncKey :execrows
@@ -204,7 +228,7 @@ func (q *Queries) DeleteSecretSync(ctx context.Context, db DBTX, arg DeleteSecre
 }
 
 const getSecretSync = `-- name: GetSecretSync :one
-SELECT id, account_id, provider, source_ref, target_kind, app_id, scope, project_environment_id, key_prefix, only_keys, restart_on_change, token_sealed, webhook_secret_sealed, interval_seconds, status, applied_digest, last_error_code, last_changed_keys, last_run_at, last_success_at, failing_since, next_run_at, lease_owner, lease_until, created_by, created_at, updated_at, secret_group_id FROM secret_syncs
+SELECT id, account_id, provider, source_ref, target_kind, app_id, scope, project_environment_id, key_prefix, only_keys, restart_on_change, token_sealed, webhook_secret_sealed, interval_seconds, status, applied_digest, last_error_code, last_changed_keys, last_run_at, last_success_at, failing_since, next_run_at, lease_owner, lease_until, created_by, created_at, updated_at, secret_group_id, failure_notified_at FROM secret_syncs
 WHERE account_id = $1::uuid AND id = $2::uuid
 `
 
@@ -245,12 +269,13 @@ func (q *Queries) GetSecretSync(ctx context.Context, db DBTX, arg GetSecretSyncP
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SecretGroupID,
+		&i.FailureNotifiedAt,
 	)
 	return i, err
 }
 
 const getSecretSyncByID = `-- name: GetSecretSyncByID :one
-SELECT id, account_id, provider, source_ref, target_kind, app_id, scope, project_environment_id, key_prefix, only_keys, restart_on_change, token_sealed, webhook_secret_sealed, interval_seconds, status, applied_digest, last_error_code, last_changed_keys, last_run_at, last_success_at, failing_since, next_run_at, lease_owner, lease_until, created_by, created_at, updated_at, secret_group_id FROM secret_syncs WHERE id = $1::uuid
+SELECT id, account_id, provider, source_ref, target_kind, app_id, scope, project_environment_id, key_prefix, only_keys, restart_on_change, token_sealed, webhook_secret_sealed, interval_seconds, status, applied_digest, last_error_code, last_changed_keys, last_run_at, last_success_at, failing_since, next_run_at, lease_owner, lease_until, created_by, created_at, updated_at, secret_group_id, failure_notified_at FROM secret_syncs WHERE id = $1::uuid
 `
 
 // The unauthenticated provider webhook's lookup; the caller checks the
@@ -287,6 +312,7 @@ func (q *Queries) GetSecretSyncByID(ctx context.Context, db DBTX, id pgtype.UUID
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SecretGroupID,
+		&i.FailureNotifiedAt,
 	)
 	return i, err
 }
@@ -304,7 +330,7 @@ INSERT INTO secret_syncs (
     $11::boolean, $12::bytea,
     $13::integer, $14::uuid
 )
-RETURNING id, account_id, provider, source_ref, target_kind, app_id, scope, project_environment_id, key_prefix, only_keys, restart_on_change, token_sealed, webhook_secret_sealed, interval_seconds, status, applied_digest, last_error_code, last_changed_keys, last_run_at, last_success_at, failing_since, next_run_at, lease_owner, lease_until, created_by, created_at, updated_at, secret_group_id
+RETURNING id, account_id, provider, source_ref, target_kind, app_id, scope, project_environment_id, key_prefix, only_keys, restart_on_change, token_sealed, webhook_secret_sealed, interval_seconds, status, applied_digest, last_error_code, last_changed_keys, last_run_at, last_success_at, failing_since, next_run_at, lease_owner, lease_until, created_by, created_at, updated_at, secret_group_id, failure_notified_at
 `
 
 type InsertSecretSyncParams struct {
@@ -371,8 +397,77 @@ func (q *Queries) InsertSecretSync(ctx context.Context, db DBTX, arg InsertSecre
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SecretGroupID,
+		&i.FailureNotifiedAt,
 	)
 	return i, err
+}
+
+const listSecretSyncFailureNotices = `-- name: ListSecretSyncFailureNotices :many
+SELECT id, account_id, provider, source_ref, target_kind, app_id, scope, project_environment_id, key_prefix, only_keys, restart_on_change, token_sealed, webhook_secret_sealed, interval_seconds, status, applied_digest, last_error_code, last_changed_keys, last_run_at, last_success_at, failing_since, next_run_at, lease_owner, lease_until, created_by, created_at, updated_at, secret_group_id, failure_notified_at FROM secret_syncs
+WHERE failure_notified_at IS NULL
+  AND (status = 'disabled' OR (status = 'failing' AND failing_since <= $1::timestamptz))
+  AND id > $2::uuid
+ORDER BY id
+LIMIT $3::int
+`
+
+type ListSecretSyncFailureNoticesParams struct {
+	FailingBefore pgtype.Timestamptz
+	After         pgtype.UUID
+	PageLimit     int32
+}
+
+// Syncs whose owner is owed the one failure email (ADR-20261218082208 §6):
+// disabled, or failing since before failing_before, and not yet mailed for
+// this failure. Paged by id.
+func (q *Queries) ListSecretSyncFailureNotices(ctx context.Context, db DBTX, arg ListSecretSyncFailureNoticesParams) ([]SecretSync, error) {
+	rows, err := db.Query(ctx, listSecretSyncFailureNotices, arg.FailingBefore, arg.After, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SecretSync{}
+	for rows.Next() {
+		var i SecretSync
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Provider,
+			&i.SourceRef,
+			&i.TargetKind,
+			&i.AppID,
+			&i.Scope,
+			&i.ProjectEnvironmentID,
+			&i.KeyPrefix,
+			&i.OnlyKeys,
+			&i.RestartOnChange,
+			&i.TokenSealed,
+			&i.WebhookSecretSealed,
+			&i.IntervalSeconds,
+			&i.Status,
+			&i.AppliedDigest,
+			&i.LastErrorCode,
+			&i.LastChangedKeys,
+			&i.LastRunAt,
+			&i.LastSuccessAt,
+			&i.FailingSince,
+			&i.NextRunAt,
+			&i.LeaseOwner,
+			&i.LeaseUntil,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SecretGroupID,
+			&i.FailureNotifiedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listSecretSyncKeys = `-- name: ListSecretSyncKeys :many
@@ -400,7 +495,7 @@ func (q *Queries) ListSecretSyncKeys(ctx context.Context, db DBTX, syncID pgtype
 }
 
 const listSecretSyncs = `-- name: ListSecretSyncs :many
-SELECT id, account_id, provider, source_ref, target_kind, app_id, scope, project_environment_id, key_prefix, only_keys, restart_on_change, token_sealed, webhook_secret_sealed, interval_seconds, status, applied_digest, last_error_code, last_changed_keys, last_run_at, last_success_at, failing_since, next_run_at, lease_owner, lease_until, created_by, created_at, updated_at, secret_group_id FROM secret_syncs
+SELECT id, account_id, provider, source_ref, target_kind, app_id, scope, project_environment_id, key_prefix, only_keys, restart_on_change, token_sealed, webhook_secret_sealed, interval_seconds, status, applied_digest, last_error_code, last_changed_keys, last_run_at, last_success_at, failing_since, next_run_at, lease_owner, lease_until, created_by, created_at, updated_at, secret_group_id, failure_notified_at FROM secret_syncs
 WHERE account_id = $1::uuid
 ORDER BY created_at, id
 `
@@ -443,6 +538,7 @@ func (q *Queries) ListSecretSyncs(ctx context.Context, db DBTX, accountID pgtype
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.SecretGroupID,
+			&i.FailureNotifiedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -567,6 +663,7 @@ UPDATE secret_syncs SET
     last_run_at = $5::timestamptz,
     last_success_at = CASE WHEN $6::boolean THEN $5::timestamptz ELSE last_success_at END,
     failing_since = CASE WHEN $1::text = 'failing' THEN COALESCE(failing_since, $5::timestamptz) ELSE NULL END,
+    failure_notified_at = CASE WHEN $1::text IN ('failing', 'disabled') THEN failure_notified_at ELSE NULL END,
     next_run_at = $7::timestamptz,
     lease_owner = NULL,
     lease_until = NULL,
@@ -602,6 +699,22 @@ func (q *Queries) RecordSecretSyncRun(ctx context.Context, db DBTX, arg RecordSe
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const releaseSecretSyncFailureNotice = `-- name: ReleaseSecretSyncFailureNotice :exec
+UPDATE secret_syncs SET failure_notified_at = NULL
+WHERE id = $1::uuid AND failure_notified_at = $2::timestamptz
+`
+
+type ReleaseSecretSyncFailureNoticeParams struct {
+	ID pgtype.UUID
+	At pgtype.Timestamptz
+}
+
+// Gives a claim back after a failed send, so the next pass retries it.
+func (q *Queries) ReleaseSecretSyncFailureNotice(ctx context.Context, db DBTX, arg ReleaseSecretSyncFailureNoticeParams) error {
+	_, err := db.Exec(ctx, releaseSecretSyncFailureNotice, arg.ID, arg.At)
+	return err
 }
 
 const releaseSecretSyncKeys = `-- name: ReleaseSecretSyncKeys :exec
@@ -660,6 +773,7 @@ UPDATE secret_syncs SET
     token_sealed = $1::bytea,
     status = CASE WHEN status = 'disabled' THEN 'active' ELSE status END,
     next_run_at = CASE WHEN status = 'disabled' THEN now() ELSE next_run_at END,
+    failure_notified_at = CASE WHEN status = 'disabled' THEN NULL ELSE failure_notified_at END,
     updated_at = now()
 WHERE account_id = $2::uuid AND id = $3::uuid
 `

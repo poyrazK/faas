@@ -52,6 +52,7 @@ type SecretSync struct {
 	LastChangedKeys                    []string
 	LastRunAt, LastSuccessAt           time.Time // zero until the first run
 	FailingSince                       time.Time // zero unless failing
+	FailureNotifiedAt                  time.Time // zero until the failure email is claimed
 	NextRunAt                          time.Time
 	CreatedBy                          string
 	CreatedAt, UpdatedAt               time.Time
@@ -167,6 +168,29 @@ type SecretSyncStore interface {
 	// SecretSyncKeyOwners lists target's synced keys, sorted, with the
 	// sync that owns each; empty when none.
 	SecretSyncKeyOwners(ctx context.Context, target string) ([]SecretSyncKeyOwner, error)
+}
+
+// SecretSyncFailureNoticeStore claims the one email a sync's owner gets
+// when it is disabled or has been failing since before failingBefore
+// (ADR-20261218082208 §6). A run that succeeds, or a new token for a
+// disabled sync, clears the claim, so the next failure mails again.
+type SecretSyncFailureNoticeStore interface {
+	// ListSecretSyncFailureNotices pages, by id after after, the syncs owed
+	// the email and not yet claimed.
+	ListSecretSyncFailureNotices(ctx context.Context, failingBefore time.Time, after string, limit int) ([]SecretSync, error)
+	// ClaimSecretSyncFailureNotice is false when the email was already
+	// claimed or the sync is no longer owed it.
+	ClaimSecretSyncFailureNotice(ctx context.Context, id string, failingBefore, at time.Time) (bool, error)
+	// ReleaseSecretSyncFailureNotice gives back the claim made at at.
+	ReleaseSecretSyncFailureNotice(ctx context.Context, id string, at time.Time) error
+}
+
+// owedFailureNotice reports whether s is owed the failure email.
+func (s SecretSync) owedFailureNotice(failingBefore time.Time) bool {
+	if !s.FailureNotifiedAt.IsZero() {
+		return false
+	}
+	return s.Status == SecretSyncDisabled || s.Status == SecretSyncFailing && !s.FailingSince.After(failingBefore)
 }
 
 // SecretSyncKeyOwner is one synced key of a target: the sync that owns it
@@ -294,7 +318,7 @@ func (m *MemStore) SetSecretSyncToken(_ context.Context, accountID, id string, s
 	now := time.Now().UTC()
 	s.TokenSealed, s.UpdatedAt = slices.Clone(sealed), now
 	if s.Status == SecretSyncDisabled {
-		s.Status, s.NextRunAt = SecretSyncActive, now
+		s.Status, s.NextRunAt, s.FailureNotifiedAt = SecretSyncActive, now, time.Time{}
 	}
 	m.secretSyncs[id] = s
 	return nil
@@ -414,6 +438,9 @@ func (m *MemStore) RecordSecretSyncRun(_ context.Context, run SecretSyncRun) err
 	} else {
 		s.FailingSince = time.Time{}
 	}
+	if run.Status != SecretSyncFailing && run.Status != SecretSyncDisabled {
+		s.FailureNotifiedAt = time.Time{}
+	}
 	s.UpdatedAt = time.Now().UTC()
 	m.secretSyncs[run.SyncID] = s
 	if typ != "" {
@@ -507,4 +534,45 @@ func (m *MemStore) SecretSyncKeyOwners(_ context.Context, target string) ([]Secr
 	}
 	slices.SortFunc(out, func(a, b SecretSyncKeyOwner) int { return strings.Compare(a.Key, b.Key) })
 	return out, nil
+}
+
+func (m *MemStore) ListSecretSyncFailureNotices(_ context.Context, failingBefore time.Time, after string, limit int) ([]SecretSync, error) {
+	if limit < 1 {
+		return nil, ErrInvalidArgument
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []SecretSync{}
+	for id, s := range m.secretSyncs {
+		if id > after && s.owedFailureNotice(failingBefore) {
+			out = append(out, cloneSecretSync(s))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (m *MemStore) ClaimSecretSyncFailureNotice(_ context.Context, id string, failingBefore, at time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.secretSyncs[id]
+	if !ok || !s.owedFailureNotice(failingBefore) {
+		return false, nil
+	}
+	s.FailureNotifiedAt = at.UTC()
+	m.secretSyncs[id] = s
+	return true, nil
+}
+
+func (m *MemStore) ReleaseSecretSyncFailureNotice(_ context.Context, id string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s, ok := m.secretSyncs[id]; ok && s.FailureNotifiedAt.Equal(at.UTC()) {
+		s.FailureNotifiedAt = time.Time{}
+		m.secretSyncs[id] = s
+	}
+	return nil
 }

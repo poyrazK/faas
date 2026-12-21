@@ -210,3 +210,91 @@ func testSecretSyncWebhookSecret(t *testing.T, store secretSyncTestStore) {
 		}
 	}
 }
+
+func TestMemSecretSyncFailureNotice(t *testing.T) {
+	testSecretSyncFailureNotice(t, state.NewMemStore())
+}
+
+func TestPgSecretSyncFailureNotice(t *testing.T) {
+	store, _, _ := pgWithPool(t)
+	testSecretSyncFailureNotice(t, store)
+}
+
+// A sync failing past the cutoff, or disabled, is owed one email: one claim
+// wins, a release gives it back, and a run that succeeds clears it.
+func testSecretSyncFailureNotice(t *testing.T, store secretSyncTestStore) {
+	f := seedRuntimeAppEnv(t, store)
+	ctx := t.Context()
+	sync, err := store.CreateSecretSync(ctx, state.SecretSync{AccountID: f.account.ID, Provider: state.SecretSyncProviderDoppler,
+		SourceRef: "doppler:shop/prd", TargetKind: state.SecretSyncTargetApp, AppID: f.app.ID, Scope: "production",
+		OnlyKeys: []string{}, TokenSealed: []byte("sealed"), IntervalSeconds: 300}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().UTC().Truncate(time.Second)
+	run := func(status string, at time.Time) {
+		t.Helper()
+		if _, err := store.ClaimSecretSync(ctx, f.account.ID, sync.ID, "runner", at, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.RecordSecretSyncRun(ctx, state.SecretSyncRun{SyncID: sync.ID, LeaseOwner: "runner", Status: status,
+			ErrorCode:   map[bool]string{true: "", false: "provider_unavailable"}[status == state.SecretSyncActive],
+			ChangedKeys: []string{}, At: at, NextRunAt: at.Add(time.Minute), Succeeded: status == state.SecretSyncActive}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owed := func(before time.Time) int {
+		t.Helper()
+		list, err := store.ListSecretSyncFailureNotices(ctx, before, "", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(list)
+	}
+	run(state.SecretSyncFailing, start)
+	if n := owed(start.Add(-time.Hour)); n != 0 {
+		t.Fatalf("owed before the cutoff = %d", n)
+	}
+	cutoff := start.Add(time.Hour)
+	if n := owed(cutoff); n != 1 {
+		t.Fatalf("owed after the cutoff = %d", n)
+	}
+	at := start.Add(2 * time.Hour)
+	if ok, err := store.ClaimSecretSyncFailureNotice(ctx, sync.ID, cutoff, at); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	if ok, err := store.ClaimSecretSyncFailureNotice(ctx, sync.ID, cutoff, at.Add(time.Second)); err != nil || ok {
+		t.Fatalf("second claim = %v, %v", ok, err)
+	}
+	if n := owed(cutoff); n != 0 {
+		t.Fatalf("owed after the claim = %d", n)
+	}
+	run(state.SecretSyncFailing, start.Add(3*time.Hour)) // still failing: the claim holds
+	if n := owed(cutoff); n != 0 {
+		t.Fatalf("owed while still failing = %d", n)
+	}
+	if err := store.ReleaseSecretSyncFailureNotice(ctx, sync.ID, at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if n := owed(cutoff); n != 0 {
+		t.Fatalf("a release by another claim freed it: %d", n)
+	}
+	if err := store.ReleaseSecretSyncFailureNotice(ctx, sync.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	if n := owed(cutoff); n != 1 {
+		t.Fatalf("owed after the release = %d", n)
+	}
+	if ok, _ := store.ClaimSecretSyncFailureNotice(ctx, sync.ID, cutoff, at); !ok {
+		t.Fatal("reclaim failed")
+	}
+	run(state.SecretSyncActive, start.Add(4*time.Hour))
+	if got, _ := store.GetSecretSync(ctx, f.account.ID, sync.ID); !got.FailureNotifiedAt.IsZero() {
+		t.Fatalf("a success kept the claim: %v", got.FailureNotifiedAt)
+	}
+	// A disabled sync is owed the email whatever the cutoff.
+	run(state.SecretSyncDisabled, start.Add(5*time.Hour))
+	if n := owed(start.Add(-48 * time.Hour)); n != 1 {
+		t.Fatalf("disabled owed = %d", n)
+	}
+}

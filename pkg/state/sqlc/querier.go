@@ -936,6 +936,9 @@ type Querier interface {
 	// Leases one sync for a run asked for by hand, if its lease is free or
 	// expired. No row: missing, another owner's, or leased.
 	ClaimSecretSync(ctx context.Context, db DBTX, arg ClaimSecretSyncParams) (SecretSync, error)
+	// Claims the failure email so one apid sends it once; zero rows means it was
+	// already claimed or the sync recovered.
+	ClaimSecretSyncFailureNotice(ctx context.Context, db DBTX, arg ClaimSecretSyncFailureNoticeParams) (int64, error)
 	// Records that sync_id owns key in target. A key another sync owns in the
 	// same target is left alone: zero rows tells the caller.
 	ClaimSecretSyncKey(ctx context.Context, db DBTX, arg ClaimSecretSyncKeyParams) (int64, error)
@@ -5805,6 +5808,10 @@ type Querier interface {
 	ListSecretRotationPolicies(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListSecretRotationPoliciesRow, error)
 	// The weekly digest's owners (ADR-20261205144951 §5), paged by account ID.
 	ListSecretRotationPolicyOwners(ctx context.Context, db DBTX, arg ListSecretRotationPolicyOwnersParams) ([]pgtype.UUID, error)
+	// Syncs whose owner is owed the one failure email (ADR-20261218082208 §6):
+	// disabled, or failing since before failing_before, and not yet mailed for
+	// this failure. Paged by id.
+	ListSecretSyncFailureNotices(ctx context.Context, db DBTX, arg ListSecretSyncFailureNoticesParams) ([]SecretSync, error)
 	ListSecretSyncKeys(ctx context.Context, db DBTX, syncID pgtype.UUID) ([]string, error)
 	ListSecretSyncs(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]SecretSync, error)
 	// Durable lifecycle history is independent of request-telemetry retention.
@@ -9600,6 +9607,8 @@ type Querier interface {
 	ReleaseScheduledCachePreparationClaim(ctx context.Context, db DBTX, arg ReleaseScheduledCachePreparationClaimParams) error
 	// Gives a claim back after its send failed, so the next pass retries it.
 	ReleaseSecretRotationDigestNotice(ctx context.Context, db DBTX, arg ReleaseSecretRotationDigestNoticeParams) (int64, error)
+	// Gives a claim back after a failed send, so the next pass retries it.
+	ReleaseSecretSyncFailureNotice(ctx context.Context, db DBTX, arg ReleaseSecretSyncFailureNoticeParams) error
 	ReleaseSecretSyncKeys(ctx context.Context, db DBTX, arg ReleaseSecretSyncKeysParams) error
 	ReleaseUnownedNotification(ctx context.Context, db DBTX, arg ReleaseUnownedNotificationParams) (int64, error)
 	ReleaseWorkerCandidateOwner(ctx context.Context, db DBTX, arg ReleaseWorkerCandidateOwnerParams) (ReleaseWorkerCandidateOwnerRow, error)

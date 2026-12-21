@@ -22198,6 +22198,7 @@ type SecretSync struct {
 	CreatedAt            pgtype.Timestamptz
 	UpdatedAt            pgtype.Timestamptz
 	SecretGroupID        pgtype.UUID
+	FailureNotifiedAt    pgtype.Timestamptz
 }
 
 type SecretSyncKey struct {

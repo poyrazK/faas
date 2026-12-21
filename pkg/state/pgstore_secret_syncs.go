@@ -29,7 +29,8 @@ func secretSyncFromRow(r sqlc.SecretSync) SecretSync {
 		LastChangedKeys: slices.Clone(r.LastChangedKeys),
 		LastRunAt:       timestamptzToTime(r.LastRunAt), LastSuccessAt: timestamptzToTime(r.LastSuccessAt),
 		FailingSince: timestamptzToTime(r.FailingSince), NextRunAt: timestamptzToTime(r.NextRunAt),
-		CreatedBy: pgUUIDString(r.CreatedBy), CreatedAt: timestamptzToTime(r.CreatedAt), UpdatedAt: timestamptzToTime(r.UpdatedAt),
+		FailureNotifiedAt: timestamptzToTime(r.FailureNotifiedAt),
+		CreatedBy:         pgUUIDString(r.CreatedBy), CreatedAt: timestamptzToTime(r.CreatedAt), UpdatedAt: timestamptzToTime(r.UpdatedAt),
 	}
 }
 
@@ -322,4 +323,46 @@ func secretSyncRows(n int64, err error) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (s *PgStore) ListSecretSyncFailureNotices(ctx context.Context, failingBefore time.Time, after string, limit int) ([]SecretSync, error) {
+	if limit < 1 {
+		return nil, ErrInvalidArgument
+	}
+	if after == "" {
+		after = "00000000-0000-0000-0000-000000000000"
+	}
+	if !validUUID(after) {
+		return nil, ErrInvalidArgument
+	}
+	rows, err := sqlc.New().ListSecretSyncFailureNotices(ctx, s.pool, sqlc.ListSecretSyncFailureNoticesParams{
+		FailingBefore: secretSyncTime(failingBefore), After: mustPgUUID(after), PageLimit: int32(limit)})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make([]SecretSync, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, secretSyncFromRow(r))
+	}
+	return out, nil
+}
+
+func (s *PgStore) ClaimSecretSyncFailureNotice(ctx context.Context, id string, failingBefore, at time.Time) (bool, error) {
+	if !validUUID(id) {
+		return false, nil
+	}
+	n, err := sqlc.New().ClaimSecretSyncFailureNotice(ctx, s.pool, sqlc.ClaimSecretSyncFailureNoticeParams{
+		At: secretSyncTime(at), ID: mustPgUUID(id), FailingBefore: secretSyncTime(failingBefore)})
+	if err != nil {
+		return false, mapErr(err)
+	}
+	return n == 1, nil
+}
+
+func (s *PgStore) ReleaseSecretSyncFailureNotice(ctx context.Context, id string, at time.Time) error {
+	if !validUUID(id) {
+		return nil
+	}
+	return mapErr(sqlc.New().ReleaseSecretSyncFailureNotice(ctx, s.pool, sqlc.ReleaseSecretSyncFailureNoticeParams{
+		ID: mustPgUUID(id), At: secretSyncTime(at)}))
 }
