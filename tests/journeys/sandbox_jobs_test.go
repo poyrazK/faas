@@ -129,7 +129,7 @@ func (j *sandboxJobsJourney) runJob(t *testing.T, path string, detach bool) sand
 // or the job option under test.
 func (j *sandboxJobsJourney) skipUnoffered(t *testing.T, res cliResult) {
 	t.Helper()
-	switch code := res.problemCode(); {
+	switch code := jobProblemCode(res); {
 	case code == "sandbox_unsupported":
 		t.Skipf("this sandbox job option is not offered here: %s", res.problem())
 	case code == "capacity" && strings.Contains(res.problem(), "jobs"):
@@ -335,9 +335,9 @@ func (j *sandboxJobsJourney) secretEnvironment(t *testing.T) string {
 	return ""
 }
 
-// jobProblemCode is the problem code of a refused sandbox job run. The CLI
-// prints the source snapshot and recovery key to stderr before the problem,
-// so the problem is stderr's last line, not all of it.
+// jobProblemCode is the problem code of a refused sandbox job command. A job
+// run prints the source snapshot and recovery key to stderr before the
+// problem, so the problem is stderr's last line, not all of it.
 func jobProblemCode(res cliResult) string {
 	if code := res.problemCode(); code != "" {
 		return code
