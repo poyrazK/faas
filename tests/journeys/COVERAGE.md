@@ -44,6 +44,16 @@ scenario tests turned off), `passing_run` (a warm real-VM run of the probe repor
 restored profiles, services, chaos, managed PostgreSQL and buckets, suites
 and the contained rehearsal features.
 
+The customer health score (ADR-20261220191127, internal behind
+`customer-health`) has `TestCustomerHealth` (full tier; skips while
+`customer-360` or `customer-health` is hidden): `customer_exists` (a stable
+`e2e-customer-health` tenant), `overview_carries_health_score` (score 0..100,
+band, reasons, trend), `ranking_sorts_by_health` (`api tenant ranking list
+--sort health`: lowest first, unscored last), `tenant_token`
+(`platform_tenant:health:read`), `customer_reads_own_score` (no margin, no
+trend) and `other_scope_is_refused`. The hourly pass and its events are not
+driven by the journey; unit and store tests cover them.
+
 Customer 360 (ADR-20261209093623, internal behind `customer-360`) has
 `TestCustomer360` (full tier; skips while `customer-360`, `issues` or
 `issue-ingest` is hidden): `customer_added` (a stable `e2e-customer-360`
