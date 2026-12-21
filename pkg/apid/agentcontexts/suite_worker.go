@@ -74,6 +74,19 @@ type SuiteWorker struct {
 	Sessions SuiteSessions
 	Log      *slog.Logger
 	Owner    string
+	// StepDelay is the pause before a trial's next step; zero means
+	// suiteStepDelay, a negative value none (tests).
+	StepDelay time.Duration
+}
+
+func (w *SuiteWorker) delaySeconds() int {
+	switch {
+	case w.StepDelay < 0:
+		return 0
+	case w.StepDelay == 0:
+		return int(suiteStepDelay / time.Second)
+	}
+	return int(w.StepDelay / time.Second)
 }
 
 // Run steps trials until ctx ends: every due trial, then a pause.
@@ -130,7 +143,7 @@ func (w *SuiteWorker) Step(ctx context.Context) error {
 	if finished {
 		return w.Store.FinishSuiteTrial(saveCtx, t)
 	}
-	return w.Store.SaveSuiteTrial(saveCtx, t, int(suiteStepDelay/time.Second))
+	return w.Store.SaveSuiteTrial(saveCtx, t, w.delaySeconds())
 }
 
 // fail ends a trial as an error; its session, if it has one, is closed

@@ -205,8 +205,9 @@ func (h *Handler) createFromCheckpoint(w http.ResponseWriter, r *http.Request, a
 
 // CheckpointStartable says whether the caller may start sessions from the
 // checkpoint ref now: the feature is on for the account, the checkpoint is
-// ready and its linked app's access is the caller's. Context suites
-// (ADR-20261218233807 §7.3) check it before recording a suite.
+// ready, its linked app's access is the caller's and the calling key is
+// within its budget. Context suites (ADR-20261218233807 §7.3) check it
+// before recording a suite.
 func (h *Handler) CheckpointStartable(r *http.Request, acct state.Account, ref string) *api.Problem {
 	store, ok := h.Store.(CheckpointStore)
 	if !ok || !h.Persistent || !h.Checkpoints {
@@ -224,7 +225,9 @@ func (h *Handler) CheckpointStartable(r *http.Request, acct state.Account, ref s
 	case k.State != agentstore.SandboxCheckpointReady:
 		return api.ErrSandboxCheckpointNotReady(ref, k.State)
 	}
-	return nil
+	// The trials' sessions are started later by a worker, without the
+	// caller's key; an agent key at its budget starts none now.
+	return h.budgetGate(r.Context(), acct)
 }
 
 // startCheckpoint admits sessions from the checkpoint ref against the plan:
