@@ -239,7 +239,10 @@ builds. A caller that lists every project app in the environment includes it;
 `POST /v1/projects/{slug}/environments/{environment}/release-sets` already
 requires a deployment for each. A fallback or rollback leaves
 pending rows alone, and its full-membership check skips pending apps that
-are not in the fallback. An adopted app that the compose file does not name
+are not in the fallback. Every fallback check, including a first release's
+and a promotion's, does the same. A GitOps workload-graph activation and a
+staged release (`release stage`) leave out a pending app that the graph or
+the stage manifest does not name. An adopted app that the compose file does not name
 stays pending and keeps serving its own deployment.
 
 `project_add_app_managed_enabled` (hot runtime key, Feature flags, default

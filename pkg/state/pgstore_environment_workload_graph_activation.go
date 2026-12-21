@@ -316,6 +316,11 @@ func environmentGitOpsReleaseMembersTx(ctx context.Context, tx pgx.Tx, source En
 		return nil, nil, 0, mapErr(err)
 	}
 	rows.Close()
+	// A pending member the graph does not name keeps serving on its own
+	// (ADR-20261219113705 amendment 3).
+	if apps, _, err = skipPendingMembers(ctx, tx, source.ProjectID, source.EnvironmentSlug, apps, func(a appRow) string { return a.id }, candidateTargets); err != nil {
+		return nil, nil, 0, err
+	}
 	if len(apps) > api.ProjectReleaseSetMaxMembers {
 		return nil, nil, 0, ErrConflict
 	}

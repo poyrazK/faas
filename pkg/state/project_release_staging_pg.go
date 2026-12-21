@@ -34,6 +34,11 @@ func releaseStageSnapshotPG(ctx context.Context, db sqlc.DBTX, account, project,
 		return out, err
 	}
 	out.Apps = slices.DeleteFunc(out.Apps, func(app App) bool { return !slices.Contains(members, app.ID) })
+	if IsProductionScope(scope) {
+		if out.Pending, err = pendingProjectMembersTx(ctx, db, project); err != nil {
+			return out, err
+		}
+	}
 	if source != "" {
 		raw, err := sqlc.New().CheckedRollbackSourceForShare(ctx, db, sqlc.CheckedRollbackSourceForShareParams{ID: mustPgUUID(source), AccountID: mustPgUUID(account), ProjectID: mustPgUUID(project), Environment: scope})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -97,6 +102,7 @@ func stageProjectReleasePG(ctx context.Context, tx pgx.Tx, account, project stri
 	if err != nil {
 		return stage, snapshot, err
 	}
+	snapshot.Apps = snapshot.stagedApps(request.Manifest)
 	for _, app := range snapshot.Apps {
 		id := request.Manifest.Deployments[app.Slug]
 		if err := requireDeploymentLayerArtifactsTx(ctx, tx, id); err != nil {

@@ -113,4 +113,34 @@ func projectPendingMembers(t *testing.T, store state.Store) {
 	if err := publish(apiMember); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("release leaving out the joined web = %v, want ErrConflict", err)
 	}
+
+	// A repository-linked project manages its apps before its first release.
+	// That release's fallback check covers a pending app only when the
+	// caller names it, on both stores.
+	linked, err := store.CreateProject(ctx, state.Project{AccountID: acct.ID, OrgID: org.ID, Slug: "pending-linked", RepoFullName: "acme/pending-linked"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	core, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, OrgID: org.ID, ProjectID: linked.ID, Slug: "pending-core", WorkloadName: "pending-core", RAMMB: 256, Manifest: pinned})
+	if err != nil {
+		t.Fatal(err)
+	}
+	coreMember := state.ProjectReleaseMember{AppID: core.ID, DeploymentID: liveProduction(core).ID}
+	worker, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, OrgID: org.ID, Slug: "pending-worker", RAMMB: 256, Manifest: pinned})
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerMember := state.ProjectReleaseMember{AppID: worker.ID, DeploymentID: liveProduction(worker).ID}
+	if _, err := adder.AddAppToProject(managed, state.ProjectAppAddition{AccountID: acct.ID, OrgID: org.ID, ProjectID: linked.ID, AppID: worker.ID}); err != nil {
+		t.Fatalf("add to a repository-linked project: %v", err)
+	}
+	guarded := store.(state.ProjectReleaseSetPromotionStore)
+	if _, err := guarded.PublishProjectReleaseSetIfActive(ctx, acct.ID, linked.ID, "production", "", []state.ProjectReleaseMember{coreMember}, 60,
+		[]state.ProjectReleaseMember{coreMember, workerMember}); err != nil {
+		t.Fatalf("first release including the pending worker, fallback without it: %v", err)
+	}
+	got, err := pending.ProjectPendingMembers(ctx, linked.ID)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("pending members after the first release = %v %v, want none", got, err)
+	}
 }

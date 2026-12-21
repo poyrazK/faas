@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 type managedProjectAdditionsKey struct{}
@@ -41,7 +42,7 @@ func insertPendingProjectMemberTx(ctx context.Context, tx pgx.Tx, app App, sourc
 }
 
 // pendingProjectMembersTx lists the project's pending members.
-func pendingProjectMembersTx(ctx context.Context, tx pgx.Tx, projectID string) (map[string]bool, error) {
+func pendingProjectMembersTx(ctx context.Context, tx sqlc.DBTX, projectID string) (map[string]bool, error) {
 	rows, err := tx.Query(ctx, `select app_id::text from project_pending_members where project_id = $1`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("state: read pending project members: %w", err)
@@ -83,6 +84,19 @@ func skipPendingMembers[T any](ctx context.Context, tx pgx.Tx, projectID, enviro
 		kept = append(kept, app)
 	}
 	return kept, joined, nil
+}
+
+// skipPendingFallbackApps drops pending members the expected fallback leaves
+// out from the apps a fallback check requires: they serve on their own and
+// were never in a release. MemStore's validateProjectReleaseFallbackLocked
+// does the same.
+func skipPendingFallbackApps(ctx context.Context, tx pgx.Tx, projectID, environment string, appIDs []string, fallback []ProjectReleaseMember) ([]string, error) {
+	members := make(map[string]string, len(fallback))
+	for _, member := range fallback {
+		members[member.AppID] = member.DeploymentID
+	}
+	kept, _, err := skipPendingMembers(ctx, tx, projectID, environment, appIDs, func(id string) string { return id }, members)
+	return kept, err
 }
 
 func clearPendingMembersTx(ctx context.Context, tx pgx.Tx, appIDs []string) error {
