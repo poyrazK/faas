@@ -13,5 +13,9 @@ export type FirstGitPreviewPlanRequest = {
   repository_url?: string;
   source_root?: string;
   check_path?: string;
+  /**
+   * Start command to pin after a plan was refused with start_command_required. It becomes the app's start command.
+   */
+  start_command?: string;
 };
 

@@ -163,7 +163,7 @@ func runDedupeKey(grant CallbackToken, callID string) string {
 // is idempotent, so two passes over one run publish it once.
 func (h *Handler) RunRunCallbacks(ctx context.Context) {
 	memory := h.memoryStore()
-	if (h.RunCallbacks == nil && h.TaskCallbacks == nil && h.PipelineCallbacks == nil && h.SandboxTasks == nil && h.BrowserSessions == nil && h.EventSubscriptions == nil && h.handoffStore() == nil && h.inputStore() == nil && h.lockStore() == nil && memory == nil && h.WorkQueues == nil) || !h.callbacksConfigured() {
+	if (h.RunCallbacks == nil && h.TaskCallbacks == nil && h.PipelineCallbacks == nil && h.SandboxTasks == nil && h.BrowserSessions == nil && h.EventSubscriptions == nil && h.handoffStore() == nil && h.inputStore() == nil && h.lockStore() == nil && memory == nil && h.WorkQueues == nil && h.DeliverMCP == nil && h.ApprovalInbox == nil) || !h.callbacksConfigured() {
 		return
 	}
 	if h.BrowserSessions != nil {
@@ -202,6 +202,12 @@ func (h *Handler) RunRunCallbacks(ctx context.Context) {
 		}
 		if _, err := h.DeliverLocks(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
 			h.Log.Warn("agent lock delivery", "err", err)
+		}
+		if err := h.DeliverMCPNotifications(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
+			h.Log.Warn("agent MCP notifications", "err", err)
+		}
+		if err := h.DeliverHostedApprovalWatches(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
+			h.Log.Warn("hosted approval notices", "err", err)
 		}
 		if _, err := h.DeliverInputs(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
 			h.Log.Warn("human input delivery", "err", err)

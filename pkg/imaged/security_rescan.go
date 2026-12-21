@@ -41,11 +41,17 @@ func (l *Loop) reconcileSecurityScans(ctx context.Context, now time.Time, every 
 		l.log.Warn("imaged: list deployments for security re-scan", "err", err)
 		return
 	}
+	live := make(map[string]struct{}, len(deployments))
+	for _, dep := range deployments {
+		live[dep.ID] = struct{}{}
+	}
+	l.rescanBackoff.keep(live)
 	due := deployments[:0]
 	for _, dep := range deployments {
 		// A deployment whose deferred deploy scan is still queued or
 		// running here has no scan yet; that scan will stamp it.
-		if dep.Status == state.DeployLive && strings.TrimSpace(dep.ImageDigest) != "" && securityScanDue(dep, now.UTC(), every) && !l.handler.deferredScans.running(dep.ID) {
+		if dep.Status == state.DeployLive && strings.TrimSpace(dep.ImageDigest) != "" && securityScanDue(dep, now.UTC(), every) &&
+			!l.handler.deferredScans.running(dep.ID) && !l.rescanBackoff.waiting(dep.ID, now) {
 			due = append(due, dep)
 		}
 	}
@@ -63,13 +69,15 @@ func (l *Loop) reconcileSecurityScans(ctx context.Context, now time.Time, every 
 		if app.Status != state.AppActive {
 			continue
 		}
-		l.rescanLiveDeployment(ctx, app, dep)
+		l.rescanBackoff.record(dep.ID, l.rescanLiveDeployment(ctx, app, dep), now, every)
 	}
 }
 
-func (l *Loop) rescanLiveDeployment(ctx context.Context, app state.App, dep state.Deployment) {
+// rescanLiveDeployment rescans one live deployment and reports whether the
+// scan ran; false means it could not, and says nothing about the image.
+func (l *Loop) rescanLiveDeployment(ctx context.Context, app state.App, dep state.Deployment) bool {
 	if l.rescanProducedRuntime(ctx, app, dep) {
-		return
+		return true
 	}
 	if l.handler.scanEvidenceCurrent(ctx, dep) {
 		// The skip must renew the evidence, or the enforce lease, which
@@ -77,7 +85,7 @@ func (l *Loop) rescanLiveDeployment(ctx context.Context, app state.App, dep stat
 		// once the database has gone unchanged for a lease (bug hunt
 		// 2026-10-28 B33).
 		l.renewScanEvidence(ctx, dep)
-		return
+		return true
 	}
 	previousStatus := dep.ScanStatus
 	previous := decodeScanEvidence(dep.ScanResult)
@@ -88,22 +96,22 @@ func (l *Loop) rescanLiveDeployment(ctx context.Context, app state.App, dep stat
 		// deployment, so one OOM-killed Grype or a bad database update took
 		// every enforce app on the node offline (bug hunt 2026-10-28 H84).
 		// The last complete evidence stays in place, the deployment stays
-		// due and is retried on the next sweep, and the evidence lease
+		// due and is retried on later sweeps (rescanBackoff), and the evidence lease
 		// decides if no retry succeeds.
 		l.log.Warn("imaged: security re-scan could not run; keeping the last evidence", "deployment", dep.ID, "app", app.Slug, "err", scanErr)
-		return
+		return false
 	}
 	if ctx.Err() != nil {
-		return
+		return true
 	}
 	current, readErr := l.store.DeploymentByID(ctx, dep.ID)
 	if readErr != nil {
 		l.log.Warn("imaged: read security re-scan result", "deployment", dep.ID, "err", readErr)
-		return
+		return true
 	}
 	currentResult := decodeScanEvidence(current.ScanResult)
 	if app.SecurityPolicy != api.AppSecurityPolicyEnforce || !securityScanNeedsQuarantine(current.ScanStatus, currentResult) {
-		return
+		return true
 	}
 	if securityScanRegression(previousStatus, previous, current.ScanStatus, currentResult) {
 		if auditErr := l.appendSecurityScanRegression(ctx, app, dep, previousStatus, previous, current.ScanStatus, currentResult); auditErr != nil {
@@ -113,6 +121,7 @@ func (l *Loop) rescanLiveDeployment(ctx context.Context, app state.App, dep stat
 	if quarantineErr := l.quarantineSecurityRegression(ctx, app, dep); quarantineErr != nil {
 		l.log.Warn("imaged: quarantine security regression", "deployment", dep.ID, "app", app.ID, "err", quarantineErr)
 	}
+	return true
 }
 
 type scanEvidenceRenewer interface {

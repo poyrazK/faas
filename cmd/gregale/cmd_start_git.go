@@ -26,10 +26,10 @@ func cmdGitRecovery(command string, args []string) int {
 	if command == "resume" && fs.NArg() == 0 {
 		return cmdResumeUnfinished()
 	}
-	return runGitStart(fs.Arg(0), "", "", command)
+	return runGitStart(fs.Arg(0), "", "", "", command)
 }
 
-func runGitStart(raw, root, path, command string) (code int) {
+func runGitStart(raw, root, path, start, command string) (code int) {
 	promote := command == "promote"
 	resume := command != "start"
 	releaseURL := ""
@@ -46,7 +46,7 @@ func runGitStart(raw, root, path, command string) (code int) {
 			return printErr("Invalid GitHub source", err)
 		}
 	}
-	input.SourceRoot, input.CheckPath = root, path
+	input.SourceRoot, input.CheckPath, input.StartCommand = root, path, start
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	defer func() {
@@ -116,13 +116,27 @@ func runGitStart(raw, root, path, command string) (code int) {
 		}
 	} else {
 		review, err = r.client.PlanFirstGitPreview(ctx, input)
+		replan := firstGitReplan{base: "gregale start", checkPath: path, root: root, start: start, source: raw}
 		if candidates := firstGitWorkloadCandidates(err); len(candidates) != 0 && input.SourceRoot == "" && !jsonOutput {
 			if !interactive {
 				code := printErr("Choose an app directory", err)
-				renderFirstGitCandidates(osStderr, candidates, "gregale start", path, raw)
+				renderFirstGitCandidates(osStderr, candidates, replan)
 				return code
 			}
 			input.SourceRoot, err = r.chooseFirstGitCandidate(ctx, candidates)
+			if err != nil {
+				return startInputExit(err)
+			}
+			replan.root = input.SourceRoot
+			review, err = r.client.PlanFirstGitPreview(ctx, input)
+		}
+		if suggestion, required := firstGitStartRequired(err); required && input.StartCommand == "" && !jsonOutput {
+			if !interactive {
+				code := printErr("Confirm a start command", err)
+				renderFirstGitStartRequired(osStderr, suggestion, replan)
+				return code
+			}
+			input.StartCommand, err = r.confirmFirstGitStartCommand(ctx, suggestion)
 			if err != nil {
 				return startInputExit(err)
 			}
@@ -173,7 +187,7 @@ func (r *startRunner) continueGitStart(review api.FirstGitPreview, interactive b
 	if interactive {
 		_, _ = fmt.Fprintf(osStdout, "Private preview · %s @ %s\n%s · root %q · GET %q\n", source, review.CommitSHA, firstGitFrameworkLabel(review.Framework), review.SourceRoot, review.CheckPath)
 		if review.StartCommand != "" {
-			_, _ = fmt.Fprintf(osStdout, "Start %q\n", review.StartCommand)
+			_, _ = fmt.Fprintf(osStdout, "Start %q%s\n", review.StartCommand, firstGitPinnedNote(review))
 		}
 		if q := review.Quota; q != nil {
 			_, _ = fmt.Fprintf(osStdout, "Available slots · %d app, %d developer preview\n", q.AppSlotsAvailable, q.DeveloperSlotsAvailable)

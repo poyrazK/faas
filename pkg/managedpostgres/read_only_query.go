@@ -38,6 +38,7 @@ const (
 type ReadOnlyQueryRequest struct {
 	ProviderResourceID string
 	SQL                string
+	Args               []any
 	MaxRows            int
 	MaxBytes           int
 	Arguments          []string
@@ -93,6 +94,16 @@ type SchemaReader interface {
 	ReadSchema(context.Context, string) (ReadOnlyQueryResult, error)
 }
 
+// RelationSchemaReader reads the fixed public catalog for a single relation.
+type RelationSchemaReader interface {
+	ReadRelationSchema(context.Context, string, string) (ReadOnlyQueryResult, error)
+}
+
+// MigrationSchemaReader reads the fixed schema and table identity catalog.
+type MigrationSchemaReader interface {
+	ReadMigrationSchema(context.Context, string) (ReadOnlyQueryResult, error)
+}
+
 func (s *Service) PreviewDataAPICatalog(ctx context.Context, database Database) (ReadOnlyQueryResult, error) {
 	return s.readFixedCatalog(ctx, database, api.DataAPICatalogPreviewSQL, func(provider Provider) fixedCatalogRead {
 		if p, ok := provider.(DataAPICatalogPreviewer); ok {
@@ -111,9 +122,35 @@ func (s *Service) ReadSchema(ctx context.Context, database Database) (ReadOnlyQu
 	})
 }
 
+func (s *Service) ReadRelationSchema(ctx context.Context, database Database, relation string) (ReadOnlyQueryResult, error) {
+	if relation == "" || len(relation) > 63 || strings.ContainsRune(relation, 0) {
+		return ReadOnlyQueryResult{}, ErrInvalid
+	}
+	return s.readFixedCatalog(ctx, database, api.ManagedPostgresRelationSchemaSQL, func(provider Provider) fixedCatalogRead {
+		p, ok := provider.(RelationSchemaReader)
+		if !ok {
+			return nil
+		}
+		return func(ctx context.Context, resource string) (ReadOnlyQueryResult, error) {
+			return p.ReadRelationSchema(ctx, resource, relation)
+		}
+	}, relation)
+}
+
+// ReadMigrationSchema uses the active data resource and captures the table
+// identities needed to review and subsequently guard a migration.
+func (s *Service) ReadMigrationSchema(ctx context.Context, database Database) (ReadOnlyQueryResult, error) {
+	return s.readFixedCatalog(ctx, database, api.ManagedPostgresMigrationSchemaSQL, func(provider Provider) fixedCatalogRead {
+		if p, ok := provider.(MigrationSchemaReader); ok {
+			return p.ReadMigrationSchema
+		}
+		return nil
+	})
+}
+
 type fixedCatalogRead func(context.Context, string) (ReadOnlyQueryResult, error)
 
-func (s *Service) readFixedCatalog(ctx context.Context, database Database, sql string, fixedReader func(Provider) fixedCatalogRead) (ReadOnlyQueryResult, error) {
+func (s *Service) readFixedCatalog(ctx context.Context, database Database, sql string, fixedReader func(Provider) fixedCatalogRead, args ...any) (ReadOnlyQueryResult, error) {
 	if database.State != StateReady || database.ProviderResourceID == "" {
 		return ReadOnlyQueryResult{}, ErrNotReady
 	}
@@ -140,7 +177,7 @@ func (s *Service) readFixedCatalog(ctx context.Context, database Database, sql s
 	if read != nil {
 		result, err = read(callCtx, databaseDataResource(database))
 	} else {
-		result, err = query.QueryReadOnly(callCtx, ReadOnlyQueryRequest{ProviderResourceID: databaseDataResource(database), SQL: sql, MaxRows: QueryMaxRows, MaxBytes: QueryMaxValueBytes})
+		result, err = query.QueryReadOnly(callCtx, ReadOnlyQueryRequest{ProviderResourceID: databaseDataResource(database), SQL: sql, Args: args, MaxRows: QueryMaxRows, MaxBytes: QueryMaxValueBytes})
 	}
 	result.Duration = time.Since(started)
 	return result, err
