@@ -1,6 +1,6 @@
 # ADR-149 · Prepare unused network namespaces before a wake
 
-- **Status:** accepted; on by default since 2026-10-12; spare lifetime amended 2026-10-17 (amendments below)
+- **Status:** accepted; on by default since 2026-10-12; spare lifetime amended 2026-10-17; sandbox sessions amended 2026-12-21 (amendments below)
 - **Date:** 2026-09-05
 - **Amends:** spec §6.2 resource allocation timing and §7 network setup timing.
 - **Decision:** vmmd may hold a bounded cache of fresh network namespaces which
@@ -62,6 +62,30 @@
   [ADR-460](460-prepared-network-policy-retention.md) proposes preserving fresh
   spares for other exact policies within the same global capacity, replacing
   only one oldest spare when a new target policy is absent from a full pool.
+- **Sandbox sessions (amended 2026-12-21):** registries- and web-mode
+  sandbox sessions without per-session egress rule sets may claim prepared
+  networks, behind the vmmd switch `prepared_sandbox_networks`
+  (`FAAS_PREPARED_SANDBOX_NETWORKS`, default off; Ansible
+  `vmmd_prepared_sandbox_networks`). Before this every sandbox session built
+  its namespace inline: 0 of 118 networked session wakes on bhs-3 hit the
+  cache while apps hit about half, and on prod (14 days, 222 cold starts) a
+  registries session started in 357 ms p50 against 252 ms with no network,
+  vmmd's host wake 84 ms against 23 ms. A sandbox policy adds the session's
+  mode and plan (which fix its egress ports, guarded guest MAC, DNS gate and
+  connection limits, ADR-20261027090013 §6/§10 and ADR-20261112121456 §2)
+  and the IPv6 decision Wake makes for it; the spare is rendered by the same
+  functions Wake uses, so the complete-config check still decides reuse.
+  Agent-tunnel, broker and dedicated-address rules are host rules keyed by
+  the lease and are installed after the claim, as before. Web sessions with
+  allow/deny rule sets, sessions without a network, execution and agent-run
+  VMs, quarantined forks and nodes with the DNS gate off use ordinary setup.
+  Sandbox and application spares share the existing capacity under
+  ADR-460's retention: the most recent policy is the refill target and a
+  full pool replaces only its oldest spare. Prod sessions arrive in bursts:
+  78% of registries and 64% of web cold starts (14 days) followed the
+  previous start of the same mode on the same node within 30 minutes, the
+  refresh age within which a spare stays claimable. Turning the switch on is
+  the owner's decision after a measured comparison.
 - **Bridge identity:** Enabling the cache pins the bridge's current MAC address
   without changing its value. Automatic MAC selection from newly attached
   veth ports can invalidate running namespaces' cached gateway MACs. A first

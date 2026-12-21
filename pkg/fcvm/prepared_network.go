@@ -69,6 +69,7 @@ type preparedNetworkPool struct {
 	ready    []preparedNetworkEntry
 	retired  []preparedNetworkEntry // failed teardown; retain the slot until removal succeeds
 	closed   bool
+	claimed  int // successful claims, for diagnostics
 	// refillDelay settles a wake-triggered refill; zero refills at once.
 	refillDelay time.Duration
 	// Injected only by tests; production uses the native namespace binding.
@@ -276,6 +277,9 @@ func (p *preparedNetworkPool) claim(instance string, policy preparedNetworkPolic
 		p.discard(*entry)
 		return nil
 	}
+	p.mu.Lock()
+	p.claimed++
+	p.mu.Unlock()
 	return entry
 }
 
