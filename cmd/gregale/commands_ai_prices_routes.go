@@ -257,7 +257,7 @@ func parseAIPriceSpec(spec string) (api.OutboundAIPriceEntry, error) {
 	return entry, nil
 }
 
-const aiRoutesUsage = "usage: gregale ai routes <list|create|set|rm|canary|stats> ... (targets as <integration-id>[:<model>])"
+const aiRoutesUsage = "usage: gregale ai routes <list|create|set|rm|canary|compare|stats> ... (targets as <integration-id>[:<model>])"
 
 func cmdAIRoutes(args []string) int {
 	if len(args) == 0 {
@@ -276,6 +276,8 @@ func cmdAIRoutes(args []string) int {
 		return cmdAIRoutesSet(client, args[1:])
 	case "canary":
 		return cmdAIRoutesCanary(client, args[1:])
+	case "compare":
+		return cmdAIRoutesCompare(client, args[1:])
 	case "stats":
 		return cmdAIRoutesStats(client, args[1:])
 	case "rm":

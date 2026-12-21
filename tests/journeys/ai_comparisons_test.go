@@ -1,6 +1,7 @@
 package journeys
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -10,10 +11,9 @@ import (
 type aiComparisonsJourney struct {
 	tg           *target
 	key          string
-	provider     string // the shared probe's base URL, both integrations' origin
+	stack        *aiStack // the integrations and the route, removed on cleanup
 	baseline     string
 	candidate    string
-	integrations []string // every integration made, for cleanup
 	route        string
 	quote        string
 	comparison   string
@@ -27,10 +27,11 @@ var aiComparisonFixtures = []string{"Say hello to a new customer.", "Thank a cus
 // TestAIModelComparisons is a customer's model comparison journey (ADR
 // 20261217151500, dark behind ai_gateway_model_comparisons): two AI
 // integrations on the run's shared probe (an OpenAI-compatible stand-in) are
-// priced and put on one route; the customer previews a comparison of the
-// route's second target against its first on two text fixtures, approves
-// the quote, waits for the worker's verdict, starts a 5% canary from the
-// passing comparison and stops it. The stand-in answers the judge with a
+// priced and put on one route; with `gregale ai routes compare` the customer
+// previews a comparison of the route's second target against its first on
+// two text fixtures, approves the quote and reads the worker's verdict, then
+// starts a 5% canary from the passing comparison (`ai routes canary
+// --comparison`) and stops it. The stand-in answers the judge with a
 // tie, so the comparison passes without a real model or provider key.
 // Like TestAIManagedPrompts, it does not skip while comparisons are off for
 // the account: `comparisons_enabled` fails and the steps after it report
@@ -40,11 +41,11 @@ func TestAIModelComparisons(t *testing.T) {
 	t.Parallel()
 	j := &aiComparisonsJourney{tg: tg}
 	j.key = tg.scopedKey(t, "compare")
-	t.Cleanup(j.cleanup)
+	j.stack = &aiStack{tg: tg, key: j.key}
+	t.Cleanup(func() { j.cleanup(t) })
 	s := newStory(t)
 	s.step("comparisons_enabled", j.enabled)
 	s.step("create_integrations", j.createIntegrations)
-	s.step("price_targets", j.price)
 	s.step("create_route", j.createRoute)
 	s.step("preview_quote", j.preview)
 	s.check("changed_quote_refused", j.changedQuote)
@@ -55,16 +56,11 @@ func TestAIModelComparisons(t *testing.T) {
 	s.step("stop_canary", j.stopCanary)
 }
 
-func (j *aiComparisonsJourney) cleanup() {
+func (j *aiComparisonsJourney) cleanup(t *testing.T) {
 	if j.canaryActive {
 		j.tg.apiCall(http.MethodDelete, "/v1/outbound/ai-routes/"+j.route+"/canary", nil, j.key)
 	}
-	if j.route != "" {
-		j.tg.apiCall(http.MethodDelete, "/v1/outbound/ai-routes/"+j.route, nil, j.key)
-	}
-	for _, id := range j.integrations {
-		j.tg.apiCall(http.MethodDelete, "/v1/outbound/integrations/"+id, nil, j.key)
-	}
+	j.stack.cleanup(t)
 }
 
 // enabled reads the route list's comparison_enabled, which apid sets only
@@ -80,81 +76,32 @@ func (j *aiComparisonsJourney) enabled(t *testing.T) {
 	}
 }
 
-// createIntegrations makes the route's two targets: OpenAI integrations on
-// the stand-in, each with a throwaway key the stand-in accepts.
+// createIntegrations makes the route's two targets: priced OpenAI
+// integrations on the stand-in.
 func (j *aiComparisonsJourney) createIntegrations(t *testing.T) {
-	_, j.provider = j.tg.sharedProbe(t)
-	j.baseline = j.createIntegration(t, "cmp-base")
-	j.candidate = j.createIntegration(t, "cmp-next")
-}
-
-func (j *aiComparisonsJourney) createIntegration(t *testing.T, name string) string {
-	t.Helper()
-	r := j.tg.apiCall(http.MethodPost, "/v1/outbound/integrations", map[string]any{
-		"name":                  j.tg.slug(name),
-		"origin":                j.provider,
-		"allowed_methods":       []string{"POST"},
-		"allowed_path_prefixes": []string{"/v1/chat/completions"},
-	}, j.key)
-	if r.status != http.StatusCreated {
-		t.Fatalf("POST /v1/outbound/integrations: %s", r)
-	}
-	id := str(jsonBody(t, r), "id")
-	if id == "" {
-		t.Fatalf("POST /v1/outbound/integrations returned no id: %s", r)
-	}
-	// Recorded before the calls that can still fail, so cleanup removes it.
-	j.integrations = append(j.integrations, id)
-	if r := j.tg.apiCall(http.MethodPut, "/v1/outbound/integrations/"+id+"/ai",
-		map[string]any{"ai_provider": "openai"}, j.key); r.status != http.StatusNoContent && r.status != http.StatusOK {
-		t.Fatalf("PUT ai policy: %s", r)
-	}
-	key := "sk-e2e-" + randomHex(t, 24)
-	j.tg.addSensitive(key)
-	if r := j.tg.apiCall(http.MethodPut, "/v1/outbound/integrations/"+id+"/credential",
-		map[string]any{"authorization": "Bearer " + key}, j.key); r.status != http.StatusNoContent && r.status != http.StatusOK {
-		t.Fatalf("PUT credential: %s", r)
-	}
-	return id
-}
-
-// price sets the stand-in's model at USD 10 in and 20 out per million
-// tokens on both integrations: a comparison may only run on priced models.
-func (j *aiComparisonsJourney) price(t *testing.T) {
-	for _, id := range []string{j.baseline, j.candidate} {
-		j.tg.ok(t, time.Minute, "ai", "prices", "set", id, "--price", "model=gpt-e2e-probe,input=10,output=20")
-	}
+	j.baseline = j.stack.integration(t, "cmp-base")
+	j.candidate = j.stack.integration(t, "cmp-next")
 }
 
 func (j *aiComparisonsJourney) createRoute(t *testing.T) {
-	doc := object(t, j.tg.ok(t, time.Minute, "ai", "routes", "create", "--name", j.tg.slug("cmp"), "--format", "openai",
-		"--target", j.baseline+":gpt-e2e-probe", "--target", j.candidate+":gpt-e2e-probe").stdout)
-	j.route = str(doc, "id")
-	if j.route == "" {
-		t.Fatalf("ai routes create printed no route id: %s", compact(doc))
+	j.route = j.stack.route(t, "cmp", j.baseline, j.candidate)
+}
+
+// compareArgs compares the route's second target against its first, judged
+// on the first integration, within a USD 0.50 test budget.
+func (j *aiComparisonsJourney) compareArgs(lossRate string, more ...string) []string {
+	args := []string{"ai", "routes", "compare", j.route, "--position", "2", "--judge", j.baseline + ":" + aiProbeModel,
+		"--budget", "0.50", "--max-loss-rate", lossRate}
+	for _, text := range aiComparisonFixtures {
+		args = append(args, "--fixture", text)
 	}
+	return append(args, more...)
 }
 
-// comparisonRequest compares the route's second target against its first,
-// judged on the first integration, within a USD 0.50 test budget.
-func (j *aiComparisonsJourney) comparisonRequest(quote string) map[string]any {
-	return map[string]any{
-		"target": 2, "judge_integration_id": j.baseline, "judge_model": "gpt-e2e-probe",
-		"fixtures": aiComparisonFixtures, "budget_millicents": 50_000, "max_loss_rate": 20, "quote": quote,
-	}
-}
-
-func (j *aiComparisonsJourney) compare(body map[string]any) httpResult {
-	return j.tg.apiCall(http.MethodPost, "/v1/outbound/ai-routes/"+j.route+"/comparisons", body, j.key)
-}
-
-// preview asks for an estimate without a quote: nothing runs or is charged.
+// preview asks for an estimate without approving it: nothing runs or is
+// charged.
 func (j *aiComparisonsJourney) preview(t *testing.T) {
-	r := j.compare(j.comparisonRequest(""))
-	if r.status != http.StatusOK {
-		t.Fatalf("comparison preview: %s", r)
-	}
-	doc := jsonBody(t, r)
+	doc := object(t, j.tg.ok(t, time.Minute, j.compareArgs("20")...).stdout)
 	j.quote = str(doc, "quote")
 	if j.quote == "" || str(doc, "id") != "" || str(doc, "candidate.estimate_millicents") == "0" {
 		t.Fatalf("a preview should quote an estimate and queue nothing: %s", compact(doc))
@@ -164,35 +111,31 @@ func (j *aiComparisonsJourney) preview(t *testing.T) {
 // changedQuote approves the quote for a different request: the approval
 // covers exactly what was estimated.
 func (j *aiComparisonsJourney) changedQuote(t *testing.T) {
-	body := j.comparisonRequest(j.quote)
-	body["max_loss_rate"] = 30
-	if r := j.compare(body); r.status != http.StatusConflict {
-		t.Fatalf("a quote for another request should be refused with 409: %s", r)
+	res := j.tg.run(t, time.Minute, j.compareArgs("30", "--approve", j.quote, "--no-wait")...)
+	if res.exit == 0 || res.problemCode() != "conflict" {
+		t.Fatalf("a quote for another request should be refused as a conflict (exit %d): %s", res.exit, j.tg.redact(res.problem()))
 	}
 }
 
 func (j *aiComparisonsJourney) approve(t *testing.T) {
-	r := j.compare(j.comparisonRequest(j.quote))
-	if r.status != http.StatusAccepted {
-		t.Fatalf("approved comparison: %s", r)
-	}
-	doc := jsonBody(t, r)
+	doc := object(t, j.tg.ok(t, time.Minute, j.compareArgs("20", "--approve", j.quote, "--no-wait")...).stdout)
 	j.comparison = str(doc, "id")
 	if j.comparison == "" || str(doc, "state") != "pending" {
 		t.Fatalf("an approved quote should queue a pending run: %s", compact(doc))
 	}
 }
 
-// waitForVerdict polls until the worker finishes: both fixtures scored,
-// no losses, a pass, and the spend within the test budget.
+// waitForVerdict reads the run until the worker finishes: both fixtures
+// scored, no losses, a pass, and the spend within the test budget. A run
+// that finished without passing makes `show` exit 1, so its output is read
+// whatever the exit code.
 func (j *aiComparisonsJourney) waitForVerdict(t *testing.T) {
 	var doc map[string]any
 	eventually(t, "comparison finished", 5*time.Minute, 5*time.Second, func() (bool, string) {
-		r := j.tg.apiCall(http.MethodGet, "/v1/outbound/ai-routes/"+j.route+"/comparisons/"+j.comparison, nil, j.key)
-		if r.status != http.StatusOK {
-			return false, r.String()
+		res := j.tg.run(t, time.Minute, "ai", "routes", "compare", j.route, "show", j.comparison)
+		if json.Unmarshal(res.stdout, &doc) != nil {
+			return false, j.tg.redact(res.problem())
 		}
-		doc = jsonBody(t, r)
 		state := str(doc, "state")
 		return state == "done" || state == "failed", compact(doc)
 	})
@@ -207,32 +150,28 @@ func (j *aiComparisonsJourney) waitForVerdict(t *testing.T) {
 // startCanary sends 5% of the route to the compared target on the strength
 // of the passing comparison.
 func (j *aiComparisonsJourney) startCanary(t *testing.T) {
-	r := j.tg.apiCall(http.MethodPut, "/v1/outbound/ai-routes/"+j.route+"/canary",
-		map[string]any{"comparison_id": j.comparison, "target": 2, "percent": 5}, j.key)
-	if r.status != http.StatusOK {
-		t.Fatalf("canary from comparison: %s", r)
-	}
+	doc := object(t, j.tg.ok(t, time.Minute, "ai", "routes", "canary", j.route, "--position", "2", "--comparison", j.comparison).stdout)
 	j.canaryActive = true
-	r = j.tg.apiCall(http.MethodGet, "/v1/outbound/ai-routes/"+j.route+"/canary", nil, j.key)
-	if r.status != http.StatusOK || str(jsonBody(t, r), "canary.state") != "active" {
-		t.Fatalf("the canary should be active: %s", r)
+	if str(doc, "percent") != "5" {
+		t.Fatalf("a canary from a comparison takes 5%% of calls: %s", compact(doc))
+	}
+	status := object(t, j.tg.ok(t, time.Minute, "ai", "routes", "canary", j.route, "status").stdout)
+	if str(status, "canary.state") != "active" {
+		t.Fatalf("the canary should be active: %s", compact(status))
 	}
 }
 
 // comparisonUsedOnce restarts the canary with the same comparison while it
 // runs: a comparison never replaces an active canary.
 func (j *aiComparisonsJourney) comparisonUsedOnce(t *testing.T) {
-	r := j.tg.apiCall(http.MethodPut, "/v1/outbound/ai-routes/"+j.route+"/canary",
-		map[string]any{"comparison_id": j.comparison, "target": 2, "percent": 5}, j.key)
-	if r.status != http.StatusConflict {
-		t.Fatalf("a second canary from the same comparison should be refused with 409: %s", r)
+	res := j.tg.run(t, time.Minute, "ai", "routes", "canary", j.route, "--position", "2", "--comparison", j.comparison)
+	if res.exit == 0 || res.problemCode() != "conflict" {
+		t.Fatalf("a second canary from the same comparison should be refused as a conflict (exit %d): %s", res.exit, j.tg.redact(res.problem()))
 	}
 }
 
 func (j *aiComparisonsJourney) stopCanary(t *testing.T) {
-	if r := j.tg.apiCall(http.MethodDelete, "/v1/outbound/ai-routes/"+j.route+"/canary", nil, j.key); r.status != http.StatusNoContent && r.status != http.StatusOK {
-		t.Fatalf("stop canary: %s", r)
-	}
+	j.tg.ok(t, time.Minute, "ai", "routes", "canary", j.route, "stop")
 	j.canaryActive = false
 	r := j.tg.apiCall(http.MethodGet, "/v1/outbound/ai-routes/"+j.route+"/canary", nil, j.key)
 	if r.status == http.StatusOK && str(jsonBody(t, r), "canary.state") == "active" {

@@ -8099,6 +8099,7 @@ type Execution struct {
 	EnvironmentID      pgtype.UUID
 	// When the retention sweep cleared this finished run's result, stdout, stderr and inline artifacts (ADR-171 amendment 1); NULL while retained.
 	OutputExpiredAt pgtype.Timestamptz
+	StartPath       pgtype.Text
 }
 
 // Atomic source Run request identity, committed with quota, grants, payload and receipt; ADR-20261113010000.

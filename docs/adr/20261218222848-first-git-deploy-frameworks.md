@@ -55,3 +55,36 @@ language-agnostic.
 - Wrong-but-confident inference (for example a Node start script that does
   not listen on `$PORT`) is still caught by the private verification GET
   before anything reaches production.
+
+## Amendment 1 (2026-12-19): a reviewed, pinned start command
+
+Decision 2 refused a guessed entrypoint and named the file to change. That
+still left a commit to the repository as the last manual step of a first
+deploy. Now:
+
+1. **The refusal asks for a command.** When the framework is supported but
+   its start command is missing or only guessed, the problem sets
+   `start_command_required` and, when there is a guess,
+   `suggested_start_command`. The detail still names the gregale.yaml,
+   Procfile or package.json fix for those who prefer to commit it.
+2. **The plan accepts `start_command`.** It is one line of at most 2048
+   characters (the `hosting.start` rule). It is accepted only for a workload
+   whose own command is missing or guessed: a repository that declares or
+   confidently infers its command is never overridden
+   (`omit start_command`). The review shows it with `start_command_pinned`.
+3. **It becomes the app's start command.** The signed operation carries the
+   pin, and apply writes it to the parent app's `start_command`, which imaged
+   already enforces for every build. Previews inherit it from the parent (and
+   the preview drift check already compares it); production staging and
+   later Git pushes deploy the same app, so they run the same command.
+4. **An existing app keeps its command.** A later plan for the same app
+   reuses its pinned command without asking again. A different pin, or a pin
+   for an app created without one, is refused: production may already run
+   that app, so its command changes only through gregale.yaml.
+5. **Surfaces.** `gregale start` asks to confirm the guess or type another;
+   non-interactive runs and `gregale preview first run` print the exact
+   `--start-command` re-plan. The MCP plan tool returns the two fields with
+   a `replan` recovery that reuses the original inputs.
+
+The verification GET on the private preview still gates production: a wrong
+confirmed command fails there, never in production.
