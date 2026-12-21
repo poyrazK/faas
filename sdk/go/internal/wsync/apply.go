@@ -229,7 +229,7 @@ func removeEmptyTree(root *os.Root, target string) error {
 		return nil
 	})
 	if err != nil {
-		if _, ok := err.(*ApplyError); ok {
+		if ae := (*ApplyError)(nil); errors.As(err, &ae) {
 			return err
 		}
 		return applyErr(ApplyCodeFilesystem, "read %s: %v", target, err)
