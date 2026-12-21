@@ -121,7 +121,7 @@ func TestAIStudiesCLI(t *testing.T) {
 			body["min_completion_percent"] != 80.0 || body["min_quality_percent"] != 90.0 || body["max_p95_ms"] != 60000.0 || body["deadline_minutes"] != 10.0 {
 			t.Errorf("request = %v", body)
 		}
-		wantOutput(t, out, "Study "+pilotStudy, "needs 80% completed, 90% quality passed", "ai study start "+pilotStudy+" <task-id> --app shop")
+		wantOutput(t, out, "Study "+pilotStudy, "needs 80% completed, 90% quality passed", "ai studies start "+pilotStudy+" <task-id> --app shop")
 	})
 	t.Run("list", func(t *testing.T) {
 		code, out, _ := runPilot(t, map[string]string{"GET " + base: `{"items":[` + study + `]}`}, "studies", "list", "--app", "shop")
@@ -217,7 +217,7 @@ func TestAITaskCanariesCLI(t *testing.T) {
 		if _, sent := body["agent_receipt"]; sent {
 			t.Errorf("no receipt was given, but the request carries one: %v", body)
 		}
-		wantOutput(t, out, "Task canary "+pilotCanary+": running, revision 7", "ai canary show "+pilotCanary+" --app shop")
+		wantOutput(t, out, "Task canary "+pilotCanary+": running, revision 7", "ai task-canaries show "+pilotCanary+" --app shop")
 	})
 	t.Run("show offers the promotion the review suggests", func(t *testing.T) {
 		review := `{"rollout":` + canary + `,"report":` + strings.Replace(pilotReport, `"keep_control","reasons":["insufficient_sample"]`, `"suggest_candidate","reasons":[]`, 1) +
@@ -228,7 +228,7 @@ func TestAITaskCanariesCLI(t *testing.T) {
 			t.Fatalf("exit = %d: %s", code, out)
 		}
 		wantOutput(t, out, "5 eligible tasks, 0 calls still open", "candidate served by i2 gpt-4o-mini (position 1): 2 calls",
-			"ai canary promote "+pilotCanary+" --app shop --revision 7")
+			"ai task-canaries promote "+pilotCanary+" --app shop --revision 7")
 	})
 	t.Run("promote sends the reviewed revision", func(t *testing.T) {
 		key := "POST " + base + "/" + pilotCanary + "/decision"
@@ -324,7 +324,7 @@ func TestAIDevCLI(t *testing.T) {
 		if code == 0 || strings.Contains(out+stderr.String(), secret) {
 			t.Fatalf("exit = %d: %s%s", code, out, stderr.String())
 		}
-		wantOutput(t, stderr.String(), "revoking it failed", "gregale ai credential revoke "+pilotToken+" --app shop")
+		wantOutput(t, stderr.String(), "revoking it failed", "gregale ai dev revoke "+pilotToken+" --app shop")
 		if strings.Contains(stderr.String(), "it was revoked") {
 			t.Errorf("claims the credential was revoked: %s", stderr.String())
 		}

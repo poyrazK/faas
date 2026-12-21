@@ -19,12 +19,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const aiStudiesUsage = "usage: gregale ai study list --app <slug>\n" +
-	"       gregale ai study create --app <slug> --task-type <name> --control <route-id> --candidate <route-id> " +
+const aiStudiesUsage = "usage: gregale ai studies list --app <slug>\n" +
+	"       gregale ai studies create --app <slug> --task-type <name> --control <route-id> --candidate <route-id> " +
 	"--min-completion <percent> --min-quality <percent> --max-p95-ms <ms> --deadline-minutes <n>\n" +
 	"       gregale ai studies show <study-id> --app <slug>\n" +
-	"       gregale ai study start <study-id> <task-id> --app <slug>\n" +
-	"       gregale ai study outcome <study-id> <task-id> --app <slug> --status <completed|failed> [--quality <passed|failed>] [--event <uuid>]"
+	"       gregale ai studies start <study-id> <task-id> --app <slug>\n" +
+	"       gregale ai studies outcome <study-id> <task-id> --app <slug> --status <completed|failed> [--quality <passed|failed>] [--event <uuid>]"
 
 // aiStudyPositionals is how many positional arguments each verb takes.
 var aiStudyPositionals = map[string]int{"list": 0, "create": 0, "show": 1, "start": 2, "outcome": 2}
@@ -121,7 +121,7 @@ func cmdAIStudiesCreate(ctx context.Context, client *api.Client, slug string, co
 	raw, err := client.CreateAITaskStudy(ctx, slug, body)
 	return aiPilotOut(raw, err, "Could not create the task study", func(study aitasks.Study) {
 		printAITaskStudy(study)
-		_, _ = fmt.Fprintf(osStdout, "Start each task with: gregale ai study start %s <task-id> --app %s\n", study.ID, slug)
+		_, _ = fmt.Fprintf(osStdout, "Start each task with: gregale ai studies start %s <task-id> --app %s\n", study.ID, slug)
 	})
 }
 
