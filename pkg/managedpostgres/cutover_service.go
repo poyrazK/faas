@@ -3,6 +3,7 @@ package managedpostgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/google/uuid"
@@ -215,7 +216,11 @@ func (s *CutoverService) verifyClaim(ctx context.Context, c Cutover) (Cutover, e
 			err = probe.Err()
 		}
 		if err != nil {
-			return c, s.release(ctx, c, "credential_verification_failed", err)
+			code := "credential_verification_failed"
+			if errors.Is(err, ErrCredentialRefused) {
+				code = CutoverCodeCredentialRefused
+			}
+			return c, s.release(ctx, c, code, fmt.Errorf("verify %s (%s): %w", m.EnvironmentKey, m.Access, err))
 		}
 		if ctx.Err() != nil {
 			return c, ctx.Err()

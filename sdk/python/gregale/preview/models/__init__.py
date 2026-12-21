@@ -149,6 +149,7 @@ from .agent_human_input_fields_item import AgentHumanInputFieldsItem
 from .agent_human_input_fields_item_type import AgentHumanInputFieldsItemType
 from .agent_human_input_state import AgentHumanInputState
 from .agent_limit_value import AgentLimitValue
+from .agent_mcpo_auth_binding import AgentMCPOAuthBinding
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -1502,6 +1503,7 @@ from .create_scenario_objects_request import CreateScenarioObjectsRequest
 from .create_scenario_postgres_request import CreateScenarioPostgresRequest
 from .create_secret_group_link_request import CreateSecretGroupLinkRequest
 from .create_secret_group_request import CreateSecretGroupRequest
+from .create_secret_sync_request import CreateSecretSyncRequest
 from .create_slo_request import CreateSLORequest
 from .create_slo_request_latency_threshold_ms import CreateSLORequestLatencyThresholdMs
 from .create_slo_request_sli import CreateSLORequestSli
@@ -2032,6 +2034,7 @@ from .deployment_submission_receipt import DeploymentSubmissionReceipt
 from .deployment_summary_response import DeploymentSummaryResponse
 from .deployment_worker_drain_status import DeploymentWorkerDrainStatus
 from .detach_environment_git_source_request import DetachEnvironmentGitSourceRequest
+from .detach_secret_sync_key_request import DetachSecretSyncKeyRequest
 from .dev_bridge_activity import DevBridgeActivity
 from .dev_bridge_activity_connection_state import DevBridgeActivityConnectionState
 from .dev_bridge_credentials import DevBridgeCredentials
@@ -8175,6 +8178,7 @@ from .run_history_entry_status import RunHistoryEntryStatus
 from .run_history_response import RunHistoryResponse
 from .run_managed_postgres_restore_drill_schedule_request import RunManagedPostgresRestoreDrillScheduleRequest
 from .run_project_saved_insight_format import RunProjectSavedInsightFormat
+from .run_secret_sync_request import RunSecretSyncRequest
 from .run_stored_workflow_tests_request import RunStoredWorkflowTestsRequest
 from .runtime_config_restart_status_response import RuntimeConfigRestartStatusResponse
 from .runtime_config_restart_status_response_failure_reason import RuntimeConfigRestartStatusResponseFailureReason
@@ -8433,6 +8437,15 @@ from .secret_runtime_reload_observation_reload_support import SecretRuntimeReloa
 from .secret_runtime_reload_observation_runtime_state import SecretRuntimeReloadObservationRuntimeState
 from .secret_runtime_reload_observation_signal import SecretRuntimeReloadObservationSignal
 from .secret_scan_result import SecretScanResult
+from .secret_sync import SecretSync
+from .secret_sync_last_error_code import SecretSyncLastErrorCode
+from .secret_sync_plan import SecretSyncPlan
+from .secret_sync_provider import SecretSyncProvider
+from .secret_sync_response import SecretSyncResponse
+from .secret_sync_status import SecretSyncStatus
+from .secret_sync_target import SecretSyncTarget
+from .secret_sync_target_kind import SecretSyncTargetKind
+from .secret_syncs_response import SecretSyncsResponse
 from .security_activity_event import SecurityActivityEvent
 from .security_activity_response import SecurityActivityResponse
 from .security_quarantine_recovery_request import SecurityQuarantineRecoveryRequest
@@ -8582,6 +8595,7 @@ from .set_run_attribution_binding_request import SetRunAttributionBindingRequest
 from .set_run_budget_request import SetRunBudgetRequest
 from .set_secret_group_value_request import SetSecretGroupValueRequest
 from .set_secret_rotation_policy_request import SetSecretRotationPolicyRequest
+from .set_secret_sync_token_request import SetSecretSyncTokenRequest
 from .set_service_wake_ahead_request import SetServiceWakeAheadRequest
 from .set_stored_workflow_enabled_request import SetStoredWorkflowEnabledRequest
 from .set_stored_workflow_failure_policy_request import SetStoredWorkflowFailurePolicyRequest
@@ -9596,6 +9610,7 @@ __all__ = (
     "AgentHumanInputFieldsItemType",
     "AgentHumanInputState",
     "AgentLimitValue",
+    "AgentMCPOAuthBinding",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",
@@ -10912,6 +10927,7 @@ __all__ = (
     "CreateScenarioPostgresRequest",
     "CreateSecretGroupLinkRequest",
     "CreateSecretGroupRequest",
+    "CreateSecretSyncRequest",
     "CreateSLORequest",
     "CreateSLORequestLatencyThresholdMs",
     "CreateSLORequestSli",
@@ -11431,6 +11447,7 @@ __all__ = (
     "DeployTokenResponseScopesItem",
     "DeployTokenResponseStatus",
     "DetachEnvironmentGitSourceRequest",
+    "DetachSecretSyncKeyRequest",
     "DevBridgeActivity",
     "DevBridgeActivityConnectionState",
     "DevBridgeCredentials",
@@ -17216,6 +17233,7 @@ __all__ = (
     "RunHistoryResponse",
     "RunManagedPostgresRestoreDrillScheduleRequest",
     "RunProjectSavedInsightFormat",
+    "RunSecretSyncRequest",
     "RunStoredWorkflowTestsRequest",
     "RuntimeConfigRestartStatusResponse",
     "RuntimeConfigRestartStatusResponseFailureReason",
@@ -17470,6 +17488,15 @@ __all__ = (
     "SecretRuntimeReloadObservationRuntimeState",
     "SecretRuntimeReloadObservationSignal",
     "SecretScanResult",
+    "SecretSync",
+    "SecretSyncLastErrorCode",
+    "SecretSyncPlan",
+    "SecretSyncProvider",
+    "SecretSyncResponse",
+    "SecretSyncsResponse",
+    "SecretSyncStatus",
+    "SecretSyncTarget",
+    "SecretSyncTargetKind",
     "SecurityActivityEvent",
     "SecurityActivityResponse",
     "SecurityQuarantineRecoveryRequest",
@@ -17613,6 +17640,7 @@ __all__ = (
     "SetRunBudgetRequest",
     "SetSecretGroupValueRequest",
     "SetSecretRotationPolicyRequest",
+    "SetSecretSyncTokenRequest",
     "SetServiceWakeAheadRequest",
     "SetStoredWorkflowEnabledRequest",
     "SetStoredWorkflowFailurePolicyRequest",

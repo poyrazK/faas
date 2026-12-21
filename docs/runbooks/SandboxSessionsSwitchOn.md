@@ -155,9 +155,12 @@ every agent-pool node) from `faas_sandbox_egress_proxies`
 2026-12-20 hand drop-in (`zzz-sandbox-egress-proxies.conf`, which would
 override the rendered value) and restarts apid, so the variable alone decides
 whether proxies are on. With browser sessions on,
-`FAAS_SANDBOX_BROWSER_FORM_ACTIONS`, `FAAS_SANDBOX_BROWSER_REQUEST_RULES` and
+`FAAS_SANDBOX_BROWSER_FORM_ACTIONS`, `FAAS_SANDBOX_BROWSER_REQUEST_RULES`,
+`FAAS_SANDBOX_BROWSER_LIVE` (live view and takeover links; the converge
+removes the 2026-12-21 hand drop-in `zzz-sandbox-browser-live.conf`) and
 `FAAS_SANDBOX_BROWSER_EXTRACT` come from `faas_sandbox_browser_form_actions`,
-`faas_sandbox_browser_request_rules` and `faas_sandbox_browser_extract`; the
+`faas_sandbox_browser_request_rules`, `faas_sandbox_browser_live` and
+`faas_sandbox_browser_extract`; the
 last also turns on outboundd's extraction worker
 (`98-faas-outboundd-sandbox-extract.conf`, `FAAS_OUTBOUNDD_SANDBOX_EXTRACT`).
 Turn each on only once every compute node runs a release that carries it
@@ -417,6 +420,42 @@ firing otherwise) and let active runs end. When `sandbox_workflow_stages` is
 empty, set `faas_sandbox_job_pipeline_workers: false` in both group_vars files
 and converge; schedd then fails any sandbox step at once instead of queueing
 it.
+
+## 11. Sandbox job secrets
+
+A sandbox job can name a sandbox-only credential, `PROJECT/ENVIRONMENT/KEY`
+in an existing project environment, and the worker passes its value to the
+command as an environment variable (ADR-20261206154100,
+[release compatibility](../release-compatibility.md#sandbox-job-secret-references)).
+`faas_sandbox_job_secrets` in `group_vars/control_plane/sandbox_sessions.yml`
+renders apid's `FAAS_SANDBOX_JOB_SECRETS`; it does not need steps. The switch
+gates provisioning (`PUT /v1/sandbox-job-secrets/...`) and admission of jobs
+with `secrets`. With it off, apid still runs admitted jobs, enforces output
+access and accepts revocation.
+
+Before turning it on: every apid replica runs rc.415 or later and the
+`sandbox_job_secrets` table exists (`SELECT to_regclass('sandbox_job_secrets')`).
+Values are sealed to the same account recipients as env secrets, so nothing
+else needs provisioning.
+
+Verify: `systemctl show faas-apid -p Environment` shows
+`FAAS_SANDBOX_JOB_SECRETS=1`. With an account-wide key holding
+`secrets:write`, `printf %s VALUE | gregale sandbox job secret set
+demo/test/TOKEN --from-stdin` answers `Stored demo/test/TOKEN (version 1)`;
+`gregale sandbox job run --secret TOKEN=demo/test/TOKEN -- sh -c 'test -n "$TOKEN"'`
+succeeds; a session-scoped or `secrets:read`-less key is refused (403). The
+`TestSandboxJobs` journey's `secret_reference` step checks all of this and
+revokes its credential.
+
+Commands can print the value: logs and reports of jobs with bindings need
+`secrets:read`, reports are download-only, and the job's session refuses data
+tokens and forks.
+
+Off: set `faas_sandbox_job_secrets: false` and converge; new provisioning and
+admission stop. Before rolling apid back to a release without these checks,
+also drain the jobs that carry bindings
+(`SELECT count(*) FROM sandbox_jobs WHERE request ? 'secret_bindings' AND state NOT IN ('succeeded', 'failed', 'cancelled')`
+reaches 0) and delete their reports or let them expire.
 
 ## Off switch
 

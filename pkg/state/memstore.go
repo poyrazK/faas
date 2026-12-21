@@ -1760,8 +1760,12 @@ type MemStore struct {
 	// projectEnvironmentSecretAges remembers, per key, when each value it
 	// held was first set (value hash → time), as the version table does in
 	// Postgres (ADR-20261205144951).
-	projectEnvironmentSecretAges         map[string]map[string]time.Time
-	secretGroups                         map[string]SecretGroup
+	projectEnvironmentSecretAges map[string]map[string]time.Time
+	secretGroups                 map[string]SecretGroup
+	// Secret syncs, their run leases and the keys each owns (ADR-20261218082208).
+	secretSyncs                          map[string]SecretSync
+	secretSyncLeases                     map[string]memSecretSyncLease
+	secretSyncKeys                       map[memSecretSyncKeyRef]memSecretSyncKey
 	secretGroupValues                    map[string]SecretGroupValue
 	secretRotationPolicies               map[string]SecretRotationPolicy
 	secretRotationDigestClaims           map[string]time.Time

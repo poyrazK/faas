@@ -3038,6 +3038,10 @@ See [Billing](billing.md#spend-cap).
 
 ## P
 
+### `page_load_failed`
+
+The response's `title` and `detail` describe the failure.
+
 ### `password_too_weak`
 
 HTTP 400 Bad Request · Password too weak
@@ -5065,6 +5069,12 @@ HTTP 404 Not Found · Secret group value not found
 HTTP 400 Bad Request · Invalid secret key
 
 See [Secrets](secrets.md), [Add, change and remove secrets for an app](secrets-set.md).
+
+### `secret_key_synced`
+
+HTTP 409 Conflict · Key is synced from a provider
+
+See [Secrets](secrets.md#sync-from-a-provider).
 
 ### `secret_not_found`
 

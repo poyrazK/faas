@@ -6272,6 +6272,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
+  record, coalesce(max_actions, 0)::integer AS max_actions,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -6343,6 +6344,8 @@ type GetSandboxSessionRow struct {
 	Credentials                 []byte
 	CreatedByKeyID              string
 	StaticEgress                string
+	Record                      bool
+	MaxActions                  int32
 	StoredBytes                 int64
 }
 
@@ -6406,6 +6409,8 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.Credentials,
 		&i.CreatedByKeyID,
 		&i.StaticEgress,
+		&i.Record,
+		&i.MaxActions,
 		&i.StoredBytes,
 	)
 	return i, err
@@ -10759,6 +10764,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
+  record, coalesce(max_actions, 0)::integer AS max_actions,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -10839,6 +10845,8 @@ type ListSandboxSessionsRow struct {
 	Credentials                 []byte
 	CreatedByKeyID              string
 	StaticEgress                string
+	Record                      bool
+	MaxActions                  int32
 	StoredBytes                 int64
 }
 
@@ -10916,6 +10924,8 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.Credentials,
 			&i.CreatedByKeyID,
 			&i.StaticEgress,
+			&i.Record,
+			&i.MaxActions,
 			&i.StoredBytes,
 		); err != nil {
 			return nil, err
