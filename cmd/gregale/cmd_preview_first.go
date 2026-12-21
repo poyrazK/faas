@@ -16,6 +16,7 @@ func cmdPreviewFirst(args []string) int {
 	fs := newFlagSet("preview first", flag.ContinueOnError)
 	root := fs.String("source-root", "", "repository-relative app directory")
 	path := fs.String("check-path", "", "application GET path to verify")
+	start := fs.String("start-command", "", "start command to pin when the repository has none Gregale can trust")
 	resume := fs.String("resume", "", "operation ID from a reviewed first preview")
 	apply := fs.Bool("yes", false, "submit the reviewed preview, production stage, or activation")
 	production := fs.Bool("stage-production", false, "review or resume the first zero-traffic production build from the verified repository preview")
@@ -42,7 +43,7 @@ func cmdPreviewFirst(args []string) int {
 		*resume == "" && (actions != 0 || fs.NArg() != 1 || *production || *activate) ||
 		*production && *activate || (*production || *activate) && (*enable || *enableRepo) ||
 		(*activationReview != "") != (*activate && *apply) ||
-		*resume != "" && (*root != "" || *path != "" || fs.NArg() != 0 || actions > 1) {
+		*resume != "" && (*root != "" || *path != "" || *start != "" || fs.NArg() != 0 || actions > 1) {
 		return printErr("Invalid first preview arguments", errors.New("use one continuation mode with --resume OPERATION_ID. To approve production tracking, pass --track-production --yes --tracking-review TOKEN"))
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -76,16 +77,22 @@ func cmdPreviewFirst(args []string) int {
 	case *resume != "":
 		out, err = client.ContinueFirstGitPreview(ctx, *resume)
 	default:
-		input := api.FirstGitPreviewPlanRequest{SourceRoot: *root, CheckPath: *path}
+		input := api.FirstGitPreviewPlanRequest{SourceRoot: *root, CheckPath: *path, StartCommand: *start}
 		if api.NormalizePreviewReleaseRepository(fs.Arg(0)) != "" {
 			input.RepositoryURL = fs.Arg(0)
 		} else {
 			input.PullRequest = fs.Arg(0)
 		}
 		out, err = client.PlanFirstGitPreview(ctx, input)
+		replan := firstGitReplan{base: "gregale preview first run", checkPath: *path, root: *root, start: *start, source: fs.Arg(0)}
 		if candidates := firstGitWorkloadCandidates(err); len(candidates) != 0 && *root == "" && !jsonOutput {
 			code := printErr("Choose an app directory", err)
-			renderFirstGitCandidates(osStderr, candidates, "gregale preview first run", *path, fs.Arg(0))
+			renderFirstGitCandidates(osStderr, candidates, replan)
+			return code
+		}
+		if suggestion, required := firstGitStartRequired(err); required && *start == "" && !jsonOutput {
+			code := printErr("Confirm a start command", err)
+			renderFirstGitStartRequired(osStderr, suggestion, replan)
 			return code
 		}
 	}
@@ -138,7 +145,7 @@ func renderFirstGitPreview(out api.FirstGitPreview) {
 		}
 	}
 	if out.StartCommand != "" {
-		_, _ = fmt.Fprintf(osStdout, "%s root %q, start %q, verify GET %q\n", firstGitFrameworkLabel(out.Framework), out.SourceRoot, out.StartCommand, out.CheckPath)
+		_, _ = fmt.Fprintf(osStdout, "%s root %q, start %q%s, verify GET %q\n", firstGitFrameworkLabel(out.Framework), out.SourceRoot, out.StartCommand, firstGitPinnedNote(out), out.CheckPath)
 	}
 	if len(out.MissingKeys) != 0 {
 		_, _ = fmt.Fprintf(osStdout, "Required %s keys: %s\n", keyScope, strings.Join(out.MissingKeys, ", "))
@@ -167,10 +174,8 @@ func renderFirstGitPreview(out api.FirstGitPreview) {
 	if out.HeadStatus == "changed" || out.HeadStatus == "closed" {
 		_, _ = fmt.Fprintf(osStdout, "Source head status: %s %s\n", out.HeadStatus, out.CurrentHeadSHA)
 	}
-	if out.Verification != nil {
-		_, _ = fmt.Fprintf(osStdout, "GET %s returned HTTP %d from deployment %s\n", out.CheckPath, out.Verification.HTTPStatus, out.Verification.DeploymentID)
-	} else if out.Proof != nil {
-		_, _ = fmt.Fprintf(osStdout, "GET %s returned HTTP %d from deployment %s\n", out.Proof.CheckedPath, out.Proof.HTTPStatus, out.Proof.DeploymentID)
+	for _, line := range out.ResponseEvidence() {
+		_, _ = fmt.Fprintln(osStdout, line)
 	}
 	if out.RepositoryPreviews {
 		_, _ = fmt.Fprintf(osStdout, "Private previews are enabled for eligible pull requests into %s. The workspace plan allows %d concurrent previews.\n",

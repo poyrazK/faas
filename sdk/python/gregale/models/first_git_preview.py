@@ -50,6 +50,8 @@ class FirstGitPreview:
     head_status: str | Unset = UNSET
     base_branch: str | Unset = UNSET
     preview_app_limit: int | Unset = UNSET
+    start_command_pinned: bool | Unset = UNSET
+    """The start command was confirmed in the plan request rather than read from the repository."""
     preview_url: str | Unset = UNSET
     review_url: str | Unset = UNSET
     missing_keys: list[str] | Unset = UNSET
@@ -62,6 +64,8 @@ class FirstGitPreview:
     """Ephemeral owner-authorized HTTP evidence; does not establish public ingress access."""
     proof: PreviewVerificationResponse | Unset = UNSET
     """The response check recorded against a specific preview deployment and commit."""
+    verification_checked_at: datetime.datetime | Unset = UNSET
+    """When the probe in `verification` ran. The saved `proof` keeps its own `checked_at`."""
     automatic_previews: bool | Unset = UNSET
     repository_previews: bool | Unset = UNSET
     next_actions: list[FirstGitNextAction] | Unset = UNSET
@@ -114,6 +118,8 @@ class FirstGitPreview:
 
         preview_app_limit = self.preview_app_limit
 
+        start_command_pinned = self.start_command_pinned
+
         preview_url = self.preview_url
 
         review_url = self.review_url
@@ -141,6 +147,10 @@ class FirstGitPreview:
         proof: dict[str, Any] | Unset = UNSET
         if not isinstance(self.proof, Unset):
             proof = self.proof.to_dict()
+
+        verification_checked_at: str | Unset = UNSET
+        if not isinstance(self.verification_checked_at, Unset):
+            verification_checked_at = self.verification_checked_at.isoformat()
 
         automatic_previews = self.automatic_previews
 
@@ -189,6 +199,8 @@ class FirstGitPreview:
             field_dict["base_branch"] = base_branch
         if preview_app_limit is not UNSET:
             field_dict["preview_app_limit"] = preview_app_limit
+        if start_command_pinned is not UNSET:
+            field_dict["start_command_pinned"] = start_command_pinned
         if preview_url is not UNSET:
             field_dict["preview_url"] = preview_url
         if review_url is not UNSET:
@@ -207,6 +219,8 @@ class FirstGitPreview:
             field_dict["verification"] = verification
         if proof is not UNSET:
             field_dict["proof"] = proof
+        if verification_checked_at is not UNSET:
+            field_dict["verification_checked_at"] = verification_checked_at
         if automatic_previews is not UNSET:
             field_dict["automatic_previews"] = automatic_previews
         if repository_previews is not UNSET:
@@ -282,6 +296,8 @@ class FirstGitPreview:
 
         preview_app_limit = d.pop("preview_app_limit", UNSET)
 
+        start_command_pinned = d.pop("start_command_pinned", UNSET)
+
         preview_url = d.pop("preview_url", UNSET)
 
         review_url = d.pop("review_url", UNSET)
@@ -320,6 +336,13 @@ class FirstGitPreview:
         else:
             proof = PreviewVerificationResponse.from_dict(_proof)
 
+        _verification_checked_at = d.pop("verification_checked_at", UNSET)
+        verification_checked_at: datetime.datetime | Unset
+        if isinstance(_verification_checked_at, Unset):
+            verification_checked_at = UNSET
+        else:
+            verification_checked_at = datetime.datetime.fromisoformat(_verification_checked_at)
+
         automatic_previews = d.pop("automatic_previews", UNSET)
 
         repository_previews = d.pop("repository_previews", UNSET)
@@ -354,6 +377,7 @@ class FirstGitPreview:
             head_status=head_status,
             base_branch=base_branch,
             preview_app_limit=preview_app_limit,
+            start_command_pinned=start_command_pinned,
             preview_url=preview_url,
             review_url=review_url,
             missing_keys=missing_keys,
@@ -363,6 +387,7 @@ class FirstGitPreview:
             deployment_status=deployment_status,
             verification=verification,
             proof=proof,
+            verification_checked_at=verification_checked_at,
             automatic_previews=automatic_previews,
             repository_previews=repository_previews,
             next_actions=next_actions,

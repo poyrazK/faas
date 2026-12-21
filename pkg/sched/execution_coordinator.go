@@ -503,10 +503,11 @@ func (c *ExecutionCoordinator) processClaim(parent context.Context, claim state.
 			"restore_failed", "execution environment could not be prepared",
 		), c.now().UTC())
 	}
-	c.observeExecutionRestore(claim.Runtime, request, restoreStarted)
+	startPath := executionStartPath(request)
+	c.observeExecutionRestore(claim.Runtime, startPath, restoreStarted)
 
 	markAt := c.now().UTC()
-	_, markErr := c.store.MarkExecutionRunning(parent, claim.ID, *claim.LeaseToken, markAt)
+	_, markErr := c.store.MarkExecutionRunningVia(parent, claim.ID, *claim.LeaseToken, startPath, markAt)
 	if markErr != nil {
 		destroyErr := c.destroy(parent, claim.ID, claim.Runtime, session)
 		signal := stopLeaseMonitor()
@@ -787,17 +788,22 @@ func (c *ExecutionCoordinator) observeExecutionPhase(runtime api.ExecutionRuntim
 	c.metrics.ObserveExecutionPhase(string(runtime), phase, c.now().Sub(started))
 }
 
-// observeExecutionRestore records which start path a successful restore
-// took: the resolver attaches a template snapshot, or none for a cold boot.
-func (c *ExecutionCoordinator) observeExecutionRestore(runtime api.ExecutionRuntime, request ExecutionRestoreRequest, started time.Time) {
+// executionStartPath is the start path a restore request takes: the claim
+// resolver attaches a template snapshot, or none for a cold boot. The Run
+// records it (ADR-171 amendment 6) and the restore histogram is labelled by it.
+func executionStartPath(request ExecutionRestoreRequest) api.ExecutionStartPath {
+	if request.Snapshot.StorageKey != "" {
+		return api.ExecutionStartPathTemplate
+	}
+	return api.ExecutionStartPathColdBoot
+}
+
+// observeExecutionRestore records which start path a successful restore took.
+func (c *ExecutionCoordinator) observeExecutionRestore(runtime api.ExecutionRuntime, path api.ExecutionStartPath, started time.Time) {
 	if c == nil || c.metrics == nil {
 		return
 	}
-	path := wire.ExecutionStartColdBoot
-	if request.Snapshot.StorageKey != "" {
-		path = wire.ExecutionStartTemplate
-	}
-	c.metrics.ObserveExecutionRestore(string(runtime), path, c.now().Sub(started))
+	c.metrics.ObserveExecutionRestore(string(runtime), string(path), c.now().Sub(started))
 }
 
 func (c *ExecutionCoordinator) recordExecutionFailure(runtime api.ExecutionRuntime, reason string) {

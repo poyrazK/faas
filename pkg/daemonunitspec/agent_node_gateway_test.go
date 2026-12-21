@@ -36,6 +36,8 @@ print(Environment(trim_blocks=True).from_string(pathlib.Path(sys.argv[1]).read_t
 		{filepath.Join(roles, "vmmd_service", "templates", "99-faas-egress.conf.j2"), []string{
 			`Environment="FAAS_AGENT_GATEWAY_UPLINK_IFACE=agwup-h"`,
 			`Environment="FAAS_AGENT_GATEWAY_UPLINK_CIDR=10.79.255.5/30"`,
+			`Environment="FAAS_AGENT_GATEWAY_NETNS=faas-agentgw"`,
+			`Environment="FAAS_AGENT_GATEWAY_UPLINK_PEER_IFACE=agwup-g"`,
 		}},
 	} {
 		for _, on := range []string{"true", "false"} {

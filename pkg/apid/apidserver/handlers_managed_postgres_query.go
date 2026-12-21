@@ -86,12 +86,16 @@ func (s *server) getManagedPostgresSchema(w http.ResponseWriter, r *http.Request
 }
 
 func writeManagedPostgresQueryResult(w http.ResponseWriter, databaseID string, result managedpostgres.ReadOnlyQueryResult) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, managedPostgresQueryResponse(databaseID, result))
+}
+
+func managedPostgresQueryResponse(databaseID string, result managedpostgres.ReadOnlyQueryResult) api.ManagedPostgresQueryResponse {
 	columns := make([]api.ManagedPostgresQueryColumn, 0, len(result.Columns))
 	for _, c := range result.Columns {
 		columns = append(columns, api.ManagedPostgresQueryColumn{Name: c.Name, Type: c.Type})
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, api.ManagedPostgresQueryResponse{DatabaseID: databaseID, Columns: columns, Rows: result.Rows, RowCount: result.RowCount, Truncated: result.Truncated, DurationMS: result.Duration.Milliseconds()})
+	return api.ManagedPostgresQueryResponse{DatabaseID: databaseID, Columns: columns, Rows: result.Rows, RowCount: result.RowCount, Truncated: result.Truncated, DurationMS: result.Duration.Milliseconds()}
 }
 
 // decodeManagedPostgresQuery reads and checks the request body, writing the

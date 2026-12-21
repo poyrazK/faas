@@ -528,7 +528,7 @@ SELECT image_storage_key::text AS storage_key FROM jobs
 
 -- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
-  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
+  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,static_egress,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
@@ -538,7 +538,7 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.a
   sqlc.arg(labels)::jsonb,sqlc.narg(workspace_snapshot_id)::text::uuid,sqlc.narg(image_ref)::text,sqlc.narg(image_job_id)::text::uuid,
   sqlc.narg(template_id)::text::uuid,sqlc.arg(browser)::boolean,sqlc.narg(task_kind)::text,sqlc.narg(task_url)::text,
   sqlc.narg(task_max_chars)::integer,sqlc.narg(egress_allow)::text[],sqlc.narg(egress_deny)::text[],
-  sqlc.narg(vcpu)::smallint,sqlc.narg(volume_gb)::integer,sqlc.narg(desktop_resolution)::text,sqlc.narg(egress_proxy_id)::text::uuid,
+  sqlc.narg(vcpu)::smallint,sqlc.narg(volume_gb)::integer,sqlc.narg(desktop_resolution)::text,sqlc.narg(egress_proxy_id)::text::uuid,sqlc.narg(static_egress)::text,
   sqlc.narg(max_actions)::integer,sqlc.narg(locale)::text,sqlc.narg(timezone)::text,sqlc.narg(geo_latitude)::double precision,
   sqlc.narg(geo_longitude)::double precision,sqlc.narg(geo_accuracy_m)::integer,sqlc.narg(device)::text,
   sqlc.narg(viewport_width)::integer,sqlc.narg(viewport_height)::integer,sqlc.narg(viewport_scale)::double precision,
@@ -576,7 +576,8 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
-  coalesce(created_by_key_id::text, '')::text AS created_by_key_id,
+  coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
+  record, coalesce(max_actions, 0)::integer AS max_actions,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -600,7 +601,8 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
-  coalesce(created_by_key_id::text, '')::text AS created_by_key_id,
+  coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
+  record, coalesce(max_actions, 0)::integer AS max_actions,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -862,6 +864,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
   coalesce(cap.delta_depth, 0)::integer AS capture_delta_depth,
   coalesce(sb.egress_proxy_id::text, '')::text AS egress_proxy_id,
+  coalesce(sb.static_egress, '')::text AS static_egress,
   coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed,
   coalesce(sb.credentials_sealed, ''::bytea)::bytea AS credentials_sealed,
   coalesce(sb.credentials_set::text, '')::text AS credentials_set,
@@ -1491,14 +1494,14 @@ SELECT state, (task_kind IS NOT NULL)::boolean AS is_task,
 -- capture's guest already runs them) and brokered credentials (ADR-20261208174206
 -- §6), queued until its capture is uploaded.
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions,
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
 SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF(sqlc.arg(fork_capture_id)::text, '')::uuid,
-  src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
+  src.egress_proxy_id, src.static_egress, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
@@ -3940,7 +3943,7 @@ SELECT k.id::text AS id, k.state, coalesce(k.capture_id::text, '')::text AS capt
 -- Like a fork it keeps the source's brokered credentials (ADR-20261208174206
 -- §6): the capture's guest trusts that CA and holds those placeholders.
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,max_actions,
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
@@ -3948,7 +3951,7 @@ SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, k.ram_mb
   coalesce(sqlc.narg(idle_timeout_sec)::integer, src.idle_timeout_sec),
   sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, k.vcpu, k.volume_gb, sqlc.arg(checkpoint_id)::text::uuid, sqlc.arg(capture_id)::text::uuid,
-  src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
+  src.egress_proxy_id, src.static_egress, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
@@ -4746,8 +4749,8 @@ DELETE FROM agent_lock_calls c USING calls d WHERE c.endpoint_id=d.endpoint_id A
 -- ADR-20261214153100. The transfer row and the retention record are
 -- committed together under the account's sandbox admission lock.
 -- name: CountAgentArtifacts :one
-SELECT count(*)::int FROM agent_artifacts f JOIN sandbox_actions a ON a.id=f.id
- WHERE f.account_id=$1 AND f.deleted_at IS NULL AND f.expires_at>now() AND (a.state<>'done' OR a.exit_code=0);
+SELECT count(*)::int FROM agent_artifacts f LEFT JOIN sandbox_actions a ON a.id=f.id
+ WHERE f.account_id=$1 AND f.deleted_at IS NULL AND f.expires_at>now() AND (a.id IS NULL OR a.state<>'done' OR a.exit_code=0);
 
 -- name: InsertAgentArtifact :one
 INSERT INTO agent_artifacts (id,account_id,org_id,app_id,endpoint_id,thread_id,issuer_org,issuer_account,issuer_revision,name,expires_at,sweep_after)
@@ -4756,6 +4759,15 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING id;
 -- name: AgentArtifactTransferByCall :one
 SELECT session_id::text AS session_id, kind, args FROM sandbox_actions
  WHERE endpoint_id=$1 AND thread_id=$2 AND tool_call_id=$3;
+
+-- name: LiveObjectImportReservation :one
+SELECT EXISTS (SELECT 1 FROM agent_artifacts f
+ WHERE f.id=$1 AND f.account_id=$2 AND f.app_id=$3 AND f.org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid
+ AND f.deleted_at IS NULL AND f.expires_at>clock_timestamp())::boolean;
+
+-- name: AbandonObjectImportReservation :exec
+UPDATE agent_artifacts f SET deleted_at=now(), sweep_after=least(f.sweep_after,now()+interval '1 minute')
+ WHERE f.id=sqlc.arg(artifact_id) AND f.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM sandbox_actions a WHERE a.id=f.id);
 
 -- name: ListAgentArtifacts :many
 WITH visible AS (
@@ -4766,6 +4778,7 @@ WITH visible AS (
  WHERE f.account_id=sqlc.arg(account_id) AND r.endpoint_id=sqlc.arg(endpoint_id)
    AND r.thread_id=sqlc.arg(thread_id) AND r.issuer_org=sqlc.arg(issuer_org)
    AND r.issuer_account=sqlc.arg(issuer_account) AND r.issuer_revision=sqlc.arg(issuer_revision)
+   AND (sqlc.arg(read_postgres)::boolean OR NOT EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=f.id))
  ORDER BY f.id,r.owned DESC,(r.access_id='') DESC,r.expires_at DESC,r.access_id
 )
 SELECT v.id,v.name,v.created_at,v.app_slug,v.receipt,v.owned,v.expires_at,v.access_id FROM visible v
@@ -4776,7 +4789,8 @@ ORDER BY v.created_at DESC, v.id DESC LIMIT sqlc.arg(page_size)::int;
 
 -- name: AgentArtifactDownload :one
 SELECT f.name,f.receipt FROM agent_ready_artifacts f
- WHERE f.account_id=$1 AND f.app_id=$2 AND f.id=$3;
+ WHERE f.account_id=$1 AND f.app_id=$2 AND f.id=$3
+   AND (sqlc.arg(read_postgres)::boolean OR NOT EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=f.id));
 
 -- name: AgentArtifactHandoff :one
 SELECT * FROM agent_handoffs WHERE id=$1 AND account_id=$2 AND state='accepted' AND expires_at>now()
@@ -4793,7 +4807,36 @@ RETURNING expires_at;
 UPDATE agent_artifacts f SET deleted_at=coalesce(f.deleted_at,now()), sweep_after=least(f.sweep_after,now())
  WHERE f.id=$1 AND f.account_id=$2 AND f.app_id=$3 AND f.endpoint_id=$4 AND f.thread_id=$5
  AND f.issuer_org=$6 AND f.issuer_account=$7 AND f.issuer_revision=$8
- AND EXISTS (SELECT 1 FROM sandbox_actions a WHERE a.id=f.id AND a.state='done');
+ AND (EXISTS (SELECT 1 FROM sandbox_actions a WHERE a.id=f.id AND a.state='done')
+   OR EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=f.id AND x.receipt IS NOT NULL));
+
+-- name: FindPostgresExport :one
+SELECT f.id, f.app_id, f.org_id, f.issuer_org, f.issuer_account, f.issuer_revision, f.expires_at,
+ f.deleted_at, f.expires_at>clock_timestamp() AS live, x.request_sha256, x.receipt
+ FROM agent_postgres_exports x JOIN agent_artifacts f ON f.id=x.artifact_id
+ WHERE x.endpoint_id=$1 AND x.thread_id=$2 AND x.tool_call_id=$3 AND f.account_id=$4;
+
+-- name: InsertPostgresExport :exec
+INSERT INTO agent_postgres_exports (artifact_id,endpoint_id,thread_id,tool_call_id,request_sha256)
+ VALUES ($1,$2,$3,$4,$5);
+
+-- name: FinishPostgresExport :one
+WITH finished AS (
+ UPDATE agent_artifacts f SET expires_at=sqlc.arg(new_expiry), sweep_after=sqlc.arg(new_expiry)
+ FROM agent_postgres_exports x
+ WHERE f.id=sqlc.arg(artifact_id) AND x.artifact_id=f.id AND x.receipt IS NULL
+   AND f.deleted_at IS NULL AND f.expires_at>clock_timestamp()
+ RETURNING f.id, f.expires_at
+)
+UPDATE agent_postgres_exports x SET receipt=sqlc.arg(receipt) FROM finished f
+ WHERE x.artifact_id=f.id RETURNING f.expires_at;
+
+-- name: CancelPendingPostgresExport :exec
+WITH retired AS (
+ DELETE FROM agent_postgres_exports x WHERE x.artifact_id=sqlc.arg(artifact_id) AND x.receipt IS NULL RETURNING x.artifact_id
+)
+UPDATE agent_artifacts f SET deleted_at=coalesce(f.deleted_at,now()), sweep_after=least(f.sweep_after,now()+interval '1 minute')
+ FROM retired x WHERE f.id=x.artifact_id;
 
 -- name: ImportAgentDependencyArtifact :one
 -- The grant records the name at claim time. Resolve the immutable
@@ -4803,7 +4846,8 @@ SELECT d.artifact_id,d.receipt,d.access_id FROM agent_dependency_artifacts d
  JOIN queue_bindings b ON b.id=c.binding_id
  WHERE d.claim_id=$1 AND d.publication_id=$2 AND b.queue_name=$3 AND d.account_id=$4
  AND d.app_id=$5 AND d.endpoint_id=$6 AND d.thread_id=$7 AND d.issuer_account=$8
- AND d.issuer_org=$9 AND d.issuer_revision=$10;
+ AND d.issuer_org=$9 AND d.issuer_revision=$10
+ AND (sqlc.arg(read_postgres)::boolean OR NOT EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=d.artifact_id));
 
 -- name: CanTransferAgentArtifact :one
 -- Recheck on dispatch. A sandbox may have waited behind a long command.
@@ -4814,6 +4858,10 @@ SELECT EXISTS (
   AND c.thread_id=a.thread_id AND c.revoked_at>=a.issued_at)
  AND ((a.kind='artifact_save' AND EXISTS (SELECT 1 FROM agent_artifacts f WHERE f.id=a.id AND f.deleted_at IS NULL
   AND f.expires_at>now() AND f.app_id=l.app_id AND f.org_id IS NOT DISTINCT FROM l.org_id AND f.thread_id=a.thread_id))
+ OR (a.kind='artifact_import' AND a.args->>'artifact_access_id'='object-import' AND EXISTS (
+  SELECT 1 FROM agent_artifacts f WHERE f.id=a.id AND f.id::text=a.args->>'key'
+   AND f.account_id=a.account_id AND f.endpoint_id=a.endpoint_id AND f.thread_id=a.thread_id
+   AND f.app_id=l.app_id AND f.org_id IS NOT DISTINCT FROM l.org_id AND f.deleted_at IS NULL AND f.expires_at>now()))
  OR (a.kind='artifact_import' AND EXISTS (
   SELECT 1 FROM agent_ready_artifacts f JOIN agent_file_access r ON r.id=f.id
   WHERE f.account_id=a.account_id AND f.id::text=a.args->>'key' AND r.endpoint_id=a.endpoint_id AND r.thread_id=a.thread_id
@@ -4831,14 +4879,64 @@ SELECT EXISTS (
 WITH due AS (
  SELECT f.id FROM agent_artifacts f WHERE f.sweep_after<=now()
  OR (f.deleted_at IS NULL AND EXISTS (SELECT 1 FROM sandbox_actions a WHERE a.id=f.id
-   AND a.state='done' AND a.exit_code IS DISTINCT FROM 0 AND a.finished_at<now()-interval '5 minutes'))
+   AND a.state='done' AND (a.exit_code IS DISTINCT FROM 0 OR a.args->>'artifact_access_id'='object-import')
+   AND a.finished_at<now()-interval '5 minutes'))
  ORDER BY f.sweep_after,f.id LIMIT 32 FOR UPDATE OF f SKIP LOCKED
 )
 UPDATE agent_artifacts f SET deleted_at=coalesce(deleted_at,now()),sweep_after=now()+interval '2 minutes'
  WHERE f.id IN (SELECT id FROM due) RETURNING f.id,f.account_id;
 
 -- name: FinishAgentArtifactCleanup :exec
-DELETE FROM agent_artifacts WHERE id=$1 AND (deleted_at IS NOT NULL OR expires_at<=now());
+-- Keep the receipt's call binding after an early deletion. The bytes are
+-- already gone, and the normal expiry retires the remaining metadata.
+WITH retained AS (
+ UPDATE agent_artifacts f SET sweep_after=f.expires_at
+ WHERE f.id=sqlc.arg(artifact_id) AND f.expires_at>now() AND f.deleted_at IS NOT NULL
+   AND EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=f.id AND x.receipt IS NOT NULL)
+ RETURNING f.id
+)
+DELETE FROM agent_artifacts f WHERE f.id=sqlc.arg(artifact_id) AND (f.deleted_at IS NOT NULL OR f.expires_at<=now())
+ AND NOT EXISTS (SELECT 1 FROM retained r WHERE r.id=f.id);
+
+-- name: FindObjectImportBatchByCall :one
+SELECT b.* FROM agent_object_import_batches b
+ WHERE b.endpoint_id=$1 AND b.thread_id=$2 AND b.tool_call_id=$3 AND b.account_id=$4;
+
+-- name: InsertObjectImportBatch :exec
+INSERT INTO agent_object_import_batches
+ (id,account_id,inbox_app_id,org_id,endpoint_id,thread_id,issuer_org,issuer_account,issuer_revision,
+  tool_call_id,request_sha256,session_id,expires_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,clock_timestamp()+interval '2 minutes');
+
+-- name: CompleteObjectImportBatch :execrows
+UPDATE agent_object_import_batches SET items=$2, expires_at=clock_timestamp()+interval '24 hours'
+ WHERE id=$1 AND items IS NULL AND expires_at>clock_timestamp();
+
+-- name: AbandonObjectImportBatch :exec
+DELETE FROM agent_object_import_batches WHERE id=$1 AND items IS NULL;
+
+-- name: ObjectImportBatchForThread :one
+SELECT b.session_id,b.items FROM agent_object_import_batches b
+ JOIN agent_lock_routes r ON r.endpoint_id=b.endpoint_id AND r.account_id=b.account_id AND r.app_id=b.inbox_app_id
+   AND r.org_id IS NOT DISTINCT FROM b.org_id
+ WHERE b.id=sqlc.arg(batch_id) AND b.account_id=sqlc.arg(account_id) AND b.endpoint_id=sqlc.arg(endpoint_id)
+   AND b.thread_id=sqlc.arg(thread_id) AND b.issuer_org=sqlc.arg(issuer_org) AND b.issuer_account=sqlc.arg(issuer_account)
+   AND b.issuer_revision=sqlc.arg(issuer_revision) AND b.items IS NOT NULL AND b.expires_at>clock_timestamp()
+   AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations c WHERE c.endpoint_id=b.endpoint_id
+      AND c.thread_id=b.thread_id AND c.revoked_at >= sqlc.arg(issued_at)::timestamptz);
+
+-- name: ObjectImportBatchActions :many
+SELECT a.id,a.state,a.exit_code,a.output FROM sandbox_actions a
+ WHERE a.id=ANY(sqlc.arg(action_ids)::uuid[]) AND a.session_id=sqlc.arg(session_id) AND a.account_id=sqlc.arg(account_id)
+   AND a.endpoint_id=sqlc.arg(endpoint_id) AND a.thread_id=sqlc.arg(thread_id)
+   AND a.kind='artifact_import' AND a.args->>'artifact_access_id'='object-import';
+
+-- name: PruneObjectImportBatches :exec
+WITH due AS (
+ SELECT b.id FROM agent_object_import_batches b WHERE b.expires_at<=now()
+ ORDER BY b.expires_at,b.id LIMIT 128 FOR UPDATE SKIP LOCKED
+)
+DELETE FROM agent_object_import_batches b USING due WHERE b.id=due.id;
 
 -- ADR-20261214191500. AgentLockRoute supplies a live production app and
 -- checks the callback cutoff before any memory operation.

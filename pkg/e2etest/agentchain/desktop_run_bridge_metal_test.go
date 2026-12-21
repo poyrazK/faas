@@ -7,7 +7,7 @@
 // environment), and the bridge stands in for outboundd's model call: the
 // request desktoprun.Request builds, sent to Anthropic's Messages API with
 // FAAS_E2E_ANTHROPIC_API_KEY instead of through the AI gateway.
-// scripts/agent-eval/desktop_eval.py --variants run,run-batch uses it.
+// scripts/agent-eval/desktop_eval.py --variants run uses it.
 package agentchain_test
 
 import (
@@ -116,7 +116,6 @@ type desktopRunEvalRequest struct {
 	Goal      string `json:"goal"`
 	Model     string `json:"model"`
 	MaxSteps  int    `json:"max_steps"`
-	Batch     bool   `json:"batch"`
 	TimeoutS  int    `json:"timeout_s"`
 	// Script, when set, stands in for the model: each entry is one turn's
 	// tool calls (computer toolset members), then the run answers.
@@ -206,7 +205,7 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 		if req.Script != nil {
 			err = scriptedDesktopRunTurn(ctx, d.agents, c, req.Script)
 		} else {
-			err = thinkDesktopRun(ctx, d.agents, key, c, req.Batch)
+			err = thinkDesktopRun(ctx, d.agents, key, c)
 		}
 		res.ModelS += time.Since(called).Seconds()
 		if err != nil {
@@ -238,12 +237,12 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 
 // thinkDesktopRun is one model turn of a claimed run, as outboundd's worker
 // takes it (pkg/outbound think), without the AI gateway.
-func thinkDesktopRun(ctx context.Context, store *agentstore.Store, key string, c agentstore.ClaimedSandboxDesktopRun, batch bool) error {
+func thinkDesktopRun(ctx context.Context, store *agentstore.Store, key string, c agentstore.ClaimedSandboxDesktopRun) error {
 	steps, err := store.SandboxDesktopRunSteps(ctx, c.ID)
 	if err != nil {
 		return err
 	}
-	in := desktoprun.Input{Model: c.Model, Goal: c.Goal, Batch: batch}
+	in := desktoprun.Input{Model: c.Model, Goal: c.Goal}
 	for _, st := range steps {
 		step := desktoprun.Step{Content: st.Content}
 		for _, r := range st.Results {

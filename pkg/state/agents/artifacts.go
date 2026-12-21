@@ -28,6 +28,7 @@ type ArtifactRequest struct {
 	Queue, ClaimID, PublicationID string
 	TTLSeconds                    int32
 	Plan                          api.Plan
+	ReadPostgres                  bool
 }
 
 type Artifact struct {
@@ -101,7 +102,7 @@ func (s *Store) AgentArtifact(ctx context.Context, in ArtifactRequest) (Artifact
 			file, err := s.q.ImportAgentDependencyArtifact(ctx, tx, sqlc.ImportAgentDependencyArtifactParams{
 				AccountID: route.AccountID, AppID: route.AppID, EndpointID: route.EndpointID, ThreadID: o.ThreadID,
 				IssuerOrg: o.IssuerOrg, IssuerAccount: o.IssuerAccount, IssuerRevision: o.IssuerRevision,
-				ClaimID: eventID(in.ClaimID), PublicationID: eventID(in.PublicationID), QueueName: in.Queue})
+				ClaimID: eventID(in.ClaimID), PublicationID: eventID(in.PublicationID), QueueName: in.Queue, ReadPostgres: in.ReadPostgres})
 			if err != nil {
 				return err
 			}
@@ -149,7 +150,7 @@ func (s *Store) readArtifacts(ctx context.Context, tx pgx.Tx, in ArtifactRequest
 	o := in.Owner
 	rows, err := s.q.ListAgentArtifacts(ctx, tx, sqlc.ListAgentArtifactsParams{AccountID: eventID(o.AccountID), EndpointID: eventID(o.EndpointID),
 		ThreadID: o.ThreadID, IssuerOrg: o.IssuerOrg, IssuerAccount: o.IssuerAccount, IssuerRevision: o.IssuerRevision,
-		ArtifactID: in.ID, BeforeID: in.Before, PageSize: api.AgentArtifactPageSize + 1})
+		ArtifactID: in.ID, BeforeID: in.Before, PageSize: api.AgentArtifactPageSize + 1, ReadPostgres: in.ReadPostgres})
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +181,10 @@ func (s *Store) artifactReplay(ctx context.Context, tx pgx.Tx, in ArtifactReques
 	var a SandboxActionArgs
 	if r.SessionID != in.SessionID || json.Unmarshal(r.Args, &a) != nil || a.Exec == nil || a.Exec.Path != in.Path ||
 		(in.Operation == "save" && (r.Kind != api.SandboxExecActionArtifactSave || a.ArtifactName != in.Name)) ||
-		(in.Operation == "get" && (r.Kind != api.SandboxExecActionArtifactImport || a.Key != in.ID || strings.HasPrefix(a.ArtifactAccessID, "dependency:"))) ||
+		(in.Operation == "get" && (r.Kind != api.SandboxExecActionArtifactImport || a.Key != in.ID ||
+			strings.HasPrefix(a.ArtifactAccessID, "dependency:") || a.ArtifactAccessID == ObjectImportAccess)) ||
+		(in.Operation == "object_import" && (r.Kind != api.SandboxExecActionArtifactImport ||
+			a.ArtifactAccessID != ObjectImportAccess || a.ObjectImportHash != in.ID)) ||
 		(in.Operation == "import_dependency" && (r.Kind != api.SandboxExecActionArtifactImport || a.ArtifactQueue != in.Queue ||
 			!strings.HasPrefix(a.ArtifactAccessID, "dependency:"+in.ClaimID+":"+in.PublicationID+":"))) {
 		return false, ErrArtifactConflict
@@ -188,7 +192,11 @@ func (s *Store) artifactReplay(ctx context.Context, tx pgx.Tx, in ArtifactReques
 	return true, nil
 }
 
-func (s *Store) queueArtifact(ctx context.Context, tx pgx.Tx, route sqlc.AgentLockRoute, in ArtifactRequest, files []Artifact) error {
+func (s *Store) checkArtifactSession(ctx context.Context, tx pgx.Tx, in ArtifactRequest) error {
+	return s.checkArtifactSessionCapacity(ctx, tx, in, 1)
+}
+
+func (s *Store) checkArtifactSessionCapacity(ctx context.Context, tx pgx.Tx, in ArtifactRequest, additional int) error {
 	o := in.Owner
 	th, err := s.q.SandboxActionThread(ctx, tx, sqlc.SandboxActionThreadParams{AccountID: o.AccountID, SessionID: in.SessionID, CaptureKinds: api.SandboxBrowserCaptureKinds})
 	if err != nil {
@@ -198,15 +206,22 @@ func (s *Store) queueArtifact(ctx context.Context, tx pgx.Tx, route sqlc.AgentLo
 		return ErrNotFound
 	}
 	max := api.SessionActionsCap(api.SandboxExecActionsMax[in.Plan.PlanIndex()], int(th.MaxActions))
-	if int(th.Actions) >= max {
-		return &LimitError{Limit: "SandboxExecActionsMax", Max: max, Observed: int(th.Actions) + 1}
+	if observed := int(th.Actions) + additional; observed > max {
+		return &LimitError{Limit: "SandboxExecActionsMax", Max: max, Observed: observed}
+	}
+	return nil
+}
+
+func (s *Store) queueArtifact(ctx context.Context, tx pgx.Tx, route sqlc.AgentLockRoute, in ArtifactRequest, files []Artifact) error {
+	if err := s.checkArtifactSession(ctx, tx, in); err != nil {
+		return err
 	}
 	id := uuid.NewString()
 	kind := api.SandboxExecActionArtifactImport
 	args := SandboxActionArgs{Exec: &api.SandboxExecAction{Path: in.Path}}
 	if in.Operation == "save" {
 		kind = api.SandboxExecActionArtifactSave
-		expires, err := s.reserveArtifact(ctx, tx, route, in, id)
+		expires, err := s.reserveArtifact(ctx, tx, route, in, id, api.AgentArtifactRetentionSeconds*time.Second)
 		if err != nil {
 			return err
 		}
@@ -217,6 +232,11 @@ func (s *Store) queueArtifact(ctx context.Context, tx pgx.Tx, route sqlc.AgentLo
 		args.ArtifactAccessID = files[0].accessID
 		args.ArtifactQueue = in.Queue
 	}
+	return s.insertArtifactAction(ctx, tx, in, id, kind, args)
+}
+
+func (s *Store) insertArtifactAction(ctx context.Context, tx pgx.Tx, in ArtifactRequest, id, kind string, args SandboxActionArgs) error {
+	o := in.Owner
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return err
@@ -226,7 +246,7 @@ func (s *Store) queueArtifact(ctx context.Context, tx pgx.Tx, route sqlc.AgentLo
 	return err
 }
 
-func (s *Store) reserveArtifact(ctx context.Context, tx pgx.Tx, r sqlc.AgentLockRoute, in ArtifactRequest, id string) (time.Time, error) {
+func (s *Store) reserveArtifact(ctx context.Context, tx pgx.Tx, r sqlc.AgentLockRoute, in ArtifactRequest, id string, retention time.Duration) (time.Time, error) {
 	count, err := s.q.CountAgentArtifacts(ctx, tx, r.AccountID)
 	if err != nil {
 		return time.Time{}, err
@@ -238,7 +258,7 @@ func (s *Store) reserveArtifact(ctx context.Context, tx pgx.Tx, r sqlc.AgentLock
 	if err != nil {
 		return time.Time{}, err
 	}
-	expires := clock.Time.UTC().Add(api.AgentArtifactRetentionSeconds * time.Second)
+	expires := clock.Time.UTC().Add(retention)
 	o := in.Owner
 	_, err = s.q.InsertAgentArtifact(ctx, tx, sqlc.InsertAgentArtifactParams{ID: eventID(id), AccountID: r.AccountID, AppID: r.AppID, OrgID: r.OrgID,
 		EndpointID: r.EndpointID, ThreadID: o.ThreadID, IssuerOrg: o.IssuerOrg, IssuerAccount: o.IssuerAccount, IssuerRevision: o.IssuerRevision,
@@ -301,8 +321,10 @@ func (s *Store) CanTransferAgentArtifact(ctx context.Context, actionID string) (
 	return s.q.CanTransferAgentArtifact(ctx, s.pool, eventID(actionID))
 }
 
-func (s *Store) ArtifactDownload(ctx context.Context, account, app, id string) (Artifact, error) {
-	row, err := s.q.AgentArtifactDownload(ctx, s.pool, sqlc.AgentArtifactDownloadParams{AccountID: eventID(account), AppID: eventID(app), ID: eventID(id)})
+func (s *Store) ArtifactDownload(ctx context.Context, account, app, id string, readPostgres bool) (Artifact, error) {
+	row, err := s.q.AgentArtifactDownload(ctx, s.pool, sqlc.AgentArtifactDownloadParams{
+		AccountID: eventID(account), AppID: eventID(app), ID: eventID(id), ReadPostgres: readPostgres,
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Artifact{}, ErrNotFound
 	}
@@ -316,11 +338,12 @@ func (s *Store) ArtifactDownload(ctx context.Context, account, app, id string) (
 // A failed storage delete stays claimed for a short backoff and can be
 // retried by any replica. Never hold a database lock during file I/O.
 func (s *Store) SweepAgentArtifacts(ctx context.Context, remove func(context.Context, string, string) error) error {
+	pruneErr := s.q.PruneObjectImportBatches(ctx, s.pool)
 	rows, err := s.q.ClaimAgentArtifactCleanup(ctx, s.pool)
 	if err != nil {
-		return err
+		return errors.Join(pruneErr, err)
 	}
-	var failures []error
+	failures := []error{pruneErr}
 	for _, row := range rows {
 		err = remove(ctx, row.AccountID.String(), row.ID.String())
 		if err == nil {

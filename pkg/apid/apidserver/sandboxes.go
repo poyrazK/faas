@@ -118,6 +118,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		NetworkUpdate:      strings.TrimSpace(getenv("FAAS_SANDBOX_NETWORK_UPDATE")) == "1",
 		EgressAddressRules: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_ADDRESS_RULES")) == "1",
 		EgressIPv6:         strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_IPV6")) == "1",
+		// ADR-20261220090000 §1: dedicated sandbox egress addresses, built
+		// with their charge but not offered until the operator turns this on.
+		DedicatedEgress: strings.TrimSpace(getenv("FAAS_SANDBOX_DEDICATED_EGRESS")) == "1",
 		// ADR-20261202083459 §1 rollout: customer egress proxies are on once
 		// vmmd, schedd and agentd carry them and the agent egress gateway
 		// runs.
@@ -159,7 +162,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		Log: s.log,
 	}
 	if pool != nil {
-		store := agentstore.New(pool)
+		store := agentstore.New(pool).WithLogger(s.log)
 		h.Store, h.Jobs, h.SourceSnapshots = store, store, store
 		h.JobSecrets = &sandboxes.SandboxJobSecretService{
 			Enabled: strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_SECRETS")) == "1",
@@ -180,7 +183,18 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		h.JobAccount = s.store.AccountByID
 		h.JobWorkflowEvents = s.store
 		h.JobApp = s.store.AppByID
+		// ADR-20261220090000 rollout: static egress is on once schedd and
+		// agentd carry the field; an N-1 one would place the session anywhere.
+		if strings.TrimSpace(getenv("FAAS_SANDBOX_STATIC_EGRESS")) == "1" {
+			h.StaticEgress, _ = s.store.(state.SandboxStaticEgressStore)
+		}
 		h.WorkspaceCaptures, _ = s.store.(sandboxes.WorkspaceCaptureStore)
+		// ADR-20261220090000 §6: dedicated addresses are charged per day
+		// they are assigned; while the option is dark the months are only
+		// recorded.
+		if store, ok := s.store.(state.SandboxDedicatedEgressBillingStore); ok && h.DedicatedEgress {
+			s.sandboxDedicatedEgressBilling = &sandboxes.DedicatedEgressBilling{Store: store, Log: s.log, Now: time.Now}
+		}
 	}
 	domain = strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
 	if domain != "" && domain != domainUnset {

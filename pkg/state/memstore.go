@@ -767,6 +767,10 @@ type MemStore struct {
 	provisionedStaticEgressIPs      map[string]map[string]netip.Addr // accountID → customerIP → Addr
 	// staticEgressAddresses is the operator inventory (ADR-20261128090000).
 	staticEgressAddresses map[netip.Addr]StaticEgressAddress
+	// sandboxDedicatedAssignments and sandboxDedicatedPeriods mirror the
+	// ADR-20261220090000 §6 assignment log and closed months.
+	sandboxDedicatedAssignments []SandboxDedicatedEgressAssignment
+	sandboxDedicatedPeriods     map[sandboxDedicatedPeriodKey]SandboxDedicatedEgressBillingPeriod
 	// githubBindings is keyed by appID. Holds the (install_id,
 	// repo_full_name, production_branch) tuple the /oauth/callback
 	// handler writes after verifying the install against api.github.com
@@ -1756,8 +1760,12 @@ type MemStore struct {
 	// projectEnvironmentSecretAges remembers, per key, when each value it
 	// held was first set (value hash → time), as the version table does in
 	// Postgres (ADR-20261205144951).
-	projectEnvironmentSecretAges         map[string]map[string]time.Time
-	secretGroups                         map[string]SecretGroup
+	projectEnvironmentSecretAges map[string]map[string]time.Time
+	secretGroups                 map[string]SecretGroup
+	// Secret syncs, their run leases and the keys each owns (ADR-20261218082208).
+	secretSyncs                          map[string]SecretSync
+	secretSyncLeases                     map[string]memSecretSyncLease
+	secretSyncKeys                       map[memSecretSyncKeyRef]memSecretSyncKey
 	secretGroupValues                    map[string]SecretGroupValue
 	secretRotationPolicies               map[string]SecretRotationPolicy
 	secretRotationDigestClaims           map[string]time.Time

@@ -175,11 +175,14 @@ type server struct {
 	// sandboxStorageBilling closes months of paused sandbox storage when
 	// FAAS_SANDBOX_STORAGE_BILLING=record (ADR-20261122132055 §8
 	// amendment 2); nil while off.
-	sandboxStorageBilling    *sandboxes.StorageBilling
-	apiSandboxProbeClient    *http.Client
-	apiSandboxReceiverClient *http.Client
-	privateTools             *toolregistry.PrivateExecutor
-	privateToolsOnce         sync.Once
+	sandboxStorageBilling *sandboxes.StorageBilling
+	// sandboxDedicatedEgressBilling closes months of dedicated sandbox
+	// egress addresses (ADR-20261220090000 §6) when the option is on.
+	sandboxDedicatedEgressBilling *sandboxes.DedicatedEgressBilling
+	apiSandboxProbeClient         *http.Client
+	apiSandboxReceiverClient      *http.Client
+	privateTools                  *toolregistry.PrivateExecutor
+	privateToolsOnce              sync.Once
 	// environmentBranchDataWake wakes the branch data reconciler when a
 	// branch is created with pending data (environment_branch_data.go).
 	environmentBranchDataWake     chan struct{}
@@ -355,8 +358,10 @@ type server struct {
 	// nobody until configured.
 	liveRollout livequeries.Rollout
 	// agentAPI serves the agent routes; nil until configureAgents runs.
-	agentAPI      *agents.Handler
-	agentSessions *agentsessions.Store
+	agentAPI       *agents.Handler
+	agentSessions  *agentsessions.Store
+	agentJobGrants hostedJobGrants
+	hostedMCP      *toolregistry.HostedMCP
 	// sandboxAPI serves the sandbox session routes; nil until
 	// configureSandboxes runs.
 	sandboxAPI *sandboxes.Handler
@@ -4381,6 +4386,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/sandbox-egress-proxies/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteEgressProxy)))))
 	mux.HandleFunc("GET /v1/sandbox-browser-challenge-channels", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetChallengeChannels)))))
 	mux.HandleFunc("PUT /v1/sandbox-browser-challenge-channels", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutChallengeChannels))))))
+	mux.HandleFunc("GET /v1/sandbox-egress-addresses", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetEgressAddresses)))))
 	mux.HandleFunc("GET /v1/sandbox-egress-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetEgressPolicy)))))
 	mux.HandleFunc("PUT /v1/sandbox-egress-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutEgressPolicy))))))
 	// ADR-20261027090013 §11: exposed ports. Exposing or reading one port
@@ -4440,6 +4446,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-tools/runs/{id}", s.agentCallbackCallerRoute(s.getAgentTaskReceipt))
 	mux.HandleFunc("GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}", s.agentCallbackCallerRoute(s.downloadAgentTaskArtifact))
 	mux.HandleFunc("GET /v1/agent-tools/.well-known/rap-toolset", s.getAgentToolset)
+	mux.HandleFunc("PUT /v1/agent-tools/mcp/connections/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.bindHostedMCP))))
 	mux.HandleFunc("GET /v1/agent-tools/inputs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentInputs))))
 	mux.HandleFunc("GET /v1/apps/{slug}/agent-artifacts/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.downloadAgentArtifact))))
 	mux.HandleFunc("POST /v1/agent-tools/inputs/{id}/answer", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentInputs))))
@@ -4448,6 +4455,7 @@ func (s *server) handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		caller.AuthorizeInboxAccess = s.agentInboxAccess(r, caller)
 		s.agentAPI.ResolveInboxPayload(w, r, caller)
 	}))
 	mux.HandleFunc("POST /v1/agent-tools/webhooks/{id}/signing-key", s.agentCallbackCallerRoute(s.agentWebhookKey))
@@ -4829,6 +4837,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/projects", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.projectApplySubmission)))))
 	s.registerOrganizationProjectRoutes(mux)
 	s.registerSecretGroupRoutes(mux)
+	s.registerSecretSyncRoutes(mux)
 	s.registerSecretRotationRoutes(mux)
 	mux.HandleFunc("GET /v1/projects", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listProjects))))
 	mux.HandleFunc("POST /v1/projects/{slug}/release-secrets", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.stageProjectReleaseSecrets))))
@@ -6807,6 +6816,9 @@ func (s *server) handler() http.Handler {
 	mux.Handle("POST /dashboard/apps/new", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.createAppFromGitHubWizard))))
 	mux.Handle("GET /dashboard/", s.dashboardChain(s.sessionAuth(s.dashboardHandler(s.log))))
 	mux.Handle("GET /dashboard", s.dashboardChain(s.sessionAuth(s.dashboardHandler(s.log))))
+	mux.Handle("GET /dashboard/agent-mcp", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.reviewHostedMCP))))
+	mux.Handle("GET /dashboard/agent-mcp/{id}", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.reviewHostedMCP))))
+	mux.Handle("POST /dashboard/agent-mcp/{id}", s.dashboardChain(s.sessionAuth(s.requireVerifiedEmailHandler(http.HandlerFunc(s.reviewHostedMCP)))))
 	mux.Handle("GET "+dashboardRunPipelinesPath, s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.renderRunPipelineHistory))))
 	mux.Handle("GET "+dashboardRunPipelinesPath+"/{id}", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.renderRunPipelineDetail))))
 	mux.Handle("GET "+dashboardRunPipelinesPath+"/{id}/runs/{run}/artifacts/{artifact...}", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.downloadDashboardPipelineArtifact))))

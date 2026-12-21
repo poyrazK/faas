@@ -37,3 +37,19 @@ func TestFirstGitPlanCandidatesReachTheAgent(t *testing.T) {
 		t.Fatalf("candidates leaked into another tool: %+v", elsewhere)
 	}
 }
+
+// adr: 20261218222848 amendment 1 — the agent is asked to confirm a start
+// command and re-plan with start_command.
+func TestFirstGitPlanStartCommandRequiredReachesTheAgent(t *testing.T) {
+	m := &management{toolNames: map[string]bool{planFirstGitPreviewTool: true}}
+	problem := api.Problem{Status: 422, Code: "validation_failed", StartCommandRequired: true, SuggestedStartCommand: "gunicorn app:app\x00"}
+	got := m.toolErrorForCall(planFirstGitPreviewTool, nil, &api.APIError{Problem: problem}).StructuredContent.(ToolError)
+	if !got.StartCommandRequired || got.SuggestedStartCommand == "" || strings.Contains(got.SuggestedStartCommand, "\x00") ||
+		got.Outcome != "refused" || got.Recovery.Action != "replan" || got.Recovery.Tool != planFirstGitPreviewTool || !got.Recovery.ReuseInputs {
+		t.Fatalf("incorrect start command refusal: %+v", got)
+	}
+	elsewhere := m.toolErrorForCall(continueFirstGitPreviewTool, nil, &api.APIError{Problem: problem}).StructuredContent.(ToolError)
+	if elsewhere.StartCommandRequired || elsewhere.SuggestedStartCommand != "" {
+		t.Fatalf("start command fields leaked into another tool: %+v", elsewhere)
+	}
+}

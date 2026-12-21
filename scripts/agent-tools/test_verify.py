@@ -60,16 +60,49 @@ class ReleaseInventory(unittest.TestCase):
                               check(self.manifest, ["queues"], self.origin)["errors"])
                 self.manifest["tools"].pop()
 
+    def test_artifact_upload_contract(self):
+        for name in INVENTORY["storage-artifact-uploads"]:
+            with self.subTest(tool=name):
+                fields = ["bucket_id", "key", "artifact_id"]
+                optional = ["app"]
+                if name == "gregale_request_artifact_upload":
+                    fields.append("review_id")
+                    optional.append("approval_id")
+                props = {k: {"type": "string"} for k in fields + optional}
+                for k in ("artifact_id", "bucket_id", "approval_id"):
+                    if k in props:
+                        props[k]["format"] = "uuid"
+                schema = {"type": "object", "properties": props, "required": fields,
+                          "additionalProperties": False}
+                self.manifest["tools"].append({"name": name, "description": "upload", "inputSchema": schema})
+                self.assertEqual(check(self.manifest, None, self.origin)["errors"], [])
+                props["url"] = {"type": "string"}
+                self.assertTrue(check(self.manifest, None, self.origin)["errors"])
+                del props["url"]
+                fields.pop()
+                self.assertTrue(check(self.manifest, None, self.origin)["errors"])
+                self.manifest["tools"].pop()
+
     def test_every_tool_has_a_contract(self):
         self.assertEqual(set(REQUIRED), {name for group in INVENTORY.values() for name in group})
 
         self.assertEqual(set(REQUIRED), set(TYPES))
 
-    def test_full_manifest_rejects_type_drift(self):
+    def use_full_manifest(self):
         self.manifest["tools"] = [
             {"name": name, "description": "test", "inputSchema": {
                 "type": "object", "properties": deepcopy(props), "required": REQUIRED[name]}}
             for name, props in TYPES.items()]
+        for tool in self.manifest["tools"]:
+            if tool["name"] in INVENTORY["storage-artifact-uploads"]:
+                schema = tool["inputSchema"]
+                schema["additionalProperties"] = False
+                props = schema["properties"]
+                for field in {"artifact_id", "bucket_id", "approval_id"} & props.keys():
+                    props[field]["format"] = "uuid"
+
+    def test_full_manifest_rejects_type_drift(self):
+        self.use_full_manifest()
         self.assertTrue(check(self.manifest, None, self.origin)["ready"])
         for name, key, wrong in [
             ("gregale_enqueue", "queue", {"type": "integer"}),
@@ -97,10 +130,7 @@ class ReleaseInventory(unittest.TestCase):
             ("gregale_claim_work", ["wait_seconds"]),
         ):
             with self.subTest(name=name):
-                self.manifest["tools"] = [
-                    {"name": tool, "description": "test", "inputSchema": {
-                        "type": "object", "properties": deepcopy(props), "required": REQUIRED[tool]}}
-                    for tool, props in TYPES.items()]
+                self.use_full_manifest()
                 props = next(t for t in self.manifest["tools"] if t["name"] == name)["inputSchema"]["properties"]
                 for field in removed:
                     del props[field]

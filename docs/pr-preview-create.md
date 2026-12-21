@@ -35,7 +35,11 @@ test secret blocks the preview, use the owner entry flow described below.
 After verification, the deployment retains the exact check. Reopen it from
 a fresh MCP connection with `gregale_open_release`, the repo URL as `repo`,
 and the full `commit_sha`, even after the branch advances. The saved result
-includes the HTTP status and exact deployment ID. To enable future PR
+includes the HTTP status and exact deployment ID. A later check with
+`fresh_probe` does not replace it, so the CLI and the tool's `evidence`
+lines show both: `Verified at <time>: GET /ready returned HTTP 200 ...`
+for the saved proof and `Last checked at <time>: ... HTTP 500 ...` for the
+newest probe. To enable future PR
 previews, approve `--enable-repository-previews` separately while the
 approved commit is still the default branch head.
 

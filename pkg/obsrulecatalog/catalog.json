@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "e6a428a4b986d3306aa8655695c36ea7a54ac580b4814ef0ba916a3dceec48b9",
+      "revision": "10c066e911dd685c4a7aba9ef42240b7fe51d312a4f754b57d3da8da54042524",
       "files": [
         "faas.rules.yml"
       ],
@@ -4196,6 +4196,19 @@
           }
         },
         {
+          "id": "846e421b2ae28a5abbe9f8dd0355ac9e2075a7ba08b3b764973a51a352276fbb",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_code_run_templates",
+          "rule_name": "FaasExecutionTemplateUnused",
+          "definition": {
+            "expression_hash": "f8319387ba2a9e9f0b86be394e6dea46d6970f08c0320fc8b03e3d7733f5312e",
+            "labels_hash": "f809f6a30c613f7aa991b4847847a375c30b1d62f56290fcf9c44ac180c0551d",
+            "for_seconds": 900,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "34690fe36a3349fed028dca9866493fd9e90b72d2717df6fae3c98c70a6dbbdd"
+          }
+        },
+        {
           "id": "84abb605b5b1da05320d069224d54811a466f58524a41b286f8d5a83caef4c95",
           "file_name": "faas.rules.yml",
           "group_name": "faas_object_storage",
@@ -7982,7 +7995,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "2d9776dd7d830632c36fd039922e607289b16f7bbd40631461dc04ee7ffc4928",
+      "revision": "1a563174267a28b9c8126c7d5e92d67c9ecef4784819c15b83617c7c67816ecd",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -12370,6 +12383,19 @@
             "for_seconds": 900,
             "keep_firing_for_seconds": 0,
             "fingerprint": "356c91f2fede0d262acf68191bff25889185c921b9212360689216c3ecadee3c"
+          }
+        },
+        {
+          "id": "846e421b2ae28a5abbe9f8dd0355ac9e2075a7ba08b3b764973a51a352276fbb",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_code_run_templates",
+          "rule_name": "FaasExecutionTemplateUnused",
+          "definition": {
+            "expression_hash": "f8319387ba2a9e9f0b86be394e6dea46d6970f08c0320fc8b03e3d7733f5312e",
+            "labels_hash": "f809f6a30c613f7aa991b4847847a375c30b1d62f56290fcf9c44ac180c0551d",
+            "for_seconds": 900,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "34690fe36a3349fed028dca9866493fd9e90b72d2717df6fae3c98c70a6dbbdd"
           }
         },
         {

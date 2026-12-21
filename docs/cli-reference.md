@@ -83,11 +83,12 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 
 Deploy a directory or review a private GitHub preview
 
-`gregale start [path] [--source-root <DIR>] [--name <SLUG>] [--resume <RUN_ID>] [--yes] [--check-path <PATH>]`
+`gregale start [path] [--source-root <DIR>] [--start-command <CMD>] [--name <SLUG>] [--resume <RUN_ID>] [--yes] [--check-path <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--source-root <DIR>` | App directory within the GitHub repository |  |
+| `--start-command <CMD>` | Start command to pin when the repository has none Gregale can trust |  |
 | `--name <SLUG>` | review a new app from one unlinked HTTP source directory |  |
 | `--resume <RUN_ID>` | continue the reviewed first deploy |  |
 | `--yes` | apply the reviewed run or retry its unchanged submission |  |
@@ -184,7 +185,7 @@ gregale init --agents --name my-api
 
 Deploy an app, function, or project
 
-`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--local-images] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--first-deploy-target <ID|new>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--event-fixtures <PATH>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--max-event-loss <N>] [--postgres-capacity] [--postgres-pool-max <N>] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
+`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--local-images] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--adopt] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--first-deploy-target <ID|new>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--event-fixtures <PATH>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--max-event-loss <N>] [--postgres-capacity] [--postgres-pool-max <N>] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
 
 Source defaults to committed HEAD when origin exists; otherwise local files. Use --source=worktree to include local changes.
 
@@ -256,6 +257,7 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--persist-exclude` | save --exclude slugs for future project deploys |  |
 | `--project-slug <SLUG>` | kebab slug for the project (one-key provision) |  |
 | `--prefix <PREFIX>` | name new project apps &lt;prefix&gt;&lt;service&gt; (overrides x-gregale-slug-prefix) |  |
+| `--adopt` | move your standalone apps named like new services into the project (they keep URLs, domains, secrets and history) |  |
 | `--rollout <MODE>` | how this release reaches traffic: safe (adaptive canary with rollback; waits for 100%), fast (5% -&gt; 50% -&gt; 100%) or immediate; default: the app release policy | one of `safe` · `fast` · `immediate` |
 | `--override-freeze <REASON>` | release to production during a deploy freeze; the reason is audited |  |
 | `--at <WHEN>` | build now and start the production rollout at this time: +2h, 02:00, &#34;2026-10-22 02:00&#34; (local) or RFC 3339; freezes are checked then |  |
@@ -2644,11 +2646,12 @@ Manage pull-request preview environments
 
 Review and verify the first private preview of a GitHub repo or PR
 
-`gregale preview first [run] [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
+`gregale preview first [run] [--source-root <DIR>] [--start-command <CMD>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--source-root <DIR>` | repository-relative app directory |  |
+| `--start-command <CMD>` | start command to pin when the repository has none Gregale can trust |  |
 | `--check-path <PATH>` | application GET path to verify |  |
 | `--resume <OPERATION_ID>` | operation ID from the review |  |
 | `--yes` | submit the reviewed preview, production stage, or activation |  |
@@ -2679,11 +2682,12 @@ gregale preview first run --resume OPERATION_ID --activate-production --activati
 
 Review and verify the first private preview of a GitHub repo or PR
 
-`gregale preview first run [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
+`gregale preview first run [--source-root <DIR>] [--start-command <CMD>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--source-root <DIR>` | repository-relative app directory |  |
+| `--start-command <CMD>` | start command to pin when the repository has none Gregale can trust |  |
 | `--check-path <PATH>` | application GET path to verify |  |
 | `--resume <OPERATION_ID>` | operation ID from the review |  |
 | `--yes` | submit the reviewed preview, production stage, or activation |  |
@@ -12296,6 +12300,8 @@ gregale ai customer-limits <integration-id> --set ref:acme:tokens=2000000 --set 
 gregale ai catalog openai --model gpt-4o-mini
 gregale ai routes create --name chat --format openai --target <openai-id> --target <anthropic-id>:claude-sonnet-4
 gregale ai routes canary <route-id> --position 2 --percent 10 --max-latency-increase 50
+gregale ai routes compare <route-id> --position 2 --judge <openai-id>:gpt-4o-mini --budget 0.50 --fixture 'Summarize our refund policy.'
+gregale ai routes canary <route-id> --position 2 --comparison <comparison-id>
 gregale ai routes set <route-id> --target <openai-id> --target <anthropic-id>:claude-sonnet-4-5 --strategy latency
 gregale ai content-policy <integration-id> --moderation block --moderation-kind classifier --moderation-integration <id> --moderation-model gpt-5-nano --moderation-categories prompt_injection,harassment
 printf '%s\n' "$SECOND_KEY" | gregale ai keys add <integration-id> --label second --from-stdin
@@ -12765,9 +12771,9 @@ Customers come from the X-Gregale-AI-Customer header, most expensive first.
 
 ### ai routes
 
-Manage AI routes, run a model canary, or show target stats
+Manage AI routes, compare two targets, run a model canary, or show target stats
 
-`gregale ai routes [--name <NAME>] [--format <FORMAT>] [--target <TARGET>] [--strategy <STRATEGY>] [--weights <70,30>] [--max-ttfb-ms <N>] [--position <N>] [--percent <N>] [--max-error-increase <N>] [--max-latency-increase <N>] [--min-calls <N>] [--window <N>] <list|create|set|rm|canary|stats> [<route-id>] [status|promote|stop]`
+`gregale ai routes [--name <NAME>] [--format <FORMAT>] [--target <TARGET>] [--strategy <STRATEGY>] [--weights <70,30>] [--max-ttfb-ms <N>] [--position <N>] [--percent <N>] [--max-error-increase <N>] [--max-latency-increase <N>] [--min-calls <N>] [--window <N>] [--max-cost-increase <N>] [--max-flagged-increase <N>] [--comparison <ID>] [--judge <TARGET>] [--budget <USD>] [--fixture <TEXT>] [--fixture-file <PATH>] [--app <SLUG>] [--capture <ID>] [--feature <NAME>] [--capture-model <MODEL>] [--model <MODEL>] [--max-loss-rate <N>] [--require-json] [--expect <KEY=JSON>] [--approve <QUOTE>] [--yes] [--no-wait] [--timeout <duration>] <list|create|set|rm|canary|compare|stats> [<route-id>] [status|promote|stop|show] [<comparison-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -12783,8 +12789,29 @@ Manage AI routes, run a model canary, or show target stats
 | `--max-latency-increase <N>` | canary: roll back past this many percent slower time to first byte |  |
 | `--min-calls <N>` | canary: calls needed before judging (default 50) |  |
 | `--window <N>` | canary: minutes of calls to judge (default 30) |  |
+| `--max-cost-increase <N>` | canary: roll back past this many percent higher mean cost per call |  |
+| `--max-flagged-increase <N>` | canary: roll back past this many flagged-rate points worse |  |
+| `--comparison <ID>` | canary: start from this passed comparison, at 5% of calls |  |
+| `--judge <TARGET>` | compare: &lt;integration-id&gt;:&lt;model&gt; that judges each pair of answers |  |
+| `--budget <USD>` | compare: the most the run may cost, in US dollars |  |
+| `--fixture <TEXT>` | compare: a user message sent to both targets (repeat) |  |
+| `--fixture-file <PATH>` | compare: a file whose text is one fixture (repeat) |  |
+| `--app <SLUG>` | compare: use this app&#39;s captured calls instead of fixtures |  |
+| `--capture <ID>` | compare: a captured call from the eligible list (repeat) |  |
+| `--feature <NAME>` | compare: only captures of this feature |  |
+| `--capture-model <MODEL>` | compare: only captures answered by this model |  |
+| `--model <MODEL>` | compare: the model for route targets that pin none |  |
+| `--max-loss-rate <N>` | compare: pass when losses and errors are at most this percent of cases (default 0) |  |
+| `--require-json` | compare: count a candidate answer that is not valid JSON as a loss |  |
+| `--expect <KEY=JSON>` | compare: count a candidate answer as a loss unless its JSON key has this value (repeat) |  |
+| `--approve <QUOTE>` | compare: run the comparison this quote was printed for |  |
+| `--yes` | compare: run without reviewing the estimate; --budget still caps it |  |
+| `--no-wait` | compare: print the queued comparison without waiting |  |
+| `--timeout <duration>` | compare: how long to wait for the verdict (default 30m) |  |
 
 List, create, update (set) or delete (rm) routes.
+
+compare prints an estimate and a quote; run it again with --approve &lt;quote&gt; (or pass --yes) to spend up to --budget. A passed comparison can start a canary with canary --comparison &lt;id&gt;.
 
 ### ai keys
 

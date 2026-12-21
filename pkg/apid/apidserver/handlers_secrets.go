@@ -159,6 +159,7 @@ func (s *server) listSecretsInScope(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.ErrCapacity("could not list secret runtime status"))
 		return
 	}
+	synced := s.secretSyncedKeys(r.Context(), app, scope)
 	out := make([]api.AppSecretResponse, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, api.AppSecretResponse{
@@ -181,6 +182,7 @@ func (s *server) listSecretsInScope(w http.ResponseWriter, r *http.Request, acct
 			LastRuntimeReloadInstanceID:  row.LastRuntimeReloadInstanceID,
 			RuntimeReloadObservations:    observations[secretObservationKey{Scope: row.Scope, Key: row.Key}],
 			RuntimeReloadTargetsComplete: true,
+			SyncedBy:                     synced[row.Key],
 		})
 	}
 	totalCount, err := s.store.CountAppSecrets(r.Context(), acct.ID, app.ID)
@@ -360,6 +362,9 @@ func (s *server) setAppSecret(r *http.Request, acct state.Account, app state.App
 	// depth — if a future refactor drops one of the two, the other still
 	// protects.
 	if prob := req.Validate(limits.SecretValueMaxBytes); prob != nil {
+		return nil, prob
+	}
+	if prob := s.secretSyncedKeyProblem(ctx, app, scope, key); prob != nil {
 		return nil, prob
 	}
 	if prob := s.checkSecretQuota(ctx, acct, app, scope, key, limits); prob != nil {
@@ -561,6 +566,9 @@ func (s *server) deleteSecret(w http.ResponseWriter, r *http.Request, acct state
 		return
 	}
 	scope, _, prob := s.appScopeFromQuery(r, app, false /* allowAll */)
+	if prob == nil {
+		prob = s.secretSyncedKeyProblem(r.Context(), app, scope, key)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
