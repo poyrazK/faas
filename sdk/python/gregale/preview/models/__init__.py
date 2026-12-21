@@ -149,6 +149,7 @@ from .agent_human_input_fields_item import AgentHumanInputFieldsItem
 from .agent_human_input_fields_item_type import AgentHumanInputFieldsItemType
 from .agent_human_input_state import AgentHumanInputState
 from .agent_limit_value import AgentLimitValue
+from .agent_mcpo_auth_binding import AgentMCPOAuthBinding
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -9597,6 +9598,7 @@ __all__ = (
     "AgentHumanInputFieldsItemType",
     "AgentHumanInputState",
     "AgentLimitValue",
+    "AgentMCPOAuthBinding",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",
