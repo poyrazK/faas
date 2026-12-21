@@ -17,8 +17,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
-	"unicode/utf8"
 	"sync"
+	"unicode/utf8"
 )
 
 // Entry types. Directories are not entries: a sync carries files and links,
