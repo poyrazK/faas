@@ -33,6 +33,7 @@ func projectPendingMembers(t *testing.T, store state.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pinned := state.AppManifest{RevisionPinTTLSeconds: 60}
 	liveProduction := func(app state.App) state.Deployment {
 		t.Helper()
 		d, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: "production", Kind: state.DeploymentKindImage, ImageDigest: "sha256:" + strings.Repeat("b", 64)})
@@ -44,7 +45,7 @@ func projectPendingMembers(t *testing.T, store state.Store) {
 		}
 		return d
 	}
-	apiApp, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, OrgID: org.ID, ProjectID: project.ID, Slug: "pending-api", WorkloadName: "pending-api", RAMMB: 256})
+	apiApp, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, OrgID: org.ID, ProjectID: project.ID, Slug: "pending-api", WorkloadName: "pending-api", RAMMB: 256, Manifest: pinned})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,7 @@ func projectPendingMembers(t *testing.T, store state.Store) {
 		}
 	}
 
-	web, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, OrgID: org.ID, Slug: "pending-web", RAMMB: 256})
+	web, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, OrgID: org.ID, Slug: "pending-web", RAMMB: 256, Manifest: pinned})
 	if err != nil {
 		t.Fatal(err)
 	}
