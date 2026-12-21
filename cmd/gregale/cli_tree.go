@@ -799,6 +799,11 @@ var cliTreeAliases = []cliTreeAlias{
 	{"ai app-limit get", "ai app-limit"},
 	{"ai app-limit set", "ai app-limit"},
 	{"redis exec", "redis cli"},
+	// Task pilots (ADR-20261217191000, ADR-20261217222500,
+	// ADR-20261217234800): each is one page with its verbs as arguments.
+	{"ai credential", "ai dev"},
+	{"ai study", "ai studies"},
+	{"ai canary", "ai task-canaries"},
 	{"ai integration list", "ai integrations"},
 	{"ai integration delete", "ai integrations"},
 	{"ai request-policy get", "ai request-policy"},

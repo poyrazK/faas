@@ -18,7 +18,7 @@ import (
 
 const envSyncUsage = "usage: gregale env sync <create|list|get|run|set-token|detach|delete>"
 
-const envSyncCreateUsage = "usage: gregale env sync create doppler:<project>/<config> [--app <slug> [--scope <scope>] | --project-env <project>/<environment> | --secret-group <name>] [--only KEY,...] [--prefix P] [--adopt] [--restart-on-change] [--dry-run]   # token on stdin"
+const envSyncCreateUsage = "usage: gregale env sync create doppler:<project>/<config> [--app <slug> [--env <scope>] | --project-env <project>/<environment> | --secret-group <name>] [--only KEY,...] [--prefix P] [--adopt] [--restart-on-change] [--dry-run]   # token on stdin"
 
 // envSyncTimeout bounds one call; a create or run reads the provider once.
 const envSyncTimeout = 90 * time.Second

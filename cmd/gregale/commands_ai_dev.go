@@ -21,12 +21,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const aiDevUsage = "usage: gregale ai dev status --app <slug>\n" +
-	"       gregale ai dev issue --app <slug> --name <name> --integration <id> --model <model>... --budget <USD> " +
+const aiDevUsage = "usage: gregale ai credential status --app <slug>\n" +
+	"       gregale ai credential issue --app <slug> --name <name> --integration <id> --model <model>... --budget <USD> " +
 	"[--environment <development|production|preview>] [--hours <n>] [--approve-preview] [--token-out <private-file>]\n" +
-	"       gregale ai dev revoke <credential-id> --app <slug>\n" +
-	"       gregale ai dev approve --app <slug> --suite <name> --version <n> (--file <path> | --digest <sha256>)\n" +
-	"       gregale ai dev check --app <slug> --suite <name> --version <n> (--file <path> | --digest <sha256>)"
+	"       gregale ai credential revoke <credential-id> --app <slug>\n" +
+	"       gregale ai credential approve --app <slug> --suite <name> --version <n> (--file <path> | --digest <sha256>)\n" +
+	"       gregale ai credential check --app <slug> --suite <name> --version <n> (--file <path> | --digest <sha256>)"
 
 // aiDevEnvironmentHeader is the header a development credential's calls name
 // their environment with.
@@ -129,7 +129,7 @@ func cmdAIDevIssue(ctx context.Context, client *api.Client, slug string, flags *
 			// The credential exists but its secret is lost: revoke it.
 			if revokeErr := client.RevokeAIDevelopmentToken(ctx, slug, issued.AccessToken.ID); revokeErr != nil {
 				return printErr("Could not store the credential, and revoking it failed", fmt.Errorf(
-					"%w; revoke it with: gregale ai dev revoke %s --app %s (revoke failed: %s)", err, issued.AccessToken.ID, slug, revokeErr.Error()))
+					"%w; revoke it with: gregale ai credential revoke %s --app %s (revoke failed: %s)", err, issued.AccessToken.ID, slug, revokeErr.Error()))
 			}
 			return printErr("Could not store the credential; it was revoked", err)
 		}

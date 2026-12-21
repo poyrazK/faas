@@ -21,13 +21,13 @@ import (
 const aiTaskCanaryConfigUsage = "--task-type <name> --control <route-id> --candidate <route-id> --min-completion <percent> --min-quality <percent> " +
 	"--max-p95-ms <ms> --deadline-minutes <n> --deployment <id> --prompt <prompt-id> --prompt-version <n> --enrollment-minutes <n> --success-rule <name>"
 
-const aiTaskCanariesUsage = "usage: gregale ai task-canaries list --app <slug>\n" +
-	"       gregale ai task-canaries plan --app <slug> " + aiTaskCanaryConfigUsage +
+const aiTaskCanariesUsage = "usage: gregale ai canary list --app <slug>\n" +
+	"       gregale ai canary plan --app <slug> " + aiTaskCanaryConfigUsage +
 	" --eligible-per-day <n> --expected-completion <percent> [--quality-failures <n>] [--control-cost <USD>] [--candidate-cost <USD>]\n" +
-	"       gregale ai task-canaries launch --app <slug> " + aiTaskCanaryConfigUsage + " [--comparison <id>] [--max-pass-loss <points>] [--agent-receipt <receipt>]\n" +
+	"       gregale ai canary launch --app <slug> " + aiTaskCanaryConfigUsage + " [--comparison <id>] [--max-pass-loss <points>] [--agent-receipt <receipt>]\n" +
 	"       gregale ai task-canaries show <canary-id> --app <slug>\n" +
-	"       gregale ai task-canaries promote <canary-id> --app <slug> --revision <n>\n" +
-	"       gregale ai task-canaries stop <canary-id> --app <slug>"
+	"       gregale ai canary promote <canary-id> --app <slug> --revision <n>\n" +
+	"       gregale ai canary stop <canary-id> --app <slug>"
 
 // aiTaskCanaryPositionals is how many positional arguments each verb takes.
 var aiTaskCanaryPositionals = map[string]int{"list": 0, "plan": 0, "launch": 0, "show": 1, "promote": 1, "stop": 1}
@@ -221,7 +221,7 @@ func printAITaskCanaryReview(slug string, review aitasks.Review) {
 			target.Position, target.Calls, target.Failures, financialMoney(target.Spend))
 	}
 	if review.Rollout.State == "running" && review.Report.Recommendation.Action == "suggest_candidate" {
-		_, _ = fmt.Fprintf(osStdout, "Approve the candidate with: gregale ai task-canaries promote %s --app %s --revision %d\n",
+		_, _ = fmt.Fprintf(osStdout, "Approve the candidate with: gregale ai canary promote %s --app %s --revision %d\n",
 			review.Rollout.ID, slug, review.Rollout.Revision)
 	}
 }
