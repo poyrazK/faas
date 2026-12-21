@@ -39925,6 +39925,23 @@ COMMENT ON TABLE public.agent_deliveries IS 'ADR-20261027090010 §8 deliveries o
 
 
 --
+-- Name: agent_postgres_exports; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_postgres_exports (
+    artifact_id uuid NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    tool_call_id text NOT NULL,
+    request_sha256 bytea NOT NULL,
+    receipt bytea,
+    CONSTRAINT agent_postgres_exports_receipt_check CHECK ((octet_length(receipt) <= 1024)),
+    CONSTRAINT agent_postgres_exports_request_sha256_check CHECK ((octet_length(request_sha256) = 32)),
+    CONSTRAINT agent_postgres_exports_tool_call_id_check CHECK (((octet_length(tool_call_id) >= 1) AND (octet_length(tool_call_id) <= 512)))
+);
+
+
+--
 -- Name: agent_queue_calls; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -40033,12 +40050,13 @@ CREATE VIEW public.agent_ready_artifacts AS
     f.expires_at,
     f.deleted_at,
     f.sweep_after,
-    a.output AS receipt,
+    COALESCE(x.receipt, a.output) AS receipt,
     r.app_slug
-   FROM ((public.agent_artifacts f
-     JOIN public.sandbox_actions a ON (((a.id = f.id) AND (a.account_id = f.account_id) AND (a.endpoint_id = f.endpoint_id) AND (a.thread_id = f.thread_id))))
+   FROM (((public.agent_artifacts f
+     LEFT JOIN public.agent_postgres_exports x ON ((x.artifact_id = f.id)))
+     LEFT JOIN public.sandbox_actions a ON (((a.id = f.id) AND (a.account_id = f.account_id) AND (a.endpoint_id = f.endpoint_id) AND (a.thread_id = f.thread_id) AND (a.kind = 'artifact_save'::text) AND (a.state = 'done'::text) AND (a.exit_code = 0))))
      JOIN public.agent_lock_routes r ON (((r.account_id = f.account_id) AND (r.endpoint_id = f.endpoint_id) AND (r.app_id = f.app_id) AND (NOT (r.org_id IS DISTINCT FROM f.org_id)))))
-  WHERE ((a.kind = 'artifact_save'::text) AND (a.state = 'done'::text) AND (a.exit_code = 0) AND (f.deleted_at IS NULL) AND (f.expires_at > now()));
+  WHERE (((x.receipt IS NOT NULL) OR (a.id IS NOT NULL)) AND (f.deleted_at IS NULL) AND (f.expires_at > now()));
 
 
 --
@@ -40865,6 +40883,48 @@ CREATE TABLE public.agent_lock_calls (
 
 
 --
+-- Name: agent_mcp_actions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_mcp_actions (
+    account_id uuid NOT NULL,
+    id uuid NOT NULL,
+    connection_id uuid NOT NULL,
+    request_key text NOT NULL,
+    request_sha256 text NOT NULL,
+    sealed_request bytea NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    decided_at timestamp with time zone,
+    sealed_result bytea,
+    notify_after timestamp with time zone,
+    CONSTRAINT agent_mcp_actions_check CHECK (((status = 'pending'::text) = (decided_at IS NULL))),
+    CONSTRAINT agent_mcp_actions_check1 CHECK ((isfinite(expires_at) AND (expires_at > created_at))),
+    CONSTRAINT agent_mcp_actions_request_key_check CHECK ((request_key ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_mcp_actions_request_sha256_check CHECK ((request_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_mcp_actions_sealed_request_check CHECK (((octet_length(sealed_request) >= 1) AND (octet_length(sealed_request) <= 65536))),
+    CONSTRAINT agent_mcp_actions_sealed_result_check CHECK (((octet_length(sealed_result) >= 1) AND (octet_length(sealed_result) <= 65536))),
+    CONSTRAINT agent_mcp_actions_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'denied'::text, 'dispatching'::text, 'failed'::text, 'completed'::text, 'tool_error'::text, 'unknown'::text])))
+);
+
+
+--
+-- Name: agent_mcp_bindings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_mcp_bindings (
+    account_id uuid NOT NULL,
+    connection_id uuid NOT NULL,
+    endpoint_id uuid NOT NULL,
+    binding_sha256 text NOT NULL,
+    tools text[] NOT NULL,
+    CONSTRAINT agent_mcp_bindings_binding_sha256_check CHECK ((binding_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_mcp_bindings_tools_check CHECK (((cardinality(tools) >= 1) AND (cardinality(tools) <= 32)))
+);
+
+
+--
 -- Name: agent_memories; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -40905,6 +40965,32 @@ CREATE TABLE public.agent_memory_calls (
     CONSTRAINT agent_memory_calls_request_hash_check CHECK ((octet_length(request_hash) = 32)),
     CONSTRAINT agent_memory_calls_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
     CONSTRAINT agent_memory_calls_tool_call_id_check CHECK (((octet_length(tool_call_id) >= 1) AND (octet_length(tool_call_id) <= 512)))
+);
+
+
+--
+-- Name: agent_object_import_batches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_object_import_batches (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    inbox_app_id uuid NOT NULL,
+    org_id uuid,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    issuer_org text NOT NULL,
+    issuer_account text NOT NULL,
+    issuer_revision bigint NOT NULL,
+    tool_call_id text NOT NULL,
+    request_sha256 bytea NOT NULL,
+    session_id uuid NOT NULL,
+    items bytea,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT agent_object_import_batches_items_check CHECK ((octet_length(items) <= 4096)),
+    CONSTRAINT agent_object_import_batches_request_sha256_check CHECK ((octet_length(request_sha256) = 32)),
+    CONSTRAINT agent_object_import_batches_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
+    CONSTRAINT agent_object_import_batches_tool_call_id_check CHECK (((octet_length(tool_call_id) >= 1) AND (octet_length(tool_call_id) <= 512)))
 );
 
 
@@ -56003,6 +56089,31 @@ CREATE TABLE public.honeytokens (
 --
 
 COMMENT ON TABLE public.honeytokens IS 'Decoy credentials that belong to no account (ADR 20261024014500). Presenting one pages: whoever holds it read the place it was planted.';
+
+
+--
+-- Name: hosted_agent_approval_threads; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hosted_agent_approval_threads (
+    approval_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    callback_issued_ns bigint NOT NULL,
+    callback_expires_at timestamp with time zone NOT NULL,
+    scope_sha256 bytea NOT NULL,
+    kind text NOT NULL,
+    watch_call_id text,
+    watch_due_at timestamp with time zone,
+    watch_status text,
+    watch_finished_at timestamp with time zone,
+    CONSTRAINT hosted_agent_approval_threads_kind_check CHECK ((kind = ANY (ARRAY['job_run'::text, 'workflow_resume'::text]))),
+    CONSTRAINT hosted_agent_approval_threads_scope_sha256_check CHECK ((octet_length(scope_sha256) = 32)),
+    CONSTRAINT hosted_agent_approval_threads_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
+    CONSTRAINT hosted_agent_approval_threads_watch_call_id_check CHECK (((octet_length(watch_call_id) >= 1) AND (octet_length(watch_call_id) <= 512))),
+    CONSTRAINT hosted_agent_approval_threads_watch_status_check CHECK ((watch_status = ANY (ARRAY['approved'::text, 'denied'::text, 'expired'::text, 'consumed'::text])))
+);
 
 
 --
@@ -82602,6 +82713,30 @@ ALTER TABLE ONLY public.agent_lock_calls
 
 
 --
+-- Name: agent_mcp_actions agent_mcp_actions_account_id_request_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mcp_actions
+    ADD CONSTRAINT agent_mcp_actions_account_id_request_key_key UNIQUE (account_id, request_key);
+
+
+--
+-- Name: agent_mcp_actions agent_mcp_actions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mcp_actions
+    ADD CONSTRAINT agent_mcp_actions_pkey PRIMARY KEY (account_id, id);
+
+
+--
+-- Name: agent_mcp_bindings agent_mcp_bindings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mcp_bindings
+    ADD CONSTRAINT agent_mcp_bindings_pkey PRIMARY KEY (account_id, connection_id);
+
+
+--
 -- Name: agent_memories agent_memories_account_id_org_id_scope_app_id_endpoint_id_t_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -82623,6 +82758,22 @@ ALTER TABLE ONLY public.agent_memories
 
 ALTER TABLE ONLY public.agent_memory_calls
     ADD CONSTRAINT agent_memory_calls_pkey PRIMARY KEY (endpoint_id, thread_id, tool_call_id);
+
+
+--
+-- Name: agent_object_import_batches agent_object_import_batches_endpoint_id_thread_id_tool_call_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_object_import_batches
+    ADD CONSTRAINT agent_object_import_batches_endpoint_id_thread_id_tool_call_key UNIQUE (endpoint_id, thread_id, tool_call_id);
+
+
+--
+-- Name: agent_object_import_batches agent_object_import_batches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_object_import_batches
+    ADD CONSTRAINT agent_object_import_batches_pkey PRIMARY KEY (id);
 
 
 --
@@ -82663,6 +82814,22 @@ ALTER TABLE ONLY public.agent_platform_subscriptions
 
 ALTER TABLE ONLY public.agent_pool_workers
     ADD CONSTRAINT agent_pool_workers_pkey PRIMARY KEY (claim_id);
+
+
+--
+-- Name: agent_postgres_exports agent_postgres_exports_endpoint_id_thread_id_tool_call_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_postgres_exports
+    ADD CONSTRAINT agent_postgres_exports_endpoint_id_thread_id_tool_call_id_key UNIQUE (endpoint_id, thread_id, tool_call_id);
+
+
+--
+-- Name: agent_postgres_exports agent_postgres_exports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_postgres_exports
+    ADD CONSTRAINT agent_postgres_exports_pkey PRIMARY KEY (artifact_id);
 
 
 --
@@ -89543,6 +89710,14 @@ ALTER TABLE ONLY public.honeytokens
 
 ALTER TABLE ONLY public.honeytokens
     ADD CONSTRAINT honeytokens_token_digest_key UNIQUE (token_digest);
+
+
+--
+-- Name: hosted_agent_approval_threads hosted_agent_approval_threads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hosted_agent_approval_threads
+    ADD CONSTRAINT hosted_agent_approval_threads_pkey PRIMARY KEY (approval_id);
 
 
 --
@@ -101552,6 +101727,34 @@ CREATE INDEX agent_lock_calls_gc ON public.agent_lock_calls USING btree (created
 
 
 --
+-- Name: agent_mcp_actions_account_created; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mcp_actions_account_created ON public.agent_mcp_actions USING btree (account_id, created_at);
+
+
+--
+-- Name: agent_mcp_actions_connection; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mcp_actions_connection ON public.agent_mcp_actions USING btree (account_id, connection_id);
+
+
+--
+-- Name: agent_mcp_actions_notify; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mcp_actions_notify ON public.agent_mcp_actions USING btree (notify_after) WHERE (notify_after IS NOT NULL);
+
+
+--
+-- Name: agent_mcp_bindings_endpoint; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mcp_bindings_endpoint ON public.agent_mcp_bindings USING btree (endpoint_id, connection_id);
+
+
+--
 -- Name: agent_memories_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -101591,6 +101794,13 @@ CREATE INDEX agent_memory_calls_account_idx ON public.agent_memory_calls USING b
 --
 
 CREATE INDEX agent_memory_calls_expiry_idx ON public.agent_memory_calls USING btree (created_at);
+
+
+--
+-- Name: agent_object_import_batches_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_object_import_batches_expiry_idx ON public.agent_object_import_batches USING btree (expires_at, id);
 
 
 --
@@ -107566,6 +107776,20 @@ CREATE INDEX github_webhook_deliveries_dead_idx ON public.github_webhook_deliver
 --
 
 CREATE INDEX github_webhook_deliveries_due_idx ON public.github_webhook_deliveries USING btree (next_attempt_at, received_at) WHERE (status = ANY (ARRAY['pending'::text, 'processing'::text]));
+
+
+--
+-- Name: hosted_agent_approvals_scope_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hosted_agent_approvals_scope_idx ON public.hosted_agent_approval_threads USING btree (scope_sha256, approval_id);
+
+
+--
+-- Name: hosted_agent_approvals_watch_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX hosted_agent_approvals_watch_idx ON public.hosted_agent_approval_threads USING btree (watch_due_at, approval_id) WHERE ((watch_finished_at IS NULL) AND (watch_due_at IS NOT NULL));
 
 
 --
@@ -126648,6 +126872,30 @@ ALTER TABLE ONLY public.agent_lock_calls
 
 
 --
+-- Name: agent_mcp_actions agent_mcp_actions_account_id_connection_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mcp_actions
+    ADD CONSTRAINT agent_mcp_actions_account_id_connection_id_fkey FOREIGN KEY (account_id, connection_id) REFERENCES public.agent_mcp_bindings(account_id, connection_id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mcp_bindings agent_mcp_bindings_account_id_connection_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mcp_bindings
+    ADD CONSTRAINT agent_mcp_bindings_account_id_connection_id_fkey FOREIGN KEY (account_id, connection_id) REFERENCES public.tool_oauth_connections(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mcp_bindings agent_mcp_bindings_endpoint_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mcp_bindings
+    ADD CONSTRAINT agent_mcp_bindings_endpoint_id_fkey FOREIGN KEY (endpoint_id) REFERENCES public.managed_realtime_endpoints(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_memories agent_memories_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -126757,6 +127005,14 @@ ALTER TABLE ONLY public.agent_pool_workers
 
 ALTER TABLE ONLY public.agent_pool_workers
     ADD CONSTRAINT agent_pool_workers_pool_id_fkey FOREIGN KEY (pool_id) REFERENCES public.agent_worker_pools(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_postgres_exports agent_postgres_exports_artifact_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_postgres_exports
+    ADD CONSTRAINT agent_postgres_exports_artifact_id_fkey FOREIGN KEY (artifact_id) REFERENCES public.agent_artifacts(id) ON DELETE CASCADE;
 
 
 --
@@ -135221,6 +135477,14 @@ ALTER TABLE ONLY public.github_repair_requests
 
 ALTER TABLE ONLY public.gitlab_oauth_connections
     ADD CONSTRAINT gitlab_oauth_connections_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: hosted_agent_approval_threads hosted_agent_approval_threads_approval_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hosted_agent_approval_threads
+    ADD CONSTRAINT hosted_agent_approval_threads_approval_id_fkey FOREIGN KEY (approval_id) REFERENCES public.agent_approval_requests(id) ON DELETE CASCADE;
 
 
 --

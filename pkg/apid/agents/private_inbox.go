@@ -17,6 +17,12 @@ func privateInbox(ctx context.Context, g CallbackToken) context.Context {
 	return state.WithPrivateAgentInbox(ctx, inboxGrant(g))
 }
 
+func privateInboxWithAccess(ctx context.Context, g CallbackToken, access state.AgentInboxAccess) context.Context {
+	grant := inboxGrant(g)
+	grant.Access = access
+	return state.WithPrivateAgentInbox(ctx, grant)
+}
+
 func inboxGrant(g CallbackToken) state.AgentInboxGrant {
 	return state.AgentInboxGrant{AccountID: g.AccountID, IssuedAt: g.IssuedAt,
 		IssuerOrg: g.IssuerOrgID, IssuerAccount: g.IssuerAccountID, IssuerRevision: g.IssuerOrgVersion}
@@ -71,6 +77,23 @@ func (h *Handler) ResolveInboxPayload(w http.ResponseWriter, r *http.Request, ca
 		return
 	}
 	g := payload.Grant
+	access := g.Access
+	if access == (state.AgentInboxAccess{}) && legacyPostgresInboxResult(payload.Data) {
+		access.Scope = api.ScopeDataRead
+	}
+	if access.Scope != "" {
+		if caller.AuthorizeInboxAccess == nil {
+			inboxGone(w, r)
+			return
+		}
+		if err := caller.AuthorizeInboxAccess(r.Context(), access); errors.Is(err, state.ErrNotFound) {
+			inboxGone(w, r)
+			return
+		} else if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not verify inbox result access"))
+			return
+		}
+	}
 	_, err = h.liveToolOwner(r.Context(), agentstore.EventOwner{AccountID: a.AccountID, EndpointID: a.EndpointID, ThreadID: a.ThreadID,
 		IssuerOrg: g.IssuerOrg, IssuerAccount: g.IssuerAccount, IssuerRevision: g.IssuerRevision}, g.IssuedAt)
 	if errors.Is(err, agentstore.ErrNotFound) || errors.Is(err, state.ErrNotFound) {
@@ -82,6 +105,19 @@ func (h *Handler) ResolveInboxPayload(w http.ResponseWriter, r *http.Request, ca
 		return
 	}
 	httpkit.WriteJSON(w, http.StatusOK, json.RawMessage(payload.Data))
+}
+
+// Older query results were sealed before the grant carried a data scope.
+func legacyPostgresInboxResult(data []byte) bool {
+	var envelope rapToolResultMessage
+	var result struct {
+		DatabaseID string          `json:"database_id"`
+		Columns    json.RawMessage `json:"columns"`
+		Rows       json.RawMessage `json:"rows"`
+	}
+	return json.Unmarshal(data, &envelope) == nil && envelope.Type == rapToolResult &&
+		json.Unmarshal([]byte(envelope.Text), &result) == nil &&
+		result.DatabaseID != "" && len(result.Columns) != 0 && len(result.Rows) != 0
 }
 
 // Distinguish a terminal lookup from a generic 404 during rolling upgrades.

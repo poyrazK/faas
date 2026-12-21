@@ -39,7 +39,9 @@ func RunReadOnlyStatement(ctx context.Context, conn *pgx.Conn, req ReadOnlyQuery
 	// The platform catalog query must not resolve operators or aggregates
 	// from a customer-controlled search_path. Keep arbitrary user queries'
 	// existing search_path behavior unchanged.
-	if req.SQL == api.DataAPICatalogPreviewSQL || req.SQL == api.ManagedPostgresSchemaSQL || req.RestoreDrillTable != "" {
+	switch {
+	case req.SQL == api.DataAPICatalogPreviewSQL, req.SQL == api.ManagedPostgresSchemaSQL, req.SQL == api.ManagedPostgresRelationSchemaSQL,
+		req.SQL == api.ManagedPostgresMigrationSchemaSQL, req.RestoreDrillTable != "":
 		if _, err := tx.Exec(ctx, "SET LOCAL search_path = pg_catalog"); err != nil {
 			return ReadOnlyQueryResult{}, ErrUnavailable
 		}
@@ -60,7 +62,7 @@ func RunReadOnlyStatement(ctx context.Context, conn *pgx.Conn, req ReadOnlyQuery
 	}
 	// Describe-exec sends the statement with Parse/Bind/Execute: one
 	// statement only, no plan cache left behind, every column in text form.
-	args := []any{pgx.QueryExecModeDescribeExec, pgx.QueryResultFormats{pgx.TextFormatCode}}
+	args := append([]any{pgx.QueryExecModeDescribeExec, pgx.QueryResultFormats{pgx.TextFormatCode}}, req.Args...)
 	for _, argument := range req.Arguments {
 		args = append(args, argument)
 	}
