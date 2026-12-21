@@ -20,6 +20,7 @@ import type { AgentGitHubActionsTrustRequest } from '../models/AgentGitHubAction
 import type { AgentGitHubActionsTrustResponse } from '../models/AgentGitHubActionsTrustResponse.js';
 import type { AgentHumanAnswer } from '../models/AgentHumanAnswer.js';
 import type { AgentHumanInput } from '../models/AgentHumanInput.js';
+import type { AgentMCPOAuthBinding } from '../models/AgentMCPOAuthBinding.js';
 import type { AgentUndoPlan } from '../models/AgentUndoPlan.js';
 import type { AgentUndoRequest } from '../models/AgentUndoRequest.js';
 import type { AgentUndoResult } from '../models/AgentUndoResult.js';
@@ -147,6 +148,50 @@ export class KeysService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Bind a guided execution OAuth connection to one hosted agent inbox.
+   * Requires the agents capability, hosted OAuth actions and an unscoped personal administrator key. The OAuth resource must be the exact HTTPS MCP endpoint. Each tool call requires separate approval in the owner's dashboard.
+   * @returns AgentMCPOAuthBinding The immutable inbox delegation.
+   * @throws ApiError
+   */
+  public static bindHostedAgentMcpoAuth({
+    id,
+    requestBody,
+  }: {
+    /**
+     * The authorized guided execution connection ID.
+     */
+    id: string,
+    requestBody: AgentMCPOAuthBinding,
+  }): CancelablePromise<AgentMCPOAuthBinding> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/agent-tools/mcp/connections/{id}',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The connection already has a different delegation.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });

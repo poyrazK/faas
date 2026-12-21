@@ -240,6 +240,7 @@ export type { AgentGitHubActionsTrustResponse } from './AgentGitHubActionsTrustR
 export type { AgentHumanAnswer } from './AgentHumanAnswer.js';
 export type { AgentHumanInput } from './AgentHumanInput.js';
 export type { AgentLimitValue } from './AgentLimitValue.js';
+export type { AgentMCPOAuthBinding } from './AgentMCPOAuthBinding.js';
 export type { AgentUndoItem } from './AgentUndoItem.js';
 export type { AgentUndoPlan } from './AgentUndoPlan.js';
 export type { AgentUndoRequest } from './AgentUndoRequest.js';
