@@ -17,10 +17,13 @@ Lock action it uses (probe of 2026-12-19, 29/29 checks).
 
 1. **Every daemon that loads the registry runs a release with
    ADR-20261220081023.** That is apid and its clone worker, `s3-gatewayd`
-   and `gatewayd-public` on the control plane, `gregalectl`, and the S3
-   gateway on any compute node that has `/etc/faas/object-storage.json`
-   (only nodes with the optional `s3_gateway_compute_service` role enabled;
-   none on 2026-12-21).
+   and `gatewayd-public` on the control plane, `gregalectl`, and on any
+   compute node that has `/etc/faas/object-storage.json` (only nodes with
+   the optional `s3_gateway_compute_service` role enabled; none on
+   2026-12-21) both `faas-s3-gatewayd-compute` and, when public reads are
+   served there (the edge has the drop-in
+   `faas-gatewayd-public-edge.service.d/50-faas-object-public-reads.conf`),
+   `faas-gatewayd-public-edge`.
    An older binary refuses `versioned_pools` and `"versioning": "always"`
    (`invalid versioning mode`) and object storage goes down on it. Check
    with `sudo gregalectl release verify --json` on bhs-1, bhs-2 and bhs-3.
@@ -63,7 +66,8 @@ Lock action it uses (probe of 2026-12-19, 29/29 checks).
    `faas-s3-gatewayd`, `faas-gatewayd-public` and apid, gateways first:
    `make ANSIBLE_INVENTORY=deploy/ansible/.generated/inventory/hosts.ini bootstrap-control-plane`,
    then `bootstrap-compute` if any compute node has
-   `/etc/faas/object-storage.json`, so its gateway gets the same file. The
+   `/etc/faas/object-storage.json`, so it gets the same file and restarts
+   `faas-s3-gatewayd-compute` and, with public reads, `faas-gatewayd-public-edge`. The
    next release's converge would install it too; do not leave it for that,
    or the hosts run different registries in between.
 
