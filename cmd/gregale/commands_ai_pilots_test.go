@@ -57,9 +57,16 @@ func (p *pilotServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	if answer == pilotUnavailable {
+		http.Error(w, `{"code":"unavailable","title":"unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = io.WriteString(w, answer)
 }
+
+// pilotUnavailable as an answer makes the server fail the request with 503.
+const pilotUnavailable = "!503"
 
 // runPilot runs `gregale ai <args>` against answers and returns the exit
 // code, stdout and the server's record.
@@ -303,6 +310,23 @@ func TestAIDevCLI(t *testing.T) {
 			append(append([]string{}, issue...), "--token-out", path)...)
 		if kept, _ := os.ReadFile(path); code == 0 || string(kept) != "keep" || len(server.calls) != 2 || strings.Contains(out, secret) {
 			t.Fatalf("exit = %d, file %q, requests %v: %s", code, kept, server.calls, out)
+		}
+	})
+	t.Run("a failed revoke names the credential to revoke", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "token")
+		if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stderr, restore := main.CaptureStderr(t)
+		code, out, _ := runPilot(t, map[string]string{"POST " + base + "/tokens": issued, "DELETE " + base + "/tokens/" + pilotToken: pilotUnavailable},
+			append(append([]string{}, issue...), "--token-out", path)...)
+		restore()
+		if code == 0 || strings.Contains(out+stderr.String(), secret) {
+			t.Fatalf("exit = %d: %s%s", code, out, stderr.String())
+		}
+		wantOutput(t, stderr.String(), "revoking it failed", "gregale ai dev revoke "+pilotToken+" --app shop")
+		if strings.Contains(stderr.String(), "it was revoked") {
+			t.Errorf("claims the credential was revoked: %s", stderr.String())
 		}
 	})
 	t.Run("status and revoke", func(t *testing.T) {

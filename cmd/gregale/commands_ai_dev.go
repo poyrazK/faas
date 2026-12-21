@@ -127,7 +127,10 @@ func cmdAIDevIssue(ctx context.Context, client *api.Client, slug string, flags *
 	if *flags.tokenOut != "" {
 		if err := writeNewPrivateFile(*flags.tokenOut, issued.Secret); err != nil {
 			// The credential exists but its secret is lost: revoke it.
-			_ = client.RevokeAIDevelopmentToken(ctx, slug, issued.AccessToken.ID)
+			if revokeErr := client.RevokeAIDevelopmentToken(ctx, slug, issued.AccessToken.ID); revokeErr != nil {
+				return printErr("Could not store the credential, and revoking it failed", fmt.Errorf(
+					"%w; revoke it with: gregale ai dev revoke %s --app %s (revoke failed: %v)", err, issued.AccessToken.ID, slug, revokeErr))
+			}
 			return printErr("Could not store the credential; it was revoked", err)
 		}
 		issued.Secret = ""
@@ -140,7 +143,8 @@ func cmdAIDevIssue(ctx context.Context, client *api.Client, slug string, flags *
 }
 
 // writeNewPrivateFile writes a secret to a file only its owner can read. It
-// refuses to replace an existing file.
+// refuses to replace an existing file, and removes the file it created when
+// the write fails so no partial secret is left behind.
 func writeNewPrivateFile(path, secret string) error {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- the operator names the file
 	if err != nil {
@@ -148,9 +152,11 @@ func writeNewPrivateFile(path, secret string) error {
 	}
 	if _, err := file.WriteString(secret + "\n"); err != nil {
 		_ = file.Close()
+		_ = os.Remove(path)
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
