@@ -117,7 +117,7 @@ func (m *MemStore) publishProjectReleaseWithIDLocked(ctx context.Context, accoun
 		if !slices.Contains(environmentApps, app.ID) {
 			continue
 		}
-		if omitted[app.ID] {
+		if omitted[app.ID] || m.skipPendingMemberLocked(app.ID, environment, byApp, true) {
 			continue
 		}
 		count++
@@ -291,6 +291,12 @@ func (m *MemStore) deactivateProjectReleaseSet(ctx context.Context, accountID, p
 
 func (m *MemStore) validateProjectReleaseFallbackLocked(projectID, environment string, expected []ProjectReleaseMember) error {
 	appIDs := m.projectEnvironmentAppIDsLocked(m.projects[projectID].AccountID, projectID, environment)
+	// Falling back to an older release leaves pending members pending.
+	fallback := make(map[string]string, len(expected))
+	for _, member := range expected {
+		fallback[member.AppID] = member.DeploymentID
+	}
+	appIDs = slices.DeleteFunc(appIDs, func(id string) bool { return m.skipPendingMemberLocked(id, environment, fallback, false) })
 	return m.validateProjectReleaseFallbackForAppsLocked(appIDs, environment, expected)
 }
 
@@ -386,7 +392,7 @@ func (m *MemStore) publishProjectReleaseSetPinsLocked(accountID, projectID, envi
 		if excluded[app.ID] || app.ProjectID != projectID || app.AccountID != accountID || app.Status == AppDeleted || app.PreviewOfSlug != "" {
 			continue
 		}
-		if !slices.Contains(environmentApps, app.ID) {
+		if !slices.Contains(environmentApps, app.ID) || m.skipPendingMemberLocked(app.ID, environment, byApp, true) {
 			continue
 		}
 		count++
@@ -432,7 +438,6 @@ func (m *MemStore) publishProjectReleaseSetPinsLocked(accountID, projectID, envi
 			return ProjectReleaseSet{}, err
 		}
 	}
-
 	if previousID != "" {
 		previous := m.projectReleaseSets[previousID]
 		previous.Active = false

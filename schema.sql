@@ -72626,6 +72626,20 @@ CREATE TABLE public.project_migrations (
 
 
 --
+-- Name: project_pending_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_pending_members (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    source text NOT NULL,
+    added_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT project_pending_members_source_check CHECK ((source = ANY (ARRAY['add_app'::text, 'create'::text])))
+);
+
+
+--
 -- Name: project_postgres_capture_policies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -97361,6 +97375,14 @@ ALTER TABLE ONLY public.project_migrations
 
 
 --
+-- Name: project_pending_members project_pending_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_pending_members
+    ADD CONSTRAINT project_pending_members_pkey PRIMARY KEY (app_id);
+
+
+--
 -- Name: project_postgres_capture_policies project_postgres_capture_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -113369,6 +113391,13 @@ CREATE INDEX project_migrations_account_idx ON public.project_migrations USING b
 --
 
 CREATE INDEX project_migrations_project_idx ON public.project_migrations USING btree (account_id, project_slug);
+
+
+--
+-- Name: project_pending_members_project_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_pending_members_project_idx ON public.project_pending_members USING btree (project_id);
 
 
 --
@@ -144262,6 +144291,22 @@ ALTER TABLE ONLY public.project_migration_recoveries
 
 ALTER TABLE ONLY public.project_migrations
     ADD CONSTRAINT project_migrations_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_pending_members project_pending_members_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_pending_members
+    ADD CONSTRAINT project_pending_members_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_pending_members project_pending_members_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_pending_members
+    ADD CONSTRAINT project_pending_members_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
 
 
 --

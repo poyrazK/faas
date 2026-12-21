@@ -18493,6 +18493,14 @@ type ProjectMigrationTaskAdmission struct {
 	ID pgtype.UUID
 }
 
+type ProjectPendingMember struct {
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	ProjectID pgtype.UUID
+	Source    string
+	AddedAt   pgtype.Timestamptz
+}
+
 type ProjectPostgresCapturePolicy struct {
 	EnvironmentID pgtype.UUID
 	BindingID     pgtype.UUID

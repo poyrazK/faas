@@ -18,3 +18,7 @@ func TestPgAddAppToProject(t *testing.T) {
 func TestPgStopAppScope(t *testing.T) {
 	stopAppScope(t, state.NewPgStore(pgtest.OpenMigrated(t)))
 }
+
+func TestPgProjectPendingMembers(t *testing.T) {
+	projectPendingMembers(t, state.NewPgStore(pgtest.OpenMigrated(t)))
+}
