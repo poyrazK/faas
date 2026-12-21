@@ -76,6 +76,23 @@ function frames(onMessage) {
   }
 }
 
+// withoutChannelBinding removes SCRAM-SHA-256-PLUS from the mechanisms a
+// database offers. The proxy, not the engine, holds the TLS session, so the
+// engine cannot bind to its channel, and libpq refuses a server that offers
+// it over the plain loopback connection ("server offered SCRAM-SHA-256-PLUS
+// authentication over a non-SSL connection"), as Neon does. Without it the
+// engine authenticates with SCRAM-SHA-256, which every SCRAM server accepts
+// from a client that does not support binding. The database is still
+// verified by name over TLS by the proxy. Other messages pass unchanged.
+export function withoutChannelBinding(raw) {
+  if (raw.length < 9 || raw.readInt32BE(5) !== 10) return raw
+  const names = raw.toString('utf8', 9, raw.length).split('\0').filter(Boolean)
+  const kept = names.filter(name => name !== 'SCRAM-SHA-256-PLUS')
+  if (kept.length === names.length || kept.length === 0) return raw
+  const code = Buffer.alloc(4); code.writeInt32BE(10, 0)
+  return message('R', Buffer.concat([code, ...kept.map(text), Buffer.from([0])]))
+}
+
 // statementOf returns the SQL of a batch that is exactly one unnamed
 // statement run through an unnamed portal (Parse, Bind, Describe portal,
 // Execute, Sync), the only shape answered here; otherwise ''.
@@ -181,7 +198,7 @@ export function createEngineBatching({ connection, env = process.env, connectTim
     const toDatabase = bytes => { counts.batchesSent++; if (!closed && !upstream.write(bytes)) { client.pause(); upstream.once('drain', () => client.resume()) } }
 
     const fromDatabase = frames((type, raw) => {
-      if (!started) { toClient(raw); if (type === 'Z') started = true; return }
+      if (!started) { toClient(type === 'R' ? withoutChannelBinding(raw) : raw); if (type === 'Z') started = true; return }
       const entry = expected[0]
       if (!entry) { toClient(raw); return }
       if (entry.background) {
