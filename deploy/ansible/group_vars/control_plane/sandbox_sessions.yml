@@ -67,17 +67,16 @@ faas_sandbox_credentials: true
 # stay off.
 faas_sandbox_job_steps: true
 faas_sandbox_job_queue: true
-# ADR-20261206154100 (Rollout): sandbox pipelines, in two steps. The workers
-# switch turns on FAAS_SANDBOX_JOB_PIPELINES for schedd here and on every
-# compute node (group_vars/compute_nodes/sandbox_job_pipelines.yml): any
-# workflow-dispatching schedd may claim a stage and fails it without the
-# switch. Turn on apid's admission (faas_sandbox_job_pipelines) only after a
-# release has converged the workers everywhere; apid renders it on only with
-# steps and the workers switch. No pipeline or daily policy exists before
-# admission, so the ADR's mid-day "warn" caution applies to the first
-# customer policies, not to this switch (runbook section 10).
+# ADR-20261206154100 (Rollout): sandbox pipelines, one switch for every
+# schedd and apid. Any workflow-dispatching schedd (here and on each compute
+# node, group_vars/compute_nodes/sandbox_job_pipelines.yml, keep the two in
+# step) may claim a pipeline's sandbox stage. A schedd without the switch
+# fails the stage at once; a schedd with it queues the stage for apid. So
+# schedd and apid go on and off together: never leave schedd on with apid's
+# admission off, or stages queue that nothing processes. apid renders the
+# switch only with steps on. Before turning it on, and when turning it off,
+# follow runbook section 10.
 faas_sandbox_job_pipeline_workers: true
-faas_sandbox_job_pipelines: false
 
 # ADR-20261202083459 §1: customer egress proxies (a web session leaves through
 # the account's own HTTP CONNECT proxy). vmmd, schedd and agentd carry them

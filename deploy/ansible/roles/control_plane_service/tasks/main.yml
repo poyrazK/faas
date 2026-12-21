@@ -1080,9 +1080,9 @@
     state: absent
   loop: "{{ ['60-agents.conf'] if (faas_schedd_agent_runs_on | bool) else ['60-faas-schedd-agents.conf'] }}"
 
-# ADR-20261206154100: schedd runs the sandbox pipeline stages it claims.
-# Every workflow-dispatching schedd needs it before apid admits pipelines
-# (group_vars/control_plane/sandbox_sessions.yml).
+# ADR-20261206154100: schedd queues the sandbox pipeline stages it claims for
+# apid. One switch with apid's and every compute node's schedd
+# (group_vars/control_plane/sandbox_sessions.yml, runbook section 10).
 - name: control_plane_service — install schedd's sandbox pipeline switch
   notify: restart faas-schedd
   ansible.builtin.copy:

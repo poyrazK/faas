@@ -1,9 +1,9 @@
 ---
 # ADR-20261206154100 (Rollout): sandbox pipelines. Every schedd that runs
 # workflow dispatch (FAAS_WORKFLOWS_ENABLED) can claim a pipeline's sandbox
-# stage, and one without FAAS_SANDBOX_JOB_PIPELINES fails it ("sandbox
-# pipelines are unavailable for this workflow"). So this node's schedd turns
-# on with the control plane's (group_vars/control_plane/sandbox_sessions.yml
-# faas_sandbox_job_pipeline_workers) before apid admits any pipeline
-# (faas_sandbox_job_pipelines there). Keep the two in step.
+# stage: one without FAAS_SANDBOX_JOB_PIPELINES fails it at once ("sandbox
+# pipelines are unavailable for this workflow"), one with it queues the stage
+# for apid. This switch and the control plane's
+# (group_vars/control_plane/sandbox_sessions.yml) are one switch: keep them in
+# step, so schedd never queues stages apid does not process.
 faas_sandbox_job_pipeline_workers: true
