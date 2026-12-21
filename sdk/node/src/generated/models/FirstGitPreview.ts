@@ -45,6 +45,10 @@ export type FirstGitPreview = {
   deployment_status?: string;
   verification?: DeploymentResponseCheckResult;
   proof?: PreviewVerificationResponse;
+  /**
+   * When the probe in `verification` ran. The saved `proof` keeps its own `checked_at`.
+   */
+  verification_checked_at?: string;
   verified: boolean;
   automatic_previews?: boolean;
   repository_previews?: boolean;
