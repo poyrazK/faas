@@ -321,14 +321,15 @@ const insertSecretSync = `-- name: InsertSecretSync :one
 INSERT INTO secret_syncs (
     account_id, provider, source_ref, target_kind, app_id, scope,
     project_environment_id, secret_group_id, key_prefix, only_keys,
-    restart_on_change, token_sealed, interval_seconds, created_by
+    restart_on_change, token_sealed, interval_seconds, created_by, next_run_at
 ) VALUES (
     $1::uuid, $2::text, $3::text,
     $4::text, $5::uuid, $6::text,
     $7::uuid, $8::uuid,
     $9::text, $10::text[],
     $11::boolean, $12::bytea,
-    $13::integer, $14::uuid
+    $13::integer, $14::uuid,
+    now() + make_interval(secs => $13::integer)
 )
 RETURNING id, account_id, provider, source_ref, target_kind, app_id, scope, project_environment_id, key_prefix, only_keys, restart_on_change, token_sealed, webhook_secret_sealed, interval_seconds, status, applied_digest, last_error_code, last_changed_keys, last_run_at, last_success_at, failing_since, next_run_at, lease_owner, lease_until, created_by, created_at, updated_at, secret_group_id, failure_notified_at
 `
@@ -350,6 +351,8 @@ type InsertSecretSyncParams struct {
 	CreatedBy            pgtype.UUID
 }
 
+// A new sync is first due one interval out: the create runs it itself, with
+// its adopt choice, and the loop must not take it first and run it without.
 func (q *Queries) InsertSecretSync(ctx context.Context, db DBTX, arg InsertSecretSyncParams) (SecretSync, error) {
 	row := db.QueryRow(ctx, insertSecretSync,
 		arg.AccountID,

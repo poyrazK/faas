@@ -61,6 +61,9 @@ const (
 	// CodeSecretSyncWebhookUnsupported is the 400 for a webhook secret on a
 	// provider with no change webhook (1Password follows the schedule).
 	CodeSecretSyncWebhookUnsupported = "secret_sync_webhook_unsupported"
+	// CodeSecretSyncOwnershipRequired refuses organization syncs until the
+	// organization owns its resources (billing adoption).
+	CodeSecretSyncOwnershipRequired = "secret_sync_ownership_required"
 )
 
 // ErrSecretKeySynced is the 409 for a set, unset, rotate or undo of a key
@@ -269,55 +272,66 @@ type SecretSyncsResponse struct {
 	Syncs []SecretSync `json:"syncs"`
 }
 
-// SecretSyncsPath is the collection route of secret syncs.
+// SecretSyncsPath is the collection route of the caller's own secret syncs.
 const SecretSyncsPath = "/v1/secret-syncs"
 
-func secretSyncPath(id string) string { return SecretSyncsPath + "/" + url.PathEscape(id) }
-
-// CreateSecretSync creates a sync, or with req.DryRun returns its plan.
-func (c *Client) CreateSecretSync(ctx context.Context, req CreateSecretSyncRequest) (SecretSyncResponse, error) {
-	var out SecretSyncResponse
-	return out, c.do(ctx, http.MethodPost, SecretSyncsPath, req, &out)
+// SecretSyncsPathFor is the collection route of org's syncs, or the
+// caller's own when org is empty.
+func SecretSyncsPathFor(org string) string {
+	if org == "" {
+		return SecretSyncsPath
+	}
+	return "/v1/orgs/" + url.PathEscape(org) + "/secret-syncs"
 }
 
-// ListSecretSyncs lists the account's syncs.
-func (c *Client) ListSecretSyncs(ctx context.Context) (SecretSyncsResponse, error) {
+func secretSyncPath(org, id string) string { return SecretSyncsPathFor(org) + "/" + url.PathEscape(id) }
+
+// Each call below acts on org's syncs, or the caller's own when org is empty.
+
+// CreateSecretSync creates a sync, or with req.DryRun returns its plan.
+func (c *Client) CreateSecretSync(ctx context.Context, org string, req CreateSecretSyncRequest) (SecretSyncResponse, error) {
+	var out SecretSyncResponse
+	return out, c.do(ctx, http.MethodPost, SecretSyncsPathFor(org), req, &out)
+}
+
+// ListSecretSyncs lists the owner's syncs.
+func (c *Client) ListSecretSyncs(ctx context.Context, org string) (SecretSyncsResponse, error) {
 	var out SecretSyncsResponse
-	return out, c.do(ctx, http.MethodGet, SecretSyncsPath, nil, &out)
+	return out, c.do(ctx, http.MethodGet, SecretSyncsPathFor(org), nil, &out)
 }
 
 // GetSecretSync reads one sync.
-func (c *Client) GetSecretSync(ctx context.Context, id string) (SecretSyncResponse, error) {
+func (c *Client) GetSecretSync(ctx context.Context, org, id string) (SecretSyncResponse, error) {
 	var out SecretSyncResponse
-	return out, c.do(ctx, http.MethodGet, secretSyncPath(id), nil, &out)
+	return out, c.do(ctx, http.MethodGet, secretSyncPath(org, id), nil, &out)
 }
 
 // DeleteSecretSync deletes a sync; its keys stay as ordinary secrets.
-func (c *Client) DeleteSecretSync(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, secretSyncPath(id), nil, nil)
+func (c *Client) DeleteSecretSync(ctx context.Context, org, id string) error {
+	return c.do(ctx, http.MethodDelete, secretSyncPath(org, id), nil, nil)
 }
 
 // RunSecretSync runs a sync now.
-func (c *Client) RunSecretSync(ctx context.Context, id string, req RunSecretSyncRequest) (SecretSyncResponse, error) {
+func (c *Client) RunSecretSync(ctx context.Context, org, id string, req RunSecretSyncRequest) (SecretSyncResponse, error) {
 	var out SecretSyncResponse
-	return out, c.do(ctx, http.MethodPost, secretSyncPath(id)+"/run", req, &out)
+	return out, c.do(ctx, http.MethodPost, secretSyncPath(org, id)+"/run", req, &out)
 }
 
 // RotateSecretSyncWebhook replaces a Doppler sync's webhook signing secret
 // and returns the webhook to configure.
-func (c *Client) RotateSecretSyncWebhook(ctx context.Context, id string) (SecretSyncResponse, error) {
+func (c *Client) RotateSecretSyncWebhook(ctx context.Context, org, id string) (SecretSyncResponse, error) {
 	var out SecretSyncResponse
-	return out, c.do(ctx, http.MethodPost, secretSyncPath(id)+"/webhook-secret", nil, &out)
+	return out, c.do(ctx, http.MethodPost, secretSyncPath(org, id)+"/webhook-secret", nil, &out)
 }
 
 // SetSecretSyncToken replaces a sync's provider token.
-func (c *Client) SetSecretSyncToken(ctx context.Context, id, token string) (SecretSyncResponse, error) {
+func (c *Client) SetSecretSyncToken(ctx context.Context, org, id, token string) (SecretSyncResponse, error) {
 	var out SecretSyncResponse
-	return out, c.do(ctx, http.MethodPut, secretSyncPath(id)+"/token", SetSecretSyncTokenRequest{Token: token}, &out)
+	return out, c.do(ctx, http.MethodPut, secretSyncPath(org, id)+"/token", SetSecretSyncTokenRequest{Token: token}, &out)
 }
 
 // DetachSecretSyncKey stops a sync from managing one key.
-func (c *Client) DetachSecretSyncKey(ctx context.Context, id, key string) (SecretSyncResponse, error) {
+func (c *Client) DetachSecretSyncKey(ctx context.Context, org, id, key string) (SecretSyncResponse, error) {
 	var out SecretSyncResponse
-	return out, c.do(ctx, http.MethodPost, secretSyncPath(id)+"/detach", DetachSecretSyncKeyRequest{Key: key}, &out)
+	return out, c.do(ctx, http.MethodPost, secretSyncPath(org, id)+"/detach", DetachSecretSyncKeyRequest{Key: key}, &out)
 }

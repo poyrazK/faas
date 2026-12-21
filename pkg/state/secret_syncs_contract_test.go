@@ -53,8 +53,14 @@ func testSecretSyncs(t *testing.T, store secretSyncTestStore) {
 		t.Fatalf("get by another owner = %v", err)
 	}
 
+	// A new sync is first due one interval out, so the loop never takes it
+	// before the create's own first run (which carries its adopt choice).
+	if early, err := store.ClaimDueSecretSyncs(ctx, "runner-1", time.Now().UTC().Add(time.Minute), time.Minute, 10); err != nil || len(early) != 0 {
+		t.Fatalf("a new sync was due at once: %+v, %v", early, err)
+	}
+
 	// Whole seconds, so Postgres microseconds and MemStore nanoseconds agree.
-	now := time.Now().UTC().Truncate(time.Second).Add(time.Minute)
+	now := time.Now().UTC().Truncate(time.Second).Add(10 * time.Minute)
 	claimed, err := store.ClaimDueSecretSyncs(ctx, "runner-1", now, time.Minute, 10)
 	if err != nil || len(claimed) != 1 || claimed[0].ID != a.ID {
 		t.Fatalf("claim = %+v, %v", claimed, err)

@@ -484,6 +484,11 @@ sync shows `failing` and the error code. A token refused for over an hour
 disables the sync until you give it a new one with
 `gregale env sync set-token <id>` (token on stdin).
 
+An organization's syncs live under the organization: add `--org <org>` to
+every `env sync` command. Members who can read the organization's projects
+see its syncs; members who manage its secret groups create, run and change
+them. An organization's app syncs only there.
+
 Each run that changes keys publishes `secret.sync.applied`, and a sync that
 starts failing publishes `secret.sync.failed`, to your
 [event bus](events.md#platform-events), with key names and error codes but

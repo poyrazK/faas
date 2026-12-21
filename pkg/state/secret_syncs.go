@@ -254,7 +254,10 @@ func (m *MemStore) CreateSecretSync(_ context.Context, sync SecretSync, max int)
 		m.secretSyncs = map[string]SecretSync{}
 	}
 	now := time.Now().UTC()
-	sync.ID, sync.CreatedAt, sync.UpdatedAt, sync.NextRunAt = newID(), now, now, now
+	// First due one interval out: the create runs it itself (see
+	// InsertSecretSync).
+	sync.ID, sync.CreatedAt, sync.UpdatedAt = newID(), now, now
+	sync.NextRunAt = now.Add(time.Duration(sync.IntervalSeconds) * time.Second)
 	sync.Status, sync.AppliedDigest, sync.LastErrorCode = SecretSyncActive, "", ""
 	sync.LastChangedKeys, sync.LastRunAt, sync.LastSuccessAt, sync.FailingSince = nil, time.Time{}, time.Time{}, time.Time{}
 	m.secretSyncs[sync.ID] = cloneSecretSync(sync)

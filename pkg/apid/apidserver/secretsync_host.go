@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/secretgroups"
 	"github.com/onebox-faas/faas/pkg/apid/secretsync"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
@@ -236,26 +237,40 @@ func (s *server) secretSyncService() secretsync.Service {
 	return secretsync.Service{Host: host, Runner: secretsync.Runner{Host: host, Owner: secretSyncOwner()}}
 }
 
+// secretSyncResource names secret syncs in the shared owner check's problems.
+var secretSyncResource = secretgroups.Resource{Noun: "secret syncs", OrgPath: "/v1/orgs/{organization}/secret-syncs",
+	OwnershipCode: api.CodeSecretSyncOwnershipRequired}
+
 // registerSecretSyncRoutes mounts /v1/secret-syncs (capability secret-sync).
 func (s *server) registerSecretSyncRoutes(mux *http.ServeMux) {
 	if _, ok := s.store.(secretsync.Store); !ok {
 		return
 	}
 	svc := s.secretSyncService()
+	// Owned like secret groups: the personal routes act for the caller's own
+	// account, the organization routes for the organization's resource
+	// account, with reads open to project readers and writes to members who
+	// manage secret groups.
+	access := func(h accountHandler) accountHandler {
+		return accountHandler(secretgroups.AccessFor(secretSyncResource, s.store, loadOrgAuditFrom(s.audit),
+			func(w http.ResponseWriter, r *http.Request, acct state.Account) { h(w, r, acct) }))
+	}
 	read := func(h accountHandler) http.HandlerFunc {
-		return s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(h)))
+		return s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(access(h))))
 	}
 	write := func(h accountHandler) http.HandlerFunc {
-		return s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(h)))
+		return s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(access(h))))
 	}
-	mux.HandleFunc("GET /v1/secret-syncs", read(svc.List))
-	mux.HandleFunc("POST /v1/secret-syncs", write(svc.Create))
-	mux.HandleFunc("GET /v1/secret-syncs/{id}", read(svc.Get))
-	mux.HandleFunc("DELETE /v1/secret-syncs/{id}", write(svc.Delete))
-	mux.HandleFunc("POST /v1/secret-syncs/{id}/run", write(svc.Run))
-	mux.HandleFunc("PUT /v1/secret-syncs/{id}/token", write(svc.SetToken))
-	mux.HandleFunc("POST /v1/secret-syncs/{id}/detach", write(svc.Detach))
-	mux.HandleFunc("POST /v1/secret-syncs/{id}/webhook-secret", write(svc.RotateWebhook))
+	for _, base := range []string{"/v1/secret-syncs", "/v1/orgs/{organization}/secret-syncs"} {
+		mux.HandleFunc("GET "+base, read(svc.List))
+		mux.HandleFunc("POST "+base, write(svc.Create))
+		mux.HandleFunc("GET "+base+"/{id}", read(svc.Get))
+		mux.HandleFunc("DELETE "+base+"/{id}", write(svc.Delete))
+		mux.HandleFunc("POST "+base+"/{id}/run", write(svc.Run))
+		mux.HandleFunc("PUT "+base+"/{id}/token", write(svc.SetToken))
+		mux.HandleFunc("POST "+base+"/{id}/detach", write(svc.Detach))
+		mux.HandleFunc("POST "+base+"/{id}/webhook-secret", write(svc.RotateWebhook))
+	}
 	// Unauthenticated: Doppler's change notification, signed with the sync's
 	// webhook secret. Failed signatures count against a per-IP bucket, as for
 	// inbound webhooks; a provider sending valid calls is never limited.

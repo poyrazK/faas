@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/apid/secretgroups"
 	core "github.com/onebox-faas/faas/pkg/secretsync"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -83,12 +84,18 @@ func (s Service) newSync(w http.ResponseWriter, r *http.Request, acct state.Acco
 			return nil, nil
 		}
 		sync.Provider, sync.SourceRef, sync.KeyPrefix, sync.OnlyKeys = provider, req.Source, req.Prefix, only
-		sync.RestartOnChange, sync.IntervalSeconds, sync.CreatedBy = req.RestartOnChange, api.SecretSyncIntervalDefaultSeconds, acct.ID
+		sync.RestartOnChange, sync.IntervalSeconds, sync.CreatedBy = req.RestartOnChange, api.SecretSyncIntervalDefaultSeconds, secretgroups.ActorID(r, acct)
 		return &sync, nil
 	}
 	app, ok := s.Host.LoadApp(w, r, acct, req.Target.App)
 	if !ok {
 		return nil, nil
+	}
+	if app.AccountID != acct.ID {
+		// An organization's app syncs under the organization, where its
+		// members can see and run the sync.
+		return nil, api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization app",
+			"this app belongs to an organization; create the sync on /v1/orgs/{organization}/secret-syncs (gregale env sync create --org <org>)")
 	}
 	scope, prob := s.Host.AppScope(r.Context(), app, req.Target.Scope)
 	if prob == nil {
@@ -99,7 +106,7 @@ func (s Service) newSync(w http.ResponseWriter, r *http.Request, acct state.Acco
 	}
 	return &state.SecretSync{AccountID: app.AccountID, Provider: provider, SourceRef: req.Source,
 		TargetKind: state.SecretSyncTargetApp, AppID: app.ID, Scope: scope, KeyPrefix: req.Prefix, OnlyKeys: only,
-		RestartOnChange: req.RestartOnChange, IntervalSeconds: api.SecretSyncIntervalDefaultSeconds, CreatedBy: acct.ID}, nil
+		RestartOnChange: req.RestartOnChange, IntervalSeconds: api.SecretSyncIntervalDefaultSeconds, CreatedBy: secretgroups.ActorID(r, acct)}, nil
 }
 
 // save seals the token and inserts the sync under the owner's plan limit.

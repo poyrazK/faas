@@ -35,7 +35,7 @@ func (m *management) listSecretSyncs(ctx context.Context, a secretSyncListArgs) 
 	if a.App == "" {
 		return nil, invalid("invalid_argument", "app is required")
 	}
-	out, err := m.client.ListSecretSyncs(ctx)
+	out, err := m.client.ListSecretSyncs(ctx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func (m *management) runSecretSync(ctx context.Context, a secretSyncArgs) (any, 
 	if _, err := m.secretSyncOfApp(ctx, a); err != nil {
 		return nil, err
 	}
-	return m.client.RunSecretSync(ctx, a.SyncID, api.RunSecretSyncRequest{})
+	return m.client.RunSecretSync(ctx, "", a.SyncID, api.RunSecretSyncRequest{})
 }
 
 // secretSyncOfApp reads a sync and refuses one that writes to another app,
@@ -69,7 +69,7 @@ func (m *management) secretSyncOfApp(ctx context.Context, a secretSyncArgs) (api
 	if a.App == "" || a.SyncID == "" {
 		return api.SecretSyncResponse{}, invalid("invalid_argument", "app and sync_id are required")
 	}
-	out, err := m.client.GetSecretSync(ctx, a.SyncID)
+	out, err := m.client.GetSecretSync(ctx, "", a.SyncID)
 	if err != nil {
 		return api.SecretSyncResponse{}, err
 	}

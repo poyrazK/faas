@@ -8,17 +8,20 @@ SELECT pg_advisory_xact_lock(hashtextextended('secret-syncs:' || sqlc.arg(accoun
 SELECT count(*)::bigint FROM secret_syncs WHERE account_id = sqlc.arg(account_id)::uuid;
 
 -- name: InsertSecretSync :one
+-- A new sync is first due one interval out: the create runs it itself, with
+-- its adopt choice, and the loop must not take it first and run it without.
 INSERT INTO secret_syncs (
     account_id, provider, source_ref, target_kind, app_id, scope,
     project_environment_id, secret_group_id, key_prefix, only_keys,
-    restart_on_change, token_sealed, interval_seconds, created_by
+    restart_on_change, token_sealed, interval_seconds, created_by, next_run_at
 ) VALUES (
     sqlc.arg(account_id)::uuid, sqlc.arg(provider)::text, sqlc.arg(source_ref)::text,
     sqlc.arg(target_kind)::text, sqlc.narg(app_id)::uuid, sqlc.narg(scope)::text,
     sqlc.narg(project_environment_id)::uuid, sqlc.narg(secret_group_id)::uuid,
     sqlc.arg(key_prefix)::text, sqlc.arg(only_keys)::text[],
     sqlc.arg(restart_on_change)::boolean, sqlc.arg(token_sealed)::bytea,
-    sqlc.arg(interval_seconds)::integer, sqlc.narg(created_by)::uuid
+    sqlc.arg(interval_seconds)::integer, sqlc.narg(created_by)::uuid,
+    now() + make_interval(secs => sqlc.arg(interval_seconds)::integer)
 )
 RETURNING *;
 
