@@ -14002,7 +14002,10 @@ const (
 	// apid asks for an open task's state every AgentA2AOutboundPollFastSeconds
 	// for its first AgentA2AOutboundPollFastWindowSeconds, then every
 	// AgentA2AOutboundPollSlowSeconds. One outside answer is read up to
-	// AgentA2AResponseMaxBytes.
+	// AgentA2AResponseMaxBytes, so a completed task can carry file parts.
+	// The files an agent sends with one task total at most
+	// AgentA2AOutboundFilesMaxBytes (slice 5c-2); files an outside agent
+	// returns are at most AgentA2AFilesPerTask, each AgentArtifactMaxBytes.
 	AgentA2ARemotesPerOrg                 = 50
 	AgentA2AOutboundOpenPerRemote         = 16
 	AgentA2AEstimateMaxCents              = 100_000
@@ -14011,7 +14014,14 @@ const (
 	AgentA2AOutboundPollFastSeconds       = 5
 	AgentA2AOutboundPollFastWindowSeconds = 120
 	AgentA2AOutboundPollSlowSeconds       = 30
-	AgentA2AResponseMaxBytes              = 1 << 20
+	AgentA2AResponseMaxBytes              = 12 << 20
+	AgentA2AOutboundFilesMaxBytes         = 8 << 20
+	// An outside agent whose card offers streaming is followed over
+	// SubscribeToTask for up to AgentA2AOutboundStreamSeconds after a send
+	// or answer, by at most AgentA2AOutboundStreams tasks per apid; each
+	// event refreshes the task at once, and polling covers the rest.
+	AgentA2AOutboundStreams       = 64
+	AgentA2AOutboundStreamSeconds = 600
 	// Agent artifact transfers are bounded independently of inbox messages.
 	AgentArtifactMaxBytes            = 8 << 20
 	AgentArtifactMaxNameBytes        = 128

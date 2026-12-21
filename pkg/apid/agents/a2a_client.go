@@ -91,6 +91,8 @@ type a2aRemoteCardInfo struct {
 	Schemes     []a2aSchemeOffer
 	Unsupported []string
 	Required    bool
+	// Streaming is the card's capabilities.streaming (slice 5c-2).
+	Streaming bool
 }
 
 type a2aOutsideCard struct {
@@ -121,6 +123,9 @@ type a2aOutsideCard struct {
 		} `json:"oauth2SecurityScheme"`
 	} `json:"securitySchemes"`
 	SecurityRequirements []json.RawMessage `json:"securityRequirements"`
+	Capabilities         struct {
+		Streaming bool `json:"streaming"`
+	} `json:"capabilities"`
 }
 
 // fetchA2ACard reads and pins an outside agent's card. The digest is of
@@ -181,6 +186,7 @@ func (h *Handler) fetchA2ACard(ctx context.Context, cardURL string) (a2aRemoteCa
 		}
 	}
 	info.Required = len(card.SecurityRequirements) > 0
+	info.Streaming = card.Capabilities.Streaming
 	for name, s := range card.SecuritySchemes {
 		switch {
 		case s.APIKey != nil && strings.EqualFold(s.APIKey.Location, "header") && s.APIKey.Name != "":
@@ -325,24 +331,33 @@ type a2aRemoteRefusal struct {
 
 func (e *a2aRemoteRefusal) Error() string { return e.reason }
 
-// a2aCall makes one JSON-RPC call to the outside agent.
-func (h *Handler) a2aCall(ctx context.Context, r agentstore.A2ARemoteSecret, method string, params any, out any) error {
+// a2aRequest builds one authorized JSON-RPC request to the outside agent.
+func (h *Handler) a2aRequest(ctx context.Context, r agentstore.A2ARemoteSecret, method string, params any, accept string) (*http.Request, error) {
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.EndpointURL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	req.Header.Set("A2A-Version", a2aVersion)
 	if r, err = h.a2aCredential(ctx, r); err != nil {
-		return err
+		return nil, err
 	}
 	defer clear(r.Secret)
 	if err := h.a2aAuthorize(ctx, req, r); err != nil {
+		return nil, err
+	}
+	return req, nil
+}
+
+// a2aCall makes one JSON-RPC call to the outside agent.
+func (h *Handler) a2aCall(ctx context.Context, r agentstore.A2ARemoteSecret, method string, params any, out any) error {
+	req, err := h.a2aRequest(ctx, r, method, params, "application/json")
+	if err != nil {
 		return err
 	}
 	resp, err := h.a2aClient().Do(req)
@@ -397,16 +412,16 @@ type a2aRemoteAnswer struct {
 // a2aOutboundMessage is the task as the outside agent receives it: the
 // handoff's task text and its context as a data part. messageId is the
 // handoff id, so a resent message is the same message.
-func a2aOutboundMessage(r agentstore.Handoff) (a2aSendParams, error) {
+func a2aOutboundMessage(r agentstore.Handoff) (a2aSendParams, []string, error) {
 	var t handoffTask
 	if err := json.Unmarshal(r.Request, &t); err != nil {
-		return a2aSendParams{}, err
+		return a2aSendParams{}, nil, err
 	}
 	m := a2aMessage{MessageID: r.ID, Role: "ROLE_USER", Parts: []a2aPart{textPart(t.Task)}}
 	if len(t.Context) > 0 {
 		data, err := json.Marshal(t.Context)
 		if err != nil {
-			return a2aSendParams{}, err
+			return a2aSendParams{}, nil, err
 		}
 		m.Parts = append(m.Parts, a2aPart{Data: data})
 	}
@@ -415,7 +430,21 @@ func a2aOutboundMessage(r agentstore.Handoff) (a2aSendParams, error) {
 		skill, _ := json.Marshal(t.Skill)
 		p.Metadata = map[string]json.RawMessage{"skill": skill}
 	}
-	return p, nil
+	return p, t.SendFiles, nil
+}
+
+// a2aCompletedResult stores the files a completed outside task returned and
+// builds the handoff's result.
+func (h *Handler) a2aCompletedResult(ctx context.Context, r agentstore.Handoff, message []a2aPart, artifacts []a2aArtifact) ([]byte, error) {
+	parts := append([]a2aPart{}, message...)
+	for _, a := range artifacts {
+		parts = append(parts, a.Parts...)
+	}
+	files, skipped, err := h.storeA2AReturnedFiles(ctx, r, parts)
+	if err != nil {
+		return nil, err
+	}
+	return a2aOutboundResult(parts, files, skipped)
 }
 
 func (h *Handler) a2aPollAt(r agentstore.Handoff, now time.Time) time.Time {
@@ -506,7 +535,13 @@ func (h *Handler) sendA2AOutboundAnswer(ctx context.Context, store a2aOutboundSt
 	}
 	r.AnswersDelivered = r.Answered
 	if out.Task != nil && out.Task.ID == r.Recipient.CallID {
-		return h.applyA2ARemoteTask(ctx, store, r, *out.Task)
+		if err := h.applyA2ARemoteTask(ctx, store, r, *out.Task); err != nil {
+			return err
+		}
+		if !a2aRemoteEnded(out.Task.Status.State) {
+			h.followA2AStream(ctx, remote, r)
+		}
+		return nil
 	}
 	return store.SetA2AOutboundPoll(ctx, r.ID, r.RemoteState, h.now().Add(api.AgentA2AOutboundPollFastSeconds*time.Second))
 }
@@ -541,10 +576,19 @@ func (h *Handler) sendA2AOutbound(ctx context.Context, store a2aOutboundStore, r
 		}
 		return h.declineA2AOutbound(ctx, store, r, "", "", agentstore.ErrA2ARemoteChanged.Error())
 	}
-	params, err := a2aOutboundMessage(r)
+	params, files, err := a2aOutboundMessage(r)
 	if err != nil {
 		return err
 	}
+	fileParts, err := h.a2aOutboundFileParts(ctx, r, files)
+	var refused *a2aRemoteRefusal
+	if errors.As(err, &refused) {
+		return h.declineA2AOutbound(ctx, store, r, "", "", refused.reason)
+	}
+	if err != nil {
+		return err
+	}
+	params.Message.Parts = append(params.Message.Parts, fileParts...)
 	var answer a2aRemoteAnswer
 	err = h.a2aCall(ctx, remote, "SendMessage", map[string]any{"message": params.Message, "metadata": params.Metadata,
 		"configuration": map[string]any{"returnImmediately": true}}, &answer)
@@ -557,10 +601,17 @@ func (h *Handler) sendA2AOutbound(ctx context.Context, store a2aOutboundStore, r
 	}
 	switch {
 	case answer.Task != nil && answer.Task.ID != "" && len(answer.Task.ID) <= a2aRemoteTaskIDMax:
-		return h.applyA2ARemoteTask(ctx, store, r, *answer.Task)
+		if err := h.applyA2ARemoteTask(ctx, store, r, *answer.Task); err != nil {
+			return err
+		}
+		if !a2aRemoteEnded(answer.Task.Status.State) {
+			r.Recipient.CallID = answer.Task.ID
+			h.followA2AStream(ctx, remote, r)
+		}
+		return nil
 	case answer.Message != nil:
 		// A direct answer: the work is done in one message.
-		result, err := a2aOutboundResult(answer.Message.Parts, nil)
+		result, err := h.a2aCompletedResult(ctx, r, answer.Message.Parts, nil)
 		if err != nil {
 			return err
 		}
@@ -598,7 +649,7 @@ func (h *Handler) applyA2ARemoteTask(ctx context.Context, store a2aOutboundStore
 		if t.Status.Message != nil {
 			parts = t.Status.Message.Parts
 		}
-		result, err := a2aOutboundResult(parts, t.Artifacts)
+		result, err := h.a2aCompletedResult(ctx, r, parts, t.Artifacts)
 		if err != nil {
 			return err
 		}
@@ -732,20 +783,12 @@ func a2aText(parts []a2aPart) string {
 // sending thread reads: the text of its message and artifacts, and the
 // first data part, cut to fit a handoff result. File and URL parts are not
 // fetched (5c-2); they are counted.
-func a2aOutboundResult(message []a2aPart, artifacts []a2aArtifact) ([]byte, error) {
-	parts := append([]a2aPart{}, message...)
-	for _, a := range artifacts {
-		parts = append(parts, a.Parts...)
-	}
+func a2aOutboundResult(parts []a2aPart, stored map[string]string, files int) ([]byte, error) {
 	text := a2aText(parts)
 	var data json.RawMessage
-	files := 0
 	for _, p := range parts {
-		switch {
-		case len(p.Data) > 0 && data == nil:
+		if len(p.Data) > 0 && data == nil {
 			data = p.Data
-		case p.URL != "" || len(p.Raw) > 0:
-			files++
 		}
 	}
 	for {
@@ -759,14 +802,14 @@ func a2aOutboundResult(message []a2aPart, artifacts []a2aArtifact) ([]byte, erro
 		if files > 0 {
 			out["files_not_fetched"] = files
 		}
-		if len(out) == 0 {
+		if len(out) == 0 && len(stored) == 0 {
 			out["text"] = "(the outside agent returned no text or data)"
 		}
 		outcome, err := json.Marshal(out)
 		if err != nil {
 			return nil, err
 		}
-		body, err := handoffContent(handoffOutcome{Result: outcome})
+		body, err := handoffContent(handoffOutcome{Result: outcome, Files: stored})
 		if err == nil && len(body) <= 1280 {
 			return body, nil
 		}

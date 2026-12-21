@@ -5012,7 +5012,7 @@ INSERT INTO agent_artifacts (id,account_id,org_id,app_id,endpoint_id,thread_id,i
   expires_at,sweep_after,copy_handoff_id)
 SELECT sqlc.arg(id), h.account_id, h.org_id, h.recipient_app_id, h.recipient_endpoint, 'handoff-' || h.id::text, '', '', 0,
   sqlc.arg(name), sqlc.arg(expires_at), sqlc.arg(expires_at), h.id
-FROM agent_handoffs h WHERE h.id = sqlc.arg(handoff_id) AND h.a2a_consumer_id IS NOT NULL
+FROM agent_handoffs h WHERE h.id = sqlc.arg(handoff_id) AND (h.a2a_consumer_id IS NOT NULL OR h.a2a_remote_id IS NOT NULL)
 ON CONFLICT (id) DO NOTHING;
 
 -- name: FinishAgentA2AFile :exec

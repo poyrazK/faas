@@ -6,6 +6,8 @@
 -- The thread that accepted the task reads it; it is never owned, not
 -- counted in the account's file quota (it has no save action), and swept
 -- once the task record is gone.
+-- Slice 5c-2: the same rows hold the file parts an outside agent returned
+-- on an outbound task; the sending thread reads them once it completed.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
@@ -27,7 +29,13 @@ CREATE OR REPLACE VIEW agent_artifact_readers AS
  SELECT f.id, h.recipient_endpoint, 'handoff-' || h.id::text, h.recipient_org, h.recipient_account, h.recipient_revision,
         least(f.expires_at, h.expires_at), false AS owned
  FROM agent_artifacts f JOIN agent_handoffs h ON h.id=f.copy_handoff_id AND h.account_id=f.account_id
- WHERE f.copy_of IS NULL AND h.a2a_consumer_id IS NOT NULL AND h.state='accepted' AND h.expires_at>now();
+ WHERE f.copy_of IS NULL AND h.a2a_consumer_id IS NOT NULL AND h.state='accepted' AND h.expires_at>now()
+ -- An outbound task's returned files are read by the thread that sent it.
+ UNION ALL
+ SELECT f.id, h.sender_endpoint, h.sender_thread, h.sender_org, h.sender_account, h.sender_revision,
+        f.expires_at, false AS owned
+ FROM agent_artifacts f JOIN agent_handoffs h ON h.id=f.copy_handoff_id AND h.account_id=f.account_id
+ WHERE f.copy_of IS NULL AND h.a2a_remote_id IS NOT NULL AND h.state='completed';
 CREATE OR REPLACE VIEW agent_ready_artifacts AS
  SELECT f.id, f.account_id, f.org_id, f.app_id, f.endpoint_id, f.thread_id, f.issuer_org, f.issuer_account,
         f.issuer_revision, f.name, f.created_at, f.expires_at, f.deleted_at, f.sweep_after,
@@ -51,7 +59,8 @@ CREATE OR REPLACE VIEW agent_ready_artifacts AS
         f.issuer_revision, f.name, f.created_at, f.expires_at, f.deleted_at, f.sweep_after,
         f.copy_receipt AS receipt, a.slug AS app_slug
  FROM agent_artifacts f
- JOIN agent_handoffs h ON h.id=f.copy_handoff_id AND h.account_id=f.account_id AND h.a2a_consumer_id IS NOT NULL
+ JOIN agent_handoffs h ON h.id=f.copy_handoff_id AND h.account_id=f.account_id
+   AND (h.a2a_consumer_id IS NOT NULL OR h.a2a_remote_id IS NOT NULL)
  JOIN apps a ON a.id=f.app_id
  WHERE f.copy_of IS NULL AND f.copied_at IS NOT NULL AND f.deleted_at IS NULL AND f.expires_at>now();
 -- +goose StatementEnd

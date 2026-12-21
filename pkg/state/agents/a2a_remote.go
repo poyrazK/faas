@@ -8,6 +8,7 @@ package agents
 // sends, polls and cancels it in the handoff delivery pass.
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -118,6 +119,8 @@ type A2ARemoteSecret struct {
 	AccountID     string
 	SecretAccount string
 	Secret        []byte
+	// Streaming is the pinned card's capabilities.streaming.
+	Streaming bool
 }
 
 func a2aRemoteRow(r sqlc.AgentA2aRemote) A2ARemote {
@@ -259,6 +262,14 @@ func (s *Store) A2ARemoteForTask(ctx context.Context, remoteID string) (A2ARemot
 		return A2ARemoteSecret{}, err
 	}
 	out := A2ARemoteSecret{A2ARemote: a2aRemoteRow(r), AccountID: r.AccountID.String(), Secret: secret}
+	var card struct {
+		Capabilities struct {
+			Streaming bool `json:"streaming"`
+		} `json:"capabilities"`
+	}
+	if json.Unmarshal(r.Card, &card) == nil {
+		out.Streaming = card.Capabilities.Streaming
+	}
 	if r.SecretAccount.Valid {
 		out.SecretAccount = r.SecretAccount.String()
 	}
@@ -460,4 +471,75 @@ func (s *Store) AnswerA2AOutbound(ctx context.Context, o EventOwner, id string, 
 		return Handoff{}, err
 	}
 	return s.openHandoff(ctx, row, handoffRow(row))
+}
+
+// ThreadArtifact is one artifact the thread can read, owned or shared.
+func (s *Store) ThreadArtifact(ctx context.Context, o EventOwner, id string) (Artifact, error) {
+	rows, err := s.q.ListAgentArtifacts(ctx, s.pool, sqlc.ListAgentArtifactsParams{AccountID: eventID(o.AccountID), EndpointID: eventID(o.EndpointID),
+		ThreadID: o.ThreadID, IssuerOrg: o.IssuerOrg, IssuerAccount: o.IssuerAccount, IssuerRevision: o.IssuerRevision,
+		ArtifactID: id, PageSize: 2})
+	if err != nil {
+		return Artifact{}, err
+	}
+	if len(rows) != 1 {
+		return Artifact{}, ErrNotFound
+	}
+	receipt, err := decodeArtifactReceipt(rows[0].Receipt)
+	if err != nil {
+		return Artifact{}, err
+	}
+	return Artifact{AgentArtifactReceipt: receipt, ID: rows[0].ID.String(), Name: rows[0].Name, Owned: rows[0].Owned}, nil
+}
+
+// PrepareA2AOutboundFiles records the file parts an outside agent returned
+// on an outbound task (slice 5c-2), once per name: a retried completion
+// finds the rows it made. They are read by the sending thread once the task
+// completed, live as long as the task record and are not counted in the
+// account's file quota.
+func (s *Store) PrepareA2AOutboundFiles(ctx context.Context, handoffID string, names []string) ([]A2AFile, error) {
+	var out []A2AFile
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		r, err := s.q.LockAgentHandoff(ctx, tx, eventID(handoffID))
+		if err != nil {
+			return err
+		}
+		if !r.A2aRemoteID.Valid {
+			return ErrNotFound
+		}
+		existing, err := s.q.ListAgentA2AFiles(ctx, tx, r.ID)
+		if err != nil {
+			return err
+		}
+		have := map[string]bool{}
+		for _, f := range existing {
+			have[f.Name] = true
+		}
+		var missing []string
+		for _, n := range names {
+			if !have[n] {
+				missing = append(missing, n)
+			}
+		}
+		if err := s.insertA2AFiles(ctx, tx, r, missing); err != nil {
+			return err
+		}
+		rows, err := s.q.ListAgentA2AFiles(ctx, tx, r.ID)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			f := A2AFile{ID: row.ID.String(), Name: row.Name, Ready: row.CopyReceipt != nil}
+			if f.Ready {
+				if f.AgentArtifactReceipt, err = decodeArtifactReceipt(row.CopyReceipt); err != nil {
+					return err
+				}
+			}
+			out = append(out, f)
+		}
+		return nil
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return out, err
 }

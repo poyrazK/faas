@@ -72,6 +72,7 @@ type Handler struct {
 	// uses the shared egress-guarded client without redirects.
 	A2AClient     *http.Client
 	a2aTokens     a2aTokenCache
+	a2aStreams    a2aStreamSet
 	AgentsEnabled func(ctx context.Context, accountID string) (bool, error)
 	Now           func() time.Time
 	// Revocations records closed threads; without it the callback routes

@@ -6,6 +6,7 @@ package agents_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,8 +16,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/agentartifacts"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
+	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/storage"
 )
 
 // outsideAgent is a fake A2A 1.0 agent: a card with an API key scheme and
@@ -35,6 +42,10 @@ type outsideAgent struct {
 	// the task moves to afterAnswer.
 	question, questionID, afterAnswer string
 	answers                           []json.RawMessage
+	// streaming offers SubscribeToTask; returnFile adds a file part to
+	// the completed task.
+	streaming, returnFile bool
+	subscribed            int
 }
 
 func newOutsideAgent(t *testing.T) *outsideAgent {
@@ -51,7 +62,7 @@ func (a *outsideAgent) card(path string) map[string]any {
 	}
 	card := map[string]any{"name": "Research agent", "description": "Finds papers.", "version": "1",
 		"supportedInterfaces": []map[string]any{{"url": a.srv.URL + "/rpc", "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}},
-		"capabilities":        map[string]any{}, "defaultInputModes": []string{"text/plain"}, "defaultOutputModes": []string{"text/plain"}, "skills": skills,
+		"capabilities":        map[string]any{"streaming": a.streaming}, "defaultInputModes": []string{"text/plain"}, "defaultOutputModes": []string{"text/plain"}, "skills": skills,
 		"securitySchemes":      map[string]any{"key": map[string]any{"apiKeySecurityScheme": map[string]any{"location": "header", "name": "X-Api-Key"}}},
 		"securityRequirements": []map[string]any{{"schemes": map[string]any{"key": map[string]any{"list": []string{}}}}}}
 	if path == "/oidc-card.json" {
@@ -62,17 +73,23 @@ func (a *outsideAgent) card(path string) map[string]any {
 }
 
 func (a *outsideAgent) serve(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if r.Method != http.MethodGet {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Method == "SubscribeToTask" && r.Header.Get("X-Api-Key") == "k-1" {
+			a.stream(w, r, req.Params)
+			return
+		}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if r.Method == http.MethodGet {
 		_ = json.NewEncoder(w).Encode(a.card(r.URL.Path))
 		return
 	}
-	var req struct {
-		Method string          `json:"method"`
-		Params json.RawMessage `json:"params"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
 	a.calls = append(a.calls, req.Method)
 	a.keys = append(a.keys, r.Header.Get("X-Api-Key")+"|"+r.Header.Get("A2A-Version"))
 	if r.Header.Get("X-Api-Key") != "k-1" {
@@ -116,11 +133,46 @@ func (a *outsideAgent) serve(w http.ResponseWriter, r *http.Request) {
 			task["status"] = map[string]any{"state": "TASK_STATE_CANCELED"}
 		}
 		if a.state == "TASK_STATE_COMPLETED" {
-			task["artifacts"] = []map[string]any{{"artifactId": "a", "parts": []map[string]any{{"text": "Found 3 papers"}, {"data": map[string]any{"n": 3}}}}}
+			parts := []map[string]any{{"text": "Found 3 papers"}, {"data": map[string]any{"n": 3}}}
+			if a.returnFile {
+				parts = append(parts, map[string]any{"raw": []byte("three papers"), "filename": "report.txt", "mediaType": "text/plain"},
+					map[string]any{"url": "https://example.com/more.pdf"})
+			}
+			task["artifacts"] = []map[string]any{{"artifactId": "a", "parts": parts}}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": task})
 	default:
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "error": map[string]any{"code": -32601, "message": "no"}})
+	}
+}
+
+// stream answers SubscribeToTask: a status update each time the task's
+// state changes, until the client goes away.
+func (a *outsideAgent) stream(w http.ResponseWriter, r *http.Request, params json.RawMessage) {
+	var p struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(params, &p)
+	a.set(func() { a.subscribed++ })
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	w.(http.Flusher).Flush()
+	last := ""
+	for {
+		var state string
+		a.set(func() { state = a.state })
+		if state != last {
+			last = state
+			ev, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"statusUpdate": map[string]any{
+				"taskId": p.ID, "contextId": "c", "status": map[string]any{"state": state}}}})
+			_, _ = w.Write([]byte("data: " + string(ev) + "\n\n"))
+			w.(http.Flusher).Flush()
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
 }
 
@@ -482,5 +534,117 @@ func TestA2AOutboundInputRequired(t *testing.T) {
 	got = f.call(t, "worker", "get_handoff", "g4", map[string]string{"handoff_id": id})
 	if !strings.Contains(got, `"state":"completed"`) || !strings.Contains(got, "Found 3 papers") {
 		t.Fatalf("completed: %s", got)
+	}
+}
+
+// adr: 20261218143724 amendment 14 — a task to an outside agent carries the
+// thread's artifacts as file parts; raw file parts it returns become
+// artifacts the sending thread reads; an agent that streams is followed,
+// so its result arrives without waiting for the next poll.
+func TestA2AOutboundFilesAndStreaming(t *testing.T) {
+	f, org := newCrossAccountFixture(t)
+	ctx := t.Context()
+	files, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := &sandboxes.Handler{Store: f.store}
+	f.h.ExecOpen, f.h.BrowserSessions, f.h.Files = sb.AdmitExecSession, f.store, files
+	queueSandbox(t, f, "open", map[string]any{"action": "open"})
+	src := claimExec(t, f, "source")
+	finishExec(t, f, src, nextExec(t, f, src, api.SandboxExecActionFileList), map[string]any{})
+	agent := newOutsideAgent(t)
+	agent.streaming, agent.returnFile = true, true
+	f.h.A2AClient = agent.srv.Client()
+	f.h.A2AOutboundReleased = func(context.Context, state.Account, string) bool { return true }
+	t.Cleanup(f.h.WaitA2AStreams)
+	owner := state.Account{ID: callbackAccount}
+	w := ownerCall(t, func(w http.ResponseWriter, r *http.Request) { f.h.CreateA2ARemote(w, r, owner, org) }, "",
+		map[string]any{"name": "research", "card_url": agent.srv.URL, "estimate_cents": 0, "approval": "never", "credential": "k-1"})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	task := func(extra map[string]any) map[string]any {
+		out := map[string]any{"agent": "a2a:research", "task": "Summarize the attached notes"}
+		for k, v := range extra {
+			out[k] = v
+		}
+		return out
+	}
+	probe := handoffID(t, f.call(t, "worker", "handoff", "probe", task(nil)), "pending")
+	var org2, acct string
+	var rev int64
+	if err := f.pool.QueryRow(ctx, `SELECT sender_org, sender_account, sender_revision FROM agent_handoffs WHERE id = $1`, probe).Scan(&org2, &acct, &rev); err != nil {
+		t.Fatal(err)
+	}
+	notes := []byte("notes on snapshot restore")
+	id := uuid.NewString()
+	receipt, _ := json.Marshal(api.AgentArtifactReceipt{Bytes: int64(len(notes)), SHA256: agentartifacts.Digest(notes)})
+	f.sql(t, `INSERT INTO agent_artifacts (id,account_id,app_id,endpoint_id,thread_id,issuer_org,issuer_account,issuer_revision,name,expires_at,sweep_after)
+	 VALUES ($1,$2,$3,$4,'worker',$5,$6,$7,'notes.md',now()+interval '1 day',now()+interval '1 day')`, id, callbackAccount, eventApp, eventEndpoint, org2, acct, rev)
+	f.sql(t, `INSERT INTO sandbox_actions (id,session_id,account_id,seq,kind,endpoint_id,thread_id,tool_call_id,issued_at,state,exit_code,output,finished_at)
+	 VALUES ($1,$2,$3,1000+(SELECT count(*) FROM sandbox_actions),'artifact_save',$4,'worker','save-notes',now(),'done',0,$5,now())`, id, src.ID, callbackAccount, eventEndpoint, receipt)
+	if err := files.Put(ctx, agentartifacts.Key(callbackAccount, id), bytes.NewReader(notes)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Files go only to outside agents, and only ones the thread can read.
+	if text := f.call(t, "worker", "handoff", "inside", map[string]any{"agent": "partner", "task": "x", "files": []string{id}}); !strings.Contains(text, "only to outside agents") {
+		t.Fatalf("files inside Gregale: %s", text)
+	}
+	if text := f.call(t, "worker", "handoff", "unknown", task(map[string]any{"files": []string{uuid.NewString()}})); !strings.Contains(text, "no artifact") {
+		t.Fatalf("unknown file: %s", text)
+	}
+	withFile := handoffID(t, f.call(t, "worker", "handoff", "file", task(map[string]any{"files": []string{id}})), "pending")
+	if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, sent := agent.seen()
+	var withPart bool
+	for _, p := range sent {
+		withPart = withPart || strings.Contains(string(p), base64.StdEncoding.EncodeToString(notes)) && strings.Contains(string(p), `"filename":"notes.md"`)
+	}
+	if len(sent) != 2 || !withPart {
+		t.Fatalf("sent: %s", sent)
+	}
+
+	// The outside agent streams: completing the task reaches the handoff
+	// without another delivery pass.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var n int
+		agent.set(func() { n = agent.subscribed })
+		if n == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("streams opened: %d", n)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	agent.set(func() { agent.state = "TASK_STATE_COMPLETED" })
+	var got string
+	for {
+		got = f.call(t, "worker", "get_handoff", "g", map[string]string{"handoff_id": withFile})
+		if strings.Contains(got, `"state":"completed"`) || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var status struct {
+		State  string            `json:"state"`
+		Files  map[string]string `json:"files"`
+		Result json.RawMessage   `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(got), &status); err != nil || status.State != "completed" || status.Files["report.txt"] == "" ||
+		!strings.Contains(string(status.Result), `"files_not_fetched":1`) {
+		t.Fatalf("completed with files: %s", got)
+	}
+	stored := readObject(t, f, callbackAccount, status.Files["report.txt"])
+	if string(stored) != "three papers" {
+		t.Fatalf("stored file: %q", stored)
+	}
+	if listed := f.call(t, "worker", "list_artifacts", "list", map[string]any{}); !strings.Contains(listed, "report.txt") {
+		t.Fatalf("the sending thread cannot see the returned file: %s", listed)
 	}
 }
