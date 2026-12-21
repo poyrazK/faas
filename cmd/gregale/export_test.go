@@ -3825,6 +3825,13 @@ func SetSandboxSyncRetryDelayForTest(t interface{ Cleanup(func()) }, d time.Dura
 	t.Cleanup(func() { sandboxSyncRetryDelay = prev })
 }
 
+// SetSandboxSyncManifestMaxForTest caps the manifest lines a sync reads.
+func SetSandboxSyncManifestMaxForTest(t interface{ Cleanup(func()) }, n int) {
+	prev := sandboxSyncManifestMax
+	sandboxSyncManifestMax = n
+	t.Cleanup(func() { sandboxSyncManifestMax = prev })
+}
+
 // SetSandboxSyncWatchForTest runs `sandbox session sync --watch` under ctx
 // with short timings, calling ready each time its remote watch is in place.
 func SetSandboxSyncWatchForTest(t interface{ Cleanup(func()) }, ctx context.Context, ready func()) {

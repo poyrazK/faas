@@ -8,10 +8,12 @@ package main
 // files:watch, which is not session activity: the session still freezes and
 // pauses on its idle timers, and the watch ends or is refused while it does.
 // A local change resumes a paused session and syncs; the remote watch then
-// opens again. Echoes of the sync's own writes are suppressed: a local event
-// syncs only when a rescan (hashes cached by stat) differs from the tree as
-// the last sync left it, and a remote event for a path the last sync pushed
-// is ignored for a short while after it.
+// opens again, and each time it opens the directory is synced once, for
+// what changed while nothing was listening. Echoes of the sync's own writes
+// are suppressed: a local event syncs only when a rescan (hashes cached by
+// stat) differs from the tree the last sync planned on and wrote, and a
+// remote event for a path the last sync pushed is held for a short while,
+// then checked by one sync, since a real change may hide among the echoes.
 
 import (
 	"context"
@@ -83,10 +85,15 @@ type sandboxSyncWatch struct {
 	rootMatcher *wsync.Matcher
 	matcher     atomic.Pointer[wsync.Matcher]
 	cache       *wsync.MemoryCache
-	// seen is the local tree as the last sync left it.
+	// seen is the local tree as the last sync left it: what it planned on,
+	// with what it pulled. An edit saved while it ran is not in it.
 	seen wsync.Index
-	// echoes are pushed paths whose remote events are ignored until then.
-	echoes map[string]time.Time
+	// echoes are pushed paths whose remote events are held until then;
+	// echoRecheck is when a held event is due the sync that checks it.
+	echoes      map[string]time.Time
+	echoRecheck time.Time
+	// opened hears each time the remote watch is in place.
+	opened chan struct{}
 	// kick reopens the remote watch after a sync.
 	kick   chan struct{}
 	remote chan api.SandboxWatchEvent
@@ -109,12 +116,12 @@ func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptio
 	}
 	w := &sandboxSyncWatch{opts: opts, client: client, root: root, rootMatcher: matcher,
 		cache: wsync.NewMemoryCache(sandboxSyncWatchCacheEntries), echoes: map[string]time.Time{},
-		kick: make(chan struct{}, 1), remote: make(chan api.SandboxWatchEvent, 1024), local: make(chan string, 1024)}
+		kick: make(chan struct{}, 1), opened: make(chan struct{}, 1), remote: make(chan api.SandboxWatchEvent, 1024), local: make(chan string, 1024)}
 	w.matcher.Store(matcher)
 	w.opts.Resume, w.opts.Cache = true, w.cache
 	// A first sync that never reached the sandbox ends the watch; one that
 	// stopped on conflicts waits for them to be resolved.
-	if code, reached := w.sync(ctx); code != 0 && !reached {
+	if code, reached := w.sync(ctx, true); code != 0 && !reached {
 		return code
 	}
 	if jsonOutput {
@@ -136,8 +143,10 @@ func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptio
 		defer t.Stop()
 		pollTick = t.C
 	}
-	var settle <-chan time.Time
-	localDue, remoteDue := false, false
+	var settle, recheck <-chan time.Time
+	// kick is false for a sync the watch's own opening asked for: were that
+	// sync to reopen a watch that keeps ending, the two would spin.
+	localDue, remoteDue, kick := false, false, true
 	for {
 		select {
 		case <-ctx.Done():
@@ -151,7 +160,20 @@ func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptio
 			if w.wantRemote(ev) {
 				remoteDue = true
 				settle = time.After(sandboxSyncDebounce)
+			} else if !w.echoRecheck.IsZero() && recheck == nil {
+				recheck = time.After(time.Until(w.echoRecheck))
 			}
+		case <-recheck:
+			// The held events were echoes, or a change the sandbox made to
+			// a file just pushed: a sync tells, and finds nothing to do for
+			// an echo.
+			recheck, w.echoRecheck = nil, time.Time{}
+			remoteDue = true
+			settle = time.After(0)
+		case <-w.opened:
+			// Nothing heard the sandbox while the watch was closed.
+			remoteDue, kick = true, false
+			settle = time.After(sandboxSyncDebounce)
 		case <-pollTick:
 			localDue = true
 			settle = time.After(0)
@@ -162,7 +184,9 @@ func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptio
 				continue
 			}
 			localDue, remoteDue = false, false
-			if code, _ := w.sync(ctx); code != 0 && ctx.Err() == nil && w.ended(ctx) {
+			code, _ := w.sync(ctx, kick)
+			kick = true
+			if code != 0 && ctx.Err() == nil && w.ended(ctx) {
 				return code
 			}
 		}
@@ -170,9 +194,9 @@ func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptio
 }
 
 // sync runs one sync and records what it left: the local tree, the paths
-// it pushed (whose remote events are echoes) and a kick for the remote
-// watch, which may have ended while the session was paused.
-func (w *sandboxSyncWatch) sync(ctx context.Context) (code int, reached bool) {
+// it pushed (whose remote events are echoes) and, with kick, a kick for
+// the remote watch, which may have ended while the session was paused.
+func (w *sandboxSyncWatch) sync(ctx context.Context, kick bool) (code int, reached bool) {
 	var report sandboxSyncReport
 	o := w.opts
 	o.Report = &report
@@ -184,13 +208,46 @@ func (w *sandboxSyncWatch) sync(ctx context.Context) (code int, reached bool) {
 		}
 	}
 	if idx, err := w.scanLocal(ctx); err == nil {
-		w.seen = idx
+		w.seen = treeTheSyncLeft(idx, report)
 	}
-	select {
-	case w.kick <- struct{}{}:
-	default:
+	if kick {
+		select {
+		case w.kick <- struct{}{}:
+		default:
+		}
 	}
 	return code, report.SandboxID != ""
+}
+
+// treeTheSyncLeft is the local tree as a sync left it: now, a scan taken
+// after it, except where a path the sync did not write differs from the
+// tree it planned on. That difference is an edit saved while the sync ran,
+// which it did not send: kept out, the edit's own event finds it changed.
+func treeTheSyncLeft(now wsync.Index, report sandboxSyncReport) wsync.Index {
+	if report.scanned == nil {
+		return now
+	}
+	wrote := map[string]bool{}
+	for _, op := range report.Planned {
+		if op.Side == wsync.DirectionPull {
+			wrote[op.Path] = true
+		}
+	}
+	left := make(wsync.Index, len(now))
+	for p, e := range now {
+		left[p] = e
+	}
+	for p, planned := range report.scanned {
+		if e, ok := now[p]; !wrote[p] && (!ok || e.Version() != planned.Version()) {
+			left[p] = planned
+		}
+	}
+	for p := range now {
+		if _, ok := report.scanned[p]; !ok && !wrote[p] {
+			delete(left, p)
+		}
+	}
+	return left
 }
 
 // ended reports whether the session is gone, so watching cannot go on.
@@ -249,8 +306,9 @@ func (w *sandboxSyncWatch) ignoredLocal(p string) bool {
 	return w.matcher.Load().Ignored(p, err == nil && info.IsDir())
 }
 
-// wantRemote says whether a remote event may need a sync: not an ignored
-// or staging path, and not an echo of a recent push.
+// wantRemote says whether a remote event needs a sync now: not an ignored
+// or staging path, and not what may be an echo of a recent push, which
+// sets echoRecheck for the loop to check once the echoes have passed.
 func (w *sandboxSyncWatch) wantRemote(ev api.SandboxWatchEvent) bool {
 	p := path.Clean(ev.Name)
 	if p == "" || p == "." { // dropped events: the tree may have changed anywhere
@@ -266,6 +324,9 @@ func (w *sandboxSyncWatch) wantRemote(ev api.SandboxWatchEvent) bool {
 	}
 	if until, ok := w.echoes[p]; ok {
 		if time.Now().Before(until) {
+			if until.After(w.echoRecheck) {
+				w.echoRecheck = until
+			}
 			return false
 		}
 		delete(w.echoes, p)
@@ -385,6 +446,10 @@ func (w *sandboxSyncWatch) watchRemoteOnce(ctx context.Context) error {
 	}
 	_, err = w.client.WatchSandboxFiles(ctx, session.ID, session.Token, w.opts.Rel, true, true, 0, api.SandboxWatchHandlers{
 		Ready: func() {
+			select {
+			case w.opened <- struct{}{}:
+			default:
+			}
 			if sandboxSyncWatchReady != nil {
 				sandboxSyncWatchReady()
 			}

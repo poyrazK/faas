@@ -144,41 +144,62 @@ func sandboxGitExec(ctx context.Context, client *Client, session api.Sandbox, sc
 }
 
 // sandboxGitFetchScript checks out one commit of origin, shallow, into an
-// empty directory; it leaves nothing behind when it cannot.
+// empty directory; it leaves nothing behind when it cannot, a half-written
+// checkout included. The marker in .git says the directory was empty when
+// the fetch began, so everything in it is the fetch's own:
+// sandboxGitFetchCleanupScript reads it when the script was killed (its
+// timeout) before it could clean up after itself.
 const sandboxGitFetchScript = `set -e
 dir=$1 url=$2 commit=$3
 mkdir -p -- "$dir"
 cd -- "$dir"
 if [ -n "$(ls -A)" ]; then echo "the directory is not empty" >&2; exit 3; fi
 command -v git >/dev/null || { echo "git is not installed in the sandbox" >&2; exit 4; }
+ok=
+cleanup() { [ -n "$ok" ] || find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; }
+trap cleanup EXIT
 git init -q .
+: > .git/gregale-sync-fetch
 if ! { git remote add origin "$url" && GIT_TERMINAL_PROMPT=0 git fetch -q --depth=1 origin "$commit" &&
        git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD; }; then
-  rm -rf .git
   exit 5
 fi
 git rev-parse HEAD
+rm -f .git/gregale-sync-fetch
+ok=1
+`
+
+// sandboxGitFetchCleanupScript empties a directory a killed
+// sandboxGitFetchScript left half checked out; it touches nothing else.
+const sandboxGitFetchCleanupScript = `dir=$1
+cd -- "$dir" 2>/dev/null || exit 0
+[ -f .git/gregale-sync-fetch ] || exit 0
+find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 `
 
 // sandboxGitFastPath fetches origin's base commit into the empty sandbox
-// directory rel. It answers the commit, or a note on why it did not.
-func sandboxGitFastPath(ctx context.Context, client *Client, session api.Sandbox, rel string, repo localGitRepo) (string, string) {
+// directory rel. It answers the commit, or a note on why it did not; ran
+// says the sandbox was asked to fetch, so its directory may have changed.
+func sandboxGitFastPath(ctx context.Context, client *Client, session api.Sandbox, rel string, repo localGitRepo) (commit, note string, ran bool) {
 	if repo.origin == "" {
-		return "", "the repository has no origin"
+		return "", "the repository has no origin", false
 	}
 	base := repo.originBase()
 	if base == "" {
-		return "", "no commit of HEAD is known to be on origin"
+		return "", "no commit of HEAD is known to be on origin", false
 	}
 	_, _ = fmt.Fprintf(osStderr, "Fetching %s from origin in the sandbox...\n", base[:12])
 	res, err := sandboxGitExec(ctx, client, session, sandboxGitFetchScript, sandboxWorkspaceDir(rel), repo.origin, base)
 	if err != nil {
-		return "", "the sandbox could not fetch from origin (" + gitFirstLine(err.Error()) + "); sending the whole tree"
+		// A fetch killed at its timeout, or one whose connection dropped,
+		// did not clean up after itself.
+		_, _ = sandboxGitExec(ctx, client, session, sandboxGitFetchCleanupScript, sandboxWorkspaceDir(rel))
+		return "", "the sandbox could not fetch from origin (" + gitFirstLine(err.Error()) + "); sending the whole tree", true
 	}
 	if strings.TrimSpace(res.Stdout) != base {
-		return "", "the sandbox checked out another commit; sending the whole tree"
+		return "", "the sandbox checked out another commit; sending the whole tree", true
 	}
-	return base, ""
+	return base, "", true
 }
 
 // sandboxGitMoveScript fetches a bundle of local commits (when given) and

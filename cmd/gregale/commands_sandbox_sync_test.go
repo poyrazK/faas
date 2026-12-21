@@ -580,7 +580,13 @@ func TestSandboxSessionSyncWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	sb := &syncSandbox{t: t, root: root, watchEvents: make(chan string, 8)}
+	// midSync, once set, saves a local file while the next fetch is served.
+	var midSync atomic.Bool
+	sb := &syncSandbox{t: t, root: root, watchEvents: make(chan string, 8), onFetch: func() {
+		if midSync.CompareAndSwap(true, false) {
+			_ = os.WriteFile(filepath.Join(local, "during.txt"), []byte("saved mid-sync"), 0o644)
+		}
+	}}
 	stdout, stderr := commandSandboxCLI(t, sb.handle)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -609,6 +615,8 @@ func TestSandboxSessionSyncWatch(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatalf("the remote watch never opened: %s %s", stdout, stderr)
 	}
+	// Nothing heard the sandbox until now: the watch opening syncs once.
+	waitFor("the sync on the watch opening", func() bool { return sb.manifests.Load() >= 2 })
 	// A local change is pushed.
 	writeFiles(t, local, map[string]string{"b.txt": "b"})
 	waitFor("the local change to reach the sandbox", hasFile(filepath.Join(remote, "app/b.txt"), "b"))
@@ -624,6 +632,11 @@ func TestSandboxSessionSyncWatch(t *testing.T) {
 	writeFiles(t, remote, map[string]string{"app/c.txt": "from the sandbox"})
 	sb.watchEvents <- "c.txt"
 	waitFor("the sandbox change to arrive", hasFile(filepath.Join(local, "c.txt"), "from the sandbox"))
+	// A local edit saved while a sync runs is pushed by the next one.
+	midSync.Store(true)
+	writeFiles(t, remote, map[string]string{"app/d.txt": "d"})
+	sb.watchEvents <- "d.txt"
+	waitFor("the edit saved mid-sync to reach the sandbox", hasFile(filepath.Join(remote, "app/during.txt"), "saved mid-sync"))
 	cancel()
 	select {
 	case code := <-done:
@@ -790,6 +803,8 @@ func TestSandboxSessionSyncDropsUntrustedManifestEntries(t *testing.T) {
 	hash := strings.Repeat("ab", 32)
 	sb := &syncSandbox{t: t, root: root, extraManifest: []api.SandboxManifestLine{
 		{Path: ".git/hooks/post-checkout", Type: wsync.TypeFile, Mode: 0o755, Size: 4, Hash: hash},
+		{Path: ".GIT/hooks/post-checkout", Type: wsync.TypeFile, Mode: 0o755, Size: 4, Hash: hash},
+		{Path: "sub/" + wsync.StagingPrefix + "0f8fad5b-d9cb-469f-a165-70867728950e/0", Type: wsync.TypeFile, Mode: 0o644, Size: 4, Hash: hash},
 		{Path: wsync.StagingPrefix + "chunks/x", Type: wsync.TypeFile, Mode: 0o644, Size: 4, Hash: hash},
 		{Path: "debug.log", Type: wsync.TypeFile, Mode: 0o644, Size: 4, Hash: hash},
 	}}
@@ -801,10 +816,82 @@ func TestSandboxSessionSyncDropsUntrustedManifestEntries(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(local, "real.txt")); string(got) != "real" {
 		t.Fatalf("real.txt = %q", got)
 	}
-	for _, p := range []string{".git", wsync.StagingPrefix + "chunks", "debug.log"} {
+	for _, p := range []string{".git", ".GIT", "sub", wsync.StagingPrefix + "chunks", "debug.log"} {
 		if _, err := os.Lstat(filepath.Join(local, p)); err == nil {
 			t.Errorf("the pull wrote %s", p)
 		}
+	}
+}
+
+// A sandbox that lists more entries than a scan may hold is refused rather
+// than read into memory.
+func TestSandboxSessionSyncRefusesAnEndlessManifest(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	local, remote := t.TempDir(), t.TempDir()
+	writeFiles(t, remote, map[string]string{"app/real.txt": "real"})
+	root, err := os.OpenRoot(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	hash := strings.Repeat("ab", 32)
+	sb := &syncSandbox{t: t, root: root}
+	for i := range 8 {
+		sb.extraManifest = append(sb.extraManifest, api.SandboxManifestLine{Path: fmt.Sprintf("x%d", i), Type: wsync.TypeFile, Mode: 0o644, Size: 4, Hash: hash})
+	}
+	main.SetSandboxSyncManifestMaxForTest(t, 4)
+	stdout, stderr := commandSandboxCLI(t, sb.handle)
+	code := main.Run([]string{"sandbox", "session", "sync", commandSandboxID, local, "--to", "/workspace/app", "--direction", "pull"})
+	if code == 0 || !strings.Contains(stderr.String(), "listed more than 4 entries") {
+		t.Fatalf("sync exited %d: %s %s", code, stdout, stderr)
+	}
+	if _, err := os.Lstat(filepath.Join(local, "real.txt")); err == nil {
+		t.Fatal("the sync wrote files from a manifest it refused")
+	}
+}
+
+// A pull-only sync sends no local files, so the sandbox's HEAD stays where
+// the last sync left it: moved to a new local commit, the sandbox's tree
+// would show that commit's changes as reverted.
+func TestSandboxSessionSyncPullKeepsTheSandboxGitHead(t *testing.T) {
+	local, git := gitSyncRepos(t)
+	remote := t.TempDir()
+	root, err := os.OpenRoot(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	sb := &syncSandbox{t: t, root: root}
+	stdout, stderr := commandSandboxCLI(t, sb.handle)
+	sync := func(extra ...string) int {
+		stdout.Reset()
+		stderr.Reset()
+		return main.Run(append([]string{"sandbox", "session", "sync", commandSandboxID, local, "--to", "/workspace/app"}, extra...))
+	}
+	if code := sync(); code != 0 {
+		t.Fatalf("first sync exited %d: %s %s", code, stdout, stderr)
+	}
+	app := filepath.Join(remote, "app")
+	head := git(app, "rev-parse", "HEAD")
+	writeFiles(t, local, map[string]string{"b.txt": "b2"})
+	git(local, "commit", "-qam", "b2")
+	if code := sync("--direction", "pull"); code != 0 {
+		t.Fatalf("pull exited %d: %s %s", code, stdout, stderr)
+	}
+	if got := git(app, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("a pull moved the sandbox HEAD to %s", got)
+	}
+	if got := git(app, "status", "--porcelain"); got != "?? u.txt" { // as the first sync left it
+		t.Fatalf("sandbox status after a pull = %q", got)
+	}
+	// The next sync both ways sends b.txt and the commit with it.
+	if code := sync(); code != 0 {
+		t.Fatalf("sync exited %d: %s %s", code, stdout, stderr)
+	}
+	if got := git(app, "rev-parse", "HEAD"); got != git(local, "rev-parse", "HEAD") {
+		t.Fatalf("sandbox HEAD after the push = %s", got)
 	}
 }
 

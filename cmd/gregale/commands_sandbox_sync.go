@@ -90,6 +90,8 @@ type sandboxSyncReport struct {
 	// Totals counts every entry of a list the JSON report cut to
 	// sandboxSyncMaxListed, keyed by the list's JSON name.
 	Totals map[string]int `json:"totals,omitempty"`
+	// scanned is the local tree the sync planned on, for --watch.
+	scanned wsync.Index
 }
 
 // sandboxSyncMaxListed bounds each path list of a --json report, so a large
@@ -238,7 +240,16 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	}
 	var gitReport *sandboxSyncGit
 	if isRepo && len(base) == 0 && len(remoteEntries) == 0 && direction != wsync.DirectionPull {
-		commit, note := sandboxGitFastPath(ctx, client, session, rel, repo)
+		commit, note, ran := sandboxGitFastPath(ctx, client, session, rel, repo)
+		if commit == "" && ran {
+			// The fetch started and stopped (a timeout, a dropped connection):
+			// plan on what the directory holds now, not on the empty one read
+			// before it ran.
+			remoteEntries, err = readSandboxManifest(ctx, client, session, rel, matcher)
+			if err != nil {
+				return printErr("Could not read the sandbox directory", err)
+			}
+		}
 		switch {
 		case commit != "":
 			// The sandbox now holds origin's commit: that is the base both
@@ -264,7 +275,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	local, remote := wsync.NewIndex(scanned.Entries), wsync.NewIndex(remoteEntries)
 	plan := wsync.PlanSync(base, local, remote, direction, onConflict)
 	report := sandboxSyncReport{SandboxID: session.ID, Local: localDir, Remote: "/workspace/" + rel, Direction: direction,
-		DryRun: dryRun, InSync: plan.InSync, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote}
+		DryRun: dryRun, InSync: plan.InSync, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, scanned: local}
 	if rel == "." {
 		report.Remote = "/workspace"
 	}
@@ -327,7 +338,10 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		report.Pushed = sandboxSyncSide{Written: res.Written, Deleted: res.Deleted, Bytes: res.Bytes, Chunks: chunks}
 	}
 	report.Applied = true
-	if isRepo && gitHead != "" {
+	// The sandbox's HEAD follows the local one only when the local files went
+	// with it: after a pull-only sync its tree still holds the old commit's
+	// files, which a moved HEAD would show as uncommitted changes.
+	if isRepo && gitHead != "" && direction != wsync.DirectionPull && len(plan.LeftLocal) == 0 {
 		moved := moveSandboxGitHead(ctx, client, session, rel, repo, gitHead)
 		if gitReport != nil {
 			moved.Fetched = gitReport.Fetched
@@ -428,14 +442,25 @@ func printSandboxSyncChunks(c *sandboxSyncChunkStats, verb string) {
 		c.Files, c.Chunks, c.Reused, c.Moved, verb, sandboxSessionBytes(c.MovedBytes))
 }
 
+// sandboxSyncManifestMax is how many manifest lines a sync reads; tests
+// lower it.
+var sandboxSyncManifestMax = api.SandboxArchiveEntriesMax
+
 // readSandboxManifest reads the sandbox directory's manifest; a directory
 // that does not exist yet is empty. The sandbox is not trusted to have
 // applied the patterns: an entry the local side would skip (.git, staging,
-// ignored) or could not hold is dropped, so a pull never writes there.
+// ignored) or could not hold is dropped, so a pull never writes there, and
+// a manifest longer than a scan may be is refused.
 func readSandboxManifest(ctx context.Context, client *Client, session api.Sandbox, rel string, matcher *wsync.Matcher) ([]wsync.Entry, error) {
 	var entries []wsync.Entry
+	lines := 0
 	_, err := client.ManifestSandboxFiles(ctx, session.ID, session.Token,
 		api.SandboxManifestRequest{Path: rel, Ignore: matcher.Patterns()}, func(l api.SandboxManifestLine) error {
+			// The sandbox's own scan stops at this many entries; one that
+			// sends more is not kept in memory.
+			if lines++; lines > sandboxSyncManifestMax {
+				return fmt.Errorf("the sandbox listed more than %d entries", sandboxSyncManifestMax)
+			}
 			e := wsync.Entry{Path: l.Path, Type: l.Type, Mode: l.Mode, Size: l.Size, Hash: l.Hash}
 			if wsync.SyncableRemoteEntry(e, matcher) {
 				entries = append(entries, e)
