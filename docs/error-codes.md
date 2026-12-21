@@ -92,6 +92,8 @@ See [Alerts](alerts.md).
 
 HTTP 503 Service Unavailable · Analytics archive unavailable
 
+See [Flags reference](flags-reference.md).
+
 ### `analytics_cohort_changed`
 
 HTTP 409 Conflict · Saved cohort membership changed; Cohort membership changed
@@ -99,6 +101,8 @@ HTTP 409 Conflict · Saved cohort membership changed; Cohort membership changed
 ### `analytics_cohort_limit`
 
 HTTP 409 Conflict · Saved cohort limit reached; Cohort limit reached
+
+See [Flags reference](flags-reference.md).
 
 ### `analytics_dashboard_changed`
 
@@ -112,13 +116,19 @@ HTTP 409 Conflict · Dashboard limit reached
 
 HTTP 409 Conflict · Export destination limit reached
 
+See [Flags reference](flags-reference.md).
+
 ### `analytics_ingest_key_limit`
 
 HTTP 409 Conflict · Ingest key limit reached
 
+See [Flags reference](flags-reference.md).
+
 ### `analytics_range_archived`
 
 HTTP 422 Unprocessable Entity · Analytics range archived
+
+See [Flags reference](flags-reference.md), [Gregale Flags](flags.md).
 
 ### `another_canary_active`
 
@@ -1410,6 +1420,60 @@ HTTP 409 Conflict · Verified private preview required
 
 HTTP 409 Conflict · First-run webhook unavailable
 
+### `flag_experiment_conflict`
+
+HTTP 409 Conflict · Experiment conflict
+
+See [Flags reference](flags-reference.md).
+
+### `flag_experiment_layer_full`
+
+HTTP 409 Conflict · Layer full
+
+See [Flags reference](flags-reference.md).
+
+### `flag_experiment_layer_limit`
+
+HTTP 409 Conflict · Layer limit reached
+
+See [Flags reference](flags-reference.md).
+
+### `flag_experiment_limit`
+
+HTTP 409 Conflict · Experiment limit reached
+
+See [Flags reference](flags-reference.md).
+
+### `flag_experiment_not_found`
+
+HTTP 404 Not Found · Experiment not found
+
+See [Flags reference](flags-reference.md).
+
+### `flag_experiment_rule_changed`
+
+HTTP 409 Conflict · Rule changed
+
+See [Flags reference](flags-reference.md).
+
+### `flag_experiment_running`
+
+HTTP 409 Conflict · Experiment is running
+
+See [Flags reference](flags-reference.md).
+
+### `flags_sdk_capability_required`
+
+HTTP 426 Upgrade Required · Runtime SDK update required
+
+See [Flags reference](flags-reference.md).
+
+### `flags_version_conflict`
+
+HTTP 409 Conflict · Configuration changed
+
+See [Flags reference](flags-reference.md).
+
 ### `forged`
 
 HTTP 403 Forbidden · GitHub installation could not be verified
@@ -1707,6 +1771,8 @@ The response's `title` and `detail` describe the failure.
 ### `insights_query_timeout`
 
 HTTP 503 Service Unavailable · Analytics query timed out
+
+See [Flags reference](flags-reference.md).
 
 ### `instance_busy`
 
@@ -4987,6 +5053,8 @@ HTTP 409 Conflict · Saved report changed
 ### `saved_insight_limit`
 
 HTTP 409 Conflict · Saved insight limit reached
+
+See [Flags reference](flags-reference.md).
 
 ### `scaling_request_conflict`
 
