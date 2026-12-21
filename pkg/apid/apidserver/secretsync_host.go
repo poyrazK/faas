@@ -272,10 +272,14 @@ func (s *server) registerSecretSyncRoutes(mux *http.ServeMux) {
 		mux.HandleFunc("POST "+base+"/{id}/webhook-secret", write(svc.RotateWebhook))
 	}
 	// Unauthenticated: Doppler's change notification, signed with the sync's
-	// webhook secret. Failed signatures count against a per-IP bucket, as for
-	// inbound webhooks; a provider sending valid calls is never limited.
+	// webhook secret. Failed signatures count against a bucket per source IP
+	// and sync: Doppler sends every customer's webhooks from shared IPs, so
+	// one sync with a stale secret must only limit itself.
 	mux.Handle("POST /v1/secret-syncs/{id}/webhook", middleware.AuthLimit(middleware.AuthLimitConfig{
-		Log:           s.log,
+		Log: s.log,
+		ClientIPFn: func(r *http.Request) string {
+			return middleware.RateLimitClientIP(r) + "|secret-sync:" + r.PathValue("id")
+		},
 		Window:        time.Minute,
 		MaxFailures:   api.InboundWebhookFailuresPerIPPerMinute,
 		CountStatuses: []int{http.StatusUnauthorized},

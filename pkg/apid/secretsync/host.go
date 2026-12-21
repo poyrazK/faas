@@ -23,6 +23,7 @@ type Store interface {
 	state.SecretSyncStore
 	AccountByID(ctx context.Context, id string) (state.Account, error)
 	AppByID(ctx context.Context, id string) (state.App, error)
+	OrgByID(ctx context.Context, id string) (state.Org, error)
 }
 
 // AppSecret is one secret in the target scope: its key and the fingerprint

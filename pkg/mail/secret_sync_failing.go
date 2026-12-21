@@ -84,32 +84,33 @@ func SecretSyncFailingBodyV1(email string, n SecretSyncFailingNotice) (subject, 
 	default:
 		target = fmt.Sprintf("project %s, environment %s", n.Target, n.Where)
 	}
-	owner := "your Gregale account"
+	// An organization's sync is only reachable with --org.
+	owner, orgFlag := "your Gregale account", ""
 	if n.Org != "" {
-		owner = "the Gregale organization " + n.Org
+		owner, orgFlag = "the Gregale organization "+n.Org, " --org "+n.Org
 	}
 	cause := secretSyncFailingCauses[n.ErrorCode]
 	since := n.Since.UTC().Format("2006-01-02 15:04 UTC")
-	state, fix := "has been failing since "+since, "Fix the cause at "+provider+", then apply it now with gregale env sync run "+n.SyncID+"."
+	state, fix := "has been failing since "+since, "Fix the cause at "+provider+", then apply it now with gregale env sync run "+n.SyncID+orgFlag+"."
 	subject = "A secret sync from " + provider + " is failing"
 	if n.Disabled {
 		state = "is disabled"
-		fix = "Give it a new token (read from stdin) with gregale env sync set-token " + n.SyncID + "; it runs again at once."
+		fix = "Give it a new token (read from stdin) with gregale env sync set-token " + n.SyncID + orgFlag + "; it runs again at once."
 		subject = "A secret sync from " + provider + " is disabled"
 	}
 	if n.ErrorCode == "provider_auth_failed" && !n.Disabled {
-		fix = "Check the token at " + provider + ", or give the sync a new one with gregale env sync set-token " + n.SyncID + "."
+		fix = "Check the token at " + provider + ", or give the sync a new one with gregale env sync set-token " + n.SyncID + orgFlag + "."
 	}
 	body = fmt.Sprintf(`Hi,
 
 This is about the secrets of %s (%s).
 The sync %s from %s into %s %s: %s (%s).
 
-Nothing was changed: the target keeps its last good values. %s See every sync and its status with gregale env sync list.
+Nothing was changed: the target keeps its last good values. %s See every sync and its status with gregale env sync list%s.
 
 You get this once per failure; a run that succeeds clears it.
 
 — Gregale
-`, owner, safeRecipient(email), n.SyncID, source, target, state, cause, n.ErrorCode, fix)
+`, owner, safeRecipient(email), n.SyncID, source, target, state, cause, n.ErrorCode, fix, orgFlag)
 	return subject, body, true
 }

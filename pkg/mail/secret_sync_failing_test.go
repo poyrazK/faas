@@ -34,7 +34,7 @@ func TestSecretSyncFailingBodyV1(t *testing.T) {
 	if !ok || subject != "A secret sync from 1Password is disabled" {
 		t.Fatalf("disabled: ok = %v, subject = %q", ok, subject)
 	}
-	for _, want := range []string{"organization acme", "secret group payments", "is disabled", "gregale env sync set-token", "a 1Password source"} {
+	for _, want := range []string{"organization acme", "secret group payments", "is disabled", "set-token 0b6f5c1e-8a4d-4c1e-9f3a-2d7b8e9c0a11 --org acme", "gregale env sync list --org acme", "a 1Password source"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("disabled body lacks %q:\n%s", want, body)
 		}

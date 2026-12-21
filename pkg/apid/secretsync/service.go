@@ -91,11 +91,13 @@ func (s Service) newSync(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if !ok {
 		return nil, nil
 	}
-	if app.AccountID != acct.ID {
-		// An organization's app syncs under the organization, where its
-		// members can see and run the sync.
-		return nil, api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization app",
-			"this app belongs to an organization; create the sync on /v1/orgs/{organization}/secret-syncs (gregale env sync create --org <org>)")
+	owner := app.AccountID
+	if r.PathValue("organization") != "" {
+		// Behind the organization routes acct is the organization's
+		// resource account: the sync lives there, where members find it.
+		owner = acct.ID
+	} else if prob := s.orgOwnedApp(r, acct, app); prob != nil {
+		return nil, prob
 	}
 	scope, prob := s.Host.AppScope(r.Context(), app, req.Target.Scope)
 	if prob == nil {
@@ -104,9 +106,25 @@ func (s Service) newSync(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if prob != nil {
 		return nil, prob
 	}
-	return &state.SecretSync{AccountID: app.AccountID, Provider: provider, SourceRef: req.Source,
+	return &state.SecretSync{AccountID: owner, Provider: provider, SourceRef: req.Source,
 		TargetKind: state.SecretSyncTargetApp, AppID: app.ID, Scope: scope, KeyPrefix: req.Prefix, OnlyKeys: only,
 		RestartOnChange: req.RestartOnChange, IntervalSeconds: api.SecretSyncIntervalDefaultSeconds, CreatedBy: secretgroups.ActorID(r, acct)}, nil
+}
+
+// orgOwnedApp refuses a personal-route sync of an app an organization owns
+// through resource ownership: it belongs on the organization's routes, where
+// its members can see and run it. An organization that hasn't adopted
+// resource ownership keeps the member-owned (legacy) behavior.
+func (s Service) orgOwnedApp(r *http.Request, acct state.Account, app state.App) *api.Problem {
+	if app.AccountID == acct.ID || app.OrgID == "" {
+		return nil
+	}
+	org, err := s.Host.Store().OrgByID(r.Context(), app.OrgID)
+	if err != nil || org.Personal || !org.ResourceOwnershipEnabled {
+		return nil
+	}
+	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization app",
+		"this app belongs to the organization "+org.Slug+"; create the sync with gregale env sync create --org "+org.Slug)
 }
 
 // save seals the token and inserts the sync under the owner's plan limit.
@@ -217,7 +235,7 @@ func (s Service) SetToken(w http.ResponseWriter, r *http.Request, acct state.Acc
 		api.WriteProblem(w, api.ErrCapacity("could not save the provider token"))
 		return
 	}
-	s.Host.Audit(r.Context(), "secret.sync.token_set", &acct.ID, map[string]any{"sync_id": sync.ID})
+	s.Host.Audit(r.Context(), "secret.sync.token_set", &acct.ID, map[string]any{"sync_id": sync.ID, "actor_account_id": secretgroups.ActorID(r, acct)})
 	s.writeSync(w, r, http.StatusOK, acct.ID, sync.ID, nil)
 }
 
@@ -246,7 +264,7 @@ func (s Service) Detach(w http.ResponseWriter, r *http.Request, acct state.Accou
 		api.WriteProblem(w, api.ErrCapacity("could not detach the key"))
 		return
 	}
-	s.Host.Audit(r.Context(), "secret.sync.detached", &acct.ID, map[string]any{"sync_id": sync.ID, "key": req.Key})
+	s.Host.Audit(r.Context(), "secret.sync.detached", &acct.ID, map[string]any{"sync_id": sync.ID, "key": req.Key, "actor_account_id": secretgroups.ActorID(r, acct)})
 	s.writeSync(w, r, http.StatusOK, acct.ID, sync.ID, nil)
 }
 
@@ -257,7 +275,7 @@ func (s Service) Delete(w http.ResponseWriter, r *http.Request, acct state.Accou
 		writeLoadError(w, err)
 		return
 	}
-	s.Host.Audit(r.Context(), "secret.sync.deleted", &acct.ID, map[string]any{"sync_id": id})
+	s.Host.Audit(r.Context(), "secret.sync.deleted", &acct.ID, map[string]any{"sync_id": id, "actor_account_id": secretgroups.ActorID(r, acct)})
 	w.WriteHeader(http.StatusNoContent)
 }
 

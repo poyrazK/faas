@@ -13,6 +13,7 @@ package opsdk
 import (
 	"context"
 	"errors"
+	"strings"
 
 	onepassword "github.com/1password/onepassword-sdk-go"
 
@@ -32,7 +33,14 @@ func Open(ctx context.Context, token string) (secretsync.OnePasswordClient, erro
 		onepassword.WithServiceAccountToken(token),
 		onepassword.WithIntegrationInfo(IntegrationName, IntegrationVersion))
 	if err != nil {
-		return nil, classify(err, secretsync.CodeProviderAuthFailed)
+		// Only a refused token is an auth failure: a sync disables itself
+		// after an hour of those. A core that won't load, a network error
+		// or a timeout is the provider being unavailable.
+		fallback := secretsync.CodeProviderUnavailable
+		if refusedToken(err) {
+			fallback = secretsync.CodeProviderAuthFailed
+		}
+		return nil, classify(err, fallback)
 	}
 	return client{c}, nil
 }
@@ -76,6 +84,19 @@ func (c client) ItemFields(ctx context.Context, vaultID, itemID string) ([]secre
 		out = append(out, secretsync.OnePasswordField{Label: f.Title, Value: f.Value})
 	}
 	return out, nil
+}
+
+// refusedToken reports whether sign-in failed because 1Password refused the
+// token. The SDK reports a bad or revoked service account token as an
+// untyped error naming the token or authentication.
+func refusedToken(err error) bool {
+	msg := strings.ToLower(err.Error())
+	for _, s := range []string{"invalid service account token", "invalid token", "unauthorized", "authentication failed", "token was revoked", "invalid signature"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // classify maps the SDK's typed errors to sync error codes. Its messages

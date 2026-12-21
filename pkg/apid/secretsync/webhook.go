@@ -8,6 +8,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/apid/secretgroups"
 	core "github.com/onebox-faas/faas/pkg/secretsync"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -51,7 +52,7 @@ func (s Service) RotateWebhook(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, api.ErrCapacity("could not save the webhook secret"))
 		return
 	}
-	s.Host.Audit(r.Context(), "secret.sync.webhook_rotated", &acct.ID, map[string]any{"sync_id": sync.ID})
+	s.Host.Audit(r.Context(), "secret.sync.webhook_rotated", &acct.ID, map[string]any{"sync_id": sync.ID, "actor_account_id": secretgroups.ActorID(r, acct)})
 	s.writeSyncWith(w, r, http.StatusOK, acct.ID, sync.ID, nil, webhook)
 }
 
