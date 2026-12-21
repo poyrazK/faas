@@ -148,8 +148,8 @@ func validUnitStep(s api.InsightStepRequest, unit string) error {
 			event.Where[k] = v
 		case unit != state.AnalyticsUnitSubject:
 			return invalid("where.%s needs unit subject", k)
-		case !ValidPropertyKey(key) || len(v) > api.AnalyticsPropertyValueMaxBytes:
-			return invalid("where.%s is not a profile key with a value of at most %d bytes", k, api.AnalyticsPropertyValueMaxBytes)
+		case !ValidPropertyKey(key) || !ValidProfileValue(v):
+			return invalid("where.%s is not a profile key with a UTF-8 value of at most %d bytes without NUL", k, api.AnalyticsPropertyValueMaxBytes)
 		}
 	}
 	if len(s.Where) > api.AnalyticsEventMaxProperties {

@@ -11,7 +11,7 @@ export type AnalyticsProfilesResult = {
    */
   updated: number;
   /**
-   * A browser key named a subject that has no profile and is linked to no user.
+   * A browser key, in a profile change or an identity's properties, named a subject with no profile that links to no user with one.
    */
   unknown_subject: number;
   /**

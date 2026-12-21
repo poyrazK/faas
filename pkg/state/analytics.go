@@ -601,7 +601,8 @@ func (s *PgStore) SweepAnalyticsEvents(ctx context.Context, now time.Time, reten
 			return events, err
 		}
 	}
-	// Profiles expire when last seen outside retention (§4).
+	// Profiles expire when last set outside retention and their user has no
+	// event inside it (§4).
 	if err := run(func() (int64, error) {
 		return q.DeleteAnalyticsSubjectProfilesOutsidePlans(ctx, s.pool, sqlc.DeleteAnalyticsSubjectProfilesOutsidePlansParams{KnownPlans: plans, MaxRows: int32(batch)})
 	}); err != nil {

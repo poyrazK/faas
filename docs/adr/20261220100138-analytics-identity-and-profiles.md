@@ -83,8 +83,9 @@ Rules, enforced in the insert:
   links to a different user is dropped and counted as `identity_conflict`.
   A server key or `track()` re-points it (`source` records who did).
 - **One level only.** A user cannot be linked as someone else's anonymous
-  identifier, and an anonymous identifier cannot itself have links. Merging
-  two known users is refused (`identity_conflict`). This keeps resolution a
+  identifier, and an anonymous identifier cannot itself have links. A hash
+  that has a profile is a user too. Merging two known users is refused
+  (`identity_conflict`). This keeps resolution a
   single lookup and stops a browser from folding one user into another.
 - **Bounded.** A user has at most `AnalyticsAnonymousIDsPerSubject` (100)
   anonymous identifiers; later ones are dropped and counted
@@ -163,21 +164,24 @@ analytics_profile_keys (environment_id uuid, key text, PRIMARY KEY (environment_
   Over-limit keys are dropped and counted.
 - Only the user's profile is kept; anonymous identifiers have none. A change
   for an anonymous identifier that links to a user writes the user's
-  profile. An identity names the user, so its `properties` may create the
-  profile from any key; so may an app or server `profiles` item. A browser
-  `profiles` item only changes a profile that exists or that its subject
-  links to, because Gregale cannot tell a browser's unlinked anonymous
-  identifier from a user; otherwise it is counted as `unknown_subject`.
+  profile. An app or server key creates profiles, from an identity's
+  `properties` or a `profiles` item. A browser key, which is public, only
+  changes a profile that exists (its subject's or the user's it links to),
+  so a page cannot fill the plan's cap with made-up users; otherwise the
+  change is counted as `unknown_subject` (review 2026-12-21). An identity
+  whose link is refused (`identity_conflict`, `identity_limit`) writes no
+  profile.
 - A profile is a current value, not history: filters and breakdowns use what
   the profile holds when the query runs, as PostHog's person properties do.
   Subject trends, funnels and retention filter with a `where` key
   `profile.<key>` and break down with `by=profile:<key>`; account queries
   refuse both. Ranges served from the archive take no filter or breakdown
   today, and so none by profile. Cohorts by profile are §5.
-- A profile is deleted when its `last_seen` leaves the plan's analytics
-  retention. `last_seen` is the last time the profile was set, not the
-  user's last event: tracking activity per event would add a write to every
-  ingest. An app that sets the profile at sign-in keeps it alive.
+- A profile is deleted when its `last_seen` (the last time it was set) has
+  left the plan's analytics retention and its user has no event inside
+  retention, under its own hash or an anonymous identifier linked to it. The
+  sweeper checks activity, so ingest adds no write per event and an active
+  user keeps a profile set once at sign-up (review 2026-12-21).
 - Profiles per environment are capped by plan (`Limits.AnalyticsProfilesMax`).
   New profiles over the cap are dropped and counted; existing ones keep
   updating.

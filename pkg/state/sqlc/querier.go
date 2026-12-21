@@ -320,8 +320,8 @@ type Querier interface {
 	// With resolve, a unit returns through any of its linked anonymous
 	// identifiers' events too (ADR-20261220100138 §2).
 	AnalyticsReturnsSubjects(ctx context.Context, db DBTX, arg AnalyticsReturnsSubjectsParams) ([]AnalyticsReturnsSubjectsRow, error)
-	// Whether a hash is already an anonymous identifier, and how many anonymous
-	// identifiers link to it.
+	// Whether a hash is already an anonymous identifier, how many anonymous
+	// identifiers link to it, and whether it has a profile (it is a user).
 	AnalyticsSubjectLinkRoles(ctx context.Context, db DBTX, arg AnalyticsSubjectLinkRolesParams) (AnalyticsSubjectLinkRolesRow, error)
 	// Each customer's value for a flag on its earliest event in the range that
 	// carries it.
@@ -1842,11 +1842,13 @@ type Querier interface {
 	// Deletes up to max_rows of the oldest events of accounts on plan that are
 	// older than cutoff.
 	DeleteExpiredAnalyticsEventsForPlan(ctx context.Context, db DBTX, arg DeleteExpiredAnalyticsEventsForPlanParams) (int64, error)
-	// Deletes up to max_rows links of accounts on plan made before cutoff: the
-	// anonymous identifier's events are past retention by then.
+	// Deletes up to max_rows links of accounts on plan made before cutoff whose
+	// anonymous identifier has no event at or after cutoff: a link lives as long
+	// as an event it resolves.
 	DeleteExpiredAnalyticsSubjectLinksForPlan(ctx context.Context, db DBTX, arg DeleteExpiredAnalyticsSubjectLinksForPlanParams) (int64, error)
-	// Deletes up to max_rows profiles of accounts on plan last seen before
-	// cutoff.
+	// Deletes up to max_rows profiles of accounts on plan last set before
+	// cutoff whose user has no event at or after cutoff, under its own hash or
+	// an anonymous identifier linked to it: an active user keeps its profile.
 	DeleteExpiredAnalyticsSubjectProfilesForPlan(ctx context.Context, db DBTX, arg DeleteExpiredAnalyticsSubjectProfilesForPlanParams) (int64, error)
 	DeleteExpiredBindingVerificationRunReceipts(ctx context.Context, db DBTX, appID pgtype.UUID) error
 	DeleteExpiredMirrorSlotLeases(ctx context.Context, db DBTX, ruleID pgtype.UUID) (int64, error)

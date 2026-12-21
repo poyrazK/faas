@@ -2,6 +2,7 @@ package insights
 
 import (
 	"context"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -11,11 +12,13 @@ import (
 
 // ApplyProfiles writes a batch's profile changes for one environment
 // (ADR-20261220100138 §4): the properties its identities carry, then its
-// profile sets, in order. source is who sent them (state.AnalyticsSource*).
-// An identify names the user, so it may create a profile from any source; a
-// browser set may not, because its subject can be an anonymous identifier
-// nobody has linked. maxProfiles is the plan's bound. Invalid changes are
-// counted and skipped. It returns nil when the batch changed no profile.
+// profile sets, in order. identities are the batch's identities whose link
+// holds (LinkIdentities' accepted ones): a refused link writes nothing.
+// source is who sent them (state.AnalyticsSource*). An app or server key
+// creates profiles; a browser key, which is public, only changes profiles
+// that exist, so a page cannot fill the plan's bound with made-up users.
+// maxProfiles is the plan's bound. Invalid changes are counted and skipped.
+// It returns nil when the batch changed no profile.
 func ApplyProfiles(ctx context.Context, store state.AnalyticsProfileStore, environmentID, source string, maxProfiles int64, identities []api.AnalyticsIdentify, sets []api.AnalyticsProfileSet, now time.Time) (*api.AnalyticsProfilesResult, error) {
 	out := &api.AnalyticsProfilesResult{}
 	updates := make([]state.AnalyticsProfileUpdate, 0, len(identities)+len(sets))
@@ -28,7 +31,7 @@ func ApplyProfiles(ctx context.Context, store state.AnalyticsProfileStore, envir
 			continue
 		}
 		updates = append(updates, state.AnalyticsProfileUpdate{SubjectHash: state.AnalyticsSubjectHash(environmentID, id.Subject),
-			Set: id.Properties, Create: true, At: now.UTC()})
+			Set: id.Properties, Create: source != state.AnalyticsSourceBrowser, At: now.UTC()})
 	}
 	for _, p := range sets {
 		if !validIdentifier(p.Subject) || len(p.Properties)+len(p.Unset) == 0 || !validProfileChange(p.Properties, p.Unset) {
@@ -51,13 +54,14 @@ func ApplyProfiles(ctx context.Context, store state.AnalyticsProfileStore, envir
 }
 
 // validProfileChange checks a change's keys and values as event properties
-// are checked. A change with any invalid one is dropped whole.
+// are checked, and refuses NUL, which a jsonb value cannot hold. A change
+// with any invalid one is dropped whole.
 func validProfileChange(set map[string]string, unset []string) bool {
 	if len(set) > api.AnalyticsProfilePropertiesMax || len(unset) > api.AnalyticsProfilePropertiesMax {
 		return false
 	}
 	for k, v := range set {
-		if !ValidPropertyKey(k) || len(v) > api.AnalyticsPropertyValueMaxBytes || !utf8.ValidString(v) {
+		if !ValidPropertyKey(k) || !ValidProfileValue(v) {
 			return false
 		}
 	}
@@ -67,4 +71,10 @@ func validProfileChange(set map[string]string, unset []string) bool {
 		}
 	}
 	return true
+}
+
+// ValidProfileValue checks a profile value, stored or matched: at most
+// AnalyticsPropertyValueMaxBytes of UTF-8 without NUL.
+func ValidProfileValue(v string) bool {
+	return len(v) <= api.AnalyticsPropertyValueMaxBytes && utf8.ValidString(v) && !strings.ContainsRune(v, 0)
 }

@@ -31,6 +31,9 @@ type AnalyticsLinkResult struct {
 	// Conflict broke the first-link or one-level rule; Limit would give the
 	// user more than its maximum of anonymous identifiers.
 	Conflict, Limit int
+	// Accepted says, per link in order, whether it holds after the batch
+	// (Linked or Unchanged).
+	Accepted []bool
 }
 
 // AnalyticsIdentityStore records identity links.
@@ -55,16 +58,16 @@ const (
 
 // decideAnalyticsLink applies ADR-20261220100138 §1's rules. existing is the
 // anonymous hash's current user (nil when unlinked); subjectIsAnonymous says
-// the user is itself linked as an anonymous identifier; anonymousLinked is
-// how many anonymous identifiers link to the anonymous hash; subjectLinks
-// how many link to the user.
-func decideAnalyticsLink(l AnalyticsSubjectLink, existing []byte, subjectIsAnonymous bool, anonymousLinked, subjectLinks int64, maxPerSubject int) linkOutcome {
+// the user is itself linked as an anonymous identifier; anonymousIsUser says
+// the anonymous hash is already a user (anonymous identifiers link to it or
+// it has a profile); subjectLinks is how many link to the user.
+func decideAnalyticsLink(l AnalyticsSubjectLink, existing []byte, subjectIsAnonymous, anonymousIsUser bool, subjectLinks int64, maxPerSubject int) linkOutcome {
 	switch {
 	case bytes.Equal(l.AnonymousHash, l.SubjectHash):
 		return linkUnchanged
 	case existing != nil && bytes.Equal(existing, l.SubjectHash):
 		return linkUnchanged
-	case subjectIsAnonymous || anonymousLinked > 0:
+	case subjectIsAnonymous || anonymousIsUser:
 		return linkConflict
 	case existing != nil && l.Source == AnalyticsSourceBrowser:
 		return linkConflict
@@ -75,6 +78,7 @@ func decideAnalyticsLink(l AnalyticsSubjectLink, existing []byte, subjectIsAnony
 }
 
 func (r *AnalyticsLinkResult) add(o linkOutcome) {
+	r.Accepted = append(r.Accepted, o == linkApply || o == linkUnchanged)
 	switch o {
 	case linkApply:
 		r.Linked++
@@ -133,7 +137,7 @@ func (s *PgStore) LinkAnalyticsSubjects(ctx context.Context, environmentID strin
 			if err != nil {
 				return err
 			}
-			o := decideAnalyticsLink(l, existing, subj.IsAnonymous, anon.Linked, subj.Linked, maxPerSubject)
+			o := decideAnalyticsLink(l, existing, subj.IsAnonymous, anon.Linked > 0 || anon.HasProfile, subj.Linked, maxPerSubject)
 			res.add(o)
 			if o != linkApply {
 				continue
@@ -191,7 +195,8 @@ func (m *MemStore) LinkAnalyticsSubjects(_ context.Context, environmentID string
 			existing = cur.subjectHash
 		}
 		_, subjectIsAnonymous := env[hex.EncodeToString(l.SubjectHash)]
-		o := decideAnalyticsLink(l, existing, subjectIsAnonymous, linkedTo(l.AnonymousHash), linkedTo(l.SubjectHash), maxPerSubject)
+		_, anonymousHasProfile := fe.subjectProfiles[environmentID][hex.EncodeToString(l.AnonymousHash)]
+		o := decideAnalyticsLink(l, existing, subjectIsAnonymous, linkedTo(l.AnonymousHash) > 0 || anonymousHasProfile, linkedTo(l.SubjectHash), maxPerSubject)
 		res.add(o)
 		if o == linkApply {
 			env[hex.EncodeToString(l.AnonymousHash)] = memSubjectLink{subjectHash: bytes.Clone(l.SubjectHash), source: l.Source, at: l.At.UTC()}

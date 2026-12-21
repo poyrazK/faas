@@ -117230,7 +117230,7 @@ components:
         profiles:
           type: array
           maxItems: 100
-          description: "Changes to users' profiles, applied after the batch's identities. A browser key changes only the profile of a user some identity already named."
+          description: "Changes to users' profiles, applied after the batch's identities. A browser key changes only profiles that exist: of the subject or of the user it links to."
           items: { $ref: '#/components/schemas/AnalyticsProfileSet' }
     AnalyticsIdentify:
       description: "Says an anonymous identifier, such as one a web page kept before sign-in, is a user. Only hashes of both identifiers are stored."
@@ -117270,7 +117270,7 @@ components:
       required: [updated, unknown_subject, limit, invalid, dropped_keys]
       properties:
         updated: { type: integer, description: Profiles written. }
-        unknown_subject: { type: integer, description: "A browser key named a subject that has no profile and is linked to no user." }
+        unknown_subject: { type: integer, description: "A browser key, in a profile change or an identity's properties, named a subject with no profile that links to no user with one." }
         limit: { type: integer, description: "The environment already keeps as many profiles as its plan allows (Hobby 1,000, Pro 50,000, Scale 500,000)." }
         invalid: { type: integer, description: "A subject, key or value is malformed, or the change sets and removes nothing." }
         dropped_keys: { type: integer, description: "Values left out because the profile already holds 10 keys or the environment 50 distinct keys." }

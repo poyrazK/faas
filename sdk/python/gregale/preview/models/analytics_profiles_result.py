@@ -16,7 +16,8 @@ class AnalyticsProfilesResult:
     updated: int
     """Profiles written."""
     unknown_subject: int
-    """A browser key named a subject that has no profile and is linked to no user."""
+    """A browser key, in a profile change or an identity's properties, named a subject with no profile that links
+    to no user with one."""
     limit: int
     """The environment already keeps as many profiles as its plan allows (Hobby 1,000, Pro 50,000, Scale 500,000)."""
     invalid: int

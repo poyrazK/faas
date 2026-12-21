@@ -26,8 +26,8 @@ class IngestEventsRequest:
     """Links of anonymous identifiers to users. Product analytics then counts each anonymous identifier's events as
     its user's."""
     profiles: list[AnalyticsProfileSet] | Unset = UNSET
-    """Changes to users' profiles, applied after the batch's identities. A browser key changes only the profile of
-    a user some identity already named."""
+    """Changes to users' profiles, applied after the batch's identities. A browser key changes only profiles that
+    exist: of the subject or of the user it links to."""
 
     def to_dict(self) -> dict[str, Any]:
         events = []

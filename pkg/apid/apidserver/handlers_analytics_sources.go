@@ -340,27 +340,28 @@ func eventBatchProblem(events, identities, profiles, exposures int) *api.Problem
 }
 
 // linkAnalyticsIdentities records a batch's identities
-// (ADR-20261220100138 §1); it returns nil when there are none.
-func (s *server) linkAnalyticsIdentities(r *http.Request, environmentID, source string, in []api.AnalyticsIdentify, now time.Time) (*api.AnalyticsIdentitiesResult, error) {
+// (ADR-20261220100138 §1) and returns the ones whose link holds; it
+// returns nil when there are none.
+func (s *server) linkAnalyticsIdentities(r *http.Request, environmentID, source string, in []api.AnalyticsIdentify, now time.Time) (*api.AnalyticsIdentitiesResult, []api.AnalyticsIdentify, error) {
 	if len(in) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	store, ok := s.store.(state.AnalyticsIdentityStore)
 	if !ok {
-		return nil, errors.New("analytics identities unavailable")
+		return nil, nil, errors.New("analytics identities unavailable")
 	}
-	res, err := insights.LinkIdentities(r.Context(), store, environmentID, source, in, now)
+	res, accepted, err := insights.LinkIdentities(r.Context(), store, environmentID, source, in, now)
 	if err != nil {
 		s.log.Error("analytics identities", "err", err, "environment", environmentID)
 	}
-	return res, err
+	return res, accepted, err
 }
 
 // applyAnalyticsIdentities records a batch's identities, then its profile
 // changes (ADR-20261220100138 §1, §4), so a profile set for an anonymous
 // identifier linked in the same batch reaches the user.
 func (s *server) applyAnalyticsIdentities(r *http.Request, environmentID, source string, plan api.Plan, ids []api.AnalyticsIdentify, sets []api.AnalyticsProfileSet, now time.Time) (*api.AnalyticsIdentitiesResult, *api.AnalyticsProfilesResult, error) {
-	identities, err := s.linkAnalyticsIdentities(r, environmentID, source, ids, now)
+	identities, accepted, err := s.linkAnalyticsIdentities(r, environmentID, source, ids, now)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -368,7 +369,7 @@ func (s *server) applyAnalyticsIdentities(r *http.Request, environmentID, source
 	if !ok {
 		return identities, nil, nil
 	}
-	profiles, err := insights.ApplyProfiles(r.Context(), store, environmentID, source, plan.AnalyticsProfilesMax(), ids, sets, now)
+	profiles, err := insights.ApplyProfiles(r.Context(), store, environmentID, source, plan.AnalyticsProfilesMax(), accepted, sets, now)
 	if err != nil {
 		s.log.Error("analytics profiles", "err", err, "environment", environmentID)
 	}

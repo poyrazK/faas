@@ -106,12 +106,31 @@ func TestPg_AnalyticsSubjectLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SweepAnalyticsEvents(ctx, now, map[string]int{string(acct.Plan): 30}, 100, 10); err != nil {
+	links := func() int {
+		t.Helper()
+		var n int
+		if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM analytics_subject_links WHERE environment_id = $1`, f.env).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	sweep := func() {
+		t.Helper()
+		if _, err := s.SweepAnalyticsEvents(ctx, now, map[string]int{string(acct.Plan): 30}, 100, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A link made long ago lives while its anonymous identifier has events
+	// inside retention, and expires with them.
+	before := links()
+	if sweep(); before == 0 || links() != before {
+		t.Fatalf("links after sweep = %d; want all %d kept while their events are inside retention", links(), before)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE analytics_events SET at = now() - interval '400 days' WHERE environment_id = $1`, f.env); err != nil {
 		t.Fatal(err)
 	}
-	var left int
-	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM analytics_subject_links WHERE environment_id = $1`, f.env).Scan(&left); err != nil || left != 0 {
-		t.Fatalf("links after sweep = %d, %v; want expired", left, err)
+	if sweep(); links() != 0 {
+		t.Fatalf("links after their events expired = %d; want 0", links())
 	}
 }
 
@@ -176,8 +195,20 @@ func TestPg_AnalyticsSubjectProfiles(t *testing.T) {
 	if got := profile("user-1"); !maps.Equal(got, map[string]string{"plan": "scale", "role": "admin"}) {
 		t.Fatalf("user-1 = %v", got)
 	}
-	// user-2 is seen again inside retention; user-1 is not and expires.
-	apply(now, up("user-2", true, nil, "seats"))
+	// A user with a profile is never someone else's anonymous identifier.
+	if res, err := s.LinkAnalyticsSubjects(ctx, f.env, []state.AnalyticsSubjectLink{
+		{AnonymousHash: hash("user-2"), SubjectHash: hash("user-5"), Source: state.AnalyticsSourceBrowser, At: now}}, 10); err != nil ||
+		res.Conflict != 1 || len(res.Accepted) != 1 || res.Accepted[0] {
+		t.Fatalf("link a profiled user as anonymous = %+v, %v; want conflict", res, err)
+	}
+	// Both were last set outside retention. user-1 is active through its
+	// anonymous identifier and keeps its profile; user-2 has no event and
+	// expires.
+	scope := state.FeatureFlagScope{AccountID: f.acct, ProjectID: f.project, EnvironmentID: f.env}
+	if _, err := s.IngestFlagEvents(ctx, state.FlagEventIngest{Scope: scope, Quota: 1000, MaxNames: 10, Now: now, Analytics: true, MaxPropertyKeys: 10,
+		Events: []state.FlagConversionEvent{{CustomerID: f.tenant("a"), Name: "visit", At: now.Add(-time.Hour), Subject: "anon-1"}}}); err != nil {
+		t.Fatal(err)
+	}
 	acct, err := s.AccountByID(ctx, f.acct)
 	if err != nil {
 		t.Fatal(err)
@@ -185,8 +216,8 @@ func TestPg_AnalyticsSubjectProfiles(t *testing.T) {
 	if _, err := s.SweepAnalyticsEvents(ctx, now, map[string]int{string(acct.Plan): 30}, 100, 10); err != nil {
 		t.Fatal(err)
 	}
-	if profile("user-1") != nil || profile("user-2") == nil {
-		t.Fatalf("after sweep user-1 = %v, user-2 = %v; want only user-2 kept", profile("user-1"), profile("user-2"))
+	if profile("user-1") == nil || profile("user-2") != nil {
+		t.Fatalf("after sweep user-1 = %v, user-2 = %v; want only user-1 kept", profile("user-1"), profile("user-2"))
 	}
 }
 

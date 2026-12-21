@@ -1136,7 +1136,8 @@ curl -X POST https://api.gregale.dev/v1/events \
 - Identities do not count against the event quota.
 - Only product analytics uses them. Experiment results count each subject as
   it was exposed, so an identity never moves someone between variants.
-- A link expires with the plan's analytics retention.
+- A link expires once its anonymous identifier has no event inside the plan's
+  analytics retention.
 
 ### User profiles
 
@@ -1184,13 +1185,16 @@ breakdown with `--unit subject`.
 - Gregale stores only a hash of the user's identifier. Do not put names or
   email addresses in a profile.
 - A subject that is an anonymous identifier linked to a user changes that
-  user's profile. A browser key cannot create a profile for a subject no
-  identity has named; the response counts it as `unknown_subject`.
+  user's profile. Only a server key or `track()` in your app creates a
+  profile. A browser key changes profiles that exist; for any other subject,
+  from an identity's `properties` or a `profiles` item, the response counts
+  `unknown_subject`. An identity that is refused writes no profile.
 - An environment keeps up to 1,000 profiles on Hobby, 50,000 on Pro and
   500,000 on Scale. New profiles over that are dropped and counted as
   `limit`; existing ones keep updating.
 - Profile changes do not count against the event quota. A profile is deleted
-  when it has not been set for longer than the plan's analytics retention.
+  when it has not been set for longer than the plan's analytics retention and
+  its user has no event inside that retention.
 
 ### Query
 

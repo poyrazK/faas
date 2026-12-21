@@ -35,14 +35,17 @@ func (f fixture) profile(t *testing.T, subject string) map[string]string {
 
 // ADR-20261220100138 §4: identify properties and profile sets merge into
 // the user's profile; unset removes; an anonymous identifier's set reaches
-// the user it links to; a browser cannot create a profile for a subject
-// nobody identified.
+// the user it links to; a browser key creates no profile, from an identify
+// or a set.
 func TestProfilesMergeAndResolve(t *testing.T) {
 	f := newFixture(t)
 	ids := []api.AnalyticsIdentify{{AnonymousID: "anon-1", Subject: "user-1", Properties: map[string]string{"plan": "free", "company": "acme"}}}
 	f.identify(t, state.AnalyticsSourceBrowser, ids...)
-	if res := f.profiles(t, state.AnalyticsSourceBrowser, 10, ids); res.Updated != 1 {
-		t.Fatalf("identify properties = %+v", res)
+	if res := f.profiles(t, state.AnalyticsSourceBrowser, 10, ids); res.UnknownSubject != 1 || f.profile(t, "user-1") != nil {
+		t.Fatalf("browser identify properties = %+v; want unknown subject, no profile", res)
+	}
+	if res := f.profiles(t, state.AnalyticsSourceServer, 10, ids); res.Updated != 1 {
+		t.Fatalf("server identify properties = %+v", res)
 	}
 	res := f.profiles(t, state.AnalyticsSourceBrowser, 10, nil,
 		api.AnalyticsProfileSet{Subject: "anon-1", Properties: map[string]string{"plan": "pro"}, Unset: []string{"company"}},
@@ -177,5 +180,35 @@ func TestProfileFiltersAndBreakdowns(t *testing.T) {
 		if _, err := insights.Series(f.ctx, f.store, q); !errors.Is(err, insights.ErrInvalid) {
 			t.Errorf("%s on an account query: err = %v; want invalid", name, err)
 		}
+	}
+}
+
+// ADR-20261220100138 §1, §4: an identify whose link is refused writes no
+// profile, a user with a profile cannot become another user's anonymous
+// identifier, and a value holding NUL is invalid.
+func TestProfilesFollowAcceptedLinks(t *testing.T) {
+	f := newFixture(t)
+	f.identify(t, state.AnalyticsSourceBrowser, api.AnalyticsIdentify{AnonymousID: "anon-1", Subject: "user-1"})
+	f.profiles(t, state.AnalyticsSourceServer, 10, nil, api.AnalyticsProfileSet{Subject: "user-1", Properties: map[string]string{"plan": "free"}})
+
+	steal := api.AnalyticsIdentify{AnonymousID: "anon-1", Subject: "user-2", Properties: map[string]string{"plan": "pro"}}
+	res, accepted, err := insights.LinkIdentities(f.ctx, f.store, f.scope.EnvironmentID, state.AnalyticsSourceServer, []api.AnalyticsIdentify{steal}, f.now)
+	if err != nil || res.Linked != 1 || len(accepted) != 1 {
+		t.Fatalf("server re-point = %+v %v, %v; want linked and accepted", res, accepted, err)
+	}
+	res, accepted, err = insights.LinkIdentities(f.ctx, f.store, f.scope.EnvironmentID, state.AnalyticsSourceBrowser,
+		[]api.AnalyticsIdentify{{AnonymousID: "anon-1", Subject: "user-3", Properties: map[string]string{"plan": "scale"}}}, f.now)
+	if err != nil || res.Conflict != 1 || len(accepted) != 0 {
+		t.Fatalf("browser re-point = %+v %v, %v; want conflict, none accepted", res, accepted, err)
+	}
+	if got := f.profile(t, "user-3"); got != nil {
+		t.Fatalf("user-3 profile = %v; a refused link writes none", got)
+	}
+	// user-1 has a profile, so it is a user and not an anonymous identifier.
+	if got := f.identify(t, state.AnalyticsSourceBrowser, api.AnalyticsIdentify{AnonymousID: "user-1", Subject: "user-4"}); got.Conflict != 1 {
+		t.Fatalf("link profiled user-1 as anonymous = %+v; want conflict", got)
+	}
+	if res := f.profiles(t, state.AnalyticsSourceServer, 10, nil, api.AnalyticsProfileSet{Subject: "user-1", Properties: map[string]string{"plan": "a\x00"}}); res.Invalid != 1 {
+		t.Fatalf("NUL value = %+v; want invalid", res)
 	}
 }

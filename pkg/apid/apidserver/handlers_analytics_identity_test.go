@@ -55,14 +55,16 @@ func TestAnalyticsIngestIdentities(t *testing.T) {
 }
 
 // ADR-20261220100138 §4: POST /v1/events writes profiles from identify
-// properties and from profiles; a browser key cannot create a profile for a
-// subject nobody identified; the batch bound is enforced.
+// properties and from profiles; a browser key only changes profiles that
+// exist; the batch bound is enforced.
 func TestAnalyticsIngestProfiles(t *testing.T) {
 	e, _, _ := flagEventsRuntime(t, api.PlanPro)
 	(*e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
+	server := createIngestKey(t, e, api.CreateAnalyticsIngestKeyRequest{Kind: "server", Name: "backend"})
 	browser := createIngestKey(t, e, api.CreateAnalyticsIngestKeyRequest{Kind: "browser", Name: "shop", AllowedOrigins: []string{"https://shop.example"}})
+	serverAuth := map[string]string{"Authorization": "Bearer " + server.Key}
 	auth := map[string]string{"Authorization": "Bearer " + browser.Key, "Origin": "https://shop.example"}
-	send := func(req api.IngestEventsRequest) api.FlagEventsResponse {
+	send := func(auth map[string]string, req api.IngestEventsRequest) api.FlagEventsResponse {
 		t.Helper()
 		req.Events = []api.IngestEvent{}
 		res := e.Do(t, http.MethodPost, "/v1/events", req, auth)
@@ -72,17 +74,24 @@ func TestAnalyticsIngestProfiles(t *testing.T) {
 		}
 		return got
 	}
-	// One batch links the visitor, sets the user's plan from the identify
-	// and changes it through the anonymous identifier.
-	got := send(api.IngestEventsRequest{
-		Identities: []api.AnalyticsIdentify{{AnonymousID: "anon-1", Subject: "user-1", Properties: map[string]string{"plan": "free"}}},
+	// The backend links the visitor and sets the user's plan from the
+	// identify.
+	got := send(serverAuth, api.IngestEventsRequest{
+		Identities: []api.AnalyticsIdentify{{AnonymousID: "anon-1", Subject: "user-1", Properties: map[string]string{"plan": "free"}}}})
+	if got.Identities == nil || got.Identities.Linked != 1 || got.Profiles.Updated != 1 {
+		t.Fatalf("server batch = identities %+v profiles %+v; want 1 linked, 1 updated", got.Identities, got.Profiles)
+	}
+	// The page changes the profile through the anonymous identifier but
+	// creates none, from an identify or a set.
+	got = send(auth, api.IngestEventsRequest{
+		Identities: []api.AnalyticsIdentify{{AnonymousID: "anon-3", Subject: "user-3", Properties: map[string]string{"plan": "free"}}},
 		Profiles: []api.AnalyticsProfileSet{
 			{Subject: "anon-1", Properties: map[string]string{"company": "acme"}},
 			{Subject: "anon-2", Properties: map[string]string{"plan": "pro"}},
 			{Subject: "user-1", Properties: map[string]string{"Bad": "x"}},
 		}})
-	if got.Identities == nil || got.Identities.Linked != 1 || got.Profiles.Updated != 2 || got.Profiles.UnknownSubject != 1 || got.Profiles.Invalid != 1 {
-		t.Fatalf("batch = identities %+v profiles %+v; want 1 linked, 2 updated, 1 unknown subject, 1 invalid", got.Identities, got.Profiles)
+	if got.Identities == nil || got.Identities.Linked != 1 || got.Profiles.Updated != 1 || got.Profiles.UnknownSubject != 2 || got.Profiles.Invalid != 1 {
+		t.Fatalf("browser batch = identities %+v profiles %+v; want 1 linked, 1 updated, 2 unknown subject, 1 invalid", got.Identities, got.Profiles)
 	}
 	many := make([]api.AnalyticsProfileSet, api.AnalyticsProfilesPerBatch+1)
 	for i := range many {

@@ -11,7 +11,7 @@ import (
 
 func (f fixture) identify(t *testing.T, source string, ids ...api.AnalyticsIdentify) api.AnalyticsIdentitiesResult {
 	t.Helper()
-	res, err := insights.LinkIdentities(f.ctx, f.store, f.scope.EnvironmentID, source, ids, f.now)
+	res, _, err := insights.LinkIdentities(f.ctx, f.store, f.scope.EnvironmentID, source, ids, f.now)
 	if err != nil || res == nil {
 		t.Fatalf("LinkIdentities = %+v, %v", res, err)
 	}
