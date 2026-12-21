@@ -332,6 +332,15 @@ fill a form (ADR-20261211201414); a `confirm()`, opened by a click on a snapshot
 and its check skips: request rules are left out of the create, form actions
 skip their checks.
 
+`TestSandboxBrowserRegressions` (full tier) holds the rc.415 hand-test fixes
+(#9079) on an `iphone-15` browser session serving its own pages: a same-origin
+iframe's button is in the snapshot and its ref clicks; `tab_open` lists the
+new tab with its url; a 100-entry network read past 64 KiB comes back whole; a
+viewport screenshot is the whole 393x852 CSS viewport; `gregale sandbox
+browser action run ... wait` exits 1 when its text never appears; and
+navigating to a closed port fails with `page_load_failed`. The guest fixes
+ship with the agent-base image, so an older image fails these checks.
+
 `TestSandboxBrowserRecording` (full tier) starts a browser session with
 `record: true` (ADR-20261201081510), loads a few pages it serves on the
 guest's loopback, closes the session and waits for the recording to finish:
@@ -357,8 +366,14 @@ jobs from a version 1 definition (`gregale sandbox job run --file`):
 miss and `outputs.read` is `true`), `cache_hit` (a new sandbox restores the
 marker from the cache) and `fifo_queue_and_cancel_waiting` (three jobs in one
 `queue` group: the second waits at position 1 and ends `released` after the
-first, the third is cancelled while waiting with reason `cancelled`). It skips
-where jobs, steps or queueing are not offered (`sandbox_unsupported`).
+first, the third is cancelled while waiting with reason `cancelled`) and
+`secret_reference` (`gregale sandbox job secret set` in an existing
+unprotected non-production environment of a project no journey made; a job checks the value by its digest
+and its receipt names the reference at version 1; a key without
+`secrets:read` gets `insufficient_scope`; after `revoke` a new job gets
+`sandbox_job_secret_unavailable`). It skips where jobs, steps, queueing or
+job secrets are not offered (`sandbox_unsupported`), and the secret step also
+where the account has no such environment.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not

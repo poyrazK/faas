@@ -162,7 +162,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		Log: s.log,
 	}
 	if pool != nil {
-		store := agentstore.New(pool)
+		store := agentstore.New(pool).WithLogger(s.log)
 		h.Store, h.Jobs, h.SourceSnapshots = store, store, store
 		h.JobSecrets = &sandboxes.SandboxJobSecretService{
 			Enabled: strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_SECRETS")) == "1",

@@ -120,7 +120,17 @@ func (m *management) continueFirstGitPreview(ctx context.Context, args continueF
 		}
 		out.Verification.Body = body
 	}
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	return firstGitPreviewResult{FirstGitPreview: out, Evidence: out.ResponseEvidence()}, nil
+}
+
+// firstGitPreviewResult adds the saved proof and the latest probe as separate
+// lines, so an agent cannot report a failed check as verified or the reverse.
+type firstGitPreviewResult struct {
+	api.FirstGitPreview
+	Evidence []string `json:"evidence,omitempty"`
 }
 
 func (m *management) firstGitProductionTracking(ctx context.Context, args firstGitProductionTrackingArgs) (any, error) {

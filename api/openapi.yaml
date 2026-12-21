@@ -133127,6 +133127,10 @@ components:
         verification:
           $ref: '#/components/schemas/DeploymentResponseCheckResult'
         proof: { $ref: '#/components/schemas/PreviewVerificationResponse' }
+        verification_checked_at:
+          type: string
+          format: date-time
+          description: When the probe in `verification` ran. The saved `proof` keeps its own `checked_at`.
         verified: {type: boolean}
         automatic_previews: {type: boolean}
         repository_previews: {type: boolean}
