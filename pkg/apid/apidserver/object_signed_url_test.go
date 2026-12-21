@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -144,6 +145,24 @@ func TestObjectSignedURLE2EPG(t *testing.T) {
 	signedURLE2E(t, (*e.S()), (*e.Store()), (*e.Acct()), (*e.Key()), (*e.Pool()))
 }
 
+func newSignedURLTestGateway(t *testing.T, s *apidserver.Server, st state.Store, identity *age.X25519Identity) *s3gateway.Handler {
+	t.Helper()
+	h, err := s3gateway.New(s3gateway.Config{Registry: (*s.ObjectStorage()), Store: st.(s3gateway.Store), RequestMetrics: st.(state.ObjectStorageProviderUsageStore), SpoolDir: t.TempDir(), OpenSecret: func(blob []byte) (string, error) {
+		ns, plain, e := secretbox.OpenBytes(identity, blob)
+		if e != nil {
+			return "", fmt.Errorf("open URL credential: %w", e)
+		}
+		if ns != s3gateway.CredentialSecretNamespace {
+			return "", errors.New("invalid URL credential namespace")
+		}
+		return string(plain), nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
 func signedURLE2E(t *testing.T, s *apidserver.Server, st state.Store, acct state.Account, bearer string, pool *pgxpool.Pool) {
 	identity, teardown := apidserver.WithTestIdentities(t)
 	defer teardown()
@@ -166,20 +185,7 @@ func signedURLE2E(t *testing.T, s *apidserver.Server, st state.Store, acct state
 	public := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { gateway.ServeHTTP(w, r) }))
 	defer public.Close()
 	(*s.ObjectStorage()).PublicEndpoint = public.URL
-	h, err := s3gateway.New(s3gateway.Config{Registry: (*s.ObjectStorage()), Store: st.(s3gateway.Store), RequestMetrics: st.(state.ObjectStorageProviderUsageStore), SpoolDir: t.TempDir(), OpenSecret: func(blob []byte) (string, error) {
-		ns, plain, e := secretbox.OpenBytes(identity, blob)
-		if e != nil {
-			return "", fmt.Errorf("open URL credential: %w", e)
-		}
-		if ns != s3gateway.CredentialSecretNamespace {
-			return "", errors.New("invalid URL credential namespace")
-		}
-		return string(plain), nil
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	gateway = h
+	gateway = newSignedURLTestGateway(t, s, st, identity)
 	apiHandler := s.Handler()
 	readReceipt := func(id string) api.ObjectWriteReceipt {
 		t.Helper()
@@ -469,7 +475,7 @@ func signedURLE2E(t *testing.T, s *apidserver.Server, st state.Store, acct state
 		}
 	}
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
+	gateway.ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden {
 		t.Fatal("revoked staged URL reached provider", w.Code, w.Body.String())
 	}

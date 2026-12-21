@@ -13,8 +13,12 @@ import (
 type FirstGitPreviewPlanRequest struct {
 	PullRequest   string `json:"pull_request,omitempty"`
 	RepositoryURL string `json:"repository_url,omitempty"`
-	SourceRoot    string `json:"source_root,omitempty" jsonschema:"App directory, default repo root"`
+	SourceRoot    string `json:"source_root,omitempty" jsonschema:"App dir, default repo root"`
 	CheckPath     string `json:"check_path,omitempty" jsonschema:"GET, default health route or /"`
+	// StartCommand pins the command when the repository's is missing or
+	// only guessed (ADR-20261218222848 amendment 1). It becomes the app's
+	// start command for previews and production.
+	StartCommand string `json:"start_command,omitempty"`
 }
 
 // FirstGitWorkloadCandidate is one deployable root a first Git deploy plan
@@ -26,7 +30,7 @@ type FirstGitWorkloadCandidate struct {
 }
 
 type FirstGitPreviewOperation struct {
-	OperationID string `json:"operation_id" jsonschema:"Operation ID returned by the first preview plan"`
+	OperationID string `json:"operation_id" jsonschema:"From the plan"`
 	FreshProbe  bool   `json:"fresh_probe,omitempty"`
 	// RepositoryScope is accepted by the enable-previews action only.
 	RepositoryScope    bool   `json:"repository_scope,omitempty"`
@@ -38,35 +42,36 @@ type FirstGitPreviewOperation struct {
 // FirstGitPreview is the shared review and recovery receipt. OperationID binds
 // the reviewed inputs; it does not grant access to the account or preview.
 type FirstGitPreview struct {
-	NextActions     []FirstGitNextAction           `json:"next_actions,omitempty"`
-	OperationID     string                         `json:"operation_id,omitempty"`
-	Status          string                         `json:"status"`
-	PullRequest     string                         `json:"pull_request,omitempty"`
-	RepositoryURL   string                         `json:"repository_url,omitempty"`
-	Production      *FirstGitProductionStage       `json:"production,omitempty"`
-	Activation      *FirstGitProductionActivation  `json:"activation,omitempty"`
-	Quota           *FirstGitPreviewQuota          `json:"quota,omitempty"`
-	CommitSHA       string                         `json:"commit_sha"`
-	CurrentHeadSHA  string                         `json:"current_head_sha,omitempty"`
-	HeadStatus      string                         `json:"head_status,omitempty"`
-	SourceRoot      string                         `json:"source_root"`
-	BaseBranch      string                         `json:"base_branch,omitempty"`
-	PreviewAppLimit int                            `json:"preview_app_limit,omitempty"`
-	Framework       string                         `json:"framework"`
-	StartCommand    string                         `json:"start_command"`
-	CheckPath       string                         `json:"check_path"`
-	App             string                         `json:"app"`
-	PreviewApp      string                         `json:"preview_app"`
-	Visibility      AppVisibility                  `json:"visibility"`
-	ReviewURL       string                         `json:"review_url,omitempty"`
-	PreviewURL      string                         `json:"preview_url,omitempty"`
-	SecretEntry     *FirstGitPreviewSecretEntry    `json:"secret_entry,omitempty"`
-	MissingKeys     []string                       `json:"missing_keys,omitempty"`
-	ReviewExpires   *time.Time                     `json:"review_expires_at,omitempty"`
-	DeploymentID    string                         `json:"deployment_id,omitempty"`
-	DeploymentState string                         `json:"deployment_status,omitempty"`
-	Verification    *DeploymentResponseCheckResult `json:"verification,omitempty"`
-	Proof           *PreviewVerificationResponse   `json:"proof,omitempty"`
+	NextActions        []FirstGitNextAction           `json:"next_actions,omitempty"`
+	OperationID        string                         `json:"operation_id,omitempty"`
+	Status             string                         `json:"status"`
+	PullRequest        string                         `json:"pull_request,omitempty"`
+	RepositoryURL      string                         `json:"repository_url,omitempty"`
+	Production         *FirstGitProductionStage       `json:"production,omitempty"`
+	Activation         *FirstGitProductionActivation  `json:"activation,omitempty"`
+	Quota              *FirstGitPreviewQuota          `json:"quota,omitempty"`
+	CommitSHA          string                         `json:"commit_sha"`
+	CurrentHeadSHA     string                         `json:"current_head_sha,omitempty"`
+	HeadStatus         string                         `json:"head_status,omitempty"`
+	SourceRoot         string                         `json:"source_root"`
+	BaseBranch         string                         `json:"base_branch,omitempty"`
+	PreviewAppLimit    int                            `json:"preview_app_limit,omitempty"`
+	Framework          string                         `json:"framework"`
+	StartCommand       string                         `json:"start_command"`
+	StartCommandPinned bool                           `json:"start_command_pinned,omitempty"`
+	CheckPath          string                         `json:"check_path"`
+	App                string                         `json:"app"`
+	PreviewApp         string                         `json:"preview_app"`
+	Visibility         AppVisibility                  `json:"visibility"`
+	ReviewURL          string                         `json:"review_url,omitempty"`
+	PreviewURL         string                         `json:"preview_url,omitempty"`
+	SecretEntry        *FirstGitPreviewSecretEntry    `json:"secret_entry,omitempty"`
+	MissingKeys        []string                       `json:"missing_keys,omitempty"`
+	ReviewExpires      *time.Time                     `json:"review_expires_at,omitempty"`
+	DeploymentID       string                         `json:"deployment_id,omitempty"`
+	DeploymentState    string                         `json:"deployment_status,omitempty"`
+	Verification       *DeploymentResponseCheckResult `json:"verification,omitempty"`
+	Proof              *PreviewVerificationResponse   `json:"proof,omitempty"`
 	// VerificationCheckedAt is when the probe in Verification ran. Proof keeps
 	// its own CheckedAt, so the saved proof and the latest probe stay apart.
 	VerificationCheckedAt *time.Time `json:"verification_checked_at,omitempty"`

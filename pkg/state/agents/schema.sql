@@ -372,6 +372,7 @@ CREATE TABLE sandbox_sessions (
  network_credentials_update boolean NOT NULL DEFAULT false,
  network_live_lease text,
  network_ipv6 boolean NOT NULL DEFAULT false,
+ static_egress text CHECK (static_egress IS NULL OR static_egress IN ('shared', 'dedicated')),
  CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
 );
 
@@ -1383,13 +1384,44 @@ CREATE VIEW agent_dependency_artifacts AS
  ''::text AS issuer_account,0::bigint AS issuer_revision,0::int AS position_index,
  NULL::timestamptz AS expires_at,NULL::bytea AS receipt,''::text AS access_id;
 
+CREATE TABLE agent_object_import_batches (
+    id uuid PRIMARY KEY,
+    account_id uuid NOT NULL,
+    inbox_app_id uuid NOT NULL,
+    org_id uuid,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL CHECK (char_length(thread_id) BETWEEN 1 AND 64),
+    issuer_org text NOT NULL,
+    issuer_account text NOT NULL,
+    issuer_revision bigint NOT NULL,
+    tool_call_id text NOT NULL CHECK (octet_length(tool_call_id) BETWEEN 1 AND 512),
+    request_sha256 bytea NOT NULL CHECK (octet_length(request_sha256)=32),
+    session_id uuid NOT NULL,
+    items bytea CHECK (octet_length(items)<=4096),
+    expires_at timestamptz NOT NULL,
+    UNIQUE (endpoint_id,thread_id,tool_call_id)
+);
+CREATE INDEX agent_object_import_batches_expiry_idx ON agent_object_import_batches(expires_at,id);
+
+CREATE TABLE agent_postgres_exports (
+    artifact_id uuid PRIMARY KEY REFERENCES agent_artifacts(id) ON DELETE CASCADE,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    tool_call_id text NOT NULL CHECK (octet_length(tool_call_id) BETWEEN 1 AND 512),
+    request_sha256 bytea NOT NULL CHECK (octet_length(request_sha256)=32),
+    receipt bytea CHECK (octet_length(receipt)<=1024),
+    UNIQUE (endpoint_id,thread_id,tool_call_id)
+);
+
 CREATE VIEW agent_ready_artifacts AS
- SELECT f.*, a.output AS receipt, r.app_slug
+ SELECT f.*, coalesce(x.receipt,a.output) AS receipt, r.app_slug
  FROM agent_artifacts f
- JOIN sandbox_actions a ON a.id=f.id AND a.account_id=f.account_id AND a.endpoint_id=f.endpoint_id AND a.thread_id=f.thread_id
+ LEFT JOIN agent_postgres_exports x ON x.artifact_id=f.id
+ LEFT JOIN sandbox_actions a ON a.id=f.id AND a.account_id=f.account_id AND a.endpoint_id=f.endpoint_id AND a.thread_id=f.thread_id
+   AND a.kind='artifact_save' AND a.state='done' AND a.exit_code=0
  JOIN agent_lock_routes r ON r.account_id=f.account_id AND r.endpoint_id=f.endpoint_id AND r.app_id=f.app_id
    AND r.org_id IS NOT DISTINCT FROM f.org_id
- WHERE a.kind='artifact_save' AND a.state='done' AND a.exit_code=0 AND f.deleted_at IS NULL AND f.expires_at>now();
+ WHERE (x.receipt IS NOT NULL OR a.id IS NOT NULL) AND f.deleted_at IS NULL AND f.expires_at>now();
 
 CREATE TABLE projects (id uuid NOT NULL, account_id uuid NOT NULL, org_id uuid NOT NULL);
 CREATE TABLE agent_memories (

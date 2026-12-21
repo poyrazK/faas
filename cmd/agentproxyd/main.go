@@ -116,6 +116,9 @@ func main() {
 func run(ctx context.Context, cfg config, log *slog.Logger) error {
 	registry := agentproxy.NewRegistry(agentproxy.Slices{Tunnel: cfg.tunnel, NodePrefix: cfg.nodePrefix},
 		time.Duration(api.AgentEgressRegistrationTTLSec)*time.Second, nil)
+	// ADR-20261220090000 §5: a dedicated egress address is one vmmd added
+	// to the namespace's uplink before registering the VM.
+	registry.LocalAddr = interfaceHasAddr
 	blocklist := &agentproxy.Blocklist{}
 	if err := loadBlocklist(blocklist, cfg.blocklist); err != nil {
 		return err
@@ -239,4 +242,21 @@ func gatewayFromRegistration(cfg *config) netip.Addr {
 		return netip.Addr{}
 	}
 	return ap.Addr()
+}
+
+// interfaceHasAddr reports whether addr is on one of this namespace's
+// interfaces.
+func interfaceHasAddr(addr netip.Addr) bool {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			if got, ok := netip.AddrFromSlice(n.IP); ok && got.Unmap() == addr {
+				return true
+			}
+		}
+	}
+	return false
 }

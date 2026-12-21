@@ -2,6 +2,7 @@ package agents_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,7 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/pkg/agentinbox"
+	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -108,6 +112,109 @@ func TestAgentInboxMaxSizeAndConflict(t *testing.T) {
 	data[0] = 'y'
 	if _, err := appendReply(pg); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("changed content: %v", err)
+	}
+}
+
+func TestPrivateAgentInboxEventRequiresLiveCallback(t *testing.T) {
+	f := newInputFixture(t)
+	pg := state.NewPgStore(f.pool).WithAgentPayloadKeys(f.keys)
+	f.h.Revocations = f.store
+	now := time.Now()
+	const thread = "mcp-notice"
+	ctx := state.WithPrivateAgentInbox(t.Context(), state.AgentInboxGrant{AccountID: callbackAccount, IssuedAt: now.Add(-time.Minute)})
+	appendEvent := func(id string, expiresAt time.Time) error {
+		md := map[string]string{"thread_id": thread, "message_id": id, "kind": api.AgentCallbackKindEvent}
+		_, err := pg.AppendManagedRealtimeChannelMetadata(state.WithAgentInboxEventDeadline(ctx, expiresAt),
+			eventEndpoint, api.AgentInboxChannel, []byte(`{"status":"denied"}`), false, id, md)
+		return err
+	}
+	if err := appendEvent("evt-live", now.Add(time.Hour)); err != nil {
+		t.Fatal("publish live event", err)
+	}
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "UPDATE managed_realtime_endpoints SET enabled=false WHERE id=$1", eventEndpoint); err != nil {
+		t.Fatal(err)
+	}
+	var lockError *pgconn.PgError
+	if err := appendEvent("evt-busy", now.Add(time.Hour)); !errors.As(err, &lockError) || lockError.Code != "55P03" {
+		t.Fatalf("publication should retry while the endpoint changes: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendEvent("evt-disabled", now.Add(time.Hour)); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("disabled endpoint", err)
+	}
+	f.sql(t, "UPDATE managed_realtime_endpoints SET enabled=true WHERE id=$1", eventEndpoint)
+	if err := appendEvent("evt-expired", now.Add(-time.Second)); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("expired event", err)
+	}
+	if f.revoke(t, callbackAccount, eventEndpoint, thread) != 200 {
+		t.Fatal("revoke failed")
+	}
+	if err := appendEvent("evt-revoked", now.Add(time.Hour)); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("revoked event", err)
+	}
+	var messages, payloads int
+	err = f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM managed_realtime_channel_messages),
+		(SELECT count(*) FROM agent_inbox_payloads)`).Scan(&messages, &payloads)
+	if err != nil || messages != 1 || payloads != 1 {
+		t.Fatalf("expected one published event and payload, got %d and %d: %v", messages, payloads, err)
+	}
+}
+
+func TestHostedApprovalInboxEventRequiresLiveKey(t *testing.T) {
+	f := newInputFixture(t)
+	pg := state.NewPgStore(f.pool).WithAgentPayloadKeys(f.keys)
+	ctx := t.Context()
+	owner := callbackAccount
+	org, err := pg.CreateOrg(ctx, state.Org{
+		Slug: state.PersonalOrgSlug(owner), Personal: true, PersonalOwnerAccountID: &owner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, hash, err := api.GenerateAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := pg.CreateAPIKey(ctx, callbackAccount, hash, "approval-agent", []string{api.ScopeAgent, api.ScopeAppsRead, api.ScopeDeployWrite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	scope := state.HostedApprovalScope{
+		AccountID: callbackAccount, OrgID: org.ID, KeyID: key.ID, AppID: eventApp,
+		EndpointID: eventEndpoint, ThreadID: "approval-notice", IssuedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	ctx = state.WithPrivateAgentInbox(ctx, state.AgentInboxGrant{AccountID: scope.AccountID, IssuedAt: scope.IssuedAt})
+	ctx = state.WithHostedApprovalInboxEvent(ctx, scope, nil)
+	appendEvent := func(id string) error {
+		md := map[string]string{"thread_id": scope.ThreadID, "message_id": id, "kind": api.AgentCallbackKindEvent}
+		_, err := pg.AppendManagedRealtimeChannelMetadata(ctx, scope.EndpointID, api.AgentInboxChannel,
+			[]byte(`{"status":"approved"}`), false, id, md)
+		return err
+	}
+	if err := appendEvent("evt-current"); err != nil {
+		t.Fatal("publish event with current key", err)
+	}
+	f.sql(t, "UPDATE api_keys SET expires_at=$2 WHERE id=$1", key.ID, now.Add(-time.Minute))
+	if err := appendEvent("evt-expired-key"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("publish event with expired key", err)
+	}
+	f.sql(t, "UPDATE api_keys SET expires_at=NULL, status='revoked', revoked_at=clock_timestamp() WHERE id=$1", key.ID)
+	if err := appendEvent("evt-revoked-key"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("publish event with revoked key", err)
+	}
+	var messages, payloads int
+	err = f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM managed_realtime_channel_messages),
+		(SELECT count(*) FROM agent_inbox_payloads)`).Scan(&messages, &payloads)
+	if err != nil || messages != 1 || payloads != 1 {
+		t.Fatalf("expected one published event and payload, got %d and %d: %v", messages, payloads, err)
 	}
 }
 
@@ -357,5 +464,107 @@ func TestDeferredReplyAllowsOnlyOriginalSleep(t *testing.T) {
 	}
 	if _, err := pg.PublishManagedRealtimeSchedule(ctx, rows[0]); err != nil {
 		t.Fatalf("wake: %v", err)
+	}
+}
+
+func TestSensitiveHostedResultsUsePrivateInbox(t *testing.T) {
+	f := newEventFixture(t, "")
+	pg := state.NewPgStore(f.pool).WithAgentPayloadKeys(f.keys)
+	f.h.Inbox = pg
+	f.h.Observations = &agents.Observations{Store: pg, PostgresEnabled: true, StorageEnabled: func() bool { return true }, StorageLinks: true}
+	caller := keyCaller(callbackAccount)
+	caller.KeyID = uuid.NewString()
+	bucket := uuid.NewString()
+	storage := &storageFixture{b: state.ObjectBucket{ID: bucket}, version: uuid.NewString()}
+	caller.Storage = storage
+	caller.Observe = func(context.Context, state.App, string) bool { return true }
+	const secret = "sensitive-hosted-result"
+	const databaseID = "orders-db"
+	caller.Postgres = &agents.PostgresAccess{
+		Bindings: func(context.Context, state.App) ([]agents.PostgresBinding, error) {
+			return []agents.PostgresBinding{{ID: databaseID, BindingID: uuid.NameSpaceOID.String()}}, nil
+		},
+		Query: func(context.Context, string, api.ManagedPostgresQueryRequest) (api.ManagedPostgresQueryResponse, error) {
+			value := secret
+			return api.ManagedPostgresQueryResponse{DatabaseID: databaseID,
+				Columns: []api.ManagedPostgresQueryColumn{{Name: "value"}}, Rows: [][]*string{{&value}}, RowCount: 1}, nil
+		},
+	}
+	f.h.InvokeMCP = func(context.Context, agentmcp.Thread, agentmcp.Request) (any, error) {
+		return map[string]string{"result": secret}, nil
+	}
+	const thread = "private-results"
+	token, code := f.issueAs(t, caller, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: thread})
+	if code != 201 {
+		t.Fatal("issue callback", code)
+	}
+	cases := []struct {
+		operation string
+		args      map[string]string
+		marker    string
+		access    state.AgentInboxAccess
+	}{
+		{"gregale_query_postgres", map[string]string{"database_id": databaseID, "sql": "select value"}, secret,
+			state.AgentInboxAccess{Scope: api.ScopeDataRead, AppID: eventApp}},
+		{agentmcp.Status, map[string]string{"action_id": uuid.NewString()}, secret, state.AgentInboxAccess{}},
+		{"gregale_create_download_link", map[string]string{"bucket_id": bucket, "key": "reports/private"}, "https://objects.example.test/file",
+			state.AgentInboxAccess{Scope: api.ScopeStorageRead, AppID: eventApp, BucketID: bucket, IssuerKeyID: caller.KeyID}},
+	}
+	for _, tt := range cases {
+		inv := invocation(token, thread, tt.operation, tt.args)
+		inv["operation"] = tt.operation
+		if code := f.invokeAs(t, inv, &caller); code != 200 {
+			t.Fatal(tt.operation, code)
+		}
+		if tt.access.Scope == api.ScopeStorageRead {
+			if code := f.invokeAs(t, inv, &caller); code != 200 || storage.links != 1 {
+				t.Fatal("link retry changed the receipt or signed again", code, storage.links)
+			}
+			inv["arguments"] = map[string]string{"bucket_id": bucket, "key": "reports/different"}
+			if code := f.invokeAs(t, inv, &caller); code != 409 || storage.links != 1 {
+				t.Fatal("changed link request reached the signer", code, storage.links)
+			}
+		}
+	}
+	history, err := pg.ReadManagedRealtimeChannelHistory(t.Context(), eventEndpoint, api.AgentInboxChannel, 0, 10)
+	if err != nil || len(history.Messages) != len(cases) {
+		t.Fatal("read receipts", err)
+	}
+	for i, msg := range history.Messages {
+		var ref map[string]string
+		if err := json.Unmarshal(msg.Data, &ref); err != nil || len(ref) != 1 || ref["gregale_inbox_payload"] == "" {
+			t.Fatal("results must be sealed before entering realtime history", err)
+		}
+		payload, err := pg.AgentInboxPayload(t.Context(), state.AgentInboxAddress{
+			AccountID: callbackAccount, AppID: eventApp, EndpointID: eventEndpoint, ThreadID: thread,
+			MessageID: msg.Metadata["message_id"], Kind: api.AgentCallbackKindToolResult,
+		}, ref["gregale_inbox_payload"])
+		tt := cases[i]
+		if err != nil || payload.Grant.Access != tt.access || !bytes.Contains(payload.Data, []byte(tt.marker)) {
+			t.Fatal("private payload or authorization did not round-trip", err, payload.Grant.Access)
+		}
+		for _, allow := range []bool{false, true} {
+			reader := caller
+			reader.AuthorizeInboxAccess = func(_ context.Context, access state.AgentInboxAccess) error {
+				if allow && access == tt.access {
+					return nil
+				}
+				return state.ErrNotFound
+			}
+			for k, v := range msg.Metadata {
+				ref[k] = v
+			}
+			ref["endpoint_id"] = eventEndpoint
+			body, _ := json.Marshal(ref)
+			rec := httptest.NewRecorder()
+			f.h.ResolveInboxPayload(rec, httptest.NewRequest("POST", "/", bytes.NewReader(body)), reader)
+			want := 404
+			if allow || tt.access.Scope == "" {
+				want = 200
+			}
+			if rec.Code != want || strings.Contains(rec.Body.String(), tt.marker) != (want == 200) {
+				t.Fatal(tt.operation, allow, rec.Code)
+			}
+		}
 	}
 }

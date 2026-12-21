@@ -190,3 +190,66 @@ func TestCompressFrozenInstance(t *testing.T) {
 		t.Fatalf("compress without memory-only swap = %v, want ErrCompressUnavailable", err)
 	}
 }
+
+// CompressFrozen compresses a frozen instance and leaves a running one
+// running: unlike Freeze with Reclaim, it never pauses.
+func TestCompressFrozenLeavesARunningInstanceAlone(t *testing.T) {
+	m, v := newSwappingManager(t, true)
+	rep, frozen, err := m.CompressFrozen(t.Context(), "f")
+	if err != nil || frozen || rep != (FreezeReport{}) {
+		t.Fatalf("CompressFrozen of a running instance = %+v, %v, %v; want nothing done", rep, frozen, err)
+	}
+	if calls := v.callList(); len(calls) != 0 {
+		t.Fatalf("VMM calls on a running instance = %v, want none", calls)
+	}
+	if isFrozen, _ := m.FrozenState("f"); isFrozen {
+		t.Fatal("CompressFrozen froze a running instance")
+	}
+
+	if _, err := m.Freeze(t.Context(), "f", FreezeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	rep, frozen, err = m.CompressFrozen(t.Context(), "f")
+	if err != nil || !frozen || rep.BeforeBytes != 200<<20 || rep.AfterBytes != 60<<20 {
+		t.Fatalf("CompressFrozen of a frozen instance = %+v, %v, %v", rep, frozen, err)
+	}
+	if calls := v.callList(); !slices.Equal(calls, []string{"pause:f", "reclaim:f"}) {
+		t.Fatalf("VMM calls = %v, want the freeze's pause then one reclaim", calls)
+	}
+
+	m2, _ := newSwappingManager(t, false)
+	if _, err := m2.Freeze(t.Context(), "f", FreezeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m2.CompressFrozen(t.Context(), "f"); !errors.Is(err, ErrCompressUnavailable) {
+		t.Fatalf("CompressFrozen without memory-only swap = %v, want ErrCompressUnavailable", err)
+	}
+}
+
+// adr: 20261205174347 amendment 3 — a call that reaches a frozen session
+// while its deferred compression runs waits for the pass and then thaws; it
+// must not find the instance busy.
+func TestCompressFrozenHoldsTheFreezeGate(t *testing.T) {
+	m, v := newSwappingManager(t, true)
+	if _, err := m.Freeze(t.Context(), "f", FreezeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	gated := false
+	v.duringReclaim = func() {
+		m.mu.Lock()
+		gated = m.live["f"].freezing != nil
+		m.mu.Unlock()
+	}
+	if _, frozen, err := m.CompressFrozen(t.Context(), "f"); err != nil || !frozen {
+		t.Fatalf("CompressFrozen = frozen %v, %v", frozen, err)
+	}
+	if !gated {
+		t.Fatal("no freeze gate was up during the compression pass")
+	}
+	if frozen, err := m.AwaitFrozen(t.Context(), "f"); err != nil || !frozen {
+		t.Fatalf("AwaitFrozen after the pass = %v, %v, want frozen with no gate left", frozen, err)
+	}
+	if err := m.ThawWith(t.Context(), "f", ThawOptions{}); err != nil {
+		t.Fatalf("thaw after the pass: %v", err)
+	}
+}

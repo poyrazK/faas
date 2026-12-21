@@ -16037,8 +16037,16 @@ type RunSandboxStart struct {
 	// first page, as the JSON list of api.SandboxBrowserRequestRule; empty
 	// for none. vmmd validates it and passes it to the guest base64.
 	BrowserRequestRules []byte `protobuf:"bytes,47,opt,name=browser_request_rules,json=browserRequestRules,proto3" json:"browser_request_rules,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// ADR-20261220090000 §5: the account's dedicated egress address the
+	// session leaves from, set by schedd for network.static_egress
+	// "dedicated". vmmd checks it is that account's address on this node and
+	// routes it into the node's agent gateway; a vmmd that cannot refuses the
+	// session (a release N-1 vmmd ignores the field, which is why apid admits
+	// dedicated sessions only once FAAS_SANDBOX_DEDICATED_EGRESS is on, after
+	// the runtime release).
+	DedicatedEgressIp string `protobuf:"bytes,48,opt,name=dedicated_egress_ip,json=dedicatedEgressIp,proto3" json:"dedicated_egress_ip,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RunSandboxStart) Reset() {
@@ -16370,6 +16378,13 @@ func (x *RunSandboxStart) GetBrowserRequestRules() []byte {
 		return x.BrowserRequestRules
 	}
 	return nil
+}
+
+func (x *RunSandboxStart) GetDedicatedEgressIp() string {
+	if x != nil {
+		return x.DedicatedEgressIp
+	}
+	return ""
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -29626,7 +29641,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xa4\x0e\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xd4\x0e\n" +
 	"\x0fRunSandboxStart\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -29679,7 +29694,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x0fcredentials_set\x18. \x01(\tR\x0ecredentialsSet\x12\x16\n" +
 	"\x06docker\x18' \x01(\bR\x06docker\x12O\n" +
 	"\rnamed_volumes\x18( \x03(\v2*.onebox.faas.vmmd.v1.RunSandboxNamedVolumeR\fnamedVolumes\x122\n" +
-	"\x15browser_request_rules\x18/ \x01(\fR\x13browserRequestRules\"\xcb\x01\n" +
+	"\x15browser_request_rules\x18/ \x01(\fR\x13browserRequestRules\x12.\n" +
+	"\x13dedicated_egress_ip\x180 \x01(\tR\x11dedicatedEgressIp\"\xcb\x01\n" +
 	"\x15RunSandboxNamedVolume\x12\x1b\n" +
 	"\tvolume_id\x18\x01 \x01(\tR\bvolumeId\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1d\n" +

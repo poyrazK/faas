@@ -38,6 +38,9 @@ type CreateObjectBucketRequest struct {
 	ServeAt string `json:"serve_at,omitempty"`
 	// ObjectLock creates the bucket with Object Lock (ADR-20261119065000).
 	ObjectLock bool `json:"object_lock,omitempty"`
+	// Versioning creates the bucket on its region's always-versioned backend,
+	// versioned from creation and never suspendable (ADR-20261220081023).
+	Versioning bool `json:"versioning,omitempty"`
 }
 
 // BucketObject is one item from the upstream object listing, not a usage bill.
