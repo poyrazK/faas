@@ -67,6 +67,7 @@ import type { PlatformTenantSelfActivationResponse } from '../models/PlatformTen
 import type { PlatformTenantSelfConsumerResponse } from '../models/PlatformTenantSelfConsumerResponse.js';
 import type { PlatformTenantSelfConsumerRevocationResponse } from '../models/PlatformTenantSelfConsumerRevocationResponse.js';
 import type { PlatformTenantSelfConsumersResponse } from '../models/PlatformTenantSelfConsumersResponse.js';
+import type { PlatformTenantSelfHealthResponse } from '../models/PlatformTenantSelfHealthResponse.js';
 import type { PlatformTenantSelfHostnameResponse } from '../models/PlatformTenantSelfHostnameResponse.js';
 import type { PlatformTenantSelfPlanChange } from '../models/PlatformTenantSelfPlanChange.js';
 import type { PlatformTenantSelfPlanChangeRequest } from '../models/PlatformTenantSelfPlanChangeRequest.js';
@@ -2734,6 +2735,27 @@ export class PlatformTenantsService {
       errors: {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+      },
+    });
+  }
+  /**
+   * Read this tenant's own health score.
+   * Requires a tenant-bound access token with platform_tenant:health:read.
+   * The score is recomputed every hour. It leaves out the owner's margin,
+   * so it can be higher than the score the owner sees. A tenant that has
+   * not been scored yet has band `unknown`.
+   *
+   * @returns PlatformTenantSelfHealthResponse The tenant's score, band and reasons.
+   * @throws ApiError
+   */
+  public static getPlatformTenantSelfHealth(): CancelablePromise<PlatformTenantSelfHealthResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/platform-tenant-self/health',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
       },
     });
   }

@@ -240,6 +240,7 @@ export type { AgentGitHubActionsTrustResponse } from './AgentGitHubActionsTrustR
 export type { AgentHumanAnswer } from './AgentHumanAnswer.js';
 export type { AgentHumanInput } from './AgentHumanInput.js';
 export type { AgentLimitValue } from './AgentLimitValue.js';
+export type { AgentMCPOAuthBinding } from './AgentMCPOAuthBinding.js';
 export type { AgentUndoItem } from './AgentUndoItem.js';
 export type { AgentUndoPlan } from './AgentUndoPlan.js';
 export type { AgentUndoRequest } from './AgentUndoRequest.js';
@@ -850,6 +851,7 @@ export type { CustomMetricSeriesPoint } from './CustomMetricSeriesPoint.js';
 export type { CustomMetricSeriesResponse } from './CustomMetricSeriesResponse.js';
 export type { CustomMetricSeriesValue } from './CustomMetricSeriesValue.js';
 export type { CustomStage } from './CustomStage.js';
+export type { CustomerHealthReason } from './CustomerHealthReason.js';
 export type { DNSRecordInstruction } from './DNSRecordInstruction.js';
 export type { DailyUsageListResponse } from './DailyUsageListResponse.js';
 export type { DailyUsagePoint } from './DailyUsagePoint.js';
@@ -3308,6 +3310,7 @@ export type { PlatformTenantSelfConsumerResponse } from './PlatformTenantSelfCon
 export type { PlatformTenantSelfConsumerRevocationResponse } from './PlatformTenantSelfConsumerRevocationResponse.js';
 export type { PlatformTenantSelfConsumersResponse } from './PlatformTenantSelfConsumersResponse.js';
 export type { PlatformTenantSelfDeploymentResponse } from './PlatformTenantSelfDeploymentResponse.js';
+export type { PlatformTenantSelfHealthResponse } from './PlatformTenantSelfHealthResponse.js';
 export type { PlatformTenantSelfHostnameResponse } from './PlatformTenantSelfHostnameResponse.js';
 export type { PlatformTenantSelfPlan } from './PlatformTenantSelfPlan.js';
 export type { PlatformTenantSelfPlanChange } from './PlatformTenantSelfPlanChange.js';
