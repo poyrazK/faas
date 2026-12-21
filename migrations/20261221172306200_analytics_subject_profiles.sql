@@ -1,4 +1,4 @@
--- filename: 20261221112210200_analytics_subject_profiles.sql
+-- filename: 20261221172306200_analytics_subject_profiles.sql
 -- ADR-20261220100138 §4: a user's profile is a few current string
 -- properties (plan, company, role) that subject queries filter and break
 -- down by. The user is stored as an analytics subject hash, never as the
