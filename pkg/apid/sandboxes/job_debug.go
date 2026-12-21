@@ -23,7 +23,7 @@ func (h *Handler) DebugJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 	if _, ok := sandboxJobKey(w, r); !ok {
 		return
 	}
-	out, err := h.debugJob(r.Context(), acct, r.PathValue("id"))
+	out, err := h.debugJob(r, acct, r.PathValue("id"))
 	if err != nil {
 		api.WriteProblem(w, h.sandboxJobProblem(acct, err))
 		return
@@ -31,7 +31,8 @@ func (h *Handler) DebugJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 	httpkit.WriteJSON(w, http.StatusCreated, out)
 }
 
-func (h *Handler) debugJob(ctx context.Context, acct state.Account, id string) (api.SandboxJobDebugSession, error) {
+func (h *Handler) debugJob(r *http.Request, acct state.Account, id string) (api.SandboxJobDebugSession, error) {
+	ctx := r.Context()
 	var out api.SandboxJobDebugSession
 	original, err := h.Jobs.SandboxJob(ctx, acct.ID, id)
 	if err != nil {
@@ -63,6 +64,11 @@ func (h *Handler) debugJob(ctx context.Context, acct state.Account, id string) (
 	lifetime := min(sandboxJobDebugLifetimeSec, api.SandboxMaxLifetimeSec[plan])
 	admission, prob := h.jobAdmission(ctx, acct, lifetime, &req)
 	if prob != nil {
+		return out, prob
+	}
+	// The job's registry logins, sealed again for this session and checked
+	// against whoever opens it; its other secrets stay out of a debug session.
+	if prob := h.jobCredentials(r, acct, &req, &admission, false); prob != nil {
 		return out, prob
 	}
 	sb, err := h.Store.CreateSandbox(ctx, admission)

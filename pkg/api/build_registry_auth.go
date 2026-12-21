@@ -70,6 +70,13 @@ func RegistryBrokeredHosts(host string) []string {
 	return []string{host}
 }
 
+// ValidBrokeredRegistryUsername reports whether a stored registry username
+// can go into a session's Docker config beside a placeholder: Docker splits
+// the login at its first colon.
+func ValidBrokeredRegistryUsername(u string) bool {
+	return u != "" && len(u) <= MaxRegistryUsernameLen && !strings.ContainsAny(u, ":\x00\r\n")
+}
+
 // DockerConfigAuthKey is the auths key a Docker client looks a registry's
 // credential up by.
 func DockerConfigAuthKey(host string) string {

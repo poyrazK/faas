@@ -83,6 +83,11 @@ func (s *Server) SealSandboxRegistryCredential(ctx context.Context, req *secretd
 			"a brokered registry password is %d to %d bytes of printable ASCII, without line breaks",
 			api.SandboxCredentialValueMinBytes, api.SandboxCredentialValueMaxBytes))
 	}
+	if !api.ValidBrokeredRegistryUsername(username) {
+		// guest-init would refuse it at the session's boot.
+		return refuse(ReasonNotAuthorized, codes.FailedPrecondition, fmt.Sprintf(
+			"a brokered registry username is 1 to %d bytes without a colon or line break", api.MaxRegistryUsernameLen))
+	}
 	sealed, err := secretbox.SealBytes(s.sandboxRecipient, api.SandboxCredentialsNamespace(set), password, api.SandboxCredentialValueMaxBytes)
 	if err != nil {
 		s.log.Error("secretd: seal sandbox registry credential", "err", err)

@@ -745,7 +745,7 @@ func validDockerAuths(auths []DockerAuth) error {
 		if !api.ValidSandboxCredentialHost(a.Registry) || strings.HasPrefix(a.Registry, "*.") {
 			return fmt.Errorf("docker_auths registry %q is not a host", a.Registry)
 		}
-		if a.Username == "" || len(a.Username) > MaxDockerAuthUsernameBytes || strings.ContainsAny(a.Username, ":\x00\r\n") {
+		if !api.ValidBrokeredRegistryUsername(a.Username) {
 			return fmt.Errorf("docker_auths %s: the username must be 1 to %d bytes without a colon or line break", a.Registry, MaxDockerAuthUsernameBytes)
 		}
 		if !api.ValidSandboxCredentialPlaceholder(a.Placeholder) {

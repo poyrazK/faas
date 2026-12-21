@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"fmt"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
@@ -132,7 +134,11 @@ func startSandboxTemplate(srv *sandboxServer, runner sandboxRunner, log *slog.Lo
 		return false, err
 	}
 	if brokered {
-		if _, err := srv.egressTrust(sandboxproto.Request{EgressCA: trust.EgressCA, Env: trust.Env}); err != nil {
+		req := sandboxproto.Request{Op: sandboxproto.OpEgressTrust, EgressCA: trust.EgressCA, Env: trust.Env, DockerAuths: trust.DockerAuths}
+		if err := req.Validate(); err != nil {
+			return false, fmt.Errorf("%s: %w", sandboxEgressTrustBootRelativePath, err)
+		}
+		if _, err := srv.egressTrust(req); err != nil {
 			return false, err
 		}
 	}

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
@@ -44,7 +45,12 @@ func (s *sandboxServer) installDockerAuths(auths []sandboxproto.DockerAuth, caPE
 			}
 		}
 	}
-	if err := writeDockerConfig(filepath.Join(s.fsRoot, sandboxRootHome), auths, -1); err != nil {
+	rootHome := filepath.Join(s.fsRoot, sandboxRootHome)
+	//nolint:forbidigo // a fixed guest path guest-init owns
+	if err := os.MkdirAll(rootHome, 0o700); err != nil {
+		return err
+	}
+	if err := writeDockerConfig(rootHome, auths, -1); err != nil {
 		return fmt.Errorf("root's docker config: %w", err)
 	}
 	if s.home != "" {
@@ -56,19 +62,26 @@ func (s *sandboxServer) installDockerAuths(auths []sandboxproto.DockerAuth, caPE
 }
 
 // writeDockerConfig adds auths to home/.docker/config.json, keeping what is
-// there. A credential store configured for every registry would hide the
-// auths, so each registry is pinned to the file. owner >= 0 owns what it
-// creates; guest-init is root, so root's config passes -1.
+// there: a login the user wrote for a registry stays, and only a missing
+// entry or an earlier placeholder is written. A credential store configured
+// for every registry would hide the auths, so each written registry is
+// pinned to the file. owner >= 0 owns what it creates; guest-init is root,
+// so root's config passes -1. The session user controls its home, and this
+// runs again after its code has: every path goes through an os.Root on
+// home, which follows no link out of it.
 func writeDockerConfig(home string, auths []sandboxproto.DockerAuth, owner int) error {
-	dir := filepath.Join(home, ".docker")
-	//nolint:forbidigo // the session user's own Docker config
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	root, err := os.OpenRoot(home)
+	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, "config.json")
+	defer func() { _ = root.Close() }()
+	const dir = ".docker"
+	if err := root.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	path := dir + "/config.json"
 	cfg := map[string]json.RawMessage{}
-	//nolint:forbidigo // the session user's own Docker config
-	if cur, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(cur)) > 0 {
+	if cur, err := root.ReadFile(path); err == nil && len(bytes.TrimSpace(cur)) > 0 {
 		if err := json.Unmarshal(cur, &cfg); err != nil {
 			return fmt.Errorf("%s is not a JSON object: %w", path, err)
 		}
@@ -89,6 +102,9 @@ func writeDockerConfig(home string, auths []sandboxproto.DockerAuth, owner int) 
 	}
 	for _, a := range auths {
 		key := api.DockerConfigAuthKey(a.Registry)
+		if cur, ok := entries[key]; ok && !dockerAuthIsPlaceholder(cur) {
+			continue
+		}
 		auth, _ := json.Marshal(map[string]string{"auth": base64.StdEncoding.EncodeToString([]byte(a.Username + ":" + a.Placeholder))})
 		entries[key] = auth
 		// An empty helper sends this registry to the file's auths.
@@ -104,21 +120,47 @@ func writeDockerConfig(home string, auths []sandboxproto.DockerAuth, owner int) 
 	if err != nil {
 		return err
 	}
+	// A leftover or planted temp file is replaced, never written through.
 	tmp := path + ".gregale"
-	//nolint:forbidigo // the session user's own Docker config
-	if err := os.WriteFile(tmp, append(out, '\n'), 0o600); err != nil {
+	if err := root.Remove(tmp); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(out, '\n'))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		return err
 	}
 	if owner >= 0 {
 		for _, p := range []string{dir, tmp} {
-			//nolint:forbidigo // the session user's own Docker config
-			if err := os.Lchown(p, owner, owner); err != nil {
+			if err := root.Lchown(p, owner, owner); err != nil {
 				return err
 			}
 		}
 	}
-	//nolint:forbidigo // the session user's own Docker config
-	return os.Rename(tmp, path)
+	return root.Rename(tmp, path)
+}
+
+// dockerAuthIsPlaceholder reports whether a Docker config auths entry is one
+// guest-init wrote: its password is a placeholder.
+func dockerAuthIsPlaceholder(entry json.RawMessage) bool {
+	var e struct {
+		Auth string `json:"auth"`
+	}
+	if json.Unmarshal(entry, &e) != nil {
+		return false
+	}
+	raw, err := base64.StdEncoding.DecodeString(e.Auth)
+	if err != nil {
+		return false
+	}
+	_, password, ok := strings.Cut(string(raw), ":")
+	return ok && strings.HasPrefix(password, api.SandboxCredentialPlaceholderPrefix)
 }
 
 // unmarshalField decodes cfg[name] into v when it is set.
