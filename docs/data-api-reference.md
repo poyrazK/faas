@@ -160,6 +160,14 @@ off, or back on:
 gregale data-api configure shop-data --engine-batching off
 ```
 
+`gregale data-api health NAME` shows whether an instance batches, with counts
+since it started: transactions batched, read commits sent without waiting and
+how many of those the database refused, and statements sent unbatched. It
+reports `direct` when batching is on but the database connection is not one
+the runtime can batch: a remote database needs `sslmode=verify-full`, which
+`data-api create` sets. A refused read commit does not change that request's
+answer, which already had its rows. The counts are never a health finding.
+
 ### Scale-out
 
 Each request waits on a few round trips to the database, so one instance
