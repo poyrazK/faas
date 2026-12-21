@@ -1567,6 +1567,39 @@ gregale platform-tenants plan-history --id TENANT_ID
   UTC month. See
   [Let downstream customers change their own plan](platform-tenants.md#let-downstream-customers-change-their-own-plan).
 
+### Plan features
+
+Say what each tenant plan includes. Name your features, list them on plans,
+and say which paths of an app need them:
+
+```bash
+gregale api tenant feature create --feature exports --name "CSV exports"
+gregale api tenant plan update --plan growth --features exports
+gregale api tenant plan update --plan starter --features none
+gregale api tenant route create --app my-api --path '/exports/**' --feature exports
+```
+
+The gateway does not refuse requests for a missing feature yet. Keep your own
+checks until it does.
+
+- **On a plan.** `--features` takes a comma-separated list, `none`, or `any`.
+  A plan you never gave a list is `any`: its customers have every feature, and
+  so do customers without a plan. `route create` names those plans.
+- **Plan edits** apply at once to every customer on the plan. When a customer
+  changes plan, its features change when the new plan takes effect.
+- **One customer.** `gregale api tenant feature grant --id TENANT_ID --feature
+  exports --expires 2027-01-31T00:00:00Z` gives a feature outside the plan.
+  Leave out `--expires` for a grant that does not end. It outlives plan
+  changes; `feature revoke` removes it.
+- **What a customer has.** `gregale api tenant feature get --id TENANT_ID`
+  lists each feature, whether the customer has it, and why.
+- **Deleting.** A feature that a plan or route uses cannot be deleted
+  (`409 platform_tenant_feature_in_use`). A deleted app keeps its routes until
+  it is purged.
+- **Limits.** 50 features per account and 100 feature routes per app.
+
+See [ADR-20261221215854](adr/20261221215854-tenant-plan-features.md).
+
 ## Company apps
 
 Billing connections and billing runs belong to your account, so a company

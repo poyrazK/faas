@@ -30,6 +30,12 @@ type Host interface {
 	// TenantByPath resolves the {id} tenant; on false it has written the
 	// problem.
 	TenantByPath(w http.ResponseWriter, r *http.Request, acct state.Account) (state.PlatformTenant, bool)
+	// LoadApp resolves an app of the account by slug; on false it has
+	// written the problem.
+	LoadApp(w http.ResponseWriter, r *http.Request, acct state.Account, slug string) (state.App, bool)
+	// Actor names who made the request, "api:<key id>" or
+	// "dashboard:<account>", and adds the audit fields that say so.
+	Actor(r *http.Request, accountID string, fields map[string]any) string
 	// CreateTenantRateCard validates, stores and audits a tenant card.
 	CreateTenantRateCard(ctx context.Context, acct state.Account, tenantID string, req api.CreatePlatformTenantRateCardRequest) (state.PlatformTenantRateCard, *api.Problem)
 	// SetTenantRequestBudget sets a tenant's request budget (ADR-240).
@@ -76,7 +82,7 @@ func planResponse(p state.PlatformTenantPlan) api.PlatformTenantPlanResponse {
 		BaseFeeMillicentsPerMonth: p.BaseFeeMillicentsPerMonth, MinimumMillicentsPerMonth: p.MinimumMillicentsPerMonth,
 		ProrateMonthlyFees: p.ProrateMonthlyFees, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 		AICustomerDailyTokenLimit: p.AICustomerDailyTokenLimit, AICustomerDailyCostLimitMillicents: p.AICustomerDailyCostLimitMillicents,
-		AIMarkupBasisPoints: p.AIMarkupBasisPoints, SelfServeRank: p.SelfServeRank}
+		AIMarkupBasisPoints: p.AIMarkupBasisPoints, SelfServeRank: p.SelfServeRank, Features: p.Features}
 	if out.Unit == "" {
 		out.Unit = state.PlatformTenantRateCardUnitRequest
 	}
@@ -104,7 +110,7 @@ func planFromRequest(req api.PlatformTenantPlanRequest, accountID string) (state
 		BaseFeeMillicentsPerMonth: req.BaseFeeMillicentsPerMonth, MinimumMillicentsPerMonth: req.MinimumMillicentsPerMonth,
 		ProrateMonthlyFees: req.ProrateMonthlyFees, AICustomerDailyTokenLimit: req.AICustomerDailyTokenLimit,
 		AICustomerDailyCostLimitMillicents: req.AICustomerDailyCostLimitMillicents, AIMarkupBasisPoints: req.AIMarkupBasisPoints,
-		SelfServeRank: req.SelfServeRank}
+		SelfServeRank: req.SelfServeRank, Features: req.Features}
 	for _, tier := range req.Tiers {
 		p.Tiers = append(p.Tiers, state.APIConsumerRateCardTier{UpTo: tier.UpTo, PriceMillicentsPerUnit: tier.PriceMillicentsPerUnit})
 	}
@@ -133,6 +139,8 @@ func storeProblem(err error) *api.Problem {
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Too many tenant plans",
 			fmt.Sprintf("an account keeps at most %d tenant plans", api.PlatformTenantPlansMax)).
 			WithLimit(int64(api.PlatformTenantPlansMax), int64(api.PlatformTenantPlansMax))
+	case errors.Is(err, state.ErrPlatformTenantFeatureUnknown):
+		return unknownFeatureProblem(err)
 	case errors.Is(err, state.ErrNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such tenant plan")
 	case errors.Is(err, state.ErrInvalidArgument):
@@ -162,7 +170,7 @@ func (s *Service) CreatePlan(w http.ResponseWriter, r *http.Request, acct state.
 		api.WriteProblem(w, storeProblem(err))
 		return
 	}
-	s.Host.Audit(r.Context(), "platform_tenant_plan.created", acct.ID, map[string]any{"plan_id": created.ID, "name": created.Name})
+	s.Host.Audit(r.Context(), "platform_tenant_plan.created", acct.ID, map[string]any{"plan_id": created.ID, "name": created.Name, "features": created.Features})
 	httpkit.WriteJSON(w, http.StatusCreated, planResponse(created))
 }
 
@@ -227,7 +235,7 @@ func (s *Service) UpdatePlan(w http.ResponseWriter, r *http.Request, acct state.
 		api.WriteProblem(w, storeProblem(err))
 		return
 	}
-	s.Host.Audit(r.Context(), "platform_tenant_plan.updated", acct.ID, map[string]any{"plan_id": updated.ID, "name": updated.Name})
+	s.Host.Audit(r.Context(), "platform_tenant_plan.updated", acct.ID, map[string]any{"plan_id": updated.ID, "name": updated.Name, "features": updated.Features})
 	httpkit.WriteJSON(w, http.StatusOK, planResponse(updated))
 }
 
