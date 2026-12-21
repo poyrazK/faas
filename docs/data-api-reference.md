@@ -140,6 +140,26 @@ needs a pool of at least two. A `DATA_API_USER_CONCURRENCY` above the pool
 acts as the pool. Upgrade the CLI before changing the pool: older CLIs
 report health from a runtime with another pool as inconsistent.
 
+### Engine batching
+
+A request's database transaction is several statements: it begins, sets the
+caller's role and claims, runs the optional pre-request check, runs the query
+and commits. The engine waits for the database's answer to each one, and with
+the database a network away those waits are most of a request's time.
+
+The runtime sends them together. The database receives the same statements in
+the same order in one round trip, and a read does not wait for its commit; a
+write still does. A statement that fails stops the rest, so a query never runs
+without its role and claims. Answers do not change; requests get faster and
+each engine connection serves more of them.
+
+It is on for every Data API from its next `gregale data-api deploy`. To turn it
+off, or back on:
+
+```sh
+gregale data-api configure shop-data --engine-batching off
+```
+
 ### Scale-out
 
 Each request waits on a few round trips to the database, so one instance
