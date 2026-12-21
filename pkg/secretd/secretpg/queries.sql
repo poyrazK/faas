@@ -304,3 +304,7 @@ SELECT t.account_id, t.status, t.lease_token, t.lease_owner, t.lease_expires_at,
 -- name: InsertPostgresDatabaseTaskLoginOpenAudit :exec
 INSERT INTO secret_open_audit (node_id, postgres_database_task_id, via, entries)
 VALUES (sqlc.arg(node_id)::uuid, sqlc.arg(task_id)::uuid, 'grant', 1);
+
+-- name: InsertSandboxRegistryCredentialSealAudit :exec
+INSERT INTO sandbox_registry_credential_seal_audit (account_id, project_id, registry, credential_set, created_by)
+VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(project_id)::uuid, sqlc.arg(registry)::text, sqlc.arg(credential_set)::uuid, sqlc.arg(created_by)::text);

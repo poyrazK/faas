@@ -206,6 +206,16 @@ type SandboxCredentialSealAudit struct {
 	SealedAt      pgtype.Timestamptz
 }
 
+type SandboxRegistryCredentialSealAudit struct {
+	ID            int64
+	AccountID     pgtype.UUID
+	ProjectID     pgtype.UUID
+	Registry      string
+	CredentialSet pgtype.UUID
+	CreatedBy     string
+	SealedAt      pgtype.Timestamptz
+}
+
 type SandboxSession struct {
 	ID                      pgtype.UUID
 	AccountID               pgtype.UUID

@@ -40,6 +40,7 @@ const (
 	Secretd_CheckRegistryImages_FullMethodName           = "/onebox.faas.secretd.v1.Secretd/CheckRegistryImages"
 	Secretd_SealSandboxCredential_FullMethodName         = "/onebox.faas.secretd.v1.Secretd/SealSandboxCredential"
 	Secretd_OpenPostgresDatabaseTaskLogin_FullMethodName = "/onebox.faas.secretd.v1.Secretd/OpenPostgresDatabaseTaskLogin"
+	Secretd_SealSandboxRegistryCredential_FullMethodName = "/onebox.faas.secretd.v1.Secretd/SealSandboxRegistryCredential"
 )
 
 // SecretdClient is the client API for Secretd service.
@@ -152,6 +153,15 @@ type SecretdClient interface {
 	// no cancel request. The envelope must be bound to the task's account and
 	// hold only DATABASE_URL. secretd records the open first.
 	OpenPostgresDatabaseTaskLogin(ctx context.Context, in *OpenPostgresDatabaseTaskLoginRequest, opts ...grpc.CallOption) (*OpenPostgresDatabaseTaskLoginResponse, error)
+	// SealSandboxRegistryCredential seals one project registry password for a
+	// Docker sandbox session's egress broker (ADR-20261207161113 §12). Only
+	// apid's sandbox-credentials leaf may call it, after checking the caller
+	// may use the project's registry credentials. secretd reads the project's
+	// credential itself, opens it with the build domain, records the seal and
+	// returns the password sealed to the fleet recipient in the credential
+	// set's namespace, with the username. The password never leaves secretd in
+	// the clear.
+	SealSandboxRegistryCredential(ctx context.Context, in *SealSandboxRegistryCredentialRequest, opts ...grpc.CallOption) (*SealSandboxRegistryCredentialResponse, error)
 }
 
 type secretdClient struct {
@@ -351,6 +361,16 @@ func (c *secretdClient) OpenPostgresDatabaseTaskLogin(ctx context.Context, in *O
 	return out, nil
 }
 
+func (c *secretdClient) SealSandboxRegistryCredential(ctx context.Context, in *SealSandboxRegistryCredentialRequest, opts ...grpc.CallOption) (*SealSandboxRegistryCredentialResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SealSandboxRegistryCredentialResponse)
+	err := c.cc.Invoke(ctx, Secretd_SealSandboxRegistryCredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SecretdServer is the server API for Secretd service.
 // All implementations must embed UnimplementedSecretdServer
 // for forward compatibility.
@@ -461,6 +481,15 @@ type SecretdServer interface {
 	// no cancel request. The envelope must be bound to the task's account and
 	// hold only DATABASE_URL. secretd records the open first.
 	OpenPostgresDatabaseTaskLogin(context.Context, *OpenPostgresDatabaseTaskLoginRequest) (*OpenPostgresDatabaseTaskLoginResponse, error)
+	// SealSandboxRegistryCredential seals one project registry password for a
+	// Docker sandbox session's egress broker (ADR-20261207161113 §12). Only
+	// apid's sandbox-credentials leaf may call it, after checking the caller
+	// may use the project's registry credentials. secretd reads the project's
+	// credential itself, opens it with the build domain, records the seal and
+	// returns the password sealed to the fleet recipient in the credential
+	// set's namespace, with the username. The password never leaves secretd in
+	// the clear.
+	SealSandboxRegistryCredential(context.Context, *SealSandboxRegistryCredentialRequest) (*SealSandboxRegistryCredentialResponse, error)
 	mustEmbedUnimplementedSecretdServer()
 }
 
@@ -524,6 +553,9 @@ func (UnimplementedSecretdServer) SealSandboxCredential(context.Context, *SealSa
 }
 func (UnimplementedSecretdServer) OpenPostgresDatabaseTaskLogin(context.Context, *OpenPostgresDatabaseTaskLoginRequest) (*OpenPostgresDatabaseTaskLoginResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OpenPostgresDatabaseTaskLogin not implemented")
+}
+func (UnimplementedSecretdServer) SealSandboxRegistryCredential(context.Context, *SealSandboxRegistryCredentialRequest) (*SealSandboxRegistryCredentialResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SealSandboxRegistryCredential not implemented")
 }
 func (UnimplementedSecretdServer) mustEmbedUnimplementedSecretdServer() {}
 func (UnimplementedSecretdServer) testEmbeddedByValue()                 {}
@@ -863,6 +895,24 @@ func _Secretd_OpenPostgresDatabaseTaskLogin_Handler(srv interface{}, ctx context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Secretd_SealSandboxRegistryCredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SealSandboxRegistryCredentialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecretdServer).SealSandboxRegistryCredential(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Secretd_SealSandboxRegistryCredential_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecretdServer).SealSandboxRegistryCredential(ctx, req.(*SealSandboxRegistryCredentialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Secretd_ServiceDesc is the grpc.ServiceDesc for Secretd service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -937,6 +987,10 @@ var Secretd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "OpenPostgresDatabaseTaskLogin",
 			Handler:    _Secretd_OpenPostgresDatabaseTaskLogin_Handler,
+		},
+		{
+			MethodName: "SealSandboxRegistryCredential",
+			Handler:    _Secretd_SealSandboxRegistryCredential_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

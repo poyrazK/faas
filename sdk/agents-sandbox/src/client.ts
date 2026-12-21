@@ -101,6 +101,13 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    */
   docker?: boolean;
   /**
+   * With docker: pull private images with a project's stored registry
+   * credentials (`gregale registry set --project`). The session sees
+   * placeholders the egress proxy swaps on the registry's hosts, never the
+   * password. The key needs the registry_credentials:read scope.
+   */
+  registryCredentials?: { project: string; registries: string[] };
+  /**
    * Start the browser on a saved, account-scoped profile (needs browser).
    * read_write (default) saves it back at close, on saveBrowserProfile()
    * and when a person hands back control in the live view; one live session
@@ -615,6 +622,9 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     snapshot_id: options.snapshotId,
     browser: options.browser || undefined,
     docker: options.docker || undefined,
+    registry_credentials: options.registryCredentials
+      ? { project: options.registryCredentials.project, registries: options.registryCredentials.registries }
+      : undefined,
     kind: options.kind,
     volume_gb: options.volumeGb,
     vcpu: options.vcpu,

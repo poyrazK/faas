@@ -407,7 +407,12 @@ Two [events](events.md) on source `gregale.customers` let a workflow or
 subscription act on a change: `customer.health_band_changed` when the band
 moves, and `customer.health_dropped` when the score falls 20 points or more
 below its highest daily score of the last 7 days. Each fires at most once per
-customer per UTC day, and a customer's first score fires neither.
+customer per UTC day, and a customer's first score fires neither. The
+`customer-health-slack` workflow starter posts each band change to Slack:
+
+```sh
+gregale workflow stored init --template customer-health-slack
+```
 
 A customer can read its own score with a tenant token that holds
 `platform_tenant:health:read`:

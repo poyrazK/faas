@@ -318,3 +318,13 @@ CREATE TABLE postgres_database_tasks (
     credential_ciphertext bytea,
     login_disabled_at     timestamptz
 );
+
+CREATE TABLE sandbox_registry_credential_seal_audit (
+    id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    account_id     uuid        NOT NULL,
+    project_id     uuid        NOT NULL,
+    registry       text        NOT NULL,
+    credential_set uuid        NOT NULL,
+    created_by     text        NOT NULL,
+    sealed_at      timestamptz NOT NULL DEFAULT now()
+);

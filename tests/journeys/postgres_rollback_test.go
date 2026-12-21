@@ -1,6 +1,8 @@
 package journeys
 
 import (
+	"flag"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -200,20 +202,71 @@ func (j *postgresJourney) restoredCopy(t *testing.T) {
 	}
 }
 
+// pgJourneyDatabases is how many databases each journey that creates one
+// holds at its peak. A journey missing here counts as the whole budget.
+var pgJourneyDatabases = map[string]int{
+	"TestManagedPostgres":                  2,
+	"TestManagedPostgresRollbackRestore":   2,
+	"TestManagedPostgresRollbackCancelled": 2,
+	"TestManagedPostgresRestoreSwitch":     2,
+	"TestManagedPostgresAppRehearsal":      2,
+	"TestPostgresCustomRoles":              2,
+	"TestStatelessAgent":                   1,
+	"TestDataAPI":                          1,
+	"TestDataAPISwitching":                 1,
+	"TestDataAPIAuthLoginClone":            1,
+	"TestDataAPIAgentsAndSearch":           1,
+}
+
+// pgJourneysSelected is how many databases the journeys this run selects
+// hold together. Without -run every journey runs and the whole budget is
+// needed; with it, only the databases of the journeys its top-level pattern
+// matches, so a journey run on its own needs only its own room.
+func pgJourneysSelected(t *testing.T) int {
+	t.Helper()
+	run := ""
+	if f := flag.Lookup("test.run"); f != nil {
+		run = f.Value.String()
+	}
+	if run == "" {
+		return pgJourneysDatabases
+	}
+	pattern, err := regexp.Compile(strings.SplitN(run, "/", 2)[0])
+	if err != nil {
+		return pgJourneysDatabases
+	}
+	total := 0
+	for name, databases := range pgJourneyDatabases {
+		if pattern.MatchString(name) {
+			total += databases
+		}
+	}
+	if own := pgJourneyDatabases[t.Name()]; own == 0 {
+		return pgJourneysDatabases
+	}
+	return min(total, pgJourneysDatabases)
+}
+
 // needRoomForAllJourneys skips a journey that would race the others for the
 // account's database slots. It counts the databases the account already holds,
 // not just the plan's limit: on production 2026-11-17 the owner account held 7
-// of its 10, and the journeys failed with managed_postgres_quota_exceeded.
+// of its 10, and the journeys failed with managed_postgres_quota_exceeded. It
+// asks only for the room of the journeys this run selects (pgJourneysSelected),
+// so one journey can run on an account that holds its own databases.
 func (j *postgresJourney) needRoomForAllJourneys(t *testing.T) {
 	t.Helper()
 	held := 0
 	for _, item := range items(object(t, j.tg.ok(t, time.Minute, "postgres", "list").stdout), "items") {
-		if str(item, "state") != "deleted" {
+		// A deleted source kept only for its restore copies no longer counts
+		// toward the limit, as the server counts it.
+		keptForCopies := str(item, "state") == "deleting" && str(item, "last_error_code") == "restore_copies_remain"
+		if str(item, "state") != "deleted" && !keptForCopies {
 			held++
 		}
 	}
-	if free := j.databaseLimit - held; free < pgJourneysDatabases {
-		t.Skipf("the PostgreSQL journeys hold up to %d databases at once; this account has %d of %d free (it holds %d)",
-			pgJourneysDatabases, free, j.databaseLimit, held)
+	need := pgJourneysSelected(t)
+	if free := j.databaseLimit - held; free < need {
+		t.Skipf("the PostgreSQL journeys this run selects hold up to %d databases at once; this account has %d of %d free (it holds %d)",
+			need, free, j.databaseLimit, held)
 	}
 }

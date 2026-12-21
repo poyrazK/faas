@@ -21036,6 +21036,19 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_registry_credential_seal_audit",
+    "columns": [
+      "account_id",
+      "created_by",
+      "credential_set",
+      "id",
+      "project_id",
+      "registry",
+      "sealed_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_running_billing_notices",
     "columns": [
       "account_id",

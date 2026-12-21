@@ -134,7 +134,7 @@ exhaustion, `ai task-canaries plan`, a canary
 launched from a comparison, CI evidence or an agent rehearsal, the planner,
 agent trials, a promotion, quality-cost and fallback reviews.
 
-Gregale Flags (inventory row 154, internal behind `customer_flags`) has
+Gregale Flags (inventory row 154, beta on every plan) has
 `TestFeatureFlagsJourney`: a project app evaluating flags with the Node
 runtime SDK, a customer rule served to one verified customer (API key),
 an `app.plan` attribute rule, a kill delivered by the gateway's
@@ -142,6 +142,11 @@ an `app.plan` attribute rule, a kill delivered by the gateway's
 while Flags are off for the account.
 Not covered: gateway-verified attributes (`gregale.country`,
 `gregale.ua_family`), variants and progression plans.
+`TestFlagsFreePlan` (full tier, Free fixture account only) covers the Free
+part of the beta: a project deploy, flag create with variants, a rollout,
+a rule and `flag inspect` (`customer_missing`, Free has no verified
+customers), edge routing set and delete, and 402 `plan_feature_gated` for an
+experiment, an ingest key and a saved insight.
 
 Selling an MCP server (API monetization, dark behind the `api_monetization`
 flag) is not a GA row either. `TestMCPSeller` (full tier) skips while the
@@ -215,8 +220,9 @@ and deletes the route's app (`route_app_deleted`). Not covered: CPU splits,
 apps with bindings, the main app's resize, custom domains on the route's app,
 and the post-split rule guard.
 
-Flags, experiments and product analytics are not GA rows either: no
-capability registry entry lists them. `TestFlagsAndExperiments` skips when
+Flags, experiments and product analytics are a beta row (154), not GA:
+the capability registry lists them as `feature-flags`, `flag-notifications`,
+`product-analytics` and `saved-insights`. `TestFlagsAndExperiments` skips when
 Flags answer anything but 404 for a missing project. It deploys a one-service
 Compose project whose Node server uses the repository's flags SDK source
 (`sdk/node/src/flags.ts`, loaded with Node 24 type stripping), registers eight
@@ -391,8 +397,11 @@ bound to the shared probe app, a stored workflow `build` → `verify`:
 saves `dist` and `outputs.files`, verify starts from `dist`, reads
 `.gregale-inputs.json` and returns `verified`; deleting a definition the
 workflow names is `sandbox_job_definition_in_use`, and after the workflow is
-deleted both definitions delete and read 404). It skips where jobs, steps,
-queueing, job secrets or pipelines are not offered (`sandbox_unsupported`),
+deleted both definitions delete and read 404) and `template` (publishes a
+one-layer sandbox template, runs a job with `template`, reads the template's
+file through `outputs.marker` and checks `template` and `template_build_id`,
+then deletes the template). It skips where jobs, steps, queueing, job secrets,
+pipelines or job templates are not offered (`sandbox_unsupported`),
 and the secret step also where the account has no such environment.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
