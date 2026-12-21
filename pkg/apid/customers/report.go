@@ -39,11 +39,11 @@ type Inputs struct {
 	Issues      []state.Customer360Issue
 	Deployments []state.Deployment
 	// Activity and SLOEpisodes are slice 1c's timeline sources.
-	Activity        []state.Customer360Activity
-	SLOEpisodes     []state.Customer360SLOEpisode
-	AppNames        map[string]string
+	Activity    []state.Customer360Activity
+	SLOEpisodes []state.Customer360SLOEpisode
+	AppNames    map[string]string
 	// HealthScore is set when the health capability is on.
-	HealthScore *api.Customer360HealthScore
+	HealthScore     *api.Customer360HealthScore
 	Start, End, Now time.Time
 	Unavailable     []string
 }
