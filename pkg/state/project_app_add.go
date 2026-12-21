@@ -15,6 +15,7 @@ import (
 // (ADR-20261219113705). It is optional on the large Store interface.
 type ProjectAppAdder interface {
 	AddAppToProject(ctx context.Context, add ProjectAppAddition) (App, error)
+	AddAppsToProject(ctx context.Context, adds []ProjectAppAddition, dryRun bool) ([]App, error)
 }
 
 // ProjectAppAddition names the app and the project it joins. AccountID and
@@ -42,6 +43,16 @@ var (
 	// workload with the app's name.
 	ErrProjectWorkloadNameTaken = errors.New("the project already has a workload with this name")
 )
+
+// ProjectAppAdditionError names the app whose addition refused a batch
+// (AddAppsToProject); errors.Is and errors.As see the refusal through it.
+type ProjectAppAdditionError struct {
+	AppID string
+	Err   error
+}
+
+func (e *ProjectAppAdditionError) Error() string { return "app " + e.AppID + ": " + e.Err.Error() }
+func (e *ProjectAppAdditionError) Unwrap() error { return e.Err }
 
 // ProjectAppScopedError refuses an app that has deployments outside
 // production: a project gives those environments its own stages, so the
@@ -78,94 +89,175 @@ func movableIntoProject(app App) error {
 // secrets and deployments; its production deployment becomes the project's
 // production lane.
 func (s *PgStore) AddAppToProject(ctx context.Context, add ProjectAppAddition) (App, error) {
-	if !add.StopScopes {
-		return s.addAppToProjectOnce(ctx, add)
+	apps, err := s.AddAppsToProject(ctx, []ProjectAppAddition{add}, false)
+	if err != nil {
+		return App{}, err
 	}
-	return retryTrafficSerialization(ctx, func() (App, error) { return s.addAppToProjectOnce(ctx, add) })
+	return apps[0], nil
 }
 
-func (s *PgStore) addAppToProjectOnce(ctx context.Context, add ProjectAppAddition) (App, error) {
+// AddAppsToProject moves every app or none, in one transaction
+// (`deploy --project --adopt`, ADR-20261219113705 slice 3). With dryRun it
+// runs every check and rolls back, so a plan refuses what its apply would.
+// An addition with an empty ProjectID checks only the app: the project does
+// not exist yet.
+func (s *PgStore) AddAppsToProject(ctx context.Context, adds []ProjectAppAddition, dryRun bool) ([]App, error) {
+	if !slices.ContainsFunc(adds, func(a ProjectAppAddition) bool { return a.StopScopes }) {
+		return s.addAppsToProjectOnce(ctx, adds, dryRun)
+	}
+	return retryTrafficSerialization(ctx, func() ([]App, error) { return s.addAppsToProjectOnce(ctx, adds, dryRun) })
+}
+
+func (s *PgStore) addAppsToProjectOnce(ctx context.Context, adds []ProjectAppAddition, dryRun bool) ([]App, error) {
+	if len(adds) == 0 {
+		return nil, nil
+	}
 	var tx pgx.Tx
 	var err error
-	if add.StopScopes {
+	if slices.ContainsFunc(adds, func(a ProjectAppAddition) bool { return a.StopScopes }) {
 		// Stopping scopes changes deployment traffic: the transaction a
 		// project environment delete opens (see StopAppScope).
-		tx, err = s.beginAccountAppTrafficMutation(ctx, add.AccountID, "")
+		tx, err = s.beginAccountAppTrafficMutation(ctx, adds[0].AccountID, "")
 	} else {
 		tx, err = s.pool.BeginTx(ctx, pgx.TxOptions{})
 	}
 	if err != nil {
-		return App{}, fmt.Errorf("state: begin project app addition: %w", err)
+		return nil, fmt.Errorf("state: begin project app addition: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := validateProjectAppCreateTx(ctx, tx, App{ProjectID: add.ProjectID, AccountID: add.AccountID, OrgID: add.OrgID}); err != nil {
-		return App{}, err
+	for _, add := range adds {
+		if err := addAppToProjectTx(ctx, tx, add); err != nil {
+			return nil, &ProjectAppAdditionError{AppID: add.AppID, Err: err}
+		}
+	}
+	if dryRun {
+		return nil, nil
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("state: commit project app addition: %w", err)
+	}
+	moved := make([]App, 0, len(adds))
+	for _, add := range adds {
+		app, err := s.AppByID(ctx, add.AppID)
+		if err != nil {
+			return nil, err
+		}
+		moved = append(moved, app)
+	}
+	return moved, nil
+}
+
+func addAppToProjectTx(ctx context.Context, tx pgx.Tx, add ProjectAppAddition) error {
+	if add.ProjectID != "" {
+		if err := validateProjectAppCreateTx(ctx, tx, App{ProjectID: add.ProjectID, AccountID: add.AccountID, OrgID: add.OrgID}); err != nil {
+			return err
+		}
 	}
 	var app App
 	var appType string
-	err = tx.QueryRow(ctx, `select slug, coalesce(project_id::text, ''), coalesce(preview_of_slug, ''), type
+	err := tx.QueryRow(ctx, `select slug, coalesce(project_id::text, ''), coalesce(preview_of_slug, ''), type
 		from apps where id = $1 and account_id = $2 and org_id is not distinct from $3::uuid and status <> 'deleted'
 		for update`, add.AppID, add.AccountID, nullString(add.OrgID)).Scan(&app.Slug, &app.ProjectID, &app.PreviewOfSlug, &appType)
 	if err != nil {
-		return App{}, fmt.Errorf("state: lock app for project addition: %w", mapErr(err))
+		return fmt.Errorf("state: lock app for project addition: %w", mapErr(err))
 	}
 	app.Type = AppType(appType)
 	if err := movableIntoProject(app); err != nil {
-		return App{}, err
+		return err
 	}
 	var scopes []string
 	if err := tx.QueryRow(ctx, `select coalesce(array_agg(distinct scope order by scope), '{}')
 		from deployments where app_id = $1 and status = any($2) and deleted_at is null
 		and scope not in ('', 'default', 'production')`, add.AppID, projectAppActiveDeploymentStates).Scan(&scopes); err != nil {
-		return App{}, fmt.Errorf("state: read app deployment scopes: %w", err)
+		return fmt.Errorf("state: read app deployment scopes: %w", err)
 	}
 	if len(scopes) > 0 && !add.StopScopes {
-		return App{}, &ProjectAppScopedError{Scopes: scopes}
+		return &ProjectAppScopedError{Scopes: scopes}
+	}
+	if add.ProjectID == "" {
+		return nil
 	}
 	var taken bool
 	if err := tx.QueryRow(ctx, `select exists(select 1 from apps where project_id = $1 and workload_name = $2 and preview_of_slug is null)`,
 		add.ProjectID, app.Slug).Scan(&taken); err != nil {
-		return App{}, fmt.Errorf("state: check project workload name: %w", err)
+		return fmt.Errorf("state: check project workload name: %w", err)
 	}
 	if taken {
-		return App{}, ErrProjectWorkloadNameTaken
+		return ErrProjectWorkloadNameTaken
 	}
 	for _, scope := range scopes {
 		if _, err := stopAppScopeDeploymentsTx(ctx, tx, add.AppID, scope, add.Principal); err != nil {
-			return App{}, err
+			return err
 		}
 	}
 	if _, err := tx.Exec(ctx, `update apps set project_id = $2, workload_name = slug where id = $1`, add.AppID, add.ProjectID); err != nil {
-		return App{}, fmt.Errorf("state: move app into project: %w", mapErr(err))
+		return fmt.Errorf("state: move app into project: %w", mapErr(err))
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return App{}, fmt.Errorf("state: commit project app addition: %w", err)
-	}
-	return s.AppByID(ctx, add.AppID)
+	return nil
 }
 
 // AddAppToProject is the in-memory twin of PgStore.AddAppToProject.
-func (m *MemStore) AddAppToProject(_ context.Context, add ProjectAppAddition) (App, error) {
+func (m *MemStore) AddAppToProject(ctx context.Context, add ProjectAppAddition) (App, error) {
+	apps, err := m.AddAppsToProject(ctx, []ProjectAppAddition{add}, false)
+	if err != nil {
+		return App{}, err
+	}
+	return apps[0], nil
+}
+
+// AddAppsToProject is the in-memory twin of PgStore.AddAppsToProject: every
+// addition is checked before any is applied.
+func (m *MemStore) AddAppsToProject(_ context.Context, adds []ProjectAppAddition, dryRun bool) ([]App, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	project, ok := m.projects[add.ProjectID]
-	if !ok || project.AccountID != add.AccountID || project.OrgID != add.OrgID {
-		return App{}, ErrNotFound
+	scopes := make([][]string, len(adds))
+	for i, add := range adds {
+		var err error
+		if scopes[i], err = m.checkAppToProjectLocked(add); err != nil {
+			return nil, &ProjectAppAdditionError{AppID: add.AppID, Err: err}
+		}
 	}
-	if project.RepoFullName != "" {
-		return App{}, ErrProjectAppManaged
+	if dryRun {
+		return nil, nil
 	}
-	for _, release := range m.projectReleaseSets {
-		if release.ProjectID == add.ProjectID && release.Active {
-			return App{}, ErrProjectAppManaged
+	moved := make([]App, 0, len(adds))
+	for i, add := range adds {
+		for _, scope := range scopes[i] {
+			m.stopAppScopeLocked(add.AppID, scope)
+		}
+		app := m.apps[add.AppID]
+		if add.ProjectID != "" {
+			app.ProjectID, app.WorkloadName = add.ProjectID, app.Slug
+			m.apps[app.ID] = app
+		}
+		moved = append(moved, app)
+	}
+	return moved, nil
+}
+
+// checkAppToProjectLocked returns the scopes the addition stops, or why it
+// is refused.
+func (m *MemStore) checkAppToProjectLocked(add ProjectAppAddition) ([]string, error) {
+	if add.ProjectID != "" {
+		project, ok := m.projects[add.ProjectID]
+		if !ok || project.AccountID != add.AccountID || project.OrgID != add.OrgID {
+			return nil, ErrNotFound
+		}
+		if project.RepoFullName != "" {
+			return nil, ErrProjectAppManaged
+		}
+		for _, release := range m.projectReleaseSets {
+			if release.ProjectID == add.ProjectID && release.Active {
+				return nil, ErrProjectAppManaged
+			}
 		}
 	}
 	app, ok := m.apps[add.AppID]
 	if !ok || app.AccountID != add.AccountID || app.OrgID != add.OrgID || app.Status == AppDeleted {
-		return App{}, ErrNotFound
+		return nil, ErrNotFound
 	}
 	if err := movableIntoProject(app); err != nil {
-		return App{}, err
+		return nil, err
 	}
 	var scopes []string
 	for _, d := range m.deployments {
@@ -176,17 +268,15 @@ func (m *MemStore) AddAppToProject(_ context.Context, add ProjectAppAddition) (A
 	}
 	if len(scopes) > 0 && !add.StopScopes {
 		slices.Sort(scopes)
-		return App{}, &ProjectAppScopedError{Scopes: scopes}
+		return nil, &ProjectAppScopedError{Scopes: scopes}
+	}
+	if add.ProjectID == "" {
+		return scopes, nil
 	}
 	for _, other := range m.apps {
 		if other.ProjectID == add.ProjectID && other.WorkloadName == app.Slug && other.PreviewOfSlug == "" {
-			return App{}, ErrProjectWorkloadNameTaken
+			return nil, ErrProjectWorkloadNameTaken
 		}
 	}
-	for _, scope := range scopes {
-		m.stopAppScopeLocked(app.ID, scope)
-	}
-	app.ProjectID, app.WorkloadName = add.ProjectID, app.Slug
-	m.apps[app.ID] = app
-	return app, nil
+	return scopes, nil
 }
