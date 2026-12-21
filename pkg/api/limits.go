@@ -2873,6 +2873,12 @@ const DatabaseSwitchCheckInterval = 5 * time.Second
 const DatabaseSwitchBatch = 10
 const DatabaseSwitchLease = 2 * time.Minute
 const DatabaseSwitchRestoreTimeout = time.Hour
+
+// DatabaseSwitchCredentialRefusals is how many times in a row the verifier may
+// refuse the copy's staged credentials before a switch fails, instead of waiting out
+// DatabaseSwitchRestoreTimeout: a refused envelope does not pass on retry
+// (prod 2026-12-20, migration credentials refused for an hour).
+const DatabaseSwitchCredentialRefusals = 3
 const DatabaseSwitchSettleTimeout = 2 * time.Minute
 const DatabaseSwitchDrainTimeout = 10 * time.Minute
 const DatabaseSwitchListMax = 50

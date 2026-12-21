@@ -9551,6 +9551,9 @@ type Querier interface {
 	// Gives a claim back after its send failed, so the next pass retries it.
 	ReleaseManagedPostgresAwakeNoticeMail(ctx context.Context, db DBTX, arg ReleaseManagedPostgresAwakeNoticeMailParams) (int64, error)
 	ReleaseManagedPostgresComputeHold(ctx context.Context, db DBTX, arg ReleaseManagedPostgresComputeHoldParams) (int64, error)
+	// The first credential_refused after any other outcome restarts attempt_count
+	// at 1, so while that code stands the count is of refusals in a row: a
+	// database switch gives up after api.DatabaseSwitchCredentialRefusals of them.
 	ReleaseManagedPostgresCutover(ctx context.Context, db DBTX, arg ReleaseManagedPostgresCutoverParams) (int64, error)
 	ReleaseManagedPostgresDrainHostPorts(ctx context.Context, db DBTX, arg ReleaseManagedPostgresDrainHostPortsParams) error
 	// A release without an error code is the provider still working, not a
