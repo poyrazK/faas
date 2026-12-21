@@ -137,14 +137,18 @@ func (h *Handler) RecordServiceRequest(r *http.Request, observation ServiceReque
 	if h == nil || r == nil {
 		return
 	}
-	h.observeServiceRequestMetrics(r, observation)
+	counted := h.observeServiceRequestMetrics(r, observation)
 	if h.requestTelemetry == nil {
 		return
 	}
 	row, ok := serviceRequestTelemetryRow(r, observation)
 	if ok {
 		row.Route = h.serviceRequestRoute(r, observation)
-		h.requestTelemetry.RecordFromObserve(row)
+		h.recordRequestTelemetry(row)
+	} else if counted && h.requestTelemetry.enabled() {
+		// Counted in gateway_requests_total for the app, but too incomplete
+		// to record (no account, instance or start time).
+		h.metrics.IncRequestTelemetryUnrecorded()
 	}
 }
 
@@ -166,10 +170,11 @@ func (h *Handler) WithAppPlanResolver(resolve AppPlanResolver) *Handler {
 // "unknown: request_evidence_unavailable" in app health and could never trip
 // an SLO or outage alert (microservices-demo, 2026-11-16). The public edge
 // records its own requests in observe; a service call never passes there.
-func (h *Handler) observeServiceRequestMetrics(r *http.Request, o ServiceRequestObservation) {
+// It reports whether it counted the call in gateway_requests_total.
+func (h *Handler) observeServiceRequestMetrics(r *http.Request, o ServiceRequestObservation) bool {
 	appID := o.Target.AppID
 	if h.metrics == nil || appID == "" || o.Status < 100 || o.Status > 599 || isRouteProbe(r.Context()) {
-		return
+		return false
 	}
 	plan := api.PlanFree
 	if h.appPlan != nil {
@@ -187,6 +192,7 @@ func (h *Handler) observeServiceRequestMetrics(r *http.Request, o ServiceRequest
 	deployment := h.metrics.deploymentLabels.admit(appID, plan, o.Target.DeploymentID)
 	h.metrics.ObserveRequestDurationByDeploymentWithTrace(appID, statusClassBucket(o.Status), deployment,
 		time.Duration(o.LatencyMS)*time.Millisecond, traceIDFromContext(r.Context()))
+	return true
 }
 
 // serviceRequestRoute labels a service call with the target app's route, as

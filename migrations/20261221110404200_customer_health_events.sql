@@ -1,4 +1,4 @@
--- filename: 20261220193000200_customer_health_events.sql
+-- filename: 20261221110404200_customer_health_events.sql
 -- Customer health score (ADR-20261220191127), slice 2: gregale.customers
 -- platform events. apid's hourly pass publishes customer.health_band_changed
 -- and customer.health_dropped through publish_platform_event in the

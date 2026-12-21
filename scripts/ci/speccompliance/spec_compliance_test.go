@@ -612,6 +612,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-egress-proxies":                         true,
 	"POST /v1/sandbox-egress-proxies":                        true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":               true,
+	"GET /v1/sandbox-egress-addresses":                       true, // ADR-20261220090000, dark behind FAAS_SANDBOX_STATIC_EGRESS
 	"GET /v1/sandbox-browser-challenge-channels":             true,
 	"PUT /v1/sandbox-browser-challenge-channels":             true,
 	"GET /v1/orgs/{organization}/browser-profiles":           true,
@@ -750,6 +751,9 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/gitlab/connection":                                  true, // GitLab.com session-only disconnect
 	"POST /v1/gitlab/disconnect":                                    true, // GitLab.com session + CSRF form
 	"POST /dashboard/install/connect":                               true, // GitHub App "Connect GitHub" button (PR-C)
+	"GET /dashboard/agent-mcp":                                      true, // Session-authenticated approval inbox.
+	"GET /dashboard/agent-mcp/{id}":                                 true, // Session-authenticated approval review.
+	"POST /dashboard/agent-mcp/{id}":                                true, // Fresh session and CSRF-protected decision.
 	"GET /dashboard/dev-bridges":                                    true, // ADR-379 HTML session inventory
 	"GET /dashboard/service-map":                                    true, // ADR-1131 HTML view of GET /v1/service-map
 	"GET /dashboard/dev-bridges/{id}":                               true, // ADR-379 HTML activity projection

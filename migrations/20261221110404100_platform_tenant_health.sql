@@ -1,4 +1,4 @@
--- filename: 20261220193000100_platform_tenant_health.sql
+-- filename: 20261221110404100_platform_tenant_health.sql
 -- migration-compat: expand
 -- ADR-20261220191127: a health score for each platform tenant.
 -- platform_tenant_health holds the current score, band and reasons the

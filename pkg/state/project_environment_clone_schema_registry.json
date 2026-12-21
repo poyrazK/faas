@@ -9113,6 +9113,7 @@
       "runtime",
       "runtime_image_digest",
       "source_bytes",
+      "start_path",
       "started_at",
       "status",
       "stderr",
@@ -21407,6 +21408,7 @@
       "resume_requested_at",
       "resumed_cold",
       "state",
+      "static_egress",
       "task_exit_code",
       "task_kind",
       "task_max_chars",
@@ -21605,6 +21607,31 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_dedicated_egress_assignments",
+    "columns": [
+      "account_id",
+      "assigned_at",
+      "id",
+      "ip",
+      "released_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_dedicated_egress_billing_periods",
+    "columns": [
+      "account_id",
+      "address_days",
+      "amount_cents",
+      "cents_per_month",
+      "finalized_at",
+      "id",
+      "period_end",
+      "period_start"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_storage_billing_periods",
     "columns": [
       "account_id",
@@ -21717,6 +21744,7 @@
       "account_id",
       "created_at",
       "ip",
+      "kind",
       "node_id",
       "note",
       "updated_at"
@@ -25745,6 +25773,85 @@
       "created_at",
       "endpoint_id",
       "id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mcp_actions",
+    "columns": [
+      "account_id",
+      "connection_id",
+      "created_at",
+      "decided_at",
+      "expires_at",
+      "id",
+      "notify_after",
+      "request_key",
+      "request_sha256",
+      "sealed_request",
+      "sealed_result",
+      "status"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mcp_bindings",
+    "columns": [
+      "account_id",
+      "binding_sha256",
+      "connection_id",
+      "endpoint_id",
+      "tools"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_object_import_batches",
+    "columns": [
+      "account_id",
+      "endpoint_id",
+      "expires_at",
+      "id",
+      "inbox_app_id",
+      "issuer_account",
+      "issuer_org",
+      "issuer_revision",
+      "items",
+      "org_id",
+      "request_sha256",
+      "session_id",
+      "thread_id",
+      "tool_call_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_postgres_exports",
+    "columns": [
+      "artifact_id",
+      "endpoint_id",
+      "receipt",
+      "request_sha256",
+      "thread_id",
+      "tool_call_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "hosted_agent_approval_threads",
+    "columns": [
+      "app_id",
+      "approval_id",
+      "callback_expires_at",
+      "callback_issued_ns",
+      "endpoint_id",
+      "kind",
+      "scope_sha256",
+      "thread_id",
+      "watch_call_id",
+      "watch_due_at",
+      "watch_finished_at",
+      "watch_status"
     ],
     "kind": "operational"
   },

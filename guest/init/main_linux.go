@@ -645,6 +645,25 @@ func boot() error {
 
 func guestStage(stage string) {
 	_, _ = fmt.Fprintf(os.Stderr, "guest-init: stage %s\n", stage)
+	markKernelLog("stage " + stage)
+}
+
+// markKernelLog writes one debug-level line to the guest kernel log, which
+// stamps it with the guest's uptime: dmesg then shows when each boot stage
+// was reached, next to the kernel's own lines. The console line above has no
+// time on it, and a cold sandbox start's 256 ms in the guest could not be
+// split between the kernel and guest-init (2026-12-20). Debug level stays
+// off the serial console, so a mark costs one write to the ring buffer.
+// /dev/kmsg is missing before the kernel's devtmpfs mount and in a root that
+// has no /dev: the mark is dropped.
+func markKernelLog(line string) {
+	//nolint:forbidigo // the guest kernel's own log device
+	f, err := os.OpenFile("/dev/kmsg", os.O_WRONLY, 0)
+	if err != nil {
+		return
+	}
+	_, _ = f.WriteString("<7>guest-init: " + line + "\n")
+	_ = f.Close()
 }
 
 // runAppWithEnv is the secrets+apiEnv-aware entrypoint — same execve

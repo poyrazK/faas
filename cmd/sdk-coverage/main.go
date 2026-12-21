@@ -423,6 +423,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-egress-proxies":                            true,
 	"POST /v1/sandbox-egress-proxies":                           true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":                  true,
+	"GET /v1/sandbox-egress-addresses":                          true,
 	"GET /v1/sandbox-browser-challenge-channels":                true,
 	"PUT /v1/sandbox-browser-challenge-channels":                true,
 	"GET /v1/orgs/{organization}/browser-profiles":              true,
@@ -1053,6 +1054,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/anonymous/sessions": "CreateAnonymousSession",
 	"POST /v1/account/claim-link": "CreateClaimLink",
 	// Reviewed agent-tool publication, grants, invocation and execution credentials.
+	"PUT /v1/agent-tools/mcp/connections/{id}":                 "BindHostedAgentMCPOAuth",
 	"DELETE /v1/tool-grants/{id}":                              "RevokeToolGrant",
 	"DELETE /v1/tool-oauth-connections/{id}":                   "RevokeToolOAuthConnection",
 	"GET /v1/delegated-tool-connections/{grant}":               "GetDelegatedToolConnection",

@@ -52,7 +52,7 @@ func cmdResumeUnfinished() (code int) {
 	work, err := client.ListUnfinished(ctx)
 	if isNotFound(err) {
 		// An older server: keep the first Git preview recovery it has.
-		return runGitStart("", "", "", "resume")
+		return runGitStart("", "", "", "", "resume")
 	}
 	if err != nil {
 		return printErr("Could not list unfinished work", err)
