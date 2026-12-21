@@ -110,5 +110,15 @@ func (r runSandboxTasks) RunSandboxAction(ctx context.Context, run outbound.Agen
 		ScreenshotBytes: end.ScreenshotBytes}, done, nil
 }
 
+// RunSessionOfCall is the session the run's opening call admitted, if apid
+// linked one; the gateway closes it when it lost the open's answer.
+func (r runSandboxTasks) RunSessionOfCall(ctx context.Context, run outbound.AgentRunIdentity, callID string) (string, bool, error) {
+	id, err := r.store.RunSandboxSessionOfCall(ctx, run.AccountID, run.RunID, callID)
+	if errors.Is(err, agentstore.ErrNotFound) {
+		return "", false, nil
+	}
+	return id, err == nil, err
+}
+
 // Independent of the direct web_fetch rollout.
 func webSearchEnabled() bool { return strings.TrimSpace(os.Getenv("FAAS_AGENT_WEB_SEARCH")) == "1" }

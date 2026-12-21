@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -45,50 +46,103 @@ func TestApidAgentToolsDoesNotRetryASwitchedOffTool(t *testing.T) {
 	}
 }
 
-// lostOpenAdmitter loses the answer to the first admission, as a dropped
-// connection does after apid admitted the session.
+// lostOpenAdmitter fails every admission but a close, as apid does when
+// the open's answer is lost.
 type lostOpenAdmitter struct {
-	mu   sync.Mutex
-	got  []api.AgentRunToolCallRequest
-	done chan struct{}
+	mu     sync.Mutex
+	got    []api.AgentRunToolCallRequest
+	closed chan string
 }
 
 func (f *lostOpenAdmitter) AdmitRunToolCall(_ context.Context, req api.AgentRunToolCallRequest) (api.AgentRunToolCall, *api.Problem, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.got = append(f.got, req)
-	switch len(f.got) {
-	case 1:
-		return api.AgentRunToolCall{}, nil, errors.New("connection reset")
-	case 2:
-		return api.AgentRunToolCall{SandboxID: "sb-lost", ActionSeq: 1, Existing: true}, nil, nil
+	var args map[string]string
+	_ = json.Unmarshal(req.Arguments, &args)
+	if args["action"] == "close" {
+		f.closed <- args["session_id"]
+		return api.AgentRunToolCall{SandboxID: args["session_id"], Result: `{"closed":true}`}, nil, nil
 	}
-	close(f.done)
-	return api.AgentRunToolCall{SandboxID: "sb-lost", Result: `{"closed":true}`}, nil, nil
+	return api.AgentRunToolCall{}, nil, errors.New("connection reset")
+}
+
+// lostOpenActions finds the session apid linked to a call, if it linked one.
+type lostOpenActions struct {
+	fakeActions
+	linked map[string]string
+}
+
+func (f *lostOpenActions) RunSessionOfCall(_ context.Context, _ AgentRunIdentity, callID string) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id, ok := f.linked[callID]
+	return id, ok, nil
 }
 
 // An open apid admitted but whose answer the gateway lost must not keep one
-// of the run's session slots: the gateway asks again with the same call ID
-// to learn the session, and closes it.
+// of the run's session slots: the gateway finds the session apid linked to
+// the call, and closes it. It never asks apid to admit the open again.
 func TestAgentSessionCallReleasesALostOpen(t *testing.T) {
-	admit := &lostOpenAdmitter{done: make(chan struct{})}
-	tool := &AgentToolBrowser{On: true, Apid: admit, Actions: &fakeActions{}, Poll: time.Millisecond}
+	admit := &lostOpenAdmitter{closed: make(chan string, 1)}
+	actions := &lostOpenActions{linked: map[string]string{}}
+	tool := &AgentToolBrowser{On: true, Apid: admit, Actions: actions, Poll: time.Millisecond}
+	go func() {
+		// apid commits the session a little after the gateway gave up.
+		for {
+			admit.mu.Lock()
+			n := len(admit.got)
+			var callID string
+			if n > 0 {
+				callID = admit.got[0].CallID
+			}
+			admit.mu.Unlock()
+			if callID != "" {
+				actions.mu.Lock()
+				actions.linked[callID] = "sb-lost"
+				actions.mu.Unlock()
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
 	if _, _, err := tool.Call(context.Background(), browseTestRun, json.RawMessage(`{"action":"open","url":"https://x.example/"}`)); err == nil {
 		t.Fatal("a lost admission answered as if it had worked")
 	}
 	select {
-	case <-admit.done:
+	case id := <-admit.closed:
+		if id != "sb-lost" {
+			t.Fatalf("closed %q, want the linked session", id)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the lost session was never closed")
 	}
 	admit.mu.Lock()
 	defer admit.mu.Unlock()
-	if len(admit.got) != 3 || admit.got[1].CallID != admit.got[0].CallID || admit.got[2].CallID == admit.got[0].CallID {
-		t.Fatalf("release sent %d requests with call IDs out of order", len(admit.got))
+	for _, req := range admit.got[1:] {
+		if !strings.Contains(string(req.Arguments), `"close"`) {
+			t.Fatalf("the release asked apid to admit %s", req.Arguments)
+		}
 	}
-	var args map[string]string
-	if err := json.Unmarshal(admit.got[2].Arguments, &args); err != nil || args["action"] != "close" || args["session_id"] != "sb-lost" {
-		t.Fatalf("the release sent %s", admit.got[2].Arguments)
+}
+
+// When apid never linked a session to the call (the request never reached
+// it), the release closes nothing and opens nothing.
+func TestAgentSessionCallLeavesAnUnadmittedOpenAlone(t *testing.T) {
+	admit := &lostOpenAdmitter{closed: make(chan string, 1)}
+	tool := &AgentToolBrowser{On: true, Apid: admit, Actions: &lostOpenActions{linked: map[string]string{}}, Poll: 10 * time.Millisecond}
+	if _, _, err := tool.Call(context.Background(), browseTestRun, json.RawMessage(`{"action":"open","url":"https://x.example/"}`)); err == nil {
+		t.Fatal("a failed admission answered as if it had worked")
+	}
+	select {
+	case id := <-admit.closed:
+		t.Fatalf("closed %q although apid admitted nothing", id)
+	case <-time.After(50 * time.Millisecond):
+	}
+	admit.mu.Lock()
+	defer admit.mu.Unlock()
+	if len(admit.got) != 1 {
+		t.Fatalf("apid was asked %d times; the release must not admit the open again", len(admit.got))
 	}
 }
 
@@ -97,5 +151,22 @@ func TestAgentSessionCallFollowsUpOnlyOpens(t *testing.T) {
 	if agentSessionOpens(json.RawMessage(`{"action":"click","session_id":"sb-1"}`)) || agentSessionOpens(json.RawMessage(`nope`)) ||
 		!agentSessionOpens(json.RawMessage(`{"action":"open","url":"https://x.example/"}`)) {
 		t.Fatal("agentSessionOpens misreads the action")
+	}
+}
+
+// A call the gateway let through on the seller's approval tells apid which
+// approval, so apid can check it again.
+func TestAgentToolCallCarriesItsApproval(t *testing.T) {
+	admit := &fakeAdmitter{call: api.AgentRunToolCall{SandboxID: "sb-1", Result: `{"closed":true}`}}
+	tool := &AgentToolBrowser{On: true, Apid: admit, Actions: &fakeActions{}, Poll: time.Millisecond}
+	ctx := withRunToolApproval(context.Background(), "55555555-5555-5555-5555-555555555555")
+	if _, _, err := tool.Call(ctx, browseTestRun, json.RawMessage(`{"action":"close","session_id":"sb-1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if len(admit.got) != 1 || admit.got[0].ApprovalID != "55555555-5555-5555-5555-555555555555" {
+		t.Fatalf("apid was sent %+v", admit.got)
+	}
+	if runToolApproval(context.Background()) != "" || withRunToolApproval(context.Background(), "") != context.Background() {
+		t.Fatal("a call without an approval carries one")
 	}
 }

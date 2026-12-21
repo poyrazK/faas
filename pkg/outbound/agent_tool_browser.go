@@ -23,6 +23,13 @@ type AgentToolActions interface {
 	RunSandboxAction(ctx context.Context, run AgentRunIdentity, sandboxID string, seq int) (end agenttools.ActionEnd, done bool, err error)
 }
 
+// AgentToolSessionLookup finds the session a run's opening call admitted.
+// AgentToolActions implementations that have it let the gateway close a
+// session whose open it admitted but whose answer it lost.
+type AgentToolSessionLookup interface {
+	RunSessionOfCall(ctx context.Context, run AgentRunIdentity, callID string) (sandboxID string, found bool, err error)
+}
+
 // AgentToolBrowser is the gateway's gregale_browser, as the agent tool
 // catalog declares it for the gateway.
 type AgentToolBrowser struct {

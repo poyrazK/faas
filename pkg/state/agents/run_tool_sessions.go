@@ -174,3 +174,35 @@ func (s *Store) RunSandboxAction(ctx context.Context, accountID, runID, sandboxI
 	}
 	return end, row.State == SandboxActionDone || SandboxTerminal(row.SessionState), nil
 }
+
+// RunSandboxSessionOfCall is the session a run's opening call admitted;
+// ErrNotFound when it admitted none. The capability gateway reads it to
+// close a session whose open it admitted but whose answer it lost.
+func (s *Store) RunSandboxSessionOfCall(ctx context.Context, accountID, runID, callID string) (string, error) {
+	if !isUUID(accountID) || !isUUID(runID) || callID == "" {
+		return "", ErrNotFound
+	}
+	id, err := s.q.RunSandboxSessionByCall(ctx, s.pool, sqlc.RunSandboxSessionByCallParams{RunID: runID, AccountID: accountID, CallID: callID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read run sandbox session: %w", err)
+	}
+	return id, nil
+}
+
+// RunToolCallApproved reports whether the seller approved approvalID for
+// the run's call of tool with arguments whose SHA-256 is one of sums (hex).
+// An ID that is no UUID is no approval.
+func (s *Store) RunToolCallApproved(ctx context.Context, accountID, runID, approvalID, tool string, sums []string) (bool, error) {
+	if !isUUID(accountID) || !isUUID(runID) || !isUUID(approvalID) || tool == "" || len(sums) == 0 {
+		return false, nil
+	}
+	ok, err := s.q.RunToolCallApproved(ctx, s.pool, sqlc.RunToolCallApprovedParams{ApprovalID: approvalID, RunID: runID,
+		AccountID: accountID, Tool: tool, ArgumentsSha256: sums})
+	if err != nil {
+		return false, fmt.Errorf("read run tool call approval: %w", err)
+	}
+	return ok, nil
+}

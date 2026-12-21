@@ -372,10 +372,11 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 					return g.chargeFailedCall(ctx, cr, tool.Name(), time.Now(), err)
 				}
 			}
-			refused, err := g.awaitApproval(ctx, cr, tool.Name(), req.Params.Arguments)
+			refused, approvalID, err := g.awaitApproval(ctx, cr, tool.Name(), req.Params.Arguments)
 			if err != nil || refused != nil {
 				return refused, err
 			}
+			ctx = withRunToolApproval(ctx, approvalID)
 		}
 		began := time.Now()
 		reserveCtx := ctx

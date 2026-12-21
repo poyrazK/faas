@@ -71,7 +71,7 @@ func (t *AgentToolBrowse) Call(ctx context.Context, run AgentRunIdentity, args j
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
 	}
-	admitted, problem, err := t.Apid.AdmitRunToolCall(ctx, api.AgentRunToolCallRequest{Tool: t.Name(), CallID: callID, Arguments: args,
+	admitted, problem, err := t.Apid.AdmitRunToolCall(ctx, api.AgentRunToolCallRequest{Tool: t.Name(), CallID: callID, Arguments: args, ApprovalID: runToolApproval(ctx),
 		Run: api.AgentRunToolCaller{AccountID: run.AccountID, RunID: run.RunID, LeaseToken: run.LeaseToken, TenantID: run.TenantID,
 			AgentID: run.AgentID, AgentVersion: run.AgentVersion}})
 	switch {

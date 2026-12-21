@@ -3,6 +3,8 @@ package agents_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -21,7 +23,15 @@ const (
 	runCallRun     = "22222222-2222-2222-2222-222222222222"
 	runCallLease   = "33333333-3333-3333-3333-333333333333"
 	runCallAgent   = "44444444-4444-4444-4444-444444444444"
+	// runCallApproval is an approval the seller gave for runCallBody's call.
+	runCallApproval = "55555555-5555-5555-5555-555555555555"
 )
+
+// runCallArgsSum is the hex SHA-256 of runCallBody's arguments.
+var runCallArgsSum = func() string {
+	sum := sha256.Sum256([]byte(`{"url":"https://example.com/","max_chars":500}`))
+	return hex.EncodeToString(sum[:])
+}()
 
 // fakeRunCalls is the run store: the policy of the one run that is running
 // under runCallLease.
@@ -31,6 +41,22 @@ type fakeRunCalls struct {
 	asked  []agentstore.RunCaller
 	// sessions are the sessions the run opened, with the tool of each.
 	sessions map[string]string
+	// approved are the approval IDs the seller approved, each with the
+	// tool and the arguments' sum it was asked for.
+	approved map[string][2]string
+}
+
+func (f *fakeRunCalls) RunToolCallApproved(_ context.Context, accountID, runID, approvalID, tool string, sums []string) (bool, error) {
+	got, ok := f.approved[approvalID]
+	if !ok || accountID != runCallAccount || runID != runCallRun || got[0] != tool {
+		return false, nil
+	}
+	for _, sum := range sums {
+		if sum == got[1] {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (f *fakeRunCalls) RunSandboxSessionTool(_ context.Context, accountID, runID, sandboxID string) (string, error) {
@@ -105,7 +131,8 @@ func TestRunCallAdmitsBrowse(t *testing.T) {
 	for _, mode := range []string{api.AgentCapabilityAllow, api.AgentCapabilityApprove} {
 		f := newRunCallFixture()
 		f.runs.policy.Tools[0].Mode = mode
-		w := f.post(runCallBody(nil))
+		f.runs.approved = map[string][2]string{runCallApproval: {"gregale_browse", runCallArgsSum}}
+		w := f.post(runCallBody(func(req *api.AgentRunToolCallRequest) { req.ApprovalID = runCallApproval }))
 		var got api.AgentRunToolCall
 		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || got.SandboxID != "sb-1" || got.Existing {
 			t.Fatalf("mode %s: %d %s", mode, w.Code, w.Body)
@@ -258,5 +285,31 @@ func TestRunCallFailures(t *testing.T) {
 	f.h.RunCalls = nil
 	if w := f.post(runCallBody(nil)); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("without a run store: %d %s", w.Code, w.Body)
+	}
+}
+
+// adr: 20261027090016 amendments 2 and 4 — apid admits a call to a tool the
+// version sets to approve only with the seller's approval of that call, so a
+// caller holding the run's lease cannot skip the hold at the gateway.
+func TestRunCallRequiresTheSellersApproval(t *testing.T) {
+	other := sha256.Sum256([]byte(`{"url":"https://elsewhere.example/"}`))
+	for name, tc := range map[string]struct {
+		approvalID string
+		approved   map[string][2]string
+	}{
+		"no approval":                 {},
+		"an unknown approval":         {approvalID: runCallApproval},
+		"an approval of another tool": {approvalID: runCallApproval, approved: map[string][2]string{runCallApproval: {"gregale_sandbox", runCallArgsSum}}},
+		"an approval of other arguments": {approvalID: runCallApproval,
+			approved: map[string][2]string{runCallApproval: {"gregale_browse", hex.EncodeToString(other[:])}}},
+		"an ID that is no UUID": {approvalID: "nope"},
+	} {
+		f := newRunCallFixture()
+		f.runs.policy.Tools[0].Mode = api.AgentCapabilityApprove
+		f.runs.approved = tc.approved
+		w := f.post(runCallBody(func(req *api.AgentRunToolCallRequest) { req.ApprovalID = tc.approvalID }))
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), api.CodeAgentToolDenied) || len(f.admitted) != 0 {
+			t.Errorf("%s: %d %s, admitted %d", name, w.Code, w.Body, len(f.admitted))
+		}
 	}
 }

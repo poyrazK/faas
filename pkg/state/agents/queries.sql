@@ -1989,11 +1989,28 @@ SELECT sb.state, coalesce(sb.outcome_code, '')::text AS outcome_code, coalesce(s
 SELECT sandbox_id::text AS sandbox_id FROM agent_run_sandbox_sessions
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND call_id=sqlc.arg(call_id)::text;
 
+-- name: RunToolCallApproved :one
+-- Whether the seller approved this call of a run: an approval of the run
+-- and tool, for these arguments, with an approve decision. apid checks it
+-- before admitting a call to a tool its version sets to approve
+-- (ADR-20261027090016 amendments 2 and 4), so the hold at the gateway is
+-- not the only guard.
+SELECT EXISTS (
+  SELECT 1 FROM agent_run_approvals a
+   JOIN agent_run_approval_decisions d ON d.approval_id=a.id AND d.account_id=a.account_id
+  WHERE a.id=sqlc.arg(approval_id)::text::uuid AND a.run_id=sqlc.arg(run_id)::text::uuid
+    AND a.account_id=sqlc.arg(account_id)::text::uuid AND a.tool=sqlc.arg(tool)::text
+    AND a.arguments_sha256 = ANY(sqlc.arg(arguments_sha256)::text[]) AND d.decision='approve'
+)::boolean AS approved;
+
 -- name: CountOpenRunSandboxSessions :one
 -- The sessions a run holds open through the gateway's tools, against
 -- AgentRunToolSessionsMax. The caller holds the account's admission lock.
+-- A session asked to close no longer counts: closing a claimed one only
+-- records the request, and closed_at is written once its agentd has torn
+-- the VM down, so counting it would refuse the run's next open meanwhile.
 SELECT count(*)::integer FROM agent_run_sandbox_sessions l JOIN sandbox_sessions sb ON sb.id=l.sandbox_id
- WHERE l.run_id=sqlc.arg(run_id)::text::uuid AND sb.closed_at IS NULL;
+ WHERE l.run_id=sqlc.arg(run_id)::text::uuid AND sb.closed_at IS NULL AND sb.close_requested_at IS NULL;
 
 -- name: InsertRunSandboxSession :execrows
 -- Links a session to the run that opened it while the run is still running
@@ -2047,7 +2064,7 @@ UPDATE sandbox_sessions sb SET state='closed', outcome_code='run_ended',
    OR EXISTS (SELECT 1 FROM agent_run_sandbox_sessions l JOIN agent_runs r ON r.id=l.run_id
             WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)));
 
--- name: RequestSandboxSessionsCloseOfEndedRuns :execrows
+-- name: RequestSandboxSessionsCloseOfEndedRuns :many
 -- A claimed session is its agentd's: this asks for the close, with the
 -- reason its end records, and the holder tears the VM down. A session a run
 -- opens is ephemeral and never pauses, so the live states are all it can be
@@ -2059,7 +2076,8 @@ UPDATE sandbox_sessions sb SET close_requested_at=now(), close_reason_code='run_
    EXISTS (SELECT 1 FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
             WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL))
    OR EXISTS (SELECT 1 FROM agent_run_sandbox_sessions l JOIN agent_runs r ON r.id=l.run_id
-            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)));
+            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)))
+RETURNING sb.id::text AS id;
 
 -- name: ListUndeliveredSandboxTaskCalls :many
 -- Ended gregale_browse tasks whose result apid has not yet published into

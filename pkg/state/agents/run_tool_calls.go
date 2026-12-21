@@ -133,8 +133,14 @@ func (s *Store) CloseEndedRunSandboxSessions(ctx context.Context) (closed, asked
 	if closed, err = s.q.CloseQueuedSandboxSessionsOfEndedRuns(ctx, s.pool); err != nil {
 		return 0, 0, fmt.Errorf("close queued sessions of ended runs: %w", err)
 	}
-	if asked, err = s.q.RequestSandboxSessionsCloseOfEndedRuns(ctx, s.pool); err != nil {
+	ids, err := s.q.RequestSandboxSessionsCloseOfEndedRuns(ctx, s.pool)
+	if err != nil {
 		return closed, 0, fmt.Errorf("ask sessions of ended runs to close: %w", err)
 	}
-	return closed, asked, nil
+	// Tell each holder at once, as every other close request does, rather
+	// than leave the VM running until its next lease renewal.
+	for _, id := range ids {
+		s.nudgeSandboxSession(ctx, id)
+	}
+	return closed, int64(len(ids)), nil
 }

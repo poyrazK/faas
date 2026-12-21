@@ -18,6 +18,8 @@ package agents
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -36,6 +38,9 @@ type RunCallStore interface {
 	// RunSandboxSessionTool is the tool that opened a run's session;
 	// ErrNotFound for a session the run did not open.
 	RunSandboxSessionTool(ctx context.Context, accountID, runID, sandboxID string) (string, error)
+	// RunToolCallApproved reports whether the seller approved approvalID
+	// for the run's call of tool with arguments hashing to one of sums.
+	RunToolCallApproved(ctx context.Context, accountID, runID, approvalID, tool string, sums []string) (bool, error)
 }
 
 // RunBrowseAdmitter admits a gregale_browse task for an agent run's call;
@@ -96,6 +101,9 @@ func (h *Handler) admitRunCall(ctx context.Context, acct state.Account, policy *
 		return api.AgentRunToolCall{}, api.ErrValidation(fmt.Sprintf("call_id must be 1-%d bytes (AgentRunToolCallIDMaxBytes)",
 			api.AgentRunToolCallIDMaxBytes))
 	}
+	if problem := h.requireRunCallApproval(ctx, acct, policy, run, tool.Name, req); problem != nil {
+		return api.AgentRunToolCall{}, problem
+	}
 	call := agentstore.RunToolCall{Run: run, CallID: req.CallID, Tool: tool.Name}
 	// Each tool of runCallTools has its case here.
 	switch tool.Name {
@@ -107,6 +115,48 @@ func (h *Handler) admitRunCall(ctx context.Context, acct state.Account, policy *
 		return h.admitRunDesktop(ctx, acct, req.Arguments, call)
 	}
 	return h.admitRunBrowse(ctx, acct, req.Arguments, call)
+}
+
+// requireRunCallApproval refuses a call to a tool the version sets to
+// approve unless the seller approved this call: the gateway holds such a
+// call for the decision, and apid checks the decision again, so a caller
+// holding the run's lease cannot skip it. Closing a session the run opened
+// needs no approval: it can only end what the run started.
+func (h *Handler) requireRunCallApproval(ctx context.Context, acct state.Account, policy *api.AgentCapabilityPolicy,
+	run agentstore.RunCaller, tool string, req api.AgentRunToolCallRequest) *api.Problem {
+	if policy.Mode(tool) != api.AgentCapabilityApprove || runCallCloses(req.Arguments) {
+		return nil
+	}
+	ok, err := h.RunCalls.RunToolCallApproved(ctx, run.AccountID, run.RunID, req.ApprovalID, tool, runCallArgumentSums(req.Arguments))
+	if err != nil {
+		return h.problem(acct, "agent_run.tool_call_approval", err)
+	}
+	if !ok {
+		return api.NewProblem(http.StatusForbidden, api.CodeAgentToolDenied, "Approval required",
+			fmt.Sprintf("the run's agent version needs the seller's approval for each %s call, and this call has none", tool))
+	}
+	return nil
+}
+
+// runCallCloses says the arguments are a session tool's close.
+func runCallCloses(raw json.RawMessage) bool {
+	var a struct {
+		Action string `json:"action"`
+	}
+	return json.Unmarshal(raw, &a) == nil && a.Action == "close"
+}
+
+// runCallArgumentSums are the hex SHA-256 sums an approval of these
+// arguments may carry: the gateway hashes the arguments the agent sent, and
+// sends "{}" in place of none.
+func runCallArgumentSums(raw json.RawMessage) []string {
+	sum := sha256.Sum256(raw)
+	sums := []string{hex.EncodeToString(sum[:])}
+	if string(raw) == "{}" {
+		empty := sha256.Sum256(nil)
+		sums = append(sums, hex.EncodeToString(empty[:]))
+	}
+	return sums
 }
 
 // runToolOff refuses a tool that is switched off on this control plane. It

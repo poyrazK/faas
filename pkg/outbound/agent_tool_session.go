@@ -61,12 +61,12 @@ func (c agentSessionCall) call(ctx context.Context, run AgentRunIdentity, args j
 		args = json.RawMessage(`{}`)
 	}
 	admitted, problem, err := c.apid.AdmitRunToolCall(ctx, api.AgentRunToolCallRequest{Tool: c.name, CallID: callID, Arguments: args,
-		Run: agentToolCaller(run)})
+		ApprovalID: runToolApproval(ctx), Run: agentToolCaller(run)})
 	if err != nil {
 		if !errors.Is(err, errApidNoRunCalls) && agentSessionOpens(args) {
 			// apid may have admitted the session although its answer was
 			// lost, and the run cannot name a session it was never told of.
-			go c.releaseLostOpen(context.WithoutCancel(ctx), run, callID, args)
+			go c.releaseLostOpen(context.WithoutCancel(ctx), run, callID)
 		}
 		if agentCallCancelled(ctx, err) {
 			return agentSessionOutcome{text: c.name + ": " + agentCallCancelledText, isError: true}, nil
@@ -100,7 +100,8 @@ func (c agentSessionCall) call(ctx context.Context, run AgentRunIdentity, args j
 	return agentSessionOutcome{admitted: admitted, end: &end}, nil
 }
 
-// agentLostOpenTimeout bounds the release of a session whose open was lost.
+// agentLostOpenTimeout bounds the search for a session whose open's answer
+// was lost: an admission apid is still committing has this long to appear.
 const agentLostOpenTimeout = 30 * time.Second
 
 // agentSessionOpens says args are a session tool's open.
@@ -113,24 +114,43 @@ func agentSessionOpens(args json.RawMessage) bool {
 
 // releaseLostOpen closes the session of an open whose admission failed on
 // the gateway's side, so it does not hold one of the run's session slots
-// (AgentRunToolSessionsMax) and bill until it idles out. Admission is
-// idempotent per call ID: asking again with the same ID names the session
-// apid admitted, which is then closed. It is best effort; the idle close
-// remains the backstop.
-func (c agentSessionCall) releaseLostOpen(ctx context.Context, run AgentRunIdentity, callID string, args json.RawMessage) {
-	ctx, cancel := context.WithTimeout(ctx, agentLostOpenTimeout)
-	defer cancel()
-	caller := agentToolCaller(run)
-	admitted, problem, err := c.apid.AdmitRunToolCall(ctx, api.AgentRunToolCallRequest{Tool: c.name, CallID: callID, Arguments: args, Run: caller})
-	if err != nil || problem != nil || admitted.SandboxID == "" {
+// (AgentRunToolSessionsMax) and bill until it idles out. It only reads
+// whether apid linked a session to the call: it never asks apid to admit
+// the open again, which would boot a session when the first attempt never
+// reached apid. It is best effort; the idle close remains the backstop.
+func (c agentSessionCall) releaseLostOpen(ctx context.Context, run AgentRunIdentity, callID string) {
+	lookup, ok := c.actions.(AgentToolSessionLookup)
+	if !ok {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, agentLostOpenTimeout)
+	defer cancel()
+	poll := c.poll
+	if poll <= 0 {
+		poll = time.Duration(api.AgentCapabilityResultPollMillis) * time.Millisecond
+	}
+	for {
+		id, found, err := lookup.RunSessionOfCall(ctx, run, callID)
+		if err == nil && found {
+			c.closeLostOpen(ctx, run, id)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(poll):
+		}
+	}
+}
+
+// closeLostOpen asks apid to close the run's session id.
+func (c agentSessionCall) closeLostOpen(ctx context.Context, run AgentRunIdentity, id string) {
 	closeID, err := newAgentToolCallID()
 	if err != nil {
 		return
 	}
-	closeArgs, _ := json.Marshal(map[string]string{"action": "close", "session_id": admitted.SandboxID})
-	_, _, _ = c.apid.AdmitRunToolCall(ctx, api.AgentRunToolCallRequest{Tool: c.name, CallID: closeID, Arguments: closeArgs, Run: caller})
+	args, _ := json.Marshal(map[string]string{"action": "close", "session_id": id})
+	_, _, _ = c.apid.AdmitRunToolCall(ctx, api.AgentRunToolCallRequest{Tool: c.name, CallID: closeID, Arguments: args, Run: agentToolCaller(run)})
 }
 
 // agentCallCancelledText is the answer to a call whose request went away.

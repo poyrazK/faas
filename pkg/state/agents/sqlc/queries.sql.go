@@ -2918,11 +2918,14 @@ func (q *Queries) CountLiveSandboxNamedVolumeAttachments(ctx context.Context, db
 
 const countOpenRunSandboxSessions = `-- name: CountOpenRunSandboxSessions :one
 SELECT count(*)::integer FROM agent_run_sandbox_sessions l JOIN sandbox_sessions sb ON sb.id=l.sandbox_id
- WHERE l.run_id=$1::text::uuid AND sb.closed_at IS NULL
+ WHERE l.run_id=$1::text::uuid AND sb.closed_at IS NULL AND sb.close_requested_at IS NULL
 `
 
 // The sessions a run holds open through the gateway's tools, against
 // AgentRunToolSessionsMax. The caller holds the account's admission lock.
+// A session asked to close no longer counts: closing a claimed one only
+// records the request, and closed_at is written once its agentd has torn
+// the VM down, so counting it would refuse the run's next open meanwhile.
 func (q *Queries) CountOpenRunSandboxSessions(ctx context.Context, db DBTX, runID string) (int32, error) {
 	row := db.QueryRow(ctx, countOpenRunSandboxSessions, runID)
 	var column_1 int32
@@ -15320,7 +15323,7 @@ func (q *Queries) RequestSandboxSessionsCloseByKey(ctx context.Context, db DBTX,
 	return items, nil
 }
 
-const requestSandboxSessionsCloseOfEndedRuns = `-- name: RequestSandboxSessionsCloseOfEndedRuns :execrows
+const requestSandboxSessionsCloseOfEndedRuns = `-- name: RequestSandboxSessionsCloseOfEndedRuns :many
 UPDATE sandbox_sessions sb SET close_requested_at=now(), close_reason_code='run_ended',
   close_reason_message='the agent run that opened this session ended', updated_at=now()
  WHERE sb.close_requested_at IS NULL AND sb.state IN ('starting','ready','frozen') AND (
@@ -15328,6 +15331,7 @@ UPDATE sandbox_sessions sb SET close_requested_at=now(), close_reason_code='run_
             WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL))
    OR EXISTS (SELECT 1 FROM agent_run_sandbox_sessions l JOIN agent_runs r ON r.id=l.run_id
             WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)))
+RETURNING sb.id::text AS id
 `
 
 // A claimed session is its agentd's: this asks for the close, with the
@@ -15335,12 +15339,24 @@ UPDATE sandbox_sessions sb SET close_requested_at=now(), close_reason_code='run_
 // opens is ephemeral and never pauses, so the live states are all it can be
 // in; they are also what sandbox_sessions_live_idx covers, which keeps this
 // pass off the ended sessions and off the links of runs long gone.
-func (q *Queries) RequestSandboxSessionsCloseOfEndedRuns(ctx context.Context, db DBTX) (int64, error) {
-	result, err := db.Exec(ctx, requestSandboxSessionsCloseOfEndedRuns)
+func (q *Queries) RequestSandboxSessionsCloseOfEndedRuns(ctx context.Context, db DBTX) ([]string, error) {
+	rows, err := db.Query(ctx, requestSandboxSessionsCloseOfEndedRuns)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const requestSandboxSnapshotDelete = `-- name: RequestSandboxSnapshotDelete :execrows
@@ -15810,6 +15826,42 @@ func (q *Queries) RunSandboxTaskCallByCall(ctx context.Context, db DBTX, arg Run
 	var sandbox_id string
 	err := row.Scan(&sandbox_id)
 	return sandbox_id, err
+}
+
+const runToolCallApproved = `-- name: RunToolCallApproved :one
+SELECT EXISTS (
+  SELECT 1 FROM agent_run_approvals a
+   JOIN agent_run_approval_decisions d ON d.approval_id=a.id AND d.account_id=a.account_id
+  WHERE a.id=$1::text::uuid AND a.run_id=$2::text::uuid
+    AND a.account_id=$3::text::uuid AND a.tool=$4::text
+    AND a.arguments_sha256 = ANY($5::text[]) AND d.decision='approve'
+)::boolean AS approved
+`
+
+type RunToolCallApprovedParams struct {
+	ApprovalID      string
+	RunID           string
+	AccountID       string
+	Tool            string
+	ArgumentsSha256 []string
+}
+
+// Whether the seller approved this call of a run: an approval of the run
+// and tool, for these arguments, with an approve decision. apid checks it
+// before admitting a call to a tool its version sets to approve
+// (ADR-20261027090016 amendments 2 and 4), so the hold at the gateway is
+// not the only guard.
+func (q *Queries) RunToolCallApproved(ctx context.Context, db DBTX, arg RunToolCallApprovedParams) (bool, error) {
+	row := db.QueryRow(ctx, runToolCallApproved,
+		arg.ApprovalID,
+		arg.RunID,
+		arg.AccountID,
+		arg.Tool,
+		arg.ArgumentsSha256,
+	)
+	var approved bool
+	err := row.Scan(&approved)
+	return approved, err
 }
 
 const sandboxActionByCall = `-- name: SandboxActionByCall :one

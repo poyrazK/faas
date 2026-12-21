@@ -308,6 +308,10 @@ type AgentRunToolCallRequest struct {
 	// with the same ID finds what the first attempt admitted.
 	CallID    string          `json:"call_id"`
 	Arguments json.RawMessage `json:"arguments"`
+	// ApprovalID is the seller's approval the gateway held the call for,
+	// when the version sets the tool to approve. apid admits such a call
+	// only with an approved approval of this run, tool and arguments.
+	ApprovalID string `json:"approval_id,omitempty"`
 }
 
 // AgentRunToolCaller is the run a gateway call belongs to, as the gateway
