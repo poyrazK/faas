@@ -6316,7 +6316,7 @@ var cliCommands = []cliCommand{
 		// (pkg/productcap/catalog.json) keeps it out of customer discovery.
 		Name:    "agents",
 		DocSlug: "agents",
-		Short:   "Answer hosted agent questions, decide run approvals and manage missions",
+		Short:   "Answer agent questions, decide run approvals and manage missions",
 		Subcommands: []cliSub{
 			{Name: "inputs", Short: "Respond to questions from hosted agents", Subcommands: []cliSub{
 				{Name: subList, Short: "List pending questions, earliest deadline first",
