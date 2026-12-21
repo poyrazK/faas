@@ -352,8 +352,10 @@ func TestA2AOutbound(t *testing.T) {
 	mission(t, f.call(t, "lead", "start_mission", "m", map[string]any{"budget_cents": 100, "title": "Outside research"}), "open")
 	outside := map[string]any{"agent": "a2a:pricey", "task": "Find papers"}
 	handoffID(t, f.call(t, "lead", "handoff", "m1", outside), "pending")
-	if text := f.call(t, "lead", "handoff", "m2", outside); !strings.HasPrefix(text, "mission_budget_reached") {
-		t.Fatalf("second estimate over the budget: %s", text)
+	// Over the budget the call waits for a person (slice 1d).
+	f.call(t, "lead", "handoff", "m2", outside)
+	if text := f.resultFor(t, "m2"); text != "" {
+		t.Fatalf("second estimate over the budget was answered, want it parked: %s", text)
 	}
 }
 

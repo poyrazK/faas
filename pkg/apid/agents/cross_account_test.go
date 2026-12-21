@@ -467,8 +467,10 @@ func TestCrossAccountPaidSkills(t *testing.T) {
 	}
 	mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"title": "Audit", "budget_cents": 800}), "open")
 	handoffID(t, f.call(t, "root", "handoff", "m1", review), "pending")
-	if text := f.call(t, "root", "handoff", "m2", review); !strings.Contains(text, agentstore.MissionBudgetReached) {
-		t.Fatalf("a paid handoff over the mission budget: %s", text)
+	// Over the budget the call waits for a person (slice 1d).
+	f.call(t, "root", "handoff", "m2", review)
+	if text := f.resultFor(t, "m2"); text != "" {
+		t.Fatalf("a paid handoff over the mission budget was answered, want it parked: %s", text)
 	}
 	if text := f.call(t, "root", "get_mission", "view", map[string]any{}); !strings.Contains(text, `"spent_cents":500`) {
 		t.Fatalf("mission spend omits the reserved price: %s", text)
