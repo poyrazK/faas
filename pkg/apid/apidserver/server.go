@@ -4476,6 +4476,11 @@ func (s *server) handler() http.Handler {
 		CountStatuses: []int{http.StatusNotFound},
 	})(s.agentToolInvokeRoute()))
 	mux.HandleFunc("POST /v1/agent-tools/close_thread", s.closeAgentToolThread)
+	// ADR-20261027090016 amendment 4: the capability gateway admits an agent
+	// run's tool call. Host-to-host: the run's lease backs it, and any other
+	// caller gets the 404 of an unknown route.
+	mux.Handle("POST /v1/agent-tools/run-calls", s.agentRunToolRoute(s.agentRunToolCall))         // api.AgentRunToolCallsPath; a literal for the route inventory
+	mux.Handle("POST /v1/agent-tools/run-screenshots", s.agentRunToolRoute(s.agentRunScreenshot)) // api.AgentRunScreenshotsPath; likewise
 	mux.HandleFunc("GET /v1/jobs/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getJob))))
 	mux.HandleFunc("PATCH /v1/jobs/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateJob))))
 	mux.HandleFunc("PATCH /v1/jobs/{name}/labels", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateJobLabels))))
@@ -4841,6 +4846,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/projects", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.projectApplySubmission)))))
 	s.registerOrganizationProjectRoutes(mux)
 	s.registerSecretGroupRoutes(mux)
+	s.registerSecretSyncRoutes(mux)
 	s.registerSecretRotationRoutes(mux)
 	mux.HandleFunc("GET /v1/projects", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listProjects))))
 	mux.HandleFunc("POST /v1/projects/{slug}/release-secrets", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.stageProjectReleaseSecrets))))

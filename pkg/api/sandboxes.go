@@ -1191,6 +1191,11 @@ type Sandbox struct {
 	Credentials []SandboxCredentialView `json:"credentials,omitempty"`
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool `json:"docker,omitempty"`
+	// Record says the browser session is recorded (ADR-20261201081510 §2),
+	// and MaxActions is its own action cap (ADR-20261203195815 §4), absent
+	// for the plan's.
+	Record     bool `json:"record,omitempty"`
+	MaxActions int  `json:"max_actions,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a

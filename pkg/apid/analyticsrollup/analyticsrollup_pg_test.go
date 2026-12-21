@@ -148,3 +148,102 @@ func TestRollupReadsGroupFoldAndSplitByHour(t *testing.T) {
 		t.Fatal("rollups cover an app that has none")
 	}
 }
+
+// A status filter keeps the route rows with those statuses in both tiers,
+// for route and status groups and for the hourly series.
+func TestRollupReadsFilterByStatus(t *testing.T) {
+	ctx := t.Context()
+	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	store := state.NewPgStore(pool)
+	account, err := store.CreateAccount(ctx, "rollup-status@example.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "rollup-status"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appID, accountID := uuid.MustParse(app.ID), uuid.MustParse(account.ID)
+	deployment := uuid.New()
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-3 * time.Hour)
+	row := func(minute time.Time, kind, dimension, method string, status int16, requests int64) state.RequestAnalyticsRollup {
+		r := state.RequestAnalyticsRollup{
+			AppID: appID, AccountID: accountID, DeploymentID: deployment, BucketStart: minute,
+			DimensionKind: kind, Dimension: dimension, Method: method, Status: status,
+			Requests: requests, RequestTimeMS: requests, LatencyMaxMS: int32(api.RequestAnalyticsLatencyBoundsMS[0]),
+		}
+		if status >= 400 {
+			r.ErrorRequests = requests
+		}
+		r.LatencyHist[0] = requests
+		return r
+	}
+	rows := []state.RequestAnalyticsRollup{
+		row(hour.Add(5*time.Minute), "route", "GET /a", "GET", 200, 50),
+		row(hour.Add(5*time.Minute), "route", "GET /a", "GET", 500, 7),
+		row(hour.Add(6*time.Minute), "route", "GET /a", "GET", 404, 3),
+		row(hour.Add(6*time.Minute), "route", "GET /b", "GET", 503, 2),
+		row(hour.Add(time.Hour+time.Minute), "route", "GET /b", "GET", 500, 4),
+		row(hour.Add(5*time.Minute), "country", "DE", "", 0, 66),
+	}
+	if err := store.AddRequestAnalyticsRollups(ctx, rows, []state.RequestAnalyticsCoverage{{AppID: appID, CoveredSince: hour}}); err != nil {
+		t.Fatal(err)
+	}
+	q := analyticsrollup.Query{AppID: app.ID, AccountID: account.ID, From: hour, Until: hour.Add(3 * time.Hour), GroupBy: "route", Limit: 10}
+	requests := func(groups []analyticsrollup.Group) map[string]int64 {
+		out := map[string]int64{}
+		for _, g := range groups {
+			out[g.Dimension] += g.Requests
+		}
+		return out
+	}
+	cases := []struct {
+		name     string
+		groupBy  string
+		min, max int32
+		want     map[string]int64
+	}{
+		{"no filter", "route", 0, 0, map[string]int64{"GET /a": 60, "GET /b": 6}},
+		{"5xx by route", "route", 500, 599, map[string]int64{"GET /a": 7, "GET /b": 6}},
+		{"one code by route", "route", 500, 500, map[string]int64{"GET /a": 7, "GET /b": 4}},
+		{"4xx by route", "route", 400, 499, map[string]int64{"GET /a": 3}},
+		{"5xx by status", "status", 500, 599, map[string]int64{"500": 11, "503": 2}},
+		{"3xx has none", "route", 300, 399, map[string]int64{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := q
+			q.GroupBy, q.StatusMin, q.StatusMax = tc.groupBy, tc.min, tc.max
+			groups, err := analyticsrollup.Read(ctx, store, q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := requests(groups)
+			if len(got) != len(tc.want) {
+				t.Fatalf("groups = %v, want %v", got, tc.want)
+			}
+			for k, v := range tc.want {
+				if got[k] != v {
+					t.Fatalf("groups = %v, want %v", got, tc.want)
+				}
+			}
+		})
+	}
+
+	// The hourly series of 5xx: 9 in the first hour, 4 in the second.
+	q.StatusMin, q.StatusMax, q.Hourly, q.Limit = 500, 599, true, 0
+	groups, err := analyticsrollup.Read(ctx, store, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	series := analyticsrollup.Timeseries(groups, q.From, q.Until, time.Hour)
+	if len(series) != 3 || series[0].Requests != 9 || series[0].ErrorRequests != 9 || series[1].Requests != 4 || series[2].Requests != 0 {
+		t.Fatalf("5xx series = %+v", series)
+	}
+	if total := analyticsrollup.Summary(groups); total.Requests != 13 || total.ErrorRequests != 13 {
+		t.Fatalf("5xx total = %+v", total)
+	}
+}

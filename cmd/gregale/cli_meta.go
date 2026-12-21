@@ -5784,6 +5784,36 @@ var cliCommands = []cliCommand{
 				{Name: "restart", Short: "restart the app, or the group's linked apps, after importing", Bool: true},
 				{Name: "dry-run", Short: "show what would be created, skipped or overwritten", Bool: true},
 			}},
+			{Name: "sync", Short: "Keep an app's, project environment's or secret group's secrets in sync with a Doppler config", Notes: []string{
+				"Gregale reads the config every few minutes with a Doppler service token you give it, sealed at rest, and applies changes as one config change.",
+				"Synced keys change only in Doppler: setting, unsetting or rotating one in Gregale is refused until you detach it.",
+				"Changed values apply at the next cold wake unless the sync was created with --restart-on-change.",
+			}, Subcommands: []cliSub{
+				{Name: "create", Short: "Create a sync and run it once; the service token is read from stdin", Positionals: []string{"<source>"},
+					Notes:    []string{"Keys the app already has are skipped and named unless --adopt.", "A run that would remove most of the sync's keys is held until `env sync run <id> --confirm-removals`."},
+					Examples: []string{"doppler configs tokens create gregale --project shop --config prd --plain | gregale env sync create doppler:shop/prd --app my-api --dry-run", "doppler configs tokens create gregale --project shop --config prd --plain | gregale env sync create doppler:shop/prd --app my-api --env production --adopt"},
+					Flags: []cliFlag{
+						{Name: "app", Short: "app slug (defaults to linked context)", Value: "slug"},
+						{Name: "scope", Short: "env scope (defaults to linked project environment)", Value: "SCOPE"},
+						{Name: "project-env", Short: "sync into a project environment: <project>/<environment>", Value: "PROJECT/ENV"},
+						{Name: "secret-group", Short: "sync into a personal secret group", Value: "NAME"},
+						{Name: "only", Short: "sync just these comma-separated keys (after --prefix)", Value: "KEYS"},
+						{Name: "prefix", Short: "prepend this to every synced key", Value: "PREFIX"},
+						{Name: "adopt", Short: "take over keys the app already has (old values stay in history)", Bool: true},
+						{Name: "restart-on-change", Short: "restart the scope's workloads (or the group's linked apps) after a run that changed a value", Bool: true},
+						{Name: "dry-run", Short: "show the first run's plan without creating the sync", Bool: true},
+					}},
+				{Name: "list", Short: "List your secret syncs and their status"},
+				{Name: "get", Short: "Show one sync: status, keys and the last run", Positionals: []string{"<id>"}},
+				{Name: "run", Short: "Run a sync now", Positionals: []string{"<id>"}, Flags: []cliFlag{
+					{Name: "confirm-removals", Short: "apply a run held because it removes most of the sync's keys", Bool: true},
+				}},
+				{Name: "set-token", Short: "Replace a sync's service token (read from stdin) and re-enable it", Positionals: []string{"<id>"}},
+				{Name: "detach", Short: "Stop syncing one key; its value stays as an ordinary secret", Positionals: []string{"<id>"}, Flags: []cliFlag{
+					{Name: "key", Short: "key to stop syncing", Value: "KEY", Req: true},
+				}},
+				{Name: "delete", Short: "Delete a sync; its keys keep their values as ordinary secrets", Positionals: []string{"<id>"}},
+			}},
 			{Name: "diff", Short: "Render the env-diff matrix (presence / value-equality across scopes)", Examples: []string{"gregale env diff --app my-api", "gregale env diff --app my-api --json"}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug (defaults to linked context)", Value: "slug"},
 			}},
@@ -6391,7 +6421,7 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"The link carries a short-lived token; give it to the person who should watch, not to a model."},
 				Flags:    []cliFlag{{Name: "control", Short: "let the person take over; agent actions are refused while they hold it", Bool: true}},
 				Examples: []string{"gregale sandbox browser watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --control"}},
-			{Name: "profiles", Short: "List, create or delete saved browser profiles", Subcommands: []cliSub{
+			{Name: "profiles", Short: "List, create or remove (rm) saved browser profiles", Subcommands: []cliSub{
 				{Name: subList, Short: "List saved browser profiles and the session holding each",
 					Flags: []cliFlag{{Name: "org", Short: "an organization's profiles", Value: "ORG"}}},
 				{Name: subCreate, Short: "Create an organization's empty profile (owners and admins)", Positionals: []string{"<name>"},
@@ -6401,7 +6431,7 @@ var cliCommands = []cliCommand{
 					Flags: []cliFlag{{Name: "org", Short: "an organization's profile", Value: "ORG"}}},
 			}},
 			// ADR-20261201081510: browser session recordings.
-			{Name: "recordings", Short: "List, show, download or delete browser session recordings", Subcommands: []cliSub{
+			{Name: "recordings", Short: "List, get, download or remove (rm) browser session recordings", Subcommands: []cliSub{
 				{Name: subList, Short: "List recordings, newest first",
 					Flags: []cliFlag{{Name: "before", Short: "list recordings started before a page's next", Value: "NEXT"}}},
 				{Name: subGet, Short: "Show a session's recording and its replay link", Positionals: []string{"<sandbox-id>"}},
@@ -6521,7 +6551,9 @@ var cliCommands = []cliCommand{
 			{Name: "act", Short: "Run one action on a browser session's page and print the page it left", Positionals: []string{"<sandbox-id>", "<kind>"},
 				Notes: []string{"Kinds: navigate, click, type, press, scroll, back, snapshot, select, hover, wait, upload, tab_open, tab_switch, tab_close, drag and check.",
 					"Name an element with --ref from the last snapshot, or with --selector (its first rendered match) for one the snapshot did not number.",
-					"Refs change with every action; take a snapshot before using one."},
+					"Refs change with every action; take a snapshot before using one.",
+					"The snapshot includes same-origin iframes, and both refs and --selector reach into them (the top page is searched first).",
+					"wait exits 1 when its condition was not met. A page that did not load fails with page_load_failed: 502 for network errors worth a retry, otherwise 422."},
 				Flags: []cliFlag{
 					{Name: "ref", Short: "the element's ref, from the last snapshot", Value: "N"},
 					{Name: "selector", Short: "a CSS selector naming the element in place of --ref; or what --wait-for selector waits for", Value: "CSS"},
@@ -7311,6 +7343,7 @@ var cliCommands = []cliCommand{
 			{Name: "since", Short: "lookback window", Value: "WINDOW"},
 			{Name: "until", Short: "exclusive RFC3339 end", Value: "TIMESTAMP"},
 			{Name: "by", Short: "grouping dimension", Value: "DIMENSION", ClosedSet: []string{"route", "country", "referrer_host", "ua_family", "status", "consumer_id"}},
+			{Name: "status", Short: "only requests answered with this status code or class, such as 404 or 5xx (with --by route or status)", Value: "STATUS"},
 			{Name: "range", Short: "lookback window; same as --since (gregale metric --range)", Value: "WINDOW"},
 		},
 		Positionals: []string{"[<slug>]"},
@@ -8203,6 +8236,7 @@ var cliCommands = []cliCommand{
 				{Name: "monthly-caps", Value: "requests=N[,anonymous=N]|off", Short: "monthly owner caps; reached caps answer 429 until the next UTC month"},
 				{Name: "aggregates", Value: "on|off", Short: "aggregate queries; on also enables the SQL deadline", ClosedSet: []string{"on", "off"}},
 				{Name: "query-shapes", Value: "on|off", Short: "log query shapes for data-api insights (on for new Data APIs)", ClosedSet: []string{"on", "off"}},
+				{Name: "engine-batching", Value: "on|off", Short: "send each request's database transaction in one round trip (on unless turned off)", ClosedSet: []string{"on", "off"}},
 				{Name: "pool", Value: "N|default", Short: "engine connections per instance, 1 to 8 (default 2)"},
 				{Name: "server-key-concurrency", Value: "N|default", Short: "admission slots server keys may hold together (default: all but one)"},
 				{Name: "server-key-rate-limit", Value: "N[,burst=M]|off", Short: "requests per second per server key; refusals answer 429"},

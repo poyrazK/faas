@@ -198,6 +198,10 @@ func (s *MemoryStore) ReleaseCutover(_ context.Context, claim Cutover, code stri
 	}
 	c.LeaseToken = ""
 	c.LeaseUntil = time.Time{}
+	// As ReleaseManagedPostgresCutover: count refusals in a row.
+	if code == CutoverCodeCredentialRefused && c.LastErrorCode != CutoverCodeCredentialRefused {
+		c.AttemptCount = 1
+	}
 	c.LastErrorCode = code
 	c.RetryAt = retry
 	c.UpdatedAt = now

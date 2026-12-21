@@ -72,9 +72,12 @@ type FirstGitPreview struct {
 	DeploymentState    string                         `json:"deployment_status,omitempty"`
 	Verification       *DeploymentResponseCheckResult `json:"verification,omitempty"`
 	Proof              *PreviewVerificationResponse   `json:"proof,omitempty"`
-	AutomaticPreviews  bool                           `json:"automatic_previews,omitempty"`
-	RepositoryPreviews bool                           `json:"repository_previews,omitempty"`
-	Verified           bool                           `json:"verified"`
+	// VerificationCheckedAt is when the probe in Verification ran. Proof keeps
+	// its own CheckedAt, so the saved proof and the latest probe stay apart.
+	VerificationCheckedAt *time.Time `json:"verification_checked_at,omitempty"`
+	AutomaticPreviews     bool       `json:"automatic_previews,omitempty"`
+	RepositoryPreviews    bool       `json:"repository_previews,omitempty"`
+	Verified              bool       `json:"verified"`
 }
 
 // FirstGitProductionStage identifies the verified preview that supplies the
@@ -179,6 +182,43 @@ func (v FirstGitPreview) HasExactPreviewProof() bool {
 			proof.HTTPStatus >= 200 && proof.HTTPStatus < 300
 	}
 	return v.Verification != nil
+}
+
+// ResponseEvidence describes the saved proof and the latest probe as
+// separate lines, so a later failed check never reads as the saved proof and
+// a saved proof never hides a failing app.
+func (v FirstGitPreview) ResponseEvidence() []string {
+	var lines []string
+	proof, check := v.Proof, v.Verification
+	if proof != nil {
+		verb := "Checked"
+		if proof.Verified {
+			verb = "Verified"
+		}
+		lines = append(lines, fmt.Sprintf("%s at %s: GET %s returned HTTP %d from deployment %s",
+			verb, proof.CheckedAt.UTC().Format(time.RFC3339), proof.CheckedPath, proof.HTTPStatus, proof.DeploymentID))
+	}
+	if check == nil || proof != nil && sameResponseCheck(*proof, *check, v.VerificationCheckedAt) {
+		return lines
+	}
+	when := "Last checked"
+	if v.VerificationCheckedAt != nil {
+		when += " at " + v.VerificationCheckedAt.UTC().Format(time.RFC3339)
+	}
+	return append(lines, fmt.Sprintf("%s: GET %s returned HTTP %d from deployment %s", when, v.CheckPath, check.HTTPStatus, check.DeploymentID))
+}
+
+// sameResponseCheck reports whether the saved proof was recorded by the probe
+// in Verification, which then needs no second line.
+func sameResponseCheck(proof PreviewVerificationResponse, check DeploymentResponseCheckResult, checkedAt *time.Time) bool {
+	if proof.HTTPStatus != check.HTTPStatus || proof.DeploymentID != check.DeploymentID {
+		return false
+	}
+	if checkedAt == nil {
+		return true
+	}
+	gap := checkedAt.Sub(proof.CheckedAt)
+	return gap < time.Minute && gap > -time.Minute
 }
 
 // FirstGitPreviewList contains the most recent signed reviews for this account.

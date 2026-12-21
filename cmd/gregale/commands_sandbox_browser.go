@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -119,9 +120,14 @@ func cmdSandboxBrowserProfiles(args []string) int {
 // browserProfileOrgArgs reads profiles' --org: the organization whose
 // profiles a command manages (ADR-20261203195815 §3), or "" for your own.
 func browserProfileOrgArgs(name string, args []string) (string, []string, bool) {
-	flags, positional := splitArgsForFlags(args)
+	flags, positional := splitArgsForFlags(args, "yes")
 	fs := newFlagSet(name, flag.ContinueOnError)
 	org := fs.String("org", "", "the organization whose browser profiles to manage")
+	// rm asks nothing; --yes is taken, as every other delete takes it, so a
+	// script that passes it does not fail.
+	if strings.HasSuffix(name, " rm") {
+		_ = fs.Bool("yes", false, "confirm without prompting (rm never prompts)")
+	}
 	if err := fs.Parse(flags); err != nil || rejectUnexpectedFlagArgs(fs) {
 		return "", nil, false
 	}

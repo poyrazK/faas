@@ -14,7 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const analyticsCmdUsage = "usage: gregale metric requests [<slug>] [--since 24h] [--until RFC3339] [--by route|country|referrer_host|ua_family|status|consumer_id]"
+const analyticsCmdUsage = "usage: gregale metric requests [<slug>] [--since 24h] [--until RFC3339] [--by route|country|referrer_host|ua_family|status|consumer_id] [--status 404|4xx|5xx]"
 const analyticsCmdDocsTopic = "analytics"
 
 var analyticsGroupBys = map[string]struct{}{
@@ -24,7 +24,7 @@ var analyticsGroupBys = map[string]struct{}{
 // analyticsValueFlags are the command's flags that take a value, so the
 // argument after one is never mistaken for the slug.
 var analyticsValueFlags = map[string]struct{}{
-	"since": {}, "until": {}, "by": {}, "app": {}, "range": {},
+	"since": {}, "until": {}, "by": {}, "app": {}, "range": {}, "status": {},
 }
 
 func cmdAnalytics(args []string) int {
@@ -32,6 +32,7 @@ func cmdAnalytics(args []string) int {
 	since := fs.String("since", "24h", "lookback window (for example 24h or 7d)")
 	until := fs.String("until", "", "exclusive RFC3339 end timestamp")
 	by := fs.String("by", "route", "grouping dimension")
+	status := fs.String("status", "", "only requests answered with this status code or class (404, 4xx, 5xx)")
 	app := fs.String("app", "", appSlugFlagUsage)
 	// `gregale metric requests` runs this command, and the metric noun's
 	// help names --range for every view: accept it as the lookback window.
@@ -70,7 +71,7 @@ func cmdAnalytics(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	response, err := client.GetAppRequestAnalyticsOpts(context.Background(), slug, api.AppRequestAnalyticsOptions{
-		Since: *since, Until: *until, GroupBy: *by,
+		Since: *since, Until: *until, GroupBy: *by, Status: *status,
 	})
 	if err != nil {
 		return printErr("Could not fetch analytics", err)
@@ -126,7 +127,11 @@ func renderRequestAnalytics(w io.Writer, response api.RequestAnalyticsResponse) 
 	} else if !*response.TelemetryComplete {
 		_, _ = fmt.Fprintln(w, "Telemetry:  incomplete; totals may be missing requests")
 	}
-	if len(response.Omitted) > 0 {
+	if response.Status != "" {
+		// A filtered answer leaves the per-route detail out by design, so it
+		// is not listed as unavailable.
+		_, _ = fmt.Fprintf(w, "Status:     %s only\n", response.Status)
+	} else if len(response.Omitted) > 0 {
 		_, _ = fmt.Fprintf(w, "Unavailable: %s\n", strings.ReplaceAll(strings.Join(response.Omitted, ", "), "_", " "))
 	}
 	for _, gap := range response.TelemetryGaps {

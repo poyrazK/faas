@@ -290,6 +290,9 @@ var registry = []Spec{
 		cols("managed_realtime_push_devices", "sealed"),
 		cols("managed_realtime_push_providers", "sealed"),
 		cols("mcp_readiness_pagerduty_acknowledgements", "signing_secret_sealed"),
+		// apid opens a secret sync's provider token to read the provider and its
+		// webhook secret to verify deliveries (ADR-20261218082208).
+		cols("secret_syncs", "token_sealed", "webhook_secret_sealed"),
 		cols("product_control_email_deliveries", "recipient_sealed", "unsubscribe_sealed"),
 		cols("product_control_email_subscriptions", "grant_sealed", "pause_recipient_sealed"),
 		cols("project_environment_clone_checkpoint_pg_connection_values", "ciphertext"),

@@ -61,6 +61,9 @@ class RequestAnalyticsTimeseriesResponse:
     """Whole-window totals for the selected route and method. Percentiles are computed over the combined request
     population."""
     group_by: RequestAnalyticsTimeseriesResponseGroupBy | Unset = UNSET
+    status: str | Unset = UNSET
+    """The `status` filter the series was read with (a code or a class); absent when the series counts every
+    status."""
     series: list[RequestAnalyticsTimeseriesSeries] | Unset = UNSET
     telemetry_complete: bool | Unset = UNSET
     """Same as on the analytics overview: true when every gateway delivered the series window, judged up to two
@@ -103,6 +106,8 @@ class RequestAnalyticsTimeseriesResponse:
         if not isinstance(self.group_by, Unset):
             group_by = self.group_by
 
+        status = self.status
+
         series: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.series, Unset):
             series = []
@@ -141,6 +146,8 @@ class RequestAnalyticsTimeseriesResponse:
             field_dict["window_totals"] = window_totals
         if group_by is not UNSET:
             field_dict["group_by"] = group_by
+        if status is not UNSET:
+            field_dict["status"] = status
         if series is not UNSET:
             field_dict["series"] = series
         if telemetry_complete is not UNSET:
@@ -201,6 +208,8 @@ class RequestAnalyticsTimeseriesResponse:
         else:
             group_by = check_request_analytics_timeseries_response_group_by(_group_by)
 
+        status = d.pop("status", UNSET)
+
         _series = d.pop("series", UNSET)
         series: list[RequestAnalyticsTimeseriesSeries] | Unset = UNSET
         if _series is not UNSET:
@@ -234,6 +243,7 @@ class RequestAnalyticsTimeseriesResponse:
             method=method,
             window_totals=window_totals,
             group_by=group_by,
+            status=status,
             series=series,
             telemetry_complete=telemetry_complete,
             telemetry_gaps=telemetry_gaps,

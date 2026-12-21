@@ -347,9 +347,28 @@ in three parts, each measured against the run without them (eval below).
    tab, the next field, enter), and says the screen comes back after the
    turn's last action, so it calls `screenshot` only to look without acting.
 
-Switches, both off by default: agentd `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS`
+Switches, both off by default (part 3 and its switch removed by amendment 2): agentd `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS`
 (parts 1 and 2), outboundd `FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUN_STEPS` (part
 3). Turn agentd's on first: a prompt promising the screen with agentd not
 sending it costs the model a `screenshot` turn, nothing worse. No API, row or
 billing changes: `desktop_steps` rows count against the session's action cap
 as one action each.
+
+## Amendment 2 (2026-12-20): the batch prompt is removed
+
+Amendment 1's eval ran on the EC2 test host (7 tasks of
+`desktop_tasks.json`, `claude-sonnet-5-5`, one run each):
+
+| Arm | Success | Model calls | Actions | Cost | Agent time |
+|---|---|---|---|---|---|
+| neither part | 6/7 | 10.3 | 26.9 | $0.026 | 39 s |
+| parts 1–2 (grouping) | 7/7 | 9.1 | 16.1 | $0.020 | 34 s |
+| parts 1–3 (grouping + prompt) | 7/7 | 9.0 | 15.6 | $0.021 | 34 s |
+
+Grouping cut the platform actions per task by about 28% (most of the model
+calls, cost and time gap is the one task that failed without it). The prompt
+of part 3 changed nothing over grouping alone, so it is removed with its
+outboundd switch `FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUN_STEPS` (never set in a
+deployment) and the eval's `run-batch` variant. The prompt stays §3's, and
+agentd still returns the screen after a turn's last action (part 2). Parts 1
+and 2 stay behind agentd's `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS`.
