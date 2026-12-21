@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/apid/registrycreds"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/reposcan"
@@ -73,6 +74,21 @@ func (s *server) configureSandboxGroupCredentials(ctx context.Context, getenv fu
 		return err
 	}
 	s.sandboxGroupSealer.Store(&sealer)
+	return nil
+}
+
+// configureA2ACredentials dials secretd with the a2a-credentials leaf
+// (ADR-20261218143724 amendment 14). Without it, outside agents whose
+// credential is a secret group value refuse their tasks.
+func (s *server) configureA2ACredentials(ctx context.Context, getenv func(string) string) error {
+	open, err := agents.DialA2ACredentials(ctx, agents.A2ACredentialsConfig{
+		Target: getenv("FAAS_APID_SECRETD_TARGET"), CertPath: getenv("FAAS_APID_A2A_CREDENTIALS_TLS_CERT_PATH"),
+		KeyPath: getenv("FAAS_APID_A2A_CREDENTIALS_TLS_KEY_PATH"), CAPath: getenv("FAAS_APID_SECRETD_TLS_CA_PATH"),
+	})
+	if err != nil || open == nil {
+		return err
+	}
+	s.a2aCredentialOpener.Store(&open)
 	return nil
 }
 

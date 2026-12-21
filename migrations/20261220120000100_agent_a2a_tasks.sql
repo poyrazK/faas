@@ -45,12 +45,19 @@ CREATE TABLE IF NOT EXISTS agent_a2a_remotes (
     client_id text NOT NULL DEFAULT '' CHECK (char_length(client_id) <= 512),
     scopes text NOT NULL DEFAULT '' CHECK (char_length(scopes) <= 1024),
     credential bytea CHECK (octet_length(credential) <= 8192),
+    -- Slice 5c-2: or a secret group value of the organization, opened by
+    -- secretd for each call (secret_account is the group's owner).
+    secret_account uuid,
+    secret_group text NOT NULL DEFAULT '' CHECK (secret_group = '' OR secret_group ~ '^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$'),
+    secret_key text NOT NULL DEFAULT '' CHECK (char_length(secret_key) <= 256),
     changed_digest text NOT NULL DEFAULT '' CHECK (changed_digest = '' OR changed_digest ~ '^[0-9a-f]{64}$'),
     changed_at timestamptz,
     created_by uuid,
     created_at timestamptz NOT NULL DEFAULT now(),
     revoked_at timestamptz,
-    CHECK ((auth_scheme = 'none') = (credential IS NULL)),
+    CHECK ((auth_scheme = 'none') = (credential IS NULL AND secret_group = '')),
+    CHECK (credential IS NULL OR secret_group = ''),
+    CHECK ((secret_group = '') = (secret_key = '') AND (secret_group = '') = (secret_account IS NULL)),
     CHECK ((auth_scheme = 'api_key') = (auth_header <> '')),
     CHECK ((auth_scheme = 'oauth_client_credentials') = (token_url <> '' AND client_id <> '')),
     CHECK ((changed_at IS NULL) = (changed_digest = ''))
@@ -68,6 +75,11 @@ ALTER TABLE agent_handoffs
     ADD COLUMN IF NOT EXISTS a2a_question bytea,
     ADD COLUMN IF NOT EXISTS a2a_answer bytea,
     ADD COLUMN IF NOT EXISTS a2a_answer_message text NOT NULL DEFAULT '',
+    -- Slice 5c-2: on an outbound task, the outside agent's questions to the
+    -- sending thread; a2a_question_key is the latest question's message id
+    -- (or a hash of its text), so a question already answered is not asked
+    -- again while the outside agent catches up.
+    ADD COLUMN IF NOT EXISTS a2a_question_key text NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS a2a_turns integer NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS a2a_answered integer NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS a2a_delivered integer NOT NULL DEFAULT 0,
@@ -99,7 +111,8 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_a2a_input_check') THEN
     ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_a2a_input_check CHECK (
       a2a_delivered BETWEEN 0 AND a2a_answered AND a2a_answered <= a2a_turns AND a2a_turns <= a2a_answered + 1 AND a2a_turns <= 8
-      AND (a2a_turns = 0 OR a2a_consumer_id IS NOT NULL)
+      AND (a2a_turns = 0 OR a2a_consumer_id IS NOT NULL OR a2a_remote_id IS NOT NULL)
+      AND char_length(a2a_question_key) <= 400
       AND (a2a_question IS NULL) = (a2a_turns = 0) AND (a2a_answer IS NULL) = (a2a_answered = 0)
       AND (a2a_question IS NULL OR octet_length(a2a_question) <= 2304) AND (a2a_answer IS NULL OR octet_length(a2a_answer) <= 2304)
       AND char_length(a2a_answer_message) <= 400) NOT VALID;
@@ -133,6 +146,7 @@ ALTER TABLE agent_handoffs
     DROP COLUMN IF EXISTS a2a_delivered,
     DROP COLUMN IF EXISTS a2a_answered,
     DROP COLUMN IF EXISTS a2a_turns,
+    DROP COLUMN IF EXISTS a2a_question_key,
     DROP COLUMN IF EXISTS a2a_answer_message,
     DROP COLUMN IF EXISTS a2a_answer,
     DROP COLUMN IF EXISTS a2a_question,

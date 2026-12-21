@@ -36,7 +36,7 @@ type PostgresClientVerifier struct{ Nodes wire.NodeVerifier }
 
 func (v PostgresClientVerifier) LookupCN(cn string) error {
 	if cn == pki.ApidPostgresVerifierClient || cn == pki.ApidDeveloperExecClient || cn == pki.ApidRegistryCheckClient ||
-		cn == pki.ApidSandboxCredentialsClient {
+		cn == pki.ApidSandboxCredentialsClient || cn == pki.ApidA2ACredentialsClient {
 		return nil
 	}
 	if v.Nodes == nil {

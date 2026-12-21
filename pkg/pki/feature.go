@@ -108,6 +108,10 @@ const (
 	// secret group credentials (ADR-20261208174206 §4): it may call only
 	// SealSandboxCredential.
 	ApidSandboxCredentialsClient = "apid-sandbox-credentials.faas"
+	// ApidA2ACredentialsClient is apid's leaf for the secret group values an
+	// organization sends to outside A2A agents (ADR-20261218143724
+	// amendment 14): it may call only OpenA2ACredential.
+	ApidA2ACredentialsClient = "apid-a2a-credentials.faas"
 )
 
 // FeatureDBLogin is the per-node database logins of ADR-20261110210000
@@ -223,6 +227,7 @@ func FeatureRoles(feature, boxRole string) []Role {
 			{CommonName: ApidDeveloperExecClient, Kind: KindClient, Directory: "secretd-developer-exec", Filename: "apid", AltNames: ProductionSANs(ApidDeveloperExecClient)},
 			{CommonName: ApidRegistryCheckClient, Kind: KindClient, Directory: "secretd-registry-check", Filename: "apid", AltNames: ProductionSANs(ApidRegistryCheckClient)},
 			{CommonName: ApidSandboxCredentialsClient, Kind: KindClient, Directory: "secretd-sandbox-credentials", Filename: "apid", AltNames: ProductionSANs(ApidSandboxCredentialsClient)},
+			{CommonName: ApidA2ACredentialsClient, Kind: KindClient, Directory: "secretd-a2a-credentials", Filename: "apid", AltNames: ProductionSANs(ApidA2ACredentialsClient)},
 		}
 		compute = []Role{{CommonName: VmmdSecretdClient, Kind: KindClient, Directory: SecretdClientDirectory, Filename: "vmmd", AltNames: ProductionSANs(VmmdSecretdClient)}}
 	case FeatureForwarder:

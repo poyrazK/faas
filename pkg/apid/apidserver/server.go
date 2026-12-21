@@ -170,6 +170,10 @@ type server struct {
 	// sessions (ADR-20261208174206 §4); nil refuses group credentials. Set
 	// once at startup, after the sandbox handler is built.
 	sandboxGroupSealer atomic.Pointer[sandboxes.GroupCredentialSealer]
+	// a2aCredentialOpener has secretd open the secret group values
+	// organizations send to outside A2A agents (ADR-20261218143724
+	// amendment 14); nil until the a2a-credentials leaf is configured.
+	a2aCredentialOpener atomic.Pointer[agents.A2ACredentialOpener]
 	// sandboxStorageBilling closes months of paused sandbox storage when
 	// FAAS_SANDBOX_STORAGE_BILLING=record (ADR-20261122132055 §8
 	// amendment 2); nil while off.

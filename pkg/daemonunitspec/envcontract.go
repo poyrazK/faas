@@ -142,6 +142,8 @@ var EnvContract = []EnvVar{
 	{Name: "FAAS_ALERT_EVAL_INTERVAL", Owners: []string{"meterd"}, Source: EnvSourceDefault},
 	{Name: "FAAS_ANALYTICS_ROLLUP_CRASH_MARKER", Owners: []string{"apid"}, Source: EnvSourceDefault, Default: "/var/lib/faas-apid/analytics-rollups.running", Note: "ADR-20261103113952 amendment 4: file apid keeps while its analytics rollup aggregator runs, removed after a clean final flush; a start that finds it marks the minutes the stopped apid may have lost; empty turns it off"},
 	{Name: "FAAS_ANOMALY_ALERTS_ENABLED", Owners: []string{"apid", "shared"}, Source: EnvSourceDefault, Default: "0", Note: "ADR-744 operator gate for above_baseline/below_baseline alert comparisons; explicit 1 enables the internal preview; boot fallback for the anomaly_alerts platform flag (ADR-1700), ignored once an operator writes platform_flag.anomaly_alerts"},
+	{Name: "FAAS_APID_A2A_CREDENTIALS_TLS_CERT_PATH", Owners: []string{"apid"}, Source: EnvSourceDropin, Note: "apid a2a-credentials client certificate for secretd (secret group values sent to outside A2A agents, ADR-20261218143724 amendment 14)"},
+	{Name: "FAAS_APID_A2A_CREDENTIALS_TLS_KEY_PATH", Owners: []string{"apid"}, Source: EnvSourceDropin, Note: "apid a2a-credentials client key via systemd LoadCredential (ADR-20261218143724 amendment 14)"},
 	{Name: "FAAS_APID_ADVISORY_SOCK", Owners: []string{"apid", "vmmd", "shared"}, Source: EnvSourceUnit},
 	{Name: "FAAS_APID_APP_ERRORS_SOCKET", Owners: []string{"apid", "gatewayd-internal"}, Source: EnvSourceDefault},
 	{Name: "FAAS_APID_APP_ERRORS_TARGET", Owners: []string{"apid", "gatewayd-internal"}, Source: EnvSourceDropin},

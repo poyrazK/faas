@@ -71,8 +71,11 @@ type Handoff struct {
 	// question to the A2A caller, Answer the caller's latest reply (the
 	// JSON of a handoff request). InputTurns counts questions, Answered
 	// answers, and AnswersDelivered answers delivered to the thread.
-	Question, Answer                       []byte
-	AnswerMessage                          string
+	Question, Answer []byte
+	AnswerMessage    string
+	// QuestionKey identifies an outbound task's latest question from the
+	// outside agent (slice 5c-2).
+	QuestionKey                            string
 	InputTurns, Answered, AnswersDelivered int
 	// InputFiles are an A2A task's ready file parts (slice 5b-2).
 	InputFiles []A2AFile
@@ -110,7 +113,7 @@ func handoffRow(r sqlc.AgentHandoff) Handoff {
 		ResultSchema: r.ResultSchema, RequiredArtifacts: r.RequiredArtifacts,
 		OtherAccount: r.RecipientAccountID.Valid, Holds: nonNil(r.Holds), ShareTopics: nonNil(r.ShareTopics),
 		Skill: r.Skill, PriceCents: r.PriceCents, ContextID: r.A2aContextID,
-		AnswerMessage: r.A2aAnswerMessage, InputTurns: int(r.A2aTurns), Answered: int(r.A2aAnswered), AnswersDelivered: int(r.A2aDelivered),
+		AnswerMessage: r.A2aAnswerMessage, QuestionKey: r.A2aQuestionKey, InputTurns: int(r.A2aTurns), Answered: int(r.A2aAnswered), AnswersDelivered: int(r.A2aDelivered),
 	}
 	if r.A2aConsumerID.Valid {
 		h.A2AConsumer = r.A2aConsumerID.String()

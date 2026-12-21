@@ -61,6 +61,9 @@ type AgentA2aRemote struct {
 	ClientID        string
 	Scopes          string
 	Credential      []byte
+	SecretAccount   pgtype.UUID
+	SecretGroup     string
+	SecretKey       string
 	ChangedDigest   string
 	ChangedAt       pgtype.Timestamptz
 	CreatedBy       pgtype.UUID
@@ -296,6 +299,7 @@ type AgentHandoff struct {
 	A2aQuestion        []byte
 	A2aAnswer          []byte
 	A2aAnswerMessage   string
+	A2aQuestionKey     string
 	A2aTurns           int32
 	A2aAnswered        int32
 	A2aDelivered       int32

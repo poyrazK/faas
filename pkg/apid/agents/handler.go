@@ -112,8 +112,16 @@ type Handler struct {
 	// A2AOutboundReleased decides the agent_a2a platform flag for a sending
 	// app (ADR-20261218143724 §5.2). Nil leaves outside agents unreachable.
 	A2AOutboundReleased MissionsReleasedFunc
-	taskDeliveryMu      sync.Mutex
-	taskCallbackCursor  string
+	// OpenA2ACredential has secretd open the secret group value an
+	// organization sends to an outside agent (amendment 14); nil refuses
+	// remotes whose credential is a secret group value.
+	OpenA2ACredential A2ACredentialOpener
+	// A2ASecretOwner authorizes naming an organization's secret group value
+	// as an outside agent's credential and returns the groups' owner
+	// account; it writes the refusal itself. nil refuses.
+	A2ASecretOwner     func(w http.ResponseWriter, r *http.Request, orgID string) (string, bool)
+	taskDeliveryMu     sync.Mutex
+	taskCallbackCursor string
 	// GitHubSubscriptions holds gregale_github_subscribe's subscriptions
 	// (github_subscribe_tool.go); nil leaves the tool unavailable.
 	GitHubSubscriptions GitHubSubscriptionStore

@@ -40,19 +40,6 @@ func remoteAPI(r agentstore.A2ARemote) api.AgentA2ARemote { return api.AgentA2AR
 
 const a2aCardTimeout = 15 * time.Second
 
-// a2aCredentialOK is a value a header can carry: printable ASCII.
-func a2aCredentialOK(v string) bool {
-	if len(v) == 0 || len(v) > api.AgentA2ACredentialMaxBytes {
-		return false
-	}
-	for i := 0; i < len(v); i++ {
-		if v[i] < 0x20 || v[i] > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-
 // a2aHeaderName is an HTTP header field name an API key may go in; never
 // one the client sets itself.
 func a2aHeaderName(v string) bool {
@@ -78,7 +65,7 @@ func resolveA2AAuth(card a2aRemoteCardInfo, in api.AgentA2ARemoteAuth) (agentsto
 	scheme := in.AuthScheme
 	if scheme == "" {
 		switch {
-		case !card.Required && in.Credential == "":
+		case !card.Required && in.Credential == "" && in.CredentialSecret == nil:
 			scheme = agentstore.A2AAuthNone
 		case len(card.Schemes) == 1:
 			scheme = card.Schemes[0].Scheme
@@ -104,7 +91,7 @@ func resolveA2AAuth(card a2aRemoteCardInfo, in api.AgentA2ARemoteAuth) (agentsto
 	}
 	switch scheme {
 	case agentstore.A2AAuthNone:
-		if in.Credential != "" {
+		if in.Credential != "" || in.CredentialSecret != nil {
 			return out, "auth_scheme none takes no credential"
 		}
 		out.Secret = nil
@@ -132,10 +119,35 @@ func resolveA2AAuth(card a2aRemoteCardInfo, in api.AgentA2ARemoteAuth) (agentsto
 	default:
 		return out, "auth_scheme must be none, api_key, bearer or oauth_client_credentials"
 	}
-	if !a2aCredentialOK(in.Credential) {
-		return out, fmt.Sprintf("%s needs credential: printable ASCII, at most %d bytes", scheme, api.AgentA2ACredentialMaxBytes)
+	if ref := in.CredentialSecret; ref != nil {
+		if in.Credential != "" {
+			return out, "give credential or credential_secret, not both"
+		}
+		if !api.ValidAppSlug(ref.Group) || api.ValidateEnvKey(ref.Key) != nil {
+			return out, "credential_secret needs {\"group\": <secret group name>, \"key\": <its key>}"
+		}
+		out.Secret, out.SecretGroup, out.SecretKey = nil, ref.Group, ref.Key
+		return out, ""
+	}
+	if !api.ValidA2ACredentialValue(in.Credential) {
+		return out, fmt.Sprintf("%s needs credential (printable ASCII, at most %d bytes) or credential_secret", scheme, api.AgentA2ACredentialMaxBytes)
 	}
 	return out, ""
+}
+
+// a2aSecretOwner fills the owner of a named secret group value: the caller
+// must be allowed to manage the organization's secret groups.
+func (h *Handler) a2aSecretOwner(w http.ResponseWriter, r *http.Request, orgID string, auth *agentstore.A2ARemoteAuth) bool {
+	if auth.SecretGroup == "" {
+		return true
+	}
+	if h.A2ASecretOwner == nil {
+		api.WriteProblem(w, api.ErrValidation("secret group credentials for outside agents are not on for this control plane; pass credential"))
+		return false
+	}
+	owner, ok := h.A2ASecretOwner(w, r, orgID)
+	auth.SecretAccount = owner
+	return ok
 }
 
 func (h *Handler) readA2ACard(ctx context.Context, w http.ResponseWriter, cardURL string) (a2aRemoteCardInfo, bool) {
@@ -185,6 +197,9 @@ func (h *Handler) CreateA2ARemote(w http.ResponseWriter, r *http.Request, acct s
 	auth, bad := resolveA2AAuth(card, req.AgentA2ARemoteAuth)
 	if bad != "" {
 		api.WriteProblem(w, api.ErrValidation(bad))
+		return
+	}
+	if !h.a2aSecretOwner(w, r, orgID, &auth) {
 		return
 	}
 	rem, err := store.CreateA2ARemote(r.Context(), agentstore.A2ARemoteIn{AccountID: acct.ID, OrgID: orgID, Name: req.Name, CardURL: req.CardURL,
@@ -247,7 +262,7 @@ func (h *Handler) UpdateA2ARemote(w http.ResponseWriter, r *http.Request, acct s
 		api.WriteProblem(w, h.problem(acct, "agent_remote.update", err))
 		return
 	}
-	u, ok := h.remoteUpdate(r.Context(), w, cur, req)
+	u, ok := h.remoteUpdate(w, r, orgID, cur, req)
 	if !ok {
 		return
 	}
@@ -262,13 +277,21 @@ func (h *Handler) UpdateA2ARemote(w http.ResponseWriter, r *http.Request, acct s
 }
 
 // remoteUpdate reads the outside agent's current card when the update
-// pins it again or replaces the credential.
-func (h *Handler) remoteUpdate(ctx context.Context, w http.ResponseWriter, cur agentstore.A2ARemote, req api.UpdateAgentA2ARemoteRequest) (agentstore.A2ARemoteUpdate, bool) {
+// pins it again or replaces the credential. Pinning a new card of a remote
+// that sends a secret group value may move where the value goes, so it
+// needs the same right as naming the value.
+func (h *Handler) remoteUpdate(w http.ResponseWriter, r *http.Request, orgID string, cur agentstore.A2ARemote, req api.UpdateAgentA2ARemoteRequest) (agentstore.A2ARemoteUpdate, bool) {
 	u := agentstore.A2ARemoteUpdate{Approval: req.Approval, EstimateCents: req.EstimateCents}
 	if !req.AcceptCard && req.Auth == nil {
 		return u, true
 	}
-	card, ok := h.readA2ACard(ctx, w, cur.CardURL)
+	if req.AcceptCard && cur.SecretGroup != "" && req.Auth == nil {
+		check := agentstore.A2ARemoteAuth{SecretGroup: cur.SecretGroup}
+		if !h.a2aSecretOwner(w, r, orgID, &check) {
+			return u, false
+		}
+	}
+	card, ok := h.readA2ACard(r.Context(), w, cur.CardURL)
 	if !ok {
 		return u, false
 	}
@@ -279,6 +302,9 @@ func (h *Handler) remoteUpdate(ctx context.Context, w http.ResponseWriter, cur a
 		auth, bad := resolveA2AAuth(card, *req.Auth)
 		if bad != "" {
 			api.WriteProblem(w, api.ErrValidation(bad))
+			return u, false
+		}
+		if !h.a2aSecretOwner(w, r, orgID, &auth) {
 			return u, false
 		}
 		u.Auth = &auth

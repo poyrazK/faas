@@ -4980,6 +4980,23 @@ UPDATE agent_handoffs SET a2a_answer = sqlc.arg(answer), a2a_answered = a2a_turn
  AND a2a_turns = sqlc.arg(turns) AND a2a_answered < a2a_turns
 RETURNING *;
 
+-- name: AskAgentA2AOutbound :one
+-- Slice 5c-2: the outside agent asks the sending thread a question; it is
+-- told on its next delivery.
+UPDATE agent_handoffs SET a2a_question = sqlc.arg(question), a2a_turns = a2a_turns + 1, a2a_question_key = sqlc.arg(question_key),
+ a2a_remote_state = sqlc.arg(remote_state), a2a_poll_at = sqlc.arg(poll_at)::timestamptz, next_attempt_at = sqlc.arg(as_of)::timestamptz
+ WHERE id = sqlc.arg(id) AND a2a_remote_id IS NOT NULL AND state = 'accepted' AND expires_at > sqlc.arg(as_of)
+ AND a2a_turns = sqlc.arg(turns) AND a2a_answered = a2a_turns AND a2a_delivered = a2a_answered AND a2a_turns < 8
+RETURNING *;
+
+-- name: AnswerAgentA2AOutbound :one
+-- The sending thread answers; apid sends it to the outside agent on the
+-- next delivery.
+UPDATE agent_handoffs SET a2a_answer = sqlc.arg(answer), a2a_answered = a2a_turns, next_attempt_at = sqlc.arg(as_of)::timestamptz
+ WHERE id = sqlc.arg(id) AND a2a_remote_id IS NOT NULL AND state = 'accepted' AND expires_at > sqlc.arg(as_of)::timestamptz
+ AND a2a_turns = sqlc.arg(turns) AND a2a_answered < a2a_turns
+RETURNING *;
+
 -- name: MarkAgentA2AAnswerDelivered :exec
 UPDATE agent_handoffs SET a2a_delivered = sqlc.arg(turn) WHERE id = sqlc.arg(id) AND a2a_delivered < sqlc.arg(turn) AND a2a_answered >= sqlc.arg(turn);
 
@@ -5067,10 +5084,10 @@ RETURNING id, (status = 'active' AND revoked_at IS NULL)::boolean AS active;
 
 -- name: InsertAgentA2ARemote :one
 INSERT INTO agent_a2a_remotes (id, account_id, org_id, name, card_url, endpoint_url, card, card_digest, skills, approval,
- estimate_cents, auth_scheme, auth_header, token_url, client_id, scopes, credential, created_by)
+ estimate_cents, auth_scheme, auth_header, token_url, client_id, scopes, credential, secret_account, secret_group, secret_key, created_by)
 VALUES (sqlc.arg(id), sqlc.arg(account_id), sqlc.arg(org_id), sqlc.arg(name), sqlc.arg(card_url), sqlc.arg(endpoint_url), sqlc.arg(card),
  sqlc.arg(card_digest), sqlc.arg(skills)::text[], sqlc.arg(approval), sqlc.arg(estimate_cents), sqlc.arg(auth_scheme),
- sqlc.arg(auth_header), sqlc.arg(token_url), sqlc.arg(client_id), sqlc.arg(scopes), sqlc.narg(credential), sqlc.narg(created_by))
+ sqlc.arg(auth_header), sqlc.arg(token_url), sqlc.arg(client_id), sqlc.arg(scopes), sqlc.narg(credential), sqlc.narg(secret_account), sqlc.arg(secret_group), sqlc.arg(secret_key), sqlc.narg(created_by))
 RETURNING *;
 
 -- name: ListAgentA2ARemotes :many
@@ -5099,7 +5116,10 @@ UPDATE agent_a2a_remotes SET
  token_url = CASE WHEN sqlc.arg(set_auth) THEN sqlc.arg(token_url) ELSE token_url END,
  client_id = CASE WHEN sqlc.arg(set_auth) THEN sqlc.arg(client_id) ELSE client_id END,
  scopes = CASE WHEN sqlc.arg(set_auth) THEN sqlc.arg(scopes) ELSE scopes END,
- credential = CASE WHEN sqlc.arg(set_auth) THEN sqlc.narg(credential) ELSE credential END
+ credential = CASE WHEN sqlc.arg(set_auth) THEN sqlc.narg(credential) ELSE credential END,
+ secret_account = CASE WHEN sqlc.arg(set_auth) THEN sqlc.narg(secret_account) ELSE secret_account END,
+ secret_group = CASE WHEN sqlc.arg(set_auth) THEN sqlc.arg(secret_group) ELSE secret_group END,
+ secret_key = CASE WHEN sqlc.arg(set_auth) THEN sqlc.arg(secret_key) ELSE secret_key END
  WHERE id = sqlc.arg(id) AND org_id = sqlc.arg(org_id) AND revoked_at IS NULL
 RETURNING *;
 

@@ -39,6 +39,7 @@ const (
 	Secretd_OpenAppSecretsForDeveloper_FullMethodName = "/onebox.faas.secretd.v1.Secretd/OpenAppSecretsForDeveloper"
 	Secretd_CheckRegistryImages_FullMethodName        = "/onebox.faas.secretd.v1.Secretd/CheckRegistryImages"
 	Secretd_SealSandboxCredential_FullMethodName      = "/onebox.faas.secretd.v1.Secretd/SealSandboxCredential"
+	Secretd_OpenA2ACredential_FullMethodName          = "/onebox.faas.secretd.v1.Secretd/OpenA2ACredential"
 )
 
 // SecretdClient is the client API for Secretd service.
@@ -144,6 +145,13 @@ type SecretdClient interface {
 	// and returns it sealed to the fleet recipient in the credential set's
 	// namespace. The plaintext never leaves secretd.
 	SealSandboxCredential(ctx context.Context, in *SealSandboxCredentialRequest, opts ...grpc.CallOption) (*SealSandboxCredentialResponse, error)
+	// OpenA2ACredential opens one secret group value an organization named as
+	// the credential its agents send to an outside A2A agent
+	// (ADR-20261218143724 amendment 14). Only apid's a2a-credentials leaf may
+	// call it, while sending to that agent. secretd reads the group's current
+	// value itself, checks it is bound to account_id and answers with it; apid
+	// holds it in memory for the one call and never stores or logs it.
+	OpenA2ACredential(ctx context.Context, in *OpenA2ACredentialRequest, opts ...grpc.CallOption) (*OpenA2ACredentialResponse, error)
 }
 
 type secretdClient struct {
@@ -333,6 +341,16 @@ func (c *secretdClient) SealSandboxCredential(ctx context.Context, in *SealSandb
 	return out, nil
 }
 
+func (c *secretdClient) OpenA2ACredential(ctx context.Context, in *OpenA2ACredentialRequest, opts ...grpc.CallOption) (*OpenA2ACredentialResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OpenA2ACredentialResponse)
+	err := c.cc.Invoke(ctx, Secretd_OpenA2ACredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SecretdServer is the server API for Secretd service.
 // All implementations must embed UnimplementedSecretdServer
 // for forward compatibility.
@@ -436,6 +454,13 @@ type SecretdServer interface {
 	// and returns it sealed to the fleet recipient in the credential set's
 	// namespace. The plaintext never leaves secretd.
 	SealSandboxCredential(context.Context, *SealSandboxCredentialRequest) (*SealSandboxCredentialResponse, error)
+	// OpenA2ACredential opens one secret group value an organization named as
+	// the credential its agents send to an outside A2A agent
+	// (ADR-20261218143724 amendment 14). Only apid's a2a-credentials leaf may
+	// call it, while sending to that agent. secretd reads the group's current
+	// value itself, checks it is bound to account_id and answers with it; apid
+	// holds it in memory for the one call and never stores or logs it.
+	OpenA2ACredential(context.Context, *OpenA2ACredentialRequest) (*OpenA2ACredentialResponse, error)
 	mustEmbedUnimplementedSecretdServer()
 }
 
@@ -496,6 +521,9 @@ func (UnimplementedSecretdServer) CheckRegistryImages(context.Context, *CheckReg
 }
 func (UnimplementedSecretdServer) SealSandboxCredential(context.Context, *SealSandboxCredentialRequest) (*SealSandboxCredentialResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SealSandboxCredential not implemented")
+}
+func (UnimplementedSecretdServer) OpenA2ACredential(context.Context, *OpenA2ACredentialRequest) (*OpenA2ACredentialResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenA2ACredential not implemented")
 }
 func (UnimplementedSecretdServer) mustEmbedUnimplementedSecretdServer() {}
 func (UnimplementedSecretdServer) testEmbeddedByValue()                 {}
@@ -817,6 +845,24 @@ func _Secretd_SealSandboxCredential_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Secretd_OpenA2ACredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenA2ACredentialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecretdServer).OpenA2ACredential(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Secretd_OpenA2ACredential_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecretdServer).OpenA2ACredential(ctx, req.(*OpenA2ACredentialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Secretd_ServiceDesc is the grpc.ServiceDesc for Secretd service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -887,6 +933,10 @@ var Secretd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SealSandboxCredential",
 			Handler:    _Secretd_SealSandboxCredential_Handler,
+		},
+		{
+			MethodName: "OpenA2ACredential",
+			Handler:    _Secretd_OpenA2ACredential_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

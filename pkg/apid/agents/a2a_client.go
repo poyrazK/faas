@@ -41,6 +41,7 @@ type a2aOutboundStore interface {
 	AcceptA2AOutbound(ctx context.Context, id, taskID, remoteState string, pollAt, now time.Time) (agentstore.Handoff, error)
 	FinishA2AOutbound(ctx context.Context, senderAccount, id, state string, result []byte, taskID, remoteState string, now time.Time) (agentstore.Handoff, error)
 	SetA2AOutboundPoll(ctx context.Context, id, remoteState string, pollAt time.Time) error
+	AskA2AOutbound(ctx context.Context, r agentstore.Handoff, taskID, remoteState, key string, question []byte, pollAt, now time.Time) (agentstore.Handoff, error)
 	ClaimA2AOutboundPolls(ctx context.Context, now time.Time, limit int32) ([]agentstore.Handoff, error)
 }
 
@@ -217,6 +218,29 @@ type a2aTokenCache struct {
 	tokens map[string]a2aCachedToken
 }
 
+// a2aCredential fills the credential of a remote that names a secret
+// group value: secretd opens it for this one call (amendment 14). A value
+// secretd refuses ends the task; secretd being away is retried.
+func (h *Handler) a2aCredential(ctx context.Context, r agentstore.A2ARemoteSecret) (agentstore.A2ARemoteSecret, error) {
+	if r.SecretGroup == "" {
+		r.Secret = bytes.Clone(r.Secret)
+		return r, nil
+	}
+	if h.OpenA2ACredential == nil {
+		return r, &a2aRemoteRefusal{reason: "secret group credentials for outside agents are not on for this control plane"}
+	}
+	value, err := h.OpenA2ACredential(ctx, r.SecretAccount, r.SecretGroup, r.SecretKey, r.ID)
+	var refused *A2ACredentialRefused
+	if errors.As(err, &refused) {
+		return r, &a2aRemoteRefusal{reason: fmt.Sprintf("the credential secret %s/%s cannot be sent: %s", r.SecretGroup, r.SecretKey, refused.Reason)}
+	}
+	if err != nil {
+		return r, err
+	}
+	r.Secret = value
+	return r, nil
+}
+
 type a2aCachedToken struct {
 	token   string
 	expires time.Time
@@ -314,6 +338,10 @@ func (h *Handler) a2aCall(ctx context.Context, r agentstore.A2ARemoteSecret, met
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("A2A-Version", a2aVersion)
+	if r, err = h.a2aCredential(ctx, r); err != nil {
+		return err
+	}
+	defer clear(r.Secret)
 	if err := h.a2aAuthorize(ctx, req, r); err != nil {
 		return err
 	}
@@ -416,11 +444,71 @@ func (h *Handler) deliverA2AOutbound(ctx context.Context, r agentstore.Handoff) 
 	if r.State == agentstore.HandoffPending {
 		return h.sendA2AOutbound(ctx, store, r)
 	}
+	if r.State == agentstore.HandoffAccepted && r.Answered > r.AnswersDelivered {
+		return h.sendA2AOutboundAnswer(ctx, store, r)
+	}
 	body, err := handoffBody(r, "")
 	if err != nil {
 		return err
 	}
+	if r.State == agentstore.HandoffAccepted && r.InputTurns > r.Answered {
+		// The outside agent's question: one event per turn.
+		if problem := h.admit(ctx, sender); problem != nil {
+			return errors.New(problem.Title)
+		}
+		if problem := h.publishSubscriptionEvent(ctx, sender, "handoff-"+r.ID, r.Sender.CallID, fmt.Sprintf("question-%d", r.InputTurns), body); problem != nil {
+			return errors.New(problem.Title)
+		}
+		return nil
+	}
 	return h.notifyHandoff(ctx, sender, r, r.Sender.CallID, body)
+}
+
+// sendA2AOutboundAnswer sends the sending thread's answer into the outside
+// task (slice 5c-2). messageId names the handoff and turn, so a resend is
+// the same message.
+func (h *Handler) sendA2AOutboundAnswer(ctx context.Context, store a2aOutboundStore, r agentstore.Handoff) error {
+	inputs, ok := h.Store.(a2aInputStore)
+	if !ok {
+		return errors.New("a2a input unavailable")
+	}
+	remote, err := store.A2ARemoteForTask(ctx, r.Remote)
+	if err != nil {
+		return err
+	}
+	if !remote.RevokedAt.IsZero() && remote.RevokedAt.Year() > 1 {
+		return nil // the next read cancels it
+	}
+	var answer handoffTask
+	if err := json.Unmarshal(r.Answer, &answer); err != nil {
+		return err
+	}
+	m := a2aMessage{MessageID: fmt.Sprintf("%s-answer-%d", r.ID, r.Answered), TaskID: r.Recipient.CallID, Role: "ROLE_USER",
+		Parts: []a2aPart{textPart(answer.Task)}}
+	if len(answer.Context) > 0 {
+		data, err := json.Marshal(answer.Context)
+		if err != nil {
+			return err
+		}
+		m.Parts = append(m.Parts, a2aPart{Data: data})
+	}
+	var out a2aRemoteAnswer
+	err = h.a2aCall(ctx, remote, "SendMessage", map[string]any{"message": m, "configuration": map[string]any{"returnImmediately": true}}, &out)
+	var refusal *a2aRemoteRefusal
+	if errors.As(err, &refusal) {
+		return h.declineA2AOutbound(ctx, store, r, r.Recipient.CallID, r.RemoteState, refusal.reason)
+	}
+	if err != nil {
+		return err
+	}
+	if err := inputs.MarkA2AAnswerDelivered(ctx, r.ID, r.Answered); err != nil {
+		return err
+	}
+	r.AnswersDelivered = r.Answered
+	if out.Task != nil && out.Task.ID == r.Recipient.CallID {
+		return h.applyA2ARemoteTask(ctx, store, r, *out.Task)
+	}
+	return store.SetA2AOutboundPoll(ctx, r.ID, r.RemoteState, h.now().Add(api.AgentA2AOutboundPollFastSeconds*time.Second))
 }
 
 func a2aRemoteEnded(state string) bool {
@@ -532,17 +620,53 @@ func (h *Handler) applyA2ARemoteTask(ctx context.Context, store a2aOutboundStore
 			return a2aStale(err)
 		}
 		return h.declineA2AOutbound(ctx, store, r, t.ID, state, reason)
-	case "TASK_STATE_INPUT_REQUIRED", "TASK_STATE_AUTH_REQUIRED":
-		// Agents cannot answer an outside agent's questions yet (5c-2).
+	case "TASK_STATE_INPUT_REQUIRED":
+		return h.askA2AOutbound(ctx, store, r, t)
+	case "TASK_STATE_AUTH_REQUIRED":
+		// Gregale cannot complete an outside agent's sign-in flow.
 		r.Recipient.CallID, r.RemoteState = t.ID, state
 		h.cancelA2AOutbound(ctx, store, r)
-		return h.declineA2AOutbound(ctx, store, r, t.ID, state, "the outside agent asked for more input, which Gregale agents cannot give it yet; the task was cancelled")
+		return h.declineA2AOutbound(ctx, store, r, t.ID, state, "the outside agent asked for authentication Gregale cannot give it; the task was cancelled")
 	}
 	if r.State == agentstore.HandoffPending {
 		_, err := store.AcceptA2AOutbound(ctx, r.ID, t.ID, state, h.a2aPollAt(r, now), now)
 		return a2aStale(err)
 	}
 	return store.SetA2AOutboundPoll(ctx, r.ID, state, h.a2aPollAt(r, now))
+}
+
+// askA2AOutbound turns the outside agent's input-required state into a
+// question to the sending thread (slice 5c-2). A question already asked, or
+// already answered while the outside agent catches up, only keeps polling.
+func (h *Handler) askA2AOutbound(ctx context.Context, store a2aOutboundStore, r agentstore.Handoff, t a2aTask) error {
+	now := h.now()
+	state, pollAt := t.Status.State, h.a2aPollAt(r, now)
+	var parts []a2aPart
+	var messageID string
+	if t.Status.Message != nil {
+		parts, messageID = t.Status.Message.Parts, t.Status.Message.MessageID
+	}
+	question := truncateUTF8(a2aText(parts), api.AgentA2AQuestionMaxBytes-3)
+	if question == "" {
+		question = "(the outside agent asked for more input without a question)"
+	}
+	key := messageID
+	if key == "" || len(key) > 400 {
+		sum := sha256.Sum256([]byte(question))
+		key = "sha256:" + hex.EncodeToString(sum[:])
+	}
+	waiting := r.State == agentstore.HandoffAccepted && (r.InputTurns > r.Answered || r.Answered > r.AnswersDelivered || key == r.QuestionKey)
+	switch {
+	case waiting:
+		return store.SetA2AOutboundPoll(ctx, r.ID, state, pollAt)
+	case r.InputTurns >= api.AgentA2AInputTurns:
+		r.Recipient.CallID, r.RemoteState = t.ID, state
+		h.cancelA2AOutbound(ctx, store, r)
+		return h.declineA2AOutbound(ctx, store, r, t.ID, state,
+			fmt.Sprintf("the outside agent asked more than %d questions; the task was cancelled", api.AgentA2AInputTurns))
+	}
+	_, err := store.AskA2AOutbound(ctx, r, t.ID, state, key, []byte(question), pollAt, now)
+	return a2aStale(err)
 }
 
 // cancelA2AOutbound asks the outside agent to cancel, once. Its answer does

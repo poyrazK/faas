@@ -91,6 +91,17 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		}
 		return s.platformFlagFor(platformflags.AgentA2A, appFlagSubject(acct, app))
 	}
+	// Amendment 14: a remote's credential may be a secret group value of the
+	// organization; naming one needs the right to manage its secret groups,
+	// since the remote's owner picks where the value is sent.
+	h.A2ASecretOwner = s.a2aSecretOwner
+	h.OpenA2ACredential = func(ctx context.Context, accountID, group, key, remoteID string) ([]byte, error) {
+		open := s.a2aCredentialOpener.Load()
+		if open == nil {
+			return nil, &agents.A2ACredentialRefused{Reason: "secret group credentials for outside agents are not on for this control plane"}
+		}
+		return (*open)(ctx, accountID, group, key, remoteID)
+	}
 	h.SchedulesEnabled = func() bool { return s.realtime.HistoryPreviewEnabled }
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
 	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep
@@ -579,6 +590,30 @@ func (s *server) agentOrgRoute(serve func(*agents.Handler, http.ResponseWriter, 
 // the agent_a2a flag is on (ADR-20261218143724 slice 5c).
 func (s *server) agentRemoteRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account, string)) func(http.ResponseWriter, *http.Request, state.Account) {
 	return s.agentOrgFlagRoute(platformflags.AgentA2A, "outside A2A agents are not available for this account", serve)
+}
+
+// a2aSecretOwner authorizes naming one of the organization's secret group
+// values as an outside agent's credential and returns the groups' owner.
+func (s *server) a2aSecretOwner(w http.ResponseWriter, r *http.Request, orgID string) (string, bool) {
+	if !s.requireOrgAction(w, r, authz.OrgActionManageSecretGroups) {
+		return "", false
+	}
+	org, err := s.store.OrgByID(r.Context(), orgID)
+	if err != nil {
+		api.WriteProblem(w, api.ErrInternal(""))
+		return "", false
+	}
+	if !org.ResourceOwnershipEnabled {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeSecretGroupOwnershipRequired,
+			"Organization billing adoption required", "complete organization billing adoption before using organization secret groups"))
+		return "", false
+	}
+	owner, err := state.AppResourceAccount(r.Context(), s.store, state.App{AccountID: org.ID, OrgID: org.ID})
+	if err != nil {
+		api.WriteProblem(w, api.ErrInternal(""))
+		return "", false
+	}
+	return owner.ID, true
 }
 
 func (s *server) agentOrgFlagRoute(flag, off string, serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account, string)) func(http.ResponseWriter, *http.Request, state.Account) {

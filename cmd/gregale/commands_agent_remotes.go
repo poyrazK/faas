@@ -8,31 +8,33 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const agentRemotesUsage = "usage: gregale agent remote create <name> --org SLUG --card-url URL --estimate USD [--approval first|always|never] [--auth none|api_key|bearer|oauth_client_credentials] [--auth-header NAME] [--client-id ID] [--token-url URL] [--scopes S] [--credential-stdin] | list --org SLUG | update <id> --org SLUG [--approval …] [--estimate USD] [--accept-card] [--auth … --credential-stdin] | revoke <id> --org SLUG"
+const agentRemotesUsage = "usage: gregale agent remote create <name> --org SLUG --card-url URL --estimate USD [--approval first|always|never] [--auth none|api_key|bearer|oauth_client_credentials] [--auth-header NAME] [--client-id ID] [--token-url URL] [--scopes S] [--credential-stdin | --credential-secret GROUP/KEY] | list --org SLUG | update <id> --org SLUG [--approval …] [--estimate USD] [--accept-card] [--auth … --credential-stdin | --credential-secret GROUP/KEY] | revoke <id> --org SLUG"
 
 type agentRemoteFlags struct {
-	org, cardURL, approval, estimate, auth, authHeader, clientID, tokenURL, scopes *string
-	credentialStdin, acceptCard                                                    *bool
+	org, cardURL, approval, estimate, auth, authHeader, clientID, tokenURL, scopes, credentialSecret *string
+	credentialStdin, acceptCard                                                                      *bool
 }
 
 func newAgentRemoteFlags(fs *flag.FlagSet) agentRemoteFlags {
 	return agentRemoteFlags{
-		org:             fs.String("org", "", "organization slug"),
-		cardURL:         fs.String("card-url", "", "the outside agent's card URL, or its https origin"),
-		approval:        fs.String("approval", "", "when a person approves tasks: first (default), always or never"),
-		estimate:        fs.String("estimate", "", "expected USD cost of one task outside Gregale (required on create; may be 0)"),
-		auth:            fs.String("auth", "", "none, api_key, bearer or oauth_client_credentials (default: what the card offers)"),
-		authHeader:      fs.String("auth-header", "", "header for an API key, when the card names none"),
-		clientID:        fs.String("client-id", "", "OAuth client ID for oauth_client_credentials"),
-		tokenURL:        fs.String("token-url", "", "OAuth token URL, when the card names none"),
-		scopes:          fs.String("scopes", "", "OAuth scopes, space-separated"),
-		credentialStdin: fs.Bool("credential-stdin", false, "read the API key, token or client secret from stdin"),
-		acceptCard:      fs.Bool("accept-card", false, "pin the agent's current card again (update)"),
+		org:              fs.String("org", "", "organization slug"),
+		cardURL:          fs.String("card-url", "", "the outside agent's card URL, or its https origin"),
+		approval:         fs.String("approval", "", "when a person approves tasks: first (default), always or never"),
+		estimate:         fs.String("estimate", "", "expected USD cost of one task outside Gregale (required on create; may be 0)"),
+		auth:             fs.String("auth", "", "none, api_key, bearer or oauth_client_credentials (default: what the card offers)"),
+		authHeader:       fs.String("auth-header", "", "header for an API key, when the card names none"),
+		clientID:         fs.String("client-id", "", "OAuth client ID for oauth_client_credentials"),
+		tokenURL:         fs.String("token-url", "", "OAuth token URL, when the card names none"),
+		scopes:           fs.String("scopes", "", "OAuth scopes, space-separated"),
+		credentialStdin:  fs.Bool("credential-stdin", false, "read the API key, token or client secret from stdin"),
+		credentialSecret: fs.String("credential-secret", "", "send the organization's secret group value GROUP/KEY instead; read for each call, never stored here"),
+		acceptCard:       fs.Bool("accept-card", false, "pin the agent's current card again (update)"),
 	}
 }
 
@@ -44,6 +46,13 @@ func (f agentRemoteFlags) authRequest() (api.AgentA2ARemoteAuth, error) {
 			return a, fmt.Errorf("stdin must hold the credential on one line")
 		}
 		a.Credential = value
+	}
+	if *f.credentialSecret != "" {
+		group, key, ok := strings.Cut(*f.credentialSecret, "/")
+		if !ok || group == "" || key == "" || *f.credentialStdin {
+			return a, fmt.Errorf("--credential-secret takes GROUP/KEY and replaces --credential-stdin")
+		}
+		a.CredentialSecret = &api.AgentA2ACredentialSecret{Group: group, Key: key}
 	}
 	return a, nil
 }
@@ -111,7 +120,7 @@ func runAgentRemoteVerb(client *api.Client, verb, arg string, f agentRemoteFlags
 		if flagWasSet(fs, "approval") {
 			req.Approval = f.approval
 		}
-		if flagWasSet(fs, "auth") || *f.credentialStdin {
+		if flagWasSet(fs, "auth") || *f.credentialStdin || *f.credentialSecret != "" {
 			auth, err := f.authRequest()
 			if err != nil {
 				return nil, printErr("Could not read the credential", err)

@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +42,9 @@ var (
 	// ErrA2AOutboundContract refuses an output contract on a task to an
 	// outside agent, which cannot be held to it.
 	ErrA2AOutboundContract = errors.New("tasks to outside agents take no result_schema or required files")
+	// ErrA2ANotOutbound is gregale_answer_handoff on a handoff that is not
+	// the caller's task to an outside agent.
+	ErrA2ANotOutbound = errors.New("only the sender of a task to an outside agent answers its questions")
 )
 
 // A2ARemote is an organization's allowance for one outside A2A agent.
@@ -59,6 +63,10 @@ type A2ARemote struct {
 	TokenURL        string    `json:"token_url,omitempty"`
 	ClientID        string    `json:"client_id,omitempty"`
 	Scopes          string    `json:"scopes,omitempty"`
+	// SecretGroup and SecretKey name the organization's secret group value
+	// sent as the credential, opened by secretd for each call (slice 5c-2).
+	SecretGroup string `json:"secret_group,omitempty"`
+	SecretKey   string `json:"secret_key,omitempty"`
 	// ChangedDigest is the digest of a newer card seen since; new tasks are
 	// refused until the card is accepted again.
 	ChangedDigest string    `json:"changed_digest,omitempty"`
@@ -69,10 +77,12 @@ type A2ARemote struct {
 
 // A2ARemoteAuth is the credential sent to the outside agent. Secret is the
 // API key, bearer token or OAuth client secret; it is sealed at rest and
-// never shown again.
+// never shown again. Instead of Secret, SecretGroup and SecretKey may name
+// a value of a secret group SecretAccount owns.
 type A2ARemoteAuth struct {
 	Scheme, Header, TokenURL, ClientID, Scopes string
 	Secret                                     []byte
+	SecretAccount, SecretGroup, SecretKey      string
 }
 
 // A2ARemoteCard is a fetched card: the canonical JSON, its digest, the
@@ -101,17 +111,20 @@ type A2ARemoteUpdate struct {
 }
 
 // A2ARemoteSecret is a remote with its credential opened, for the client.
+// A remote whose credential is a secret group value has no Secret here:
+// SecretAccount names the group's owner and the caller asks secretd.
 type A2ARemoteSecret struct {
 	A2ARemote
-	AccountID string
-	Secret    []byte
+	AccountID     string
+	SecretAccount string
+	Secret        []byte
 }
 
 func a2aRemoteRow(r sqlc.AgentA2aRemote) A2ARemote {
 	return A2ARemote{ID: r.ID.String(), Name: r.Name, CardURL: r.CardUrl, EndpointURL: r.EndpointUrl, CardDigest: r.CardDigest,
 		Skills: nonNil(r.Skills), Approval: r.Approval, FirstApprovedAt: r.FirstApprovedAt.Time.UTC(), EstimateCents: r.EstimateCents,
 		AuthScheme: r.AuthScheme, AuthHeader: r.AuthHeader, TokenURL: r.TokenUrl, ClientID: r.ClientID, Scopes: r.Scopes,
-		ChangedDigest: r.ChangedDigest, ChangedAt: r.ChangedAt.Time.UTC(), CreatedAt: r.CreatedAt.Time.UTC(), RevokedAt: r.RevokedAt.Time.UTC()}
+		SecretGroup: r.SecretGroup, SecretKey: r.SecretKey, ChangedDigest: r.ChangedDigest, ChangedAt: r.ChangedAt.Time.UTC(), CreatedAt: r.CreatedAt.Time.UTC(), RevokedAt: r.RevokedAt.Time.UTC()}
 }
 
 func (s *Store) sealA2ACredential(accountID, id string, secret []byte) ([]byte, error) {
@@ -141,7 +154,8 @@ func (s *Store) CreateA2ARemote(ctx context.Context, in A2ARemoteIn) (A2ARemote,
 			OrgID: eventID(in.OrgID), Name: in.Name, CardUrl: in.CardURL, EndpointUrl: in.Card.EndpointURL, Card: in.Card.JSON,
 			CardDigest: in.Card.Digest, Skills: nonNil(in.Card.Skills), Approval: in.Approval, EstimateCents: in.EstimateCents,
 			AuthScheme: in.Auth.Scheme, AuthHeader: in.Auth.Header, TokenUrl: in.Auth.TokenURL, ClientID: in.Auth.ClientID,
-			Scopes: in.Auth.Scopes, Credential: sealed, CreatedBy: eventID(in.CreatedBy)})
+			Scopes: in.Auth.Scopes, Credential: sealed, SecretAccount: eventID(in.Auth.SecretAccount), SecretGroup: in.Auth.SecretGroup,
+			SecretKey: in.Auth.SecretKey, CreatedBy: eventID(in.CreatedBy)})
 		return err
 	})
 	if uniqueViolation(err) {
@@ -202,6 +216,7 @@ func (s *Store) UpdateA2ARemote(ctx context.Context, orgID, id string, u A2ARemo
 	}
 	if a := u.Auth; a != nil {
 		p.SetAuth, p.AuthScheme, p.AuthHeader, p.TokenUrl, p.ClientID, p.Scopes = true, a.Scheme, a.Header, a.TokenURL, a.ClientID, a.Scopes
+		p.SecretAccount, p.SecretGroup, p.SecretKey = eventID(a.SecretAccount), a.SecretGroup, a.SecretKey
 		if p.Credential, err = s.sealA2ACredential(cur.AccountID.String(), id, a.Secret); err != nil {
 			return A2ARemote{}, err
 		}
@@ -243,7 +258,11 @@ func (s *Store) A2ARemoteForTask(ctx context.Context, remoteID string) (A2ARemot
 	if err != nil {
 		return A2ARemoteSecret{}, err
 	}
-	return A2ARemoteSecret{A2ARemote: a2aRemoteRow(r), AccountID: r.AccountID.String(), Secret: secret}, nil
+	out := A2ARemoteSecret{A2ARemote: a2aRemoteRow(r), AccountID: r.AccountID.String(), Secret: secret}
+	if r.SecretAccount.Valid {
+		out.SecretAccount = r.SecretAccount.String()
+	}
+	return out, nil
 }
 
 // MarkA2ARemoteChanged records that the outside agent now serves a card
@@ -388,4 +407,57 @@ func (s *Store) ClaimA2AOutboundPolls(ctx context.Context, now time.Time, limit 
 		out = append(out, h)
 	}
 	return out, nil
+}
+
+// AskA2AOutbound records the outside agent's question to the sending
+// thread (slice 5c-2); the thread is told on the next delivery. A task
+// still pending is accepted first.
+func (s *Store) AskA2AOutbound(ctx context.Context, r Handoff, taskID, remoteState, key string, question []byte, pollAt, now time.Time) (Handoff, error) {
+	if r.State == HandoffPending {
+		var err error
+		if r, err = s.AcceptA2AOutbound(ctx, r.ID, taskID, remoteState, pollAt, now); err != nil {
+			return Handoff{}, err
+		}
+	}
+	sealed, err := s.payloads.Seal("a2a-question", question, api.AgentHandoffBodyMaxBytes, r.Sender.AccountID, r.ID, strconv.Itoa(r.InputTurns+1))
+	if err != nil {
+		return Handoff{}, err
+	}
+	row, err := s.q.AskAgentA2AOutbound(ctx, s.pool, sqlc.AskAgentA2AOutboundParams{Question: sealed, QuestionKey: key, RemoteState: remoteState,
+		PollAt: eventTime(pollAt), AsOf: eventTime(now), ID: eventID(r.ID), Turns: int32(r.InputTurns)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Handoff{}, ErrHandoffConflict
+	}
+	if err != nil {
+		return Handoff{}, err
+	}
+	return s.openHandoff(ctx, row, handoffRow(row))
+}
+
+// AnswerA2AOutbound records the sending thread's answer to the outside
+// agent's pending question; apid sends it on the next delivery.
+func (s *Store) AnswerA2AOutbound(ctx context.Context, o EventOwner, id string, answer []byte, now time.Time) (Handoff, error) {
+	h, err := s.Handoff(ctx, o, id, now)
+	if err != nil {
+		return Handoff{}, err
+	}
+	switch {
+	case h.Remote == "" || !h.Sender.matches(o):
+		return Handoff{}, ErrA2ANotOutbound
+	case h.State != HandoffAccepted || !h.FinishedAt.IsZero() || h.Answered >= h.InputTurns:
+		return Handoff{}, ErrA2ANoQuestion
+	}
+	sealed, err := s.payloads.Seal("a2a-answer", answer, api.AgentHandoffBodyMaxBytes, h.Sender.AccountID, h.ID, strconv.Itoa(h.InputTurns))
+	if err != nil {
+		return Handoff{}, err
+	}
+	row, err := s.q.AnswerAgentA2AOutbound(ctx, s.pool, sqlc.AnswerAgentA2AOutboundParams{Answer: sealed, AsOf: eventTime(now), ID: eventID(id),
+		Turns: int32(h.InputTurns)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Handoff{}, ErrA2ANoQuestion
+	}
+	if err != nil {
+		return Handoff{}, err
+	}
+	return s.openHandoff(ctx, row, handoffRow(row))
 }

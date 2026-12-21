@@ -184,6 +184,10 @@ type AgentA2ARemote struct {
 	TokenURL      string `json:"token_url,omitempty"`
 	ClientID      string `json:"client_id,omitempty"`
 	Scopes        string `json:"scopes,omitempty"`
+	// SecretGroup and SecretKey name the organization's secret group value
+	// sent as the credential instead of a stored one.
+	SecretGroup string `json:"secret_group,omitempty"`
+	SecretKey   string `json:"secret_key,omitempty"`
 	// ChangedDigest is a newer card's digest seen since it was allowed.
 	ChangedDigest string    `json:"changed_digest,omitempty"`
 	ChangedAt     time.Time `json:"changed_at,omitzero"`
@@ -202,6 +206,15 @@ type AgentA2ARemoteAuth struct {
 	ClientID   string `json:"client_id,omitempty"`
 	Scopes     string `json:"scopes,omitempty"`
 	Credential string `json:"credential,omitempty"`
+	// CredentialSecret names a secret group value of the organization to
+	// send instead of credential; secretd opens it for each call.
+	CredentialSecret *AgentA2ACredentialSecret `json:"credential_secret,omitempty"`
+}
+
+// AgentA2ACredentialSecret is a secret group value: group name and key.
+type AgentA2ACredentialSecret struct {
+	Group string `json:"group"`
+	Key   string `json:"key"`
 }
 
 type CreateAgentA2ARemoteRequest struct {
