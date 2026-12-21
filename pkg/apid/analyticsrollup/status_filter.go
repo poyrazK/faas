@@ -39,7 +39,7 @@ func ParseStatusFilter(raw string) (StatusFilter, error) {
 		class := int32(raw[0]-'0') * 100
 		return StatusFilter{Min: class, Max: class + 99, Label: string(raw[0]) + "xx"}, nil
 	}
-	code, err := strconv.Atoi(raw)
+	code, err := strconv.ParseInt(raw, 10, 32)
 	if err != nil || code < 100 || code > 599 {
 		return StatusFilter{}, invalid
 	}
