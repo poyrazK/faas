@@ -23,9 +23,10 @@ defaults to true and the `image_runs` platform flag defaults on. Interactive
 - Journeys `TestImageRunsPrivateRegistry` (needs the private-image fixture)
   and `TestRunsFreePlanRefused` (daily in `free-plan-journeys`) cover
   registry credentials and the Free refusal.
-- Code runs (ADR-171, `FAAS_EXECUTION_API_ENABLED`) stay off until native
-  run-lifecycle qualification passes on bare metal
-  ([evidence](ops/evidence/20261210-run-lifecycle-functional/README.md)).
+- Code runs (ADR-171) are on in production as a preview since 2026-12-18
+  (`TestDisposableCodeRuns` 12/12 on 2026-12-21). Beta needs the
+  `template-clones` cohort on a bare-metal host
+  ([preview evidence](ops/evidence/20261210-run-lifecycle-functional/README.md)).
 
 ## Object storage GA on OVH — 2026-11-21 (live: v0.1.18-rc.369, flags on 2026-11-22)
 

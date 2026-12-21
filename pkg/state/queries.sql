@@ -7952,6 +7952,16 @@ SET status = CASE
       WHEN deadline_at <= sqlc.arg(sweep_at)::timestamptz THEN 'execution deadline elapsed while running'
       ELSE 'scheduler lease expired after execution dispatch'
     END,
+    -- ADR-171 amendment 8: an interrupted run bills until its deadline, its
+    -- cancellation or its last lease, whichever came first. A run whose
+    -- scheduler died with neither (lease_expired) bills nothing.
+    wall_time_ms = CASE
+      WHEN started_at IS NOT NULL AND wall_time_ms = 0
+           AND (cancel_requested_at IS NOT NULL OR deadline_at <= sqlc.arg(sweep_at)::timestamptz)
+        THEN GREATEST(0, ceil(EXTRACT(EPOCH FROM
+          LEAST(sqlc.arg(sweep_at)::timestamptz, deadline_at, lease_expires_at, cancel_requested_at) - started_at) * 1000))::bigint
+      ELSE wall_time_ms
+    END,
     finished_at = sqlc.arg(sweep_at), updated_at = sqlc.arg(sweep_at)
 FROM candidates
 WHERE execution.id = candidates.id

@@ -864,6 +864,7 @@ type server struct {
 	executionTasksEnabled        bool
 	executionPipelinesEnabled    bool
 	executionExtendedEnabled     bool
+	executionPythonDataEnabled   bool
 	executionEnvironmentsEnabled bool
 	executionEnvironmentBases    map[api.ExecutionRuntime]string
 	executionFileStorage         artifactstorage.StorageBackend
@@ -8268,6 +8269,15 @@ func (s *server) WithExtendedExecutionsEnabled(enabled bool) *server {
 	s.executionExtendedEnabled = enabled
 	return s
 }
+
+// WithPythonDataProfileEnabled offers the python-data-v1 profile. Compute
+// nodes must stage its base image and pin its artifacts first: without them
+// every such run fails before it starts (ADR-171 amendment 8).
+func (s *server) WithPythonDataProfileEnabled(enabled bool) *server {
+	s.executionPythonDataEnabled = enabled
+	return s
+}
+
 func (s *server) WithExecutionEnvironments(enabled bool, bases map[api.ExecutionRuntime]string) *server {
 	s.executionEnvironmentsEnabled = enabled
 	s.executionEnvironmentBases = bases
