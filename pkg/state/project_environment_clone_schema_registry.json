@@ -20648,6 +20648,17 @@
     "kind": "operational"
   },
   {
+    "table": "project_pending_members",
+    "kind": "operational",
+    "columns": [
+      "account_id",
+      "added_at",
+      "app_id",
+      "project_id",
+      "source"
+    ]
+  },
+  {
     "table": "project_registry_credentials",
     "columns": [
       "account_id",
@@ -26247,6 +26258,30 @@
       "sandbox_id",
       "thread_id",
       "tool_call_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_sandbox_task_calls",
+    "columns": [
+      "account_id",
+      "call_id",
+      "created_at",
+      "run_id",
+      "sandbox_id",
+      "tool"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_sandbox_sessions",
+    "columns": [
+      "account_id",
+      "call_id",
+      "created_at",
+      "run_id",
+      "sandbox_id",
+      "tool"
     ],
     "kind": "operational"
   },

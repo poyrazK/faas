@@ -3216,3 +3216,7 @@ func EnvironmentBranchDataStatusForTest(err error, attempts int, failed bool) st
 // ErrEnvironmentBranchPreviewDatabaseLimitForTest is the preview database
 // limit a branch copy reports at once.
 var ErrEnvironmentBranchPreviewDatabaseLimitForTest = errEnvironmentBranchPreviewDatabaseLimit
+
+// DirectLoopback exposes directLoopback, the capability gateway's exemption
+// from the run-call routes' rate limit.
+var DirectLoopback = directLoopback

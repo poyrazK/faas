@@ -210,7 +210,7 @@ func actionEnd(id, session, call, kind string, seq int, exit *int, output string
 		ExitCode: exit, Output: []byte(output), SessionState: "ready"}
 }
 
-func TestBrowserActionEndsReachTheirThreadOnceAndFit(t *testing.T) {
+func TestActionEndsReachTheirThreadOnceAndFit(t *testing.T) {
 	f, _, sessions := newBrowserFixture(t)
 	issued := f.now
 	zero, one := 0, 1
