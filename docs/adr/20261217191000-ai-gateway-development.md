@@ -138,3 +138,23 @@ SELECT count(*) AS issued, count(u.first_success) AS activated,
 FROM pilot p JOIN accounts a ON a.id = p.account_id
 LEFT JOIN usage u ON u.account_id = p.account_id;
 ```
+
+## Amendment 1 (2026-12-21): CLI commands
+
+`gregale ai dev` wraps the five operations for the app named with `--app`,
+beside `scripts/ai_gateway_dev.py`: `status`, `issue`, `revoke
+<credential-id>`, `approve` and `check`.
+
+- `issue` prints the credential once. With `--token-out <file>` it writes
+  the credential to a new file with mode 0600 instead, leaves it out of the
+  output (JSON included), refuses to replace an existing file, and revokes
+  the credential when the file cannot be written.
+- `approve` and `check` take the fixture file (`--file`, hashed locally with
+  SHA-256) or its digest (`--digest`).
+- The Free pilot's first-time setup with a new OpenAI key (`authorization`)
+  is not in the CLI; use the API.
+
+The commands add no capability and no flag check of their own: with
+`ai_gateway_dev_credentials_and_ci` off the API still answers 404. They are
+listed in `gregale help` and the generated CLI reference, marked "internal
+opt-in". The five routes stay out of the anonymous and SDK specifications.
