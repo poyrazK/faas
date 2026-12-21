@@ -423,6 +423,10 @@ The owner decided on 2026-12-21, after a code review of the branch:
 - **A stale proposal is not promoted.** Promoting a proposal requires the package's live version to still be the proposal's base version. Otherwise it answers `409 agent_context_proposal_stale`, because promoting would drop changes made live since the draft. The owner drafts a new proposal from the current live version.
 - **An override needs the root's own file.** A path that two dependencies supply and the root lists under `overrides` without a file of its own fails the resolution as `agent_context_path_conflict` instead of disappearing.
 - **Pushing the latest bundle again with live makes it live.** It still answers `created: false`.
+- **Suite contexts have a reserved prefix.** Customer contexts cannot be named `suite-…` (`agent_context_invalid_name`), so a suite never takes over or deletes a context the customer made. An arm context's name carries the whole suite ID (`suite-<suite id>-live` or `-cand`), and suite contexts are left out of the `AgentContextsMax` count.
+- **A replica claims only trials it can run.** An apid claims command trials only where sessions can start from checkpoints, and hosted-agent trials only where the agent API is configured; another apid takes the rest.
+- **Hosted-agent suites follow `agent_run_contexts`.** Creating a suite with `agent` answers `422 agent_context_suite_agent_unavailable` while that platform flag is off for the account (ADR-20261027090019 amendment 5).
+- **Globs match in linear time.** `pinned` and `overrides` globs are matched segment by segment in O(glob × path), so a manifest full of `**` cannot stall a resolution.
 - **Suite trials wait out passing problems.** A command trial whose session is briefly unavailable before its command is sent is tried again, not ended as `error`. A hosted-agent trial over `AgentRunQueuedPerAccount` or `AgentRunsPerDay` waits and tries again; the other run limits end it as `error`.
 
 ## Resolved questions

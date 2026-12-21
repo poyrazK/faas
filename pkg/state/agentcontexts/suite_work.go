@@ -60,11 +60,12 @@ func pgInt(v *int) pgtype.Int4 {
 // ClaimSuiteTrial leases one trial to owner: a running one that is due, or
 // a queued one of a suite running fewer than
 // api.AgentContextSuiteConcurrentTrials. ErrNotFound means none is due.
-func (s *Store) ClaimSuiteTrial(ctx context.Context, owner string) (SuiteTrialWork, error) {
+func (s *Store) ClaimSuiteTrial(ctx context.Context, owner string, commands, agents bool) (SuiteTrialWork, error) {
 	var out SuiteTrialWork
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		t, err := s.q.ClaimSuiteTrial(ctx, tx, sqlc.ClaimSuiteTrialParams{Owner: owner,
-			LeaseSeconds: api.AgentContextSuiteLeaseSeconds, Concurrent: api.AgentContextSuiteConcurrentTrials})
+			LeaseSeconds: api.AgentContextSuiteLeaseSeconds, Concurrent: api.AgentContextSuiteConcurrentTrials,
+			Commands: commands, Agents: agents})
 		if err != nil {
 			return notFound(err)
 		}

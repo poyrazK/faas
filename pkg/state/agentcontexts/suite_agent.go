@@ -18,17 +18,16 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts/sqlc"
 )
 
-// SuiteContextPrefix starts the name of every context a suite makes.
-const SuiteContextPrefix = "suite-"
+// SuiteContextPrefix starts the name of every context a suite makes;
+// customers cannot use it.
+const SuiteContextPrefix = agentcontext.SuiteContextPrefix
 
-// SuiteContextName is the context of a suite's arm.
+// SuiteContextName is the context of a suite's arm: the prefix, the whole
+// suite ID and the arm, so two suites never share one.
 func SuiteContextName(suiteID, arm string) string {
 	short := "live"
 	if arm == api.AgentContextSuiteArmCandidate {
 		short = "cand"
-	}
-	if len(suiteID) > 8 {
-		suiteID = suiteID[:8]
 	}
 	return SuiteContextPrefix + suiteID + "-" + short
 }

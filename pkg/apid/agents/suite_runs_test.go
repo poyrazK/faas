@@ -25,7 +25,9 @@ func TestStartSuiteRunLimits(t *testing.T) {
 	} {
 		t.Run(tc.limit, func(t *testing.T) {
 			store := &fakeStore{err: &agentstore.LimitError{Limit: tc.limit, Max: 1, Observed: 2}}
-			_, err := newHandler(store).StartSuiteRun(context.Background(), state.Account{ID: "acct", Plan: api.PlanPro},
+			h := newHandler(store)
+			h.RunContextsEnabled = func(state.Account) bool { return true }
+			_, err := h.StartSuiteRun(context.Background(), state.Account{ID: "acct", Plan: api.PlanPro},
 				"triage", "fix it", "suite-1234abcd-live", "run-key")
 			if err == nil {
 				t.Fatal("StartSuiteRun succeeded past a limit")

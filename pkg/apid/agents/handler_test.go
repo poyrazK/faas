@@ -325,12 +325,22 @@ func TestCreateRun(t *testing.T) {
 		t.Fatalf("checkout run: %d %+v", rec.Code, store.admission.Checkout)
 	}
 
+	// adr: 20261027090019 amendment 5 — until agent_run_contexts is on, a
+	// run that names a context is refused rather than started by an agent
+	// node that would leave out its drives.
+	store = &fakeStore{}
+	if rec := serve(newHandler(store).CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", `{"context":"shop"}`, path); rec.Code != http.StatusUnprocessableEntity ||
+		!strings.Contains(rec.Body.String(), "agent_run_contexts_unavailable") || store.admission.Context != nil {
+		t.Fatalf("context run with the flag off: %d %s", rec.Code, rec.Body.String())
+	}
 	for body, want := range map[string]agentstore.RunContext{
 		`{"context":"shop"}`:   {Name: "shop"},
 		`{"context":"shop@3"}`: {Name: "shop", Version: 3},
 	} {
 		store = &fakeStore{}
-		if rec := serve(newHandler(store).CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", body, path); rec.Code != http.StatusAccepted ||
+		h := newHandler(store)
+		h.RunContextsEnabled = func(state.Account) bool { return true }
+		if rec := serve(h.CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", body, path); rec.Code != http.StatusAccepted ||
 			store.admission.Context == nil || *store.admission.Context != want {
 			t.Fatalf("context run %s: %d %+v", body, rec.Code, store.admission.Context)
 		}

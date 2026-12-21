@@ -33,6 +33,9 @@ var (
 
 // CreateContext stores a normalized declaration and requests its first build.
 func (s *Store) CreateContext(ctx context.Context, accountID string, plan api.Plan, req api.CreateAgentContextRequest) (api.AgentContext, error) {
+	if err := agentcontext.CheckCustomerContextName(req.Name); err != nil {
+		return api.AgentContext{}, err
+	}
 	limits, _ := api.LimitsFor(plan)
 	var out api.AgentContext
 	err := s.write(ctx, accountID, func(tx pgx.Tx, acct pgtype.UUID) error {

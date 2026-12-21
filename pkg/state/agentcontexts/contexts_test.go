@@ -3,6 +3,7 @@ package agentcontexts_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -196,5 +197,32 @@ func TestContextResolveHelpersAndSweep(t *testing.T) {
 	}
 	if b, _ := s.Builds(ctx, acct, "shop", 0); len(b) != 0 {
 		t.Fatalf("old builds kept: %d", len(b))
+	}
+}
+
+// adr: 20261218233807 amendment 9 — customers cannot name a context in the
+// suite- prefix, and suite contexts do not count against AgentContextsMax.
+func TestSuiteContextNamesAreReserved(t *testing.T) {
+	s, pool := open(t)
+	ctx := context.Background()
+	req := shopRequest(t)
+	req.Name = "suite-1a2b3c4d-live"
+	var p *agentcontext.Problem
+	if _, err := s.CreateContext(ctx, acct, api.PlanPro, req); !errors.As(err, &p) || p.Code != "agent_context_invalid_name" {
+		t.Fatalf("customer context in the suite- prefix: %v", err)
+	}
+	// Fill the plan with suite contexts; a customer context still fits.
+	limit := mustLimits(t, api.PlanPro).AgentContextsMax
+	for i := 0; i < limit; i++ {
+		if _, err := pool.Exec(ctx, `INSERT INTO agent_contexts (account_id, name, sources, permissions, refresh)
+			SELECT $1, $2, '[]', '{}', 'manual'`, acct, fmt.Sprintf("suite-%d-live", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.CreateContext(ctx, acct, api.PlanPro, shopRequest(t)); err != nil {
+		t.Fatalf("suite contexts counted against AgentContextsMax: %v", err)
+	}
+	if got := agentcontexts.SuiteContextName("0f6c2d6e-5b1a-4c1e-9d0a-2f6e8b7c9a10", api.AgentContextSuiteArmCandidate); got != "suite-0f6c2d6e-5b1a-4c1e-9d0a-2f6e8b7c9a10-cand" {
+		t.Fatalf("suite context name = %q", got)
 	}
 }

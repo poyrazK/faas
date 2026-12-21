@@ -326,9 +326,10 @@ UPDATE agent_context_suite_trials t
      FROM agent_context_suite_trials c
      JOIN agent_context_suites s ON s.id = c.suite_id
     WHERE s.state IN ('pending', 'running')
+      AND ((s.runner = 'command' AND $3::bool) OR (s.runner = 'agent' AND $4::bool))
       AND ((c.state = 'running' AND (c.lease_until IS NULL OR c.lease_until < now()))
         OR (c.state = 'queued' AND NOT s.cancel_requested
-            AND (SELECT count(*) FROM agent_context_suite_trials r WHERE r.suite_id = c.suite_id AND r.state = 'running') < $3::int))
+            AND (SELECT count(*) FROM agent_context_suite_trials r WHERE r.suite_id = c.suite_id AND r.state = 'running') < $5::int))
     ORDER BY (c.state = 'running') DESC, s.created_at, c.n
     LIMIT 1
     FOR UPDATE OF c, s SKIP LOCKED)
@@ -338,15 +339,25 @@ RETURNING t.suite_id, t.n, t.task, t.arm, t.version, t.state, t.phase, t.outcome
 type ClaimSuiteTrialParams struct {
 	Owner        string
 	LeaseSeconds int32
+	Commands     bool
+	Agents       bool
 	Concurrent   int32
 }
 
 // The suite worker (apid).
 // One trial to step: a running one whose lease or step delay has passed,
-// else a queued one of a suite with a free trial slot. Locking the suite
-// row keeps two workers from both taking a suite's last slot.
+// else a queued one of a suite with a free trial slot, of a runner kind the
+// worker can serve (an apid without sessions or the agent API leaves those
+// trials to another). Locking the suite row keeps two workers from both
+// taking a suite's last slot.
 func (q *Queries) ClaimSuiteTrial(ctx context.Context, db DBTX, arg ClaimSuiteTrialParams) (AgentContextSuiteTrial, error) {
-	row := db.QueryRow(ctx, claimSuiteTrial, arg.Owner, arg.LeaseSeconds, arg.Concurrent)
+	row := db.QueryRow(ctx, claimSuiteTrial,
+		arg.Owner,
+		arg.LeaseSeconds,
+		arg.Commands,
+		arg.Agents,
+		arg.Concurrent,
+	)
 	var i AgentContextSuiteTrial
 	err := row.Scan(
 		&i.SuiteID,
@@ -536,10 +547,12 @@ func (q *Queries) CountContextChange(ctx context.Context, db DBTX, id pgtype.UUI
 
 const countContexts = `-- name: CountContexts :one
 
-SELECT count(*)::int FROM agent_contexts WHERE account_id = $1 AND deleted_at IS NULL
+SELECT count(*)::int FROM agent_contexts WHERE account_id = $1 AND deleted_at IS NULL AND name NOT LIKE 'suite-%'
 `
 
 // ADR-20261027090019 §1–2: agent contexts.
+// Suite arm contexts (the reserved suite- prefix) live only as long as
+// their suite and are not counted against AgentContextsMax.
 func (q *Queries) CountContexts(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error) {
 	row := db.QueryRow(ctx, countContexts, accountID)
 	var column_1 int32

@@ -150,6 +150,9 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 		}
 	}
 	h.CallbackBaseURL = "https://api." + strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
+	// ADR-20261027090019 amendment 5: runs name contexts once every agent
+	// node attaches their drives.
+	h.RunContextsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunContexts, acct) }
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
 		if errors.Is(err, state.ErrNotFound) {

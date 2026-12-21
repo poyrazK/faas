@@ -31,6 +31,19 @@ func sourceProblem(i int, format string, args ...any) *Problem {
 	return problem("agent_context_invalid_source", "", "sources[%d]: "+format, append([]any{i}, args...)...)
 }
 
+// SuiteContextPrefix starts the names of the contexts suite evaluations
+// make for their arms (ADR-20261218233807 amendment 8). Customers cannot
+// use it, so a suite never takes over or deletes a context they made.
+const SuiteContextPrefix = "suite-"
+
+// CheckCustomerContextName refuses a name reserved for suite contexts.
+func CheckCustomerContextName(name string) error {
+	if strings.HasPrefix(strings.TrimSpace(name), SuiteContextPrefix) {
+		return problem("agent_context_invalid_name", "", "context names starting with %q are reserved for suite evaluations", SuiteContextPrefix)
+	}
+	return nil
+}
+
 // NormalizeContext checks a declaration against ADR-20261027090019 §1 and
 // the plan's source limit, and returns it with defaults filled in. It reports
 // a *Problem for anything a caller must fix.

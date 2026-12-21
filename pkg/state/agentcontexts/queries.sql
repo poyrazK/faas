@@ -432,7 +432,9 @@ UPDATE agent_context_canaries SET state = 'rolled_back', reason = @reason, decid
 -- ADR-20261027090019 §1–2: agent contexts.
 
 -- name: CountContexts :one
-SELECT count(*)::int FROM agent_contexts WHERE account_id = @account_id AND deleted_at IS NULL;
+-- Suite arm contexts (the reserved suite- prefix) live only as long as
+-- their suite and are not counted against AgentContextsMax.
+SELECT count(*)::int FROM agent_contexts WHERE account_id = @account_id AND deleted_at IS NULL AND name NOT LIKE 'suite-%';
 
 -- name: InsertContext :one
 INSERT INTO agent_contexts (account_id, name, description, sources, permissions, refresh)
@@ -707,8 +709,10 @@ DELETE FROM agent_context_suites WHERE id IN (
 
 -- name: ClaimSuiteTrial :one
 -- One trial to step: a running one whose lease or step delay has passed,
--- else a queued one of a suite with a free trial slot. Locking the suite
--- row keeps two workers from both taking a suite's last slot.
+-- else a queued one of a suite with a free trial slot, of a runner kind the
+-- worker can serve (an apid without sessions or the agent API leaves those
+-- trials to another). Locking the suite row keeps two workers from both
+-- taking a suite's last slot.
 UPDATE agent_context_suite_trials t
    SET owner = @owner, lease_until = now() + make_interval(secs => @lease_seconds::int), state = 'running',
        started_at = COALESCE(t.started_at, now()), phase = CASE WHEN t.phase = '' THEN 'provision' ELSE t.phase END
@@ -717,6 +721,7 @@ UPDATE agent_context_suite_trials t
      FROM agent_context_suite_trials c
      JOIN agent_context_suites s ON s.id = c.suite_id
     WHERE s.state IN ('pending', 'running')
+      AND ((s.runner = 'command' AND @commands::bool) OR (s.runner = 'agent' AND @agents::bool))
       AND ((c.state = 'running' AND (c.lease_until IS NULL OR c.lease_until < now()))
         OR (c.state = 'queued' AND NOT s.cancel_requested
             AND (SELECT count(*) FROM agent_context_suite_trials r WHERE r.suite_id = c.suite_id AND r.state = 'running') < @concurrent::int))

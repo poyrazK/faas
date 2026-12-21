@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentcontext"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -272,11 +273,31 @@ func TestMatchAny(t *testing.T) {
 		{"tokens/*.md", "tokens/a.md", true},
 		{"tokens/*.md", "tokens/x/a.md", false},
 		{"a.md", "a.md", true},
+		{"a/**/b/**/c.md", "a/x/b/y/z/c.md", true},
+		{"a/**/b/**/c.md", "a/b/c.md", true},
+		{"a/**/b/**/c.md", "a/x/c.md", false},
+		{"**/**", "", true},
+		{"**", "x/y", true},
 	}
 	for _, tc := range cases {
 		if got := agentcontext.MatchAny([]string{tc.glob}, tc.path); got != tc.want {
 			t.Errorf("%s ~ %s = %v", tc.glob, tc.path, got)
 		}
+	}
+
+	// A manifest full of "**" against a deep path that does not match must
+	// not backtrack exponentially (it took ~1e13 steps before).
+	glob := strings.Repeat("**/", 40) + "zz"
+	deep := strings.Repeat("a/", 60) + "a.md"
+	done := make(chan bool, 1)
+	go func() { done <- agentcontext.MatchAny([]string{glob}, deep) }()
+	select {
+	case got := <-done:
+		if got {
+			t.Fatal("a glob ending in zz matched a path without it")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("MatchAny backtracks on repeated ** segments")
 	}
 }
 

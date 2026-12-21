@@ -41,7 +41,7 @@ const (
 // SuiteWorkStore is the store side of the suite worker;
 // *agentcontexts.Store implements it.
 type SuiteWorkStore interface {
-	ClaimSuiteTrial(ctx context.Context, owner string) (store.SuiteTrialWork, error)
+	ClaimSuiteTrial(ctx context.Context, owner string, commands, agents bool) (store.SuiteTrialWork, error)
 	SaveSuiteTrial(ctx context.Context, w store.SuiteTrialWork, delaySeconds int) error
 	FinishSuiteTrial(ctx context.Context, w store.SuiteTrialWork) error
 	FinishSuites(ctx context.Context, limit int) (int, error)
@@ -133,7 +133,8 @@ func (w *SuiteWorker) Run(ctx context.Context) {
 // no trial is due.
 func (w *SuiteWorker) Step(ctx context.Context) error {
 	claimCtx, stop := context.WithTimeout(ctx, 5*time.Second)
-	t, err := w.Store.ClaimSuiteTrial(claimCtx, w.Owner)
+	// Only the runner kinds this apid can serve: another apid takes the rest.
+	t, err := w.Store.ClaimSuiteTrial(claimCtx, w.Owner, w.Sessions.Start != nil, w.Runs.Start != nil)
 	stop()
 	if err != nil {
 		return err

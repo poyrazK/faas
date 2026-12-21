@@ -36,6 +36,10 @@ func (h *Handler) SuiteAgent(r *http.Request, acct state.Account, name string) *
 				"hosted agents are not available to this account; give a run command")
 		}
 	}
+	if h.RunContextsEnabled == nil || !h.RunContextsEnabled(acct) {
+		return api.NewProblem(http.StatusUnprocessableEntity, "agent_context_suite_agent_unavailable", "Hosted agents unavailable",
+			"agent runs cannot take a context yet; give a run command")
+	}
 	if _, _, err := h.Store.Agent(r.Context(), acct.ID, name); err != nil {
 		return h.problem(acct, "agent.get", err)
 	}
@@ -49,6 +53,9 @@ func (h *Handler) StartSuiteRun(ctx context.Context, acct state.Account, agent, 
 		return "", errors.New("the agent API is unavailable on this control-plane host")
 	}
 	admission, prob := runRequest(api.CreateAgentRunRequest{Prompt: &prompt, Context: contextRef, DedupeKey: dedupeKey})
+	if prob == nil {
+		prob = h.runContextProblem(acct, admission)
+	}
 	if prob != nil {
 		return "", fmt.Errorf("%s: %s", prob.Code, prob.Detail)
 	}

@@ -184,23 +184,30 @@ func MatchAny(globs []string, p string) bool {
 	return false
 }
 
+// matchSegments matches in O(len(glob) × len(segs)): next[j] says whether
+// the rest of the glob matches segs[j:]. A pushed manifest cannot make it
+// backtrack, however many "**" segments it holds.
 func matchSegments(glob, segs []string) bool {
-	for len(glob) > 0 {
-		if glob[0] == "**" {
-			for i := 0; i <= len(segs); i++ {
-				if matchSegments(glob[1:], segs[i:]) {
-					return true
+	n := len(segs)
+	next := make([]bool, n+1)
+	next[n] = true // the empty glob matches only the empty path
+	for i := len(glob) - 1; i >= 0; i-- {
+		cur := make([]bool, n+1)
+		if glob[i] == "**" {
+			// Zero segments, or one more and still "**".
+			cur[n] = next[n]
+			for j := n - 1; j >= 0; j-- {
+				cur[j] = next[j] || cur[j+1]
+			}
+		} else {
+			for j := n - 1; j >= 0; j-- {
+				if next[j+1] {
+					ok, err := path.Match(glob[i], segs[j])
+					cur[j] = err == nil && ok
 				}
 			}
-			return false
 		}
-		if len(segs) == 0 {
-			return false
-		}
-		if ok, err := path.Match(glob[0], segs[0]); err != nil || !ok {
-			return false
-		}
-		glob, segs = glob[1:], segs[1:]
+		next = cur
 	}
-	return len(segs) == 0
+	return next[0]
 }

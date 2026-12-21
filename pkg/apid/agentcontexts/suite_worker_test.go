@@ -175,6 +175,15 @@ func TestSuiteWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An apid that can only start agent runs leaves command trials to one
+	// with sessions instead of failing them.
+	agentOnly := &agentcontexts.SuiteWorker{Store: st, Owner: "w0", StepDelay: -1, Runs: agentcontexts.SuiteAgentRuns{
+		Start: func(context.Context, string, string, string, string, string) (string, error) {
+			return "", errors.New("not an agent suite")
+		}}}
+	if err := agentOnly.Step(ctx); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("agent-only worker step on a command suite = %v, want ErrNotFound", err)
+	}
 	f := newFakeSessions()
 	f.checkExit["support@2"] = 1 // the candidate fails its check
 	// A busy session before a dispatch only delays the trial.
