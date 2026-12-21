@@ -18,8 +18,7 @@ class AnalyticsProfilesResult:
     unknown_subject: int
     """A browser key named a subject that has no profile and is linked to no user."""
     limit: int
-    """The environment already keeps as many profiles as its plan allows (Hobby 10,000, Pro 100,000, Scale
-    1,000,000)."""
+    """The environment already keeps as many profiles as its plan allows (Hobby 1,000, Pro 50,000, Scale 500,000)."""
     invalid: int
     """A subject, key or value is malformed, or the change sets and removes nothing."""
     dropped_keys: int

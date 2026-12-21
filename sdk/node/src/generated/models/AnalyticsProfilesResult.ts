@@ -15,7 +15,7 @@ export type AnalyticsProfilesResult = {
    */
   unknown_subject: number;
   /**
-   * The environment already keeps as many profiles as its plan allows (Hobby 10,000, Pro 100,000, Scale 1,000,000).
+   * The environment already keeps as many profiles as its plan allows (Hobby 1,000, Pro 50,000, Scale 500,000).
    */
   limit: number;
   /**

@@ -1186,8 +1186,8 @@ breakdown with `--unit subject`.
 - A subject that is an anonymous identifier linked to a user changes that
   user's profile. A browser key cannot create a profile for a subject no
   identity has named; the response counts it as `unknown_subject`.
-- An environment keeps up to 10,000 profiles on Hobby, 100,000 on Pro and
-  1,000,000 on Scale. New profiles over that are dropped and counted as
+- An environment keeps up to 1,000 profiles on Hobby, 50,000 on Pro and
+  500,000 on Scale. New profiles over that are dropped and counted as
   `limit`; existing ones keep updating.
 - Profile changes do not count against the event quota. A profile is deleted
   when it has not been set for longer than the plan's analytics retention.

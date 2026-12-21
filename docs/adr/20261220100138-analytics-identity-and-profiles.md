@@ -1,6 +1,6 @@
 # ADR 20261220100138 · Product analytics: end-user identity, profiles and erasure
 
-- **Status:** proposed (owner decisions 2026-12-20)
+- **Status:** proposed (owner decisions 2026-12-20; caps, anonymous visitors and subject-cohort flag targeting 2026-12-21)
 - **Date:** 2026-12-20
 - **Amends:** ADR-20261117084505 (product analytics), ADR 20261119102741
   (cohorts), ADR-20261205221000 (event sources), ADR-20261208165344 (cold tier)
@@ -133,6 +133,7 @@ This is an expand change, but a release N-1 apid reading a row with a null
 customer would mis-handle it. Events without a customer are accepted only
 behind the `analytics_anonymous_visitors` platform flag, which is turned on
 after every apid runs a release that reads them (docs/release-compatibility.md).
+The owner confirmed this approach on 2026-12-21.
 
 ### 4. Profiles
 
@@ -186,9 +187,22 @@ analytics_profile_keys (environment_id uuid, key text, PRIMARY KEY (environment_
 A cohort (ADR 20261119102741) may now have `unit: subject`. Its rules may use
 profile properties (`profile.plan = pro`) as well as events. Membership is
 stored as subject hashes. Subject cohorts filter and break down analytics
-queries. They do not target flags in this record: flag evaluation would have
-to hash the request's subject on every evaluation, which a later record
-decides. Cohort events on the bus (ADR-20261218100941) stay customer-only.
+queries, and they target flags (owner 2026-12-21):
+
+- The runtime bundle carries each targeted subject cohort's member hashes,
+  bounded by `AnalyticsCohortMaxMembers`, and the environment ID the hashes
+  are salted with.
+- The SDK hashes the request's subject (`withSubject`) exactly as apid does
+  and checks membership locally; the raw subject never leaves the app.
+- A new SDK capability, `subject-cohort-targeting-v1`, gates rules on subject
+  cohorts. Older SDKs skip such a rule, as they do for `cohort-targeting-v1`
+  rules today.
+- Membership refreshes on the existing cohort schedule from hot-tier events
+  and current profiles.
+
+Slice 7 settles bundle size (32 bytes per member hash) and whether large
+cohorts ship as a filter instead of a list. Cohort events on the bus
+(ADR-20261218100941) stay customer-only.
 
 ### 6. Erasure
 
@@ -237,7 +251,10 @@ New entries in `pkg/api/limits.go`:
 
 | Limit | Free | Hobby | Pro | Scale |
 |---|---|---|---|---|
-| `AnalyticsProfilesMax` (per environment) | 0 | 10,000 | 100,000 | 1,000,000 |
+| `AnalyticsProfilesMax` (per environment) | 0 | 1,000 | 50,000 | 500,000 |
+
+(owner 2026-12-21; provisional until the financial model carries analytics
+storage)
 
 and constants `AnalyticsAnonymousIDsPerSubject` (100),
 `AnalyticsProfilesPerBatch` (100), `AnalyticsProfilePropertiesMax` (10),

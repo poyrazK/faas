@@ -117095,7 +117095,7 @@ components:
       properties:
         updated: { type: integer, description: Profiles written. }
         unknown_subject: { type: integer, description: "A browser key named a subject that has no profile and is linked to no user." }
-        limit: { type: integer, description: "The environment already keeps as many profiles as its plan allows (Hobby 10,000, Pro 100,000, Scale 1,000,000)." }
+        limit: { type: integer, description: "The environment already keeps as many profiles as its plan allows (Hobby 1,000, Pro 50,000, Scale 500,000)." }
         invalid: { type: integer, description: "A subject, key or value is malformed, or the change sets and removes nothing." }
         dropped_keys: { type: integer, description: "Values left out because the profile already holds 10 keys or the environment 50 distinct keys." }
     AnalyticsIdentitiesResult:
