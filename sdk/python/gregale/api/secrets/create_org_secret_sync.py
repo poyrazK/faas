@@ -95,11 +95,13 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: CreateSecretSyncRequest,
 ) -> Response[Problem | SecretSyncResponse]:
-    """Sync an app's secrets from a Doppler config.
+    """Sync an app's secrets from a Doppler config (organization).
 
      Checks the token with one read, saves the sync and applies its first
     run. With dry_run the plan is returned and nothing is saved. An
     existing key is skipped and named unless adopt is set.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):
@@ -132,11 +134,13 @@ def sync(
     client: AuthenticatedClient | Client,
     body: CreateSecretSyncRequest,
 ) -> Problem | SecretSyncResponse | None:
-    """Sync an app's secrets from a Doppler config.
+    """Sync an app's secrets from a Doppler config (organization).
 
      Checks the token with one read, saves the sync and applies its first
     run. With dry_run the plan is returned and nothing is saved. An
     existing key is skipped and named unless adopt is set.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):
@@ -164,11 +168,13 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: CreateSecretSyncRequest,
 ) -> Response[Problem | SecretSyncResponse]:
-    """Sync an app's secrets from a Doppler config.
+    """Sync an app's secrets from a Doppler config (organization).
 
      Checks the token with one read, saves the sync and applies its first
     run. With dry_run the plan is returned and nothing is saved. An
     existing key is skipped and named unless adopt is set.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):
@@ -199,11 +205,13 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: CreateSecretSyncRequest,
 ) -> Problem | SecretSyncResponse | None:
-    """Sync an app's secrets from a Doppler config.
+    """Sync an app's secrets from a Doppler config (organization).
 
      Checks the token with one read, saves the sync and applies its first
     run. With dry_run the plan is returned and nothing is saved. An
     existing key is skipped and named unless adopt is set.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):

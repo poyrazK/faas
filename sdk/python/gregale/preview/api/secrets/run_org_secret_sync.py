@@ -95,10 +95,12 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: RunSecretSyncRequest | Unset = UNSET,
 ) -> Response[Problem | SecretSyncResponse]:
-    """Run a secret sync now.
+    """Run a secret sync now (organization).
 
      Reads the source and applies changes now. confirm_removals applies a
     run held as paused_large_removal once.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):
@@ -133,10 +135,12 @@ def sync(
     client: AuthenticatedClient | Client,
     body: RunSecretSyncRequest | Unset = UNSET,
 ) -> Problem | SecretSyncResponse | None:
-    """Run a secret sync now.
+    """Run a secret sync now (organization).
 
      Reads the source and applies changes now. confirm_removals applies a
     run held as paused_large_removal once.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):
@@ -166,10 +170,12 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: RunSecretSyncRequest | Unset = UNSET,
 ) -> Response[Problem | SecretSyncResponse]:
-    """Run a secret sync now.
+    """Run a secret sync now (organization).
 
      Reads the source and applies changes now. confirm_removals applies a
     run held as paused_large_removal once.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):
@@ -202,10 +208,12 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: RunSecretSyncRequest | Unset = UNSET,
 ) -> Problem | SecretSyncResponse | None:
-    """Run a secret sync now.
+    """Run a secret sync now (organization).
 
      Reads the source and applies changes now. confirm_removals applies a
     run held as paused_large_removal once.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):

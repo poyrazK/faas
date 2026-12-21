@@ -2556,8 +2556,9 @@ export class SecretsService {
    * List an organization's secret syncs.
    * Ongoing syncs from a provider (Doppler) into an app's secrets.
    * Tokens and values are never returned.
+   * On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
    *
-   * @returns SecretSyncsResponse The syncs.
+   * @returns SecretSyncsResponse The syncs, on the organization's routes.
    * @throws ApiError
    */
   public static listOrgSecretSyncs({
@@ -2588,12 +2589,13 @@ export class SecretsService {
     });
   }
   /**
-   * Sync an app's secrets from a Doppler config.
+   * Sync an app's secrets from a Doppler config (organization).
    * Checks the token with one read, saves the sync and applies its first
    * run. With dry_run the plan is returned and nothing is saved. An
    * existing key is skipped and named unless adopt is set.
+   * On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
    *
-   * @returns SecretSyncResponse The dry run's plan.
+   * @returns SecretSyncResponse The dry run's plan, on the organization's routes.
    * @throws ApiError
    */
   public static createOrgSecretSync({
@@ -2630,9 +2632,9 @@ export class SecretsService {
     });
   }
   /**
-   * Read a secret sync.
-   * The sync's status, last run and the keys it manages.
-   * @returns SecretSyncResponse The sync, its status and the keys it manages.
+   * Read a secret sync (organization).
+   * The sync's status, last run and the keys it manages, on the organization's routes.
+   * @returns SecretSyncResponse The sync, its status and the keys it manages, on the organization's routes.
    * @throws ApiError
    */
   public static getOrgSecretSync({
@@ -2644,7 +2646,7 @@ export class SecretsService {
      */
     organization: string,
     /**
-     * ID of the sync to read or delete.
+     * ID of the sync to read or delete, on the organization's routes.
      */
     id: string,
   }): CancelablePromise<SecretSyncResponse> {
@@ -2669,8 +2671,8 @@ export class SecretsService {
     });
   }
   /**
-   * Delete a secret sync.
-   * Stops the sync. The keys it managed stay as ordinary secrets.
+   * Delete a secret sync (organization).
+   * Stops the organization's sync. The keys it managed stay as ordinary secrets.
    * @returns void
    * @throws ApiError
    */
@@ -2683,7 +2685,7 @@ export class SecretsService {
      */
     organization: string,
     /**
-     * ID of the sync to read or delete.
+     * ID of the sync to read or delete, on the organization's routes.
      */
     id: string,
   }): CancelablePromise<void> {
@@ -2708,11 +2710,12 @@ export class SecretsService {
     });
   }
   /**
-   * Run a secret sync now.
+   * Run a secret sync now (organization).
    * Reads the source and applies changes now. confirm_removals applies a
    * run held as paused_large_removal once.
+   * On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
    *
-   * @returns SecretSyncResponse The sync and the run's plan.
+   * @returns SecretSyncResponse The sync and the run's plan, on the organization's routes.
    * @throws ApiError
    */
   public static runOrgSecretSync({
@@ -2725,7 +2728,7 @@ export class SecretsService {
      */
     organization: string,
     /**
-     * ID of the sync to run.
+     * ID of the sync to run, on the organization's routes.
      */
     id: string,
     requestBody?: RunSecretSyncRequest,
@@ -2755,9 +2758,9 @@ export class SecretsService {
     });
   }
   /**
-   * Replace a secret sync's provider token.
-   * Checks the token with one read, saves it and re-enables a disabled sync.
-   * @returns SecretSyncResponse The sync with its new token saved.
+   * Replace a secret sync's provider token (organization).
+   * Checks the token with one read, saves it and re-enables a disabled sync, on the organization's routes.
+   * @returns SecretSyncResponse The sync with its new token saved, on the organization's routes.
    * @throws ApiError
    */
   public static setOrgSecretSyncToken({
@@ -2770,7 +2773,7 @@ export class SecretsService {
      */
     organization: string,
     /**
-     * ID of the sync whose token to replace.
+     * ID of the sync whose token to replace, on the organization's routes.
      */
     id: string,
     requestBody: SetSecretSyncTokenRequest,
@@ -2799,9 +2802,9 @@ export class SecretsService {
     });
   }
   /**
-   * Stop a secret sync from managing one key.
-   * The key keeps its value as an ordinary secret.
-   * @returns SecretSyncResponse The sync without the detached key.
+   * Stop a secret sync from managing one key (organization).
+   * The key keeps its value as an ordinary secret, on the organization's routes.
+   * @returns SecretSyncResponse The sync without the detached key, on the organization's routes.
    * @throws ApiError
    */
   public static detachOrgSecretSyncKey({
@@ -2814,7 +2817,7 @@ export class SecretsService {
      */
     organization: string,
     /**
-     * ID of the sync to detach a key from.
+     * ID of the sync to detach a key from, on the organization's routes.
      */
     id: string,
     requestBody: DetachSecretSyncKeyRequest,
@@ -2843,12 +2846,13 @@ export class SecretsService {
     });
   }
   /**
-   * Replace a Doppler sync's webhook signing secret.
+   * Replace a Doppler sync's webhook signing secret (organization).
    * Makes a new signing secret and returns the webhook to configure in
    * Doppler. The old secret stops verifying at once. The secret is shown
    * only in this response and the create response.
+   * On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
    *
-   * @returns SecretSyncResponse The sync and its webhook.
+   * @returns SecretSyncResponse The sync and its webhook, on the organization's routes.
    * @throws ApiError
    */
   public static rotateOrgSecretSyncWebhook({
@@ -2860,7 +2864,7 @@ export class SecretsService {
      */
     organization: string,
     /**
-     * ID of the Doppler sync whose webhook secret to replace.
+     * ID of the Doppler sync whose webhook secret to replace, on the organization's routes.
      */
     id: string,
   }): CancelablePromise<SecretSyncResponse> {

@@ -261,16 +261,23 @@ func (s *server) registerSecretSyncRoutes(mux *http.ServeMux) {
 	write := func(h accountHandler) http.HandlerFunc {
 		return s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(access(h))))
 	}
-	for _, base := range []string{"/v1/secret-syncs", "/v1/orgs/{organization}/secret-syncs"} {
-		mux.HandleFunc("GET "+base, read(svc.List))
-		mux.HandleFunc("POST "+base, write(svc.Create))
-		mux.HandleFunc("GET "+base+"/{id}", read(svc.Get))
-		mux.HandleFunc("DELETE "+base+"/{id}", write(svc.Delete))
-		mux.HandleFunc("POST "+base+"/{id}/run", write(svc.Run))
-		mux.HandleFunc("PUT "+base+"/{id}/token", write(svc.SetToken))
-		mux.HandleFunc("POST "+base+"/{id}/detach", write(svc.Detach))
-		mux.HandleFunc("POST "+base+"/{id}/webhook-secret", write(svc.RotateWebhook))
-	}
+	// Literal patterns: scripts/ci/speccompliance reads routes from the source.
+	mux.HandleFunc("GET /v1/secret-syncs", read(svc.List))
+	mux.HandleFunc("POST /v1/secret-syncs", write(svc.Create))
+	mux.HandleFunc("GET /v1/secret-syncs/{id}", read(svc.Get))
+	mux.HandleFunc("DELETE /v1/secret-syncs/{id}", write(svc.Delete))
+	mux.HandleFunc("POST /v1/secret-syncs/{id}/run", write(svc.Run))
+	mux.HandleFunc("PUT /v1/secret-syncs/{id}/token", write(svc.SetToken))
+	mux.HandleFunc("POST /v1/secret-syncs/{id}/detach", write(svc.Detach))
+	mux.HandleFunc("POST /v1/secret-syncs/{id}/webhook-secret", write(svc.RotateWebhook))
+	mux.HandleFunc("GET /v1/orgs/{organization}/secret-syncs", read(svc.List))
+	mux.HandleFunc("POST /v1/orgs/{organization}/secret-syncs", write(svc.Create))
+	mux.HandleFunc("GET /v1/orgs/{organization}/secret-syncs/{id}", read(svc.Get))
+	mux.HandleFunc("DELETE /v1/orgs/{organization}/secret-syncs/{id}", write(svc.Delete))
+	mux.HandleFunc("POST /v1/orgs/{organization}/secret-syncs/{id}/run", write(svc.Run))
+	mux.HandleFunc("PUT /v1/orgs/{organization}/secret-syncs/{id}/token", write(svc.SetToken))
+	mux.HandleFunc("POST /v1/orgs/{organization}/secret-syncs/{id}/detach", write(svc.Detach))
+	mux.HandleFunc("POST /v1/orgs/{organization}/secret-syncs/{id}/webhook-secret", write(svc.RotateWebhook))
 	// Unauthenticated: Doppler's change notification, signed with the sync's
 	// webhook secret. Failed signatures count against a bucket per source IP
 	// and sync: Doppler sends every customer's webhooks from shared IPs, so

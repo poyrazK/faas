@@ -89,9 +89,9 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: DetachSecretSyncKeyRequest,
 ) -> Response[Problem | SecretSyncResponse]:
-    """Stop a secret sync from managing one key.
+    """Stop a secret sync from managing one key (organization).
 
-     The key keeps its value as an ordinary secret.
+     The key keeps its value as an ordinary secret, on the organization's routes.
 
     Args:
         organization (str):
@@ -126,9 +126,9 @@ def sync(
     client: AuthenticatedClient | Client,
     body: DetachSecretSyncKeyRequest,
 ) -> Problem | SecretSyncResponse | None:
-    """Stop a secret sync from managing one key.
+    """Stop a secret sync from managing one key (organization).
 
-     The key keeps its value as an ordinary secret.
+     The key keeps its value as an ordinary secret, on the organization's routes.
 
     Args:
         organization (str):
@@ -158,9 +158,9 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: DetachSecretSyncKeyRequest,
 ) -> Response[Problem | SecretSyncResponse]:
-    """Stop a secret sync from managing one key.
+    """Stop a secret sync from managing one key (organization).
 
-     The key keeps its value as an ordinary secret.
+     The key keeps its value as an ordinary secret, on the organization's routes.
 
     Args:
         organization (str):
@@ -193,9 +193,9 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: DetachSecretSyncKeyRequest,
 ) -> Problem | SecretSyncResponse | None:
-    """Stop a secret sync from managing one key.
+    """Stop a secret sync from managing one key (organization).
 
-     The key keeps its value as an ordinary secret.
+     The key keeps its value as an ordinary secret, on the organization's routes.
 
     Args:
         organization (str):

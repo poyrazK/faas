@@ -74,9 +74,9 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Problem | SecretSyncResponse]:
-    """Read a secret sync.
+    """Read a secret sync (organization).
 
-     The sync's status, last run and the keys it manages.
+     The sync's status, last run and the keys it manages, on the organization's routes.
 
     Args:
         organization (str):
@@ -108,9 +108,9 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Problem | SecretSyncResponse | None:
-    """Read a secret sync.
+    """Read a secret sync (organization).
 
-     The sync's status, last run and the keys it manages.
+     The sync's status, last run and the keys it manages, on the organization's routes.
 
     Args:
         organization (str):
@@ -137,9 +137,9 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Problem | SecretSyncResponse]:
-    """Read a secret sync.
+    """Read a secret sync (organization).
 
-     The sync's status, last run and the keys it manages.
+     The sync's status, last run and the keys it manages, on the organization's routes.
 
     Args:
         organization (str):
@@ -169,9 +169,9 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Problem | SecretSyncResponse | None:
-    """Read a secret sync.
+    """Read a secret sync (organization).
 
-     The sync's status, last run and the keys it manages.
+     The sync's status, last run and the keys it manages, on the organization's routes.
 
     Args:
         organization (str):

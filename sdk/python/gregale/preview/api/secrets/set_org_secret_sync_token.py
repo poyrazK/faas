@@ -89,9 +89,10 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: SetSecretSyncTokenRequest,
 ) -> Response[Problem | SecretSyncResponse]:
-    """Replace a secret sync's provider token.
+    """Replace a secret sync's provider token (organization).
 
-     Checks the token with one read, saves it and re-enables a disabled sync.
+     Checks the token with one read, saves it and re-enables a disabled sync, on the organization's
+    routes.
 
     Args:
         organization (str):
@@ -126,9 +127,10 @@ def sync(
     client: AuthenticatedClient | Client,
     body: SetSecretSyncTokenRequest,
 ) -> Problem | SecretSyncResponse | None:
-    """Replace a secret sync's provider token.
+    """Replace a secret sync's provider token (organization).
 
-     Checks the token with one read, saves it and re-enables a disabled sync.
+     Checks the token with one read, saves it and re-enables a disabled sync, on the organization's
+    routes.
 
     Args:
         organization (str):
@@ -158,9 +160,10 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: SetSecretSyncTokenRequest,
 ) -> Response[Problem | SecretSyncResponse]:
-    """Replace a secret sync's provider token.
+    """Replace a secret sync's provider token (organization).
 
-     Checks the token with one read, saves it and re-enables a disabled sync.
+     Checks the token with one read, saves it and re-enables a disabled sync, on the organization's
+    routes.
 
     Args:
         organization (str):
@@ -193,9 +196,10 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: SetSecretSyncTokenRequest,
 ) -> Problem | SecretSyncResponse | None:
-    """Replace a secret sync's provider token.
+    """Replace a secret sync's provider token (organization).
 
-     Checks the token with one read, saves it and re-enables a disabled sync.
+     Checks the token with one read, saves it and re-enables a disabled sync, on the organization's
+    routes.
 
     Args:
         organization (str):

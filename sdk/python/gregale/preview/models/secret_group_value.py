@@ -27,8 +27,9 @@ class SecretGroupValue:
     updated_at: datetime.datetime
     value_changed_at: datetime.datetime | Unset = UNSET
     synced_by: str | Unset = UNSET
-    """Source of the secret sync that owns this key, such as doppler:shop/prd or op://Production/stripe. Absent for
-    a key set by hand; a synced key can only be changed at the provider or after it is detached."""
+    """Source of the secret sync that owns this group key, such as doppler:shop/prd or op://Production/stripe.
+    Absent for a group key set by hand; a synced key can only be changed at the provider or after it is detached.
+   """
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

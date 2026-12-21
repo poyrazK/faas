@@ -74,6 +74,8 @@ def sync_detailed(
 
      Ongoing syncs from a provider (Doppler) into an app's secrets.
     Tokens and values are never returned.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):
@@ -106,6 +108,8 @@ def sync(
 
      Ongoing syncs from a provider (Doppler) into an app's secrets.
     Tokens and values are never returned.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):
@@ -133,6 +137,8 @@ async def asyncio_detailed(
 
      Ongoing syncs from a provider (Doppler) into an app's secrets.
     Tokens and values are never returned.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):
@@ -163,6 +169,8 @@ async def asyncio(
 
      Ongoing syncs from a provider (Doppler) into an app's secrets.
     Tokens and values are never returned.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):

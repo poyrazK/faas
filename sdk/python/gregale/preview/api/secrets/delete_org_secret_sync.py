@@ -68,9 +68,9 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Problem]:
-    """Delete a secret sync.
+    """Delete a secret sync (organization).
 
-     Stops the sync. The keys it managed stay as ordinary secrets.
+     Stops the organization's sync. The keys it managed stay as ordinary secrets.
 
     Args:
         organization (str):
@@ -102,9 +102,9 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Problem | None:
-    """Delete a secret sync.
+    """Delete a secret sync (organization).
 
-     Stops the sync. The keys it managed stay as ordinary secrets.
+     Stops the organization's sync. The keys it managed stay as ordinary secrets.
 
     Args:
         organization (str):
@@ -131,9 +131,9 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Problem]:
-    """Delete a secret sync.
+    """Delete a secret sync (organization).
 
-     Stops the sync. The keys it managed stay as ordinary secrets.
+     Stops the organization's sync. The keys it managed stay as ordinary secrets.
 
     Args:
         organization (str):
@@ -163,9 +163,9 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Problem | None:
-    """Delete a secret sync.
+    """Delete a secret sync (organization).
 
-     Stops the sync. The keys it managed stay as ordinary secrets.
+     Stops the organization's sync. The keys it managed stay as ordinary secrets.
 
     Args:
         organization (str):

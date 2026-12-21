@@ -79,11 +79,13 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Problem | SecretSyncResponse]:
-    """Replace a Doppler sync's webhook signing secret.
+    """Replace a Doppler sync's webhook signing secret (organization).
 
      Makes a new signing secret and returns the webhook to configure in
     Doppler. The old secret stops verifying at once. The secret is shown
     only in this response and the create response.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):
@@ -115,11 +117,13 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Problem | SecretSyncResponse | None:
-    """Replace a Doppler sync's webhook signing secret.
+    """Replace a Doppler sync's webhook signing secret (organization).
 
      Makes a new signing secret and returns the webhook to configure in
     Doppler. The old secret stops verifying at once. The secret is shown
     only in this response and the create response.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):
@@ -146,11 +150,13 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Problem | SecretSyncResponse]:
-    """Replace a Doppler sync's webhook signing secret.
+    """Replace a Doppler sync's webhook signing secret (organization).
 
      Makes a new signing secret and returns the webhook to configure in
     Doppler. The old secret stops verifying at once. The secret is shown
     only in this response and the create response.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):
@@ -180,11 +186,13 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Problem | SecretSyncResponse | None:
-    """Replace a Doppler sync's webhook signing secret.
+    """Replace a Doppler sync's webhook signing secret (organization).
 
      Makes a new signing secret and returns the webhook to configure in
     Doppler. The old secret stops verifying at once. The secret is shown
     only in this response and the create response.
+    On the organization's routes the sync belongs to the organization, and its members with access to
+    the app can use it.
 
     Args:
         organization (str):
