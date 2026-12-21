@@ -119,7 +119,10 @@ func TestHostPolicyAgentEgressIPv6(t *testing.T) {
 	snat := `ip6 saddr fd64:fa00::a64:9 oifname "wg-agent" snat ip6 to fd64:fa01::a4e:802`
 	upAccept := `iifname "agwup-h" ip6 saddr fd64:fa02::a4f:ff04/126 oifname "` + p.PublicIface + `" accept comment "faas agent gateway uplink"`
 	upMasq := `ip6 saddr fd64:fa02::a4f:ff04/126 oifname "` + p.PublicIface + `" masquerade`
-	for _, want := range []string{mark, accept, drop, snat, upAccept, upMasq} {
+	// The namespace resolves the host end of the uplink, its IPv6 default
+	// route, under the input chain's policy drop.
+	upND := `iifname "agwup-h" icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } ip6 hoplimit 255 accept comment "agent gateway uplink IPv6 neighbor discovery"`
+	for _, want := range []string{mark, accept, drop, snat, upAccept, upMasq, upND} {
 		if !strings.Contains(out, want) {
 			t.Errorf("render missing %q", want)
 		}
@@ -136,6 +139,10 @@ func TestHostPolicyAgentEgressIPv6(t *testing.T) {
 	v4only.AgentEgressRules = []AgentEgressRule{{PerVMHostIP: netip.MustParseAddr("10.100.0.9"), AgentIP: netip.MustParseAddr("10.78.8.2")}}
 	if out := v4only.Render(); strings.Contains(out, "ip6 saddr fd64:fa00::a64:9") {
 		t.Fatal("an IPv4-only agent VM rendered IPv6 rules")
+	}
+	v4only.AgentGatewayUplink = &LocalUplink{Iface: "agwup-h", Prefix: netip.MustParsePrefix("10.79.255.5/30")}
+	if out := v4only.Render(); strings.Contains(out, "agent gateway uplink IPv6 neighbor discovery") {
+		t.Fatal("an IPv4-only uplink accepted IPv6 neighbor discovery")
 	}
 	defer func() {
 		if recover() == nil {

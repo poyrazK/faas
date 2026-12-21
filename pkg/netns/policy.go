@@ -830,6 +830,14 @@ func (h HostPolicy) Render() string {
 	// switches.
 	fmt.Fprintf(&b, "    iifname %q icmpv6 type { %s } ip6 hoplimit 255 accept comment %q\n", h.PublicIface, hostNDTypes, "host IPv6 neighbor discovery")
 	fmt.Fprintf(&b, "    iifname %q icmpv6 type mld-listener-query ip6 saddr fe80::/10 accept comment %q\n", h.PublicIface, "host IPv6 multicast listener queries")
+	// A node-placed agent gateway with IPv6 reaches the host over its uplink
+	// veth: agentproxyd's default route is the host end's address, which
+	// the namespace must resolve. Without neighbor discovery there, policy
+	// drop leaves the neighbor INCOMPLETE and every IPv6 dial times out
+	// (2026-12-21, bhs-2/3 rc.416). Only the uplink, with hop limit 255.
+	if u := h.AgentGatewayUplink; u != nil && u.Prefix6.IsValid() {
+		fmt.Fprintf(&b, "    iifname %q icmpv6 type { %s } ip6 hoplimit 255 accept comment %q\n", u.Iface, hostNDTypes, "agent gateway uplink IPv6 neighbor discovery")
+	}
 	switch {
 	case len(h.PublicEntryAddrs) > 0:
 		// The drops come before sshd's accept, so the entry addresses carry

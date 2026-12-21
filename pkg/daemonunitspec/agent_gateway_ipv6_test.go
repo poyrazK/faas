@@ -86,6 +86,7 @@ print(env.from_string(pathlib.Path(sys.argv[1]).read_text()).render(**json.loads
 		{filepath.Join(roles, "nftables", "templates", "policy_nftables.conf.j2"), []string{
 			`iifname "agwup-h" ip6 saddr fd64:fa02::a4f:ff04/126 oifname "eth0" accept comment "faas agent gateway uplink"`,
 			`ip6 saddr fd64:fa02::a4f:ff04/126 oifname "eth0" masquerade`,
+			`iifname "agwup-h" icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } ip6 hoplimit 255 accept comment "agent gateway uplink IPv6 neighbor discovery"`,
 		}},
 		{filepath.Join(roles, "vmmd_service", "templates", "99-faas-egress.conf.j2"), []string{
 			`Environment="FAAS_AGENT_GATEWAY_UPLINK_CIDR6=fd64:fa02::a4f:ff05/126"`,
