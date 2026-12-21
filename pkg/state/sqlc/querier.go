@@ -9652,7 +9652,9 @@ type Querier interface {
 	// __other__ group; with hourly they are also split by UTC bucket (callers
 	// zero-fill). group_by 'status' groups the route rows by HTTP status. The
 	// route/method filter applies to route rows only, so callers pass group_by
-	// 'route' or 'status' with it. A bucket counts when it starts inside the
+	// 'route' or 'status' with it. So does the status filter (status_min to
+	// status_max, both 0 for none): only route rows carry a status, the other
+	// kinds are written with status 0. A bucket counts when it starts inside the
 	// window. latency_hist is the groups' merged histogram, summed bucket by
 	// bucket; callers turn it into percentiles. A row holds its histogram in
 	// latency_hist, latency_hist_int4 or, while two releases write, both
