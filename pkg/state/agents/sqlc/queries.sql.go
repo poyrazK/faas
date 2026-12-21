@@ -6273,6 +6273,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
   record, coalesce(max_actions, 0)::integer AS max_actions,
+  coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -6346,6 +6347,7 @@ type GetSandboxSessionRow struct {
 	StaticEgress                string
 	Record                      bool
 	MaxActions                  int32
+	EgressProxy                 string
 	StoredBytes                 int64
 }
 
@@ -6411,6 +6413,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.StaticEgress,
 		&i.Record,
 		&i.MaxActions,
+		&i.EgressProxy,
 		&i.StoredBytes,
 	)
 	return i, err
@@ -10765,6 +10768,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
   record, coalesce(max_actions, 0)::integer AS max_actions,
+  coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -10847,6 +10851,7 @@ type ListSandboxSessionsRow struct {
 	StaticEgress                string
 	Record                      bool
 	MaxActions                  int32
+	EgressProxy                 string
 	StoredBytes                 int64
 }
 
@@ -10926,6 +10931,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.StaticEgress,
 			&i.Record,
 			&i.MaxActions,
+			&i.EgressProxy,
 			&i.StoredBytes,
 		); err != nil {
 			return nil, err

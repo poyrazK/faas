@@ -6551,7 +6551,8 @@ var cliCommands = []cliCommand{
 					"Name an element with --ref from the last snapshot, or with --selector (its first rendered match) for one the snapshot did not number.",
 					"Refs change with every action; take a snapshot before using one.",
 					"The snapshot includes same-origin iframes, and both refs and --selector reach into them (the top page is searched first).",
-					"wait exits 1 when its condition was not met. A page that did not load fails with page_load_failed: 502 for network errors worth a retry, otherwise 422."},
+					"wait exits 1 when its condition was not met. A page that did not load fails with page_load_failed: 502 for network errors worth a retry, otherwise 422.",
+					"While a person holds control in the live view (watch --control), actions fail with browser_human_control (409, retryable); run them again after they hand back."},
 				Flags: []cliFlag{
 					{Name: "ref", Short: "the element's ref, from the last snapshot", Value: "N"},
 					{Name: "selector", Short: "a CSS selector naming the element in place of --ref; or what --wait-for selector waits for", Value: "CSS"},
