@@ -23,7 +23,7 @@ func TestStartersSimulateCompletely(t *testing.T) {
 			files, err := storedworkflowtemplates.Materialize(name, dir)
 			expectedFiles := 6
 			switch name {
-			case "approval-flow", "alert-incident-io":
+			case "approval-flow", "alert-incident-io", "customer-health-slack":
 				expectedFiles = 8
 			case "issue-resolved-notify-customers":
 				expectedFiles = 5
@@ -93,6 +93,7 @@ func TestPlatformEventStartersUseManagedIntegrations(t *testing.T) {
 		{"budget-stop-incident-io", "event gregale.budgets/budget.stopped"},
 		{"customer-lifecycle-slack", "event gregale.product/product.customer.*"},
 		{"issue-resolved-notify-customers", "event gregale.issues/issue.resolved"},
+		{"customer-health-slack", "event gregale.customers/customer.health_band_changed"},
 		{"scheduled-report", "schedule 0 9 * * 1-5"},
 		{"contact-sync", "manual"},
 	}
@@ -142,6 +143,52 @@ func TestPlatformEventStartersUseManagedIntegrations(t *testing.T) {
 	}
 	if _, err := storedworkflowtemplates.Trigger("../contact-sync"); err == nil {
 		t.Fatal("accepted unknown template")
+	}
+}
+
+// adr: 20261220191127 — §3: the health starter reads the band event as Gregale
+// publishes it: one message per change, with the main reason when the customer
+// is not healthy.
+func TestCustomerHealthStarterReadsBandEvent(t *testing.T) {
+	bundle, err := storedworkflowtemplates.Load("customer-health-slack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trigger := bundle.Definition.Trigger; trigger.Source != api.CustomerEventSource || trigger.EventType != api.CustomerEventHealthBandChanged {
+		t.Fatalf("trigger = %+v", trigger)
+	}
+	ok := json.RawMessage(`{"status":200,"body":{"ok":true}}`)
+	for _, tc := range []struct {
+		event      api.CustomerHealthBandChangedEvent
+		step, text string
+	}{
+		{api.CustomerHealthBandChangedEvent{TenantID: "t1", Band: api.CustomerHealthCritical, PreviousBand: api.CustomerHealthHealthy, Score: 35,
+			Reasons: []string{api.CustomerHealthReasonUsageDown, api.CustomerHealthReasonOverdue}}, "moved",
+			`Customer t1 moved from healthy to critical, score 35. Main reason: usage_down.`},
+		{api.CustomerHealthBandChangedEvent{TenantID: "t1", Band: api.CustomerHealthHealthy, PreviousBand: api.CustomerHealthAtRisk, Score: 100,
+			Reasons: []string{}}, "recovered", "Customer t1 is healthy again, score 100 (was at_risk)."},
+	} {
+		input, err := json.Marshal(map[string]any{"id": "e1", "source": api.CustomerEventSource, "type": api.CustomerEventHealthBandChanged, "data": tc.event})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := state.SimulateStoredWorkflow(t.Context(), api.SimulateStoredWorkflowRequest{Definition: bundle.Definition, Input: input,
+			MockOutputs: map[string]json.RawMessage{tc.step: ok}}, api.PlanHobby)
+		if err != nil || !result.Complete {
+			t.Fatalf("%s: %+v %v", tc.event.Band, result, err)
+		}
+		for _, step := range result.Trace {
+			if step.StepName != tc.step {
+				if step.State != "skipped" {
+					t.Fatalf("%s: step %s = %s, want skipped", tc.event.Band, step.StepName, step.State)
+				}
+				continue
+			}
+			var message struct{ Text string }
+			if err := json.Unmarshal(step.Input, &message); err != nil || message.Text != tc.text {
+				t.Fatalf("%s: text = %q, %v; want %q", tc.event.Band, message.Text, err, tc.text)
+			}
+		}
 	}
 }
 

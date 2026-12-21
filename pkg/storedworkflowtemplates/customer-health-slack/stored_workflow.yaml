@@ -1,0 +1,24 @@
+name: customer-health-slack
+trigger:
+  type: event
+  source: gregale.customers
+  event_type: customer.health_band_changed
+steps:
+  - name: moved
+    when: {ref: input.data.band, op: ne, value: healthy}
+    outbound:
+      integration_id: 00000000-0000-0000-0000-000000000001
+      method: POST
+      path: /api/chat.postMessage
+    input:
+      channel: "#customers"
+      text: "Customer {{input.data.tenant_id}} moved from {{input.data.previous_band}} to {{input.data.band}}, score {{input.data.score}}. Main reason: {{input.data.reasons.0}}."
+  - name: recovered
+    when: {ref: input.data.band, op: eq, value: healthy}
+    outbound:
+      integration_id: 00000000-0000-0000-0000-000000000001
+      method: POST
+      path: /api/chat.postMessage
+    input:
+      channel: "#customers"
+      text: "Customer {{input.data.tenant_id}} is healthy again, score {{input.data.score}} (was {{input.data.previous_band}})."
