@@ -757,8 +757,56 @@ to 5 land together in one PR (owner decision, 2026-12-17).
    one host-to-host route for screenshots. Its screenshots reach the VM
    inline in the tool result (owner decision, 2026-12-17).
 6. The hosted MCP server's `sandbox` toolset rendered from the catalog, with
-   the parity test.
+   the parity test. Built as the correction below describes.
 7. The preset default policy and the customer page.
+
+**Correction found in rollout step 6, awaiting the owner's word.** The
+hosted door cannot take its schemas from the catalog without changing what
+its clients send. Its browser tools take Playwright MCP's refs (`e12`) and
+`sandbox_id`, where `gregale_browser` takes a numbered `ref` and
+`session_id`. Its desktop is two tools, a screenshot tool and an act tool,
+and the screenshot tool's arguments cover the catalog's `windows`, `tree`,
+`zoom` and `find_text`. Rule 3 keeps every name a client uses, and the
+arguments are part of what it uses. So in this step the hosted door keeps
+its own arguments, and the catalog holds what rule 3 gives it, the action
+list, in `pkg/agenttools/doors.go`:
+
+- for each door and each action of each tool, with every switch on, either
+  the door's tool that runs it or the reason the door leaves it out. The
+  gateway's reasons sit beside the actions its `*Gateway` declarations drop;
+- `TestEveryDoorOffersOrExcludesEveryAction` (pkg/agenttools) fails an
+  action that a door neither offers nor excludes, and
+  `TestDoorTablesNameOnlyCatalogActions` fails a table entry for an action
+  the catalog does not have;
+- `TestSandboxToolsetRunsTheCatalogsActions` (pkg/mcpmanagement) fails a
+  hosted tool that the table names but the sandbox toolset does not
+  register.
+
+The hosted door leaves out `gregale_browse` (a hosted client opens a browser
+session and navigates it), and `gregale_browser`'s `scroll` (Playwright
+MCP's snapshot covers the whole page), `back` (`browser_navigate_back` is
+not offered yet) and `check` (a hosted client clicks). Its tools that have
+no catalog action, such as volumes, jobs and stacks, are outside the
+catalog. Giving the hosted door catalog schemas would mean new tool versions
+alongside the current ones, and belongs to a later amendment.
+
+**Rollout step 7 (owner decisions, 2026-12-21).**
+
+- **The preset default is `web_fetch` and `gregale_browse`, both `allow`.**
+  This is §3's "read-only web, no data, no sensitive tools": both tools only
+  read, and the catalog marks neither sensitive. A tool whose outboundd
+  switch is off is still not listed to the run, so the default changes
+  nothing in production until the switches go on.
+- **It is stored at create.** apid writes it into a preset version created
+  without a `capability_policy` (`agents.PresetDefaultPolicy`), so the
+  seller sees it on the version and can replace it. Versions that already
+  exist keep what they have. An explicit `capability_policy: {}` stores no
+  policy, and its runs reach only their models. An image version gets no
+  default. The default lives in apid and not in `presets.json`: the image
+  contract check reads that file strictly, and release N-1 must still read it.
+- **The customer page is a docs page,** `docs/agent-run-tools.md`. It is
+  registered in `docs/customer-pages.json` as unpublished until hosted agent
+  runs reach beta.
 
 Acceptance for step 4: a Codex preset run whose policy allows
 `gregale_browse` reads a page that needs JavaScript; the call is counted

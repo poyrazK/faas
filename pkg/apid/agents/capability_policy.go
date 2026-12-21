@@ -10,6 +10,19 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+// PresetDefaultPolicy is the reviewed default a preset version gets when
+// it is created without a capability policy (ADR-20261027090016 §3,
+// amendment 4 rollout step 7; owner decision 2026-12-21): read-only web,
+// no data and no sensitive tools. It is stored in the version, so the seller
+// sees it and can replace it; capability_policy {} asks for models only.
+// A tool whose switch is off on outboundd is not listed to the run.
+func PresetDefaultPolicy() *api.AgentCapabilityPolicy {
+	return &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{
+		{Name: api.AgentCapabilityWebFetch, Mode: api.AgentCapabilityAllow},
+		{Name: api.AgentCapabilityBrowse, Mode: api.AgentCapabilityAllow},
+	}}
+}
+
 // validCapabilityPolicy checks a version's capability policy
 // (ADR-20261027090016 amendment 1) against the plan. Fields whose rollout
 // step has not shipped are refused, not ignored: a seller must never believe

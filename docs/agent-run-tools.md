@@ -1,0 +1,106 @@
+# Give a hosted agent run tools
+
+A hosted agent run (a Codex, Claude Code or OpenCode preset, or your own
+harness image) reaches its models through Gregale. It can also call tools:
+read a web page, drive a browser, run commands in a sandbox, or use a Linux
+desktop. Each tool runs outside the run's microVM, and no credential
+enters the VM. A version's **capability policy** decides which tools its
+runs get.
+
+## The tools
+
+| Tool | What it does | Sensitive |
+|---|---|---|
+| `web_fetch` | Fetch a URL and return its text | No |
+| `gregale_browse` | Load a page in a headless browser, running its JavaScript, and return its title and text | No |
+| `gregale_browser` | Drive a browser session, one action per call: open, navigate, click, type, select, press, scroll, wait, snapshot, tabs, network and console, close | Yes |
+| `gregale_sandbox` | Open a sandbox session, run commands, read, write and list files, close | Yes |
+| `gregale_desktop` | Use a Linux desktop: screenshots come back as pictures, plus mouse, keyboard, windows and accessibility tree | Yes |
+
+A sensitive tool can send or submit something on the run's behalf. A run
+treats page text and screen content as untrusted data, not instructions.
+
+The harness finds the tools on the MCP server at `$GREGALE_OUTBOUND_URL/mcp`.
+The presets are already configured to use it. Your own harness reads the
+same variable. A run is offered only the tools its policy allows, and only
+those Gregale has switched on for your account.
+
+## The default for presets
+
+A preset version created without a `capability_policy` gets the reviewed
+default, read-only web:
+
+```json
+{"tools": [
+  {"name": "web_fetch", "mode": "allow"},
+  {"name": "gregale_browse", "mode": "allow"}
+]}
+```
+
+The default is saved in the version, so reading the version shows it. Send
+your own `capability_policy` to change it. Send `"capability_policy": {}`
+for a run that reaches only its models. A version built from your own image
+gets no default: without a policy it reaches only its models.
+
+## Set a policy
+
+Give each tool a mode:
+
+- `allow`: the run calls it freely, within its budget;
+- `approve`: each call waits until you approve or deny it;
+- `deny`: the run is not offered the tool. Leaving a tool out of the policy
+  has the same effect.
+
+```json
+"capability_policy": {
+  "tools": [
+    {"name": "gregale_browse", "mode": "allow"},
+    {"name": "gregale_browser", "mode": "approve"},
+    {"name": "gregale_sandbox", "mode": "approve"}
+  ],
+  "budgets": {"tool_calls": 200}
+}
+```
+
+Until taint protection ships, use `approve` for a sensitive tool whenever a
+person should decide what the run sends. A run whose page text contains an
+injected instruction can still call a tool you allowed.
+
+## Approve a call
+
+While a call in `approve` mode waits, the run's microVM is paused and the
+paused seconds are not billed. This does not apply to a version that
+sets `pause_during_model_calls: false`: its wait is billed. List what is
+waiting with `GET /v1/agent-runs/{id}/approvals`. Decide with
+`POST /v1/agent-runs/{id}/approvals/{approval_id}` and a body of
+`{"decision": "approve"}` or `{"decision": "deny"}`. An approval covers that
+one call with exactly those arguments. A call nobody decides fails after an
+hour (`AgentRunApprovalTimeoutSec`), or sooner at the run's deadline.
+
+## Sessions a run opens
+
+A browser, sandbox or desktop session a run opens belongs to that run. Only
+that run can act on it, and it is closed when the run ends or is cancelled.
+Each session counts against your plan's concurrent agent runs, the same as
+a run.
+
+What a run's tools leave out, compared with the same tools in the API and in
+the hosted MCP server:
+
+- no screenshots, PDFs or recordings as URLs (`gregale_desktop` returns its
+  screenshots inline instead);
+- no `credentials` for a sandbox, and no typed secrets on a desktop;
+- no sandbox checkpoints, restores or forks;
+- no extract or form actions in the browser, and no `request_help`, `steps`,
+  `find_text` or `choose_file` on the desktop.
+
+## Limits
+
+| Limit | Free | Hobby | Pro | Scale |
+|---|---|---|---|---|
+| Tool calls per run (`AgentToolCallsPerRunMax`) | 0 | 1,000 | 5,000 | 20,000 |
+| Sessions one run holds open (`AgentRunToolSessionsMax`) | 0 | 1 | 2 | 4 |
+| Longest `gregale_sandbox` command, in seconds (`AgentRunToolExecTimeoutSec`) | 0 | 45 | 100 | 100 |
+
+One tool result is at most 256 KiB, and longer results are shortened. A
+desktop picture is at most 1 MiB.

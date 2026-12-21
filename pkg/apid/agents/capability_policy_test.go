@@ -5,7 +5,9 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/agents"
 )
 
 // adr: 20261027090016 amendment 1 — a version's capability policy names only
@@ -57,5 +59,58 @@ func TestCreateAgentCapabilityPolicy(t *testing.T) {
 		if tc.status == http.StatusCreated && !reflect.DeepEqual(store.spec.CapabilityPolicy, tc.want) {
 			t.Errorf("%s: stored policy %+v, want %+v", tc.name, store.spec.CapabilityPolicy, tc.want)
 		}
+	}
+}
+
+// adr: 20261027090016 amendment 4 rollout step 7 — a preset version created
+// without a capability policy stores the presets' reviewed default; an image
+// version, and a version created with an empty policy, reach only models.
+func TestCreateAgentPresetDefaultPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       *api.AgentCapabilityPolicy
+	}{
+		{"preset without policy", `{"name":"t","harness":{"preset":"claude-code"},"prompt_template":"p"}`, agents.PresetDefaultPolicy()},
+		{"preset with empty policy", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","capability_policy":{}}`, nil},
+		{"image without policy", `{"name":"t","harness":{"image":"ghcr.io/acme/agent:1","run":["agent"]},"prompt_template":"p"}`, nil},
+	} {
+		store := &fakeStore{}
+		rec := serve(newHandler(store).CreateAgent, api.Plan("pro"), http.MethodPost, "/v1/agents", tc.body, nil)
+		if rec.Code != http.StatusCreated {
+			t.Errorf("%s: status %d: %s", tc.name, rec.Code, rec.Body)
+			continue
+		}
+		if !reflect.DeepEqual(store.spec.CapabilityPolicy, tc.want) {
+			t.Errorf("%s: stored policy %+v, want %+v", tc.name, store.spec.CapabilityPolicy, tc.want)
+		}
+	}
+}
+
+// adr: 20261027090016 §3 — the presets' default is read-only web: every
+// tool it allows is web_fetch or a call-class catalog tool that is not
+// sensitive, and it sets no budget below the plan's.
+func TestPresetDefaultPolicyIsReadOnlyWeb(t *testing.T) {
+	p := agents.PresetDefaultPolicy()
+	if p.Budgets != nil || len(p.Sensitive) > 0 || p.TaintMode != "" || len(p.Web) > 0 || len(p.Data) > 0 || len(p.Tools) == 0 {
+		t.Fatalf("PresetDefaultPolicy() = %+v, want tools only", p)
+	}
+	catalog := map[string]agenttools.Tool{}
+	for _, tool := range agenttools.Catalog(agenttools.AllOptions) {
+		catalog[tool.Name] = tool
+	}
+	for _, tool := range p.Tools {
+		if tool.Mode != api.AgentCapabilityAllow {
+			t.Errorf("%s: mode %s, want allow", tool.Name, tool.Mode)
+		}
+		if tool.Name == api.AgentCapabilityWebFetch {
+			continue
+		}
+		c, ok := catalog[tool.Name]
+		if !ok || c.Sensitive || c.Class != agenttools.ClassCall {
+			t.Errorf("%s: in catalog %v, sensitive %v, class %s; want a call-class tool that only reads", tool.Name, ok, c.Sensitive, c.Class)
+		}
+	}
+	if agents.PresetDefaultPolicy() == p {
+		t.Error("PresetDefaultPolicy returns a shared value; a caller could change every version's default")
 	}
 }

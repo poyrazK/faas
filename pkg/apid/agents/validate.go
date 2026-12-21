@@ -102,6 +102,9 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan) (agentstor
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
+	if in.CapabilityPolicy == nil && harness.Preset != "" {
+		policy = PresetDefaultPolicy()
+	}
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,
 		NoModelWaitPause: in.PauseDuringModelCalls != nil && !*in.PauseDuringModelCalls, CapabilityPolicy: policy}, nil
