@@ -943,6 +943,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandbox-job-definitions/{name}/simulate-retries":     true,
 	"POST /v1/sandbox-job-definitions/{name}/simulate-timeouts":    true,
 	"PUT /v1/sandbox-job-definitions/{name}":                       true,
+	"DELETE /v1/sandbox-job-definitions/{name}":                    true,
 	"PUT /v1/sandbox-job-definitions/{name}/draft":                 true,
 	"GET /v1/sandbox-job-definitions/{name}/protection":            true,
 	"PUT /v1/sandbox-job-definitions/{name}/protection":            true,

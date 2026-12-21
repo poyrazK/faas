@@ -13,6 +13,7 @@ const (
 	CodeSandboxJobDefinitionNotFound = "sandbox_job_definition_not_found"
 	CodeSandboxJobDefinitionLimit    = "sandbox_job_definition_limit"
 	CodeSandboxJobDefinitionConflict = "sandbox_job_definition_conflict"
+	CodeSandboxJobDefinitionInUse    = "sandbox_job_definition_in_use"
 	sandboxJobDefinitionsPath        = "/v1/sandbox-job-definitions"
 )
 
@@ -95,6 +96,16 @@ func jobDefinitionPath(name string) string {
 
 func (c *Client) PutSandboxJobDefinition(ctx context.Context, name string, spec CreateSandboxJobRequest) (SandboxJobDefinition, error) {
 	return c.putSandboxJobDefinition(ctx, name, spec, "")
+}
+
+// DeleteSandboxJobDefinition removes a definition and all its revisions,
+// freeing the name. Protected definitions and ones an unfinished job or a
+// stored workflow uses are refused.
+func (c *Client) DeleteSandboxJobDefinition(ctx context.Context, name string) error {
+	if prob := ValidateSandboxJobDefinitionRef(name, 0); prob != nil {
+		return prob
+	}
+	return c.doWithoutIdempotencyKey(ctx, http.MethodDelete, jobDefinitionPath(name), nil, nil)
 }
 
 func (c *Client) putSandboxJobDefinition(ctx context.Context, name string, spec CreateSandboxJobRequest, suffix string) (SandboxJobDefinition, error) {
