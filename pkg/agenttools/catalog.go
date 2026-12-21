@@ -10,9 +10,11 @@
 //
 // apid's RAP toolset (pkg/apid/agents) renders the whole catalog, and the
 // capability gateway (pkg/outbound) renders the call-class tools it offers.
-// The gateway's web_fetch and the hosted MCP server's sandbox toolset
-// (pkg/mcpmanagement) still declare their own tools; they move here in the
-// amendment's later rollout steps.
+// The hosted MCP server's sandbox toolset (pkg/mcpmanagement) keeps its own
+// arguments, one tool per browser action; doors.go names which of its tools
+// runs each catalog action. For every action, each door offers it or gives
+// a reason it does not (doors.go, the amendment's parity test). The
+// gateway's web_fetch still declares its own tool.
 package agenttools
 
 // The catalog's tool names. A door never renames a tool.

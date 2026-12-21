@@ -4402,9 +4402,9 @@ See [Redis-compatible caches (Valkey)](redis.md).
 
 ### `registry_credential_not_found`
 
-HTTP 400 Bad Request · Registry credential not set
+HTTP 400 Bad Request · Registry credential not found; Registry credential not set
 
-See [Registry credentials](registry-credentials.md).
+See [Registry credentials](registry-credentials.md), [Run Docker in a sandbox](sandbox-docker.md).
 
 ### `registry_image_unavailable`
 

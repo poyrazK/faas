@@ -21389,6 +21389,16 @@ type SandboxPort struct {
 	TcpPublicPort pgtype.Int4
 }
 
+type SandboxRegistryCredentialSealAudit struct {
+	ID            int64
+	AccountID     pgtype.UUID
+	ProjectID     pgtype.UUID
+	Registry      string
+	CredentialSet pgtype.UUID
+	CreatedBy     string
+	SealedAt      pgtype.Timestamptz
+}
+
 // ADR-20261214155209 amendment 1: sandbox billing notices sent, one per account and live date; apid is the only writer.
 type SandboxRunningBillingNotice struct {
 	AccountID pgtype.UUID

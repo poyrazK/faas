@@ -172,6 +172,10 @@ type server struct {
 	// sessions (ADR-20261208174206 §4); nil refuses group credentials. Set
 	// once at startup, after the sandbox handler is built.
 	sandboxGroupSealer atomic.Pointer[sandboxes.GroupCredentialSealer]
+	// sandboxRegistrySealer has secretd seal a project's registry
+	// credentials for Docker sessions (ADR-20261207161113 §12), over the
+	// same connection; nil refuses them.
+	sandboxRegistrySealer atomic.Pointer[sandboxes.RegistryCredentialSealer]
 	// sandboxStorageBilling closes months of paused sandbox storage when
 	// FAAS_SANDBOX_STORAGE_BILLING=record (ADR-20261122132055 §8
 	// amendment 2); nil while off.

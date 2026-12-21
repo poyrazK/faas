@@ -191,7 +191,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// Amendment 4, rollout step 5: the sessions a run opens.
 		"20261221110913200_agent_run_sandbox_sessions.sql",
 		// ADR-20261218142233: sandbox tools; disk-only checkpoint boots.
-		"20261221191557100_sandbox_tools.sql",
+		"20261221232534100_sandbox_tools.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
