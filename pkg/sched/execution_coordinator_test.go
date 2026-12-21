@@ -296,6 +296,10 @@ func TestExecutionCoordinatorEmitsBoundedLifecycleMetrics(t *testing.T) {
 	if err != nil || row.Status != api.ExecutionStatusSucceeded {
 		t.Fatalf("execution row = %#v, err=%v", row, err)
 	}
+	// ADR-171 amendment 6: the Run records the path the metric counted.
+	if row.StartPath != api.ExecutionStartPathColdBoot {
+		t.Fatalf("start path = %q, want cold_boot without a template snapshot", row.StartPath)
+	}
 }
 
 func TestExecutionCoordinatorLogsNoBackendPayloadAndUsesBoundedFailureLabels(t *testing.T) {

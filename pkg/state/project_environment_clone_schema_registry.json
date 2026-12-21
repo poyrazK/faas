@@ -9113,6 +9113,7 @@
       "runtime",
       "runtime_image_digest",
       "source_bytes",
+      "start_path",
       "started_at",
       "status",
       "stderr",

@@ -195,6 +195,13 @@ tracking have no agent owner; only broad account principals can see them.
 Creating a new API key creates a new agent boundary, even when it receives the
 same Runs scopes as another key.
 
+Once a Run is running its receipt carries `start_path`: `template` when its
+VM was restored from one captured for the Run's runtime, memory and ephemeral
+disk, `cold_boot` when a new VM was booted. Both run the same program in the
+same isolation; a template only starts sooner. The field is absent while the
+Run is queued or restoring and on a Run that never started. It explains start
+time and is not a guarantee: any Run may cold boot.
+
 An orchestrator can set `workflow_id` and an optional `step_label` on each
 `POST /v1/executions` request. The workflow ID is a caller-generated grouping
 value (1–96 ASCII letters, digits, periods, underscores, colons, or hyphens);

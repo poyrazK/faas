@@ -133006,6 +133006,7 @@ components:
         repository_url: {type: string, format: uri, description: Preview the default branch of a connected repository.}
         source_root: {type: string}
         check_path: {type: string}
+        start_command: {type: string, maxLength: 2048, description: Start command to pin after a plan was refused with start_command_required. It becomes the app's start command.}
     FirstGitTrackingRequest:
       description: Selectors and approval for enabling or following production pushes from the first connected repository.
       type: object
@@ -133098,6 +133099,7 @@ components:
         preview_app_limit: {type: integer}
         framework: {type: string}
         start_command: {type: string}
+        start_command_pinned: {type: boolean, description: The start command was confirmed in the plan request rather than read from the repository.}
         check_path: {type: string}
         app: {type: string}
         preview_app: {type: string}
@@ -170077,6 +170079,15 @@ components:
         failure: { anyOf: [{ $ref: '#/components/schemas/ExecutionFailure' }, { type: "null" }] }
         created_at: { type: string, format: date-time }
         started_at: { type: [string, "null"], format: date-time }
+        start_path:
+          type: string
+          enum: [template, cold_boot]
+          description: >-
+            How the Run's VM started: `template` restored a VM captured for the
+            Run's runtime, memory and ephemeral disk, `cold_boot` booted a new
+            one. Both run the same program in the same isolation; a template
+            only starts sooner. Absent until the Run is running, and on Runs
+            that never started.
         finished_at: { type: [string, "null"], format: date-time }
         output_expired_at:
           type: [string, "null"]
@@ -171780,6 +171791,12 @@ components:
           type: array
           description: Deployable roots found by a first Git deploy plan that needs a source_root. Re-plan with one.
           items: { $ref: '#/components/schemas/FirstGitWorkloadCandidate' }
+        start_command_required:
+          type: boolean
+          description: A first Git deploy plan found the framework but no start command it can trust. Re-plan with start_command.
+        suggested_start_command:
+          type: string
+          description: The best guess at the start command when start_command_required is set. Confirm it or choose another.
         run_budget:
           $ref: '#/components/schemas/RunBudgetRefusal'
         current_sequence: { type: integer, format: int64, minimum: 0, description: 'Observed channel head on realtime_sequence_conflict.' }

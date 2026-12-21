@@ -117,6 +117,11 @@ type Problem struct {
 	// WorkloadCandidates lists the deployable roots when a first Git deploy
 	// plan finds several and needs a source_root (ADR-20261218222848).
 	WorkloadCandidates []FirstGitWorkloadCandidate `json:"workload_candidates,omitempty"`
+	// StartCommandRequired is set when a first Git deploy plan found a
+	// supported framework but no start command it can trust. Re-plan with
+	// start_command: SuggestedStartCommand, when present, is the best guess.
+	StartCommandRequired  bool   `json:"start_command_required,omitempty"`
+	SuggestedStartCommand string `json:"suggested_start_command,omitempty"`
 	// ActiveOperationID identifies the running project rollback behind a conflict.
 	ActiveOperationID string `json:"active_operation_id,omitempty"`
 	// AgentApproval is the request behind approval_required: the link a
