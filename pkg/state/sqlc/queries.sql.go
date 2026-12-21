@@ -21495,7 +21495,7 @@ SET status = 'restoring',
     updated_at = $4
 FROM candidate
 WHERE execution.id = candidate.id
-RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at
+RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at, execution.start_path
 `
 
 type ExecutionClaimNextParams struct {
@@ -21559,6 +21559,7 @@ func (q *Queries) ExecutionClaimNext(ctx context.Context, db DBTX, arg Execution
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -21584,7 +21585,7 @@ SET status = 'restoring',
     updated_at = $4
 FROM candidate
 WHERE execution.id = candidate.id
-RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at
+RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at, execution.start_path
 `
 
 type ExecutionClaimNextForAccountParams struct {
@@ -21650,6 +21651,7 @@ func (q *Queries) ExecutionClaimNextForAccount(ctx context.Context, db DBTX, arg
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -21676,7 +21678,7 @@ SET status = 'restoring',
     updated_at = $4
 FROM candidate
 WHERE execution.id = candidate.id
-RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at
+RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at, execution.start_path
 `
 
 type ExecutionClaimNextForClassParams struct {
@@ -21744,6 +21746,7 @@ func (q *Queries) ExecutionClaimNextForClass(ctx context.Context, db DBTX, arg E
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -21787,7 +21790,7 @@ SET status = 'timed_out', finished_at = $1, updated_at = $1,
     failure_code = 'deadline_exceeded', failure_message = 'execution deadline elapsed before dispatch'
 FROM candidates
 WHERE execution.id = candidates.id
-RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at
+RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at, execution.start_path
 `
 
 type ExecutionExpireQueuedParams struct {
@@ -21850,6 +21853,7 @@ func (q *Queries) ExecutionExpireQueued(ctx context.Context, db DBTX, arg Execut
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -21880,7 +21884,7 @@ SET status = CASE WHEN cancel_requested_at IS NOT NULL THEN 'cancelled' ELSE 'ti
     finished_at = $1, updated_at = $1
 FROM candidates
 WHERE execution.id = candidates.id
-RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at
+RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at, execution.start_path
 `
 
 type ExecutionFinishExpiredRestoresParams struct {
@@ -21943,6 +21947,7 @@ func (q *Queries) ExecutionFinishExpiredRestores(ctx context.Context, db DBTX, a
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -21983,7 +21988,7 @@ SET status = CASE
     finished_at = $1, updated_at = $1
 FROM candidates
 WHERE execution.id = candidates.id
-RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at
+RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at, execution.start_path
 `
 
 type ExecutionFinishExpiredRunsParams struct {
@@ -22046,6 +22051,7 @@ func (q *Queries) ExecutionFinishExpiredRuns(ctx context.Context, db DBTX, arg E
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -22058,7 +22064,7 @@ func (q *Queries) ExecutionFinishExpiredRuns(ctx context.Context, db DBTX, arg E
 }
 
 const executionGetForAccount = `-- name: ExecutionGetForAccount :one
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE account_id = $1 AND id = $2
 `
 
@@ -22116,6 +22122,7 @@ func (q *Queries) ExecutionGetForAccount(ctx context.Context, db DBTX, arg Execu
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -22134,7 +22141,7 @@ INSERT INTO executions (
   $15, $15, $16::uuid,
   $17, $18, $19::bigint, $20::bigint, $21::uuid, (SELECT 'sha256:' || image_digest FROM execution_environments WHERE id=$21::uuid)
 )
-RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at
+RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path
 `
 
 type ExecutionInsertParams struct {
@@ -22232,12 +22239,13 @@ func (q *Queries) ExecutionInsert(ctx context.Context, db DBTX, arg ExecutionIns
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
 
 const executionListForAccount = `-- name: ExecutionListForAccount :many
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE account_id = $1
 ORDER BY created_at DESC, id DESC
 LIMIT $3::int OFFSET $2::int
@@ -22304,6 +22312,7 @@ func (q *Queries) ExecutionListForAccount(ctx context.Context, db DBTX, arg Exec
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -22316,7 +22325,7 @@ func (q *Queries) ExecutionListForAccount(ctx context.Context, db DBTX, arg Exec
 }
 
 const executionListForAccountPrincipal = `-- name: ExecutionListForAccountPrincipal :many
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE account_id = $1
   AND runs_principal_id = $2
 ORDER BY created_at DESC, id DESC
@@ -22390,6 +22399,7 @@ func (q *Queries) ExecutionListForAccountPrincipal(ctx context.Context, db DBTX,
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -22402,7 +22412,7 @@ func (q *Queries) ExecutionListForAccountPrincipal(ctx context.Context, db DBTX,
 }
 
 const executionListForAccountPrincipalStatus = `-- name: ExecutionListForAccountPrincipalStatus :many
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE account_id = $1
   AND runs_principal_id = $2
   AND status = $3
@@ -22479,6 +22489,7 @@ func (q *Queries) ExecutionListForAccountPrincipalStatus(ctx context.Context, db
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -22491,7 +22502,7 @@ func (q *Queries) ExecutionListForAccountPrincipalStatus(ctx context.Context, db
 }
 
 const executionListForAccountStatus = `-- name: ExecutionListForAccountStatus :many
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE account_id = $1
   AND status = $2
 ORDER BY created_at DESC, id DESC
@@ -22565,6 +22576,7 @@ func (q *Queries) ExecutionListForAccountStatus(ctx context.Context, db DBTX, ar
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -22577,7 +22589,7 @@ func (q *Queries) ExecutionListForAccountStatus(ctx context.Context, db DBTX, ar
 }
 
 const executionListForWorkflow = `-- name: ExecutionListForWorkflow :many
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE account_id = $1::uuid
   AND workflow_id = $2::text
   AND ($3::uuid IS NULL OR runs_principal_id = $3::uuid)
@@ -22657,6 +22669,7 @@ func (q *Queries) ExecutionListForWorkflow(ctx context.Context, db DBTX, arg Exe
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -22685,7 +22698,7 @@ func (q *Queries) ExecutionLockAccount(ctx context.Context, db DBTX, accountID p
 }
 
 const executionLockForAccount = `-- name: ExecutionLockForAccount :one
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE account_id = $1 AND id = $2
 FOR UPDATE
 `
@@ -22744,12 +22757,13 @@ func (q *Queries) ExecutionLockForAccount(ctx context.Context, db DBTX, arg Exec
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
 
 const executionLockForLease = `-- name: ExecutionLockForLease :one
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path FROM executions
 WHERE id = $1
   AND status IN ('restoring', 'running')
   AND lease_token = $2
@@ -22810,31 +22824,39 @@ func (q *Queries) ExecutionLockForLease(ctx context.Context, db DBTX, arg Execut
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
 
 const executionMarkRunning = `-- name: ExecutionMarkRunning :one
 UPDATE executions
-SET status = 'running', started_at = $1, updated_at = $1
-WHERE id = $2
+SET status = 'running', started_at = $1, updated_at = $1,
+    start_path = $2
+WHERE id = $3
   AND status = 'restoring'
-  AND lease_token = $3
+  AND lease_token = $4
   AND lease_expires_at > $1
   AND cancel_requested_at IS NULL
   AND deadline_at > $1
   AND (profile = 'standard' AND environment_id IS NULL OR runtime_image_digest IS NOT NULL)
-RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at
+RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path
 `
 
 type ExecutionMarkRunningParams struct {
 	StartedAt   pgtype.Timestamptz
+	StartPath   pgtype.Text
 	ExecutionID pgtype.UUID
 	LeaseToken  pgtype.UUID
 }
 
 func (q *Queries) ExecutionMarkRunning(ctx context.Context, db DBTX, arg ExecutionMarkRunningParams) (Execution, error) {
-	row := db.QueryRow(ctx, executionMarkRunning, arg.StartedAt, arg.ExecutionID, arg.LeaseToken)
+	row := db.QueryRow(ctx, executionMarkRunning,
+		arg.StartedAt,
+		arg.StartPath,
+		arg.ExecutionID,
+		arg.LeaseToken,
+	)
 	var i Execution
 	err := row.Scan(
 		&i.ID,
@@ -22882,6 +22904,7 @@ func (q *Queries) ExecutionMarkRunning(ctx context.Context, db DBTX, arg Executi
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -22910,7 +22933,7 @@ SET status = $1,
 WHERE id = $16
   AND status IN ('restoring', 'running')
   AND lease_token = $17
-RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at
+RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path
 `
 
 type ExecutionMarkTerminalParams struct {
@@ -23000,6 +23023,7 @@ func (q *Queries) ExecutionMarkTerminal(ctx context.Context, db DBTX, arg Execut
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -23107,7 +23131,7 @@ WHERE id = $3 AND status = 'restoring'
   AND lease_expires_at > $2 AND deadline_at > $2
   AND cancel_requested_at IS NULL
   AND (runtime_image_digest IS NULL OR runtime_image_digest = $1)
-RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at
+RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path
 `
 
 type ExecutionPinRuntimeParams struct {
@@ -23171,6 +23195,7 @@ func (q *Queries) ExecutionPinRuntime(ctx context.Context, db DBTX, arg Executio
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -23371,7 +23396,7 @@ SET status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
     updated_at = $1
 WHERE id = $2
   AND status IN ('queued', 'restoring', 'running')
-RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at
+RETURNING id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at, start_path
 `
 
 type ExecutionRequestCancelParams struct {
@@ -23428,6 +23453,7 @@ func (q *Queries) ExecutionRequestCancel(ctx context.Context, db DBTX, arg Execu
 		&i.ExecutionClass,
 		&i.EnvironmentID,
 		&i.OutputExpiredAt,
+		&i.StartPath,
 	)
 	return i, err
 }
@@ -23449,7 +23475,7 @@ SET status = 'queued', lease_token = NULL, lease_owner = NULL, lease_expires_at 
     updated_at = $1
 FROM candidates
 WHERE execution.id = candidates.id
-RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at
+RETURNING execution.id, execution.account_id, execution.runtime, execution.status, execution.network_mode, execution.timeout_ms, execution.memory_mb, execution.cpu_millicores, execution.ephemeral_disk_mb, execution.max_output_bytes, execution.pids_max, execution.source_bytes, execution.input_bytes, execution.deadline_at, execution.lease_token, execution.lease_owner, execution.lease_expires_at, execution.cancel_requested_at, execution.result, execution.result_bytes, execution.stdout, execution.stderr, execution.output_truncated, execution.exit_code, execution.failure_code, execution.failure_message, execution.wall_time_ms, execution.cpu_time_ms, execution.peak_memory_mb, execution.started_at, execution.finished_at, execution.created_at, execution.updated_at, execution.artifacts, execution.profile, execution.runtime_image_digest, execution.runs_principal_id, execution.workflow_id, execution.step_label, execution.result_validation, execution.max_artifact_bytes, execution.input_file_bytes, execution.execution_class, execution.environment_id, execution.output_expired_at, execution.start_path
 `
 
 type ExecutionRequeueExpiredRestoresParams struct {
@@ -23512,6 +23538,7 @@ func (q *Queries) ExecutionRequeueExpiredRestores(ctx context.Context, db DBTX, 
 			&i.ExecutionClass,
 			&i.EnvironmentID,
 			&i.OutputExpiredAt,
+			&i.StartPath,
 		); err != nil {
 			return nil, err
 		}
@@ -109584,7 +109611,9 @@ func (q *Queries) ReleaseManagedPostgresComputeHold(ctx context.Context, db DBTX
 }
 
 const releaseManagedPostgresCutover = `-- name: ReleaseManagedPostgresCutover :execrows
-UPDATE managed_postgres_cutovers SET lease_token=NULL,lease_until=NULL,last_error_code=$1::text,
+UPDATE managed_postgres_cutovers SET lease_token=NULL,lease_until=NULL,
+attempt_count=CASE WHEN $1::text='credential_refused' AND last_error_code IS DISTINCT FROM 'credential_refused' THEN 1 ELSE attempt_count END,
+last_error_code=$1::text,
 retry_at=$2::timestamptz,updated_at=$3::timestamptz
 WHERE id=$4::text::uuid AND account_id=$5::text::uuid
 AND lease_token=$6::text AND lease_until>$3
@@ -109599,6 +109628,9 @@ type ReleaseManagedPostgresCutoverParams struct {
 	Token     string
 }
 
+// The first credential_refused after any other outcome restarts attempt_count
+// at 1, so while that code stands the count is of refusals in a row: a
+// database switch gives up after api.DatabaseSwitchCredentialRefusals of them.
 func (q *Queries) ReleaseManagedPostgresCutover(ctx context.Context, db DBTX, arg ReleaseManagedPostgresCutoverParams) (int64, error) {
 	result, err := db.Exec(ctx, releaseManagedPostgresCutover,
 		arg.Code,

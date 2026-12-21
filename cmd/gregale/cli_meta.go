@@ -642,6 +642,7 @@ var cliCommands = []cliCommand{
 		Examples:    []string{"gregale start", "gregale start ./my-api", "gregale start https://github.com/acme/api", "gregale start https://github.com/acme/api/pull/42 --source-root api", "gregale --non-interactive --json start ./my-api --name my-api", "gregale --non-interactive --json start --resume RUN_ID --yes"},
 		Flags: []cliFlag{
 			{Name: "source-root", Value: "DIR", Short: "App directory within the GitHub repository"},
+			{Name: "start-command", Value: "CMD", Short: "Start command to pin when the repository has none Gregale can trust"},
 			{Name: "name", Value: "SLUG", Short: "review a new app from one unlinked HTTP source directory"},
 			{Name: "resume", Value: "RUN_ID", Short: "continue the reviewed first deploy"},
 			{Name: "yes", Bool: true, Short: "apply the reviewed run or retry its unchanged submission"},
@@ -3944,6 +3945,7 @@ var cliCommands = []cliCommand{
 			{Name: "persist-exclude", Group: "Projects", Short: "save --exclude slugs for future project deploys"},
 			{Name: "project-slug", Group: "Projects", Short: "kebab slug for the project (one-key provision)", Value: "SLUG"},
 			{Name: "prefix", Group: "Projects", Short: "name new project apps <prefix><service> (overrides x-gregale-slug-prefix)", Value: "PREFIX"},
+			{Name: "adopt", Group: "Projects", Short: "move your standalone apps named like new services into the project (they keep URLs, domains, secrets and history)", Bool: true},
 			{Name: "rollout", Group: "Rollout and health", Short: "how this release reaches traffic: safe (adaptive canary with rollback; waits for 100%), fast (5% -> 50% -> 100%) or immediate; default: the app release policy", Value: "MODE", ClosedSet: []string{"safe", "fast", "immediate"}},
 			{Name: "override-freeze", Group: "Rollout and health", Short: "release to production during a deploy freeze; the reason is audited", Value: "REASON"},
 			{Name: "at", Group: "Rollout and health", Short: "build now and start the production rollout at this time: +2h, 02:00, \"2026-10-22 02:00\" (local) or RFC 3339; freezes are checked then", Value: "WHEN"},
@@ -4378,6 +4380,7 @@ var cliCommands = []cliCommand{
 		Subcommands: []cliSub{
 			{Name: "first", Short: "Review and verify the first private preview of a GitHub repo or PR", Positionals: []string{"[GITHUB_URL]"}, Examples: []string{"gregale preview first run --check-path /ready https://github.com/acme/api", "gregale preview first run --check-path /ready https://github.com/acme/api/pull/42", "gregale preview first run --resume OPERATION_ID --yes", "gregale preview first run --resume OPERATION_ID", "gregale preview first run --resume OPERATION_ID --enable-previews", "gregale preview first run --resume OPERATION_ID --enable-repository-previews", "gregale preview first run --resume OPERATION_ID --activate-production", "gregale preview first run --resume OPERATION_ID --activate-production --activation-review TOKEN --yes"}, Flags: []cliFlag{
 				{Name: "source-root", Short: "repository-relative app directory", Value: "DIR"},
+				{Name: "start-command", Short: "start command to pin when the repository has none Gregale can trust", Value: "CMD"},
 				{Name: "check-path", Short: "application GET path to verify", Value: "PATH"},
 				{Name: "resume", Short: "operation ID from the review", Value: "OPERATION_ID"},
 				{Name: "yes", Short: "submit the reviewed preview, production stage, or activation", Bool: true},
@@ -5842,6 +5845,36 @@ var cliCommands = []cliCommand{
 				{Name: "restart", Short: "restart the app, or the group's linked apps, after importing", Bool: true},
 				{Name: "dry-run", Short: "show what would be created, skipped or overwritten", Bool: true},
 			}},
+			{Name: "sync", Short: "Keep an app's, project environment's or secret group's secrets in sync with a Doppler config", Notes: []string{
+				"Gregale reads the config every few minutes with a Doppler service token you give it, sealed at rest, and applies changes as one config change.",
+				"Synced keys change only in Doppler: setting, unsetting or rotating one in Gregale is refused until you detach it.",
+				"Changed values apply at the next cold wake unless the sync was created with --restart-on-change.",
+			}, Subcommands: []cliSub{
+				{Name: "create", Short: "Create a sync and run it once; the service token is read from stdin", Positionals: []string{"<source>"},
+					Notes:    []string{"Keys the app already has are skipped and named unless --adopt.", "A run that would remove most of the sync's keys is held until `env sync run <id> --confirm-removals`."},
+					Examples: []string{"doppler configs tokens create gregale --project shop --config prd --plain | gregale env sync create doppler:shop/prd --app my-api --dry-run", "doppler configs tokens create gregale --project shop --config prd --plain | gregale env sync create doppler:shop/prd --app my-api --env production --adopt"},
+					Flags: []cliFlag{
+						{Name: "app", Short: "app slug (defaults to linked context)", Value: "slug"},
+						{Name: "scope", Short: "env scope (defaults to linked project environment)", Value: "SCOPE"},
+						{Name: "project-env", Short: "sync into a project environment: <project>/<environment>", Value: "PROJECT/ENV"},
+						{Name: "secret-group", Short: "sync into a personal secret group", Value: "NAME"},
+						{Name: "only", Short: "sync just these comma-separated keys (after --prefix)", Value: "KEYS"},
+						{Name: "prefix", Short: "prepend this to every synced key", Value: "PREFIX"},
+						{Name: "adopt", Short: "take over keys the app already has (old values stay in history)", Bool: true},
+						{Name: "restart-on-change", Short: "restart the scope's workloads (or the group's linked apps) after a run that changed a value", Bool: true},
+						{Name: "dry-run", Short: "show the first run's plan without creating the sync", Bool: true},
+					}},
+				{Name: "list", Short: "List your secret syncs and their status"},
+				{Name: "get", Short: "Show one sync: status, keys and the last run", Positionals: []string{"<id>"}},
+				{Name: "run", Short: "Run a sync now", Positionals: []string{"<id>"}, Flags: []cliFlag{
+					{Name: "confirm-removals", Short: "apply a run held because it removes most of the sync's keys", Bool: true},
+				}},
+				{Name: "set-token", Short: "Replace a sync's service token (read from stdin) and re-enable it", Positionals: []string{"<id>"}},
+				{Name: "detach", Short: "Stop syncing one key; its value stays as an ordinary secret", Positionals: []string{"<id>"}, Flags: []cliFlag{
+					{Name: "key", Short: "key to stop syncing", Value: "KEY", Req: true},
+				}},
+				{Name: "delete", Short: "Delete a sync; its keys keep their values as ordinary secrets", Positionals: []string{"<id>"}},
+			}},
 			{Name: "diff", Short: "Render the env-diff matrix (presence / value-equality across scopes)", Examples: []string{"gregale env diff --app my-api", "gregale env diff --app my-api --json"}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug (defaults to linked context)", Value: "slug"},
 			}},
@@ -6447,7 +6480,7 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"The link carries a short-lived token; give it to the person who should watch, not to a model."},
 				Flags:    []cliFlag{{Name: "control", Short: "let the person take over; agent actions are refused while they hold it", Bool: true}},
 				Examples: []string{"gregale sandbox browser watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --control"}},
-			{Name: "profiles", Short: "List, create or delete saved browser profiles", Subcommands: []cliSub{
+			{Name: "profiles", Short: "List, create or remove (rm) saved browser profiles", Subcommands: []cliSub{
 				{Name: subList, Short: "List saved browser profiles and the session holding each",
 					Flags: []cliFlag{{Name: "org", Short: "an organization's profiles", Value: "ORG"}}},
 				{Name: subCreate, Short: "Create an organization's empty profile (owners and admins)", Positionals: []string{"<name>"},
@@ -6457,7 +6490,7 @@ var cliCommands = []cliCommand{
 					Flags: []cliFlag{{Name: "org", Short: "an organization's profile", Value: "ORG"}}},
 			}},
 			// ADR-20261201081510: browser session recordings.
-			{Name: "recordings", Short: "List, show, download or delete browser session recordings", Subcommands: []cliSub{
+			{Name: "recordings", Short: "List, get, download or remove (rm) browser session recordings", Subcommands: []cliSub{
 				{Name: subList, Short: "List recordings, newest first",
 					Flags: []cliFlag{{Name: "before", Short: "list recordings started before a page's next", Value: "NEXT"}}},
 				{Name: subGet, Short: "Show a session's recording and its replay link", Positionals: []string{"<sandbox-id>"}},
@@ -6577,7 +6610,9 @@ var cliCommands = []cliCommand{
 			{Name: "act", Short: "Run one action on a browser session's page and print the page it left", Positionals: []string{"<sandbox-id>", "<kind>"},
 				Notes: []string{"Kinds: navigate, click, type, press, scroll, back, snapshot, select, hover, wait, upload, tab_open, tab_switch, tab_close, drag and check.",
 					"Name an element with --ref from the last snapshot, or with --selector (its first rendered match) for one the snapshot did not number.",
-					"Refs change with every action; take a snapshot before using one."},
+					"Refs change with every action; take a snapshot before using one.",
+					"The snapshot includes same-origin iframes, and both refs and --selector reach into them (the top page is searched first).",
+					"wait exits 1 when its condition was not met. A page that did not load fails with page_load_failed: 502 for network errors worth a retry, otherwise 422."},
 				Flags: []cliFlag{
 					{Name: "ref", Short: "the element's ref, from the last snapshot", Value: "N"},
 					{Name: "selector", Short: "a CSS selector naming the element in place of --ref; or what --wait-for selector waits for", Value: "CSS"},
@@ -6651,8 +6686,17 @@ var cliCommands = []cliCommand{
 		// (pkg/productcap/catalog.json) keeps it out of customer discovery.
 		Name:    "agents",
 		DocSlug: "agents",
-		Short:   "Answer hosted agent questions and decide run approvals",
+		Short:   "Configure hosted MCP connections, answer agent questions and decide run approvals",
 		Subcommands: []cliSub{
+			{Name: "mcp-generate", Short: "Print a read-only MCP connection as a Run task manifest offline", Positionals: []string{"<connection>"},
+				Flags: []cliFlag{
+					{Name: "version", Short: "Immutable connection version", Value: "N"},
+					{Name: "endpoint", Short: "Agent inbox endpoint UUID", Value: "UUID"},
+					{Name: "integration", Short: "Managed outbound integration UUID with Runs access", Value: "UUID"},
+					{Name: "path", Short: "Literal provider path, defaults to /mcp", Value: "PATH"},
+					{Name: "tools", Short: "Comma-separated names of reviewed read-only tools", Value: "NAMES"},
+				},
+				Examples: []string{"gregale agent mcp generate docs --version 1 --endpoint $ENDPOINT_ID --integration $INTEGRATION_ID --tools search,get_page"}},
 			{Name: "inputs", Short: "Respond to questions from hosted agents", Subcommands: []cliSub{
 				{Name: subList, Short: "List pending questions, earliest deadline first",
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
@@ -7358,6 +7402,7 @@ var cliCommands = []cliCommand{
 			{Name: "since", Short: "lookback window", Value: "WINDOW"},
 			{Name: "until", Short: "exclusive RFC3339 end", Value: "TIMESTAMP"},
 			{Name: "by", Short: "grouping dimension", Value: "DIMENSION", ClosedSet: []string{"route", "country", "referrer_host", "ua_family", "status", "consumer_id"}},
+			{Name: "status", Short: "only requests answered with this status code or class, such as 404 or 5xx (with --by route or status)", Value: "STATUS"},
 			{Name: "range", Short: "lookback window; same as --since (gregale metric --range)", Value: "WINDOW"},
 		},
 		Positionals: []string{"[<slug>]"},
@@ -8250,6 +8295,7 @@ var cliCommands = []cliCommand{
 				{Name: "monthly-caps", Value: "requests=N[,anonymous=N]|off", Short: "monthly owner caps; reached caps answer 429 until the next UTC month"},
 				{Name: "aggregates", Value: "on|off", Short: "aggregate queries; on also enables the SQL deadline", ClosedSet: []string{"on", "off"}},
 				{Name: "query-shapes", Value: "on|off", Short: "log query shapes for data-api insights (on for new Data APIs)", ClosedSet: []string{"on", "off"}},
+				{Name: "engine-batching", Value: "on|off", Short: "send each request's database transaction in one round trip (on unless turned off)", ClosedSet: []string{"on", "off"}},
 				{Name: "pool", Value: "N|default", Short: "engine connections per instance, 1 to 8 (default 2)"},
 				{Name: "server-key-concurrency", Value: "N|default", Short: "admission slots server keys may hold together (default: all but one)"},
 				{Name: "server-key-rate-limit", Value: "N[,burst=M]|off", Short: "requests per second per server key; refusals answer 429"},

@@ -127,7 +127,8 @@ test('act reads the form and page actions ADR-20261211201414 adds', () => {
 
 test('pointScript and refQuery keep caller text out of page script', () => {
   assert.equal(refQuery('3"]; alert(1); //'), '[data-gregale-ref="NaN"]');
-  assert.match(pointScript('[data-gregale-target]'), /document\.querySelector\('\[data-gregale-target\]'\)/);
+  assert.match(pointScript('[data-gregale-target]'), /find\('\[data-gregale-target\]'\)/);
+  assert.doesNotThrow(() => new Function(`return ${pointScript('[data-gregale-target]')}`));
   assert.doesNotThrow(() => new Function(pointScript(refQuery(2))));
 });
 
@@ -156,6 +157,13 @@ test('tabs keep their order, and a popup becomes the active tab', () => {
   assert.equal(s.active, 't0');
   assert.deepEqual(tabsView({ order: ['a', 'c'], active: 'c' }, [{ id: 'c', url: 'https://c/', title: 'C' }, { id: 'a', url: 'https://a/', title: 'A' }]),
     [{ tab: 1, url: 'https://a/', title: 'A', active: false }, { tab: 2, url: 'https://c/', title: 'C', active: true }]);
+  // A tab a click just opened has no URL in the target list yet: the active
+  // tab's snapshot fills it; a listed URL wins, and other tabs are untouched.
+  const fresh = [{ id: 'a', url: 'https://a/', title: 'A' }, { id: 'c', url: '', title: '' }];
+  assert.deepEqual(tabsView({ order: ['a', 'c'], active: 'c' }, fresh, { url: 'https://c/new', title: 'New' }),
+    [{ tab: 1, url: 'https://a/', title: 'A', active: false }, { tab: 2, url: 'https://c/new', title: 'New', active: true }]);
+  assert.deepEqual(tabsView({ order: ['a', 'c'], active: 'a' }, fresh, { url: 'https://x/', title: 'X' }),
+    [{ tab: 1, url: 'https://a/', title: 'A', active: true }, { tab: 2, url: '', title: '', active: false }]);
 });
 
 test('answers point WebSocket URLs at the caller', () => {
@@ -713,7 +721,7 @@ test('device user agents, client hints and screenshots', async () => {
     ['Emulation.setUserAgentOverride', { userAgent: android, platform: 'Linux armv8l', userAgentMetadata: meta }],
   ]);
   assert.deepEqual(screenshotParams({ x: 0, y: 120, width: 393, height: 852, dpr: 3 }),
-    { format: 'jpeg', quality: 70, clip: { x: 0, y: 120, width: 393, height: 852, scale: 1 / 3 } });
+    { format: 'jpeg', quality: 70, captureBeyondViewport: true, clip: { x: 0, y: 120, width: 393, height: 852, scale: 1 / 3 } });
   assert.deepEqual(screenshotParams({ x: 0, y: 0, width: 1280, height: 800, dpr: 1 }), { format: 'jpeg', quality: 70 });
   assert.deepEqual(screenshotParams(null), { format: 'jpeg', quality: 70 });
 });
@@ -1829,4 +1837,26 @@ test('the capture socket gets and sets request rules', async () => {
   } finally {
     server.close();
   }
+});
+
+// A ref inside a same-origin iframe is found, and its point is in the page's
+// coordinates (the frame's box, border and padding added); a cross-origin
+// frame, whose contentDocument throws, is skipped.
+test('refs inside same-origin iframes', async () => {
+  const { FRAME_FIND, pointScript } = await import('./gregale-browser.mjs');
+  const el = { scrollIntoView() {}, getBoundingClientRect: () => ({ left: 5, top: 6, width: 10, height: 4 }) };
+  const inner = { querySelector: (q) => (q === '#x' ? el : null), querySelectorAll: () => [] };
+  const view = { getComputedStyle: () => ({ paddingLeft: '1px', paddingTop: '0px' }) };
+  const crossOrigin = {
+    get contentDocument() { throw new Error('cross-origin'); },
+    getBoundingClientRect: () => ({ left: 0, top: 0 }), clientLeft: 0, clientTop: 0, ownerDocument: { defaultView: view },
+  };
+  const frame = { contentDocument: inner, getBoundingClientRect: () => ({ left: 10, top: 20 }), clientLeft: 2, clientTop: 3,
+    ownerDocument: { defaultView: view } };
+  const page = { querySelector: () => null, querySelectorAll: () => [crossOrigin, frame] };
+  const find = new Function('document', `return ${FRAME_FIND}`)(page);
+  assert.deepEqual(find('#x'), { el, dx: 13, dy: 23 });
+  assert.equal(find('#missing'), null);
+  const point = new Function('document', `return ${pointScript('#x')}`)(page);
+  assert.deepEqual(point, { x: 13 + 5 + 5, y: 23 + 6 + 2 });
 });

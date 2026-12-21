@@ -186,7 +186,7 @@ func TestSourceHostedReportAgentMetal(t *testing.T) {
 	var envelope struct {
 		Text string
 	}
-	check(json.Unmarshal(completion.Data, &envelope))
+	check(json.Unmarshal(inboxData(t, f, endpoint.ID, completion), &envelope))
 	var result api.ExecutionPipelineCompletion
 	check(json.Unmarshal([]byte(envelope.Text), &result))
 	if result.Outcome != "succeeded" || result.CompletionID == "" {

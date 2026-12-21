@@ -72,6 +72,9 @@ func (s *server) rotateAppSecret(w http.ResponseWriter, r *http.Request, acct st
 	safeAppSlug = strings.ReplaceAll(safeAppSlug, "\n", "")
 	safeAppSlug = strings.ReplaceAll(safeAppSlug, "\r", "")
 	scope, _, prob := s.appScopeFromQuery(r, app, false /* allowAll */)
+	if prob == nil {
+		prob = s.secretSyncedKeyProblem(r.Context(), app, scope, key)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return

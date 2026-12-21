@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, TypeVar
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.secret_sync import SecretSync
+    from ..models.secret_sync_plan import SecretSyncPlan
+
+
+T = TypeVar("T", bound="SecretSyncResponse")
+
+
+@_attrs_define
+class SecretSyncResponse:
+    """One sync, and the plan of the run a create, dry run or run made."""
+
+    sync: SecretSync | Unset = UNSET
+    """An ongoing secret sync. Never carries the token or a value."""
+    plan: SecretSyncPlan | Unset = UNSET
+    """A run's plan, key names only."""
+    dry_run: bool | Unset = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        sync: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.sync, Unset):
+            sync = self.sync.to_dict()
+
+        plan: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.plan, Unset):
+            plan = self.plan.to_dict()
+
+        dry_run = self.dry_run
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update({})
+        if sync is not UNSET:
+            field_dict["sync"] = sync
+        if plan is not UNSET:
+            field_dict["plan"] = plan
+        if dry_run is not UNSET:
+            field_dict["dry_run"] = dry_run
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.secret_sync import SecretSync
+        from ..models.secret_sync_plan import SecretSyncPlan
+
+        d = dict(src_dict)
+        _sync = d.pop("sync", UNSET)
+        sync: SecretSync | Unset
+        if isinstance(_sync, Unset):
+            sync = UNSET
+        else:
+            sync = SecretSync.from_dict(_sync)
+
+        _plan = d.pop("plan", UNSET)
+        plan: SecretSyncPlan | Unset
+        if isinstance(_plan, Unset):
+            plan = UNSET
+        else:
+            plan = SecretSyncPlan.from_dict(_plan)
+
+        dry_run = d.pop("dry_run", UNSET)
+
+        secret_sync_response = cls(
+            sync=sync,
+            plan=plan,
+            dry_run=dry_run,
+        )
+
+        secret_sync_response.additional_properties = d
+        return secret_sync_response
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

@@ -54,6 +54,11 @@ func (s Service) Undo(w http.ResponseWriter, r *http.Request, acct state.Account
 	if !ok {
 		return
 	}
+	// A key a sync owns changes only in the provider, whatever it retains.
+	if problem := s.syncedKeyProblem(r.Context(), owner, name, key); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	current, found, err := currentValue(r, groups, owner, name, key)
 	if err != nil {
 		writeStoreProblem(w, err, name, "")

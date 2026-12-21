@@ -539,6 +539,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
+	"POST /v1/agent-tools/run-calls":                            true, // host-to-host: capability gateway
+	"POST /v1/agent-tools/run-screenshots":                      true, // host-to-host: capability gateway
 	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
 	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
 	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
@@ -751,6 +753,9 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/gitlab/connection":                                  true, // GitLab.com session-only disconnect
 	"POST /v1/gitlab/disconnect":                                    true, // GitLab.com session + CSRF form
 	"POST /dashboard/install/connect":                               true, // GitHub App "Connect GitHub" button (PR-C)
+	"GET /dashboard/agent-mcp":                                      true, // Session-authenticated approval inbox.
+	"GET /dashboard/agent-mcp/{id}":                                 true, // Session-authenticated approval review.
+	"POST /dashboard/agent-mcp/{id}":                                true, // Fresh session and CSRF-protected decision.
 	"GET /dashboard/dev-bridges":                                    true, // ADR-379 HTML session inventory
 	"GET /dashboard/service-map":                                    true, // ADR-1131 HTML view of GET /v1/service-map
 	"GET /dashboard/dev-bridges/{id}":                               true, // ADR-379 HTML activity projection
@@ -1912,6 +1917,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "org_queue_routes.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "secretgroups_host.go"),   // ADR-20261130214124
 		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
+		filepath.Join(root, "pkg/apid/apidserver", "secretsync_host.go"),     // ADR-20261218082208
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
@@ -2644,6 +2650,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "customer_email.go"),              // ADR-20261209094951
 		filepath.Join(root, "pkg", "api", "secret_rotation.go"),             // ADR-20261205144951
 		filepath.Join(root, "pkg", "api", "secret_group_links.go"),          // ADR-20261130214124
+		filepath.Join(root, "pkg", "api", "secret_sync.go"),                 // ADR-20261218082208
 		filepath.Join(root, "pkg", "api", "secret_group_versions.go"),       // ADR-20261130214124
 		filepath.Join(root, "pkg", "api", "project_release_bindings.go"),
 		filepath.Join(root, "pkg", "api", "project_release_staging.go"),

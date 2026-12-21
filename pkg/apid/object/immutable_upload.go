@@ -34,6 +34,10 @@ func (s *Service) SetBackupGatewayAddress(address string) error {
 // CheckPrivateBackupBucket validates the current placement before the caller
 // queues a dump. Each upload uses the bucket's current protection and quota.
 func (s *Service) CheckPrivateBackupBucket(b state.ObjectBucket) error {
+	return s.checkPrivateCreate(b)
+}
+
+func (s *Service) checkPrivateCreate(b state.ObjectBucket) error {
 	if !s.ObjectStorageEnabled() {
 		return ErrObjectStorageDisabled
 	}
@@ -172,10 +176,10 @@ func (s *Service) backupObjectRequest(ctx context.Context, b state.ObjectBucket,
 	if err != nil {
 		return nil, err
 	}
-	return s.sendBackupObjectRequest(ctx, capability, sign.SizeBytes, body)
+	return s.sendSignedObjectRequest(ctx, capability, sign.SizeBytes, body)
 }
 
-func (s *Service) sendBackupObjectRequest(ctx context.Context, signed objectstorage.SignedRequest, size *int64, body io.Reader) (*http.Response, error) {
+func (s *Service) sendSignedObjectRequest(ctx context.Context, signed objectstorage.SignedRequest, size *int64, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, signed.Method, signed.URL, body)
 	if err != nil {
 		return nil, objectstorage.ErrConfiguration

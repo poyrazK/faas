@@ -1,0 +1,387 @@
+// adr: 20261218082208
+package secretsync
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	core "github.com/onebox-faas/faas/pkg/secretsync"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// maxBodyBytes caps a request body: a token, a source and at most 200 keys.
+const maxBodyBytes = 64 << 10
+
+// Service serves /v1/secret-syncs for the authenticated account.
+type Service struct {
+	Host   Host
+	Runner Runner
+}
+
+// Create checks the token with one read, then saves the sync and applies
+// its first run. With dry_run it returns the plan and saves nothing.
+func (s Service) Create(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	var req api.CreateSecretSyncRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if prob := req.Validate(); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	provider, _ := api.ParseSecretSyncSource(req.Source)
+	if prob := checkToken(provider, req.Token); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	sync, prob := s.newSync(w, r, acct, req, provider)
+	if sync == nil {
+		if prob != nil {
+			api.WriteProblem(w, prob)
+		}
+		return
+	}
+	opts := RunOptions{Adopt: req.Adopt, Token: req.Token}
+	if out := s.Runner.Preview(r.Context(), *sync, opts); out.Err != nil || req.DryRun {
+		s.writePreview(w, out, req.DryRun)
+		return
+	}
+	created, prob := s.save(r, *sync, req.Token)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	out := s.runNow(r, created, opts)
+	s.writeSync(w, r, http.StatusCreated, created.AccountID, created.ID, out.Plan)
+}
+
+// newSync resolves the target and builds the unsaved sync. A nil sync with
+// a nil problem means the problem was already written.
+func (s Service) newSync(w http.ResponseWriter, r *http.Request, acct state.Account, req api.CreateSecretSyncRequest, provider string) (*state.SecretSync, *api.Problem) {
+	only := req.Only
+	if only == nil {
+		only = []string{}
+	}
+	if req.Target.Kind != api.SecretSyncTargetApp {
+		sync, ok := s.Host.ResolveShared(w, r, acct, req.Target)
+		if !ok {
+			return nil, nil
+		}
+		sync.Provider, sync.SourceRef, sync.KeyPrefix, sync.OnlyKeys = provider, req.Source, req.Prefix, only
+		sync.RestartOnChange, sync.IntervalSeconds, sync.CreatedBy = req.RestartOnChange, api.SecretSyncIntervalDefaultSeconds, acct.ID
+		return &sync, nil
+	}
+	app, ok := s.Host.LoadApp(w, r, acct, req.Target.App)
+	if !ok {
+		return nil, nil
+	}
+	scope, prob := s.Host.AppScope(r.Context(), app, req.Target.Scope)
+	if prob == nil {
+		prob = s.Host.ConfigProblem(r.Context(), app, scope)
+	}
+	if prob != nil {
+		return nil, prob
+	}
+	return &state.SecretSync{AccountID: app.AccountID, Provider: provider, SourceRef: req.Source,
+		TargetKind: state.SecretSyncTargetApp, AppID: app.ID, Scope: scope, KeyPrefix: req.Prefix, OnlyKeys: only,
+		RestartOnChange: req.RestartOnChange, IntervalSeconds: api.SecretSyncIntervalDefaultSeconds, CreatedBy: acct.ID}, nil
+}
+
+// save seals the token and inserts the sync under the owner's plan limit.
+func (s Service) save(r *http.Request, sync state.SecretSync, token string) (state.SecretSync, *api.Problem) {
+	store := s.Host.Store()
+	owner, err := store.AccountByID(r.Context(), sync.AccountID)
+	if err != nil {
+		return sync, api.ErrCapacity("could not load the app's owner")
+	}
+	limits, ok := api.LimitsFor(owner.Plan)
+	if !ok {
+		return sync, api.ErrCapacity("could not read the owner's plan")
+	}
+	sealed, err := s.Host.SealToken(sync.AccountID, token)
+	if err != nil {
+		return sync, api.ErrCapacity("could not seal the provider token")
+	}
+	sync.TokenSealed = sealed
+	created, err := store.CreateSecretSync(r.Context(), sync, limits.SecretSyncCountMax)
+	if errors.Is(err, state.ErrSecretSyncLimit) {
+		existing, _ := store.ListSecretSyncs(r.Context(), sync.AccountID)
+		return sync, api.ErrPlanLimitSecretSyncs(limits, len(existing))
+	}
+	if err != nil {
+		return sync, api.ErrCapacity("could not save the sync")
+	}
+	s.Host.Audit(r.Context(), "secret.sync.created", &created.AccountID, map[string]any{
+		"sync_id": created.ID, "source": created.SourceRef, "target": created.Target(), "actor_account_id": created.CreatedBy})
+	return created, nil
+}
+
+// runNow leases a sync and runs it. A lease another run holds is reported
+// as a plan-less outcome; the caller answers with the sync as stored.
+func (s Service) runNow(r *http.Request, sync state.SecretSync, opts RunOptions) Outcome {
+	leased, err := s.Host.Store().ClaimSecretSync(r.Context(), sync.AccountID, sync.ID, s.Runner.Owner, s.Runner.now(), leaseFor)
+	if err != nil {
+		return Outcome{Err: err}
+	}
+	return s.Runner.Run(r.Context(), leased, opts)
+}
+
+// List answers the account's syncs.
+func (s Service) List(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	syncs, err := s.Host.Store().ListSecretSyncs(r.Context(), acct.ID)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not list secret syncs"))
+		return
+	}
+	out := api.SecretSyncsResponse{Syncs: make([]api.SecretSync, 0, len(syncs))}
+	for _, sync := range syncs {
+		out.Syncs = append(out.Syncs, s.view(r, sync))
+	}
+	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// Get answers one sync.
+func (s Service) Get(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	s.writeSync(w, r, http.StatusOK, acct.ID, r.PathValue("id"), nil)
+}
+
+// Run runs a sync now and answers its plan. confirm_removals applies a run
+// held as paused_large_removal once.
+func (s Service) Run(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	var req api.RunSecretSyncRequest
+	if !decodeOptional(w, r, &req) {
+		return
+	}
+	sync, ok := s.load(w, r, acct)
+	if !ok {
+		return
+	}
+	out := s.runNow(r, sync, RunOptions{ConfirmRemovals: req.ConfirmRemovals})
+	if errors.Is(out.Err, state.ErrConflict) {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeSecretSyncRunInProgress, "Run in progress",
+			"this sync is running now; check `gregale env sync get` in a minute"))
+		return
+	}
+	s.writeSync(w, r, http.StatusOK, acct.ID, sync.ID, out.Plan)
+}
+
+// SetToken replaces the provider token after one read with it succeeds, and
+// re-enables a disabled sync.
+func (s Service) SetToken(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	var req api.SetSecretSyncTokenRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	sync, ok := s.load(w, r, acct)
+	if !ok {
+		return
+	}
+	if prob := checkToken(sync.Provider, req.Token); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if _, err := s.Host.Fetch(r.Context(), sync.Provider, sync.SourceRef, req.Token); err != nil {
+		api.WriteProblem(w, unreadable(core.ErrorCode(err)))
+		return
+	}
+	sealed, err := s.Host.SealToken(sync.AccountID, req.Token)
+	if err == nil {
+		err = s.Host.Store().SetSecretSyncToken(r.Context(), acct.ID, sync.ID, sealed)
+	}
+	if err == nil {
+		err = s.Host.Store().MarkSecretSyncDue(r.Context(), acct.ID, sync.ID)
+	}
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not save the provider token"))
+		return
+	}
+	s.Host.Audit(r.Context(), "secret.sync.token_set", &acct.ID, map[string]any{"sync_id": sync.ID})
+	s.writeSync(w, r, http.StatusOK, acct.ID, sync.ID, nil)
+}
+
+// Detach stops the sync from managing one key; the value stays as an
+// ordinary secret.
+func (s Service) Detach(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	var req api.DetachSecretSyncKeyRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	sync, ok := s.load(w, r, acct)
+	if !ok {
+		return
+	}
+	keys, err := s.Host.Store().ListSecretSyncKeys(r.Context(), sync.ID)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not read the sync's keys"))
+		return
+	}
+	if !slices.Contains(keys, req.Key) {
+		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeSecretSyncKeyNotOwned, "Key not managed by this sync",
+			fmt.Sprintf("%s is not one of this sync's keys", req.Key)))
+		return
+	}
+	if err := s.Host.Store().ReleaseSecretSyncKeys(r.Context(), sync.ID, []string{req.Key}); err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not detach the key"))
+		return
+	}
+	s.Host.Audit(r.Context(), "secret.sync.detached", &acct.ID, map[string]any{"sync_id": sync.ID, "key": req.Key})
+	s.writeSync(w, r, http.StatusOK, acct.ID, sync.ID, nil)
+}
+
+// Delete removes the sync. Its keys stay as ordinary secrets.
+func (s Service) Delete(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	id := r.PathValue("id")
+	if err := s.Host.Store().DeleteSecretSync(r.Context(), acct.ID, id); err != nil {
+		writeLoadError(w, err)
+		return
+	}
+	s.Host.Audit(r.Context(), "secret.sync.deleted", &acct.ID, map[string]any{"sync_id": id})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s Service) load(w http.ResponseWriter, r *http.Request, acct state.Account) (state.SecretSync, bool) {
+	sync, err := s.Host.Store().GetSecretSync(r.Context(), acct.ID, r.PathValue("id"))
+	if err != nil {
+		writeLoadError(w, err)
+		return sync, false
+	}
+	return sync, true
+}
+
+func (s Service) writeSync(w http.ResponseWriter, r *http.Request, status int, accountID, id string, plan *core.Plan) {
+	sync, err := s.Host.Store().GetSecretSync(r.Context(), accountID, id)
+	if err != nil {
+		writeLoadError(w, err)
+		return
+	}
+	view := s.view(r, sync)
+	httpkit.WriteJSON(w, status, api.SecretSyncResponse{Sync: &view, Plan: planView(plan)})
+}
+
+func (s Service) writePreview(w http.ResponseWriter, out Outcome, dryRun bool) {
+	if out.Err != nil {
+		prob := unreadable(out.ErrorCode)
+		if out.ErrorCode == core.CodeTargetLimit || out.ErrorCode == core.CodeSourceInvalid && out.Plan != nil {
+			// The source read; what it holds can't be applied. Say why.
+			prob.Detail = out.Err.Error()
+		}
+		api.WriteProblem(w, prob)
+		return
+	}
+	httpkit.WriteJSON(w, http.StatusOK, api.SecretSyncResponse{Plan: planView(out.Plan), DryRun: dryRun})
+}
+
+func (s Service) view(r *http.Request, sync state.SecretSync) api.SecretSync {
+	v := api.SecretSync{ID: sync.ID, Provider: sync.Provider, Source: sync.SourceRef, Prefix: sync.KeyPrefix,
+		Only: nonNil(sync.OnlyKeys), RestartOnChange: sync.RestartOnChange, IntervalSeconds: int(s.Host.Interval().Seconds()),
+		Status: sync.Status, LastErrorCode: sync.LastErrorCode, LastChangedKeys: nonNil(sync.LastChangedKeys),
+		LastRunAt: timePtr(sync.LastRunAt), LastSuccessAt: timePtr(sync.LastSuccessAt), FailingSince: timePtr(sync.FailingSince),
+		NextRunAt: sync.NextRunAt, CreatedAt: sync.CreatedAt, Keys: []string{},
+		Target: api.SecretSyncTarget{Kind: sync.TargetKind, Scope: sync.Scope}}
+	if sync.TargetKind != state.SecretSyncTargetApp {
+		v.Target = s.Host.SharedLabel(r.Context(), sync)
+	} else if app, err := s.Host.Store().AppByID(r.Context(), sync.AppID); err == nil {
+		v.Target.App = app.Slug
+	}
+	if keys, err := s.Host.Store().ListSecretSyncKeys(r.Context(), sync.ID); err == nil {
+		v.Keys = keys
+	}
+	return v
+}
+
+// checkToken refuses a token that reaches more than one config before any
+// call is made.
+func checkToken(provider, token string) *api.Problem {
+	token = strings.TrimSpace(token)
+	if token == "" || len(token) > api.SecretSyncTokenMaxBytes {
+		return api.NewProblem(http.StatusBadRequest, api.CodeSecretSyncTokenRefused, "Provider token required",
+			"send the provider token in token (the CLI reads it from stdin)")
+	}
+	if provider == state.SecretSyncProviderDoppler {
+		if err := core.ValidateDopplerToken(token); err != nil {
+			return api.NewProblem(http.StatusBadRequest, api.CodeSecretSyncTokenRefused, "Doppler service token required", err.Error())
+		}
+	}
+	return nil
+}
+
+func unreadable(code string) *api.Problem {
+	detail := map[string]string{
+		core.CodeProviderAuthFailed:  "the provider refused the token; check it is a service token for this config",
+		core.CodeProviderNotFound:    "the provider has no such config for this token",
+		core.CodeProviderRateLimited: "the provider is rate limiting reads; retry in a minute",
+		core.CodeProviderUnavailable: "the provider could not be reached; retry in a minute",
+		core.CodeSourceInvalid:       "the source answered with nothing Gregale can sync",
+		core.CodeTargetLimit:         "the source has more secrets than the target can hold",
+	}[code]
+	if detail == "" {
+		detail = "the source could not be read"
+	}
+	return api.NewProblem(http.StatusBadRequest, api.CodeSecretSyncSourceUnreadable, "Source could not be synced", detail+" ("+code+")")
+}
+
+func writeLoadError(w http.ResponseWriter, err error) {
+	if errors.Is(err, state.ErrNotFound) {
+		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Secret sync not found", "no secret sync with that id"))
+		return
+	}
+	api.WriteProblem(w, api.ErrCapacity("could not read the secret sync"))
+}
+
+func decode(w http.ResponseWriter, r *http.Request, into any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(into); err != nil {
+		api.WriteProblem(w, api.ErrValidation("invalid JSON body"))
+		return false
+	}
+	return true
+}
+
+// decodeOptional is decode for a body that may be empty.
+func decodeOptional(w http.ResponseWriter, r *http.Request, into any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(into); err != nil && !errors.Is(err, io.EOF) {
+		api.WriteProblem(w, api.ErrValidation("invalid JSON body"))
+		return false
+	}
+	return true
+}
+
+func timePtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+func planView(p *core.Plan) *api.SecretSyncPlan {
+	if p == nil {
+		return nil
+	}
+	return &api.SecretSyncPlan{Create: keysOf(p.Create), Update: keysOf(p.Update), Adopt: keysOf(p.Adopt), Remove: nonNil(p.Remove),
+		SkippedExisting: nonNil(p.SkippedExisting), SkippedInvalid: nonNil(p.SkippedInvalid), SkippedEmpty: nonNil(p.SkippedEmpty),
+		Duplicates: nonNil(p.Duplicates), TooLarge: nonNil(p.TooLarge), LargeRemoval: p.LargeRemoval}
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// NewOwner names one apid's leases.
+func NewOwner(host string) string {
+	return "apid:" + host + ":" + uuid.NewString()[:8]
+}

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -497,6 +498,20 @@ func printSandboxSession(s api.Sandbox) {
 	}
 	row("created", s.CreatedAt.UTC().Format(time.RFC3339))
 	row("expires", s.ExpiresAt.UTC().Format(time.RFC3339))
+	row("network", sandboxSessionNetwork(s.Network))
+	if s.Browser {
+		row("browser", "on")
+	}
+	row("device", sandboxSessionDevice(s))
+	row("locale", s.Locale)
+	row("timezone", s.Timezone)
+	row("labels", sandboxSessionLabelText(s.Labels))
+	if s.Record {
+		row("record", "on")
+	}
+	if s.MaxActions > 0 {
+		row("max_actions", fmt.Sprint(s.MaxActions))
+	}
 	if s.PausedAt != nil {
 		row("paused", sandboxSessionTime(s.PausedAt))
 		row("durability", s.Durability)
@@ -511,6 +526,41 @@ func printSandboxSession(s api.Sandbox) {
 	if s.Outcome != nil {
 		row("outcome", strings.TrimSpace(s.Outcome.Code+" "+s.Outcome.Message))
 	}
+}
+
+// sandboxSessionNetwork is the session's network mode with its egress
+// proxy, if it leaves through one.
+func sandboxSessionNetwork(n api.SandboxNetwork) string {
+	if n.EgressProxy != "" {
+		return n.Mode + " via proxy " + n.EgressProxy
+	}
+	return n.Mode
+}
+
+// sandboxSessionDevice is a browser session's device and viewport.
+func sandboxSessionDevice(s api.Sandbox) string {
+	var parts []string
+	if s.Device != "" {
+		parts = append(parts, s.Device)
+	}
+	if v := s.Viewport; v != nil && v.Width > 0 {
+		vp := fmt.Sprintf("%dx%d", v.Width, v.Height)
+		if v.Scale > 0 && v.Scale != 1 {
+			vp += fmt.Sprintf(" @%gx", v.Scale)
+		}
+		parts = append(parts, vp)
+	}
+	return strings.Join(parts, " ")
+}
+
+// sandboxSessionLabelText prints labels as sorted key=value pairs.
+func sandboxSessionLabelText(labels map[string]string) string {
+	pairs := make([]string, 0, len(labels))
+	for k, v := range labels {
+		pairs = append(pairs, k+"="+v)
+	}
+	slices.Sort(pairs)
+	return strings.Join(pairs, " ")
 }
 
 func cmdSandboxSessionPauseResume(args []string, pause bool) int {

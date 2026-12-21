@@ -13,8 +13,12 @@ import (
 type FirstGitPreviewPlanRequest struct {
 	PullRequest   string `json:"pull_request,omitempty"`
 	RepositoryURL string `json:"repository_url,omitempty"`
-	SourceRoot    string `json:"source_root,omitempty" jsonschema:"App directory, default repo root"`
+	SourceRoot    string `json:"source_root,omitempty" jsonschema:"App dir, default repo root"`
 	CheckPath     string `json:"check_path,omitempty" jsonschema:"GET, default health route or /"`
+	// StartCommand pins the command when the repository's is missing or
+	// only guessed (ADR-20261218222848 amendment 1). It becomes the app's
+	// start command for previews and production.
+	StartCommand string `json:"start_command,omitempty"`
 }
 
 // FirstGitWorkloadCandidate is one deployable root a first Git deploy plan
@@ -26,7 +30,7 @@ type FirstGitWorkloadCandidate struct {
 }
 
 type FirstGitPreviewOperation struct {
-	OperationID string `json:"operation_id" jsonschema:"Operation ID returned by the first preview plan"`
+	OperationID string `json:"operation_id" jsonschema:"From the plan"`
 	FreshProbe  bool   `json:"fresh_probe,omitempty"`
 	// RepositoryScope is accepted by the enable-previews action only.
 	RepositoryScope    bool   `json:"repository_scope,omitempty"`
@@ -54,6 +58,7 @@ type FirstGitPreview struct {
 	PreviewAppLimit    int                            `json:"preview_app_limit,omitempty"`
 	Framework          string                         `json:"framework"`
 	StartCommand       string                         `json:"start_command"`
+	StartCommandPinned bool                           `json:"start_command_pinned,omitempty"`
 	CheckPath          string                         `json:"check_path"`
 	App                string                         `json:"app"`
 	PreviewApp         string                         `json:"preview_app"`
@@ -67,9 +72,12 @@ type FirstGitPreview struct {
 	DeploymentState    string                         `json:"deployment_status,omitempty"`
 	Verification       *DeploymentResponseCheckResult `json:"verification,omitempty"`
 	Proof              *PreviewVerificationResponse   `json:"proof,omitempty"`
-	AutomaticPreviews  bool                           `json:"automatic_previews,omitempty"`
-	RepositoryPreviews bool                           `json:"repository_previews,omitempty"`
-	Verified           bool                           `json:"verified"`
+	// VerificationCheckedAt is when the probe in Verification ran. Proof keeps
+	// its own CheckedAt, so the saved proof and the latest probe stay apart.
+	VerificationCheckedAt *time.Time `json:"verification_checked_at,omitempty"`
+	AutomaticPreviews     bool       `json:"automatic_previews,omitempty"`
+	RepositoryPreviews    bool       `json:"repository_previews,omitempty"`
+	Verified              bool       `json:"verified"`
 }
 
 // FirstGitProductionStage identifies the verified preview that supplies the
@@ -174,6 +182,43 @@ func (v FirstGitPreview) HasExactPreviewProof() bool {
 			proof.HTTPStatus >= 200 && proof.HTTPStatus < 300
 	}
 	return v.Verification != nil
+}
+
+// ResponseEvidence describes the saved proof and the latest probe as
+// separate lines, so a later failed check never reads as the saved proof and
+// a saved proof never hides a failing app.
+func (v FirstGitPreview) ResponseEvidence() []string {
+	var lines []string
+	proof, check := v.Proof, v.Verification
+	if proof != nil {
+		verb := "Checked"
+		if proof.Verified {
+			verb = "Verified"
+		}
+		lines = append(lines, fmt.Sprintf("%s at %s: GET %s returned HTTP %d from deployment %s",
+			verb, proof.CheckedAt.UTC().Format(time.RFC3339), proof.CheckedPath, proof.HTTPStatus, proof.DeploymentID))
+	}
+	if check == nil || proof != nil && sameResponseCheck(*proof, *check, v.VerificationCheckedAt) {
+		return lines
+	}
+	when := "Last checked"
+	if v.VerificationCheckedAt != nil {
+		when += " at " + v.VerificationCheckedAt.UTC().Format(time.RFC3339)
+	}
+	return append(lines, fmt.Sprintf("%s: GET %s returned HTTP %d from deployment %s", when, v.CheckPath, check.HTTPStatus, check.DeploymentID))
+}
+
+// sameResponseCheck reports whether the saved proof was recorded by the probe
+// in Verification, which then needs no second line.
+func sameResponseCheck(proof PreviewVerificationResponse, check DeploymentResponseCheckResult, checkedAt *time.Time) bool {
+	if proof.HTTPStatus != check.HTTPStatus || proof.DeploymentID != check.DeploymentID {
+		return false
+	}
+	if checkedAt == nil {
+		return true
+	}
+	gap := checkedAt.Sub(proof.CheckedAt)
+	return gap < time.Minute && gap > -time.Minute
 }
 
 // FirstGitPreviewList contains the most recent signed reviews for this account.
