@@ -240,6 +240,7 @@ export type { AgentGitHubActionsTrustResponse } from './AgentGitHubActionsTrustR
 export type { AgentHumanAnswer } from './AgentHumanAnswer.js';
 export type { AgentHumanInput } from './AgentHumanInput.js';
 export type { AgentLimitValue } from './AgentLimitValue.js';
+export type { AgentMCPOAuthBinding } from './AgentMCPOAuthBinding.js';
 export type { AgentUndoItem } from './AgentUndoItem.js';
 export type { AgentUndoPlan } from './AgentUndoPlan.js';
 export type { AgentUndoRequest } from './AgentUndoRequest.js';
@@ -828,6 +829,7 @@ export type { CreateScenarioObjectsRequest } from './CreateScenarioObjectsReques
 export type { CreateScenarioPostgresRequest } from './CreateScenarioPostgresRequest.js';
 export type { CreateSecretGroupLinkRequest } from './CreateSecretGroupLinkRequest.js';
 export type { CreateSecretGroupRequest } from './CreateSecretGroupRequest.js';
+export type { CreateSecretSyncRequest } from './CreateSecretSyncRequest.js';
 export type { CreateStatementInvoiceRequest } from './CreateStatementInvoiceRequest.js';
 export type { CreateSupportTicketRequest } from './CreateSupportTicketRequest.js';
 export type { CreateSyntheticCheckRequest } from './CreateSyntheticCheckRequest.js';
@@ -1126,6 +1128,7 @@ export type { DeploymentSubmissionReceipt } from './DeploymentSubmissionReceipt.
 export type { DeploymentSummaryResponse } from './DeploymentSummaryResponse.js';
 export type { DeploymentWorkerDrainStatus } from './DeploymentWorkerDrainStatus.js';
 export type { DetachEnvironmentGitSourceRequest } from './DetachEnvironmentGitSourceRequest.js';
+export type { DetachSecretSyncKeyRequest } from './DetachSecretSyncKeyRequest.js';
 export type { DevBridgeActivity } from './DevBridgeActivity.js';
 export type { DevBridgeCredentials } from './DevBridgeCredentials.js';
 export type { DevBridgeDependency } from './DevBridgeDependency.js';
@@ -4490,6 +4493,7 @@ export type { RunControlCapabilities } from './RunControlCapabilities.js';
 export type { RunHistoryEntry } from './RunHistoryEntry.js';
 export type { RunHistoryResponse } from './RunHistoryResponse.js';
 export type { RunManagedPostgresRestoreDrillScheduleRequest } from './RunManagedPostgresRestoreDrillScheduleRequest.js';
+export type { RunSecretSyncRequest } from './RunSecretSyncRequest.js';
 export type { RunStoredWorkflowTestsRequest } from './RunStoredWorkflowTestsRequest.js';
 export type { RuntimeConfigRestartStatusResponse } from './RuntimeConfigRestartStatusResponse.js';
 export type { RuntimePolicyComponentStatus } from './RuntimePolicyComponentStatus.js';
@@ -4619,6 +4623,11 @@ export type { SecretRotationReportResponse } from './SecretRotationReportRespons
 export type { SecretRotationTarget } from './SecretRotationTarget.js';
 export type { SecretRuntimeReloadObservation } from './SecretRuntimeReloadObservation.js';
 export type { SecretScanResult } from './SecretScanResult.js';
+export type { SecretSync } from './SecretSync.js';
+export type { SecretSyncPlan } from './SecretSyncPlan.js';
+export type { SecretSyncResponse } from './SecretSyncResponse.js';
+export type { SecretSyncTarget } from './SecretSyncTarget.js';
+export type { SecretSyncsResponse } from './SecretSyncsResponse.js';
 export type { SecurityActivityEvent } from './SecurityActivityEvent.js';
 export type { SecurityActivityResponse } from './SecurityActivityResponse.js';
 export type { SecurityQuarantineRecoveryRequest } from './SecurityQuarantineRecoveryRequest.js';
@@ -4714,6 +4723,7 @@ export type { SetRunAttributionBindingRequest } from './SetRunAttributionBinding
 export type { SetRunBudgetRequest } from './SetRunBudgetRequest.js';
 export type { SetSecretGroupValueRequest } from './SetSecretGroupValueRequest.js';
 export type { SetSecretRotationPolicyRequest } from './SetSecretRotationPolicyRequest.js';
+export type { SetSecretSyncTokenRequest } from './SetSecretSyncTokenRequest.js';
 export type { SetServiceWakeAheadRequest } from './SetServiceWakeAheadRequest.js';
 export type { SetStoredWorkflowEnabledRequest } from './SetStoredWorkflowEnabledRequest.js';
 export type { SetStoredWorkflowFailurePolicyRequest } from './SetStoredWorkflowFailurePolicyRequest.js';

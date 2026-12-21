@@ -22169,6 +22169,44 @@ type SecretRotationPolicy struct {
 	UpdatedAt  pgtype.Timestamptz
 }
 
+type SecretSync struct {
+	ID                   pgtype.UUID
+	AccountID            pgtype.UUID
+	Provider             string
+	SourceRef            string
+	TargetKind           string
+	AppID                pgtype.UUID
+	Scope                pgtype.Text
+	ProjectEnvironmentID pgtype.UUID
+	KeyPrefix            string
+	OnlyKeys             []string
+	RestartOnChange      bool
+	TokenSealed          []byte
+	WebhookSecretSealed  []byte
+	IntervalSeconds      int32
+	Status               string
+	AppliedDigest        string
+	LastErrorCode        string
+	LastChangedKeys      []string
+	LastRunAt            pgtype.Timestamptz
+	LastSuccessAt        pgtype.Timestamptz
+	FailingSince         pgtype.Timestamptz
+	NextRunAt            pgtype.Timestamptz
+	LeaseOwner           pgtype.Text
+	LeaseUntil           pgtype.Timestamptz
+	CreatedBy            pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	SecretGroupID        pgtype.UUID
+}
+
+type SecretSyncKey struct {
+	SyncID    pgtype.UUID
+	Target    string
+	Key       string
+	CreatedAt pgtype.Timestamptz
+}
+
 type SecretVerificationAudit struct {
 	ID           int64
 	AccountID    pgtype.UUID
