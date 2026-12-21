@@ -10922,7 +10922,7 @@ An API with storage buckets is refused before anything is revoked: delete its bu
 
 Change access, aggregates, usage reporting or caps
 
-`gregale data-api configure [--public-read <SCHEMA.RELATION[,...]>] [--no-public-read] [--public-rpc <SCHEMA.FUNCTION[,...]>] [--no-public-rpc] [--allow-without-rls <SCHEMA.RELATION[,...]>] [--no-allow-without-rls] [--public-read-cache <DURATION|off>] [--usage-reporting <on|off>] [--shared-budget <POLICY>] [--monthly-caps <requests=N[,anonymous=N]|off>] [--aggregates <on|off>] [--query-shapes <on|off>] [--pool <N|default>] [--server-key-concurrency <N|default>] [--server-key-rate-limit <N[,burst=M]|off>] [--mcp <on|off>] [--mcp-subject <SUBJECT>] [--mcp-read-only] [--env <SCOPE>] [--no-restart] <name>`
+`gregale data-api configure [--public-read <SCHEMA.RELATION[,...]>] [--no-public-read] [--public-rpc <SCHEMA.FUNCTION[,...]>] [--no-public-rpc] [--allow-without-rls <SCHEMA.RELATION[,...]>] [--no-allow-without-rls] [--public-read-cache <DURATION|off>] [--usage-reporting <on|off>] [--shared-budget <POLICY>] [--monthly-caps <requests=N[,anonymous=N]|off>] [--aggregates <on|off>] [--query-shapes <on|off>] [--engine-batching <on|off>] [--pool <N|default>] [--server-key-concurrency <N|default>] [--server-key-rate-limit <N[,burst=M]|off>] [--mcp <on|off>] [--mcp-subject <SUBJECT>] [--mcp-read-only] [--env <SCOPE>] [--no-restart] <name>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -10938,6 +10938,7 @@ Change access, aggregates, usage reporting or caps
 | `--monthly-caps <requests=N[,anonymous=N]|off>` | monthly owner caps; reached caps answer 429 until the next UTC month |  |
 | `--aggregates <on|off>` | aggregate queries; on also enables the SQL deadline | one of `on` · `off` |
 | `--query-shapes <on|off>` | log query shapes for data-api insights (on for new Data APIs) | one of `on` · `off` |
+| `--engine-batching <on|off>` | send each request&#39;s database transaction in one round trip (on unless turned off) | one of `on` · `off` |
 | `--pool <N|default>` | engine connections per instance, 1 to 8 (default 2) |  |
 | `--server-key-concurrency <N|default>` | admission slots server keys may hold together (default: all but one) |  |
 | `--server-key-rate-limit <N[,burst=M]|off>` | requests per second per server key; refusals answer 429 |  |
@@ -14587,13 +14588,14 @@ Show app metrics, request breakdowns and the service map
 
 Break down past requests by route, country, referrer or status
 
-`gregale metric requests [--since <WINDOW>] [--until <TIMESTAMP>] [--by <DIMENSION>] [--range <WINDOW>] [<slug>]`
+`gregale metric requests [--since <WINDOW>] [--until <TIMESTAMP>] [--by <DIMENSION>] [--status <STATUS>] [--range <WINDOW>] [<slug>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--since <WINDOW>` | lookback window |  |
 | `--until <TIMESTAMP>` | exclusive RFC3339 end |  |
 | `--by <DIMENSION>` | grouping dimension | one of `route` · `country` · `referrer_host` · `ua_family` · `status` · `consumer_id` |
+| `--status <STATUS>` | only requests answered with this status code or class, such as 404 or 5xx (with --by route or status) |  |
 | `--range <WINDOW>` | lookback window; same as --since (gregale metric --range) |  |
 
 ### metric resources

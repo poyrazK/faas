@@ -3861,6 +3861,7 @@ export class AppsService {
     since = '24h',
     until,
     groupBy = 'route',
+    status,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -3878,6 +3879,10 @@ export class AppsService {
      * Bounded top-N grouping dimension. Defaults to route.
      */
     groupBy?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'consumer_id',
+    /**
+     * Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default) or status. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected.
+     */
+    status?: string,
   }): CancelablePromise<RequestAnalyticsResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -3889,6 +3894,7 @@ export class AppsService {
         'since': since,
         'until': until,
         'group_by': groupBy,
+        'status': status,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -4630,6 +4636,7 @@ export class AppsService {
     route,
     method,
     groupBy,
+    status,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -4659,6 +4666,10 @@ export class AppsService {
      * Return grouped series for the selected dimension. Omitted preserves the app-wide points shape; route/method filters require group_by=route or omission.
      */
     groupBy?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'consumer_id',
+    /**
+     * Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route or status, or omission. Counts come from the analytics rollups; a window they do not cover is rejected.
+     */
+    status?: string,
   }): CancelablePromise<RequestAnalyticsTimeseriesResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -4673,6 +4684,7 @@ export class AppsService {
         'route': route,
         'method': method,
         'group_by': groupBy,
+        'status': status,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,

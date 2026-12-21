@@ -2168,3 +2168,149 @@ requires tool traffic to leave through the agent egress gateway; routing
 outboundd's fetches there is its own change, after the gateway host exists
 (`docs/runbooks/agent-egress-production-rollout.md`). It is safe to switch on
 in a development fleet.
+
+### `gregale_browse`
+
+The first tool of the agent tool catalog on the gateway (ADR-20261027090016
+amendment 4, rollout step 4). It loads one page in a headless browser,
+running its JavaScript, and returns the page's title and text. It is the
+same tool a stateless agent gets from the RAP toolset; the gateway returns
+the result as the call's answer.
+
+- **How it runs.** outboundd writes no session row. It asks apid
+  (`POST /v1/agent-tools/run-calls`) to admit the call as a browser sandbox
+  task, with the run's verified claims and lease. apid checks the run's
+  lease and policy again and links the task to the run and the call. A
+  retried admission finds the same task. outboundd then reads the task every
+  `AgentCapabilityResultPollMillis` until its session ends.
+- **Egress.** The page loads from the task's own sandbox, on the session's
+  `web` network mode, and not from the control-plane host. `web_fetch`'s
+  reason to stay off in production does not apply.
+- **Bounds.** One call takes at most the plan's `SandboxTaskTimeoutSec`,
+  plus `AgentCapabilitySessionStartSec` for the task's admission, queue wait
+  and boot, which the task's own timer does not count. The
+  result holds at most `AgentCapabilityResultMaxBytes`, and says when its
+  text was shortened. A task counts against `AgentRunConcurrentPerAccount`
+  with runs and sessions, so on Hobby a run that browses uses both slots.
+- **When the run ends.** agentd's session sweep closes the sessions an ended
+  or cancelled run opened: a queued one at once, a claimed one through the
+  usual close request. Their outcome code is `run_ended`.
+- **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_BROWSE=1` on outboundd, with browser
+  sandbox sessions on in apid. `FAAS_OUTBOUND_APID_URL` is apid's listener
+  (default `http://127.0.0.1:8081`); it must be a loopback address or
+  https, because the request carries the run's lease. Off, the tool is not
+  listed, and a call to it is recorded as `disabled`.
+- **Metrics.** `outbound_capability_calls_total` and
+  `outbound_capability_call_seconds` carry `source="agent_tools"` for it.
+
+```sql
+SELECT c.call_id, c.tool, c.created_at, sb.state, sb.outcome_code, sb.task_exit_code
+  FROM agent_run_sandbox_task_calls c JOIN sandbox_sessions sb ON sb.id = c.sandbox_id
+ WHERE c.run_id = '<run>' ORDER BY c.created_at;
+```
+
+### `gregale_browser`
+
+The catalog's interactive browser on the gateway (ADR-20261027090016
+amendment 4, rollout step 5). A run opens a browser session, acts on it one
+action per call, and reads the page's snapshot as each call's answer.
+
+- **How it runs.** `open` asks apid (`POST /v1/agent-tools/run-calls`) to
+  admit a browser session linked to the run and the call, with its first
+  action, the navigation. Every other action names a `session_id`; apid
+  records it as the session's next action only when this run opened that
+  session. `close` ends the session and answers at once. outboundd reads
+  the action's row until it ends: first after an eighth of
+  `AgentCapabilityResultPollMillis`, then doubling up to it.
+- **Whose session.** The link row in `agent_run_sandbox_sessions` is the
+  proof. A `session_id` of another run, of another tool, or of no session
+  gets the same refusal. The HTTP API answers `409` to an action on a
+  session a run opened.
+- **What a run cannot ask for.** `screenshot`, `full_page`, `pdf` and
+  `record`, and the `pdf` action: each is read with an account credential,
+  and the VM holds none. The tool's schema on the gateway leaves them out,
+  and apid refuses them from a run. The `extract`, form and page actions are
+  not offered on the gateway yet.
+- **Bounds.** A run holds at most the plan's `AgentRunToolSessionsMax`
+  sessions open (0 / 1 / 2 / 4); each also counts against
+  `AgentRunConcurrentPerAccount`. A session takes the plan's
+  `SandboxBrowserActionsMax` actions and closes when idle
+  (`SandboxBrowserIdleCloseSec`) or at `SandboxMaxLifetimeSec`. One call
+  takes at most `SandboxTaskTimeoutSec` plus `AgentCapabilitySessionStartSec`;
+  a call that runs out says so, and
+  the action may still finish. The result holds at most
+  `AgentCapabilityResultMaxBytes`.
+- **When the run ends.** The same sweep as for `gregale_browse` closes the
+  run's sessions, with the outcome code `run_ended`.
+- **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_BROWSER=1` on outboundd, with
+  browser sandbox sessions on in apid; the HTTP API's own browser actions
+  switch is not needed. It reads
+  `FAAS_OUTBOUND_APID_URL` as `gregale_browse` does. The two switches are
+  independent.
+
+```sql
+SELECT l.sandbox_id, l.tool, l.call_id, sb.state, sb.outcome_code,
+       (SELECT count(*) FROM sandbox_actions a WHERE a.session_id = l.sandbox_id) AS actions
+  FROM agent_run_sandbox_sessions l JOIN sandbox_sessions sb ON sb.id = l.sandbox_id
+ WHERE l.run_id = '<run>' ORDER BY l.created_at;
+```
+
+### `gregale_sandbox`
+
+The catalog's sandbox on the gateway (ADR-20261027090016 amendment 4,
+rollout step 5): a second microVM a run opens for commands and files it
+wants apart from its own VM, such as untrusted code, another image, or a
+session with no network.
+
+- **How it runs.** As `gregale_browser`: `open` admits an exec session
+  linked to the run, and its first action, a listing of `/workspace`, is
+  the call's result. `exec`, `read_file`, `write_file` and `list_files` are
+  recorded as the session's next action only for the run that opened it
+  with this tool; `close` answers at once. A session `gregale_browser`
+  opened is refused here, and the other way round.
+- **No credentials.** A run cannot attach the account's secret group values
+  to its sandbox: the gateway's schema leaves `credentials` out and apid
+  refuses it.
+- **Bounds.** An exec's `timeout_s` is at most the plan's
+  `AgentRunToolExecTimeoutSec` (45 / 100 / 100 s), which is also its
+  default, so it ends inside the call's `SandboxTaskTimeoutSec`. A session
+  takes `SandboxExecActionsMax` actions and closes after
+  `SandboxExecIdleCloseSec` without one. It counts against
+  `AgentRunToolSessionsMax` together with the run's browser sessions, and
+  against `AgentRunConcurrentPerAccount`. Long output is shortened from its
+  start, and the result says how many bytes it left out.
+- **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_SANDBOX=1` on outboundd, and
+  `FAAS_AGENT_SANDBOX_TOOL=1` on apid, which also switches the RAP tool.
+  The query above lists these sessions too; `l.tool` tells them apart.
+
+### `gregale_desktop`
+
+The catalog's desktop on the gateway (ADR-20261027090016 amendment 4,
+rollout step 5): a Linux desktop a run opens and drives one mouse or
+keyboard action per call, the computer-use loop.
+
+- **How it runs.** As `gregale_browser`: `open` admits a desktop session
+  linked to the run, and its first action, a screenshot once the desktop is
+  ready, is the call's result. Every other action is recorded as the
+  session's next only for the run that opened it with this tool; `close`
+  answers at once.
+- **The screen is in the result.** Each result is its JSON text and, when
+  the action kept a screenshot, the screen as a JPEG (MCP image content),
+  scaled as the RAP tool's `screenshot_url` is. A run holds no credential
+  that reads a URL, so outboundd reads the picture from apid at
+  `POST /v1/agent-tools/run-screenshots`, with the run's lease, and apid
+  serves it only for a desktop that run opened. `zoom` answers at once with
+  a region of the last kept screenshot. A picture over
+  `AgentCapabilityImageMaxBytes` (1 MiB), or one apid cannot serve, is left
+  out and the result's `screenshot_error` says so; the action still counts.
+- **Fewer actions than the RAP tool.** No `steps`, `find_text`,
+  `choose_file`, `request_help` or `type_secret`, and no `credentials`:
+  apid's switches for them do not reach a run.
+- **Bounds.** One call waits at most the plan's `SandboxTaskTimeoutSec`
+  plus `AgentCapabilitySessionStartSec`. A
+  session takes `SandboxBrowserActionsMax` actions and closes when idle. It
+  counts against `AgentRunToolSessionsMax` with the run's other sessions,
+  and against `AgentRunConcurrentPerAccount`.
+- **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_DESKTOP=1` on outboundd, and
+  desktops on apid (`FAAS_SANDBOX_DESKTOP_BASE=1`). The query above lists
+  these sessions too.
