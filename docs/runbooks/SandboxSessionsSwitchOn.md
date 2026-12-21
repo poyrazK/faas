@@ -155,9 +155,12 @@ every agent-pool node) from `faas_sandbox_egress_proxies`
 2026-12-20 hand drop-in (`zzz-sandbox-egress-proxies.conf`, which would
 override the rendered value) and restarts apid, so the variable alone decides
 whether proxies are on. With browser sessions on,
-`FAAS_SANDBOX_BROWSER_FORM_ACTIONS`, `FAAS_SANDBOX_BROWSER_REQUEST_RULES` and
+`FAAS_SANDBOX_BROWSER_FORM_ACTIONS`, `FAAS_SANDBOX_BROWSER_REQUEST_RULES`,
+`FAAS_SANDBOX_BROWSER_LIVE` (live view and takeover links; the converge
+removes the 2026-12-21 hand drop-in `zzz-sandbox-browser-live.conf`) and
 `FAAS_SANDBOX_BROWSER_EXTRACT` come from `faas_sandbox_browser_form_actions`,
-`faas_sandbox_browser_request_rules` and `faas_sandbox_browser_extract`; the
+`faas_sandbox_browser_request_rules`, `faas_sandbox_browser_live` and
+`faas_sandbox_browser_extract`; the
 last also turns on outboundd's extraction worker
 (`98-faas-outboundd-sandbox-extract.conf`, `FAAS_OUTBOUNDD_SANDBOX_EXTRACT`).
 Turn each on only once every compute node runs a release that carries it
