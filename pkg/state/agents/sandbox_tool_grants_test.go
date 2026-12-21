@@ -58,7 +58,7 @@ func TestSandboxToolGrantsBoundGrantedCalls(t *testing.T) {
 	call := func(caller, grantID, key string) (agents.SandboxToolCall, bool, error) {
 		return store.CreateSandboxToolCall(ctx, agents.SandboxToolCallCreate{AccountID: account, CallerAccountID: caller,
 			GrantID: grantID, GrantCallsPerDay: 2, VersionID: versionID, Input: json.RawMessage(`{"ticker":"ACME"}`),
-			IdempotencyKey: key, ActiveMax: 10})
+			IdempotencyKey: key, ActiveMax: 10, GrantActiveMax: 10})
 	}
 	first, created, err := call(other, g.ID, "k")
 	if err != nil || !created || first.AccountID != account || first.CallerAccountID != other || first.GrantID != g.ID {
@@ -78,6 +78,17 @@ func TestSandboxToolGrantsBoundGrantedCalls(t *testing.T) {
 	}
 	if _, _, err := call(other, g.ID, ""); err != nil {
 		t.Fatal(err)
+	}
+	// Grantees together hold at most GrantActiveMax of the owner's slots;
+	// the owner's own calls still find room.
+	capped := agents.SandboxToolCallCreate{AccountID: account, CallerAccountID: other, GrantID: g.ID, GrantCallsPerDay: 10,
+		VersionID: versionID, Input: json.RawMessage(`{"ticker":"ACME"}`), ActiveMax: 10, GrantActiveMax: 2}
+	if _, _, err := store.CreateSandboxToolCall(ctx, capped); !errors.As(err, &limit) || limit.Limit != "SandboxToolGrantCallsActiveMax" {
+		t.Fatalf("grantee past its share of slots = %v, want SandboxToolGrantCallsActiveMax", err)
+	}
+	capped.CallerAccountID, capped.GrantID = account, ""
+	if _, _, err := store.CreateSandboxToolCall(ctx, capped); err != nil {
+		t.Fatalf("owner call beside grantee calls = %v", err)
 	}
 	if _, _, err := call(other, g.ID, ""); !errors.As(err, &limit) || limit.Limit != "SandboxToolGrantCallsPerDay" {
 		t.Fatalf("third call in a day = %v, want SandboxToolGrantCallsPerDay", err)

@@ -13700,7 +13700,12 @@ var (
 	// result. SandboxToolExampleLogMaxBytes is the stderr a failed example
 	// keeps. A version without a timeout_sec runs for
 	// SandboxToolTimeoutDefaultSec, and one not ready within
-	// SandboxToolPublishSec fails.
+	// SandboxToolPublishSec fails. Its examples must fit in that window:
+	// SandboxToolPublishSetupSec is left for the clean boot and the
+	// checkpoints, and each example gets SandboxToolExampleStartSec for its
+	// session's start plus its timeout_sec, so a version's timeout_sec is at
+	// most (SandboxToolPublishSec - SandboxToolPublishSetupSec) / examples
+	// - SandboxToolExampleStartSec (SandboxToolTimeoutMaxSec).
 	SandboxToolExamplesMax        = 5
 	SandboxToolSchemaMaxBytes     = 64 << 10
 	SandboxToolInputMaxBytes      = 256 << 10
@@ -13708,6 +13713,8 @@ var (
 	SandboxToolExampleLogMaxBytes = 4 << 10
 	SandboxToolTimeoutDefaultSec  = 60
 	SandboxToolPublishSec         = 1800
+	SandboxToolPublishSetupSec    = 600
+	SandboxToolExampleStartSec    = 60
 	// SandboxToolCallsActiveMax bounds an account's queued and running
 	// sandbox tool calls (ADR-20261218142233 §6); each running call is one
 	// session, which the session limits bound as well. A finished call is
@@ -13715,10 +13722,15 @@ var (
 	// SandboxToolCallStartSec bounds the wait for a call's session before
 	// its command's own timeout starts, and SandboxToolCallWaitMaxSec a
 	// request's wait for the result.
-	SandboxToolCallsActiveMax    = [4]int{0, 5, 20, 100}
-	SandboxToolCallRetentionDays = 7
-	SandboxToolCallStartSec      = 300
-	SandboxToolCallWaitMaxSec    = 60
+	SandboxToolCallsActiveMax = [4]int{0, 5, 20, 100}
+	// SandboxToolGrantCallsActiveMax bounds the queued and running calls
+	// grantees hold on the owner's account together, below
+	// SandboxToolCallsActiveMax, so grantees can never take every slot and
+	// lock the owner out of its own tools.
+	SandboxToolGrantCallsActiveMax = [4]int{0, 4, 15, 80}
+	SandboxToolCallRetentionDays   = 7
+	SandboxToolCallStartSec        = 300
+	SandboxToolCallWaitMaxSec      = 60
 	// SandboxToolGrantsMax bounds a tool's live grants to other accounts
 	// and orgs (ADR-20261218142233 §7). A grant's daily call cap is 1 to
 	// SandboxToolGrantCallsPerDayMax, since the owner pays for every call;
@@ -23998,3 +24010,13 @@ const (
 	AITaskMaxCallsPerTask = 64
 	AITaskOutcomeMaxBytes = 1024
 )
+
+// SandboxToolTimeoutMaxSec is the longest timeout_sec a version with
+// examples examples may have under a plan's command timeout planMaxSec:
+// every example must fit in the publish window (SandboxToolPublishSec).
+func SandboxToolTimeoutMaxSec(planMaxSec, examples int) int {
+	if examples <= 0 {
+		return planMaxSec
+	}
+	return min(planMaxSec, (SandboxToolPublishSec-SandboxToolPublishSetupSec)/examples-SandboxToolExampleStartSec)
+}

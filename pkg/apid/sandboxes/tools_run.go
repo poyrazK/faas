@@ -244,9 +244,14 @@ func (h *Handler) pollToolRun(ctx context.Context, store ToolStore, spec toolRun
 		return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrDispatch,
 			Error: "the sandbox returned an unreadable command result"})
 	}
-	appendRunOutput(run, out)
+	more := appendRunOutput(run, out)
 	if out.Running {
 		return toolPollDelay, nil, nil
+	}
+	if more {
+		// The command exited, but a read returns at most max_bytes of each
+		// stream: read on until both are drained before judging.
+		return 0, nil, nil
 	}
 	code, _ := out.Exited()
 	if spec.Files {
@@ -319,18 +324,23 @@ func (h *Handler) toolRunHasFiles(ctx context.Context, sessionID, token string) 
 
 // appendRunOutput keeps the result's stdout up to the result bound (and
 // marks overflow past it) and the last SandboxToolExampleLogMaxBytes of
-// stderr.
-func appendRunOutput(run *agentstore.SandboxToolRun, out sandboxproto.ExecOutput) {
+// stderr. Only skipped stdout is an overflow: stderr is a log tail, and
+// SkippedOutput covers both streams. It reports whether a stream filled
+// its read, so more output may wait.
+func appendRunOutput(run *agentstore.SandboxToolRun, out sandboxproto.ExecOutput) bool {
 	room := api.SandboxToolOutputMaxBytes - len(run.Stdout)
-	if len(out.Stdout) > room || out.SkippedOutput {
+	stdoutSkipped := out.StdoutOffset-int64(len(out.Stdout)) > run.StdoutOffset
+	if len(out.Stdout) > room || stdoutSkipped {
 		run.Overflow = true
 	}
+	more := len(out.Stdout) >= api.SandboxMCPStreamMaxBytes || len(out.Stderr) >= api.SandboxMCPStreamMaxBytes
 	run.Stdout = append(run.Stdout, out.Stdout[:min(len(out.Stdout), max(room, 0))]...)
 	run.Stderr = append(run.Stderr, out.Stderr...)
 	if n := len(run.Stderr) - api.SandboxToolExampleLogMaxBytes; n > 0 {
 		run.Stderr = run.Stderr[n:]
 	}
 	run.StdoutOffset, run.StderrOffset = out.StdoutOffset, out.StderrOffset
+	return more
 }
 
 // judgeToolRun turns a finished command into the run's result: it passes

@@ -69,6 +69,10 @@ func TestValidatePublish(t *testing.T) {
 		}, max: 300, field: "examples[1].name"},
 		{name: "timeout above plan", mutate: func(r *api.PublishSandboxToolRequest) { r.TimeoutSec = 301 }, max: 300, field: "timeout_sec"},
 		{name: "no exec on plan", max: 0, field: "timeout_sec"},
+		{name: "one example fits the publish window", mutate: func(r *api.PublishSandboxToolRequest) { r.TimeoutSec = 1140 },
+			max: 3600, cmd: []string{"python3", "analyze.py"}, tmo: 1140},
+		{name: "timeout past the publish window", mutate: func(r *api.PublishSandboxToolRequest) { r.TimeoutSec = 1141 },
+			max: 3600, field: "timeout_sec"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -5404,9 +5404,10 @@ UPDATE sandbox_tool_versions SET progress=sqlc.arg(progress)::jsonb, updated_at=
  WHERE id=sqlc.arg(version_id)::text::uuid;
 
 -- name: CountActiveSandboxToolCalls :one
--- A call's create counts the account's queued and running calls under its
--- agent lock (SandboxToolCallsActiveMax).
-SELECT count(*) FROM sandbox_tool_calls
+-- A call's create counts the account's queued and running calls, and those
+-- of grantees among them, under its agent lock (SandboxToolCallsActiveMax,
+-- SandboxToolGrantCallsActiveMax).
+SELECT count(*)::bigint AS total, (count(*) FILTER (WHERE grant_id IS NOT NULL))::bigint AS granted FROM sandbox_tool_calls
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND state IN ('queued','running');
 
 -- name: SandboxToolCallIDByKey :one

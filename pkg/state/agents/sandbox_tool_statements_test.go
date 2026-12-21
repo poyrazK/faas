@@ -42,7 +42,7 @@ func TestSandboxToolStatementsChargeSucceededCalls(t *testing.T) {
 	call := func(price int64) agents.SandboxToolCall {
 		t.Helper()
 		c, _, err := store.CreateSandboxToolCall(ctx, agents.SandboxToolCallCreate{AccountID: account, CallerAccountID: other,
-			GrantID: g.ID, GrantCallsPerDay: 10, VersionID: versionID, Input: json.RawMessage(`{}`), ActiveMax: 10,
+			GrantID: g.ID, GrantCallsPerDay: 10, VersionID: versionID, Input: json.RawMessage(`{}`), ActiveMax: 10, GrantActiveMax: 10,
 			PriceMillicents: price})
 		if err != nil {
 			t.Fatal(err)

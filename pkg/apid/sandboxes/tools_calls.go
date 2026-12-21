@@ -150,7 +150,7 @@ func (h *Handler) toolCallCreate(ctx context.Context, store ToolStore, acct stat
 		return toolCall{}, api.ErrAgentLimit(out.payer.Plan, "SandboxToolCallsActiveMax", 0, 1)
 	}
 	out.AccountID, out.CallerAccountID, out.VersionID = out.payer.ID, acct.ID, out.version.ID
-	out.ActiveMax = api.SandboxToolCallsActiveMax[idx]
+	out.ActiveMax, out.GrantActiveMax = api.SandboxToolCallsActiveMax[idx], api.SandboxToolGrantCallsActiveMax[idx]
 	return out, nil
 }
 

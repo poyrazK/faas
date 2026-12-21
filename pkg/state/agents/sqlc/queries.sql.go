@@ -2895,17 +2895,23 @@ func (q *Queries) CountActiveAgents(ctx context.Context, db DBTX, accountID stri
 }
 
 const countActiveSandboxToolCalls = `-- name: CountActiveSandboxToolCalls :one
-SELECT count(*) FROM sandbox_tool_calls
+SELECT count(*)::bigint AS total, (count(*) FILTER (WHERE grant_id IS NOT NULL))::bigint AS granted FROM sandbox_tool_calls
  WHERE account_id=$1::text::uuid AND state IN ('queued','running')
 `
 
-// A call's create counts the account's queued and running calls under its
-// agent lock (SandboxToolCallsActiveMax).
-func (q *Queries) CountActiveSandboxToolCalls(ctx context.Context, db DBTX, accountID string) (int64, error) {
+type CountActiveSandboxToolCallsRow struct {
+	Total   int64
+	Granted int64
+}
+
+// A call's create counts the account's queued and running calls, and those
+// of grantees among them, under its agent lock (SandboxToolCallsActiveMax,
+// SandboxToolGrantCallsActiveMax).
+func (q *Queries) CountActiveSandboxToolCalls(ctx context.Context, db DBTX, accountID string) (CountActiveSandboxToolCallsRow, error) {
 	row := db.QueryRow(ctx, countActiveSandboxToolCalls, accountID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+	var i CountActiveSandboxToolCallsRow
+	err := row.Scan(&i.Total, &i.Granted)
+	return i, err
 }
 
 const countAgentArtifacts = `-- name: CountAgentArtifacts :one

@@ -75,7 +75,9 @@ type SandboxToolCall struct {
 // VersionID with Input, by CallerAccountID: the owner itself, or a grantee
 // through GrantID, whose calls of the last day GrantCallsPerDay bounds. A
 // repeated IdempotencyKey of the caller answers with the call it made.
-// ActiveMax is the owner's plan's SandboxToolCallsActiveMax.
+// ActiveMax is the owner's plan's SandboxToolCallsActiveMax and
+// GrantActiveMax its SandboxToolGrantCallsActiveMax, which a grantee's call
+// counts against too.
 type SandboxToolCallCreate struct {
 	AccountID        string
 	CallerAccountID  string
@@ -88,6 +90,7 @@ type SandboxToolCallCreate struct {
 	// 0 for the owner's own calls.
 	PriceMillicents int64
 	ActiveMax       int
+	GrantActiveMax  int
 }
 
 // CreateSandboxToolCall records a queued call, or returns the call a
@@ -116,8 +119,11 @@ func (s *Store) CreateSandboxToolCall(ctx context.Context, a SandboxToolCallCrea
 		if err != nil {
 			return fmt.Errorf("count tool calls: %w", err)
 		}
-		if int(n) >= a.ActiveMax {
-			return &LimitError{Limit: "SandboxToolCallsActiveMax", Max: a.ActiveMax, Observed: int(n) + 1}
+		if int(n.Total) >= a.ActiveMax {
+			return &LimitError{Limit: "SandboxToolCallsActiveMax", Max: a.ActiveMax, Observed: int(n.Total) + 1}
+		}
+		if a.GrantID != "" && int(n.Granted) >= a.GrantActiveMax {
+			return &LimitError{Limit: "SandboxToolGrantCallsActiveMax", Max: a.GrantActiveMax, Observed: int(n.Granted) + 1}
 		}
 		if a.GrantID != "" {
 			day, err := s.q.CountSandboxToolGrantCalls(ctx, tx, a.GrantID)

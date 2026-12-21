@@ -111,11 +111,16 @@ func ValidatePublish(req api.PublishSandboxToolRequest, maxTimeoutSec int) (Publ
 	if err := validExamples(in, req.Examples); err != nil {
 		return out, err
 	}
+	planMax := maxTimeoutSec
+	maxTimeoutSec = api.SandboxToolTimeoutMaxSec(planMax, len(req.Examples))
 	switch {
-	case maxTimeoutSec <= 0:
+	case planMax <= 0:
 		return out, fieldErr("timeout_sec", "sandbox commands are unavailable on this plan")
-	case req.TimeoutSec < 0 || req.TimeoutSec > maxTimeoutSec:
-		return out, fieldErr("timeout_sec", "must be 1-%d seconds on this plan", maxTimeoutSec)
+	case req.TimeoutSec < 0 || req.TimeoutSec > planMax:
+		return out, fieldErr("timeout_sec", "must be 1-%d seconds on this plan", planMax)
+	case req.TimeoutSec > maxTimeoutSec:
+		return out, fieldErr("timeout_sec", "must be 1-%d seconds with %d examples: each example runs at publish, which must end within %d seconds",
+			maxTimeoutSec, len(req.Examples), api.SandboxToolPublishSec)
 	case req.TimeoutSec == 0:
 		out.TimeoutSec = min(api.SandboxToolTimeoutDefaultSec, maxTimeoutSec)
 	default:

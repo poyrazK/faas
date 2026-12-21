@@ -6,6 +6,7 @@
 package sandboxes_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -368,5 +370,31 @@ func TestToolCallOverdue(t *testing.T) {
 		if code, msg := sandboxes.ToolCallOverdue(c, created.Add(tc.elapsed)); (code != "") != tc.overdue {
 			t.Errorf("%s: overdue %q %q, want %v", name, code, msg, tc.overdue)
 		}
+	}
+}
+
+// A result is read whole across polls; only dropped stdout is an overflow.
+func TestAppendRunOutput(t *testing.T) {
+	full := bytes.Repeat([]byte("x"), api.SandboxMCPStreamMaxBytes)
+	var run agentstore.SandboxToolRun
+	if more := sandboxes.AppendRunOutput(&run, sandboxproto.ExecOutput{Stdout: full, StdoutOffset: int64(len(full))}); !more || run.Overflow {
+		t.Fatalf("a full read: more %v overflow %v", more, run.Overflow)
+	}
+	if more := sandboxes.AppendRunOutput(&run, sandboxproto.ExecOutput{Stdout: []byte("}"), StdoutOffset: int64(len(full)) + 1}); more ||
+		run.Overflow || len(run.Stdout) != len(full)+1 {
+		t.Fatalf("the last read: more %v overflow %v len %d", more, run.Overflow, len(run.Stdout))
+	}
+	// Stderr the guest dropped leaves the result alone.
+	run = agentstore.SandboxToolRun{}
+	sandboxes.AppendRunOutput(&run, sandboxproto.ExecOutput{Stdout: []byte("{}"), StdoutOffset: 2, Stderr: []byte("log"),
+		StderrOffset: 5 << 20, SkippedOutput: true})
+	if run.Overflow {
+		t.Fatal("dropped stderr marked the result overflowed")
+	}
+	// Stdout the guest dropped is an overflow.
+	run = agentstore.SandboxToolRun{}
+	sandboxes.AppendRunOutput(&run, sandboxproto.ExecOutput{Stdout: []byte("{}"), StdoutOffset: 5 << 20, SkippedOutput: true})
+	if !run.Overflow {
+		t.Fatal("dropped stdout was not an overflow")
 	}
 }
