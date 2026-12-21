@@ -5,6 +5,7 @@ package state_test
 import (
 	"errors"
 	"maps"
+	"reflect"
 	"testing"
 	"time"
 
@@ -47,7 +48,7 @@ func TestPg_AnalyticsSubjectLinks(t *testing.T) {
 		return res
 	}
 	if got := link(state.AnalyticsSourceBrowser, 100, [2]string{"anon-1", "user-1"}, [2]string{"anon-1", "user-2"},
-		[2]string{"user-1", "user-3"}, [2]string{"x", "anon-1"}); got != (state.AnalyticsLinkResult{Linked: 1, Conflict: 3}) {
+		[2]string{"user-1", "user-3"}, [2]string{"x", "anon-1"}); !reflect.DeepEqual(got, state.AnalyticsLinkResult{Linked: 1, Conflict: 3, Accepted: []bool{true, false, false, false}}) {
 		t.Fatalf("browser links = %+v", got)
 	}
 	if got := link(state.AnalyticsSourceServer, 1, [2]string{"anon-2", "user-1"}); got.Limit != 1 {
