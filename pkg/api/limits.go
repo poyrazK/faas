@@ -2480,6 +2480,16 @@ const (
 // (ADR-1307).
 const PlatformTenantPlansMax = 100
 
+// Tenant plan features (ADR-20261221215854).
+const (
+	// PlatformTenantFeaturesMax bounds an account's feature catalog, and so
+	// a plan's features list and a customer's grants.
+	PlatformTenantFeaturesMax = 50
+	// PlatformTenantFeatureRoutesPerAppMax bounds the feature routes of one
+	// app, which the gateway matches on each customer request.
+	PlatformTenantFeatureRoutesPerAppMax = 100
+)
+
 // Self-serve tenant plan changes (ADR-20261219084814).
 const (
 	// PlatformTenantSelfServePlanRankMax bounds a plan's self_serve_rank:

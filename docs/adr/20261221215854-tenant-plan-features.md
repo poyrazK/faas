@@ -1,6 +1,6 @@
 # ADR 20261221215854 · Tenant plans include named features
 
-- **Status:** proposed (owner decisions 2026-12-22)
+- **Status:** accepted 2026-12-22 (owner decisions)
 - **Date:** 2026-12-22
 - **Amends:** ADR-1307 (platform tenant plans), ADR-247 (platform tenant
   self-service), ADR-20261219084814 (tenants change their own plan)
