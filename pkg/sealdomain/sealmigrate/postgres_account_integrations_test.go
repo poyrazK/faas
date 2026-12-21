@@ -39,6 +39,8 @@ func TestPostgresMigrateAccountIntegrations(t *testing.T) {
 	for kind, id := range map[string]string{
 		state.AccountSealedRealtimePushDevice:   uuid.NewString() + ":" + strings.Repeat("a", 64) + ":phone",
 		state.AccountSealedRealtimePushProvider: uuid.NewString() + ":apns",
+		state.AccountSealedSecretSyncToken:      uuid.NewString() + "/" + uuid.NewString(),
+		state.AccountSealedSecretSyncWebhook:    uuid.NewString() + "/" + uuid.NewString(),
 	} {
 		if _, err := store.ListAccountSealedValues(ctx, kind, "", 10); err != nil {
 			t.Fatalf("list %s: %v", kind, err)

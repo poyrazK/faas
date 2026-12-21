@@ -28543,7 +28543,7 @@ CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS bool
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
                             'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai',
-                            'gregale.analytics') $$;
+                            'gregale.analytics', 'gregale.secrets') $$;
 
 
 --
@@ -41349,6 +41349,52 @@ CREATE TABLE public.agent_run_outputs (
 --
 
 COMMENT ON TABLE public.agent_run_outputs IS 'ADR-20261027090010 agent run outputs written by agentd: inline result.json, the output file manifest and the log tail.';
+
+
+--
+-- Name: agent_run_sandbox_sessions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_sandbox_sessions (
+    sandbox_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    call_id text NOT NULL,
+    tool text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_sandbox_sessions_call_id_check CHECK (((char_length(call_id) >= 1) AND (char_length(call_id) <= 512))),
+    CONSTRAINT agent_run_sandbox_sessions_tool_check CHECK ((tool = ANY (ARRAY['gregale_browser'::text, 'gregale_sandbox'::text, 'gregale_desktop'::text])))
+);
+
+
+--
+-- Name: TABLE agent_run_sandbox_sessions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_sandbox_sessions IS 'ADR-20261027090016 amendment 4 links written by apid: the agent run that opened a sandbox session through the capability gateway, and the call that opened it.';
+
+
+--
+-- Name: agent_run_sandbox_task_calls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_sandbox_task_calls (
+    sandbox_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    call_id text NOT NULL,
+    tool text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_sandbox_task_calls_call_id_check CHECK (((char_length(call_id) >= 1) AND (char_length(call_id) <= 512))),
+    CONSTRAINT agent_run_sandbox_task_calls_tool_check CHECK ((tool = 'gregale_browse'::text))
+);
+
+
+--
+-- Name: TABLE agent_run_sandbox_task_calls; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_sandbox_task_calls IS 'ADR-20261027090016 amendment 4 links written by apid: the agent run and gateway tool call a sandbox task answers.';
 
 
 --
@@ -79514,6 +79560,71 @@ COMMENT ON TABLE public.secret_rotation_policies IS 'ADR-20261205144951: rotate-
 
 
 --
+-- Name: secret_sync_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.secret_sync_keys (
+    sync_id uuid NOT NULL,
+    target text NOT NULL,
+    key text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT secret_sync_keys_key_shape CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
+    CONSTRAINT secret_sync_keys_target_shape CHECK ((target ~ '^(app:[0-9a-f-]{36}:.{1,64}|project_environment:[0-9a-f-]{36}|secret_group:[0-9a-f-]{36})$'::text))
+);
+
+
+--
+-- Name: secret_syncs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.secret_syncs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    provider text NOT NULL,
+    source_ref text NOT NULL,
+    target_kind text NOT NULL,
+    app_id uuid,
+    scope text,
+    project_environment_id uuid,
+    key_prefix text DEFAULT ''::text NOT NULL,
+    only_keys text[] DEFAULT '{}'::text[] NOT NULL,
+    restart_on_change boolean DEFAULT false NOT NULL,
+    token_sealed bytea NOT NULL,
+    webhook_secret_sealed bytea,
+    interval_seconds integer DEFAULT 300 NOT NULL,
+    status text DEFAULT 'active'::text NOT NULL,
+    applied_digest text DEFAULT ''::text NOT NULL,
+    last_error_code text DEFAULT ''::text NOT NULL,
+    last_changed_keys text[] DEFAULT '{}'::text[] NOT NULL,
+    last_run_at timestamp with time zone,
+    last_success_at timestamp with time zone,
+    failing_since timestamp with time zone,
+    next_run_at timestamp with time zone DEFAULT now() NOT NULL,
+    lease_owner text,
+    lease_until timestamp with time zone,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    secret_group_id uuid,
+    CONSTRAINT secret_syncs_applied_digest_shape CHECK (((applied_digest = ''::text) OR (applied_digest ~ '^[0-9a-f]{64}$'::text))),
+    CONSTRAINT secret_syncs_failing_since_status CHECK (((status = 'failing'::text) = (failing_since IS NOT NULL))),
+    CONSTRAINT secret_syncs_interval_range CHECK (((interval_seconds >= 300) AND (interval_seconds <= 3600))),
+    CONSTRAINT secret_syncs_key_prefix_shape CHECK (((key_prefix = ''::text) OR ((key_prefix ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key_prefix) <= 64)))),
+    CONSTRAINT secret_syncs_last_error_code_check CHECK ((last_error_code = ANY (ARRAY[''::text, 'provider_auth_failed'::text, 'provider_not_found'::text, 'provider_rate_limited'::text, 'provider_unavailable'::text, 'source_invalid'::text, 'target_limit'::text]))),
+    CONSTRAINT secret_syncs_lease_pair CHECK (((lease_owner IS NULL) = (lease_until IS NULL))),
+    CONSTRAINT secret_syncs_one_target CHECK ((((target_kind = 'app'::text) AND (app_id IS NOT NULL) AND (scope IS NOT NULL) AND (project_environment_id IS NULL) AND (secret_group_id IS NULL)) OR ((target_kind = 'project_environment'::text) AND (project_environment_id IS NOT NULL) AND (app_id IS NULL) AND (scope IS NULL) AND (secret_group_id IS NULL)) OR ((target_kind = 'secret_group'::text) AND (secret_group_id IS NOT NULL) AND (app_id IS NULL) AND (scope IS NULL) AND (project_environment_id IS NULL)))),
+    CONSTRAINT secret_syncs_only_keys_count CHECK ((cardinality(only_keys) <= 200)),
+    CONSTRAINT secret_syncs_provider_check CHECK ((provider = ANY (ARRAY['doppler'::text, '1password'::text]))),
+    CONSTRAINT secret_syncs_scope_shape CHECK (((scope IS NULL) OR ((length(scope) >= 1) AND (length(scope) <= 64)))),
+    CONSTRAINT secret_syncs_source_ref_shape CHECK (((length(source_ref) >= 1) AND (length(source_ref) <= 512))),
+    CONSTRAINT secret_syncs_status_check CHECK ((status = ANY (ARRAY['active'::text, 'failing'::text, 'paused_large_removal'::text, 'disabled'::text]))),
+    CONSTRAINT secret_syncs_target_kind_check CHECK ((target_kind = ANY (ARRAY['app'::text, 'project_environment'::text, 'secret_group'::text]))),
+    CONSTRAINT secret_syncs_token_present CHECK (((octet_length(token_sealed) >= 1) AND (octet_length(token_sealed) <= 8192))),
+    CONSTRAINT secret_syncs_webhook_secret_size CHECK (((webhook_secret_sealed IS NULL) OR ((octet_length(webhook_secret_sealed) >= 1) AND (octet_length(webhook_secret_sealed) <= 8192))))
+);
+
+
+--
 -- Name: secret_verification_audit; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -82955,6 +83066,38 @@ ALTER TABLE ONLY public.agent_run_capability_summaries
 
 ALTER TABLE ONLY public.agent_run_outputs
     ADD CONSTRAINT agent_run_outputs_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_sandbox_sessions agent_run_sandbox_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_sessions
+    ADD CONSTRAINT agent_run_sandbox_sessions_pkey PRIMARY KEY (sandbox_id);
+
+
+--
+-- Name: agent_run_sandbox_sessions agent_run_sandbox_sessions_run_id_call_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_sessions
+    ADD CONSTRAINT agent_run_sandbox_sessions_run_id_call_id_key UNIQUE (run_id, call_id);
+
+
+--
+-- Name: agent_run_sandbox_task_calls agent_run_sandbox_task_calls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_task_calls
+    ADD CONSTRAINT agent_run_sandbox_task_calls_pkey PRIMARY KEY (sandbox_id);
+
+
+--
+-- Name: agent_run_sandbox_task_calls agent_run_sandbox_task_calls_run_id_call_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_task_calls
+    ADD CONSTRAINT agent_run_sandbox_task_calls_run_id_call_id_key UNIQUE (run_id, call_id);
 
 
 --
@@ -100094,6 +100237,30 @@ ALTER TABLE ONLY public.secret_rotation_digest_notices
 
 
 --
+-- Name: secret_sync_keys secret_sync_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_sync_keys
+    ADD CONSTRAINT secret_sync_keys_pkey PRIMARY KEY (sync_id, key);
+
+
+--
+-- Name: secret_sync_keys secret_sync_keys_target_key_unique; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_sync_keys
+    ADD CONSTRAINT secret_sync_keys_target_key_unique UNIQUE (target, key);
+
+
+--
+-- Name: secret_syncs secret_syncs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_syncs
+    ADD CONSTRAINT secret_syncs_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: secret_verification_audit secret_verification_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -102025,6 +102192,20 @@ CREATE INDEX agent_run_capability_decisions_run_idx ON public.agent_run_capabili
 --
 
 CREATE INDEX agent_run_outputs_account_idx ON public.agent_run_outputs USING btree (account_id, created_at DESC);
+
+
+--
+-- Name: agent_run_sandbox_sessions_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_sandbox_sessions_account_idx ON public.agent_run_sandbox_sessions USING btree (account_id);
+
+
+--
+-- Name: agent_run_sandbox_task_calls_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_sandbox_task_calls_account_idx ON public.agent_run_sandbox_task_calls USING btree (account_id);
 
 
 --
@@ -115808,6 +115989,20 @@ CREATE UNIQUE INDEX secret_rotation_policies_target ON public.secret_rotation_po
 
 
 --
+-- Name: secret_syncs_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_syncs_account_idx ON public.secret_syncs USING btree (account_id);
+
+
+--
+-- Name: secret_syncs_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_syncs_due_idx ON public.secret_syncs USING btree (next_run_at) WHERE (status <> 'disabled'::text);
+
+
+--
 -- Name: secret_verification_audit_cutover_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -127226,6 +127421,54 @@ ALTER TABLE ONLY public.agent_run_outputs
 
 ALTER TABLE ONLY public.agent_run_outputs
     ADD CONSTRAINT agent_run_outputs_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_sandbox_sessions agent_run_sandbox_sessions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_sessions
+    ADD CONSTRAINT agent_run_sandbox_sessions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_sandbox_sessions agent_run_sandbox_sessions_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_sessions
+    ADD CONSTRAINT agent_run_sandbox_sessions_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_sandbox_sessions agent_run_sandbox_sessions_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_sessions
+    ADD CONSTRAINT agent_run_sandbox_sessions_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_sandbox_task_calls agent_run_sandbox_task_calls_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_task_calls
+    ADD CONSTRAINT agent_run_sandbox_task_calls_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_sandbox_task_calls agent_run_sandbox_task_calls_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_task_calls
+    ADD CONSTRAINT agent_run_sandbox_task_calls_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_sandbox_task_calls agent_run_sandbox_task_calls_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_task_calls
+    ADD CONSTRAINT agent_run_sandbox_task_calls_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --
@@ -147370,6 +147613,46 @@ ALTER TABLE ONLY public.secret_rotation_digest_notices
 
 ALTER TABLE ONLY public.secret_rotation_policies
     ADD CONSTRAINT secret_rotation_policies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_sync_keys secret_sync_keys_sync_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_sync_keys
+    ADD CONSTRAINT secret_sync_keys_sync_id_fkey FOREIGN KEY (sync_id) REFERENCES public.secret_syncs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_syncs secret_syncs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_syncs
+    ADD CONSTRAINT secret_syncs_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_syncs secret_syncs_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_syncs
+    ADD CONSTRAINT secret_syncs_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_syncs secret_syncs_project_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_syncs
+    ADD CONSTRAINT secret_syncs_project_environment_id_fkey FOREIGN KEY (project_environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: secret_syncs secret_syncs_secret_group_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.secret_syncs
+    ADD CONSTRAINT secret_syncs_secret_group_id_fkey FOREIGN KEY (secret_group_id) REFERENCES public.secret_groups(id) ON DELETE CASCADE;
 
 
 --

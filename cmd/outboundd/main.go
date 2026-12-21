@@ -240,7 +240,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err != nil {
 			return fmt.Errorf("outboundd: register capability metrics: %w", err)
 		}
-		tools := capabilityTools(log)
+		tools, err := capabilityTools(os.Getenv, pool, log)
+		if err != nil {
+			return err
+		}
 		// The zero value is disabled. Keep its name for rollback decisions
 		// without registering metrics or touching any search integration.
 		search := &outbound.WebSearch{}
@@ -325,7 +328,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		startSandboxExtractWorker(ctx, pool, handler, log)
 	}
 	if sandboxDesktopRunEnabled(os.Getenv) {
-		startSandboxDesktopRunWorker(ctx, pool, handler, sandboxDesktopRunBatch(os.Getenv), log)
+		startSandboxDesktopRunWorker(ctx, pool, handler, log)
 	}
 	// ADR-1340: model canaries are judged here and rolled back when they do
 	// worse than their route's first target.

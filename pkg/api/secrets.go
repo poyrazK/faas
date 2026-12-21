@@ -147,6 +147,9 @@ type AppSecretResponse struct {
 	LastRuntimeReloadInstanceID  string                           `json:"last_runtime_reload_instance_id,omitempty"`
 	RuntimeReloadObservations    []SecretRuntimeReloadObservation `json:"runtime_reload_observations,omitempty"`
 	RuntimeReloadTargetsComplete bool                             `json:"runtime_reload_targets_complete"`
+	// SyncedBy is the source of the sync that owns the key
+	// (doppler:<project>/<config>); empty for a key set by hand.
+	SyncedBy string `json:"synced_by,omitempty"`
 }
 
 // ScopedAppSecretResponse is the per-row shape for the nested

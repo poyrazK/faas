@@ -373,6 +373,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
+	"POST /v1/agent-tools/run-calls":                            true, // host-to-host: capability gateway
+	"POST /v1/agent-tools/run-screenshots":                      true, // host-to-host: capability gateway
 	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
 	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
 	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
@@ -971,6 +973,13 @@ var methodRouteMap = map[string]string{
 	"PUT /v1/apps/{slug}/replay-comparisons/{comparison}/draft/verification":                          "VerifyProductionReplayDraft",
 	// Secret groups (ADR-20261130214124): one client method serves the
 	// personal and organization routes; org selects the owner.
+	"GET /v1/secret-syncs":                                                      "ListSecretSyncs",
+	"POST /v1/secret-syncs":                                                     "CreateSecretSync",
+	"GET /v1/secret-syncs/{id}":                                                 "GetSecretSync",
+	"DELETE /v1/secret-syncs/{id}":                                              "DeleteSecretSync",
+	"POST /v1/secret-syncs/{id}/run":                                            "RunSecretSync",
+	"PUT /v1/secret-syncs/{id}/token":                                           "SetSecretSyncToken",
+	"POST /v1/secret-syncs/{id}/detach":                                         "DetachSecretSyncKey",
 	"GET /v1/secret-groups":                                                     "ListSecretGroups",
 	"POST /v1/secret-groups":                                                    "CreateSecretGroup",
 	"GET /v1/secret-groups/{name}":                                              "GetSecretGroup",

@@ -70,6 +70,8 @@ type fakeStore struct {
 	taskResults map[string]agentstore.SandboxTaskResult
 	// openArgs is the first action of the last gregale_browser session.
 	openArgs agentstore.SandboxActionArgs
+	// runs are the sessions agent runs opened through the gateway.
+	runs runSessions
 	// actionResults are gregale_browser actions by "<session>/<seq>".
 	actionResults map[string]agentstore.SandboxActionResult
 	// domains are sessions' domain logs by session.
