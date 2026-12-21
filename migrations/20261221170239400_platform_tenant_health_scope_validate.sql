@@ -1,7 +1,7 @@
--- filename: 20261221110404400_platform_tenant_health_scope_validate.sql
+-- filename: 20261221170239400_platform_tenant_health_scope_validate.sql
 -- migration-compat: expand
 -- ADR-20261220191127: validates the v3 tenant token scope check that
--- 20261221110404300 added NOT VALID and drops v2, which it replaces.
+-- 20261221170239300 added NOT VALID and drops v2, which it replaces.
 -- +goose NO TRANSACTION
 
 -- +goose Up

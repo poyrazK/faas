@@ -104,12 +104,12 @@ func approvalRequest(tool string, args []byte) ToolApprovalRequest {
 }
 
 // awaitApproval holds the call until the seller decides, the request
-// expires or the run goes away. It returns nil when the call may run, or the
-// error result the agent sees.
-func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun, tool string, args []byte) (*mcp.CallToolResult, error) {
+// expires or the run goes away. It returns the approval's ID when the call
+// may run, for apid to check again, or the error result the agent sees.
+func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun, tool string, args []byte) (*mcp.CallToolResult, string, error) {
 	store, ok := g.Store.(AgentApprovalStore)
 	if !ok {
-		return nil, errors.New("capability gateway: the store keeps no approvals")
+		return nil, "", errors.New("capability gateway: the store keeps no approvals")
 	}
 	req := approvalRequest(tool, args)
 	began := time.Now()
@@ -119,15 +119,15 @@ func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun,
 	}
 	approval, err := store.RequestApproval(ctx, cr.run, req)
 	if errors.Is(err, errApprovalBudget) && req.ToolCallBudget != nil {
-		return g.budgetExhausted(ctx, cr.run, tool, *req.ToolCallBudget, began), nil
+		return g.budgetExhausted(ctx, cr.run, tool, *req.ToolCallBudget, began), "", nil
 	}
 	if errors.Is(err, ErrApprovalRefused) {
 		g.Metrics.approval(ApprovalRefused)
 		return errorResult(fmt.Sprintf("%s needs the seller's approval, and this run cannot ask now: it has %d calls waiting or too little time left",
-			tool, api.AgentRunApprovalsPendingMax)), nil
+			tool, api.AgentRunApprovalsPendingMax)), "", nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("capability gateway: request approval: %w", err)
+		return nil, "", fmt.Errorf("capability gateway: request approval: %w", err)
 	}
 	defer func() {
 		// A failed write only lets the credit run on to the decision or the
@@ -146,22 +146,22 @@ func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun,
 		decision, err := store.ApprovalDecision(ctx, cr.run, approval.ID)
 		switch {
 		case err != nil && ctx.Err() == nil:
-			return nil, fmt.Errorf("capability gateway: read approval: %w", err)
+			return nil, "", fmt.Errorf("capability gateway: read approval: %w", err)
 		case decision == api.AgentRunApprovalDecisionApprove:
 			g.Metrics.approval(ApprovalApproved)
-			return nil, nil
+			return nil, approval.ID, nil
 		case decision == api.AgentRunApprovalDecisionDeny:
 			g.Metrics.approval(ApprovalDenied)
-			return errorResult(fmt.Sprintf("the seller denied this %s call (approval %s)", tool, approval.ID)), nil
+			return errorResult(fmt.Sprintf("the seller denied this %s call (approval %s)", tool, approval.ID)), "", nil
 		case g.now().After(approval.ExpiresAt.Add(approvalGrace)):
 			g.Metrics.approval(ApprovalExpired)
 			return errorResult(fmt.Sprintf("no one approved this %s call before %s (approval %s)", tool,
-				approval.ExpiresAt.UTC().Format(time.RFC3339), approval.ID)), nil
+				approval.ExpiresAt.UTC().Format(time.RFC3339), approval.ID)), "", nil
 		}
 		select {
 		case <-ctx.Done():
 			g.Metrics.approval(ApprovalAbandoned)
-			return nil, ctx.Err()
+			return nil, "", ctx.Err()
 		case <-ticker.C:
 		}
 	}
@@ -192,4 +192,21 @@ func holdsApprovals(policy *api.AgentCapabilityPolicy) bool {
 		}
 	}
 	return false
+}
+
+// runToolApprovalKey carries the approval a held call was let through on,
+// from the gateway's handler to the catalog tool that asks apid to admit it.
+type runToolApprovalKey struct{}
+
+func withRunToolApproval(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, runToolApprovalKey{}, id)
+}
+
+// runToolApproval is the approval the call was let through on, or "".
+func runToolApproval(ctx context.Context) string {
+	id, _ := ctx.Value(runToolApprovalKey{}).(string)
+	return id
 }

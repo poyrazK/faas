@@ -26279,6 +26279,30 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_sandbox_task_calls",
+    "columns": [
+      "account_id",
+      "call_id",
+      "created_at",
+      "run_id",
+      "sandbox_id",
+      "tool"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_sandbox_sessions",
+    "columns": [
+      "account_id",
+      "call_id",
+      "created_at",
+      "run_id",
+      "sandbox_id",
+      "tool"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_work_publications",
     "columns": [
       "artifact_id",

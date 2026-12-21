@@ -1,7 +1,7 @@
--- filename: 20261221110404300_platform_tenant_health_scope.sql
+-- filename: 20261221170239300_platform_tenant_health_scope.sql
 -- migration-compat: expand
 -- ADR-20261220191127: tenant tokens gain platform_tenant:health:read. The
--- v3 scope check replaces v2; 20261221110404400 validates it and drops v2.
+-- v3 scope check replaces v2; 20261221170239400 validates it and drops v2.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
