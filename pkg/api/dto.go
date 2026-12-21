@@ -7998,6 +7998,8 @@ type ProjectSourceRefScanRequest struct {
 	// Migration leaves the project unbound from unattended GitHub push deploys
 	// and suppresses triggers while the customer verifies the first service.
 	Migration bool `json:"migration,omitempty"`
+	// Adopt is `deploy --project --adopt` (ADR-20261219113705 slice 3).
+	Adopt bool `json:"adopt,omitempty"`
 }
 
 // ProjectInitialSecrets maps exact selected workload names to initial sealed
@@ -8400,9 +8402,14 @@ type PlanAsyncRoute struct {
 type PlanAffectedApp struct {
 	Slug            string `json:"slug"`
 	ID              string `json:"id,omitempty"` // empty iff Action == "create"
-	Action          string `json:"action"`       // "create" | "update" | "remove" | "noop"
+	Action          string `json:"action"`       // "create" | "update" | "remove" | "noop" | "adopt"
 	ExistingRootDir string `json:"existing_root_dir,omitempty"`
 }
+
+// PlanAffectedActionAdopt marks a service that `deploy --project --adopt`
+// maps onto one of the caller's standalone apps: the app moves into the
+// project and keeps its ID (ADR-20261219113705 slice 3).
+const PlanAffectedActionAdopt = "adopt"
 
 // QuotaBlock is the limit + observed extension on a plan-quota
 // problem. Mirrors api.Problem.WithLimit — emitted alongside any

@@ -1599,6 +1599,18 @@
           [Service]
           Environment=FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE={{ '1' if (schedd_sandbox_measured_charge | default(false) | bool) else '0' }}
 
+    # ADR-20261206154100: this node's schedd runs sandbox pipeline stages
+    # it claims (group_vars/compute_nodes/sandbox_job_pipelines.yml).
+    - name: Install schedd's sandbox pipeline switch
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/faas-schedd.service.d/zz-faas-sandbox-job-pipelines.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          Environment=FAAS_SANDBOX_JOB_PIPELINES={{ '1' if (faas_sandbox_job_pipeline_workers | default(false) | bool) else '0' }}
+
     - name: Remove the hand-installed quiet pause ledger drop-in
       ansible.builtin.file:
         path: /etc/systemd/system/faas-schedd.service.d/70-faas-quiet-pause-ledger.conf

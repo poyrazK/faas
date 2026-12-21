@@ -3884,6 +3884,7 @@ var cliCommands = []cliCommand{
 			{Name: "persist-exclude", Group: "Projects", Short: "save --exclude slugs for future project deploys"},
 			{Name: "project-slug", Group: "Projects", Short: "kebab slug for the project (one-key provision)", Value: "SLUG"},
 			{Name: "prefix", Group: "Projects", Short: "name new project apps <prefix><service> (overrides x-gregale-slug-prefix)", Value: "PREFIX"},
+			{Name: "adopt", Group: "Projects", Short: "move your standalone apps named like new services into the project (they keep URLs, domains, secrets and history)", Bool: true},
 			{Name: "rollout", Group: "Rollout and health", Short: "how this release reaches traffic: safe (adaptive canary with rollback; waits for 100%), fast (5% -> 50% -> 100%) or immediate; default: the app release policy", Value: "MODE", ClosedSet: []string{"safe", "fast", "immediate"}},
 			{Name: "override-freeze", Group: "Rollout and health", Short: "release to production during a deploy freeze; the reason is audited", Value: "REASON"},
 			{Name: "at", Group: "Rollout and health", Short: "build now and start the production rollout at this time: +2h, 02:00, \"2026-10-22 02:00\" (local) or RFC 3339; freezes are checked then", Value: "WHEN"},
@@ -6388,7 +6389,7 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"The link carries a short-lived token; give it to the person who should watch, not to a model."},
 				Flags:    []cliFlag{{Name: "control", Short: "let the person take over; agent actions are refused while they hold it", Bool: true}},
 				Examples: []string{"gregale sandbox browser watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --control"}},
-			{Name: "profiles", Short: "List, create or delete saved browser profiles", Subcommands: []cliSub{
+			{Name: "profiles", Short: "List, create or remove (rm) saved browser profiles", Subcommands: []cliSub{
 				{Name: subList, Short: "List saved browser profiles and the session holding each",
 					Flags: []cliFlag{{Name: "org", Short: "an organization's profiles", Value: "ORG"}}},
 				{Name: subCreate, Short: "Create an organization's empty profile (owners and admins)", Positionals: []string{"<name>"},
@@ -6398,7 +6399,7 @@ var cliCommands = []cliCommand{
 					Flags: []cliFlag{{Name: "org", Short: "an organization's profile", Value: "ORG"}}},
 			}},
 			// ADR-20261201081510: browser session recordings.
-			{Name: "recordings", Short: "List, show, download or delete browser session recordings", Subcommands: []cliSub{
+			{Name: "recordings", Short: "List, get, download or remove (rm) browser session recordings", Subcommands: []cliSub{
 				{Name: subList, Short: "List recordings, newest first",
 					Flags: []cliFlag{{Name: "before", Short: "list recordings started before a page's next", Value: "NEXT"}}},
 				{Name: subGet, Short: "Show a session's recording and its replay link", Positionals: []string{"<sandbox-id>"}},
@@ -6518,7 +6519,9 @@ var cliCommands = []cliCommand{
 			{Name: "act", Short: "Run one action on a browser session's page and print the page it left", Positionals: []string{"<sandbox-id>", "<kind>"},
 				Notes: []string{"Kinds: navigate, click, type, press, scroll, back, snapshot, select, hover, wait, upload, tab_open, tab_switch, tab_close, drag and check.",
 					"Name an element with --ref from the last snapshot, or with --selector (its first rendered match) for one the snapshot did not number.",
-					"Refs change with every action; take a snapshot before using one."},
+					"Refs change with every action; take a snapshot before using one.",
+					"The snapshot includes same-origin iframes, and both refs and --selector reach into them (the top page is searched first).",
+					"wait exits 1 when its condition was not met. A page that did not load fails with page_load_failed: 502 for network errors worth a retry, otherwise 422."},
 				Flags: []cliFlag{
 					{Name: "ref", Short: "the element's ref, from the last snapshot", Value: "N"},
 					{Name: "selector", Short: "a CSS selector naming the element in place of --ref; or what --wait-for selector waits for", Value: "CSS"},
