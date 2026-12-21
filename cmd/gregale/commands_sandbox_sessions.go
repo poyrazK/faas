@@ -508,6 +508,12 @@ func printSandboxSession(s api.Sandbox) {
 	row("locale", s.Locale)
 	row("timezone", s.Timezone)
 	row("labels", sandboxSessionLabelText(s.Labels))
+	if s.Record {
+		row("record", "on")
+	}
+	if s.MaxActions > 0 {
+		row("max_actions", fmt.Sprint(s.MaxActions))
+	}
 	if s.PausedAt != nil {
 		row("paused", sandboxSessionTime(s.PausedAt))
 		row("durability", s.Durability)

@@ -85,6 +85,12 @@ faas_sandbox_job_pipeline_workers: true
 # bhs-1 since 2026-12-20 (rc.415, apid zzz-sandbox-egress-proxies.conf);
 # TestSandboxBrowserAccess/egress_proxy_browse PASS through a test proxy.
 faas_sandbox_egress_proxies: true
+# ADR-20261128180713 §1: browser live view and takeover links
+# (POST /v1/sandboxes/{id}/live). gatewayd-internal's preview token mode and
+# the agent-base live port shipped in rc.415. On by hand on bhs-1 since
+# 2026-12-21 (owner OK, apid zzz-sandbox-browser-live.conf); a prod session's
+# viewer served and its WebSocket streamed frames.
+faas_sandbox_browser_live: true
 
 # ADR-20261027090013 step 8: sandbox previews, https://<port>-<sandbox id>.<domain>.
 # Owner 2026-12-15: under the apps domain (gregale.app) for now; Caddy's

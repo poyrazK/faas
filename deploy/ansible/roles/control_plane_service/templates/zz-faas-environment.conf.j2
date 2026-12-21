@@ -41,6 +41,11 @@ Environment=FAAS_SANDBOX_NETWORK_UPDATE=1
 # the agent egress gateway.
 Environment=FAAS_SANDBOX_EGRESS_PROXIES=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_browser | default(false) | bool) and (faas_sandbox_browser_live | default(false) | bool) %}
+# ADR-20261128180713 §1: browser live view and takeover links
+# (POST /v1/sandboxes/{id}/live), served through the sandbox preview.
+Environment=FAAS_SANDBOX_BROWSER_LIVE=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_checkpoints | default(false) | bool) %}
 # ADR-20261209094558 §1: reusable sandbox checkpoints
 # (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md).
