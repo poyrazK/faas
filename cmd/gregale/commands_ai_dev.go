@@ -129,7 +129,7 @@ func cmdAIDevIssue(ctx context.Context, client *api.Client, slug string, flags *
 			// The credential exists but its secret is lost: revoke it.
 			if revokeErr := client.RevokeAIDevelopmentToken(ctx, slug, issued.AccessToken.ID); revokeErr != nil {
 				return printErr("Could not store the credential, and revoking it failed", fmt.Errorf(
-					"%w; revoke it with: gregale ai dev revoke %s --app %s (revoke failed: %v)", err, issued.AccessToken.ID, slug, revokeErr))
+					"%w; revoke it with: gregale ai dev revoke %s --app %s (revoke failed: %s)", err, issued.AccessToken.ID, slug, revokeErr.Error()))
 			}
 			return printErr("Could not store the credential; it was revoked", err)
 		}
