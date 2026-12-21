@@ -13546,6 +13546,10 @@ var (
 	// value "42" would turn Content-Length: 1042 into garbage).
 	SandboxCredentialValueMinBytes = 8
 	SandboxCredentialFieldsMax     = 8
+	// SandboxRegistryCredentialsMax bounds the project registry
+	// credentials one Docker session brokers (ADR-20261207161113 §12);
+	// they count toward SandboxCredentialsMax too.
+	SandboxRegistryCredentialsMax = 5
 	// SandboxCredentialCAValidityDays is how long a session's broker CA is
 	// valid (ADR-20261208174206 §5).
 	SandboxCredentialCAValidityDays = 400

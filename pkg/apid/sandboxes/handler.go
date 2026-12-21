@@ -263,6 +263,14 @@ type Handler struct {
 	Credentials         bool
 	SealCredentials     func(namespace string, plain []byte) ([]byte, error)
 	SealGroupCredential GroupCredentialSealer
+	// DockerRegistryCredentials is FAAS_SANDBOX_DOCKER_REGISTRY_CREDENTIALS:
+	// a Docker session's project registry credentials (ADR-20261207161113
+	// §12), on with Credentials once vmmd and guest-init write the Docker
+	// config. SealRegistryCredential has secretd seal one; ResolveProject
+	// finds the project.
+	DockerRegistryCredentials bool
+	SealRegistryCredential    RegistryCredentialSealer
+	ResolveProject            ProjectResolver
 	// TypeSecrets is FAAS_AGENT_DESKTOP_TYPE_SECRET: typed credentials and
 	// the type_secret action on desktops (ADR-20261124075005 amendment 27).
 	TypeSecrets bool
@@ -411,7 +419,11 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 	// another image: secretd records each group value it seals, which a
 	// request refused later should not leave behind.
 	if prob == nil {
-		prob = h.credentials(ctx, acct, body.Credentials, credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r)}, &admission)
+		caller := credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r), Registry: body.RegistryCredentials}
+		if body.RegistryCredentials != nil {
+			caller.RegistryKey, caller.RegistryAccess = registryCredentialAccess(r)
+		}
+		prob = h.credentials(ctx, acct, body.Credentials, caller, &admission)
 	}
 	if prob == nil && body.Image != "" {
 		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
