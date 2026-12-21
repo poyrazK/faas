@@ -78057,6 +78057,37 @@ COMMENT ON COLUMN public.sandbox_ports.tcp_public_port IS 'ADR-20261027090013 it
 
 
 --
+-- Name: sandbox_registry_credential_seal_audit; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_registry_credential_seal_audit (
+    id bigint NOT NULL,
+    account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    registry text NOT NULL,
+    credential_set uuid NOT NULL,
+    created_by text NOT NULL,
+    sealed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_registry_credential_seal_audit_created_by_check CHECK ((created_by ~ '^(key|account):[0-9A-Za-z_-]{1,64}$'::text)),
+    CONSTRAINT sandbox_registry_credential_seal_audit_registry_check CHECK (((length(registry) >= 1) AND (length(registry) <= 255)))
+);
+
+
+--
+-- Name: sandbox_registry_credential_seal_audit_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_registry_credential_seal_audit ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_registry_credential_seal_audit_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: sandbox_running_billing_notices; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -99597,6 +99628,14 @@ ALTER TABLE public.sandbox_ports
 
 
 --
+-- Name: sandbox_registry_credential_seal_audit sandbox_registry_credential_seal_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_registry_credential_seal_audit
+    ADD CONSTRAINT sandbox_registry_credential_seal_audit_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_running_billing_notices sandbox_running_billing_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -115546,6 +115585,13 @@ CREATE INDEX sandbox_pipeline_reuse_lookup_idx ON public.sandbox_pipeline_reuse 
 --
 
 CREATE UNIQUE INDEX sandbox_ports_tcp_public_port_uniq ON public.sandbox_ports USING btree (tcp_public_port) WHERE (tcp_public_port IS NOT NULL);
+
+
+--
+-- Name: sandbox_registry_credential_seal_audit_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_registry_credential_seal_audit_account_idx ON public.sandbox_registry_credential_seal_audit USING btree (account_id, sealed_at);
 
 
 --
