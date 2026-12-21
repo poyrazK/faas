@@ -366,8 +366,14 @@ jobs from a version 1 definition (`gregale sandbox job run --file`):
 miss and `outputs.read` is `true`), `cache_hit` (a new sandbox restores the
 marker from the cache) and `fifo_queue_and_cancel_waiting` (three jobs in one
 `queue` group: the second waits at position 1 and ends `released` after the
-first, the third is cancelled while waiting with reason `cancelled`). It skips
-where jobs, steps or queueing are not offered (`sandbox_unsupported`).
+first, the third is cancelled while waiting with reason `cancelled`) and
+`secret_reference` (`gregale sandbox job secret set` in an existing
+unprotected non-production environment; a job checks the value by its digest
+and its receipt names the reference at version 1; a key without
+`secrets:read` gets `insufficient_scope`; after `revoke` a new job gets
+`sandbox_job_secret_unavailable`). It skips where jobs, steps, queueing or
+job secrets are not offered (`sandbox_unsupported`), and the secret step also
+where the account has no such environment.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not
