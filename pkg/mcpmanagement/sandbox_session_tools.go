@@ -10,6 +10,7 @@ package mcpmanagement
 // change sends notifications/tools/list_changed.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -172,17 +173,30 @@ func (m *management) publishSandboxTool(ctx context.Context, a publishSandboxToo
 	}
 	req := api.PublishSandboxToolRequest{SandboxID: a.SandboxID, Name: a.Name, Entrypoint: a.Entrypoint, Command: a.Command,
 		Description: a.Description, TimeoutSec: a.TimeoutSec, PriceMillicents: a.PriceMillicents}
+	// The schemas and inputs go on as the client sent them: the typed
+	// arguments hold numbers as float64, which rounds large integers.
+	raw := rawToolArgs(ctx)
 	var err error
-	if req.InputSchema, err = json.Marshal(a.InputSchema); err != nil || a.InputSchema == nil {
+	if req.InputSchema, err = rawOrMarshal(raw["input_schema"], a.InputSchema); err != nil || a.InputSchema == nil {
 		return nil, invalid("invalid_argument", "input_schema is required: a JSON Schema object")
 	}
 	if a.OutputSchema != nil {
-		if req.OutputSchema, err = json.Marshal(a.OutputSchema); err != nil {
+		if req.OutputSchema, err = rawOrMarshal(raw["output_schema"], a.OutputSchema); err != nil {
 			return nil, invalid("invalid_argument", "output_schema must be a JSON Schema object")
 		}
 	}
-	for _, e := range a.Examples {
-		input, err := json.Marshal(e.Input)
+	var rawExamples []struct {
+		Input json.RawMessage `json:"input"`
+	}
+	if json.Unmarshal(raw["examples"], &rawExamples) != nil || len(rawExamples) != len(a.Examples) {
+		rawExamples = nil
+	}
+	for i, e := range a.Examples {
+		var exRaw json.RawMessage
+		if rawExamples != nil {
+			exRaw = rawExamples[i].Input
+		}
+		input, err := rawOrMarshal(exRaw, e.Input)
 		if err != nil || e.Input == nil {
 			return nil, invalid("invalid_argument", "each example needs a name and an input object")
 		}
@@ -208,7 +222,7 @@ func (m *management) callSandboxTool(ctx context.Context, a callSandboxToolArgs)
 			return nil, invalid("invalid_argument", "input is required: a JSON object the tool's input schema accepts")
 		}
 		var err error
-		if input, err = json.Marshal(a.Input); err != nil {
+		if input, err = rawOrMarshal(rawToolArgs(ctx)["input"], a.Input); err != nil {
 			return nil, invalid("invalid_argument", "input must be a JSON object")
 		}
 	}
@@ -485,4 +499,27 @@ func usdAmount(millicents int64) string {
 		fraction += "0"
 	}
 	return fmt.Sprintf("%d.%s", millicents/100_000, fraction)
+}
+
+// rawToolArgs is the tool call's arguments as the client sent them, by
+// name; nil outside a tool call.
+func rawToolArgs(ctx context.Context) map[string]json.RawMessage {
+	call, _ := ctx.Value(toolRequestKey{}).(*mcp.CallToolRequest)
+	if call == nil || call.Params == nil {
+		return nil
+	}
+	var args map[string]json.RawMessage
+	if json.Unmarshal(call.Params.Arguments, &args) != nil {
+		return nil
+	}
+	return args
+}
+
+// rawOrMarshal is raw when it holds a JSON object, so numbers pass through
+// unchanged; otherwise v encoded.
+func rawOrMarshal(raw json.RawMessage, v map[string]any) (json.RawMessage, error) {
+	if t := bytes.TrimSpace(raw); len(t) > 0 && t[0] == '{' && json.Valid(t) {
+		return t, nil
+	}
+	return json.Marshal(v)
 }

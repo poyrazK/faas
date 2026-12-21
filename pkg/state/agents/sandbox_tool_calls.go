@@ -258,6 +258,33 @@ func (s *Store) SaveSandboxToolCall(ctx context.Context, c SandboxToolCall, dela
 	})
 }
 
+// RenewSandboxToolCallLease extends the worker's lease on a call by
+// SandboxToolCallLease; ErrSandboxToolCallLeaseLost when it ended.
+func (s *Store) RenewSandboxToolCallLease(ctx context.Context, id, token string) error {
+	n, err := s.q.RenewSandboxToolCallLease(ctx, s.pool, sqlc.RenewSandboxToolCallLeaseParams{CallID: id, Token: token,
+		LeaseSeconds: int32(SandboxToolCallLease / time.Second)})
+	if err != nil {
+		return fmt.Errorf("renew tool call lease: %w", err)
+	}
+	if n == 0 {
+		return ErrSandboxToolCallLeaseLost
+	}
+	return nil
+}
+
+// SandboxDiskOnlyBooted reports whether an agentd that checks disk-only
+// starts saw the session boot its disk only (ADR-20261218142233 §5).
+func (s *Store) SandboxDiskOnlyBooted(ctx context.Context, accountID, sessionID string) (bool, error) {
+	ok, err := s.q.SandboxDiskOnlyBooted(ctx, s.pool, sqlc.SandboxDiskOnlyBootedParams{SessionID: sessionID, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("read disk-only boot: %w", err)
+	}
+	return ok, nil
+}
+
 func (s *Store) saveSandboxToolCall(ctx context.Context, db sqlc.DBTX, params sqlc.SaveSandboxToolCallParams) error {
 	n, err := s.q.SaveSandboxToolCall(ctx, db, params)
 	if err != nil {

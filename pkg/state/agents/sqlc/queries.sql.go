@@ -13434,7 +13434,7 @@ func (q *Queries) MarkSandboxSessionPlaced(ctx context.Context, db DBTX, arg Mar
 
 const markSandboxSessionReady = `-- name: MarkSandboxSessionReady :one
 UPDATE sandbox_sessions sb SET state='ready', node_id=$1::text, instance_id=$2::text,
-  fork_capture_id=NULL, last_activity_at=now(),
+  fork_capture_id=NULL, last_activity_at=now(), checkpoint_disk_only_booted=sb.checkpoint_disk_only,
   browser_request_rules_applied=CASE WHEN old.restored THEN 0 ELSE sb.browser_request_rules_revision END, updated_at=now()
  FROM (SELECT o.id, (o.fork_capture_id IS NOT NULL) AS restored FROM sandbox_sessions o
         WHERE o.id=$4::text::uuid FOR UPDATE) old
@@ -13463,7 +13463,9 @@ type MarkSandboxSessionReadyRow struct {
 // (ADR-20261214102716 §3), which change only once it is ready, so their
 // revision is applied. One restored from a fork's or checkpoint's capture
 // holds the rules of the capture's time instead: none is applied until the
-// resync action the store queues has run (restored says which).
+// resync action the store queues has run (restored says which). This
+// agentd checked a disk-only start before it got here, so it records the
+// disk-only boot; an older one never does (ADR-20261218142233 §5).
 func (q *Queries) MarkSandboxSessionReady(ctx context.Context, db DBTX, arg MarkSandboxSessionReadyParams) (MarkSandboxSessionReadyRow, error) {
 	row := db.QueryRow(ctx, markSandboxSessionReady,
 		arg.NodeID,
@@ -15800,6 +15802,28 @@ func (q *Queries) RenewSandboxSessionLease(ctx context.Context, db DBTX, arg Ren
 	return i, err
 }
 
+const renewSandboxToolCallLease = `-- name: RenewSandboxToolCallLease :execrows
+UPDATE sandbox_tool_calls SET lease_until=now() + make_interval(secs => $1::int)
+ WHERE id=$2::text::uuid AND lease_token=$3::text AND lease_until > now()
+   AND state IN ('queued','running')
+`
+
+type RenewSandboxToolCallLeaseParams struct {
+	LeaseSeconds int32
+	CallID       string
+	Token        string
+}
+
+// The call worker keeps its lease while a call's files are archived, which
+// may outlast one step's lease.
+func (q *Queries) RenewSandboxToolCallLease(ctx context.Context, db DBTX, arg RenewSandboxToolCallLeaseParams) (int64, error) {
+	result, err := db.Exec(ctx, renewSandboxToolCallLease, arg.LeaseSeconds, arg.CallID, arg.Token)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const replaceSandboxToolGrant = `-- name: ReplaceSandboxToolGrant :execrows
 UPDATE sandbox_tool_grants SET revoked_at=now()
  WHERE tool_id=$1::text::uuid AND grantee_kind=$2::text
@@ -17177,6 +17201,25 @@ func (q *Queries) SandboxDesktopRunsToAct(ctx context.Context, db DBTX, sessionI
 		return nil, err
 	}
 	return items, nil
+}
+
+const sandboxDiskOnlyBooted = `-- name: SandboxDiskOnlyBooted :one
+SELECT checkpoint_disk_only_booted FROM sandbox_sessions
+ WHERE id=$1::text::uuid AND account_id=$2::text::uuid
+`
+
+type SandboxDiskOnlyBootedParams struct {
+	SessionID string
+	AccountID string
+}
+
+// The publish worker checkpoints a clean session only once an agentd that
+// checks disk-only starts saw it boot its disk only (ADR-20261218142233 §5).
+func (q *Queries) SandboxDiskOnlyBooted(ctx context.Context, db DBTX, arg SandboxDiskOnlyBootedParams) (bool, error) {
+	row := db.QueryRow(ctx, sandboxDiskOnlyBooted, arg.SessionID, arg.AccountID)
+	var checkpoint_disk_only_booted bool
+	err := row.Scan(&checkpoint_disk_only_booted)
+	return checkpoint_disk_only_booted, err
 }
 
 const sandboxEgressProxyExists = `-- name: SandboxEgressProxyExists :one

@@ -128,4 +128,14 @@ func TestSandboxToolsAreListedAndCalledByTheirOwnNames(t *testing.T) {
 	if err != nil || res.IsError {
 		t.Fatalf("toolset call = %v, %v", res, err)
 	}
+
+	// An integer past float64's precision reaches apid unchanged.
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: callSandboxToolTool,
+		Arguments: json.RawMessage(`{"name":"analyze-report","input":{"ticker":"ACME","order_id":9007199254740993}}`)})
+	if err != nil || res.IsError {
+		t.Fatalf("toolset call with a large integer = %v, %v", res, err)
+	}
+	if got := string(f.calls["analyze-report"].Input); !strings.Contains(got, "9007199254740993") {
+		t.Fatalf("sent input %s, want the integer unchanged", got)
+	}
 }

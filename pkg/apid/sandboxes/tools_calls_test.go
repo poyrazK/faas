@@ -363,7 +363,9 @@ func TestToolCallOverdue(t *testing.T) {
 		"not yet polled past the budget": {run: agentstore.SandboxToolRun{Handle: "h"}, elapsed: budget + 10*time.Second},
 		"running past the poll slack":    {run: agentstore.SandboxToolRun{Handle: "h"}, elapsed: budget + 31*time.Second, overdue: true},
 		"exited, collecting past budget": {run: agentstore.SandboxToolRun{Handle: "h", Exited: true}, elapsed: budget + time.Minute},
-		"exited, stuck past the slack":   {run: agentstore.SandboxToolRun{Handle: "h", Exited: true}, elapsed: budget + 3*time.Minute, overdue: true},
+		"exited, archiving past budget":  {run: agentstore.SandboxToolRun{Handle: "h", Exited: true}, elapsed: budget + 10*time.Minute},
+		"exited, stuck past the slack":   {run: agentstore.SandboxToolRun{Handle: "h", Exited: true}, elapsed: budget + 13*time.Minute, overdue: true},
+		"ended, output still draining":   {run: agentstore.SandboxToolRun{Handle: "h", Ended: true}, elapsed: budget + time.Minute},
 		"dispatching past the allowance": {run: agentstore.SandboxToolRun{Dispatching: true}, elapsed: start + time.Second},
 	} {
 		c := &agentstore.SandboxToolCall{CreatedAt: created, TimeoutSec: 60, Run: tc.run}

@@ -336,6 +336,7 @@ CREATE TABLE sandbox_sessions (
  checkpoint_requested_at timestamptz,
  checkpoint_id uuid,
  checkpoint_disk_only boolean NOT NULL DEFAULT false,
+ checkpoint_disk_only_booted boolean NOT NULL DEFAULT false,
  pause_requested_at timestamptz,
  resume_requested_at timestamptz,
  paused_at timestamptz,

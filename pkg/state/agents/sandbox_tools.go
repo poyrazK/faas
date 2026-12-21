@@ -64,7 +64,11 @@ type SandboxToolRun struct {
 	// ended, with its ExitCode and Signal; its files are archived next.
 	// FilesAttempt names that archive before it is requested, so a
 	// reclaimed run finds it rather than archive twice.
-	Exited       bool   `json:"exited,omitempty"`
+	Exited bool `json:"exited,omitempty"`
+	// Ended is set, with ExitCode and Signal, as soon as the command is
+	// seen to end, while its output may still be read: the call's collect
+	// allowance applies from then (toolCallOverdue).
+	Ended        bool   `json:"ended,omitempty"`
 	ExitCode     int    `json:"exit_code,omitempty"`
 	Signal       int    `json:"signal,omitempty"`
 	FilesAttempt string `json:"files_attempt,omitempty"`

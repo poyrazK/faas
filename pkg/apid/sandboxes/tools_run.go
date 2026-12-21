@@ -86,7 +86,7 @@ func (h *Handler) stepToolRun(ctx context.Context, store ToolStore, acct state.A
 	switch {
 	case err != nil:
 		return 0, nil, err
-	case ended != "" && run.Exited:
+	case ended != "" && (run.Exited || run.Ended):
 		return h.endExitedToolRun(ctx, store, spec, run, fence)
 	case ended != "":
 		return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrStart, Error: ended})
@@ -98,6 +98,9 @@ func (h *Handler) stepToolRun(ctx context.Context, store ToolStore, acct state.A
 		return 0, nil, err
 	}
 	token := h.view(acct, sb, true).Token
+	if token == "" && (run.Exited || run.Ended) {
+		return h.endExitedToolRun(ctx, store, spec, run, fence)
+	}
 	if token == "" {
 		return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrStart,
 			Error: "the sandbox could not authorize the command"})
@@ -112,14 +115,21 @@ func (h *Handler) stepToolRun(ctx context.Context, store ToolStore, acct state.A
 }
 
 // endExitedToolRun ends a run whose command finished before its session
-// ended (a drained node, a close, expiry): the output already collected is
-// judged, never reported as a start failure. An archive of its files that
+// ended (a drained node, a close, expiry) or could no longer be reached:
+// the output already collected is judged, never reported as a start
+// failure; one whose output was still being read fails. An archive of its files that
 // was requested may still have been made; otherwise the files are lost
 // with the session and the result stands on its output.
 func (h *Handler) endExitedToolRun(ctx context.Context, store ToolStore, spec toolRunSpec, run *agentstore.SandboxToolRun,
 	fence func() error) (time.Duration, *toolRunResult, error) {
 	if run.FilesAttempt != "" {
 		return h.collectToolRunFiles(ctx, store, spec, run, "", fence)
+	}
+	if !run.Exited {
+		// Its output was still being read: judge none of it.
+		code := run.ExitCode
+		return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrTool, ExitCode: &code,
+			Error: "the sandbox ended before the command's whole result was read"})
 	}
 	return h.endToolRun(ctx, store, spec, run, judgeToolRun(spec, run, run.ExitCode, run.Signal))
 }
@@ -248,17 +258,20 @@ func (h *Handler) pollToolRun(ctx context.Context, store ToolStore, spec toolRun
 	if out.Running {
 		return toolPollDelay, nil, nil
 	}
+	if !run.Ended {
+		code, _ := out.Exited()
+		run.Ended, run.ExitCode, run.Signal = true, code, out.Signal
+	}
 	if more {
 		// The command exited, but a read returns at most max_bytes of each
 		// stream: read on until both are drained before judging.
 		return 0, nil, nil
 	}
-	code, _ := out.Exited()
 	if spec.Files {
-		run.Exited, run.ExitCode, run.Signal = true, code, out.Signal
+		run.Exited = true
 		return 0, nil, nil
 	}
-	return h.endToolRun(ctx, store, spec, run, judgeToolRun(spec, run, code, out.Signal))
+	return h.endToolRun(ctx, store, spec, run, judgeToolRun(spec, run, run.ExitCode, run.Signal))
 }
 
 // collectToolRunFiles archives the files the command left under

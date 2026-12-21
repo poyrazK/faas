@@ -40,6 +40,23 @@ type toolStore struct {
 	grants   []agentstore.SandboxToolGrant
 	deleted  []int
 	fenceErr error
+	// memoryBoot marks clean sessions as started by an older agentd,
+	// which never records a disk-only boot.
+	memoryBoot bool
+	renewals   int
+}
+
+func (s *toolStore) SandboxDiskOnlyBooted(context.Context, string, string) (bool, error) {
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	return !s.memoryBoot, nil
+}
+
+func (s *toolStore) RenewSandboxToolCallLease(context.Context, string, string) error {
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	s.renewals++
+	return nil
 }
 
 func newToolStore(f *fakeStore) *toolStore {
@@ -468,5 +485,28 @@ func TestToolPipelineFailsWhenSourceCheckpointFails(t *testing.T) {
 	if v.State != api.SandboxToolFailed || v.ErrorCode != api.SandboxToolErrSourceCheckpoint || !strings.Contains(v.ErrorMessage, "session env") ||
 		len(ts.starts) != 0 || len(ts.checkpoints) != 0 {
 		t.Fatalf("version = %+v starts %d checkpoints %d", v, len(ts.starts), len(ts.checkpoints))
+	}
+}
+
+// A clean session no agentd confirmed booting disk only (an older release
+// restores the source's memory) never becomes a ready checkpoint.
+func TestToolPipelineFailsWithoutConfirmedDiskOnlyBoot(t *testing.T) {
+	f, ts := toolFixture(t, &guest{})
+	ts.memoryBoot = true
+	var res api.PublishSandboxToolResponse
+	f.call(t, f.h.PublishTool, pro(), http.MethodPost, "/v1/sandbox-tools", publishBody, "", &res)
+	v := step(t, f, ts)
+	ts.readyCheckpoint(v.Progress.SourceCheckpointID)
+	v = step(t, f, ts)
+	ts.setSession(v.Progress.CleanSessionID, agentstore.SandboxReady)
+	step(t, f, ts)
+	v = step(t, f, ts)
+	if v.State != api.SandboxToolFailed || v.ErrorCode != api.SandboxToolErrCleanBoot || v.Progress.ReadyCheckpointID != "" {
+		t.Fatalf("version = %+v", v)
+	}
+	for _, k := range ts.checkpoints {
+		if k.Name == agentstore.SandboxToolCheckpointName(v.ID, "r") {
+			t.Fatal("a ready checkpoint was made from an unconfirmed boot")
+		}
 	}
 }

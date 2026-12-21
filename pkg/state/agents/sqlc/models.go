@@ -1246,6 +1246,7 @@ type SandboxSession struct {
 	CheckpointRequestedAt       pgtype.Timestamptz
 	CheckpointID                pgtype.UUID
 	CheckpointDiskOnly          bool
+	CheckpointDiskOnlyBooted    bool
 	PauseRequestedAt            pgtype.Timestamptz
 	ResumeRequestedAt           pgtype.Timestamptz
 	PausedAt                    pgtype.Timestamptz

@@ -403,8 +403,20 @@ func (h *Handler) ProcessToolCall(ctx context.Context, store ToolStore) error {
 		return err
 	}
 	stepCtx, cancel := context.WithTimeout(ctx, toolStepTimeout)
+	var renewed chan error
+	if c.Run.Exited && c.Run.FilesAttempt == "" {
+		// Archiving the call's files may outlast one step's lease: keep the
+		// lease while it runs, and stop if it is lost.
+		cancel()
+		stepCtx, cancel = context.WithTimeout(ctx, toolCallFilesTimeout)
+		renewed = make(chan error, 1)
+		go func() { renewed <- h.keepToolCallLease(stepCtx, cancel, store, c.ID, c.Lease) }()
+	}
 	delay, err := h.stepToolCall(stepCtx, store, &c)
 	cancel()
+	if renewed != nil {
+		err = errors.Join(err, <-renewed)
+	}
 	if err != nil {
 		return err
 	}
@@ -413,12 +425,33 @@ func (h *Handler) ProcessToolCall(ctx context.Context, store ToolStore) error {
 	return store.SaveSandboxToolCall(saveCtx, c, delay, true)
 }
 
+// keepToolCallLease renews the worker's lease on a call until ctx ends,
+// cancelling the step when it cannot.
+func (h *Handler) keepToolCallLease(ctx context.Context, cancel context.CancelFunc, store ToolStore, id, token string) error {
+	ticker := time.NewTicker(agentstore.SandboxToolCallLease / 3)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			renewCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+			err := store.RenewSandboxToolCallLease(renewCtx, id, token)
+			stop()
+			if err != nil && ctx.Err() == nil {
+				cancel()
+				return err
+			}
+		}
+	}
+}
+
 // stepToolCall advances c by one run step and records its result once the
 // run ends.
 func (h *Handler) stepToolCall(ctx context.Context, store ToolStore, c *agentstore.SandboxToolCall) (time.Duration, error) {
 	spec := toolRunSpec{AccountID: c.AccountID, VersionID: c.VersionID, ToolName: c.ToolName, N: c.N,
 		CheckpointID: c.ReadyCheckpointID, Command: c.Command, TimeoutSec: c.TimeoutSec, OutputSchema: c.OutputSchema,
-		Input: c.Input, ExpiresAt: c.CreatedAt.Add(toolCallBudget(c.TimeoutSec)).Add(time.Minute), Files: true}
+		Input: c.Input, ExpiresAt: c.CreatedAt.Add(toolCallBudget(c.TimeoutSec)).Add(toolCallCollectSlack).Add(time.Minute), Files: true}
 	switch {
 	case c.Deleted && c.Run.Handle == "":
 		// A command already sent finishes; one not yet sent never starts.
@@ -461,9 +494,14 @@ func (h *Handler) stepToolCall(ctx context.Context, store ToolStore, c *agentsto
 	return 0, nil
 }
 
+// toolCallFilesTimeout bounds the step that archives a call's files; the
+// worker keeps the call's lease meanwhile.
+var toolCallFilesTimeout = time.Duration(api.SandboxToolCallFilesSec) * time.Second
+
 // toolCallCollectSlack is how long after its budget a call whose command
-// already exited may still take to collect its files and be judged.
-const toolCallCollectSlack = 2 * time.Minute
+// already exited may still take to read its output, archive its files and
+// be judged. The call's session lives that long past the budget too.
+var toolCallCollectSlack = toolCallFilesTimeout + 2*time.Minute
 
 // toolCallPollSlack is how long past its budget a command not yet seen to
 // exit may still be found exited: the session's own timeout ends it at the
@@ -485,7 +523,7 @@ func toolCallOverdue(c *agentstore.SandboxToolCall, now time.Time) (string, stri
 	switch {
 	case c.Run.Handle == "" && !c.Run.Dispatching && elapsed > start:
 		return api.SandboxToolCallErrTimeout, fmt.Sprintf("the call's session did not start within %s", start)
-	case !c.Run.Exited && elapsed > budget+toolCallPollSlack:
+	case !c.Run.Exited && !c.Run.Ended && elapsed > budget+toolCallPollSlack:
 		return api.SandboxToolCallErrTimeout, fmt.Sprintf("the call did not finish within %s", budget)
 	case elapsed > budget+toolCallCollectSlack:
 		return api.SandboxToolCallErrTimeout, fmt.Sprintf("the call's files were not collected within %s", budget+toolCallCollectSlack)

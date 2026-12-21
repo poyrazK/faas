@@ -176,6 +176,7 @@ ALTER TABLE sandbox_checkpoints ADD COLUMN IF NOT EXISTS tool_version_id uuid;
 CREATE INDEX IF NOT EXISTS sandbox_checkpoints_tool_version ON sandbox_checkpoints (tool_version_id)
  WHERE tool_version_id IS NOT NULL;
 ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS checkpoint_disk_only boolean NOT NULL DEFAULT false;
+ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS checkpoint_disk_only_booted boolean NOT NULL DEFAULT false;
 COMMENT ON TABLE sandbox_tools IS
     'ADR-20261218142233 §1: an account-owned tool name whose versions are frozen sandbox sessions.';
 COMMENT ON TABLE sandbox_tool_versions IS
@@ -192,8 +193,11 @@ COMMENT ON COLUMN sandbox_checkpoints.tool_version_id IS
     'ADR-20261218142233 §4: the tool version that owns this checkpoint; NULL for the account''s own.';
 COMMENT ON COLUMN sandbox_sessions.checkpoint_disk_only IS
     'ADR-20261218142233 §5: this session from a checkpoint boots its captured disk without its memory.';
+COMMENT ON COLUMN sandbox_sessions.checkpoint_disk_only_booted IS
+    'ADR-20261218142233 §5: an agentd that checks disk-only starts saw this session boot its disk only; an older one never sets it.';
 
 -- +goose Down
+ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS checkpoint_disk_only_booted;
 ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS checkpoint_disk_only;
 DROP INDEX IF EXISTS sandbox_checkpoints_tool_version;
 ALTER TABLE sandbox_checkpoints DROP COLUMN IF EXISTS tool_version_id;

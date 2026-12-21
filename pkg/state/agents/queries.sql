@@ -905,9 +905,11 @@ UPDATE sandbox_sessions SET placed_node_id=sqlc.arg(node_id)::text,
 -- (ADR-20261214102716 §3), which change only once it is ready, so their
 -- revision is applied. One restored from a fork's or checkpoint's capture
 -- holds the rules of the capture's time instead: none is applied until the
--- resync action the store queues has run (restored says which).
+-- resync action the store queues has run (restored says which). This
+-- agentd checked a disk-only start before it got here, so it records the
+-- disk-only boot; an older one never does (ADR-20261218142233 §5).
 UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, instance_id=sqlc.arg(instance_id)::text,
-  fork_capture_id=NULL, last_activity_at=now(),
+  fork_capture_id=NULL, last_activity_at=now(), checkpoint_disk_only_booted=sb.checkpoint_disk_only,
   browser_request_rules_applied=CASE WHEN old.restored THEN 0 ELSE sb.browser_request_rules_revision END, updated_at=now()
  FROM (SELECT o.id, (o.fork_capture_id IS NOT NULL) AS restored FROM sandbox_sessions o
         WHERE o.id=sqlc.arg(session_id)::text::uuid FOR UPDATE) old
@@ -5441,6 +5443,19 @@ SELECT c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS to
   JOIN sandbox_tool_versions v ON v.id=c.version_id
  WHERE (c.account_id=sqlc.arg(account_id)::text::uuid OR c.caller_account_id=sqlc.arg(account_id)::text::uuid)
    AND c.id=sqlc.arg(id)::text::uuid;
+
+-- name: SandboxDiskOnlyBooted :one
+-- The publish worker checkpoints a clean session only once an agentd that
+-- checks disk-only starts saw it boot its disk only (ADR-20261218142233 §5).
+SELECT checkpoint_disk_only_booted FROM sandbox_sessions
+ WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: RenewSandboxToolCallLease :execrows
+-- The call worker keeps its lease while a call's files are archived, which
+-- may outlast one step's lease.
+UPDATE sandbox_tool_calls SET lease_until=now() + make_interval(secs => sqlc.arg(lease_seconds)::int)
+ WHERE id=sqlc.arg(call_id)::text::uuid AND lease_token=sqlc.arg(token)::text AND lease_until > now()
+   AND state IN ('queued','running');
 
 -- name: ClaimSandboxToolCall :one
 -- The call worker leases one queued or running call with a step due, with

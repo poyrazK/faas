@@ -174,6 +174,17 @@ func (h *Handler) toolCleanBoot(ctx context.Context, store ToolStore, _ state.Ac
 	case !ready:
 		return toolStepDelay, nil
 	}
+	// Only an agentd that checks disk-only starts records the boot; one
+	// from an older release may have restored the source's memory, which
+	// must never reach a version (ADR-20261218142233 §5).
+	booted, err := store.SandboxDiskOnlyBooted(ctx, v.AccountID, v.Progress.CleanSessionID)
+	if err != nil {
+		return 0, err
+	}
+	if !booted {
+		failTool(v, api.SandboxToolErrCleanBoot, "the node could not confirm it booted the checkpoint's disk without its memory")
+		return 0, nil
+	}
 	name := agentstore.SandboxToolCheckpointName(v.ID, "r")
 	k, err := store.CreateSandboxCheckpoint(ctx, agentstore.SandboxCheckpointCreate{AccountID: v.AccountID,
 		SessionID: v.Progress.CleanSessionID, Name: name, ToolVersionID: v.ID,
