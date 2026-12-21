@@ -329,8 +329,16 @@ type Server struct {
 	// sandboxFreezeReclaim squeezes and compresses an idle sandbox session
 	// on its freeze (ADR-20261205174347 §5: off by default).
 	sandboxFreezeReclaim bool
-	fcVer                string
-	log                  *slog.Logger
+	// sandboxReclaimWatermarkPct gates that reclaim on the tenant slice's
+	// charged memory reaching this share of sandboxReclaimCeilingBytes
+	// (ADR-20261205174347 amendment 3); 0 reclaims on every freeze.
+	sandboxReclaimWatermarkPct int
+	// sandboxFreezeDropCaches drops a session guest's page cache before
+	// that squeeze (ADR-20261205174347 amendment 5: off by default).
+	sandboxFreezeDropCaches    bool
+	sandboxReclaimCeilingBytes int64
+	fcVer                      string
+	log                        *slog.Logger
 	// baseReadiness answers Ping's base generation report (ADR-20261022184531).
 	baseReadiness *CachedBaseGenerationReadiness
 	// diverged (ADR-740) lists instances that were served a developer live
@@ -1709,7 +1717,8 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 	}
 	s.setCPUPressureReadings(resp, time.Now())
 
-	resident, ok := leakcheck.ResidentBytes()
+	// ADR-20261205174347 §4: charge is guest memory without host page cache.
+	resident, charge, ok := leakcheck.TenantMemory()
 	if !ok {
 		// Non-Linux host (dev). Unset rather than zero — DistinctValue
 		// semantics let dashboards distinguish "no data" from "0".
@@ -1721,8 +1730,6 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 	flowTelemetry := s.flowTelemetry(ctx)
 	openConns := flowTelemetry.openConns
 	emitFlowSummarySpan(ctx, flowTelemetry.summaries)
-	// ADR-20261205174347 §4: guest memory without host page cache.
-	charge, _ := leakcheck.ChargeBytes()
 	resp.Instances = make([]*vmmdpb.InstanceStats, 0, len(resident))
 	for inst, b := range resident {
 		total += b

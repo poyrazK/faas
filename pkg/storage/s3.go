@@ -440,33 +440,27 @@ func (s *awsS3ArtifactStore) Put(ctx context.Context, bucket, key string, body i
 		}
 		return cause
 	}
-	var parts []types.CompletedPart
-	for partNumber := int32(1); ; partNumber++ {
-		if partNumber > s3MaxParts {
-			return abort(fmt.Errorf("artifact exceeds %d parts of %d bytes", s3MaxParts, s3PartSize))
-		}
+	sent, err := uploadParts(ctx, body, buf, n, func(ctx context.Context, number int32, data []byte) (string, error) {
 		uploaded, upErr := s.client.UploadPart(ctx, &s3.UploadPartInput{
 			Bucket:        aws.String(bucket),
 			Key:           aws.String(key),
 			UploadId:      uploadID,
-			PartNumber:    aws.Int32(partNumber),
-			Body:          bytes.NewReader(buf[:n]),
-			ContentLength: aws.Int64(int64(n)),
-			ContentMD5:    contentMD5(buf[:n]),
+			PartNumber:    aws.Int32(number),
+			Body:          bytes.NewReader(data),
+			ContentLength: aws.Int64(int64(len(data))),
+			ContentMD5:    contentMD5(data),
 		})
 		if upErr != nil {
-			return abort(normalizeS3Error(upErr))
+			return "", normalizeS3Error(upErr)
 		}
-		parts = append(parts, types.CompletedPart{ETag: uploaded.ETag, PartNumber: aws.Int32(partNumber)})
-		n, err = readPart(ctx, body, buf)
-		if errors.Is(err, io.EOF) && n == 0 {
-			break
-		}
-		if err != nil && !errors.Is(err, io.EOF) {
-			return abort(err)
-		}
-		// A short final read (io.EOF with n > 0) is uploaded by the next
-		// iteration, which then observes EOF with n == 0 and completes.
+		return aws.ToString(uploaded.ETag), nil
+	})
+	if err != nil {
+		return abort(err)
+	}
+	parts := make([]types.CompletedPart, len(sent))
+	for i, p := range sent {
+		parts[i] = types.CompletedPart{ETag: aws.String(p.etag), PartNumber: aws.Int32(p.number)}
 	}
 	if _, err := s.client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
 		Bucket:          aws.String(bucket),
