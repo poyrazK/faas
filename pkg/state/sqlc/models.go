@@ -1074,6 +1074,26 @@ type AgentRunOutput struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+// ADR-20261027090016 amendment 4 links written by apid: the agent run that opened a sandbox session through the capability gateway, and the call that opened it.
+type AgentRunSandboxSession struct {
+	SandboxID pgtype.UUID
+	AccountID pgtype.UUID
+	RunID     pgtype.UUID
+	CallID    string
+	Tool      string
+	CreatedAt pgtype.Timestamptz
+}
+
+// ADR-20261027090016 amendment 4 links written by apid: the agent run and gateway tool call a sandbox task answers.
+type AgentRunSandboxTaskCall struct {
+	SandboxID pgtype.UUID
+	AccountID pgtype.UUID
+	RunID     pgtype.UUID
+	CallID    string
+	Tool      string
+	CreatedAt pgtype.Timestamptz
+}
+
 // ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd's usage frame; not billed yet.
 type AgentRunUsage struct {
 	RunID               pgtype.UUID
@@ -18448,6 +18468,14 @@ type ProjectMigrationRetiredDeployment struct {
 
 type ProjectMigrationTaskAdmission struct {
 	ID pgtype.UUID
+}
+
+type ProjectPendingMember struct {
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	ProjectID pgtype.UUID
+	Source    string
+	AddedAt   pgtype.Timestamptz
 }
 
 type ProjectPostgresCapturePolicy struct {

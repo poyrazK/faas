@@ -359,7 +359,7 @@ func (s *server) createAppInOrg(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	// The store serializes quota counting/insertion across creators and holds
 	// the organization plan stable. Personal pools exclude company apps.
-	created, err := s.createAppIfUnderQuotaWithActivity(r.Context(), r, acct, app, limits)
+	created, err := s.createAppIfUnderQuotaWithActivity(s.managedProjectContext(r.Context()), r, acct, app, limits)
 	if err == nil {
 		commitBudget()
 	}

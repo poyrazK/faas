@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -150,6 +151,15 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 			return false, err
 		}
 		return s.agentStepsAllowed(acct), nil
+	}
+	// ADR-20261027090016 amendment 4: a run's tool calls through the
+	// capability gateway, for accounts with the agents capability.
+	if runs, ok := h.Store.(agents.RunCallStore); ok {
+		h.RunCalls = runs
+	}
+	h.RunAccount = func(ctx context.Context, accountID string) (state.Account, bool) {
+		acct, err := s.store.AccountByID(ctx, accountID)
+		return acct, err == nil && s.agentStepsAllowed(acct)
 	}
 }
 
@@ -478,6 +488,69 @@ func (s *server) runAgentRunCallbacks(ctx context.Context) {
 	if s.agentAPI != nil {
 		s.agentAPI.RunRunCallbacks(ctx)
 	}
+}
+
+// agentRunToolRoute guards a host-to-host route of the capability gateway.
+// The run's lease is the credential, so a caller that is not the gateway
+// only ever sees 404s: off the host those are rate limited per address, as
+// the invoke route's are, so the route cannot be used to guess leases or
+// to load the database. The gateway on this host, which connects directly
+// over loopback, is not limited: a run that ended and a name apid does not
+// know are ordinary 404s for it, and they must not lock every run out.
+func (s *server) agentRunToolRoute(next http.HandlerFunc) http.Handler {
+	limited := middleware.AuthLimit(middleware.AuthLimitConfig{
+		Log:           s.log,
+		Window:        time.Minute,
+		MaxFailures:   api.AgentCallbackFailuresPerIPPerMinute,
+		CountStatuses: []int{http.StatusNotFound},
+	})(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if directLoopback(r) {
+			next(w, r)
+			return
+		}
+		limited.ServeHTTP(w, r)
+	})
+}
+
+// directLoopback reports whether r came straight from this host: its
+// connection is from loopback and it carries no forwarding header. A
+// request a local proxy relays is not direct, whatever address the
+// rate limiter would derive for it.
+func directLoopback(r *http.Request) bool {
+	for _, h := range []string{"X-Forwarded-For", "Forwarded", "X-Real-Ip", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+		if len(r.Header.Values(h)) > 0 {
+			return false
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// agentRunToolCall serves the capability gateway's request to admit one
+// tool call of an agent run (ADR-20261027090016 amendment 4). It carries no
+// account credential: the handler checks the run's lease.
+func (s *server) agentRunToolCall(w http.ResponseWriter, r *http.Request) {
+	if s.agentAPI == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.agentAPI.RunCall(w, r)
+}
+
+// agentRunScreenshot serves the capability gateway the screenshot an
+// action of a run's gregale_desktop session kept. Like agentRunToolCall it
+// carries no account credential: the handler checks the run's lease.
+func (s *server) agentRunScreenshot(w http.ResponseWriter, r *http.Request) {
+	if s.agentAPI == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.agentAPI.RunScreenshot(w, r)
 }
 
 func (s *server) closeAgentToolThread(w http.ResponseWriter, r *http.Request) {

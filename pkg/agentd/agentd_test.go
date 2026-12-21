@@ -186,7 +186,10 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261219195938040_sandbox_workflow_stages.sql",
 		"20261219195938110_sandbox_pipeline_capacity.sql",
 		"20261220145917100_sandbox_static_egress.sql",
-	} {
+		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
+		"20261221110913100_agent_run_sandbox_task_calls.sql",
+		// Amendment 4, rollout step 5: the sessions a run opens.
+		"20261221110913200_agent_run_sandbox_sessions.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

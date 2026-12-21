@@ -41357,6 +41357,52 @@ COMMENT ON TABLE public.agent_run_outputs IS 'ADR-20261027090010 agent run outpu
 
 
 --
+-- Name: agent_run_sandbox_sessions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_sandbox_sessions (
+    sandbox_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    call_id text NOT NULL,
+    tool text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_sandbox_sessions_call_id_check CHECK (((char_length(call_id) >= 1) AND (char_length(call_id) <= 512))),
+    CONSTRAINT agent_run_sandbox_sessions_tool_check CHECK ((tool = ANY (ARRAY['gregale_browser'::text, 'gregale_sandbox'::text, 'gregale_desktop'::text])))
+);
+
+
+--
+-- Name: TABLE agent_run_sandbox_sessions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_sandbox_sessions IS 'ADR-20261027090016 amendment 4 links written by apid: the agent run that opened a sandbox session through the capability gateway, and the call that opened it.';
+
+
+--
+-- Name: agent_run_sandbox_task_calls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_sandbox_task_calls (
+    sandbox_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    call_id text NOT NULL,
+    tool text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_sandbox_task_calls_call_id_check CHECK (((char_length(call_id) >= 1) AND (char_length(call_id) <= 512))),
+    CONSTRAINT agent_run_sandbox_task_calls_tool_check CHECK ((tool = 'gregale_browse'::text))
+);
+
+
+--
+-- Name: TABLE agent_run_sandbox_task_calls; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_sandbox_task_calls IS 'ADR-20261027090016 amendment 4 links written by apid: the agent run and gateway tool call a sandbox task answers.';
+
+
+--
 -- Name: agent_run_usage; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -72543,6 +72589,20 @@ CREATE TABLE public.project_migrations (
 
 
 --
+-- Name: project_pending_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_pending_members (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    source text NOT NULL,
+    added_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT project_pending_members_source_check CHECK ((source = ANY (ARRAY['add_app'::text, 'create'::text])))
+);
+
+
+--
 -- Name: project_postgres_capture_policies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -83011,6 +83071,38 @@ ALTER TABLE ONLY public.agent_run_capability_summaries
 
 ALTER TABLE ONLY public.agent_run_outputs
     ADD CONSTRAINT agent_run_outputs_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_sandbox_sessions agent_run_sandbox_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_sessions
+    ADD CONSTRAINT agent_run_sandbox_sessions_pkey PRIMARY KEY (sandbox_id);
+
+
+--
+-- Name: agent_run_sandbox_sessions agent_run_sandbox_sessions_run_id_call_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_sessions
+    ADD CONSTRAINT agent_run_sandbox_sessions_run_id_call_id_key UNIQUE (run_id, call_id);
+
+
+--
+-- Name: agent_run_sandbox_task_calls agent_run_sandbox_task_calls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_task_calls
+    ADD CONSTRAINT agent_run_sandbox_task_calls_pkey PRIMARY KEY (sandbox_id);
+
+
+--
+-- Name: agent_run_sandbox_task_calls agent_run_sandbox_task_calls_run_id_call_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_task_calls
+    ADD CONSTRAINT agent_run_sandbox_task_calls_run_id_call_id_key UNIQUE (run_id, call_id);
 
 
 --
@@ -97230,6 +97322,14 @@ ALTER TABLE ONLY public.project_migrations
 
 
 --
+-- Name: project_pending_members project_pending_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_pending_members
+    ADD CONSTRAINT project_pending_members_pkey PRIMARY KEY (app_id);
+
+
+--
 -- Name: project_postgres_capture_policies project_postgres_capture_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -102097,6 +102197,20 @@ CREATE INDEX agent_run_capability_decisions_run_idx ON public.agent_run_capabili
 --
 
 CREATE INDEX agent_run_outputs_account_idx ON public.agent_run_outputs USING btree (account_id, created_at DESC);
+
+
+--
+-- Name: agent_run_sandbox_sessions_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_sandbox_sessions_account_idx ON public.agent_run_sandbox_sessions USING btree (account_id);
+
+
+--
+-- Name: agent_run_sandbox_task_calls_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_sandbox_task_calls_account_idx ON public.agent_run_sandbox_task_calls USING btree (account_id);
 
 
 --
@@ -113196,6 +113310,13 @@ CREATE INDEX project_migrations_account_idx ON public.project_migrations USING b
 --
 
 CREATE INDEX project_migrations_project_idx ON public.project_migrations USING btree (account_id, project_slug);
+
+
+--
+-- Name: project_pending_members_project_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_pending_members_project_idx ON public.project_pending_members USING btree (project_id);
 
 
 --
@@ -127305,6 +127426,54 @@ ALTER TABLE ONLY public.agent_run_outputs
 
 ALTER TABLE ONLY public.agent_run_outputs
     ADD CONSTRAINT agent_run_outputs_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_sandbox_sessions agent_run_sandbox_sessions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_sessions
+    ADD CONSTRAINT agent_run_sandbox_sessions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_sandbox_sessions agent_run_sandbox_sessions_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_sessions
+    ADD CONSTRAINT agent_run_sandbox_sessions_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_sandbox_sessions agent_run_sandbox_sessions_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_sessions
+    ADD CONSTRAINT agent_run_sandbox_sessions_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_sandbox_task_calls agent_run_sandbox_task_calls_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_task_calls
+    ADD CONSTRAINT agent_run_sandbox_task_calls_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_sandbox_task_calls agent_run_sandbox_task_calls_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_task_calls
+    ADD CONSTRAINT agent_run_sandbox_task_calls_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_sandbox_task_calls agent_run_sandbox_task_calls_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_task_calls
+    ADD CONSTRAINT agent_run_sandbox_task_calls_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --
@@ -144009,6 +144178,22 @@ ALTER TABLE ONLY public.project_migration_recoveries
 
 ALTER TABLE ONLY public.project_migrations
     ADD CONSTRAINT project_migrations_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_pending_members project_pending_members_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_pending_members
+    ADD CONSTRAINT project_pending_members_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_pending_members project_pending_members_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_pending_members
+    ADD CONSTRAINT project_pending_members_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
 
 
 --
