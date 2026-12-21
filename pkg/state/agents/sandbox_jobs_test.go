@@ -652,28 +652,35 @@ func TestSandboxJobCachePublishFailureIsLogged(t *testing.T) {
 	}
 }
 
-// A succeeding job closes its session while its last save is still the
+// A finishing job closes its session while its last save is still the
 // archive attempt. agentd's sweep must not delete that save once the job
-// recorded it as a cache entry or an artifact: the terminal checkpoint
-// publishes it a moment later. An unrecorded attempt, or one of a job that
-// is not succeeding, is still swept.
+// recorded it: a succeeding job's cache entry, which the terminal checkpoint
+// publishes a moment later, or an artifact of a job that was not cancelled,
+// including a failed job's after its terminal checkpoint. An unrecorded
+// attempt, a failing job's cache save and a cancelled job's artifact are
+// still swept.
 func TestSandboxJobClosingKeepsRecordedSaves(t *testing.T) {
+	lastArtifact := func(j *agents.SandboxJob, id string) {
+		j.Progress.Artifacts = []api.SandboxJobArtifact{{Path: "a", Archive: api.PersistSandboxWorkspaceResponse{SnapshotID: uuid.NewString()}},
+			{Path: "b", Archive: api.PersistSandboxWorkspaceResponse{SnapshotID: id}}}
+	}
 	cases := []struct {
 		name   string
 		finish string
+		state  string // the job's state; closing when empty
 		record func(*agents.SandboxJob, string)
 		swept  bool
 	}{
-		{"cache entry", api.SandboxJobSucceeded, func(j *agents.SandboxJob, id string) {
+		{"cache entry", api.SandboxJobSucceeded, "", func(j *agents.SandboxJob, id string) {
 			j.Progress.Cache = []agents.SandboxJobCacheProgress{{SnapshotID: id, Digest: strings.Repeat("a", 64), Attempted: true,
 				Result: api.SandboxJobCacheResult{Path: "deps", Status: "miss"}}}
 		}, false},
-		{"last artifact", api.SandboxJobSucceeded, func(j *agents.SandboxJob, id string) {
-			j.Progress.Artifacts = []api.SandboxJobArtifact{{Path: "a", Archive: api.PersistSandboxWorkspaceResponse{SnapshotID: uuid.NewString()}},
-				{Path: "b", Archive: api.PersistSandboxWorkspaceResponse{SnapshotID: id}}}
-		}, false},
-		{"unrecorded", api.SandboxJobSucceeded, func(*agents.SandboxJob, string) {}, true},
-		{"failing job", api.SandboxJobFailed, func(j *agents.SandboxJob, id string) {
+		{"last artifact", api.SandboxJobSucceeded, "", lastArtifact, false},
+		{"failing job's artifact", api.SandboxJobFailed, "", lastArtifact, false},
+		{"failed job's artifact", api.SandboxJobFailed, api.SandboxJobFailed, lastArtifact, false},
+		{"cancelled job's artifact", api.SandboxJobCancelled, "", lastArtifact, true},
+		{"unrecorded", api.SandboxJobSucceeded, "", func(*agents.SandboxJob, string) {}, true},
+		{"failing job's cache save", api.SandboxJobFailed, "", func(j *agents.SandboxJob, id string) {
 			j.Progress.Cache = []agents.SandboxJobCacheProgress{{SnapshotID: id, Digest: strings.Repeat("a", 64), Attempted: true}}
 		}, true},
 	}
@@ -703,6 +710,12 @@ func TestSandboxJobClosingKeepsRecordedSaves(t *testing.T) {
 			job.Progress.FinishState = tc.finish
 			if err := s.SaveSandboxJob(ctx, job, 0, false); err != nil {
 				t.Fatal(err)
+			}
+			if tc.state != "" {
+				job.State = tc.state
+				if err := s.SaveSandboxJob(ctx, job, 0, true); err != nil {
+					t.Fatal(err)
+				}
 			}
 			due, err := s.SweepableSandboxSnapshots(ctx, time.Hour, 10)
 			if err != nil {
