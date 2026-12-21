@@ -32,7 +32,7 @@ func cmdSandboxDesktopRun(args []string) int {
 	fs := newFlagSet("sandbox desktop run", flag.ContinueOnError)
 	var req api.SandboxDesktopRunRequest
 	fs.StringVar(&req.Goal, "goal", "", "what the run is to get done on the desktop, in words")
-	fs.StringVar(&req.IntegrationID, "integration", "", "the Anthropic AI gateway integration the model is called through (gregale ai integration list)")
+	fs.StringVar(&req.IntegrationID, "integration", "", "the Anthropic or OpenAI AI gateway integration the model is called through (gregale ai integration list)")
 	fs.StringVar(&req.Model, "model", "", "the model, one that takes the computer toolset (such as claude-sonnet-5-5)")
 	schema := fs.String("schema", "", "the answer's JSON Schema: inline JSON, @FILE, or - for stdin (default: a text answer)")
 	fs.IntVar(&req.MaxSteps, "max-steps", 0, fmt.Sprintf("the model turns the run may take, 1-%d (default %d)",
