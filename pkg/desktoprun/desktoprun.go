@@ -78,10 +78,6 @@ type Input struct {
 	Typed  []TypedCredential
 	Steps  []Step
 	Retry  *Retry
-	// Batch asks the model for every action it can plan from one screen
-	// in one turn and tells it the screen comes back after the turn's last
-	// action (amendment 1 §3).
-	Batch bool
 }
 
 // systemPrompt is the run's fixed system prompt (§3). The goal is never in
@@ -99,22 +95,14 @@ const systemPromptBase = `You operate a Linux desktop in a sandbox through the c
 // each group of actions with a screenshot.
 const lookFirst = `- Start with a screenshot. End each group of actions with a screenshot so you can check the result before going on. State in one short sentence what the screenshot shows and whether the last step worked; if it did not, try another way.`
 
-// batchFirst is the first rule with amendment 1 §3: every action planned
-// from one screen in one turn, and the screen back after the turn.
-const batchFirst = `- Start with a screenshot. Then, in one turn, send every action you can plan from the screen you see: for a form, click a field, type, press tab, type the next, press enter, all in one turn. The screen after the turn's last action comes back with its result, so call screenshot only to look without acting. State in one short sentence what the screen shows and whether the last actions worked; if they did not, try another way.`
-
-var (
-	systemPrompt      = fmt.Sprintf(systemPromptBase, lookFirst)
-	systemPromptBatch = fmt.Sprintf(systemPromptBase, batchFirst)
-)
+// systemPrompt is §3's prompt. Amendment 1 §3's batch prompt was removed
+// after its eval (amendment 2): it changed nothing over agentd's grouping.
+var systemPrompt = fmt.Sprintf(systemPromptBase, lookFirst)
 
 // System is the system prompt for a run, with the session's typed
-// credentials listed by name; batch is amendment 1 §3's.
-func System(typed []TypedCredential, batch bool) string {
+// credentials listed by name.
+func System(typed []TypedCredential) string {
 	prompt := systemPrompt
-	if batch {
-		prompt = systemPromptBatch
-	}
 	if len(typed) == 0 {
 		return prompt
 	}
@@ -236,7 +224,7 @@ func Request(in Input) ([]byte, error) {
 	body := map[string]any{
 		"model":         in.Model,
 		"max_tokens":    api.SandboxDesktopRunMaxOutputTokens,
-		"system":        System(in.Typed, in.Batch),
+		"system":        System(in.Typed),
 		"tools":         Tools(in.Typed),
 		"cache_control": map[string]string{"type": "ephemeral"},
 		"messages":      messages,

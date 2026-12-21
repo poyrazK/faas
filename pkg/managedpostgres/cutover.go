@@ -11,6 +11,17 @@ import (
 // pre-switch release is restored or the live release otherwise changes.
 var ErrDatabaseSwitchReleaseStillServing = fmt.Errorf("%w: database switch release still serves", ErrConflict)
 
+// ErrCredentialRefused means the verifier checked a staged credential and
+// refused it (its SQL privileges, identity or envelope are wrong). Retrying
+// the same envelope cannot pass, unlike ErrUnavailable.
+var ErrCredentialRefused = fmt.Errorf("%w: staged credential refused", ErrConflict)
+
+// CutoverCodeCredentialRefused is the cutover's last_error_code after an
+// ErrCredentialRefused; a database switch gives up after
+// api.DatabaseSwitchCredentialRefusals of them instead of waiting out its
+// phase timeout.
+const CutoverCodeCredentialRefused = "credential_refused"
+
 type CutoverState string
 
 const (

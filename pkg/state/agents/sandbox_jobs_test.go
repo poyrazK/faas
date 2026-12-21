@@ -1,8 +1,10 @@
 package agents_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -606,6 +608,46 @@ func TestSandboxJobCachePublishIsFenced(t *testing.T) {
 	}
 	if _, err := s.LookupSandboxJobCache(ctx, account, digest); !errors.Is(err, agents.ErrNotFound) {
 		t.Fatalf("deleted cache hit %v", err)
+	}
+}
+
+// A cache that cannot be published still finishes the job, unsaved, and the
+// store says why instead of dropping the cause.
+func TestSandboxJobCachePublishFailureIsLogged(t *testing.T) {
+	ctx := t.Context()
+	pool := open(t)
+	var logs bytes.Buffer
+	s := agents.New(pool).WithLogger(slog.New(slog.NewJSONHandler(&logs, nil)))
+	req := agents.SandboxJobInput{CreateSandboxJobRequest: api.CreateSandboxJobRequest{Command: []string{"true"}}}
+	if _, err := s.CreateSandboxJob(ctx, sandboxAdmission(agents.SandboxAdmission{QueuedMax: 1}), "cached", req, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	job, err := s.ClaimSandboxJob(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := s.ReserveSandboxSnapshot(ctx, agents.SnapshotReservation{AccountID: account, SandboxID: job.SandboxID, SnapshotID: uuid.NewString(), MaxBytes: 256, QuotaBytes: 1024, ExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteSandboxSnapshot(ctx, snap.ID, 128, strings.Repeat("c", 64)); err != nil {
+		t.Fatal(err)
+	}
+	// Break the publish transaction without touching the job row.
+	if _, err := pool.Exec(ctx, "ALTER TABLE sandbox_job_cache_entries RENAME TO sandbox_job_cache_entries_gone"); err != nil {
+		t.Fatal(err)
+	}
+	job.Progress.Cache = []agents.SandboxJobCacheProgress{{SnapshotID: snap.ID, Digest: strings.Repeat("a", 64), Attempted: true, Result: api.SandboxJobCacheResult{Path: "deps", Status: "miss"}}}
+	job.State = api.SandboxJobSucceeded
+	if err := s.SaveSandboxJob(ctx, job, 0, true); err != nil {
+		t.Fatalf("a cache failure failed the job: %v", err)
+	}
+	done, err := s.SandboxJob(ctx, account, job.ID)
+	if err != nil || done.State != api.SandboxJobSucceeded || len(done.Progress.Cache) != 1 || done.Progress.Cache[0].Result.Saved {
+		t.Fatalf("job after a failed publish: %+v %v", done.Progress.Cache, err)
+	}
+	if !strings.Contains(logs.String(), "sandbox job cache not published") || !strings.Contains(logs.String(), job.ID) {
+		t.Fatalf("no warning for the unpublished cache: %s", logs.String())
 	}
 }
 
