@@ -11264,6 +11264,8 @@ gregale ai customer-limits <integration-id> --set ref:acme:tokens=2000000 --set 
 gregale ai catalog openai --model gpt-4o-mini
 gregale ai routes create --name chat --format openai --target <openai-id> --target <anthropic-id>:claude-sonnet-4
 gregale ai routes canary <route-id> --position 2 --percent 10 --max-latency-increase 50
+gregale ai routes compare <route-id> --position 2 --judge <openai-id>:gpt-4o-mini --budget 0.50 --fixture 'Summarize our refund policy.'
+gregale ai routes canary <route-id> --position 2 --comparison <comparison-id>
 gregale ai routes set <route-id> --target <openai-id> --target <anthropic-id>:claude-sonnet-4-5 --strategy latency
 gregale ai content-policy <integration-id> --moderation block --moderation-kind classifier --moderation-integration <id> --moderation-model gpt-5-nano --moderation-categories prompt_injection,harassment
 printf '%s\n' "$SECOND_KEY" | gregale ai keys add <integration-id> --label second --from-stdin
@@ -11733,9 +11735,9 @@ Customers come from the X-Gregale-AI-Customer header, most expensive first.
 
 ### ai routes
 
-Manage AI routes, run a model canary, or show target stats
+Manage AI routes, compare two targets, run a model canary, or show target stats
 
-`gregale ai routes [--name <NAME>] [--format <FORMAT>] [--target <TARGET>] [--strategy <STRATEGY>] [--weights <70,30>] [--max-ttfb-ms <N>] [--position <N>] [--percent <N>] [--max-error-increase <N>] [--max-latency-increase <N>] [--min-calls <N>] [--window <N>] <list|create|set|rm|canary|stats> [<route-id>] [status|promote|stop]`
+`gregale ai routes [--name <NAME>] [--format <FORMAT>] [--target <TARGET>] [--strategy <STRATEGY>] [--weights <70,30>] [--max-ttfb-ms <N>] [--position <N>] [--percent <N>] [--max-error-increase <N>] [--max-latency-increase <N>] [--min-calls <N>] [--window <N>] [--max-cost-increase <N>] [--max-flagged-increase <N>] [--comparison <ID>] [--judge <TARGET>] [--budget <USD>] [--fixture <TEXT>] [--fixture-file <PATH>] [--app <SLUG>] [--capture <ID>] [--feature <NAME>] [--capture-model <MODEL>] [--model <MODEL>] [--max-loss-rate <N>] [--require-json] [--expect <KEY=JSON>] [--approve <QUOTE>] [--yes] [--no-wait] [--timeout <duration>] <list|create|set|rm|canary|compare|stats> [<route-id>] [status|promote|stop|show] [<comparison-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -11751,8 +11753,29 @@ Manage AI routes, run a model canary, or show target stats
 | `--max-latency-increase <N>` | canary: roll back past this many percent slower time to first byte |  |
 | `--min-calls <N>` | canary: calls needed before judging (default 50) |  |
 | `--window <N>` | canary: minutes of calls to judge (default 30) |  |
+| `--max-cost-increase <N>` | canary: roll back past this many percent higher mean cost per call |  |
+| `--max-flagged-increase <N>` | canary: roll back past this many flagged-rate points worse |  |
+| `--comparison <ID>` | canary: start from this passed comparison, at 5% of calls |  |
+| `--judge <TARGET>` | compare: &lt;integration-id&gt;:&lt;model&gt; that judges each pair of answers |  |
+| `--budget <USD>` | compare: the most the run may cost, in US dollars |  |
+| `--fixture <TEXT>` | compare: a user message sent to both targets (repeat) |  |
+| `--fixture-file <PATH>` | compare: a file whose text is one fixture (repeat) |  |
+| `--app <SLUG>` | compare: use this app&#39;s captured calls instead of fixtures |  |
+| `--capture <ID>` | compare: a captured call from the eligible list (repeat) |  |
+| `--feature <NAME>` | compare: only captures of this feature |  |
+| `--capture-model <MODEL>` | compare: only captures answered by this model |  |
+| `--model <MODEL>` | compare: the model for route targets that pin none |  |
+| `--max-loss-rate <N>` | compare: pass when losses and errors are at most this percent of cases (default 0) |  |
+| `--require-json` | compare: count a candidate answer that is not valid JSON as a loss |  |
+| `--expect <KEY=JSON>` | compare: count a candidate answer as a loss unless its JSON key has this value (repeat) |  |
+| `--approve <QUOTE>` | compare: run the comparison this quote was printed for |  |
+| `--yes` | compare: run without reviewing the estimate; --budget still caps it |  |
+| `--no-wait` | compare: print the queued comparison without waiting |  |
+| `--timeout <duration>` | compare: how long to wait for the verdict (default 30m) |  |
 
 List, create, update (set) or delete (rm) routes.
+
+compare prints an estimate and a quote; run it again with --approve &lt;quote&gt; (or pass --yes) to spend up to --budget. A passed comparison can start a canary with canary --comparison &lt;id&gt;.
 
 ### ai keys
 

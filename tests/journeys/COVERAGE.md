@@ -76,16 +76,49 @@ AI model comparisons (ADR 20261217151500, dark behind
 `ai_gateway_model_comparisons`) have `TestAIModelComparisons` (full tier; the
 run's shared probe as both targets and the judge, answering every judged pair
 a tie): `comparisons_enabled` (the route list's `comparison_enabled`),
-`create_integrations` (API: two OpenAI integrations on the probe, throwaway
-keys), `price_targets` (`ai prices set`), `create_route` (`ai routes create
---format openai`, two targets), `preview_quote` (an estimate, nothing
-queued), `changed_quote_refused` (409 for a quote of another request),
-`approve_comparison` (202, pending), `comparison_passes` (worker verdict: two
-cases scored, no losses, spend reported), `canary_from_comparison` (a 5%
-canary from the passing comparison), `comparison_used_once` (409 while that
-canary runs) and `stop_canary`. Not covered: captures from an app, JSON
-assertions, failing verdicts, cost and flagged-rate canary rollback, task
-studies, task rollouts and development credentials.
+`create_integrations` (API: two priced OpenAI integrations on the probe,
+throwaway keys), `create_route` (`ai routes create --format openai`, two
+targets), `preview_quote` (`ai routes compare`: an estimate, nothing
+queued), `changed_quote_refused` (`--approve` with a quote of another request
+is a conflict), `approve_comparison` (`--approve --no-wait`, pending),
+`comparison_passes` (`ai routes compare <route> show`: two cases scored, no
+losses, spend reported), `canary_from_comparison` (`ai routes canary
+--comparison`: a 5% canary from the passing comparison),
+`comparison_used_once` (a conflict while that canary runs) and `stop_canary`.
+Not covered: captures from an app, JSON assertions, failing verdicts, cost
+and flagged-rate canary rollback.
+
+The same ADR's three app-level surfaces each have a full-tier journey on an
+app of their own with AI integrations on the shared probe (API only: none has
+CLI commands yet). `TestAITaskStudies` (dark behind
+`ai_gateway_task_outcomes`): `deploy_app`, `task_studies_enabled`,
+`create_routes` (two routes, each over one integration bound to the app, and
+an AI access token), `create_study`, `unbound_route_refused` (400 for a route
+the app is not bound to), `start_tasks` (until each arm has one),
+`replayed_start_keeps_assignment`, `call_with_task_trace` (the task's call on
+its assigned route through the public host, naming the study's trace),
+`report_outcomes` (one completed, one failed; the same event twice is
+accepted), `second_outcome_refused` (409) and
+`report_shows_outcomes_and_spend` (each arm's task, call and settled spend).
+`TestAIDevelopmentCredentials` (dark behind
+`ai_gateway_dev_credentials_and_ci`): `deploy_app`, `development_enabled`,
+`issue_credential` (one model, development, USD 0.05, one hour),
+`call_with_credential` (public host), `other_environment_refused` and
+`other_model_refused` (403 `outbound_ai_development_scope`),
+`overview_counts_the_call`, `suite_verifies_only_its_digest` (approve, verify,
+409 for another digest or a replacement, 403 for an unapproved version),
+`revoke_credential` and `revoked_credential_refused` (401).
+`TestAITaskCanaries` (dark behind `ai_gateway_task_canaries`, with
+`ai_gateway_agent_rehearsals` off): `deploy_app`, `task_canaries_enabled`,
+`create_routes_and_prompt` (a managed prompt on the control route),
+`launch_canary`, `second_canary_on_prompt_refused` (409), `app_enrolls_tasks`
+(the app, through the helper at `GREGALE_OUTBOUND_URL`, until each measured
+arm has one), `app_calls_through_canary`, `app_reports_outcomes`,
+`review_shows_both_arms`, `promotion_without_evidence_refused` (409),
+`stop_canary` and `stopped_canary_serves_normal_traffic`. Not covered: the
+Free pilot's own OpenAI key, preview credentials, budget exhaustion, a canary
+launched from a comparison, CI evidence or an agent rehearsal, the planner,
+agent trials, a promotion, quality-cost and fallback reviews.
 
 Gregale Flags (inventory row 154, internal behind `customer_flags`) has
 `TestFeatureFlagsJourney`: a project app evaluating flags with the Node
