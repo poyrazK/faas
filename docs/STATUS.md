@@ -7,25 +7,57 @@ does not mirror this list; customer-facing maturity belongs in the generated
 release or acceptance state changes, and keep older milestone notes clearly
 historical.
 
+## Code runs on in production — 2026-12-18 (preview, Hobby/Pro/Scale)
+
+`gregale run` with source code
+([ADR-171](adr/171-disposable-one-shot-executions.md)) is a preview capability
+for Hobby, Pro and Scale. `faas_code_runs_enabled` is on for the control plane
+and the compute nodes (#8966). Free is not entitled.
+
+- **Live since:** v0.1.18-rc.411/412 on 2026-12-18, cold boot only. Snapshot
+  templates came on with rc.414 on 2026-12-19, after the vmmd `openat2` fix
+  (#8987, #9006). Templates for the default shape of all four runtimes
+  (node22, node24, python312, python313; amendment 5) came with rc.416 on
+  2026-12-21.
+- **Release evidence:** the preview takes functional evidence from the
+  nested-KVM box under the `preview-virtualized` policy (amendments 1, 3
+  and 4). rc.410's evidence passed on 2026-12-18. Since #9027 it also runs
+  vmmd under the real `faas-vmmd.service` sandbox.
+- **Production:** on rc.416 (2026-12-21) the journey `TestDisposableCodeRuns`
+  passed 12/12 with `--tier full`. All 24 default runs started from a
+  template (`start_path`, amendment 6). Median time to a run's result:
+  python312 377 ms, python313 391 ms, node22 569 ms, node24 571 ms. The alerts
+  `FaasExecutionTemplateNotReady` and `FaasExecutionTemplateUnused` are
+  loaded.
+- **Unreleased:** #9101 (amendment 7). It keeps node24 templates ready on
+  both nodes while they run different releases.
+- **Open for beta:** a native run-lifecycle qualification on bare metal. The
+  customer page `docs/executions.md` stays unpublished until then.
+- **Open on Free:** the daily `free-plan-journeys` step
+  `TestRunsFreePlanRefused/code_runs_not_entitled` has failed since
+  2026-12-11. The capability gate hides `GET /v1/executions/capabilities` from
+  accounts without the `disposable_runs` flag, so Free gets 404
+  `not_found` instead of `plan_entitled: false`.
+
 ## Image runs on in production — 2026-12-10 (preview, Hobby/Pro/Scale)
 
 `gregale run --image` ([ADR-1161](adr/1161-image-runs.md)) is a preview
 capability for Hobby, Pro and Scale (#8698): `faas_image_runs_enabled`
 defaults to true and the `image_runs` platform flag defaults on. Interactive
 `-it` ([ADR-1330](adr/1330-interactive-image-runs.md)) follows with
-`faas_interactive_image_runs_enabled` (this change). Free answers 402
+`faas_interactive_image_runs_enabled` (#8706). Free answers 402
 `jobs_not_allowed`. The customer page `docs/image-runs.md` is published at
 `/docs/image-runs`.
 
 - Evidence: `TestImageRunsMetal` 3/3 and `TestInteractiveImageRunMetal` on the
   AWS nested-KVM box (functional only: release qualification needs bare
   metal); journey `TestImageRuns` 4/4 on production 2026-12-10.
+- Interactive `-it` on production, 2026-12-22 (rc.416, Scale account): a
+  `busybox` shell received a pseudo-terminal (`/dev/pts/0`), ran typed
+  commands, and passed `exit 3` through as the CLI's exit code.
 - Journeys `TestImageRunsPrivateRegistry` (needs the private-image fixture)
   and `TestRunsFreePlanRefused` (daily in `free-plan-journeys`) cover
   registry credentials and the Free refusal.
-- Code runs (ADR-171, `FAAS_EXECUTION_API_ENABLED`) stay off until native
-  run-lifecycle qualification passes on bare metal
-  ([evidence](ops/evidence/20261210-run-lifecycle-functional/README.md)).
 
 ## Object storage GA on OVH — 2026-11-21 (live: v0.1.18-rc.369, flags on 2026-11-22)
 

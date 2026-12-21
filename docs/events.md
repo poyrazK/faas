@@ -133,7 +133,7 @@ without a webhook receiver
 | `gregale.analytics` | `cohort.entered`, `cohort.left` | A refresh of an [analytics cohort](flags.md#target-a-cohort) with events on adds or removes a customer. The first computation, and turning events on, publish nothing | `cohort_id`, `cohort` (key), `tenant_id` |
 | `gregale.analytics` | `cohort.changed` | One refresh changed more than 1,000 members: the first 1,000 changes publish as above, then this summary | `cohort_id`, `cohort`, `entered`, `left`, `published`, `truncated` |
 | `gregale.secrets` | `secret.sync.applied`, `secret.sync.failed` | A [secret sync](secrets.md#sync-from-a-provider) run changes keys, or the sync starts failing, fails with a new error code or is disabled. A retry that fails the same way publishes nothing | `sync_id`, `source`, `status`, `app_id`, `environment`; `changed_keys` (names only, never values) or `error_code` |
-| `gregale.customers` | `customer.health_band_changed`, `customer.health_dropped` | A customer's hourly [health score](platform-tenants.md) moves to another band (`healthy`, `at_risk`, `critical`; not to or from `unknown`), or falls 20 points or more below its highest daily score of the last 7 days. Each at most once per customer per UTC day; a customer's first score publishes nothing. Internal preview | `tenant_id`, `score`, `reasons` (codes); `band` and `previous_band`, or `from_score` |
+| `gregale.customers` | `customer.health_band_changed`, `customer.health_dropped` | A customer's hourly [health score](platform-tenants.md) moves to another band (`healthy`, `at_risk`, `critical`; not to or from `unknown`), or falls 20 points or more below its highest daily score of the last 7 days, counted from its last drop event. Each at most once per customer per UTC day; a customer's first score publishes nothing. Internal preview | `tenant_id`, `score`, `reasons` (codes); `band` and `previous_band`, or `from_score` |
 | `gregale.storage` | `object.created`, `object.removed` | See [object storage events](object-storage.md#events-and-notifications) | |
 
 `environment` is `production` for production deployments and issues,
@@ -173,7 +173,7 @@ unchanged.
 
 ### Start from a starter
 
-Six stored workflow starters react to platform events without handler code.
+Seven stored workflow starters react to platform events without handler code.
 Each step calls the provider through an
 [outbound integration](outbound-integrations.md):
 
@@ -190,6 +190,7 @@ gregale workflow stored init --template deploy-failed-slack
 | `budget-stop-incident-io` | `gregale.budgets` `budget.stopped` | incident.io HTTP alert source |
 | `customer-lifecycle-slack` | `gregale.product` `product.customer.*` | Slack `chat.postMessage` |
 | `issue-resolved-notify-customers` | `gregale.issues` `issue.resolved` | Your Auth app: mail each linked customer organization's owners and admins ([customer updates](application-auth.md#customer-updates)) |
+| `customer-health-slack` | `gregale.customers` `customer.health_band_changed` | Slack `chat.postMessage` (the health score is an internal preview) |
 
 Each starter's README covers the integration setup, and its scenarios simulate
 sample events before you publish
