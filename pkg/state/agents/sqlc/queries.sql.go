@@ -4049,6 +4049,75 @@ func (q *Queries) ClaimAgentLockEvents(ctx context.Context, db DBTX, arg ClaimAg
 	return items, nil
 }
 
+const claimAgentMissionBudgetNotices = `-- name: ClaimAgentMissionBudgetNotices :many
+WITH due AS (
+  SELECT n.mission_id, n.budget_cents FROM agent_mission_budget_notices n
+   WHERE n.state = 'pending' AND n.available_at <= $2::timestamptz
+   AND (n.lease_until IS NULL OR n.lease_until < $2)
+   ORDER BY n.available_at LIMIT $3::integer FOR UPDATE SKIP LOCKED)
+UPDATE agent_mission_budget_notices n SET lease_until = $1::timestamptz
+ FROM due WHERE n.mission_id = due.mission_id AND n.budget_cents = due.budget_cents
+RETURNING n.mission_id, n.budget_cents, n.account_id, n.org_id, n.title, n.review_url, n.attempts,
+ (n.channels_notified_at IS NOT NULL)::boolean AS channels_notified,
+ (SELECT m.state = 'open' AND m.deadline_at > $2 AND m.budget_cents = n.budget_cents FROM agent_missions m WHERE m.id = n.mission_id)::boolean AS waiting,
+ (SELECT m.spent_millicents FROM agent_missions m WHERE m.id = n.mission_id)::bigint AS spent_millicents,
+ (SELECT count(*) FROM agent_mission_parked_calls p WHERE p.mission_id = n.mission_id)::integer AS waiting_calls
+`
+
+type ClaimAgentMissionBudgetNoticesParams struct {
+	LeaseUntil pgtype.Timestamptz
+	AsOf       pgtype.Timestamptz
+	MaxRows    int32
+}
+
+type ClaimAgentMissionBudgetNoticesRow struct {
+	MissionID        pgtype.UUID
+	BudgetCents      int64
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+	Title            string
+	ReviewUrl        string
+	Attempts         int32
+	ChannelsNotified bool
+	Waiting          bool
+	SpentMillicents  int64
+	WaitingCalls     int32
+}
+
+// Due notices, leased; each carries whether its mission still waits on
+// that budget and how many calls wait.
+func (q *Queries) ClaimAgentMissionBudgetNotices(ctx context.Context, db DBTX, arg ClaimAgentMissionBudgetNoticesParams) ([]ClaimAgentMissionBudgetNoticesRow, error) {
+	rows, err := db.Query(ctx, claimAgentMissionBudgetNotices, arg.LeaseUntil, arg.AsOf, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimAgentMissionBudgetNoticesRow{}
+	for rows.Next() {
+		var i ClaimAgentMissionBudgetNoticesRow
+		if err := rows.Scan(
+			&i.MissionID,
+			&i.BudgetCents,
+			&i.AccountID,
+			&i.OrgID,
+			&i.Title,
+			&i.ReviewUrl,
+			&i.Attempts,
+			&i.ChannelsNotified,
+			&i.Waiting,
+			&i.SpentMillicents,
+			&i.WaitingCalls,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimAgentMissionCancellations = `-- name: ClaimAgentMissionCancellations :many
 WITH due AS (
  SELECT w.id FROM agent_mission_work w JOIN agent_missions m ON m.id = w.mission_id
@@ -7521,6 +7590,31 @@ func (q *Queries) FinishAgentHandoff(ctx context.Context, db DBTX, arg FinishAge
 		&i.A2aAncestors,
 	)
 	return i, err
+}
+
+const finishAgentMissionBudgetNotice = `-- name: FinishAgentMissionBudgetNotice :exec
+UPDATE agent_mission_budget_notices SET state = $1, finished_at = $2::timestamptz, lease_until = NULL,
+ last_error = $3
+ WHERE mission_id = $4 AND budget_cents = $5 AND state = 'pending'
+`
+
+type FinishAgentMissionBudgetNoticeParams struct {
+	State       string
+	At          pgtype.Timestamptz
+	LastError   pgtype.Text
+	MissionID   pgtype.UUID
+	BudgetCents int64
+}
+
+func (q *Queries) FinishAgentMissionBudgetNotice(ctx context.Context, db DBTX, arg FinishAgentMissionBudgetNoticeParams) error {
+	_, err := db.Exec(ctx, finishAgentMissionBudgetNotice,
+		arg.State,
+		arg.At,
+		arg.LastError,
+		arg.MissionID,
+		arg.BudgetCents,
+	)
+	return err
 }
 
 const finishAgentRun = `-- name: FinishAgentRun :execrows
@@ -15625,6 +15719,22 @@ func (q *Queries) MarkAgentHandoffDelivered(ctx context.Context, db DBTX, arg Ma
 	return err
 }
 
+const markAgentMissionBudgetNoticeChannels = `-- name: MarkAgentMissionBudgetNoticeChannels :exec
+UPDATE agent_mission_budget_notices SET channels_notified_at = $1::timestamptz
+ WHERE mission_id = $2 AND budget_cents = $3
+`
+
+type MarkAgentMissionBudgetNoticeChannelsParams struct {
+	At          pgtype.Timestamptz
+	MissionID   pgtype.UUID
+	BudgetCents int64
+}
+
+func (q *Queries) MarkAgentMissionBudgetNoticeChannels(ctx context.Context, db DBTX, arg MarkAgentMissionBudgetNoticeChannelsParams) error {
+	_, err := db.Exec(ctx, markAgentMissionBudgetNoticeChannels, arg.At, arg.MissionID, arg.BudgetCents)
+	return err
+}
+
 const markAgentMissionWakeup = `-- name: MarkAgentMissionWakeup :exec
 UPDATE agent_mission_subscriptions SET notified_seq = $1,
  next_attempt_at = CASE WHEN due_seq > $1 THEN $2::timestamptz END
@@ -16935,6 +17045,29 @@ type PutSandboxWorkspaceCancellationParams struct {
 
 func (q *Queries) PutSandboxWorkspaceCancellation(ctx context.Context, db DBTX, arg PutSandboxWorkspaceCancellationParams) error {
 	_, err := db.Exec(ctx, putSandboxWorkspaceCancellation, arg.CancellationKey, arg.AccountID)
+	return err
+}
+
+const queueAgentMissionBudgetNotices = `-- name: QueueAgentMissionBudgetNotices :exec
+INSERT INTO agent_mission_budget_notices (mission_id, budget_cents, account_id, org_id, title, review_url, available_at, created_at)
+SELECT m.id, m.budget_cents, m.account_id, m.org_id, m.title, $1::text || m.id::text,
+ $2::timestamptz, $2
+ FROM agent_missions m
+ WHERE m.state = 'open' AND m.deadline_at > $2
+ AND (m.budget_reached_at IS NOT NULL OR EXISTS (SELECT 1 FROM agent_mission_parked_calls p
+   WHERE p.mission_id = m.id AND p.park_budget_cents = m.budget_cents))
+ON CONFLICT (mission_id, budget_cents) DO NOTHING
+`
+
+type QueueAgentMissionBudgetNoticesParams struct {
+	ReviewBase string
+	AsOf       pgtype.Timestamptz
+}
+
+// Open missions whose budget is reached, or that hold a call waiting on
+// their current budget, get one notice per budget.
+func (q *Queries) QueueAgentMissionBudgetNotices(ctx context.Context, db DBTX, arg QueueAgentMissionBudgetNoticesParams) error {
+	_, err := db.Exec(ctx, queueAgentMissionBudgetNotices, arg.ReviewBase, arg.AsOf)
 	return err
 }
 
@@ -18888,6 +19021,33 @@ type RetireSandboxBrowserProfileGenerationParams struct {
 // The generation a save replaces becomes an old save the sweep deletes.
 func (q *Queries) RetireSandboxBrowserProfileGeneration(ctx context.Context, db DBTX, arg RetireSandboxBrowserProfileGenerationParams) error {
 	_, err := db.Exec(ctx, retireSandboxBrowserProfileGeneration, arg.SandboxID, arg.ProfileID)
+	return err
+}
+
+const retryAgentMissionBudgetNotice = `-- name: RetryAgentMissionBudgetNotice :exec
+UPDATE agent_mission_budget_notices SET attempts = attempts + 1, available_at = $1::timestamptz, lease_until = NULL,
+ last_error = $2,
+ state = CASE WHEN attempts + 1 >= $3::integer THEN 'failed' ELSE state END,
+ finished_at = CASE WHEN attempts + 1 >= $3::integer THEN $1 END
+ WHERE mission_id = $4 AND budget_cents = $5 AND state = 'pending'
+`
+
+type RetryAgentMissionBudgetNoticeParams struct {
+	AvailableAt pgtype.Timestamptz
+	LastError   pgtype.Text
+	MaxAttempts int32
+	MissionID   pgtype.UUID
+	BudgetCents int64
+}
+
+func (q *Queries) RetryAgentMissionBudgetNotice(ctx context.Context, db DBTX, arg RetryAgentMissionBudgetNoticeParams) error {
+	_, err := db.Exec(ctx, retryAgentMissionBudgetNotice,
+		arg.AvailableAt,
+		arg.LastError,
+		arg.MaxAttempts,
+		arg.MissionID,
+		arg.BudgetCents,
+	)
 	return err
 }
 

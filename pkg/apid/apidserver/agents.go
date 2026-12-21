@@ -199,6 +199,9 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 		}
 	}
 	h.CallbackBaseURL = "https://api." + strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
+	if s.cliAuthURLBase != "" {
+		h.MissionReviewBase = s.missionReviewURL("")
+	}
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
 		if errors.Is(err, state.ErrNotFound) {

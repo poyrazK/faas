@@ -25,7 +25,30 @@ CREATE TABLE IF NOT EXISTS agent_mission_parked_calls (
     UNIQUE (endpoint_id, thread_id, call_id)
 );
 CREATE INDEX IF NOT EXISTS agent_mission_parked_calls_mission_idx ON agent_mission_parked_calls (mission_id, parked_at);
+-- Slice 1d: one notice per mission and budget once that budget is reached
+-- or a call waits on it. apid writes it; meterd emails the people who may
+-- decide and posts to the agent approval channels.
+CREATE TABLE IF NOT EXISTS agent_mission_budget_notices (
+    mission_id uuid NOT NULL REFERENCES agent_missions(id) ON DELETE CASCADE,
+    budget_cents bigint NOT NULL CHECK (budget_cents >= 1),
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    org_id uuid,
+    title text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 200),
+    review_url text NOT NULL CHECK (char_length(review_url) BETWEEN 1 AND 2048),
+    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'sent', 'skipped', 'failed')),
+    attempts integer NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 10),
+    available_at timestamptz NOT NULL,
+    lease_until timestamptz,
+    channels_notified_at timestamptz,
+    last_error text CHECK (last_error IS NULL OR char_length(last_error) <= 256),
+    created_at timestamptz NOT NULL,
+    finished_at timestamptz,
+    PRIMARY KEY (mission_id, budget_cents),
+    CHECK ((state = 'pending') = (finished_at IS NULL))
+);
+CREATE INDEX IF NOT EXISTS agent_mission_budget_notices_due_idx ON agent_mission_budget_notices (available_at) WHERE state = 'pending';
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
+DROP TABLE IF EXISTS agent_mission_budget_notices;
 DROP TABLE IF EXISTS agent_mission_parked_calls;

@@ -170,6 +170,7 @@ func TestMissionBudget(t *testing.T) {
 	}
 	// Slice 1d: over the budget, a call waits unanswered for a person.
 	f.h.ResumeCaller = func(context.Context, string, string) (*agents.CallbackCaller, error) { return &f.caller, nil }
+	f.h.MissionReviewBase = "https://cli.example.test/cli-auth?agent_mission="
 	f.park(t, "root", "handoff", "over", map[string]any{"agent": "other-app", "task": "b"})
 	f.park(t, "root", "enqueue", "job", map[string]any{"queue": "jobs", "payload": map[string]any{"n": 1}})
 	if _, err := f.h.DeliverHandoffs(ctx); err != nil {
@@ -177,6 +178,12 @@ func TestMissionBudget(t *testing.T) {
 	}
 	if text := f.resultFor(t, "over"); text != "" {
 		t.Fatalf("a waiting call was answered before a decision: %s", text)
+	}
+	// People are told once for this budget.
+	var url string
+	if err := f.pool.QueryRow(ctx, `SELECT review_url FROM agent_mission_budget_notices WHERE mission_id = $1 AND budget_cents = 100 AND state = 'pending'`, m.ID).Scan(&url); err != nil ||
+		url != f.h.MissionReviewBase+m.ID {
+		t.Fatalf("notice: %q %v", url, err)
 	}
 
 	acct := f.caller.Account

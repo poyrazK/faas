@@ -230,3 +230,10 @@ func budgetCostText(approval state.AgentApproval) string {
 	cents := api.CentsCeil(approval.BudgetCostMillicents)
 	return fmt.Sprintf("about $%d.%02d a month of always-on capacity", cents/100, cents%100)
 }
+
+// missionReviewURL is the page where a person decides an agent mission
+// that reached its budget (ADR-20261218143724 slice 1d); an empty id is the
+// base the mission ID completes.
+func (s *server) missionReviewURL(id string) string {
+	return strings.TrimRight(s.cliAuthURLBase, "/") + cliAuthPath + "?agent_mission=" + url.QueryEscape(id)
+}

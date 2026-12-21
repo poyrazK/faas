@@ -435,6 +435,23 @@ type AgentMission struct {
 	A2aContextID    string
 }
 
+type AgentMissionBudgetNotice struct {
+	MissionID          pgtype.UUID
+	BudgetCents        int64
+	AccountID          pgtype.UUID
+	OrgID              pgtype.UUID
+	Title              string
+	ReviewUrl          string
+	State              string
+	Attempts           int32
+	AvailableAt        pgtype.Timestamptz
+	LeaseUntil         pgtype.Timestamptz
+	ChannelsNotifiedAt pgtype.Timestamptz
+	LastError          pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+}
+
 type AgentMissionEvent struct {
 	ID        int64
 	MissionID pgtype.UUID

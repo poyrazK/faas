@@ -5266,3 +5266,47 @@ DELETE FROM agent_mission_parked_calls WHERE id = sqlc.arg(id) AND lease_token =
 
 -- name: CountAgentMissionParkedCalls :one
 SELECT count(*)::integer FROM agent_mission_parked_calls WHERE mission_id = $1;
+
+-- name: QueueAgentMissionBudgetNotices :exec
+-- Open missions whose budget is reached, or that hold a call waiting on
+-- their current budget, get one notice per budget.
+INSERT INTO agent_mission_budget_notices (mission_id, budget_cents, account_id, org_id, title, review_url, available_at, created_at)
+SELECT m.id, m.budget_cents, m.account_id, m.org_id, m.title, sqlc.arg(review_base)::text || m.id::text,
+ sqlc.arg(as_of)::timestamptz, sqlc.arg(as_of)
+ FROM agent_missions m
+ WHERE m.state = 'open' AND m.deadline_at > sqlc.arg(as_of)
+ AND (m.budget_reached_at IS NOT NULL OR EXISTS (SELECT 1 FROM agent_mission_parked_calls p
+   WHERE p.mission_id = m.id AND p.park_budget_cents = m.budget_cents))
+ON CONFLICT (mission_id, budget_cents) DO NOTHING;
+
+-- name: ClaimAgentMissionBudgetNotices :many
+-- Due notices, leased; each carries whether its mission still waits on
+-- that budget and how many calls wait.
+WITH due AS (
+  SELECT n.mission_id, n.budget_cents FROM agent_mission_budget_notices n
+   WHERE n.state = 'pending' AND n.available_at <= sqlc.arg(as_of)::timestamptz
+   AND (n.lease_until IS NULL OR n.lease_until < sqlc.arg(as_of))
+   ORDER BY n.available_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
+UPDATE agent_mission_budget_notices n SET lease_until = sqlc.arg(lease_until)::timestamptz
+ FROM due WHERE n.mission_id = due.mission_id AND n.budget_cents = due.budget_cents
+RETURNING n.mission_id, n.budget_cents, n.account_id, n.org_id, n.title, n.review_url, n.attempts,
+ (n.channels_notified_at IS NOT NULL)::boolean AS channels_notified,
+ (SELECT m.state = 'open' AND m.deadline_at > sqlc.arg(as_of) AND m.budget_cents = n.budget_cents FROM agent_missions m WHERE m.id = n.mission_id)::boolean AS waiting,
+ (SELECT m.spent_millicents FROM agent_missions m WHERE m.id = n.mission_id)::bigint AS spent_millicents,
+ (SELECT count(*) FROM agent_mission_parked_calls p WHERE p.mission_id = n.mission_id)::integer AS waiting_calls;
+
+-- name: MarkAgentMissionBudgetNoticeChannels :exec
+UPDATE agent_mission_budget_notices SET channels_notified_at = sqlc.arg(at)::timestamptz
+ WHERE mission_id = sqlc.arg(mission_id) AND budget_cents = sqlc.arg(budget_cents);
+
+-- name: FinishAgentMissionBudgetNotice :exec
+UPDATE agent_mission_budget_notices SET state = sqlc.arg(state), finished_at = sqlc.arg(at)::timestamptz, lease_until = NULL,
+ last_error = sqlc.narg(last_error)
+ WHERE mission_id = sqlc.arg(mission_id) AND budget_cents = sqlc.arg(budget_cents) AND state = 'pending';
+
+-- name: RetryAgentMissionBudgetNotice :exec
+UPDATE agent_mission_budget_notices SET attempts = attempts + 1, available_at = sqlc.arg(available_at)::timestamptz, lease_until = NULL,
+ last_error = sqlc.arg(last_error),
+ state = CASE WHEN attempts + 1 >= sqlc.arg(max_attempts)::integer THEN 'failed' ELSE state END,
+ finished_at = CASE WHEN attempts + 1 >= sqlc.arg(max_attempts)::integer THEN sqlc.arg(available_at) END
+ WHERE mission_id = sqlc.arg(mission_id) AND budget_cents = sqlc.arg(budget_cents) AND state = 'pending';

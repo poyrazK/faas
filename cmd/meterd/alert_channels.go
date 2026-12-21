@@ -94,6 +94,33 @@ func startAgentApprovalNotifications(ctx context.Context, store any, m mail.Send
 	go n.Run(ctx)
 }
 
+// startMissionBudgetNotifications tells the people who may decide that an
+// agent mission waits for a budget decision (ADR-20261218143724 slice 1d).
+func startMissionBudgetNotifications(ctx context.Context, notices agentapprovalnotify.MissionNotices, store any, m mail.Sender,
+	channels agentapprovalnotify.ChannelSender, reg prometheus.Registerer, log *slog.Logger) {
+	people, ok := store.(agentapprovalnotify.MissionPeople)
+	if !ok || (m == nil && channels == nil) {
+		log.Info("meterd: mission budget notifications off", "store", ok, "mail", m != nil, "channels", channels != nil)
+		return
+	}
+	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "meterd_agent_mission_budget_notifications_total",
+		Help: "Agent mission budget notices by outcome: sent, skipped (the budget was raised, the mission ended, or no recipient) or failed. ADR-20261218143724.",
+	}, []string{"outcome"})
+	for _, o := range []string{agentapprovalnotify.OutcomeSent, agentapprovalnotify.OutcomeSkipped, agentapprovalnotify.OutcomeFailed} {
+		c.WithLabelValues(o).Add(0)
+	}
+	if reg != nil {
+		reg.MustRegister(c)
+	}
+	n := &agentapprovalnotify.MissionNotifier{Notices: notices, People: people, Channels: channels, Log: log,
+		Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() }}
+	if m != nil {
+		n.Mail = meterdChannelMailer{m}
+	}
+	go n.Run(ctx)
+}
+
 // startAgentPauseNotifications emails the person who connected an agent
 // when its failure breaker paused it (ADR-20261213183141 §4). Without a mail
 // transport the rows wait.

@@ -1504,6 +1504,24 @@ CREATE TABLE agent_mission_parked_calls (
     UNIQUE (endpoint_id, thread_id, call_id)
 );
 
+CREATE TABLE agent_mission_budget_notices (
+    mission_id uuid NOT NULL,
+    budget_cents bigint NOT NULL,
+    account_id uuid NOT NULL,
+    org_id uuid,
+    title text NOT NULL,
+    review_url text NOT NULL,
+    state text NOT NULL DEFAULT 'pending',
+    attempts integer NOT NULL DEFAULT 0,
+    available_at timestamptz NOT NULL,
+    lease_until timestamptz,
+    channels_notified_at timestamptz,
+    last_error text,
+    created_at timestamptz NOT NULL,
+    finished_at timestamptz,
+    PRIMARY KEY (mission_id, budget_cents)
+);
+
 CREATE TABLE agent_listings (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL,

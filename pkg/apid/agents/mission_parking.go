@@ -16,6 +16,20 @@ import (
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
+type missionNoticeStore interface {
+	QueueMissionBudgetNotices(ctx context.Context, reviewBase string, now time.Time) error
+}
+
+// queueMissionBudgetNotices tells meterd which missions now wait for a
+// budget decision.
+func (h *Handler) queueMissionBudgetNotices(ctx context.Context) error {
+	s, ok := h.Store.(missionNoticeStore)
+	if !ok || h.MissionsReleased == nil || h.MissionReviewBase == "" {
+		return nil
+	}
+	return s.QueueMissionBudgetNotices(ctx, h.MissionReviewBase, h.now())
+}
+
 type missionParkStore interface {
 	ParkMissionCall(ctx context.Context, o agentstore.EventOwner, mission, callID, operation string, invocation []byte, now time.Time) (bool, error)
 	ClaimParkedMissionCalls(ctx context.Context, now time.Time) ([]agentstore.ParkedCall, error)

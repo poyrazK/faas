@@ -116,6 +116,9 @@ type Handler struct {
 	// ResumeCaller rebuilds the app credential of a call that waited for a
 	// mission budget decision (slice 1d); nil resumes without one.
 	ResumeCaller ResumeCallerFunc
+	// MissionReviewBase is the mission budget review page URL that a
+	// mission ID completes (slice 1d); empty sends no notices.
+	MissionReviewBase string
 	// A2AMissions decides the agent_missions flag for the account owning
 	// an A2A agent; inbound tasks then join context missions (slice 5d).
 	A2AMissions A2AMissionsFunc

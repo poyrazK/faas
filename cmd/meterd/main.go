@@ -1240,6 +1240,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	startAgentPauseNotifications(ctx, store, mailer, ops.Registry(), log)
 	if pool != nil {
 		startSandboxChallengeNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
+		startMissionBudgetNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
 	}
 	startSavedInsights(ctx, store, evaluator, release, ops.Registry(), log)
 	startAnalyticsExport(ctx, store, evaluator.UnsealIdentities, log)

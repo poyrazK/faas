@@ -105,7 +105,7 @@ type MissionView struct {
 	// WaitingCalls are member calls parked for a budget decision (slice 1d).
 	WaitingCalls int
 	Outside      bool
-	Ref                         string
+	Ref          string
 }
 
 // MissionEvent is one timeline entry.
