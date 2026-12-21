@@ -85,11 +85,28 @@ func (p *healthPass) read() error {
 		return err
 	}
 	p.readMargins()
+	p.pickTenants()
 	return nil
 }
 
-// readTenants lists the account's tenants, oldest score first (never scored
-// first), at most api.CustomerHealthTenantsPerPass.
+// pickTenants keeps the tenants the pass scores: those already scored and
+// those active now, oldest score first (never scored first), at most
+// api.CustomerHealthTenantsPerPass. Inactive tenants that were never scored
+// are dropped before the cap, so they cannot crowd out the rest.
+func (p *healthPass) pickTenants() {
+	p.tenants = slices.DeleteFunc(p.tenants, func(t state.PlatformTenant) bool {
+		_, scored := p.stored[t.ID]
+		return !scored && !healthActive(p.inputs(t))
+	})
+	slices.SortStableFunc(p.tenants, func(a, b state.PlatformTenant) int {
+		return p.stored[a.ID].ComputedAt.Compare(p.stored[b.ID].ComputedAt)
+	})
+	if len(p.tenants) > api.CustomerHealthTenantsPerPass {
+		p.tenants = p.tenants[:api.CustomerHealthTenantsPerPass]
+	}
+}
+
+// readTenants lists all the account's tenants.
 func (p *healthPass) readTenants(store state.PlatformTenantStore) error {
 	const page = 500
 	for offset := 0; ; offset += page {
@@ -101,12 +118,6 @@ func (p *healthPass) readTenants(store state.PlatformTenantStore) error {
 		if len(rows) < page {
 			break
 		}
-	}
-	slices.SortStableFunc(p.tenants, func(a, b state.PlatformTenant) int {
-		return p.stored[a.ID].ComputedAt.Compare(p.stored[b.ID].ComputedAt)
-	})
-	if len(p.tenants) > api.CustomerHealthTenantsPerPass {
-		p.tenants = p.tenants[:api.CustomerHealthTenantsPerPass]
 	}
 	return nil
 }
@@ -180,8 +191,10 @@ func (p *healthPass) inputs(t state.PlatformTenant) HealthInputs {
 	in := HealthInputs{RequestsLast: p.last[t.ID], RequestsPrior: p.prior[t.ID], WorseApps: p.worse[t.ID],
 		OpenIssues: int(p.issues[t.ID].OpenIssues), LimitRefusals: p.signals.AILimitRefusals[t.ID],
 		OverdueStatements: p.signals.OverdueStatements[t.ID], Suspended: t.Status == state.PlatformTenantSuspended}
-	if trial, ok := p.signals.TrialsEnding[t.ID]; ok {
-		in.TrialEndsAt, in.PlanAfterTrial = &trial.EndsAt, trial.PlanAfter
+	// A trial followed by a planned plan is no billing signal: it neither
+	// costs points nor makes a dormant tenant active.
+	if trial, ok := p.signals.TrialsEnding[t.ID]; ok && !trial.PlanAfter {
+		in.TrialEndsAt = &trial.EndsAt
 	}
 	if p.negative != nil {
 		in.NegativeMargin = p.negative[t.ID]
@@ -193,18 +206,14 @@ func (p *healthPass) inputs(t state.PlatformTenant) HealthInputs {
 	return in
 }
 
-// score scores one tenant. A tenant that was never scored and is not active
-// stays without a row (unknown).
+// score scores one tenant pickTenants kept.
 func (p *healthPass) score(t state.PlatformTenant) (bool, error) {
-	in := p.inputs(t)
-	prev, scored := p.stored[t.ID]
-	if !scored && !healthActive(in) {
-		return false, nil
-	}
-	owner, tenant := ScoreHealth(in, p.now)
+	owner, tenant := ScoreHealth(p.inputs(t), p.now)
 	h := state.PlatformTenantHealth{AccountID: p.acct.ID, TenantID: t.ID, Owner: owner, Tenant: tenant, ComputedAt: p.now}
-	if scored {
-		h.Events, h.BandEventDay, h.DropEventDay = HealthEvents(t.ID, prev, p.days[t.ID], owner, p.now)
+	if prev, scored := p.stored[t.ID]; scored {
+		h = HealthEvents(prev, p.days[t.ID], h)
+	} else if owner.Band != api.CustomerHealthUnknown {
+		h.PublishedBand = owner.Band
 	}
 	if err := p.store.SavePlatformTenantHealth(p.ctx, h); err != nil {
 		return false, fmt.Errorf("save customer health: %w", err)
@@ -218,34 +227,52 @@ func healthActive(in HealthInputs) bool {
 	return in.RequestsLast > 0 || in.RequestsPrior > 0 || in.Suspended || in.OverdueStatements > 0 || in.TrialEndsAt != nil
 }
 
-// HealthEvents decides the events a new owner score publishes against the
-// tenant's stored score and daily points (§3), and the event days to store:
-// nil keeps the stored day. Each kind publishes at most once per UTC day; a
-// band change to or from unknown publishes nothing.
-func HealthEvents(tenantID string, prev state.PlatformTenantHealth, days []state.PlatformTenantHealthDay, owner api.CustomerHealth,
-	now time.Time) (events []state.PlatformTenantHealthEvent, bandDay, dropDay *time.Time) {
+// HealthEvents sets the events h's new owner score publishes against the
+// tenant's stored score prev and daily points (§3), and the event days and
+// published band to store with h (nil days and an empty band keep the
+// stored ones). Each kind publishes at most once per UTC day.
+//
+// A band change compares with the band last published (the first known band
+// before any event), so a change held back by the daily limit publishes the
+// next day. A change to unknown publishes nothing and keeps that band.
+//
+// A drop compares with the highest known point in the drop window since the
+// last drop event, so one fall publishes once.
+func HealthEvents(prev state.PlatformTenantHealth, days []state.PlatformTenantHealthDay, h state.PlatformTenantHealth) state.PlatformTenantHealth {
+	now, owner := h.ComputedAt.UTC(), h.Owner
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	reasons := api.CustomerHealthReasonCodes(owner)
-	if prev.Owner.Band != owner.Band && prev.Owner.Band != api.CustomerHealthUnknown && owner.Band != api.CustomerHealthUnknown &&
-		!sameDay(prev.BandEventDay, today) {
-		events = append(events, state.PlatformTenantHealthEvent{Type: api.CustomerEventHealthBandChanged,
-			Data: api.CustomerHealthBandChangedEvent{TenantID: tenantID, Band: owner.Band, PreviousBand: prev.Owner.Band,
+	published := prev.PublishedBand
+	if published == "" || published == api.CustomerHealthUnknown {
+		published = prev.Owner.Band
+	}
+	switch {
+	case owner.Band == api.CustomerHealthUnknown:
+	case published == "" || published == api.CustomerHealthUnknown:
+		h.PublishedBand = owner.Band
+	case owner.Band != published && !sameDay(prev.BandEventDay, today):
+		h.Events = append(h.Events, state.PlatformTenantHealthEvent{Type: api.CustomerEventHealthBandChanged,
+			Data: api.CustomerHealthBandChangedEvent{TenantID: h.TenantID, Band: owner.Band, PreviousBand: published,
 				Score: owner.Score, Reasons: reasons}})
-		bandDay = &today
+		h.BandEventDay, h.PublishedBand = &today, owner.Band
 	}
 	if owner.Band == api.CustomerHealthUnknown || sameDay(prev.DropEventDay, today) {
-		return events, bandDay, dropDay
+		return h
 	}
-	high, ok := highestPoint(days, today.Add(-api.CustomerHealthDropWindow))
+	since := today.Add(-api.CustomerHealthDropWindow)
+	if prev.DropEventDay != nil && prev.DropEventDay.After(since) {
+		since = *prev.DropEventDay
+	}
+	high, ok := highestPoint(days, since)
 	if prev.Owner.Band != api.CustomerHealthUnknown {
 		high, ok = max(high, prev.Owner.Score), true
 	}
 	if ok && high-owner.Score >= api.CustomerHealthDropPoints {
-		events = append(events, state.PlatformTenantHealthEvent{Type: api.CustomerEventHealthDropped,
-			Data: api.CustomerHealthDroppedEvent{TenantID: tenantID, Score: owner.Score, FromScore: high, Reasons: reasons}})
-		dropDay = &today
+		h.Events = append(h.Events, state.PlatformTenantHealthEvent{Type: api.CustomerEventHealthDropped,
+			Data: api.CustomerHealthDroppedEvent{TenantID: h.TenantID, Score: owner.Score, FromScore: high, Reasons: reasons}})
+		h.DropEventDay = &today
 	}
-	return events, bandDay, dropDay
+	return h
 }
 
 // highestPoint is the highest known daily score from since.

@@ -1,23 +1,25 @@
 -- name: GetPlatformTenantHealth :one
 -- One tenant's current score (ADR-20261220191127 §2).
 SELECT tenant_id, account_id, score, band, reasons, tenant_score, tenant_band, tenant_reasons,
-       computed_at, band_event_day, drop_event_day
+       computed_at, band_event_day, drop_event_day, published_band
 FROM platform_tenant_health
 WHERE account_id = sqlc.arg(account_id) AND tenant_id = sqlc.arg(tenant_id);
 
 -- name: UpsertPlatformTenantHealth :exec
--- Stores the current score; the event days are kept unless given.
+-- Stores the current score; the event days and published band are kept
+-- unless given.
 INSERT INTO platform_tenant_health (tenant_id, account_id, score, band, reasons, tenant_score, tenant_band,
-                                    tenant_reasons, computed_at, band_event_day, drop_event_day)
+                                    tenant_reasons, computed_at, band_event_day, drop_event_day, published_band)
 VALUES (sqlc.arg(tenant_id), sqlc.arg(account_id), sqlc.arg(score), sqlc.arg(band), sqlc.arg(reasons),
         sqlc.arg(tenant_score), sqlc.arg(tenant_band), sqlc.arg(tenant_reasons), sqlc.arg(computed_at),
-        sqlc.narg(band_event_day), sqlc.narg(drop_event_day))
+        sqlc.narg(band_event_day), sqlc.narg(drop_event_day), sqlc.narg(published_band))
 ON CONFLICT (tenant_id) DO UPDATE SET
     score = EXCLUDED.score, band = EXCLUDED.band, reasons = EXCLUDED.reasons,
     tenant_score = EXCLUDED.tenant_score, tenant_band = EXCLUDED.tenant_band,
     tenant_reasons = EXCLUDED.tenant_reasons, computed_at = EXCLUDED.computed_at,
     band_event_day = COALESCE(EXCLUDED.band_event_day, platform_tenant_health.band_event_day),
-    drop_event_day = COALESCE(EXCLUDED.drop_event_day, platform_tenant_health.drop_event_day)
+    drop_event_day = COALESCE(EXCLUDED.drop_event_day, platform_tenant_health.drop_event_day),
+    published_band = COALESCE(EXCLUDED.published_band, platform_tenant_health.published_band)
 WHERE platform_tenant_health.account_id = EXCLUDED.account_id;
 
 -- name: UpsertPlatformTenantHealthDay :exec
@@ -49,7 +51,7 @@ LIMIT sqlc.arg(row_limit);
 
 -- name: ListAccountPlatformTenantHealth :many
 -- Every stored score of an account, without reasons.
-SELECT tenant_id::text AS tenant_id, score, band, reasons, computed_at, band_event_day, drop_event_day
+SELECT tenant_id::text AS tenant_id, score, band, reasons, computed_at, band_event_day, drop_event_day, published_band
 FROM platform_tenant_health
 WHERE account_id = sqlc.arg(account_id);
 

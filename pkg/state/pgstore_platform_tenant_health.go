@@ -51,7 +51,8 @@ func (s *PgStore) PlatformTenantHealth(ctx context.Context, accountID, tenantID 
 	h := PlatformTenantHealth{AccountID: issueID(row.AccountID), TenantID: issueID(row.TenantID),
 		Owner:      api.CustomerHealth{Score: int(row.Score), Band: row.Band},
 		Tenant:     api.CustomerHealth{Score: int(row.TenantScore), Band: row.TenantBand},
-		ComputedAt: row.ComputedAt.Time.UTC(), BandEventDay: healthDatePtr(row.BandEventDay), DropEventDay: healthDatePtr(row.DropEventDay)}
+		ComputedAt: row.ComputedAt.Time.UTC(), BandEventDay: healthDatePtr(row.BandEventDay), DropEventDay: healthDatePtr(row.DropEventDay),
+		PublishedBand: row.PublishedBand.String}
 	if err := json.Unmarshal(row.Reasons, &h.Owner.Reasons); err != nil {
 		return PlatformTenantHealth{}, fmt.Errorf("platform tenant health reasons: %w", err)
 	}
@@ -88,6 +89,7 @@ func (s *PgStore) SavePlatformTenantHealth(ctx context.Context, h PlatformTenant
 			Score: int32(h.Owner.Score), Band: h.Owner.Band, Reasons: owner, //nolint:gosec // 0..100
 			TenantScore: int32(h.Tenant.Score), TenantBand: h.Tenant.Band, TenantReasons: tenant, //nolint:gosec // 0..100
 			ComputedAt: issueTime(h.ComputedAt.UTC()), BandEventDay: healthDate(h.BandEventDay), DropEventDay: healthDate(h.DropEventDay),
+			PublishedBand: pgtype.Text{String: h.PublishedBand, Valid: h.PublishedBand != ""},
 		}); err != nil {
 			return fmt.Errorf("save platform tenant health: %w", err)
 		}
@@ -152,7 +154,8 @@ func (s *PgStore) AccountPlatformTenantHealth(ctx context.Context, accountID str
 	for _, r := range rows {
 		h := PlatformTenantHealth{AccountID: accountID, TenantID: r.TenantID,
 			Owner:      api.CustomerHealth{Score: int(r.Score), Band: r.Band},
-			ComputedAt: r.ComputedAt.Time.UTC(), BandEventDay: healthDatePtr(r.BandEventDay), DropEventDay: healthDatePtr(r.DropEventDay)}
+			ComputedAt: r.ComputedAt.Time.UTC(), BandEventDay: healthDatePtr(r.BandEventDay), DropEventDay: healthDatePtr(r.DropEventDay),
+			PublishedBand: r.PublishedBand.String}
 		if err := json.Unmarshal(r.Reasons, &h.Owner.Reasons); err != nil {
 			return nil, fmt.Errorf("platform tenant health reasons: %w", err)
 		}

@@ -10,16 +10,18 @@ import (
 
 // PlatformTenantHealth is one platform tenant's stored health score
 // (ADR-20261220191127 §2): the owner's view (every signal) and the tenant's
-// own view (without negative margin), and the UTC day each event kind last
-// published.
+// own view (without negative margin), the UTC day each event kind last
+// published, and the band the last band event announced (PublishedBand,
+// empty before any; empty on save keeps the stored one).
 type PlatformTenantHealth struct {
-	AccountID    string
-	TenantID     string
-	Owner        api.CustomerHealth
-	Tenant       api.CustomerHealth
-	ComputedAt   time.Time
-	BandEventDay *time.Time
-	DropEventDay *time.Time
+	AccountID     string
+	TenantID      string
+	Owner         api.CustomerHealth
+	Tenant        api.CustomerHealth
+	ComputedAt    time.Time
+	BandEventDay  *time.Time
+	DropEventDay  *time.Time
+	PublishedBand string
 	// Events are published on api.CustomerEventSource in the transaction
 	// that saves h (§3); they are not stored with it.
 	Events []PlatformTenantHealthEvent
@@ -131,6 +133,9 @@ func (m *MemStore) SavePlatformTenantHealth(_ context.Context, h PlatformTenantH
 		}
 		if h.DropEventDay == nil {
 			h.DropEventDay = old.DropEventDay
+		}
+		if h.PublishedBand == "" {
+			h.PublishedBand = old.PublishedBand
 		}
 	}
 	h.ComputedAt = h.ComputedAt.UTC()
