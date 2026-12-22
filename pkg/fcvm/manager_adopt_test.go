@@ -34,6 +34,8 @@ type adoptingVMM struct {
 	files     int
 	owners    []adoptedOwner
 	adoptErr  error
+	// channelErr fails binding a guest's channels.
+	channelErr error
 	// handoffs records adoptRuntimeDriveHandoff calls; handoffErr fails them.
 	handoffs   []adoptedDriveHandoff
 	handoffErr error
@@ -62,6 +64,9 @@ func (v *adoptingVMM) adoptGuestProcess(l Lease, _ resourceProcessIdentity, owne
 	return nil
 }
 func (v *adoptingVMM) prepareRegisteredGuestVsockListeners(_ Lease, origins ...GuestVsockStreamOrigin) error {
+	if v.channelErr != nil {
+		return v.channelErr
+	}
 	v.listeners++
 	v.origins = append(v.origins, origins...)
 	return nil
@@ -140,7 +145,7 @@ func TestAdoptRestartSurvivorsRebuildsAProvenGuest(t *testing.T) {
 	if m.isRestartQuarantined(idLive) || !m.HasInstanceOwnership(idLive) {
 		t.Fatal("adopted guest is still quarantined or unowned")
 	}
-	if len(vmm.adopted) != 1 || vmm.jails != 2 || vmm.listeners != 1 || vmm.resumed != 0 {
+	if len(vmm.adopted) != 1 || vmm.jails != 2 || vmm.listeners != 0 || vmm.resumed != 0 {
 		t.Fatalf("vmm adoption = %+v", vmm)
 	}
 	// The log ring keeps the app's identity, as a booted guest's does.
@@ -458,6 +463,9 @@ func TestAdoptRestartSurvivorsKeepTheWakeIdentity(t *testing.T) {
 	if rep, err := m.adoptClassified(t.Context(), vmm, f.classifier()); err != nil || rep.Adopted != 1 {
 		t.Fatalf("adoption = %+v, %v", rep, err)
 	}
+	if _, _, err := m.OpenAdoptedGuestChannels(t.Context(), []AdoptionVerdict{{Instance: idLive, Adoptable: true}}); err != nil {
+		t.Fatal(err)
+	}
 	inst := m.live[idLive]
 	want := GuestVsockStreamOrigin{AppID: block.Instance.AppID, WakeID: "wake-1", NodeID: "node-1"}
 	if inst == nil || inst.WakeID != want.WakeID || inst.NodeID != want.NodeID || !slices.Equal(vmm.origins, []GuestVsockStreamOrigin{want}) {
@@ -681,5 +689,42 @@ func TestAdoptRestartSurvivorsRebuildsStaticEgress(t *testing.T) {
 	rules := netns.ActiveHostPolicyForRender().StaticEgressRules
 	if len(rules) != 1 || rules[0].CustomerIP != pin || rules[0].PerVMHostIP != f.lease.HostIP {
 		t.Fatalf("adoption render rules = %+v; want the survivor's lease %s sent from %s", rules, f.lease.HostIP, pin)
+	}
+}
+
+// vmmd registers its guest receivers after adoption, so adoption itself must
+// leave the channels alone and the later pass must bind them: on production
+// (2026-12-22) every adopted guest had lost workload identity.
+func TestOpenAdoptedGuestChannelsFollowsAdoption(t *testing.T) {
+	for name, tc := range map[string]struct {
+		channelErr      error
+		opened, refused int
+	}{
+		"bound":        {opened: 1},
+		"bind failure": {channelErr: errors.New("listen: no such directory"), refused: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAdoptionFixture(t)
+			m, vmm := adoptionManager(t, f, f.block())
+			rep, err := m.adoptClassified(t.Context(), vmm, f.classifier())
+			if err != nil || rep.Adopted != 1 || vmm.listeners != 0 {
+				t.Fatalf("adoption = %+v, %v with %d listeners bound before any receiver exists", rep, err, vmm.listeners)
+			}
+			vmm.channelErr = tc.channelErr
+			opened, refused, err := m.OpenAdoptedGuestChannels(t.Context(), rep.Verdicts)
+			if err != nil || opened != tc.opened || refused != tc.refused || vmm.listeners != tc.opened {
+				t.Fatalf("opened %d, refused %d, %d listeners, %v", opened, refused, vmm.listeners, err)
+			}
+			v := rep.Verdicts[0]
+			if tc.channelErr == nil {
+				if !v.Adoptable || m.LiveCount() != 1 {
+					t.Fatalf("verdict = %+v with %d live", v, m.LiveCount())
+				}
+				return
+			}
+			if v.Adoptable || v.Reason != adoptionRefusedAdoptIncomplete || v.AppID == "" || m.LiveCount() != 0 {
+				t.Fatalf("verdict = %+v with %d live; want it refused and destroyed", v, m.LiveCount())
+			}
+		})
 	}
 }
