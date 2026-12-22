@@ -18,6 +18,11 @@ import (
 // revokes the replacement. Every step reaches the owner's webhook as a
 // product.key event (ADR-20261217075549).
 //
+// The key also starts one export, and both key lists then total that key's
+// month (amendment 2): one start, one verified success and its price on the
+// key that started it, zeros on its replacement. Those checks skip on a
+// release whose key lists carry no usage yet.
+//
 // It needs Product Control and Application Auth both released to the journey
 // account: it skips while `gregale feature list` hides application-auth, and
 // when the catalog is refused with 404 unless
@@ -39,16 +44,21 @@ func TestProductControlKeys(t *testing.T) {
 
 	s.step("reserve_app", func(t *testing.T) {
 		tg.ok(t, 2*time.Minute, "deploy", "--name", k.slug, "--create-only", "--app", "--no-require-authn")
+		tg.ok(t, 5*time.Minute, "env", "set", "--app", k.slug, "GREGALE_API_URL="+tg.api, "GREGALE_EXPORT_SCOPE=default", "HOST=0.0.0.0")
 	})
 	s.step("create_database", auth.createDatabase)
 	s.step("create_auth_app", auth.createApp)
 	s.step("publish_catalog", k.publishCatalog)
 	s.step("owner_webhook", k.ownerWebhook)
+	s.step("deploy_operation", k.deployOperation)
 	s.step("sign_up", k.signUpWithWorkspace)
 	s.step("link_customer", k.linkCustomer)
 	s.step("customer_session", k.customerSession)
 	s.step("create_key", k.createKey)
 	s.check("key_calls_product", func(t *testing.T) { k.wantKey(t, k.secret, http.StatusOK) })
+	s.check("new_key_usage_is_zero", k.newKeyUsageIsZero)
+	s.step("key_starts_run", k.keyStartsRun)
+	s.check("key_usage_counts_run", k.keyUsageCountsRun)
 	s.step("rotate_key", k.rotateKey)
 	s.step("customer_revokes_old_key", k.customerRevokes)
 	s.step("owner_revokes_new_key", k.ownerRevokes)
@@ -64,6 +74,116 @@ type productKeysRun struct {
 	cookies                    []*http.Cookie
 	keyID, secret              string
 	nextKeyID, nextSecret      string
+	// runID is the export the first key started.
+	runID string
+}
+
+// productKeyUsage is a listed key's month (ADR-20261216185411 amendment 2).
+type productKeyUsage struct {
+	Period           string `json:"period"`
+	Starts           int64  `json:"starts"`
+	Succeeded        int64  `json:"succeeded"`
+	Units            int64  `json:"units"`
+	AmountMillicents *int64 `json:"amount_millicents"`
+}
+
+// keyUsage reads each key's month from a key list. It skips the check on a
+// release whose lists carry no usage.
+func keyUsage(t *testing.T, raw []byte) map[string]productKeyUsage {
+	t.Helper()
+	var list struct {
+		Keys []struct {
+			ID    string           `json:"id"`
+			Usage *productKeyUsage `json:"usage"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatalf("key list is not JSON: %v", err)
+	}
+	out := map[string]productKeyUsage{}
+	for _, key := range list.Keys {
+		if key.Usage == nil {
+			t.Skip("this release's key lists carry no usage (needs the release with per-key usage totals)")
+		}
+		out[key.ID] = *key.Usage
+	}
+	return out
+}
+
+// customerKeyUsage is the customer's own key list, read with the session.
+func (k *productKeysRun) customerKeyUsage(t *testing.T) map[string]productKeyUsage {
+	t.Helper()
+	r := fetch(http.MethodGet, k.customerURL("/keys"), k.portalHeaders(true))
+	if r.status != http.StatusOK {
+		t.Fatalf("customer key list = %s", k.tg.redact(r.String()))
+	}
+	return keyUsage(t, r.body)
+}
+
+// ownerKeyUsage is the owner's list of the customer's keys.
+func (k *productKeysRun) ownerKeyUsage(t *testing.T) map[string]productKeyUsage {
+	t.Helper()
+	return keyUsage(t, k.tg.ok(t, time.Minute, "product", "customers", "keys", "--app", k.slug, "--tenant", k.tenantID, "--json").stdout)
+}
+
+// deployOperation deploys the Operations HTTP starter the catalog's export
+// feature names.
+func (k *productKeysRun) deployOperation(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "src")
+	k.tg.ok(t, 2*time.Minute, "init", "--template", "customer-operation-export", "--path", dir)
+	k.tg.deployWith(t, k.slug, false, "--path", dir, "--platform-tenant-required")
+}
+
+// newKeyUsageIsZero checks a key that started nothing shows this month's
+// zeros, with the charge visible to the workspace owner.
+func (k *productKeysRun) newKeyUsageIsZero(t *testing.T) {
+	u, ok := k.customerKeyUsage(t)[k.keyID]
+	month := time.Now().UTC().Format("2006-01")
+	if !ok || u.Starts != 0 || u.Succeeded != 0 || u.Units != 0 || u.AmountMillicents == nil || *u.AmountMillicents != 0 {
+		t.Fatalf("new key usage = %+v (listed %v); want zeros with an amount", u, ok)
+	}
+	// The month may turn between the list and this clock read.
+	if u.Period != month && u.Period != time.Now().UTC().Add(-time.Hour).Format("2006-01") {
+		t.Fatalf("new key usage period = %q; want this UTC month %s", u.Period, month)
+	}
+}
+
+// keyStartsRun starts one export with the key and no session: it reads the
+// feature's quote from the product page, as a machine caller must.
+func (k *productKeysRun) keyStartsRun(t *testing.T) {
+	bearer := map[string]string{"Authorization": "Bearer " + k.secret, "Content-Type": "application/json"}
+	page := fetch(http.MethodGet, k.customerURL("/product"), bearer)
+	quote := str(jsonBody(t, page), "quotes.export")
+	if page.status != http.StatusOK || quote == "" {
+		t.Fatalf("product page with a key shows no export quote: %s", k.tg.redact(page.String()))
+	}
+	body, _ := json.Marshal(map[string]any{"feature": "export", "expected_quote": quote, "input": map[string]int{"count": 3}})
+	bearer["Idempotency-Key"] = "journey-" + k.tg.runID + "-key-start"
+	r := send(http.MethodPost, k.customerURL("/start"), bearer, body)
+	if k.runID = str(jsonBody(t, r), "id"); r.status/100 != 2 || k.runID == "" {
+		t.Fatalf("start with a key = %s; want an accepted Operation", k.tg.redact(r.String()))
+	}
+}
+
+// keyUsageCountsRun waits until the customer's and the owner's key lists
+// both show the run on the key that started it: one start, one verified
+// success, charged once.
+func (k *productKeysRun) keyUsageCountsRun(t *testing.T) {
+	if k.runID == "" {
+		t.Skip("the key started no run")
+	}
+	for who, read := range map[string]func(*testing.T) map[string]productKeyUsage{"customer": k.customerKeyUsage, "owner": k.ownerKeyUsage} {
+		eventually(t, "the "+who+" key list shows the key's run", 6*time.Minute, 5*time.Second, func() (bool, string) {
+			u := read(t)[k.keyID]
+			if u.AmountMillicents == nil {
+				t.Fatalf("%s key usage has no amount: %+v", who, u)
+			}
+			if u.Starts > 1 || *u.AmountMillicents > productControlPrice {
+				t.Fatalf("%s key usage counts the run more than once: %+v", who, u)
+			}
+			return u.Starts == 1 && u.Succeeded == 1 && *u.AmountMillicents == productControlPrice, compact(u)
+		})
+	}
 }
 
 // publishCatalog publishes the starter catalog signed in through the
@@ -179,9 +299,10 @@ func (k *productKeysRun) customerSession(t *testing.T) {
 	}
 }
 
-// createKey makes a work:read key in the customer's workspace.
+// createKey makes a key that may read and run work in the customer's
+// workspace.
 func (k *productKeysRun) createKey(t *testing.T) {
-	body, _ := json.Marshal(map[string]any{"name": "journey", "permissions": []string{"work:read"}, "expires_in_days": 1})
+	body, _ := json.Marshal(map[string]any{"name": "journey", "permissions": []string{"work:read", "work:run"}, "expires_in_days": 1})
 	k.keyID, k.secret = k.issued(t, "create key", send(http.MethodPost, k.customerURL("/keys"), k.portalHeaders(true), body))
 }
 
@@ -220,6 +341,15 @@ func (k *productKeysRun) ownerSeesRevoked(t *testing.T) {
 	}
 	if strings.Contains(string(out), k.secret) || strings.Contains(string(out), k.nextSecret) {
 		t.Fatal("the owner key list shows a key secret")
+	}
+	// A revoked key keeps its month, and the run stays on the key that
+	// started it: the replacement started nothing.
+	if k.runID == "" {
+		return
+	}
+	usage := keyUsage(t, out)
+	if old, next := usage[k.keyID], usage[k.nextKeyID]; old.Starts != 1 || next.Starts != 0 || next.AmountMillicents == nil || *next.AmountMillicents != 0 {
+		t.Fatalf("revoked keys' usage = old %+v, replacement %+v; want the run on the old key only", old, next)
 	}
 }
 
