@@ -188,24 +188,37 @@ apply to it.
 
 ## Limits by plan
 
-| | Hobby | Pro | Scale |
-|---|---:|---:|---:|
-| Sessions running at once (shared with agent runs) | 2 | 5 | 20 |
-| Longest session lifetime | 1 h | 4 h | 24 h |
-| Longest command | 5 min | 30 min | 60 min |
-| Command output kept | 1 MiB | 4 MiB | 16 MiB |
-| Ephemeral `/workspace` disk | 2 GB | 4 GB | 10 GB |
-| Persistent sessions | 2 | 10 | 50 |
-| Persistent session RAM | 2 GB | 8 GB | 16 GB |
-| A persistent session pauses after it is idle | 5 min | 10 min | 30 min |
-| Forks per request | 1 | 10 | 100 |
-| Exposed ports per session | 2 | 5 | 10 |
-| Browser actions per session | 200 | 500 | 500 |
-| Saved browser profiles | 5 | 50 | 200 |
-| Free sandbox storage (paused sessions) | 10 GiB | 50 GiB | 250 GiB |
+| | Free | Hobby | Pro | Scale |
+|---|---:|---:|---:|---:|
+| Sessions running at once (shared with agent runs) | 1 | 2 | 5 | 20 |
+| Sessions waiting to start | 2 | 20 | 100 | 1000 |
+| Session RAM | 1 GB | 1 GB | 2 GB | 4 GB |
+| Longest session lifetime | 30 min | 1 h | 4 h | 24 h |
+| Longest command | 5 min | 5 min | 30 min | 60 min |
+| Command output kept | 1 MiB | 1 MiB | 4 MiB | 16 MiB |
+| Ephemeral `/workspace` disk | 1 GB | 2 GB | 4 GB | 10 GB |
+| Persistent sessions | — | 2 | 10 | 50 |
+| Persistent session RAM | — | 2 GB | 8 GB | 16 GB |
+| A persistent session pauses after it is idle | — | 5 min | 10 min | 30 min |
+| Forks per request | — | 1 | 10 | 100 |
+| Exposed ports per session | — | 2 | 5 | 10 |
+| Browser actions per session | — | 200 | 500 | 500 |
+| Saved browser profiles | — | 5 | 50 | 200 |
+| Free sandbox storage (paused sessions) | — | 10 GiB | 50 GiB | 250 GiB |
 
-The Free plan has no sandbox sessions. A request past a limit fails with an
-error that names the limit, the value it saw and a docs link.
+A Free session is a plain one: an ephemeral session from a Gregale preset,
+with the package registries as its network. The browser, the desktop, `web`
+network mode, Docker, brokered credentials, templates, your own images,
+saved workspaces, checkpoints, volumes and persistent sessions start on
+Hobby. Starting a session needs a verified email address.
+
+A Free session's running time counts against the plan's included
+GB-hours, together with your apps. When the month's included GB-hours are
+used up, the account is suspended until the next month or an upgrade: its
+apps are parked and its sessions close with `allowance_exhausted`.
+
+A request past a limit fails with an error that names the limit, the value
+it saw and a docs link.
 
 ## Billing during the beta
 
