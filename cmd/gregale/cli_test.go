@@ -1295,6 +1295,15 @@ func TestMapFailureProblemIncludesWhyAndFix(t *testing.T) {
 	}
 }
 
+// The server's explanation names what this deploy hit; the catalog's general
+// copy replaced it (2026-12-22: "playwright 131 MB" never reached the terminal).
+func TestMapFailureProblemKeepsTheServerExplanation(t *testing.T) {
+	got := mapFailureProblem(&api.Problem{Code: api.CodeAppStartupCrash, Hint: "your app crashed", Why: "it requires SUPABASE_URL", Fix: "set SUPABASE_URL"})
+	if !strings.Contains(got, "it requires SUPABASE_URL") || !strings.Contains(got, "set SUPABASE_URL") || strings.Contains(got, "restart policy") {
+		t.Fatalf("server explanation lost: %q", got)
+	}
+}
+
 // TestRenderAPIError_TTYGatedGlyph locks UX §3.2's interaction with
 // §3.3's three-line contract: the static *APIError.Error() always carries
 // "  → <URL>", but the renderer (renderAPIError) drops the leading "✗"

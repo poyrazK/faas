@@ -165,3 +165,44 @@ func TestMarkPrimeFailedRefinesTheWatchdogTimeout(t *testing.T) {
 		})
 	}
 }
+
+// Production 2026-12-22: most customer deploy failures were an app stopping
+// on an unset variable, and the stored fix never named it.
+func TestMarkPrimeFailedNamesTheMissingVariable(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		app  state.App
+		want string
+	}{
+		"production": {app: state.App{Slug: "shop"}, want: "gregale env set --app shop SUPABASE_URL=<value>"},
+		"preview":    {app: state.App{Slug: "pr-7-shop", PreviewOfSlug: "shop", PreviewPrNumber: 7}, want: "gregale env set --app shop --env pr-preview SUPABASE_URL=<value>"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := state.NewMemStore()
+			account, err := store.CreateAccount(ctx, name+"@prime.test", api.PlanScale)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.app.AccountID, tc.app.Type, tc.app.Status = account.ID, state.AppTypeApp, state.AppActive
+			tc.app.RAMMB, tc.app.MaxConcurrency, tc.app.IdleTimeoutS = 512, 1, 60
+			app, err := store.CreateApp(ctx, tc.app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage, ImageDigest: "sha256:env", Status: state.DeploySnapshotting})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := sched.XNewEngine(t, store, &sched.FakeVMM{}, &sched.FakeNotifier{}, "1.10.0")
+			e.MarkPrimeFailed(ctx, dep.ID, api.NewProblem(422, api.CodeAppStartupCrash, "app exited during startup",
+				"workload stopped during startup (guest g exited before becoming ready): RuntimeError: SUPABASE_URL is required in production"))
+			got, err := store.DeploymentByID(ctx, dep.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.ErrorCode != api.CodeAppStartupCrash || !strings.Contains(got.ErrorWhy, "SUPABASE_URL") || !strings.Contains(got.ErrorFix, tc.want) {
+				t.Fatalf("code %q why %q fix %q, want %q", got.ErrorCode, got.ErrorWhy, got.ErrorFix, tc.want)
+			}
+		})
+	}
+}

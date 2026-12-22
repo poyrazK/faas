@@ -9576,7 +9576,9 @@ func renderDeployFailure(d api.DeploymentResponse) int {
 			PrintFail(osStderr, "%s", lifted)
 			// A process that exited 0 did not crash: it finished. Say so,
 			// since the catalog copy above reads as a crash.
-			if d.ErrorCode == api.CodeAppStartupCrash && strings.Contains(d.Error, api.StartupCleanExitMarker) {
+			cause, _ := whycopy.StartupCrashCause(whycopy.StartupCrash{Output: d.Error})
+			causeShown := cause != "" && cause == d.ErrorWhy
+			if !causeShown && d.ErrorCode == api.CodeAppStartupCrash && strings.Contains(d.Error, api.StartupCleanExitMarker) {
 				_, _ = fmt.Fprintln(osStderr, "  your start command exited with status 0: it ran to completion instead of serving.\n  Start a long-running server in the foreground that listens on $PORT (a Dockerfile needs a CMD or ENTRYPOINT that does).")
 			}
 			// The catalog copy says the crash output "is in the error
@@ -9589,7 +9591,7 @@ func renderDeployFailure(d api.DeploymentResponse) int {
 					_, _ = fmt.Fprintf(osStderr, "    %s\n", line)
 				}
 			}
-			if hint := startupCrashCauseHint(d.ErrorCode, d.Error); hint != "" {
+			if hint := startupCrashCauseHint(d.ErrorCode, d.Error); hint != "" && !causeShown {
 				_, _ = fmt.Fprintf(osStderr, "  %s\n", hint)
 			}
 			if d.Error == "infra" {
@@ -9774,7 +9776,12 @@ func mapFailureProblem(p *api.Problem) string {
 	if p == nil || p.Code == "" {
 		return ""
 	}
-	_ = whycopy.Decorate(p, p.Code, nil)
+	// The server explains this failure with what it saw (the variable the app
+	// stopped on, the largest parts of an oversized layer); the catalog's
+	// general copy only stands in when a row has none.
+	if p.Why == "" && p.Fix == "" {
+		_ = whycopy.Decorate(p, p.Code, nil)
+	}
 	if p.Hint == "" {
 		return ""
 	}

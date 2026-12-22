@@ -360,6 +360,21 @@ type awsS3ArtifactStore struct {
 	client *s3.Client
 }
 
+// s3PartMaxAttempts is how often one part of a multipart upload is tried. A
+// part is held in memory and sending it again replaces it, so retrying costs
+// little, while giving up fails a deployment whose build already succeeded:
+// production lost one to three RequestTimeout answers on a single part
+// (2026-12-21). The SDK backs off up to 20 s between attempts.
+const s3PartMaxAttempts = 8
+
+// IsBackendError reports whether err is an object store's refusal or failure
+// of a request, as opposed to a problem with the artifact itself. Its text
+// names buckets, hosts and request IDs, which are not for customers.
+func IsBackendError(err error) bool {
+	var operation *smithy.OperationError
+	return errors.As(err, &operation) && operation.Service() == s3.ServiceID
+}
+
 func normalizeS3Error(err error) error {
 	if err == nil {
 		return nil
@@ -449,7 +464,7 @@ func (s *awsS3ArtifactStore) Put(ctx context.Context, bucket, key string, body i
 			Body:          bytes.NewReader(data),
 			ContentLength: aws.Int64(int64(len(data))),
 			ContentMD5:    contentMD5(data),
-		})
+		}, func(o *s3.Options) { o.RetryMaxAttempts = s3PartMaxAttempts })
 		if upErr != nil {
 			return "", normalizeS3Error(upErr)
 		}

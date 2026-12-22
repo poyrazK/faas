@@ -97,7 +97,7 @@ var catalog = map[string]Render{
 		Title: "No process listening on $PORT",
 		Hint:  "your app isn't accepting traffic on the port we expect",
 		Why:   "the wake readiness probe found no listener on $PORT after the wake timeout — either nothing is bound, or your listener bound to a different port/address",
-		Fix:   "• make sure your app listens on process.env.PORT\n• if your app must use a fixed port, declare it: hosting.port in gregale.yaml\n• if you bind manually, bind to 0.0.0.0 not 127.0.0.1\n• run `gregale doctor` to scan your source for bind issues",
+		Fix:   "• make sure your app listens on process.env.PORT\n• if your app must use a fixed port, declare it: hosting.port in gregale.yaml\n• if you bind manually, bind to 0.0.0.0 not 127.0.0.1\n• a bot or queue consumer that serves no HTTP is a worker: set `execution_mode: worker` in gregale.yaml (Hobby plan and up)\n• run `gregale doctor` to scan your source for bind issues",
 		Observed: func(observed any) (why, fix string) {
 			if observed == nil {
 				return "", ""
@@ -215,7 +215,19 @@ var catalog = map[string]Render{
 		Title: "Application exited during startup",
 		Hint:  "your app crashed before it became ready",
 		Why:   "your app's process exited before it accepted traffic, after any restarts its restart policy allows",
-		Fix:   "• read what it printed with the logs command in the detail (`gregale logs <slug> --since 30m`); the build log does not have it\n• run the start command locally with the same environment to reproduce\n• check that every required env var and secret is set (`gregale secrets list --app <slug>`)",
+		Fix:   "• read what it printed with the logs command in the detail (`gregale logs <slug> --since 30m`); the build log does not have it\n• run the start command locally with the same environment to reproduce\n• check that every required env var and secret is set (`gregale env list --app <slug>`)",
+		Observed: func(observed any) (why, fix string) {
+			crash, ok := observed.(StartupCrash)
+			if !ok {
+				return "", ""
+			}
+			return StartupCrashCause(crash)
+		},
+	},
+	api.CodeDeployFailed: {
+		Hint: "Gregale could not finish preparing this deployment",
+		Why:  "a step after the source was accepted failed, before the new release took traffic; the error message names the step",
+		Fix:  "• if the message names something in your image or configuration, fix it and deploy again\n• otherwise deploy again; nothing was changed on the release that is serving\n• if it repeats, contact support with the deployment id",
 	},
 	api.CodeFunctionInitFailed: {
 		Title: "Function init failed",
@@ -467,6 +479,18 @@ func Decorate(p *api.Problem, code string, observed any) *api.Problem {
 	// Runnable commands and retryability come with the prose; a caller that
 	// knows the app fills placeholders with Complete (ADR-20261123230000).
 	return Complete(p, Values{})
+}
+
+// Explain returns the hint, why and fix to store with a failed deployment.
+// Prose the caller already chose is kept; a caller with none gets the
+// catalog's for code, so no writer can leave a coded failure unexplained.
+// Placeholders v knows are filled either way.
+func Explain(code, detail, hint, why, fix string, v Values) (string, string, string) {
+	if hint == "" && why == "" && fix == "" {
+		p := Decorate(&api.Problem{Code: code, Detail: detail}, code, nil)
+		hint, why, fix = p.Hint, p.Why, p.Fix
+	}
+	return Fill(hint, v), Fill(why, v), Fill(fix, v)
 }
 
 // Lookup returns the catalog row for code (used by tests + the

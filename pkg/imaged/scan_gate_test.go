@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/smithy-go"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -179,6 +181,37 @@ func TestMarkDeployFailedCodes(t *testing.T) {
 				t.Fatalf("ErrorCode = %q, want %q", got.ErrorCode, tt.want)
 			}
 		})
+	}
+}
+
+// An object store's own error names internal keys, hosts and request IDs;
+// production showed one to a customer on 2026-12-21.
+func TestMarkDeployFailedKeepsStorageInternalsOut(t *testing.T) {
+	ctx := context.Background()
+	store := state.NewMemStore()
+	acct, err := store.CreateAccount(ctx, "storage@example.com", "hobby")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "storage"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, ImageDigest: "sha256:storage"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := &smithy.OperationError{ServiceID: "S3", OperationName: "UploadPart", Err: errors.New("HostID: tx-internal")}
+	h := &Handler{store: store}
+	if err := h.markDeployFailed(ctx, dep.ID, fmt.Errorf("rootfs: publish: %w", refused), "build app layer"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.DeploymentByID(ctx, dep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ErrorCode != api.CodeDeployFailed || got.Error != artifactStorageFailedDetail || !strings.Contains(got.ErrorFix, "deploy again") {
+		t.Fatalf("code %q error %q fix %q", got.ErrorCode, got.Error, got.ErrorFix)
 	}
 }
 

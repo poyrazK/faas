@@ -7699,12 +7699,19 @@ func (e *Engine) markPrimeFailed(ctx context.Context, deploymentID string, cause
 	if isServiceConflict {
 		observed = serviceConflict
 	}
-	_ = whycopy.Decorate(problem, code, observed)
 	// The fix names this app and deployment, not <slug> (ADR-20261123230000).
 	values := whycopy.Values{Deployment: deploymentID}
+	crash := whycopy.StartupCrash{Output: cause.Error()}
 	if app, appErr := e.store.AppByID(markCtx, dep.AppID); appErr == nil {
 		values.App = app.Slug
+		if state.IsPRPreviewApp(app) {
+			crash.PreviewParent = app.PreviewOfSlug
+		}
 	}
+	if code == api.CodeAppStartupCrash {
+		observed = crash
+	}
+	_ = whycopy.Decorate(problem, code, observed)
 	_ = whycopy.Complete(problem, values)
 
 	message := "snapshot prime failed: " + cause.Error()
