@@ -33,7 +33,7 @@ The live view (ADR-20261128180713 §1) already turns the active tab into a strea
 
 ### 3. Privacy
 
-- **Pause while a person holds control.** While the live view's control lease is held (ADR-20261128180713 §1), `gregale-browser` writes no frames; the timeline gets `paused` (reason `human_control`) and `resumed` when control is handed back. A person typing a password or a 2FA code is never recorded. Watching in `view` mode does not pause it.
+- **Pause while a person holds control.** While the live view's control lease is held (ADR-20261128180713 §1), `gregale-browser` writes no frames; the timeline gets `paused` (reason `human_control`) and `resumed` when control is handed back. A person typing a password or a 2FA code is never recorded. Card details they leave in a payment form are drawn as dots in the frames after the hand-back (ADR-20261128180713 §4). Watching in `view` mode does not pause it.
 - **Not sealed with a key of its own.** A recording is page content, not a credential: it is stored like screenshots (ADR-20261117065818 §5), in the artifact store under the account's prefix, served only by apid to the account's own credentials, with the storage provider's encryption at rest. Open question 1 asks whether that is enough.
 - **Who can read it.** The read surface with MFA where the account requires it, as for screenshots. A session opened by `gregale_browser` is the thread's own; its recording is readable by the account, not by other threads.
 

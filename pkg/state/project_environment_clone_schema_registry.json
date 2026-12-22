@@ -24262,6 +24262,7 @@
       "job_id",
       "node_id",
       "opened_at",
+      "postgres_database_task_id",
       "via"
     ],
     "kind": "operational"

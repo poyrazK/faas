@@ -578,6 +578,7 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/sandbox-tools/{name}/versions/{n}":  true,
 	"PUT /v1/sandbox-tools/{name}/price":            true,
 	"POST /v1/sandbox-tools/{name}/calls":           true,
+	"GET /v1/sandbox-tools/{name}/calls":            true,
 	"GET /v1/sandbox-tools/{name}/calls/{id}":       true,
 	"POST /v1/sandbox-tools/{name}/grants":          true,
 	"GET /v1/sandbox-tools/{name}/grants":           true,

@@ -34,6 +34,9 @@ func (m *MemStore) workerGraphAdmissionLocked(appID, deploymentID string) error 
 	if m.pinnedProjectWorkerLocked(appID, deploymentID) {
 		return nil
 	}
+	if dep.Scope == "production" && dep.TrafficPercent > 0 && m.outsideProductionReleaseLocked(appID) {
+		return nil
+	}
 	if attempt, ok := m.releaseWorkerCandidates[deploymentID]; ok {
 		entry := m.projectSubmissions[app.AccountID+"\x00"+attempt]
 		var receipt apiReceiptForWorkerHold

@@ -133443,7 +133443,7 @@ components:
 
     UnfinishedWork:
       type: object
-      description: Deploy flows left in progress.
+      description: Deploy flows left in progress, and the approvals, schedules and promotions they wait on.
       required: [items]
       properties:
         items:
@@ -133460,11 +133460,16 @@ components:
       properties:
         kind:
           type: string
-          enum: [first_git_preview, release]
+          enum: [first_git_preview, release, release_approval, environment_promotion, agent_approval, scheduled_release]
           description: The flow. New kinds may be added; skip unknown ones.
         operation_id:
           type: string
           description: First Git preview operation to continue.
+        id:
+          type: string
+          description: The agent approval request, release schedule or environment promotion the item names.
+        project: {type: string, description: Project slug of an environment promotion.}
+        environment: {type: string, description: Target environment of an environment promotion.}
         deployment_id: {type: string}
         app: {type: string, description: Slug of the app the flow deploys.}
         status: {type: string, description: The flow's own status.}
@@ -133478,9 +133483,13 @@ components:
       properties:
         action:
           type: string
-          enum: [review, apply, verify, stage_production, activate_production, promote, wait, inspect]
-          description: Clients map the action to their own command or tool. New actions may be added; treat unknown ones as inspect.
+          enum: [review, apply, verify, stage_production, activate_production, promote, wait, inspect, approve]
+          description: Clients map the action to their own command or tool. New actions may be added; treat unknown ones as inspect. A person gives an approve decision on the page in url.
         label: {type: string}
+        url:
+          type: string
+          format: uri
+          description: Page where a person takes the step, such as an approval page.
         arguments:
           type: object
           additionalProperties: {type: boolean}
@@ -163042,6 +163051,7 @@ components:
       required: [scope, key, secret_class, created_at, updated_at, delivery_version, delivery_status]
       properties:
         value_changed_at: { type: string, format: date-time }
+        synced_by: { type: string, description: "Source of the provider sync that owns this key in this scope, such as doppler:shop/prd. Absent for a key set by hand." }
         scope:
           type: string
           pattern: '^([a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?|__all__)$'

@@ -2846,6 +2846,7 @@ func createAppIfUnderQuotaTx(ctx context.Context, tx pgx.Tx, app App, limits api
 		if pendingMember, err = validateProjectAppCreateTx(ctx, tx, app); err != nil {
 			return App{}, err
 		}
+		app.Manifest.AddedToProject = true
 	}
 	limits, personal, err := resolveAppQuotaTx(ctx, tx, &app, limits)
 	if err != nil {

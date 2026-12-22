@@ -194,3 +194,72 @@ func TestCloseAccountSandboxes(t *testing.T) {
 		t.Fatalf("paused session = %s %q, want closed by the operator", got.State, got.OutcomeCode)
 	}
 }
+
+// adr: 20261214155209 amendment 1, decision 2 — an account suspended for a
+// used-up Free allowance has its queued sessions closed, its running ones
+// asked to close, and its running persistent ones asked to pause; paused
+// sessions stay.
+func TestStopAccountSandboxesForAllowance(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	// One running session that keeps nothing and one persistent.
+	running := map[string]agents.Sandbox{}
+	for _, kind := range []string{"ephemeral", "persistent"} {
+		sb := admitSandbox(t, s, agents.SandboxAdmission{})
+		tok := "tok-" + sb.ID
+		if claim, found, err := s.ClaimSandbox(ctx, "agentd", tok, ttl, maxLive(5)); err != nil || !found || claim.ID != sb.ID {
+			t.Fatalf("claim = %+v, %v, %v", claim, found, err)
+		}
+		if err := s.MarkSandboxReady(ctx, sb.ID, tok, "node-a", "vm"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET kind=$2 WHERE id=$1`, sb.ID, kind); err != nil {
+			t.Fatal(err)
+		}
+		running[kind] = sb
+	}
+	live, kept := running["ephemeral"], running["persistent"]
+	queued := admitSandbox(t, s, agents.SandboxAdmission{})
+	paused := admitSandbox(t, s, agents.SandboxAdmission{})
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='paused', kind='persistent', paused_at=now() WHERE id=$1`, paused.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := s.FreeQuotaSuspendedAccountsWithRunningSandboxes(ctx, 10); err != nil || len(got) != 0 {
+		t.Fatalf("active account listed: %v, %v", got, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET status='suspended', suspended_reason='free_quota' WHERE id=$1`, account); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.FreeQuotaSuspendedAccountsWithRunningSandboxes(ctx, 10); err != nil || len(got) != 1 || got[0] != account {
+		t.Fatalf("suspended accounts = %v, %v; want the account", got, err)
+	}
+	if refs, err := s.StopAccountSandboxesForAllowance(ctx, "not-a-uuid", "stopped"); err != nil || len(refs) != 0 {
+		t.Fatalf("bad id = %+v, %v", refs, err)
+	}
+	refs, err := s.StopAccountSandboxesForAllowance(ctx, account, "allowance used up")
+	if err != nil || len(refs) != 3 {
+		t.Fatalf("stopped = %+v, %v; want the queued, running and persistent sessions", refs, err)
+	}
+	if got, _ := s.Sandbox(ctx, account, queued.ID); got.State != agents.SandboxClosed || got.OutcomeCode != agents.SandboxOutcomeAllowanceExhausted {
+		t.Fatalf("queued session = %s %q, want closed for the allowance", got.State, got.OutcomeCode)
+	}
+	if lease, err := s.RenewSandbox(ctx, live.ID, "tok-"+live.ID, ttl, time.Now()); err != nil || !lease.CloseRequested ||
+		lease.CloseCode != agents.SandboxOutcomeAllowanceExhausted {
+		t.Fatalf("renew = %+v, %v; want the close requested for the allowance", lease, err)
+	}
+	var pauseAsked, closeAsked bool
+	if err := pool.QueryRow(ctx, `SELECT pause_requested_at IS NOT NULL, close_requested_at IS NOT NULL FROM sandbox_sessions WHERE id=$1`,
+		kept.ID).Scan(&pauseAsked, &closeAsked); err != nil || !pauseAsked || closeAsked {
+		t.Fatalf("persistent session pause asked %v, close asked %v, %v; want a pause and no close", pauseAsked, closeAsked, err)
+	}
+	if got, _ := s.Sandbox(ctx, account, paused.ID); got.State != agents.SandboxPaused || got.CloseRequestedAt != nil {
+		t.Fatalf("paused session = %s, close requested %v; want it left paused", got.State, got.CloseRequestedAt)
+	}
+	if got, err := s.FreeQuotaSuspendedAccountsWithRunningSandboxes(ctx, 10); err != nil || len(got) != 0 {
+		t.Fatalf("after the stop = %v, %v; want nothing left to stop", got, err)
+	}
+	if again, err := s.StopAccountSandboxesForAllowance(ctx, account, "again"); err != nil || len(again) != 0 {
+		t.Fatalf("second stop = %+v, %v; want nothing left", again, err)
+	}
+}
