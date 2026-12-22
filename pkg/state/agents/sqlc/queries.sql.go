@@ -1202,6 +1202,41 @@ func (q *Queries) AgentWorkspaceCheckpoints(ctx context.Context, db DBTX, arg Ag
 	return items, nil
 }
 
+const appendAgentRunOutputEvent = `-- name: AppendAgentRunOutputEvent :execrows
+
+WITH held AS MATERIALIZED (
+ SELECT r.id, r.account_id FROM agent_runs r
+  WHERE r.id=$3::text::uuid AND r.account_id=$4::text::uuid
+    AND r.lease_token=$5::text AND r.state='running'
+  FOR SHARE)
+SELECT append_agent_run_event(held.id, held.account_id, 'output', $1::jsonb, $2::bigint) FROM held
+`
+
+type AppendAgentRunOutputEventParams struct {
+	Data       []byte
+	MaxEvents  int64
+	RunID      string
+	AccountID  string
+	LeaseToken string
+}
+
+// Run timelines (ADR-20261222121500).
+// Only the replica holding the run's lease records its output. The lock
+// keeps the event ahead of the run's end.
+func (q *Queries) AppendAgentRunOutputEvent(ctx context.Context, db DBTX, arg AppendAgentRunOutputEventParams) (int64, error) {
+	result, err := db.Exec(ctx, appendAgentRunOutputEvent,
+		arg.Data,
+		arg.MaxEvents,
+		arg.RunID,
+		arg.AccountID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const attachSandboxCheckpointVolumes = `-- name: AttachSandboxCheckpointVolumes :execrows
 INSERT INTO sandbox_session_volume_attachments (session_id, volume_id, account_id, mode, version_id, mount_path, position)
 SELECT $1::text::uuid, c.volume_id, c.account_id, 'ro', c.version_id, c.mount_path, c.position
@@ -6066,6 +6101,23 @@ func (q *Queries) GetAgentRunDeliveryPlan(ctx context.Context, db DBTX, arg GetA
 	return i, err
 }
 
+const getAgentRunEventsDropped = `-- name: GetAgentRunEventsDropped :one
+SELECT dropped FROM agent_run_timelines
+ WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid
+`
+
+type GetAgentRunEventsDroppedParams struct {
+	RunID     string
+	AccountID string
+}
+
+func (q *Queries) GetAgentRunEventsDropped(ctx context.Context, db DBTX, arg GetAgentRunEventsDroppedParams) (int64, error) {
+	row := db.QueryRow(ctx, getAgentRunEventsDropped, arg.RunID, arg.AccountID)
+	var dropped int64
+	err := row.Scan(&dropped)
+	return dropped, err
+}
+
 const getAgentRunOutputs = `-- name: GetAgentRunOutputs :one
 SELECT result, files, log_tail, log_truncated FROM agent_run_outputs
  WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid
@@ -6091,6 +6143,47 @@ func (q *Queries) GetAgentRunOutputs(ctx context.Context, db DBTX, arg GetAgentR
 		&i.Files,
 		&i.LogTail,
 		&i.LogTruncated,
+	)
+	return i, err
+}
+
+const getAgentRunTotals = `-- name: GetAgentRunTotals :one
+SELECT coalesce(s.spent_millicents, 0)::bigint AS spent_millicents, coalesce(s.calls, 0)::bigint AS model_calls,
+  coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents, coalesce(c.tool_calls, 0)::integer AS tool_calls,
+  coalesce(c.refused_calls, 0)::integer AS refused_calls, r.boot_ms, u.peak_private_mb
+  FROM agent_runs r
+  LEFT JOIN agent_run_ai_spend s ON s.run_id=r.id
+  LEFT JOIN agent_run_capability_summaries c ON c.run_id=r.id
+  LEFT JOIN agent_run_usage u ON u.run_id=r.id
+ WHERE r.id=$1::text::uuid AND r.account_id=$2::text::uuid
+`
+
+type GetAgentRunTotalsParams struct {
+	RunID     string
+	AccountID string
+}
+
+type GetAgentRunTotalsRow struct {
+	SpentMillicents  int64
+	ModelCalls       int64
+	BudgetMillicents int64
+	ToolCalls        int32
+	RefusedCalls     int32
+	BootMs           pgtype.Int4
+	PeakPrivateMb    pgtype.Int8
+}
+
+func (q *Queries) GetAgentRunTotals(ctx context.Context, db DBTX, arg GetAgentRunTotalsParams) (GetAgentRunTotalsRow, error) {
+	row := db.QueryRow(ctx, getAgentRunTotals, arg.RunID, arg.AccountID)
+	var i GetAgentRunTotalsRow
+	err := row.Scan(
+		&i.SpentMillicents,
+		&i.ModelCalls,
+		&i.BudgetMillicents,
+		&i.ToolCalls,
+		&i.RefusedCalls,
+		&i.BootMs,
+		&i.PeakPrivateMb,
 	)
 	return i, err
 }
@@ -10128,6 +10221,58 @@ func (q *Queries) ListAgentRunDeliveries(ctx context.Context, db DBTX, arg ListA
 			&i.OutcomeMessage,
 			&i.BodyTruncated,
 			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentRunEvents = `-- name: ListAgentRunEvents :many
+SELECT e.seq, e.type, e.data, e.created_at
+  FROM agent_run_events e JOIN agent_run_timelines t ON t.run_id=e.run_id
+ WHERE e.run_id=$1::text::uuid AND t.account_id=$2::text::uuid
+   AND e.seq > $3::bigint
+ ORDER BY e.seq LIMIT $4::integer
+`
+
+type ListAgentRunEventsParams struct {
+	RunID     string
+	AccountID string
+	AfterSeq  int64
+	MaxRows   int32
+}
+
+type ListAgentRunEventsRow struct {
+	Seq       int64
+	Type      string
+	Data      []byte
+	CreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListAgentRunEvents(ctx context.Context, db DBTX, arg ListAgentRunEventsParams) ([]ListAgentRunEventsRow, error) {
+	rows, err := db.Query(ctx, listAgentRunEvents,
+		arg.RunID,
+		arg.AccountID,
+		arg.AfterSeq,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentRunEventsRow{}
+	for rows.Next() {
+		var i ListAgentRunEventsRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.Type,
+			&i.Data,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -14649,6 +14794,58 @@ func (q *Queries) PromoteSandboxJobDefinition(ctx context.Context, db DBTX, arg 
 		arg.Name,
 		arg.Revision,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const pruneAgentRunEvents = `-- name: PruneAgentRunEvents :execrows
+DELETE FROM agent_run_events WHERE (run_id, seq) IN (
+ SELECT e.run_id, e.seq FROM agent_run_timelines t JOIN accounts a ON a.id=t.account_id
+   JOIN agent_run_events e ON e.run_id=t.run_id
+  WHERE t.finished_at < now() - interval '1 day'
+    AND t.finished_at < now() - make_interval(days=>greatest(1,
+      coalesce(($1::integer[])[array_position($2::text[], a.plan)], 1)))
+  ORDER BY t.finished_at, e.run_id, e.seq LIMIT $3::integer)
+`
+
+type PruneAgentRunEventsParams struct {
+	RetentionDays []int32
+	Plans         []string
+	MaxRows       int32
+}
+
+// A plan without a retention (an account that downgraded) keeps a day, so a
+// reader still sees the run end. Bounded by events: one run may hold
+// thousands.
+func (q *Queries) PruneAgentRunEvents(ctx context.Context, db DBTX, arg PruneAgentRunEventsParams) (int64, error) {
+	result, err := db.Exec(ctx, pruneAgentRunEvents, arg.RetentionDays, arg.Plans, arg.MaxRows)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const pruneAgentRunTimelines = `-- name: PruneAgentRunTimelines :execrows
+DELETE FROM agent_run_timelines WHERE run_id IN (
+ SELECT t.run_id FROM agent_run_timelines t JOIN accounts a ON a.id=t.account_id
+  WHERE t.finished_at < now() - interval '1 day'
+    AND t.finished_at < now() - make_interval(days=>greatest(1,
+      coalesce(($1::integer[])[array_position($2::text[], a.plan)], 1)))
+    AND NOT EXISTS (SELECT 1 FROM agent_run_events e WHERE e.run_id=t.run_id)
+  ORDER BY t.finished_at LIMIT $3::integer)
+`
+
+type PruneAgentRunTimelinesParams struct {
+	RetentionDays []int32
+	Plans         []string
+	MaxRows       int32
+}
+
+// Only timelines with no events left, so the cascade has nothing to delete.
+func (q *Queries) PruneAgentRunTimelines(ctx context.Context, db DBTX, arg PruneAgentRunTimelinesParams) (int64, error) {
+	result, err := db.Exec(ctx, pruneAgentRunTimelines, arg.RetentionDays, arg.Plans, arg.MaxRows)
 	if err != nil {
 		return 0, err
 	}
@@ -20594,6 +20791,18 @@ SELECT pg_try_advisory_xact_lock(hashtextextended('agent-runs:' || $1::text, 0))
 // an apid transaction that holds it and wants a run row cannot deadlock.
 func (q *Queries) TryLockAccountAgents(ctx context.Context, db DBTX, accountID string) (bool, error) {
 	row := db.QueryRow(ctx, tryLockAccountAgents, accountID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const tryLockAgentRunTimelinePrune = `-- name: TryLockAgentRunTimelinePrune :one
+SELECT pg_try_advisory_xact_lock(hashtextextended('agent-run-timeline-prune', 0))::boolean
+`
+
+// One replica prunes at a time.
+func (q *Queries) TryLockAgentRunTimelinePrune(ctx context.Context, db DBTX) (bool, error) {
+	row := db.QueryRow(ctx, tryLockAgentRunTimelinePrune)
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
