@@ -2,7 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -217,6 +219,62 @@ type SandboxToolCall struct {
 	Charged         bool  `json:"charged,omitempty"`
 }
 
+// SandboxToolCallerOwner is the caller kind of the owner's own calls; a
+// grantee's calls have its grant's kind.
+const SandboxToolCallerOwner = "owner"
+
+// SandboxToolCallerSelf is the caller filter that picks the owner's own
+// calls. It is shorter than any org slug (MinOrgSlugLen).
+const SandboxToolCallerSelf = "me"
+
+// ListSandboxToolCallsQuery filters GET /v1/sandbox-tools/{name}/calls.
+// Caller is a grantee's email or org slug, or SandboxToolCallerSelf. Cursor
+// is the previous page's NextCursor.
+type ListSandboxToolCallsQuery struct {
+	Caller string
+	State  string
+	Limit  int
+	Cursor string
+}
+
+// SandboxToolCallSummary is one call in its tool's history. Read the call
+// itself for its result and files.
+type SandboxToolCallSummary struct {
+	ID              string             `json:"id"`
+	Version         int                `json:"version"`
+	State           string             `json:"state"`
+	Caller          SandboxToolGrantee `json:"caller"`
+	ExitCode        *int               `json:"exit_code,omitempty"`
+	Error           *SandboxToolError  `json:"error,omitempty"`
+	CreatedAt       time.Time          `json:"created_at"`
+	StartedAt       *time.Time         `json:"started_at,omitempty"`
+	FinishedAt      *time.Time         `json:"finished_at,omitempty"`
+	DurationMS      int64              `json:"duration_ms,omitempty"`
+	PriceMillicents int64              `json:"price_millicents,omitempty"`
+	Charged         bool               `json:"charged,omitempty"`
+}
+
+// SandboxToolCallTotals adds up a tool's calls of the last RetentionDays,
+// in every state. ChargedMillicents is what grantees owe for them.
+type SandboxToolCallTotals struct {
+	Calls             int64 `json:"calls"`
+	Succeeded         int64 `json:"succeeded"`
+	Failed            int64 `json:"failed"`
+	Active            int64 `json:"active"`
+	AverageDurationMS int64 `json:"average_duration_ms"`
+	ChargedMillicents int64 `json:"charged_millicents"`
+	RetentionDays     int   `json:"retention_days"`
+}
+
+// ListSandboxToolCallsResponse is GET /v1/sandbox-tools/{name}/calls: the
+// tool's calls, newest first, and on the first page the totals of every
+// call the caller filter picks.
+type ListSandboxToolCallsResponse struct {
+	Calls      []SandboxToolCallSummary `json:"calls"`
+	Totals     *SandboxToolCallTotals   `json:"totals,omitempty"`
+	NextCursor string                   `json:"next_cursor,omitempty"`
+}
+
 // Done reports a call that will not change again.
 func (c SandboxToolCall) Done() bool {
 	return c.State == SandboxToolCallSucceeded || c.State == SandboxToolCallFailed
@@ -255,6 +313,23 @@ type GrantSandboxToolRequest struct {
 	// PriceMillicents, when set, replaces the version's per-call price for
 	// this grantee (USD millicents; 0 makes the grantee's calls free).
 	PriceMillicents *int64 `json:"price_millicents,omitempty"`
+}
+
+// Terms are the grant's set fields as query parameters. The page where a
+// person approves an agent's request shows its URL, not its body, so an
+// agent's grant repeats the body's terms there (ADR-20261218142233
+// amendment 3); apid refuses one whose URL and body differ.
+func (r GrantSandboxToolRequest) Terms() url.Values {
+	v := url.Values{"grantee": {r.Grantee}, "calls_per_day": {strconv.Itoa(r.CallsPerDay)}}
+	for key, n := range map[string]int{"min_version": r.MinVersion, "max_version": r.MaxVersion, "expires_in_days": r.ExpiresInDays} {
+		if n != 0 {
+			v.Set(key, strconv.Itoa(n))
+		}
+	}
+	if r.PriceMillicents != nil {
+		v.Set("price_millicents", strconv.FormatInt(*r.PriceMillicents, 10))
+	}
+	return v
 }
 
 // SetSandboxToolPriceRequest is PUT /v1/sandbox-tools/{name}/price: set

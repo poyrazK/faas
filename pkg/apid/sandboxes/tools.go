@@ -42,6 +42,8 @@ type ToolStore interface {
 	CreateSandboxToolCall(ctx context.Context, a agentstore.SandboxToolCallCreate) (agentstore.SandboxToolCall, bool, error)
 	SandboxToolCallByKey(ctx context.Context, callerAccountID, key string) (agentstore.SandboxToolCall, error)
 	SandboxToolCall(ctx context.Context, accountID, id string) (agentstore.SandboxToolCall, error)
+	SandboxToolCalls(ctx context.Context, q agentstore.SandboxToolCallQuery) ([]agentstore.SandboxToolCallRecord, error)
+	SandboxToolCallTotals(ctx context.Context, q agentstore.SandboxToolCallQuery) (agentstore.SandboxToolCallTotals, error)
 	ClaimSandboxToolCall(ctx context.Context) (agentstore.SandboxToolCall, error)
 	SaveSandboxToolCall(ctx context.Context, c agentstore.SandboxToolCall, delay time.Duration, release bool) error
 	RenewSandboxToolCallLease(ctx context.Context, id, token string) error
