@@ -42,6 +42,19 @@ func deploymentFailureDiagnostic(v string) string {
 	return v
 }
 
+// deploymentFailureFix is fix's leading steps that fit a diagnostic. The
+// first step is the one to try first, so an email that has no room for all
+// of them keeps it instead of saying nothing.
+func deploymentFailureFix(fix string) string {
+	steps := strings.Split(strings.TrimSpace(fix), "\n")
+	for n := len(steps); n > 0; n-- {
+		if v := deploymentFailureDiagnostic(strings.Join(steps[:n], "\n")); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // deploymentFailureURL opens the deployment on its app's Deployments tab. The
 // customer dashboard serves an app page and selects views with its query; it
 // has no per-deployment path.
@@ -90,7 +103,7 @@ func (s *Service) saveDeploymentFailed(ctx context.Context, tx pgx.Tx, id pgtype
 		DeploymentFailureAccountRevision: d.MailFailureAccountRevision, DeploymentFailureAppRevision: d.MailFailureAppRevision, DeploymentFailureSuccessRevision: d.MailFailureSuccessRevision, DeploymentFailureAt: d.MailFailedAt}
 	payload := deploymentFailedPayload{Failure: mail.DeploymentFailure{AppSlug: slug, DeploymentID: uuidString(d.ID.Bytes), FailedAt: d.MailFailedAt.Time,
 		ErrorCode: deploymentFailureDiagnostic(d.ErrorCode), Error: deploymentFailureDiagnostic(d.Error), ErrorHint: deploymentFailureDiagnostic(d.ErrorHint),
-		ErrorWhy: deploymentFailureDiagnostic(d.ErrorWhy), ErrorFix: deploymentFailureDiagnostic(d.ErrorFix), DashboardURL: deploymentFailureURL(s.deploymentDashboardOrigin, slug, uuidString(d.ID.Bytes))}}
+		ErrorWhy: deploymentFailureDiagnostic(d.ErrorWhy), ErrorFix: deploymentFailureFix(d.ErrorFix), DashboardURL: deploymentFailureURL(s.deploymentDashboardOrigin, slug, uuidString(d.ID.Bytes))}}
 	plain, err := deploymentFailedPlain(payload)
 	if err != nil {
 		return pgtype.UUID{}, errVerificationPayloadUnavailable
