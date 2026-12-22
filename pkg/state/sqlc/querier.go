@@ -5297,6 +5297,11 @@ type Querier interface {
 	// those out (ADR-20261202210153: the WAF review reads the app's own rules
 	// apart from the emergency rules); NULL does not filter.
 	ListEdgeRuleEvents(ctx context.Context, db DBTX, arg ListEdgeRuleEventsParams) ([]ListEdgeRuleEventsRow, error)
+	// The rules' newest events whichever app served the request: a rule with a
+	// host pattern also applies to the account's other apps, and a preview
+	// applies its production app's rules (ADR-20261020105000 amendment 4). Reads
+	// edge_rule_events_rule_time_idx.
+	ListEdgeRuleEventsForRules(ctx context.Context, db DBTX, arg ListEdgeRuleEventsForRulesParams) ([]ListEdgeRuleEventsForRulesRow, error)
 	ListEdgeRuleSetVersionsWithRequestHeaderLiterals(ctx context.Context, db DBTX, arg ListEdgeRuleSetVersionsWithRequestHeaderLiteralsParams) ([]ListEdgeRuleSetVersionsWithRequestHeaderLiteralsRow, error)
 	// ADR-20261108110000 amendment 2026-11-09: the sealing backfill finds
 	// headers rules and rule-set versions that still store a request header value

@@ -235,3 +235,64 @@ func TestRecipeSuggestionsProjectAppVisibility(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261020105000 — amendment 4: the block offer reads a rule's detections
+// from every app it applies to, so one a sibling app or a preview trips holds
+// the offer back. An internal app is offered block for host-pattern rules only.
+func TestWAFPromotionsReadEveryCoveredApp(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		visibility api.AppVisibility
+		host       string
+		sibling    int // CRS rule a sibling app's request tripped; 0 for none
+		otherRule  bool
+		want       int
+	}{
+		{name: "no detections", host: "*", want: 1},
+		{name: "sibling detection left for review", host: "*", sibling: 942100, want: 0},
+		{name: "preview detection of an app-wide rule", host: api.EdgeRuleAppHosts, sibling: 942100, want: 0},
+		{name: "sibling detection of another rule", host: "*", sibling: 942100, otherRule: true, want: 1},
+		{name: "internal owner, host pattern", visibility: api.AppVisibilityInternal, host: "*", want: 1},
+		{name: "internal owner, sibling detection", visibility: api.AppVisibilityInternal, host: "*", sibling: 942100, want: 0},
+		{name: "internal owner, app-wide rule", visibility: api.AppVisibilityInternal, host: api.EdgeRuleAppHosts, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now().UTC()
+			app := state.App{ID: "0b8f6a52-3f4e-4f39-9a51-5d1c0f6f8a11", AccountID: "5a0c2b8e-1d7f-4c3a-8e6b-2f9d4a7c1e33", Slug: "cart", Visibility: tc.visibility}
+			rule := state.EdgeRule{ID: "11111111-1111-4111-8111-111111111111", AppID: app.ID, AccountID: app.AccountID, Kind: state.EdgeRuleKindWAF, Enabled: true,
+				MatchHost: tc.host, MatchPath: "/**", Action: state.EdgeRuleAction{WAF: &state.EdgeRuleWAFAction{Mode: api.EdgeWAFModeObserve}},
+				CreatedAt: now.AddDate(0, 0, -30), UpdatedAt: now.AddDate(0, 0, -30)}
+			mem := state.NewMemStore()
+			if tc.sibling != 0 {
+				tripped := rule.ID
+				if tc.otherRule {
+					tripped = "22222222-2222-4222-8222-222222222222"
+				}
+				if err := mem.RecordEdgeRuleEvents(t.Context(), []state.EdgeRuleEvent{{RuleID: tripped, AppID: "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+					OccurredAt: now.Add(-time.Hour), Outcome: state.EdgeRuleEventDetected, ClientIP: "198.51.100.7", Path: "/search", WAFRuleIDs: []int{tc.sibling}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fake := &promotionStore{telemetryStore: telemetryStore{MemStore: mem}, rules: []state.EdgeRule{rule}}
+			svc := &Service{Host: releaseHost{suggestionHost: suggestionHost{store: statetest.NewMem(fake), app: app},
+				released: map[string]bool{featureWAFBlocking.flag: true}}}
+			out, err := svc.RecipeSuggestions(t.Context(), state.Account{ID: app.AccountID, Plan: api.PlanPro}, app, 7)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out.WAFPromotions) != tc.want {
+				t.Fatalf("offers = %+v, want %d", out.WAFPromotions, tc.want)
+			}
+		})
+	}
+}
+
+// promotionStore is telemetryStore with the app's edge rules fixed.
+type promotionStore struct {
+	telemetryStore
+	rules []state.EdgeRule
+}
+
+func (s *promotionStore) ListEdgeRulesForApp(context.Context, string) ([]state.EdgeRule, error) {
+	return s.rules, nil
+}

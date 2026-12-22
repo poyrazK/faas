@@ -55,6 +55,33 @@ func TestMemStoreEdgeRuleEvents(t *testing.T) {
 }
 
 // ADR-831 amendment 5: kind=waf detections are events with WAF detail.
+// adr: 20261020105000 — amendment 4: rules' events are read across apps.
+func TestMemStoreEdgeRuleEventsForRules(t *testing.T) {
+	m, ctx, now := state.NewMemStore(), context.Background(), time.Now().UTC()
+	if err := m.RecordEdgeRuleEvents(ctx, []state.EdgeRuleEvent{
+		{RuleID: "r1", AppID: "a1", OccurredAt: now.Add(-3 * time.Minute), Outcome: state.EdgeRuleEventDetected},
+		{RuleID: "r1", AppID: "a2", OccurredAt: now.Add(-2 * time.Minute), Outcome: state.EdgeRuleEventDetected},
+		{RuleID: "r2", AppID: "a1", OccurredAt: now.Add(-time.Minute), Outcome: state.EdgeRuleEventDetected},
+		{RuleID: "r1", AppID: "a1", OccurredAt: now, Outcome: state.EdgeRuleEventBlocked},
+		{RuleID: "r1", AppID: "a2", OccurredAt: now.Add(-2 * time.Hour), Outcome: state.EdgeRuleEventDetected},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q := state.EdgeRuleEventQuery{RuleIDs: []string{"r1"}, Outcome: state.EdgeRuleEventDetected, Since: now.Add(-time.Hour), Limit: 10}
+	got, err := m.ListEdgeRuleEventsForRules(ctx, q)
+	if err != nil || len(got) != 2 || got[0].AppID != "a2" || got[1].AppID != "a1" {
+		t.Fatalf("events = %+v, %v; want r1's two recent detections, newest first", got, err)
+	}
+	q.Limit = 1
+	if got, _ := m.ListEdgeRuleEventsForRules(ctx, q); len(got) != 1 {
+		t.Fatalf("limit 1 read %d", len(got))
+	}
+	q.RuleIDs = nil
+	if got, _ := m.ListEdgeRuleEventsForRules(ctx, q); len(got) != 0 {
+		t.Fatalf("no rule ids read %d", len(got))
+	}
+}
+
 func TestMemStoreEdgeRuleEventsWAFDetail(t *testing.T) {
 	ctx := context.Background()
 	m := state.NewMemStore()

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -49,12 +50,10 @@ func (s *Service) GetEdgeRuleSuggestions(w http.ResponseWriter, r *http.Request,
 // RecipeSuggestions ranks protection recipes for app from the last days of
 // request telemetry and its current rules. A challenge alternative is
 // offered only once challenge rules are released to acct
-// (ADR-20261023113721). An app the public edge does not serve gets neither
-// recipes nor block offers (ADR-20261020105000 amendment 3): service-to-service
-// calls skip edge rules, so a rule could not match its traffic. Its "*" rule
-// can still match the account's public apps, but those detections are stored
-// under the app that served them, so its own review has no evidence to offer
-// block from.
+// (ADR-20261023113721). An app the public edge does not serve gets no recipes
+// (ADR-20261020105000 amendment 3): service-to-service calls skip edge rules,
+// so a rule could not match its traffic. It is still offered block for its
+// host-pattern rules, which also apply to the account's public apps.
 func (s *Service) RecipeSuggestions(ctx context.Context, acct state.Account, app state.App, days int) (api.EdgeRuleRecipeSuggestionsResponse, error) {
 	until := time.Now().UTC()
 	since := until.AddDate(0, 0, -days)
@@ -62,10 +61,16 @@ func (s *Service) RecipeSuggestions(ctx context.Context, acct state.Account, app
 	if err != nil {
 		return api.EdgeRuleRecipeSuggestionsResponse{}, fmt.Errorf("app visibility: %w", err)
 	}
-	if !public {
-		return api.EdgeRuleRecipeSuggestionsResponse{Window: fmt.Sprintf("%dd", days), Since: since, Suggestions: []api.EdgeRuleRecipeSuggestion{}}, nil
-	}
 	store := s.Host.Store()
+	rules, err := store.ListEdgeRulesForApp(ctx, app.ID)
+	if err != nil {
+		return api.EdgeRuleRecipeSuggestionsResponse{}, fmt.Errorf("rules: %w", err)
+	}
+	if !public {
+		reaching := slices.DeleteFunc(slices.Clone(rules), func(r state.EdgeRule) bool { return api.IsEdgeRuleAppHosts(r.MatchHost) })
+		return api.EdgeRuleRecipeSuggestionsResponse{Window: fmt.Sprintf("%dd", days), Since: since, Suggestions: []api.EdgeRuleRecipeSuggestion{},
+			WAFPromotions: s.wafPromotions(ctx, acct, app, reaching, until)}, nil
+	}
 	appID, accountID := pgUUID(app.ID), pgUUID(app.AccountID)
 	from, to := pgtype.Timestamptz{Time: since, Valid: true}, pgtype.Timestamptz{Time: until, Valid: true}
 
@@ -94,10 +99,6 @@ func (s *Service) RecipeSuggestions(ctx context.Context, acct state.Account, app
 			method = row.Method
 		}
 		signals.Routes = append(signals.Routes, api.EdgeRuleRecipeSuggestionRoute{Method: method, Path: path, Requests: row.Requests, ErrorRequests: row.ErrorRequests})
-	}
-	rules, err := store.ListEdgeRulesForApp(ctx, app.ID)
-	if err != nil {
-		return api.EdgeRuleRecipeSuggestionsResponse{}, fmt.Errorf("rules: %w", err)
 	}
 	for _, rule := range rules {
 		signals.Rules = append(signals.Rules, api.EdgeRuleRecipeSuggestionRule{Kind: string(rule.Kind), MatchPath: rule.MatchPath, Description: rule.Description, Enabled: rule.Enabled})
@@ -168,7 +169,7 @@ func (s *Service) wafPromotions(ctx context.Context, acct state.Account, app sta
 	if len(candidates) == 0 || !s.FeatureReleased(acct, api.EdgeFeatureWAFBlocking) {
 		return nil
 	}
-	store, ok := s.Host.Store().(state.EdgeRuleEventStore)
+	store, ok := s.Host.Store().(state.EdgeRuleEventByRuleReader)
 	if !ok {
 		return nil
 	}
@@ -192,12 +193,15 @@ func (s *Service) wafPromotions(ctx context.Context, acct state.Account, app sta
 // one pass (three queries): the app's other events, WAF emergency rule
 // matches above all (ADR-20261202210153), must neither fill the review's
 // bound nor hold back an offer. A truncated read holds every offer back.
-func wafPromotionEvents(ctx context.Context, store state.EdgeRuleEventStore, q state.EdgeRuleEventQuery, candidates []api.EdgeWAFPromotionRule) ([]state.EdgeRuleEvent, bool, error) {
+// It reads them from every app the rules apply to, not only the owner: a
+// detection is stored under the app that served the request, and block would
+// refuse that app's traffic too (ADR-20261020105000 amendment 4).
+func wafPromotionEvents(ctx context.Context, store state.EdgeRuleEventByRuleReader, q state.EdgeRuleEventQuery, candidates []api.EdgeWAFPromotionRule) ([]state.EdgeRuleEvent, bool, error) {
 	q.RuleIDs = make([]string, 0, len(candidates))
 	for _, c := range candidates {
 		q.RuleIDs = append(q.RuleIDs, c.ID)
 	}
-	return wafReviewEvents(ctx, store, q)
+	return wafDetectionsByOutcome(ctx, store.ListEdgeRuleEventsForRules, q)
 }
 
 func pgUUID(id string) pgtype.UUID {
