@@ -147,6 +147,12 @@ gregale product customers keys --app exports --tenant TENANT_UUID
 gregale product customers revoke-key --app exports --tenant TENANT_UUID --id KEY_UUID
 ```
 
+Each listed key carries `usage` for the current UTC month: `starts`,
+`succeeded`, `units` and `amount_millicents`, counted as the month's review
+counts them (verified successes that were not waived). Your customers see the
+same totals when they list their own keys. Runs a signed-in member starts
+belong to no key.
+
 ## 4. Close the month
 
 Usage is provisional until the UTC month ends. Then review it and finalize

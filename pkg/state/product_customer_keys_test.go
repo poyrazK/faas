@@ -143,6 +143,22 @@ func productCustomerKeysContract(t *testing.T, s productKeyTestStore) {
 		if _, err = admit(other.Key.ID); !errors.Is(err, ErrProductAccess) {
 			t.Fatalf("revoked key admitted: %v", err)
 		}
+		// A list totals each key's month: the capped key's one start, the
+		// session start on no key, and zeros for a key that started nothing.
+		listed, err := s.ListProductCustomerKeys(ctx, f.scope.AccountID, f.scope.AppID, f.scope.TenantID, time.Now().UTC())
+		if err != nil || len(listed) != 2 {
+			t.Fatalf("list: %d %v", len(listed), err)
+		}
+		period := productcontrol.Period(time.Now().UTC())
+		for _, k := range listed {
+			want := api.ProductCustomerKeyUsage{Period: period}
+			if k.ID == rec.Key.ID {
+				want.Starts = 1
+			}
+			if k.Usage == nil || *k.Usage != want {
+				t.Fatalf("key %s usage = %+v; want %+v", k.ID, k.Usage, want)
+			}
+		}
 	})
 	t.Run("expiry reminder", func(t *testing.T) {
 		at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)

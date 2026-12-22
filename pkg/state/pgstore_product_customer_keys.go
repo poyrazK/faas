@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/productcontrol"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -97,9 +98,20 @@ func (s *PgStore) ListProductCustomerKeys(ctx context.Context, account, app, ten
 	if err != nil {
 		return nil, err
 	}
+	period := productcontrol.Period(now)
+	totals, err := sqlc.New().ProductCustomerKeyUsageTotals(ctx, s.pool, sqlc.ProductCustomerKeyUsageTotalsParams{AccountID: mustPgUUID(account), AppID: mustPgUUID(app), TenantID: mustPgUUID(tenant), Period: period})
+	if err != nil {
+		return nil, err
+	}
+	usage := make(map[string]api.ProductCustomerKeyUsage, len(totals))
+	for _, t := range totals {
+		usage[pgUUIDString(t.CustomerKeyID)] = api.ProductCustomerKeyUsage{Period: period, Starts: t.Starts, Succeeded: t.Succeeded, Units: t.Units, AmountMillicents: t.AmountMillicents}
+	}
 	out := make([]api.ProductCustomerKey, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, productKeyFromPG(row, now).Key)
+		k := productKeyFromPG(row, now).Key
+		k.Usage = productKeyUsage(usage, k.ID, period)
+		out = append(out, k)
 	}
 	return out, nil
 }

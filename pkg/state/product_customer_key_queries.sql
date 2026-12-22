@@ -35,3 +35,14 @@ SELECT count(*)::bigint AS starts,
  coalesce(sum(CASE WHEN w.operation_id IS NOT NULL THEN 0 WHEN r.resolved_state='' THEN r.max_units WHEN r.resolved_state='succeeded' THEN r.units ELSE 0 END),0)::bigint AS units_in_use
 FROM product_control_receipts r LEFT JOIN product_control_waivers w USING(operation_id)
 WHERE r.customer_key_id=sqlc.arg(customer_key_id) AND r.period=sqlc.arg(period);
+
+-- What each key of a customer started in a month, with the charge and units
+-- the month's billing review counts (ProductBillingLines).
+-- name: ProductCustomerKeyUsageTotals :many
+SELECT r.customer_key_id, count(*)::bigint AS starts,
+ count(*) FILTER (WHERE r.resolved_state='succeeded' AND w.operation_id IS NULL)::bigint AS succeeded,
+ coalesce(sum(CASE WHEN r.resolved_state='succeeded' AND w.operation_id IS NULL THEN r.units ELSE 0 END),0)::bigint AS units,
+ coalesce(sum(CASE WHEN r.resolved_state='succeeded' AND w.operation_id IS NULL THEN r.unit_price_millicents+r.usage_amount_millicents ELSE 0 END),0)::bigint AS amount_millicents
+FROM product_control_receipts r LEFT JOIN product_control_waivers w USING(operation_id)
+WHERE r.account_id=$1 AND r.app_id=$2 AND r.tenant_id=$3 AND r.period=$4 AND r.customer_key_id IS NOT NULL
+GROUP BY r.customer_key_id;
