@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..models.hosted_agent_outcome import HostedAgentOutcome
     from ..models.hosted_agent_run_checkout import HostedAgentRunCheckout
     from ..models.hosted_agent_run_github import HostedAgentRunGithub
+    from ..models.hosted_agent_run_usage import HostedAgentRunUsage
 
 
 T = TypeVar("T", bound="HostedAgentRun")
@@ -44,6 +45,8 @@ class HostedAgentRun:
     finished_at: datetime.datetime | Unset = UNSET
     outcome: HostedAgentOutcome | Unset = UNSET
     """How a finished hosted run ended."""
+    usage: HostedAgentRunUsage | Unset = UNSET
+    """What a hosted run has used so far. Only reading one run returns it."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -101,6 +104,10 @@ class HostedAgentRun:
         if not isinstance(self.outcome, Unset):
             outcome = self.outcome.to_dict()
 
+        usage: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.usage, Unset):
+            usage = self.usage.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -136,6 +143,8 @@ class HostedAgentRun:
             field_dict["finished_at"] = finished_at
         if outcome is not UNSET:
             field_dict["outcome"] = outcome
+        if usage is not UNSET:
+            field_dict["usage"] = usage
 
         return field_dict
 
@@ -144,6 +153,7 @@ class HostedAgentRun:
         from ..models.hosted_agent_outcome import HostedAgentOutcome
         from ..models.hosted_agent_run_checkout import HostedAgentRunCheckout
         from ..models.hosted_agent_run_github import HostedAgentRunGithub
+        from ..models.hosted_agent_run_usage import HostedAgentRunUsage
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -224,6 +234,13 @@ class HostedAgentRun:
         else:
             outcome = HostedAgentOutcome.from_dict(_outcome)
 
+        _usage = d.pop("usage", UNSET)
+        usage: HostedAgentRunUsage | Unset
+        if isinstance(_usage, Unset):
+            usage = UNSET
+        else:
+            usage = HostedAgentRunUsage.from_dict(_usage)
+
         hosted_agent_run = cls(
             id=id,
             agent=agent,
@@ -244,6 +261,7 @@ class HostedAgentRun:
             cancel_requested_at=cancel_requested_at,
             finished_at=finished_at,
             outcome=outcome,
+            usage=usage,
         )
 
         hosted_agent_run.additional_properties = d
