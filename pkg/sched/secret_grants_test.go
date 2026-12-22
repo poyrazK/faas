@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -26,17 +27,27 @@ import (
 // and forgets it once the app left.
 
 type fakeGrantRPC struct {
+	mu    sync.Mutex // held by a test that changes it while Run is going
 	calls []string
 	ttl   time.Duration // the expiry it reports, from now
 	err   error
 }
 
 func (f *fakeGrantRPC) GrantPeer(_ context.Context, appID, nodeName string, _ time.Duration) (time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls = append(f.calls, appID+"@"+nodeName)
 	if f.err != nil {
 		return time.Time{}, f.err
 	}
 	return time.Now().Add(f.ttl), nil
+}
+
+// seen returns the calls so far, sorted.
+func (f *fakeGrantRPC) seen() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Sorted(slices.Values(f.calls))
 }
 
 func newGrantor(rpc *fakeGrantRPC, placements func() []sched.AppPlacement) *sched.SecretGrantor {
@@ -91,37 +102,47 @@ func TestSecretGrantorRetriesUnansweredGrants(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		rpc := &fakeGrantRPC{ttl: time.Hour}
 		var placed []sched.AppPlacement
-		g := newGrantor(rpc, func() []sched.AppPlacement { return placed })
+		g := newGrantor(rpc, func() []sched.AppPlacement {
+			rpc.mu.Lock()
+			defer rpc.mu.Unlock()
+			return slices.Clone(placed)
+		})
+		// answer changes what secretd says and which apps are placed.
+		answer := func(err error, apps ...string) {
+			rpc.mu.Lock()
+			defer rpc.mu.Unlock()
+			rpc.err, rpc.calls = err, nil
+			for _, app := range apps {
+				placed = append(placed, sched.AppPlacement{AppID: app, NodeID: "n-peer"})
+			}
+		}
 		go g.Run(ctx)
 		synctest.Wait()
 
-		rpc.err = status.Error(codes.Unavailable, "down")
-		placed = []sched.AppPlacement{{AppID: "app-1", NodeID: "n-peer"}, {AppID: "app-2", NodeID: "n-peer"}}
+		answer(status.Error(codes.Unavailable, "down"), "app-1", "app-2")
 		g.Ensure(ctx, "n-peer", "app-1")
 		g.Ensure(ctx, "n-peer", "app-2")
-		if len(rpc.calls) != 1 {
-			t.Fatalf("creates asked %v, want one call while secretd is down", rpc.calls)
+		if len(rpc.seen()) != 1 {
+			t.Fatalf("creates asked %v, want one call while secretd is down", rpc.seen())
 		}
 		time.Sleep(20 * time.Second) // the first retry fails too, and stops at one call
 		synctest.Wait()
-		if len(rpc.calls) != 2 {
-			t.Fatalf("calls after a failed retry = %v, want 2", rpc.calls)
+		if len(rpc.seen()) != 2 {
+			t.Fatalf("calls after a failed retry = %v, want 2", rpc.seen())
 		}
-		rpc.err, rpc.calls = nil, nil
+		answer(nil)
 		time.Sleep(20 * time.Second)
 		synctest.Wait()
-		slices.Sort(rpc.calls)
-		if strings.Join(rpc.calls, ",") != "app-1@peer.faas,app-2@peer.faas" {
-			t.Fatalf("retry granted %v, want both placed apps", rpc.calls)
+		if strings.Join(rpc.seen(), ",") != "app-1@peer.faas,app-2@peer.faas" {
+			t.Fatalf("retry granted %v, want both placed apps", rpc.seen())
 		}
 
-		rpc.err, rpc.calls = status.Error(codes.PermissionDenied, "not the owner"), nil
-		placed = append(placed, sched.AppPlacement{AppID: "app-3", NodeID: "n-peer"})
+		answer(status.Error(codes.PermissionDenied, "not the owner"), "app-3")
 		g.Ensure(ctx, "n-peer", "app-3")
 		time.Sleep(5 * time.Minute)
 		synctest.Wait()
-		if len(rpc.calls) != 1 {
-			t.Fatalf("a refusal was retried early: %v", rpc.calls)
+		if len(rpc.seen()) != 1 {
+			t.Fatalf("a refusal was retried early: %v", rpc.seen())
 		}
 		cancel()
 	})
