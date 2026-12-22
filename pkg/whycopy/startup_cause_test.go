@@ -14,8 +14,9 @@ const crashPrefix = "sched: prime: cold boot: app_startup_crash: workload stoppe
 func TestStartupCrashCauseNamesTheCause(t *testing.T) {
 	const loop = "\nguest-init: app crash-looped after 3 restart(s): run [sh -c uvicorn api:app]: exit status 3"
 	for name, tc := range map[string]struct {
-		output, preview string
-		why, fix        string
+		output   string
+		crash    whycopy.StartupCrash
+		why, fix string
 	}{
 		"python raise": {output: "Traceback (most recent call last):\nFile \"/app/api.py\", line 9, in <module>\nRuntimeError: SUPABASE_URL is required in production\nERROR:    Application startup failed. Exiting.",
 			why: "requires SUPABASE_URL", fix: "`gregale env set --app <slug> SUPABASE_URL=<value>`"},
@@ -26,11 +27,15 @@ func TestStartupCrashCauseNamesTheCause(t *testing.T) {
 		"node":            {output: "Error: Missing required environment variable: SESSION_SECRET\nat Object.<anonymous> (/app/server.js:3:9)", why: "requires SESSION_SECRET"},
 		"shell":           {output: "/entrypoint.sh: line 4: UUID: UUID not set", why: "requires UUID"},
 		"first line":      {output: "SESSION_SECRET must be set", why: "requires SESSION_SECRET"},
-		"preview": {output: "RuntimeError: SUPABASE_URL is required in production", preview: "shop", why: "for previews",
+		"preview": {output: "RuntimeError: SUPABASE_URL is required in production", crash: whycopy.StartupCrash{App: "shop", Scope: "pr-preview", Preview: true}, why: "for previews",
 			fix: "`gregale env set --app shop --env pr-preview SUPABASE_URL=<value>`"},
 		"sqlalchemy none": {output: "sqlalchemy.exc.ArgumentError: Expected string or URL object, got None\nERROR:    Application startup failed. Exiting.", why: "with no address"},
 		"warning is not the cause": {output: "WEBAPP_URL not set: opening a free https tunnel...\nTraceback (most recent call last):\nPermissionError: [Errno 13] Permission denied: '/data/data'",
-			why: "write to /data/data", fix: "/tmp"},
+			why: "access to /data/data", fix: "/tmp"},
+		"unreadable file": {output: "Error: EACCES: permission denied, open '/app/config.json'", why: "access to /app/config.json", fix: "COPY --chown"},
+		"instruction":     {output: "Error: no database. Set the DATABASE_URL environment variable", why: "requires DATABASE_URL"},
+		"environment": {output: "STRIPE_KEY must be set", crash: whycopy.StartupCrash{Scope: "staging"}, why: "in its staging environment",
+			fix: "`gregale env set --app <slug> --env staging STRIPE_KEY=<value>`"},
 		"nginx":          {output: "nginx: [emerg] mkdir() \"/var/cache/nginx/client_temp\" failed (13: Permission denied)", why: "/var/cache/nginx/client_temp"},
 		"sh create":      {output: "/app/entrypoint.sh: line 12: can't create config.json: Permission denied", why: "config.json"},
 		"busybox mkdir":  {output: "mkdir: can't create directory '/etc/xray': Permission denied", why: "/etc/xray"},
@@ -41,7 +46,8 @@ func TestStartupCrashCauseNamesTheCause(t *testing.T) {
 		"schema denied":  {output: "error: permission denied for schema public", why: "refused a schema change", fix: "MIGRATION_DATABASE_URL"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			why, fix := whycopy.StartupCrashCause(whycopy.StartupCrash{Output: crashPrefix + tc.output + loop, PreviewParent: tc.preview})
+			tc.crash.Output = crashPrefix + tc.output + loop
+			why, fix := whycopy.StartupCrashCause(tc.crash)
 			if !strings.Contains(why, tc.why) || !strings.Contains(fix, tc.fix) {
 				t.Fatalf("why = %q\nfix = %q\nwant %q and %q", why, fix, tc.why, tc.fix)
 			}
@@ -63,6 +69,11 @@ func TestStartupCrashCauseStaysSilentWithoutEvidence(t *testing.T) {
 		"data word":               "TypeError: JSON is required",
 		"node error code":         "code: 'ERR_REQUIRED_ARG' missing ERR_INVALID_ARG",
 		"table grant":             "error: permission denied for table users",
+		"reported as set":         "NODE_ENV is set to production\nSegmentation fault",
+		"status line":             "DATABASE_URL: set\npanic: boom",
+		"success line":            "Successfully set NODE_ENV",
+		"assignment":              "Set NODE_ENV=production",
+		"other word":              "Offset MAX_CONN reached",
 		"unrelated clean wording": "all done",
 		"system binary":           "guest-init: app restart (restart 1/3 policy=on-failure): run [/bin/busybox sh /app/entrypoint.sh]: fork/exec /bin/busybox: permission denied",
 	} {

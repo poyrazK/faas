@@ -1302,6 +1302,11 @@ func TestMapFailureProblemKeepsTheServerExplanation(t *testing.T) {
 	if !strings.Contains(got, "it requires SUPABASE_URL") || !strings.Contains(got, "set SUPABASE_URL") || strings.Contains(got, "restart policy") {
 		t.Fatalf("server explanation lost: %q", got)
 	}
+	for _, code := range []string{api.CodeBuildFailed, "code_without_catalog_copy"} {
+		if got := mapFailureProblem(&api.Problem{Code: code, Why: "own why", Fix: "own fix"}); !strings.Contains(got, "own why") || !strings.Contains(got, "own fix") {
+			t.Fatalf("%s: explanation without a hint lost: %q", code, got)
+		}
+	}
 }
 
 // TestRenderAPIError_TTYGatedGlyph locks UX §3.2's interaction with

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 )
 
 // fakeS3 is a minimal path-style S3 server: enough of the protocol for the
@@ -562,6 +563,10 @@ func TestIsBackendErrorSeparatesTheStoreFromTheArtifact(t *testing.T) {
 	err := be.Put(t.Context(), "layers/a", bytes.NewReader(make([]byte, s3PartSize+1)))
 	if !IsBackendError(fmt.Errorf("rootfs: publish: %w", err)) {
 		t.Fatalf("a refused part is not a backend error: %v", err)
+	}
+	reset := &s3Body{io.NopCloser(iotest.ErrReader(errors.New("read tcp 10.0.0.1: connection reset by peer")))}
+	if _, err := io.ReadAll(reset); !IsBackendError(fmt.Errorf("stage: %w", err)) {
+		t.Fatalf("a download that broke off is not a backend error: %v", err)
 	}
 	if IsBackendError(nil) || IsBackendError(ErrInvalidKey) {
 		t.Fatal("an invalid key counted as a backend error")

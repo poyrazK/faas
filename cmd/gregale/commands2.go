@@ -9783,6 +9783,15 @@ func mapFailureProblem(p *api.Problem) string {
 		_ = whycopy.Decorate(p, p.Code, nil)
 	}
 	if p.Hint == "" {
+		if row, ok := whycopy.Lookup(p.Code); ok {
+			p.Hint = row.Hint
+		}
+	}
+	if p.Hint == "" {
+		// Without a headline the cause is one.
+		p.Hint, p.Why = strings.TrimSpace(p.Why), ""
+	}
+	if p.Hint == "" {
 		return ""
 	}
 	notListeningWithinDeadline(p)

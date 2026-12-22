@@ -17,10 +17,15 @@ import (
 type StartupCrash struct {
 	// Output is the failure detail with the workload's last output lines.
 	Output string
-	// PreviewParent is the production app's slug when the failed app is a
-	// pull-request preview: previews take their values from its pr-preview
-	// scope and never from production.
-	PreviewParent string
+	// App is the app whose environment to change, when it is not the failed
+	// app itself: a pull-request preview takes its values from the
+	// production app.
+	App string
+	// Scope is the environment to change; empty is the default one.
+	Scope string
+	// Preview marks a pull request's deployment, which reads its values from
+	// the production app's pr-preview scope and never from production.
+	Preview bool
 }
 
 // The cause patterns below match one output line. What they capture reaches
@@ -35,10 +40,12 @@ var (
 		// "SUPABASE_URL is required in production", "DATABASE_URL is not set",
 		// "SECRET_KEY environment variable must be set",
 		// "DEBUG_MODE not found. Declare it as envvar" (decouple).
-		regexp.MustCompile(envName + `:? (?:(?:environment|env) (?:variable|var) )?(?:(?:is|was|are|must be|has) )?(?:not (?:been )?(?:set|defined|configured|provided|specified)\b|required\b|missing\b|undefined\b|unset\b|set\b|defined\b|provided\b|not found\. Declare it as envvar)`),
-		// "Missing required environment variable: DATABASE_URL",
-		// "Set the DATABASE_URL environment variable".
-		regexp.MustCompile(`(?i:missing|required|undefined|unset|set|define|provide)(?: (?i:the|required|env|environment|variable|variables|var|vars|secret|setting))*:? ` + envName),
+		regexp.MustCompile(envName + `:? (?:(?:environment|env) (?:variable|var) )?(?:must be (?:set|defined|configured|provided|specified)\b|(?:(?:is|was|are|has) )?(?:not (?:been )?(?:set|defined|configured|provided|specified)\b|required\b|missing\b|undefined\b|unset\b)|not found\. Declare it as envvar)`),
+		// "Missing required environment variable: DATABASE_URL".
+		regexp.MustCompile(`\b(?i:missing|required|undefined|unset)(?: (?i:the|required|env|environment|variable|variables|var|vars|secret|setting))*:? ` + envName),
+		// "Set the DATABASE_URL environment variable", as an instruction: at
+		// the start of a sentence, so "Successfully set NODE_ENV" is not one.
+		regexp.MustCompile(`(?:^|[.:;!?] |\b[Pp]lease )(?i:set|define|provide) (?:the )?` + envName),
 		// "Production requires AUTH_PUBLIC_BASE_URL to be the public origin".
 		regexp.MustCompile(`\b(?:requires|must set|must define|needs) ` + envName),
 		// Python os.environ["DATABASE_URL"].
@@ -49,6 +56,10 @@ var (
 	// A line that reports a variable and carries on is not the cause:
 	// "WEBAPP_URL not set: opening a free https tunnel...".
 	carriedOn = regexp.MustCompile(`(?i)\b(?:warn|warning|default|defaults|defaulting|optional|skipping|disabled|disabling|fallback|falling back|using|opening|ignoring|continuing)\b`)
+
+	// A line that reports a variable is there: "NODE_ENV is set to
+	// production", "set NODE_ENV=production".
+	alreadySet = regexp.MustCompile(`(?i)\b(?:successfully|loaded|found)\b|\b(?:is|was|are) (?:already |now )?set\b|: (?:set|ok|present|yes)\b|_?[A-Z0-9]+=\S|\bset [A-Z0-9_]+ to\b`)
 
 	// A client given no address at all: the variable was read without a
 	// check, so the output has no name to give.
@@ -102,7 +113,7 @@ func StartupCrashCause(c StartupCrash) (why, fix string) {
 		if line == "" || strings.HasPrefix(line, "guest-init: ") {
 			continue
 		}
-		if why, fix := startupLineCause(line, c.PreviewParent); why != "" {
+		if why, fix := startupLineCause(line, c); why != "" {
 			return why, fix
 		}
 		if raisedError.MatchString(line) {
@@ -116,27 +127,29 @@ func StartupCrashCause(c StartupCrash) (why, fix string) {
 	return "", ""
 }
 
-func startupLineCause(line, previewParent string) (why, fix string) {
+func startupLineCause(line string, c StartupCrash) (why, fix string) {
 	if schemaDeniedPattern.MatchString(line) {
 		return "PostgreSQL refused a schema change: the serving DATABASE_URL cannot create or alter tables",
 			"• attach the database for migrations: `gregale postgres attach <db> <slug> --env MIGRATION_DATABASE_URL --access migration`\n• run the change in release.command (gregale.yaml), which receives that credential, then deploy again"
 	}
 	if unsetURLPattern.MatchString(line) {
 		return "your app opened a database or API client with no address: the environment variable it reads the URL or key from is not set here",
-			"• find the variable your code passes to that client, and set it: " + setEnvCommand("<NAME>", previewParent) + "\n• see which names are set: " + listEnvCommand(previewParent) + "\n• deploy again"
+			"• find the variable your code passes to that client, and set it: " + c.setEnvCommand("<NAME>") + "\n• see which names are set: " + c.listEnvCommand() + "\n• deploy again"
 	}
 	if name := missingEnvName(line); name != "" {
 		where := "on this app"
-		if previewParent != "" {
+		if c.Preview {
 			where = "for previews, which never get production's values"
+		} else if c.Scope != "" && c.Scope != api.DefaultEnvScope {
+			where = "in its " + c.Scope + " environment"
 		}
 		return fmt.Sprintf("your app stopped because it requires %s, and no usable value is set %s", name, where),
-			fmt.Sprintf("• set it, then deploy again: %s\n• startup stops at the first missing name, so check the others your app requires too: %s", setEnvCommand(name, previewParent), listEnvCommand(previewParent))
+			fmt.Sprintf("• set it, then deploy again: %s\n• startup stops at the first missing name, so check the others your app requires too: %s", c.setEnvCommand(name), c.listEnvCommand())
 	}
 	for _, pattern := range permissionPatterns {
 		if m := pattern.FindStringSubmatch(line); m != nil {
-			return fmt.Sprintf("your app tried to write to %s and was refused: without a USER in the Dockerfile it runs as uid 1000, not root", copyValue(m[1])),
-				"• write scratch files under /tmp, which every app can write to and which is lost when the app parks\n• in a Dockerfile, create the directory and `chown` it to uid 1000, or add `USER root`\n• keep data that must last in managed PostgreSQL or a bucket (`gregale add bucket <name> --app <slug>`)"
+			return fmt.Sprintf("your app was refused access to %s: without a USER in the Dockerfile it runs as uid 1000, not root", copyValue(m[1])),
+				"• if your app reads or runs that file, give uid 1000 access in the Dockerfile, such as `COPY --chown=1000:1000`\n• if your app writes there, use /tmp for scratch files (lost when the app parks), or create the directory in the Dockerfile and `chown` it to uid 1000\n• or add `USER root` to the Dockerfile\n• keep data that must last in managed PostgreSQL or a bucket (`gregale add bucket <name> --app <slug>`)"
 		}
 	}
 	if m := pythonModulePattern.FindStringSubmatch(line); m != nil {
@@ -152,7 +165,7 @@ func startupLineCause(line, previewParent string) (why, fix string) {
 
 // missingEnvName returns the variable line says is not set, or "".
 func missingEnvName(line string) string {
-	if carriedOn.MatchString(line) {
+	if carriedOn.MatchString(line) || alreadySet.MatchString(line) {
 		return ""
 	}
 	for _, pattern := range missingEnvPatterns {
@@ -163,18 +176,25 @@ func missingEnvName(line string) string {
 	return ""
 }
 
-func setEnvCommand(name, previewParent string) string {
-	if previewParent != "" {
-		return fmt.Sprintf("`gregale env set --app %s --env pr-preview %s=<value>`", previewParent, name)
-	}
-	return fmt.Sprintf("`gregale env set --app <slug> %s=<value>`", name)
+func (c StartupCrash) setEnvCommand(name string) string {
+	return fmt.Sprintf("`gregale env set %s %s=<value>`", c.envTarget(), name)
 }
 
-func listEnvCommand(previewParent string) string {
-	if previewParent != "" {
-		return fmt.Sprintf("`gregale env list --app %s --env pr-preview`", previewParent)
+func (c StartupCrash) listEnvCommand() string {
+	return fmt.Sprintf("`gregale env list %s`", c.envTarget())
+}
+
+// envTarget is the flags that name the environment the failed deployment
+// reads. A value set in another one leaves the next deploy failing the same.
+func (c StartupCrash) envTarget() string {
+	target := "--app <slug>"
+	if c.App != "" {
+		target = "--app " + c.App
 	}
-	return "`gregale env list --app <slug>`"
+	if c.Scope != "" && c.Scope != api.DefaultEnvScope {
+		target += " --env " + c.Scope
+	}
+	return target
 }
 
 // copyValue makes a captured path safe inside copy: short, and without the

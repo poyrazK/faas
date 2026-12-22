@@ -552,6 +552,8 @@ See [Builds and framework detection](build.md).
 
 HTTP 503 Service Unavailable
 
+The build did not finish within its time limit and was stopped
+
 See [Troubleshooting](troubleshooting.md).
 
 ### `build_undetected`

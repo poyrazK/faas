@@ -4,6 +4,7 @@ package conformance
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -55,5 +56,18 @@ func testDeploymentFailuresAreExplained(t *testing.T, fx *Fixture) {
 	}
 	if got := read(dep.ID); got.Status != state.DeployFailed || got.ErrorCode != api.CodeDeployFailed || got.ErrorFix == "" {
 		t.Fatalf("source failure: status %q code %q fix %q", got.Status, got.ErrorCode, got.ErrorFix)
+	}
+
+	build := seedQueuedBuild(t, fx)
+	if _, err := fx.Store.ClaimQueuedBuild(fx.Ctx, build.ID); err != nil {
+		t.Fatalf("ClaimQueuedBuild: %v", err)
+	}
+	if n, err := fx.Store.SweepStuckRunningBuilds(fx.Ctx, time.Now().Add(time.Minute)); err != nil || n != 1 {
+		t.Fatalf("SweepStuckRunningBuilds = %d, %v", n, err)
+	}
+	got := read(build.DeploymentID)
+	if got.ErrorCode != api.CodeBuildTimeout || got.ErrorHint == "" || got.ErrorWhy == "" || got.ErrorFix == "" ||
+		strings.Contains(got.ErrorHint+got.ErrorWhy+got.ErrorFix, "<") {
+		t.Fatalf("stuck build: code %q hint %q why %q fix %q", got.ErrorCode, got.ErrorHint, got.ErrorWhy, got.ErrorFix)
 	}
 }

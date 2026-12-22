@@ -904,6 +904,7 @@ func TestEveryCodeHasWhycopyEntry(t *testing.T) {
 		api.CodeStageImageBuildTimeout,
 		api.CodeBuildUndetected,
 		api.CodeBuildFailed,
+		api.CodeBuildTimeout,
 		api.CodeBuildInfrastructure,
 		api.CodeReleaseInfrastructure,
 		api.CodeAppLayerTooBig,

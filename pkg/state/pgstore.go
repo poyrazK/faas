@@ -43,6 +43,7 @@ import (
 	ownersql "github.com/onebox-faas/faas/pkg/state/resourceownership/sqlc"
 	publishdb "github.com/onebox-faas/faas/pkg/state/responsecachepublicationdb"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
+	"github.com/onebox-faas/faas/pkg/whycopy"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
 	"golang.org/x/sync/semaphore"
 )
@@ -15103,6 +15104,7 @@ func (s *PgStore) SweepStuckRunningBuildsWithIDs(ctx context.Context, threshold 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	hint, why, fix := whycopy.Explain(api.CodeBuildTimeout, "", "", "", "", whycopy.Values{})
 	rows, err := tx.Query(ctx, `
 		with stuck as (
 			select id, deployment_id
@@ -15123,7 +15125,8 @@ func (s *PgStore) SweepStuckRunningBuildsWithIDs(ctx context.Context, threshold 
 			update deployments d
 			   set status = 'failed',
 			       error = 'build timed out',
-			       error_code = $2
+			       error_code = $2,
+			       error_hint = $3, error_why = $4, error_fix = $5
 			  from flipped f
 			 where d.id = f.deployment_id
 			   and d.status in ('pending', 'building', 'imaging', 'snapshotting')
@@ -15141,7 +15144,7 @@ func (s *PgStore) SweepStuckRunningBuildsWithIDs(ctx context.Context, threshold 
 			  left join cleanup c on c.build_id = f.id
 		 cross join (select count(*) from failed_deployments) _deployment_failure_count
 		 order by f.id
-	`, threshold, api.CodeBuildTimeout)
+	`, threshold, api.CodeBuildTimeout, hint, why, fix)
 	if err != nil {
 		return nil, err
 	}

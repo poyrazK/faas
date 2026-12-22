@@ -292,6 +292,13 @@ var catalog = map[string]Render{
 		Why:   "the build VM has a hard 15-minute wall-clock ceiling (ADR-791). Cold-cache dependency restores, large monorepo clones, or stuck network calls trip this; the build VM is forcibly killed",
 		Fix:   "• warm the dependency cache first (`gregale deploy` will reuse a recent cache hit within 24 h)\n• split a monolithic build into smaller, parallelized CI jobs\n• if the build is genuinely large, file a ticket — the ceiling is on the roadmap to be plan-tiered",
 	},
+	// Recorded by the sweep that ends a build nothing is running any more.
+	// The sweep writes many rows in one statement, so no placeholders here.
+	api.CodeBuildTimeout: {
+		Hint: "the build did not finish within its time limit and was stopped",
+		Why:  "the build was still marked as running after its time limit; either a build step took too long, or the build machine stopped before it could report a result",
+		Fix:  "• deploy again; the release that is serving was not changed\n• if it happens again, read the build log for the step that takes long (large dependency installs, a network call that hangs)\n• if the log just stops, contact support with the deployment id",
+	},
 	api.CodeBuildFailed: {
 		Title: "Build failed",
 		Hint:  "a step of your build exited with an error",

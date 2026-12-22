@@ -244,7 +244,11 @@ func (b *S3StorageBackend) Get(ctx context.Context, key string) (io.ReadCloser, 
 	if err != nil {
 		return nil, fmt.Errorf("storage: s3 get %q: %w", key, err)
 	}
-	return decodeRemoteArtifact("s3", key, artifact.body, artifact.metadata)
+	body, err := decodeRemoteArtifact("s3", key, &s3Body{artifact.body}, artifact.metadata)
+	if err != nil {
+		return nil, &backendError{err}
+	}
+	return body, nil
 }
 
 func (b *S3StorageBackend) GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
@@ -384,8 +388,30 @@ func (s *awsS3ArtifactStore) uploadOptions(o *s3.Options) {
 // of a request, as opposed to a problem with the artifact itself. Its text
 // names buckets, hosts and request IDs, which are not for customers.
 func IsBackendError(err error) bool {
+	var backend *backendError
+	if errors.As(err, &backend) {
+		return true
+	}
 	var operation *smithy.OperationError
 	return errors.As(err, &operation) && operation.Service() == s3.ServiceID
+}
+
+// backendError marks a failure of an object's download after the request
+// succeeded, which carries no SDK operation.
+type backendError struct{ err error }
+
+func (e *backendError) Error() string { return e.err.Error() }
+func (e *backendError) Unwrap() error { return e.err }
+
+// s3Body marks errors from reading a downloaded object as the store's.
+type s3Body struct{ io.ReadCloser }
+
+func (b *s3Body) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = &backendError{err}
+	}
+	return n, err
 }
 
 func normalizeS3Error(err error) error {

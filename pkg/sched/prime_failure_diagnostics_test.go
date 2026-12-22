@@ -4,6 +4,7 @@ package sched_test
 // error and an operator-visible phase instead of a raw deadline string.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -171,11 +172,15 @@ func TestMarkPrimeFailedRefinesTheWatchdogTimeout(t *testing.T) {
 func TestMarkPrimeFailedNamesTheMissingVariable(t *testing.T) {
 	ctx := context.Background()
 	for name, tc := range map[string]struct {
-		app  state.App
-		want string
+		app   state.App
+		scope string
+		kind  state.DeploymentKind
+		want  string
 	}{
-		"production": {app: state.App{Slug: "shop"}, want: "gregale env set --app shop SUPABASE_URL=<value>"},
-		"preview":    {app: state.App{Slug: "pr-7-shop", PreviewOfSlug: "shop", PreviewPrNumber: 7}, want: "gregale env set --app shop --env pr-preview SUPABASE_URL=<value>"},
+		"environment": {app: state.App{Slug: "shop"}, scope: "staging", want: "gregale env set --app shop --env staging SUPABASE_URL=<value>"},
+		"PR branch":   {app: state.App{Slug: "shop"}, scope: "pr-12", kind: state.DeploymentKindPreview, want: "gregale env set --app shop --env pr-preview SUPABASE_URL=<value>"},
+		"production":  {app: state.App{Slug: "shop"}, want: "gregale env set --app shop SUPABASE_URL=<value>"},
+		"preview":     {app: state.App{Slug: "pr-7-shop", PreviewOfSlug: "shop", PreviewPrNumber: 7}, want: "gregale env set --app shop --env pr-preview SUPABASE_URL=<value>"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := state.NewMemStore()
@@ -189,7 +194,7 @@ func TestMarkPrimeFailedNamesTheMissingVariable(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage, ImageDigest: "sha256:env", Status: state.DeploySnapshotting})
+			dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: cmp.Or(tc.kind, state.DeploymentKindImage), Scope: tc.scope, ImageDigest: "sha256:env", Status: state.DeploySnapshotting})
 			if err != nil {
 				t.Fatal(err)
 			}

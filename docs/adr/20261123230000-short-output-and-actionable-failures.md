@@ -96,10 +96,10 @@ dashboard, the email or MCP and not the CLI's crash excerpt.
   change and a clean exit. On those 440 crashes it names 421. It copies only
   variable, module and path names out of the output, never a value or a whole
   line, and says nothing when no line is evidence.
-- A pull-request preview's fix sets the variable on the parent app's
-  `pr-preview` scope.
-- The stores fill hint, why and fix for every failed deployment
-  (`whycopy.Explain`), with the app slug and deployment ID in place. A writer
+- The fix names the environment the deployment reads: its own scope, or the
+  production app's `pr-preview` scope for a pull request.
+- The stores fill hint, why and fix for every failure recorded
+  with a code the catalog covers, stuck builds included (`whycopy.Explain`), with the app slug and deployment ID in place. A writer
   that passes only a code no longer leaves them empty, and
   `FailSourceDeployment` records `deploy_failed` instead of no code.
 - The CLI and the dashboard show the stored explanation. Both replaced it
