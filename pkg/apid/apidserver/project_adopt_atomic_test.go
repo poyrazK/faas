@@ -5,6 +5,7 @@ package apidserver_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -36,7 +37,15 @@ func TestAtomicDeployAdoptsStandaloneApp(t *testing.T) {
 	deploy := func(path string, archive []byte, fields map[string]string) api.ApplyResponse {
 		t.Helper()
 		fields["project_slug"] = "atomic-shop"
-		rec := localImagesRequest(t, e, path, archive, fields)
+		attempt := fields["attempt_id"]
+		delete(fields, "attempt_id")
+		req := scanAuditRegressionRequest(t, *e.Key(), archive, fields)
+		req.URL.Path = path
+		if attempt != "" {
+			req.Header.Set(api.DeploymentAttemptHeader, attempt)
+		}
+		rec := httptest.NewRecorder()
+		(*e.H()).ServeHTTP(rec, req)
 		var applied api.ApplyResponse
 		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &applied) != nil {
 			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
