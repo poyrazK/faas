@@ -255,6 +255,22 @@ channel and reads it back, creates a flag that expired yesterday, waits up to
 records the refused send), and clears the setting. Experiment decisions,
 rollback alerts, the weekly digest's text and retries stay with the
 apidserver and `pkg/flagnotify` tests.
+`TestFlagsCustomerTargeting` (ADR-20261217171317, ADR-20261218100941, ADR
+20261117084505) targets a flag by what is known of four verified customers. A
+`tenant_plan` rule follows two customers as they swap plans, in the SDK and in
+`flag inspect`, and the plan it names cannot be renamed; an unknown plan or
+external reference is refused; a `ref:` rule matches only its customer. Two
+cohorts with events on (bought, did not buy) publish to a subscribed function:
+one purchase is `cohort.entered` in one and `cohort.left` in the other,
+customers who stayed put have no event, and a cohort with events off is
+silent. A release review of a saved funnel counts customers and requests per
+flag value and is read back; a stale flag version is refused; the event and
+funnel comparisons around the project's release say when they are ready; and
+the funnel release monitor is set and removed. Not covered: a finished
+before/after comparison or a monitor alert (both need 24 hours on each side
+of a release), recoveries and dashboards. Its two free tenant plans
+(`e2ej-flags-paid`, `e2ej-flags-basic`) and four tenants stay on the account
+between runs.
 
 `TestFlagsAnalyticsLoad` (ADR-20261210122852) is opt-in
 (`GREGALE_E2E_FLAGS_LOAD=1`) and is the beta's production load run, approved
