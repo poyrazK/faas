@@ -43,3 +43,12 @@ WHERE u.experiment_id = sqlc.arg(experiment_id)::uuid AND NOT u.crossed
        OR u.first_exposed_at + make_interval(secs => sqlc.arg(horizon_seconds)::double precision) <= sqlc.arg(until)::timestamptz)
 GROUP BY 1, 2
 ORDER BY 1, 2;
+
+-- name: FlagCohortsForCustomer :many
+-- The keys of an environment's analytics cohorts that contain the customer,
+-- for `flag inspect` (ADR-20261217171317 amendment 1).
+SELECT c.key
+FROM analytics_cohorts c
+JOIN analytics_cohort_members m ON m.cohort_id = c.id AND m.customer_id = sqlc.arg(customer_id)::uuid
+WHERE c.environment_id = sqlc.arg(environment_id)::uuid
+ORDER BY c.key;
