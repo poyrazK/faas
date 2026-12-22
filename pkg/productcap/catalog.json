@@ -4349,6 +4349,7 @@
       "core": true,
       "routes": [
         "/v1/capabilities",
+        "=/v1/executions/capabilities",
         "/v1/openapi.json",
         "/v1/openapi.yaml"
       ]

@@ -6619,6 +6619,26 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+  /v1/executions/capabilities:
+    get:
+      tags: [runs]
+      operationId: getExecutionCapabilities
+      summary: Get Runs capabilities and account limits.
+      description: |
+        Returns the authenticated account's Runs admission state, accepted
+        runtimes and profiles, and plan-specific request limits. This describes
+        the control-plane admission contract only; it does not guarantee that
+        a scheduler dispatcher or a profile image is currently available.
+        Requires `apps:read`, `runs:read`, `runs:write`, or `admin`.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Runs admission contract and limits for the authenticated account.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExecutionCapabilitiesResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /v1/execution-workflows:
     post:
       tags: [runs]
@@ -45421,6 +45441,29 @@ components:
       enum:
         - customer
         - task
+    RunControlCapabilities:
+      description: "Available budget, attribution and history controls for this account."
+      type: object
+      required:
+        - configuration_available
+        - max_customers
+        - max_bindings
+        - history_page_size
+      properties:
+        configuration_available:
+          type: boolean
+        max_customers:
+          type: integer
+          format: int64
+          minimum: 0
+        max_bindings:
+          type: integer
+          format: int64
+          minimum: 0
+        history_page_size:
+          type: integer
+          format: int64
+          minimum: 0
     EventAcknowledgmentHistoryQuery:
       type: object
       description: Scope-bound page options selecting coalesced groups by first occurrence.
@@ -81173,6 +81216,92 @@ components:
           type: array
           items: {$ref: '#/components/schemas/DelayedTaskResponse'}
         next_before: {type: string, pattern: '^[a-f0-9]{32}$'}
+    ExecutionCapabilitiesResponse:
+      description: |
+        Supported Runs admission contract for the authenticated account.
+        admission_available reports plan entitlement and the control-plane
+        API gate only. It does not report scheduler dispatcher or profile image
+        readiness.
+      type: object
+      required: [plan, admission_available, plan_entitled, control_plane_enabled, runtimes, profiles, network_modes]
+      properties:
+        artifact_deliveries: {type: boolean, description: New Run artifact deliveries are currently admitted into configured app upload routes.}
+        task_pipelines: {type: boolean, description: Whether new version-pinned task pipelines and batches are enabled.}
+        run_controls:
+          $ref: '#/components/schemas/RunControlCapabilities'
+        custom_environments: {type: boolean}
+        environment_runtimes:
+          type: array
+          items: {type: string, enum: [node22, node24, python312, python313]}
+        environment_limits: {$ref: '#/components/schemas/ExecutionEnvironmentLimits'}
+        execution_classes:
+          type: array
+          items: {$ref: '#/components/schemas/ExecutionClassCapability'}
+        extended_admissions: {type: boolean, description: New standalone contract and stored-file admissions are enabled.}
+        file_limits: {$ref: '#/components/schemas/ExecutionFileLimits'}
+        max_contract_schema_bytes: {type: integer, minimum: 0}
+        plan: {type: string, description: Account plan identifier.}
+        admission_available: {type: boolean, description: True when the account is entitled and the control-plane admission gate is enabled.}
+        plan_entitled: {type: boolean, description: Whether the account plan allows Runs.}
+        control_plane_enabled: {type: boolean, description: Whether the API Runs admission gate is enabled.}
+        unavailable_reasons:
+          type: array
+          items: {type: string, enum: [plan_not_entitled, control_plane_disabled]}
+        runtimes:
+          type: array
+          items: {type: string, enum: [node22, node24, python312, python313]}
+        profiles:
+          type: array
+          items: {$ref: '#/components/schemas/ExecutionProfileCapability'}
+        network_modes:
+          type: array
+          items: {type: string, enum: [none]}
+        limits: {$ref: '#/components/schemas/ExecutionCapabilityLimits'}
+    ExecutionProfileCapability:
+      description: One dependency profile and its accepted runtime versions.
+      type: object
+      required: [profile, runtimes]
+      properties:
+        profile: {type: string, enum: [standard, python-data-v1]}
+        runtimes:
+          type: array
+          items: {type: string, enum: [node22, node24, python312, python313]}
+        packages:
+          type: object
+          additionalProperties: {type: string}
+          description: Immutable preinstalled package versions, when the profile includes packages.
+    ExecutionCapabilityLimits:
+      description: Plan limits and fixed request-shape caps for Runs.
+      type: object
+      required: [max_concurrent_runs, max_source_bytes, max_input_bytes, default_output_bytes, max_output_bytes, default_timeout_ms, max_timeout_ms, default_memory_mb, max_memory_mb, default_cpu_millicores, max_cpu_millicores, default_ephemeral_disk_mb, max_ephemeral_disk_mb, pids_max, max_bundle_files, max_artifact_inputs, max_output_files, max_artifact_path_bytes]
+      properties:
+        max_concurrent_runs: {type: integer, minimum: 0}
+        max_source_bytes: {type: integer, minimum: 0}
+        max_input_bytes: {type: integer, minimum: 0}
+        default_output_bytes: {type: integer, minimum: 0}
+        max_output_bytes: {type: integer, minimum: 0}
+        default_timeout_ms: {type: integer, minimum: 0}
+        max_timeout_ms: {type: integer, minimum: 0}
+        default_memory_mb: {type: integer, minimum: 0}
+        max_memory_mb: {type: integer, minimum: 0}
+        default_cpu_millicores: {type: integer, minimum: 0}
+        max_cpu_millicores: {type: integer, minimum: 0}
+        default_ephemeral_disk_mb: {type: integer, minimum: 0}
+        max_ephemeral_disk_mb: {type: integer, minimum: 0}
+        pids_max: {type: integer, minimum: 0}
+        max_bundle_files: {type: integer, minimum: 0}
+        max_artifact_inputs: {type: integer, minimum: 0}
+        max_output_files: {type: integer, minimum: 0}
+        max_artifact_path_bytes: {type: integer, minimum: 0}
+    ExecutionEnvironmentLimits:
+      description: "Dependency recipe and image limits for the current account."
+      type: object
+      required: [max_environments, max_artifact_bytes, max_recipe_bytes, max_packages]
+      properties:
+        max_environments: {type: integer}
+        max_artifact_bytes: {type: integer, format: int64}
+        max_recipe_bytes: {type: integer}
+        max_packages: {type: integer}
     ExecutionFinishedWebhookPayload:
       description: "Account webhook payload emitted when a disposable Run reaches a terminal status."
       type: object
@@ -81187,6 +81316,16 @@ components:
         environment_id: {type: string}
         workflow_id: {type: string}
         result_validation_status: {type: string}
+    ExecutionClassCapability:
+      description: "Availability and admission limits for one execution class."
+      type: object
+      required: [execution_class, default_timeout_ms, max_timeout_ms, max_concurrent_runs, admission_available]
+      properties:
+        execution_class: {type: string, enum: [standard, extended]}
+        default_timeout_ms: {type: integer}
+        max_timeout_ms: {type: integer}
+        max_concurrent_runs: {type: integer}
+        admission_available: {type: boolean}
     CreateExecutionRequest:
       description: |
         Source and JSON input for one disposable execution. Send either the
@@ -93732,6 +93871,16 @@ components:
         file_id: {type: string, format: uuid}
         grant_token: {type: string, writeOnly: true}
         path: {type: string, minLength: 1, maxLength: 256}
+    ExecutionFileLimits:
+      description: "Per-file and account storage limits for Run inputs and retained outputs."
+      type: object
+      required: [max_file_bytes, max_input_bytes, max_output_bytes, max_stored_bytes, max_files]
+      properties:
+        max_file_bytes: {type: integer, format: int64, minimum: 0}
+        max_input_bytes: {type: integer, format: int64, minimum: 0}
+        max_output_bytes: {type: integer, format: int64, minimum: 0}
+        max_stored_bytes: {type: integer, format: int64, minimum: 0}
+        max_files: {type: integer, minimum: 0}
     InsightEventPathsRequest:
       description: "Insight event paths request."
       type: object
