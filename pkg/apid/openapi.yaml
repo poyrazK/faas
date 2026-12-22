@@ -53049,11 +53049,14 @@ paths:
         409 when the app is already in a project
         (project_app_already_in_project), has deployments outside production
         (project_app_has_scoped_deployments), its name is taken in the project
-        (project_workload_name_taken), the project is linked to a repository
-        or has published a release (project_app_managed), or the app and the
-        project have different owners (project_app_owner_mismatch). Previews,
-        sandboxes, developer copies and functions are refused with 422
-        (project_app_not_movable). A move cannot be undone yet. With
+        (project_workload_name_taken), or the app and the project have
+        different owners (project_app_owner_mismatch). Previews, sandboxes,
+        developer copies and functions are refused with 422
+        (project_app_not_movable). In a project that is linked to a
+        repository or has published a release, the app keeps serving its own
+        deployment until a production release includes it; an installation
+        that does not allow this yet refuses the move with 409
+        (project_app_managed). A move cannot be undone yet. With
         stop_scopes the app's non-production scopes stop serving in the same
         step instead of refusing the move; their settings stay.
       requestBody:
@@ -133443,7 +133446,7 @@ components:
 
     UnfinishedWork:
       type: object
-      description: Deploy flows left in progress.
+      description: Deploy flows left in progress, and the approvals, schedules and promotions they wait on.
       required: [items]
       properties:
         items:
@@ -133460,11 +133463,16 @@ components:
       properties:
         kind:
           type: string
-          enum: [first_git_preview, release]
+          enum: [first_git_preview, release, release_approval, environment_promotion, agent_approval, scheduled_release]
           description: The flow. New kinds may be added; skip unknown ones.
         operation_id:
           type: string
           description: First Git preview operation to continue.
+        id:
+          type: string
+          description: The agent approval request, release schedule or environment promotion the item names.
+        project: {type: string, description: Project slug of an environment promotion.}
+        environment: {type: string, description: Target environment of an environment promotion.}
         deployment_id: {type: string}
         app: {type: string, description: Slug of the app the flow deploys.}
         status: {type: string, description: The flow's own status.}
@@ -133478,9 +133486,13 @@ components:
       properties:
         action:
           type: string
-          enum: [review, apply, verify, stage_production, activate_production, promote, wait, inspect]
-          description: Clients map the action to their own command or tool. New actions may be added; treat unknown ones as inspect.
+          enum: [review, apply, verify, stage_production, activate_production, promote, wait, inspect, approve]
+          description: Clients map the action to their own command or tool. New actions may be added; treat unknown ones as inspect. A person gives an approve decision on the page in url.
         label: {type: string}
+        url:
+          type: string
+          format: uri
+          description: Page where a person takes the step, such as an approval page.
         arguments:
           type: object
           additionalProperties: {type: boolean}
