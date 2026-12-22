@@ -13413,6 +13413,7 @@ func (m *MemStore) setDeploymentFailedLocked(id, code, message string) (Deployme
 		return Deployment{}, err
 	}
 	d.ErrorCode = code
+	m.explainDeploymentFailureLocked(&d, code, message, "", "", "")
 	m.failDeploymentLocked(d, message)
 	d = m.deployments[id]
 	m.markDeploymentSnapshotsStaleLocked(id)
@@ -13471,9 +13472,7 @@ func (m *MemStore) SetDeploymentFailedEx(
 		return Deployment{}, err
 	}
 	d.ErrorCode = code
-	d.ErrorHint = hint
-	d.ErrorWhy = why
-	d.ErrorFix = fix
+	m.explainDeploymentFailureLocked(&d, code, message, hint, why, fix)
 	d.ErrorRelevantLogs = logs
 	m.failDeploymentLocked(d, message)
 	d = m.deployments[id]
@@ -13649,9 +13648,11 @@ func (m *MemStore) FailSourceDeployment(_ context.Context, id, message string) e
 	if err := m.checkBindingReleaseFailureLocked(d); err != nil {
 		return err
 	}
-	if err := m.enqueueDeploymentOutcomeActivityLocked(id, "failed", ""); err != nil {
+	if err := m.enqueueDeploymentOutcomeActivityLocked(id, "failed", api.CodeDeployFailed); err != nil {
 		return err
 	}
+	d.ErrorCode = api.CodeDeployFailed
+	m.explainDeploymentFailureLocked(&d, d.ErrorCode, message, "", "", "")
 	m.failDeploymentLocked(d, message)
 	m.markDeploymentSnapshotsStaleLocked(id)
 	return nil
@@ -13820,6 +13821,7 @@ func (m *MemStore) SweepStuckRunningBuildsWithIDs(_ context.Context, threshold t
 				d.Status = DeployFailed
 				d.Error = "build timed out"
 				d.ErrorCode = api.CodeBuildTimeout
+				m.explainDeploymentFailureLocked(&d, d.ErrorCode, d.Error, "", "", "")
 				m.putDeploymentLocked(b.DeploymentID, d)
 				m.enqueueDeploymentLifecycleWebhooksLocked(d)
 			}
