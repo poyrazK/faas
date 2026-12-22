@@ -180,19 +180,39 @@ func TestSandboxCheckpoint(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE sandbox_checkpoints SET tool_version_id=$2 WHERE id=$1`, k.ID, toolVersion); err != nil {
 		t.Fatal(err)
 	}
-	tool, err := store.StartSandboxCheckpoint(ctx, agentstore.SandboxCheckpointStart{AccountID: account, Ref: k.ID, Count: 1,
-		Kind: "ephemeral", ToolVersionID: toolVersion, ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100})
+	if _, err := store.CloseSandbox(ctx, account, own[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	reserved := "44444444-4444-4444-8444-444444444444"
+	toolStart := agentstore.SandboxCheckpointStart{AccountID: account, Ref: k.ID, Count: 1, SessionID: reserved, DiskOnly: true,
+		Kind: "ephemeral", ToolVersionID: toolVersion, ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100}
+	tool, err := store.StartSandboxCheckpoint(ctx, toolStart)
 	if err != nil || len(tool) != 1 || hasCredentials(tool[0].ID) {
 		t.Fatalf("a session from a tool version's checkpoint kept the credentials: %v %v", tool, err)
+	}
+	// A reserved id starts one session: starting it again returns that one.
+	again, err := store.StartSandboxCheckpoint(ctx, toolStart)
+	if err != nil || len(again) != 1 || tool[0].ID != reserved || again[0].ID != reserved {
+		t.Fatalf("reserved session started as %v, then %v: %v", tool, again, err)
+	}
+	// schedd is asked to boot it disk only (ADR-20261218142233 §5).
+	toolDone := holdSandbox(t, sbx)
+	waitFor(t, "the disk-only start", func() bool { return sandboxState(t, store, reserved).State != agentstore.SandboxQueued })
+	waitFor(t, "schedd's start frame", func() bool {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		return fake.starts[len(fake.starts)-1].GetSandboxId() == reserved
+	})
+	if r := lastStart(t, fake, reserved).GetResume(); !r.GetFork() || !r.GetDiskOnly() {
+		t.Fatalf("disk-only session's resume = %v", r)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE sandbox_checkpoints SET tool_version_id=NULL WHERE id=$1`, k.ID); err != nil {
 		t.Fatal(err)
 	}
-	for _, sb := range append(own, tool...) {
-		if _, err := store.CloseSandbox(ctx, account, sb.ID); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := store.CloseSandbox(ctx, account, reserved); err != nil {
+		t.Fatal(err)
 	}
+	<-toolDone
 
 	// Deleting the checkpoint frees the name and lets the sweep take its
 	// capture.
