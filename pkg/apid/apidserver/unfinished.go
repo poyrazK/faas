@@ -28,13 +28,20 @@ func (s *server) listUnfinished(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, problem)
 		return
 	}
-	releases, truncated, problem := s.unfinishedReleases(r, acct, time.Now())
+	now := time.Now()
+	releases, apps, truncated, problem := s.unfinishedReleases(r, acct, now)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
-	out := unfinished.Assemble(append(items, releases...), api.UnfinishedLimit)
-	out.Truncated = out.Truncated || truncated
+	waiting, waitingTruncated, problem := s.unfinishedWaiting(r, acct, apps, releases, now)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	items = append(append(items, releases...), waiting...)
+	out := unfinished.Assemble(items, api.UnfinishedLimit)
+	out.Truncated = out.Truncated || truncated || waitingTruncated
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -102,27 +109,30 @@ func (s *server) firstGitActivationSettled(ctx context.Context, row api.FirstGit
 	return err == nil && a.Status != "" && a.Status != api.FirstGitActivationPending
 }
 
-func (s *server) unfinishedReleases(r *http.Request, acct state.Account, now time.Time) ([]api.UnfinishedItem, bool, *api.Problem) {
+// unfinishedReleases also returns the caller's visible apps, which the
+// waiting kinds are read for.
+func (s *server) unfinishedReleases(r *http.Request, acct state.Account, now time.Time) ([]api.UnfinishedItem, []state.App, bool, *api.Problem) {
 	ctx := r.Context()
 	actor := actorAccount(r, acct)
-	history, _ := s.store.(state.DeploymentHistoryStore)
-	rows, _, err := appaccess.VisibleDeploymentPage(ctx, s.store, actor, acct.ID, history, cursor.Key{}, unfinishedReleaseScan)
-	if errors.Is(err, appaccess.ErrDeploymentScanLimit) {
-		return nil, true, nil
-	}
-	if err != nil {
-		return nil, false, api.ErrCapacity("could not list deployments")
-	}
-	if len(rows) == 0 {
-		return nil, false, nil
-	}
-	// Recheck visibility after reading history, as GET /v1/deployments does.
+	// Visibility is checked after reading history too, as GET
+	// /v1/deployments does.
 	apps, err := s.store.ListApps(ctx, acct.ID)
 	if err == nil {
 		apps, err = appaccess.VisibleApps(r, s.store, actor, apps)
 	}
 	if err != nil {
-		return nil, false, api.ErrCapacity("could not authorize deployment inventory")
+		return nil, nil, false, api.ErrCapacity("could not authorize deployment inventory")
+	}
+	history, _ := s.store.(state.DeploymentHistoryStore)
+	rows, _, err := appaccess.VisibleDeploymentPage(ctx, s.store, actor, acct.ID, history, cursor.Key{}, unfinishedReleaseScan)
+	if errors.Is(err, appaccess.ErrDeploymentScanLimit) {
+		return nil, apps, true, nil
+	}
+	if err != nil {
+		return nil, nil, false, api.ErrCapacity("could not list deployments")
+	}
+	if len(rows) == 0 {
+		return nil, apps, false, nil
 	}
 	slugs := make(map[string]string, len(apps))
 	for _, a := range apps {
@@ -150,5 +160,5 @@ func (s *server) unfinishedReleases(r *http.Request, acct state.Account, now tim
 	}
 	// Rows past the scan are older than the newest unfinishedReleaseScan
 	// deployments; a release that old is not one anybody is waiting for.
-	return items, false, nil
+	return items, apps, false, nil
 }
