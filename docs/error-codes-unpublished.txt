@@ -19,6 +19,11 @@ sandbox_*
 browser_*
 desktop_profile_*
 
+# What agents' customers connect (internal, ADR-20261027090017).
+oauth_client_in_use
+oauth_client_missing
+tenant_connection_limit
+
 # Customer email (preview, ADR-20261209094951; docs/email.md is unpublished until beta).
 # Listed one by one: the account codes email_missing, email_not_verified and
 # email_verification_required are published.

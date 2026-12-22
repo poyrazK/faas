@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/sealdomain"
-	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state/tenantconnections"
 	"github.com/onebox-faas/faas/pkg/tenantoauth"
 )
@@ -46,14 +45,15 @@ func currentRecipients(paths ...string) ([]*age.X25519Recipient, error) {
 		if path == "" {
 			continue
 		}
-		id, err := secretbox.LoadHostKey(path)
-		if errors.Is(err, secretbox.ErrHostKeyNotFound) {
+		ids, err := sealdomain.LoadReaderIdentities(path)
+		if errors.Is(err, sealdomain.ErrNoIdentity) {
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("load identity %q: %w", path, err)
+			return nil, err
 		}
-		out = append(out, id.Recipient())
+		// The current identity comes before its previous twin.
+		out = append(out, ids[0].Recipient())
 	}
 	if len(out) == 0 {
 		return nil, sealdomain.ErrNoIdentity
