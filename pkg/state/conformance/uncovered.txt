@@ -182,7 +182,6 @@ FailBuild
 FailCrashCapture
 FailOrphanedAppForkExecs
 FailRunningInstanceOnDeadNode
-FailSourceDeployment
 FailStaleCrashCaptures
 FinalizeServiceRollout
 FindGdprRequestByRequestID
@@ -523,7 +522,6 @@ SetAppMinInstances
 SetAppWorkloadClass
 SetComputeNodeRole
 SetCrashSnapshotSettings
-SetDeploymentFailedEx
 SetDeploymentParked
 SetDeploymentSourceURL
 SetInstanceFrameworkReadyAt
