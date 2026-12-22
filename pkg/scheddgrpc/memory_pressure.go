@@ -34,16 +34,22 @@ func (s *Server) ReportMemoryPressure(ctx context.Context, req *scheddpb.ReportM
 		return nil, status.Error(codes.InvalidArgument, "instance_id is required")
 	}
 	if _, authErr := s.authorizeInstance(ctx, req.GetInstanceId()); authErr != nil {
-		return &scheddpb.ReportMemoryPressureAck{Reason: "instance is owned by another scheduler"}, nil
+		// The rollup is app-health telemetry, not an instance mutation, so
+		// the schedd whose node hosts the VM records it even when another
+		// schedd owns the app, as liveness failures are relayed (issue
+		// #3359). Without this a VM placed off its app's node never showed
+		// memory pressure, and the deploy verdict could not name it (prod
+		// 2026-12-20). Captures still need the owner.
+		if !s.hostsForeignInstance(ctx, authErr, req.GetInstanceId(), req.GetSourceNodeId()) {
+			return &scheddpb.ReportMemoryPressureAck{Reason: "instance is owned by another scheduler"}, nil
+		}
+		if err := s.recordMemoryPressure(ctx, req); err != nil {
+			return nil, err
+		}
+		return &scheddpb.ReportMemoryPressureAck{Reason: "recorded; instance is owned by another scheduler"}, nil
 	}
-	if recorder, ok := s.engine.(memoryPressureRecorder); ok {
-		rerr := recorder.RecordMemoryPressure(ctx, req.GetInstanceId(), int(req.GetAvailableMb()), int(req.GetTotalMb()), int(req.GetAnonMb()))
-		if errors.Is(rerr, state.ErrNotFound) {
-			return nil, status.Error(codes.NotFound, "instance not found")
-		}
-		if rerr != nil {
-			s.log.WarnContext(ctx, "schedd: memory pressure record failed", "instance_id", req.GetInstanceId(), "err", rerr)
-		}
+	if err := s.recordMemoryPressure(ctx, req); err != nil {
+		return nil, err
 	}
 	// An older vmmd leaves profiling_active unset; its guests reported only
 	// while profiling.
@@ -62,4 +68,21 @@ func (s *Server) ReportMemoryPressure(ctx context.Context, req *scheddpb.ReportM
 		return nil, status.Error(codes.Internal, "automatic profile capture could not be queued")
 	}
 	return &scheddpb.ReportMemoryPressureAck{Queued: queued, Reason: reason}, nil
+}
+
+// recordMemoryPressure folds the report into the app's rollup. A failed
+// record is logged, not returned: the report is advisory.
+func (s *Server) recordMemoryPressure(ctx context.Context, req *scheddpb.ReportMemoryPressureRequest) error {
+	recorder, ok := s.engine.(memoryPressureRecorder)
+	if !ok {
+		return nil
+	}
+	rerr := recorder.RecordMemoryPressure(ctx, req.GetInstanceId(), int(req.GetAvailableMb()), int(req.GetTotalMb()), int(req.GetAnonMb()))
+	if errors.Is(rerr, state.ErrNotFound) {
+		return status.Error(codes.NotFound, "instance not found")
+	}
+	if rerr != nil {
+		s.log.WarnContext(ctx, "schedd: memory pressure record failed", "instance_id", req.GetInstanceId(), "err", rerr)
+	}
+	return nil
 }
