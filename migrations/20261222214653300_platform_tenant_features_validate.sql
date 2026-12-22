@@ -1,6 +1,6 @@
--- filename: 20261222163532300_platform_tenant_features_validate.sql
+-- filename: 20261222214653300_platform_tenant_features_validate.sql
 -- migration-compat: expand
--- ADR-20261221215854: validates the plan features CHECK 20261222163532200 added NOT
+-- ADR-20261221215854: validates the plan features CHECK 20261222214653200 added NOT
 -- VALID, in its own transaction so writes are not blocked for the scan.
 
 -- +goose Up
