@@ -24,15 +24,18 @@ const (
 
 var desktopRunTools = []string{desktopRunStartTool, desktopRunGetTool, desktopRunCancelTool}
 
-// desktopRunsCapability gates the run tools (amendment 4): a child of
+// desktopRunsCapability gates starting a run (amendment 4): a child of
 // agents, which apid also hides while FAAS_SANDBOX_DESKTOP_RUNS is off.
+// Get and cancel stay with agents, so a run that was going when the flag
+// went off can still be read and stopped.
 const desktopRunsCapability = "desktop-runs"
 
 func init() {
 	for _, name := range desktopRunTools {
 		toolsetOf[name] = ToolsetSandbox
-		toolCapability[name] = desktopRunsCapability
+		toolCapability[name] = sandboxCapability
 	}
+	toolCapability[desktopRunStartTool] = desktopRunsCapability
 	sandboxForegroundTools[desktopRunGetTool] = true
 	sandboxToolTimeouts[desktopRunGetTool] = desktopRunWait + 15*time.Second
 	// A run's model opens URLs and acts on the web.

@@ -16,7 +16,7 @@ import (
 // (agentd's results) → succeeded; a session takes one active run at a time,
 // once per Idempotency-Key.
 func TestSandboxDesktopRunLifecycle(t *testing.T) {
-	_, s := agentdFixture(t)
+	pool, s := agentdFixture(t)
 	ctx := context.Background()
 	sb := admitSandbox(t, s, agents.SandboxAdmission{Preset: api.SandboxPresetDesktop, RAMMB: 2048, NetworkMode: "web",
 		DesktopResolution: "1280x800"})
@@ -47,6 +47,36 @@ func TestSandboxDesktopRunLifecycle(t *testing.T) {
 	}
 	if again, existing, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k1", req, typed, 20, 1); err != nil || !existing || again != id {
 		t.Fatalf("a retried create at the cap = %q, %v, %v", again, existing, err)
+	}
+	// At the cap, a session that takes no run still says why.
+	if _, _, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k7", req, nil, 20, 1); !errors.As(err, &active) || active.RunID != id {
+		t.Fatalf("a second run on a busy session at the cap = %v", err)
+	}
+	if list, err := s.ListSandboxDesktopRuns(ctx, account, sb2.ID, 20); err != nil || len(list) != 0 {
+		t.Fatalf("a run past the cap was kept: %+v, %v", list, err)
+	}
+	// A closed desktop's run frees its slot before the sweep fails it.
+	sb3 := admitSandbox(t, s, agents.SandboxAdmission{Preset: api.SandboxPresetDesktop, RAMMB: 2048, NetworkMode: "web",
+		DesktopResolution: "1280x800"})
+	closing, _, err := s.CreateSandboxDesktopRun(ctx, account, sb3.ID, "k8", req, nil, 20, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='failed', closed_at=now() WHERE id=$1::uuid`, sb3.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateSandboxDesktopRun(ctx, account, sb3.ID, "k9", req, nil, 20, 1); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("a run on an ended session at the cap = %v", err)
+	}
+	freed, _, err := s.CreateSandboxDesktopRun(ctx, account, sb2.ID, "k10", req, nil, 20, 2)
+	if err != nil {
+		t.Fatalf("a run after a desktop closed = %v", err)
+	}
+	if ok, err := s.CancelSandboxDesktopRun(ctx, account, sb2.ID, freed); err != nil || !ok {
+		t.Fatalf("cancel = %v, %v", ok, err)
+	}
+	if n, err := s.FailSandboxDesktopRunsOfEndedSessions(ctx); err != nil || n != 1 {
+		t.Fatalf("sweep of %s = %d, %v", closing, n, err)
 	}
 
 	c, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute)

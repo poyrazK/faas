@@ -139,15 +139,20 @@ func (s *Store) CreateSandboxDesktopRun(ctx context.Context, accountID, sessionI
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read sandbox desktop run: %w", err)
 		}
+		// The insert comes first, so a session that takes no run (one is
+		// active, it ended, it is full) answers that and not the account's
+		// cap; a run past the cap rolls back.
+		if row, err = s.q.InsertSandboxDesktopRun(ctx, tx, params); err != nil {
+			return err
+		}
 		active, err := s.q.CountActiveAccountSandboxDesktopRuns(ctx, tx, accountID)
 		if err != nil {
 			return fmt.Errorf("count active sandbox desktop runs: %w", err)
 		}
-		if int(active) >= maxActive {
-			return &SandboxDesktopRunsBusyError{Active: int(active)}
+		if int(active) > maxActive {
+			return &SandboxDesktopRunsBusyError{Active: int(active) - 1}
 		}
-		row, err = s.q.InsertSandboxDesktopRun(ctx, tx, params)
-		return err
+		return nil
 	})
 	busy := (*SandboxDesktopRunsBusyError)(nil)
 	switch {

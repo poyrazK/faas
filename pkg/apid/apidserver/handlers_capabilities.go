@@ -100,6 +100,13 @@ func (s *server) getCapabilities(w http.ResponseWriter, r *http.Request, acct st
 			// customer hostname can never obtain a certificate or reach
 			// the Cloudflare-fronted edge, yet the feature was advertised.
 			available = api.CustomDomainTLSOnDemand()
+		case desktopRunsCapability:
+			// A beta, so it is listed, unlike the internal sandbox
+			// switches: the list has to say what the routes do.
+			available = s.sandboxAPI != nil && s.sandboxAPI.DesktopRuns
+			if flagKey, ok := platformflags.FlagForCapability(capabilities.Capabilities[i].Key); ok {
+				available = available && s.platformFlagFor(flagKey, flagSubject(r, acct))
+			}
 		default:
 			// ADR-998, ADR-1700: a capability released by a platform flag
 			// is available only to the accounts the flag includes.
