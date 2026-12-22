@@ -6229,7 +6229,9 @@
       "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestSandboxCheckpointsAndVolumesFollowTheirSwitches",
       "parent": "agents",
       "routes": [
-        "/v1/sandbox-tools"
+        "/v1/sandbox-tool-statements",
+        "/v1/sandbox-tools",
+        "/v1/sandbox-tools-granted"
       ],
       "cli": [
         "sandbox-tools"
@@ -6348,6 +6350,7 @@
       "acceptance_test": "pkg/apid/secretsync/runner_test.go::TestRunnerMirrorsTheSource",
       "parent": "secrets",
       "routes": [
+        "/v1/orgs/{}/secret-syncs",
         "/v1/secret-syncs"
       ],
       "cli": [
