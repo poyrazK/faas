@@ -70,6 +70,22 @@ func (s *Store) RunCapabilityPolicy(ctx context.Context, run RunCaller) (policy 
 	return policy, true, nil
 }
 
+// RunTainted reports whether the run has read content an outsider may have
+// written (ADR-20261027090016 amendment 5).
+func (s *Store) RunTainted(ctx context.Context, accountID, runID string) (bool, error) {
+	if !isUUID(accountID) || !isUUID(runID) {
+		return false, ErrNotFound
+	}
+	tainted, err := s.q.RunTainted(ctx, s.pool, sqlc.RunTaintedParams{RunID: runID, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("read run taint: %w", err)
+	}
+	return tainted, nil
+}
+
 // CreateRunSandboxTask admits a task session linked to a run's gateway
 // call. A call already linked returns its session with existing set, so a
 // retried call admits nothing more. The link is written only while the run

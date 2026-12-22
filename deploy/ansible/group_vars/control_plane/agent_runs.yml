@@ -19,3 +19,12 @@ faas_schedd_sandbox_measured_charge: true
 # (ADR-20261122132055 amendment "adoption across a vmmd restart", turn-on
 # step 1). Must stay on while any node sets vmmd_adopt_sandbox_sessions.
 faas_schedd_sandbox_ephemeral_detach: true
+# Agent run tools (ADR-20261027090016 amendment 4), for accounts with the
+# internal agents capability. gregale_browse loads a page from its own
+# sandbox's egress. web_fetch has no switch here: it fetches from the
+# control-plane host until it leaves from an agent egress address. The tools
+# that act (browser, sandbox, desktop) wait for amendment 5's release.
+faas_agent_run_browse: true
+# The tools a new preset agent gets when it names no policy, comma
+# separated. Set it to gregale_browse once a production run has used it.
+faas_agent_preset_default_tools: ""
