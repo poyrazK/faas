@@ -107,4 +107,3 @@ dashboard, the email or MCP and not the CLI's crash excerpt.
   ADR-20261130120000 as well.
 - An object store failure during preparation is described as a platform
   problem; its raw text (keys, hosts, request IDs) goes to imaged's log only.
-  One part of a multipart upload is tried up to 8 times.
