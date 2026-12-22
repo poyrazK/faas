@@ -232,11 +232,11 @@ Known gaps in slice 5:
 ## Amendment 1 (2026-12-22): metrics, alerts and switch-on
 
 - **Metrics**, on apid (`pkg/apid/sandboxes/tools_metrics.go`), counted once a step is saved, so a retried step is not counted twice. None names a tool or an account.
-  - `sandbox_tool_publishes_total{outcome}`: `ready`, or the version's error code. `sandbox_tool_publish_seconds`: publish to ready.
-  - `sandbox_tool_calls_total{outcome}`: `succeeded`, or the call's error code. `sandbox_tool_call_seconds`: call to result, succeeded calls only. `sandbox_tool_call_queue_seconds`: how long a call waited for a worker to start its session.
-  - `sandbox_tool_limit_refusals_total{start}`: sessions the owner's plan limits refused (`clean_boot`, `example`, `call`). Each also counts as its publish's or call's failure, so the alerts subtract it.
+  - `sandbox_tool_publishes_total{outcome}`: `ready`, `plan_limit`, `start_failed` or `dispatch_failed` when we could not run an example (the version itself still says `example_failed`), or the version's error code. `sandbox_tool_publish_seconds`: publish to ready.
+  - `sandbox_tool_calls_total{outcome}`: `succeeded`, `plan_limit`, or the call's error code. `sandbox_tool_call_seconds`: call to result, succeeded calls only. `sandbox_tool_call_queue_seconds`: how long a call waited for a worker to start its session, or until it failed without one.
+  - `plan_limit`: the owner's plan limits refused the session, or it ran out of time still queued while the account's sessions filled its concurrency (`AgentRunConcurrentPerAccount`). The version's or call's own error code is unchanged.
   - `sandbox_tool_worker_errors_total{worker}`: steps that failed and are retried (`publish`, `call`).
-- **Alerts** (`warn`, runbook `FaasSandboxToolsFailing`): `FaasSandboxToolCallsFailing`, `FaasSandboxToolPublishesFailing` and `FaasSandboxToolWorkerErrors`. The first two count only failures that are ours: `tool_error`, `example_failed` and `source_checkpoint_failed` are usually the tool's or its publisher's.
+- **Alerts** (`warn`, runbook `FaasSandboxToolsFailing`): `FaasSandboxToolCallsFailing`, `FaasSandboxToolPublishesFailing` and `FaasSandboxToolWorkerErrors`. The first two count only failures that are ours: `tool_error`, `example_failed` and `source_checkpoint_failed` are usually the tool's or its publisher's, and `plan_limit` the owner's.
 - **Dashboard.** Three panels on the agent runs dashboard: publishes, calls, times.
 - **Switch.** `faas_sandbox_tools` (`group_vars/control_plane/sandbox_sessions.yml`, default false) renders `FAAS_SANDBOX_TOOLS=1` into apid's production drop-in, only with `faas_sandbox_checkpoints` on. Runbook `SandboxToolsSwitchOn`.
 - **Journey.** `TestSandboxTools` (`tests/journeys/sandboxes_tools_test.go`) publishes a tool, calls it over the CLI and MCP, calls it from a second account through a priced grant, reads the charge on the owner's statement, revokes and deletes. It has not run yet: the feature is off on production.

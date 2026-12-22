@@ -466,6 +466,7 @@ func (h *Handler) stepToolCall(ctx context.Context, store ToolStore, c *agentsto
 		return h.failToolCall(ctx, store, spec, c, api.SandboxToolCallErrDeleted, "the tool was deleted")
 	}
 	if code, msg := toolCallOverdue(c, h.now()); code != "" {
+		c.PlanLimited = h.heldByPlan(ctx, store, c.AccountID, c.Run.SessionID)
 		return h.failToolCall(ctx, store, spec, c, code, msg)
 	}
 	// The account is read after the checks above, so a call whose account
@@ -486,7 +487,7 @@ func (h *Handler) stepToolCall(ctx context.Context, store ToolStore, c *agentsto
 		}
 		return delay, nil
 	}
-	c.ExitCode, c.StderrTail = res.ExitCode, res.StderrTail
+	c.ExitCode, c.StderrTail, c.PlanLimited = res.ExitCode, res.StderrTail, res.PlanLimited
 	if res.Files != nil {
 		raw, err := json.Marshal(res.Files)
 		if err != nil {

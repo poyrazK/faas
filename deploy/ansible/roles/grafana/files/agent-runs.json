@@ -1759,7 +1759,7 @@
           "sort": "desc"
         }
       },
-      "description": "ADR-20261218142233: sandbox tool versions that finished publishing, by outcome: ready, or the error code. source_checkpoint_failed and example_failed are usually the publisher's; clean_boot_failed, ready_checkpoint_failed and publish_timeout are ours. Runbook FaasSandboxToolsFailing."
+      "description": "ADR-20261218142233: sandbox tool versions that finished publishing, by outcome: ready, or the error code. source_checkpoint_failed and example_failed are usually the publisher's; clean_boot_failed, ready_checkpoint_failed, publish_timeout, start_failed and dispatch_failed (an example we could not run) are ours; plan_limit is the owner's own limit. Runbook FaasSandboxToolsFailing."
     },
     {
       "type": "timeseries",
@@ -1782,14 +1782,9 @@
           "refId": "A"
         },
         {
-          "expr": "sum(increase(sandbox_tool_limit_refusals_total{job=\"apid\"}[1h])) by (start)",
-          "legendFormat": "plan limit: {{start}}",
-          "refId": "B"
-        },
-        {
           "expr": "sum(increase(sandbox_tool_worker_errors_total{job=\"apid\"}[1h])) by (worker)",
           "legendFormat": "worker errors: {{worker}}",
-          "refId": "C"
+          "refId": "B"
         }
       ],
       "fieldConfig": {
@@ -1828,7 +1823,7 @@
           "sort": "desc"
         }
       },
-      "description": "ADR-20261218142233: finished sandbox tool calls by outcome. tool_error is the tool's own failure; start_failed, dispatch_failed, call_timeout and files_failed are the platform's, except starts the owner's plan limit refused, shown on their own. Worker errors are steps that failed and are retried. Runbook FaasSandboxToolsFailing."
+      "description": "ADR-20261218142233: finished sandbox tool calls by outcome. tool_error is the tool's own failure; start_failed, dispatch_failed, call_timeout and files_failed are the platform's; plan_limit is the owner's own limit. Worker errors are steps that failed and are retried. Runbook FaasSandboxToolsFailing."
     },
     {
       "type": "timeseries",

@@ -46,6 +46,14 @@ type toolStore struct {
 	renewals   int
 	// startErr refuses the next checkpoint start.
 	startErr error
+	// full: the account's sessions fill its concurrency.
+	full bool
+}
+
+func (s *toolStore) SandboxConcurrencyFull(context.Context, string) (bool, error) {
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	return s.full, nil
 }
 
 func (s *toolStore) SandboxDiskOnlyBooted(context.Context, string, string) (bool, error) {

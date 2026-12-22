@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -77,8 +78,8 @@ func TestToolMetricsCountPublishesAndCallsOnce(t *testing.T) {
 	ts.startErr = &agentstore.LimitError{Limit: "AgentRunQueuedPerAccount", Max: 1, Observed: 2}
 	callTool(t, f, `{"input":{"ticker":"ACME"}}`, "", &call)
 	runToolCall(t, f, ts, call.ID)
-	want["sandbox_tool_calls_total/start_failed"] = 1
-	want["sandbox_tool_limit_refusals_total/call"] = 1
+	want["sandbox_tool_calls_total/plan_limit"] = 1
+	want["sandbox_tool_call_queue_seconds"] = 3
 	wantToolSeries(t, reg, want)
 
 	// Cleaning up a deleted tool's ready version is not another publish.
@@ -112,4 +113,74 @@ func TestToolMetricsCountOnlySavedSteps(t *testing.T) {
 		t.Fatal("the failed step was reported as done")
 	}
 	wantToolSeries(t, reg, map[string]float64{})
+}
+
+// A call out of time is ours unless its session still waits behind the
+// account's own sessions; either way its wait is recorded.
+func TestToolMetricsTellPlanWaitsFromTimeouts(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		started, full bool
+		outcome       string
+	}{
+		{name: "never claimed", outcome: "call_timeout"},
+		{name: "session held by the plan", started: true, full: true, outcome: "plan_limit"},
+		{name: "session not placed", started: true, outcome: "call_timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, ts := readyTool(t, &guest{stdout: `{"score":0.9}`})
+			reg := prometheus.NewRegistry()
+			f.h.ToolMetrics = sandboxes.NewToolMetrics(reg)
+			var call api.SandboxToolCall
+			callTool(t, f, `{"input":{"ticker":"ACME"}}`, "", &call)
+			if tc.started {
+				if err := f.h.ProcessToolCall(t.Context(), ts); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ts.full = tc.full
+			now := f.h.Now
+			f.h.Now = func() time.Time {
+				at := time.Now()
+				if now != nil {
+					at = now()
+				}
+				return at.Add(time.Duration(api.SandboxToolCallStartSec+1) * time.Second)
+			}
+			if err := f.h.ProcessToolCall(t.Context(), ts); err != nil {
+				t.Fatal(err)
+			}
+			if c, _ := ts.SandboxToolCall(t.Context(), account, call.ID); c.ErrorCode != api.SandboxToolCallErrTimeout {
+				t.Fatalf("call = %+v", c)
+			}
+			wantToolSeries(t, reg, map[string]float64{"sandbox_tool_calls_total/" + tc.outcome: 1, "sandbox_tool_call_queue_seconds": 1})
+		})
+	}
+}
+
+// An example we could not run counts as ours, though the version says
+// example_failed; one the plan refused does not.
+func TestToolMetricsNameWhatFailedAnExample(t *testing.T) {
+	for _, tc := range []struct {
+		outcome string
+		fail    func(*toolStore)
+	}{
+		{"plan_limit", func(ts *toolStore) {
+			ts.startErr = &agentstore.LimitError{Limit: "AgentRunQueuedPerAccount", Max: 1, Observed: 2}
+		}},
+		{"start_failed", func(ts *toolStore) { ts.startErr = agentstore.ErrNotFound }},
+	} {
+		t.Run(tc.outcome, func(t *testing.T) {
+			f, ts := toolFixture(t, &guest{})
+			reg := prometheus.NewRegistry()
+			f.h.ToolMetrics = sandboxes.NewToolMetrics(reg)
+			publishAndBoot(t, f, ts)
+			tc.fail(ts)
+			step(t, f, ts)
+			if v := step(t, f, ts); v.Step != api.SandboxToolStepDone || v.ErrorCode != api.SandboxToolErrExample {
+				t.Fatalf("version = %+v", v)
+			}
+			wantToolSeries(t, reg, map[string]float64{"sandbox_tool_publishes_total/" + tc.outcome: 1})
+		})
+	}
 }

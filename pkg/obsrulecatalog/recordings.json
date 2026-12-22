@@ -3,7 +3,7 @@
   "fingerprint_algorithm": "promql_ast_v1",
   "sets": [
     {
-      "revision": "c4f354bdec054f58b65d2e92f1ad99b48e97320e01c5c5e3fd5ef97332d9936f",
+      "revision": "27a5eef61441940e7a41ae17d6aacbbfac1ded6d896bb429f18d02cf0b0f1efc",
       "expected": {
         "id": "gregale-core-v1",
         "revision": "963c824cef4f111a601c5357f84f2d7c54c387cc028351b65c67c9d277c56383",
@@ -2301,7 +2301,7 @@
           }
         ]
       },
-      "alert_set_revision": "fea5a31ef2978e80426ffb37db3473be44a7c3f1ee40c2bd1b6ed020d5823711",
+      "alert_set_revision": "a14d05a38b86fece19f1ea3ac6d4d756a17714208615237fc23ff48f2fe2b102",
       "alert_count": 617,
       "dependents": [
         {
@@ -4819,7 +4819,7 @@
       ]
     },
     {
-      "revision": "426cae2ccf09019ff075719c4a50dc8d4ff71ff9bb905fe6c5ee2b811c56a707",
+      "revision": "a27370d4a20e57dc562a7b29c6680883dbbd6b9d7b80f2c95bb397000f5870e5",
       "expected": {
         "id": "gregale-full-v1",
         "revision": "76c0a644da16c7a57a22a272d7f15f8a8e5f19706d0f1bc8306665694f8cca48",
@@ -7121,7 +7121,7 @@
           }
         ]
       },
-      "alert_set_revision": "caf0243479132b693e60c9f79a596676ad64a7cafd7f653dd4de97ebd8fd852e",
+      "alert_set_revision": "1215387ceb0c86c7252efa92a27e8d170e286bc3c39db069f534fe61af4beccd",
       "alert_count": 642,
       "dependents": [
         {

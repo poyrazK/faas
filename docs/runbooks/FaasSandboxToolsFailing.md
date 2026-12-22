@@ -11,16 +11,18 @@ run their calls. The alerts count only failures that are ours:
 - **Calls:** `start_failed`, `dispatch_failed`, `call_timeout` or
   `files_failed` on at least 3 calls and more than a tenth of them in 30
   minutes. Callers are not charged.
-- **Publishes:** `clean_boot_failed`, `ready_checkpoint_failed` or
-  `publish_timeout` on at least 2 publishes and more than a fifth of them in
+- **Publishes:** `clean_boot_failed`, `ready_checkpoint_failed`,
+  `publish_timeout`, or `start_failed` or `dispatch_failed` (an example we could
+  not run; the version's own code is `example_failed`) on at least 2 publishes and more than a fifth of them in
   an hour. Published versions keep working.
-- **Worker errors:** a worker's steps keep failing before they can be saved,
-  usually on the database. The version or call is retried every minute (its
+- **Worker errors:** a worker's steps have kept failing for 10 minutes before
+  they could be saved, usually on the database. The version or call is retried every minute (its
   lease) until it times out.
 
 `tool_error`, `example_failed` and `source_checkpoint_failed` are usually the
-tool's or its publisher's. Starts the owner's plan limit refused are taken off
-(`sandbox_tool_limit_refusals_total`).
+tool's or its publisher's. `plan_limit` is the owner's own limit: their plan
+refused the session, or held it in the queue until it ran out of time. The rows
+below keep the underlying code (`start_failed`, `call_timeout`, ...) for those.
 
 ## Diagnose
 

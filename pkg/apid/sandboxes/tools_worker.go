@@ -87,7 +87,12 @@ func (h *Handler) stepTool(ctx context.Context, store ToolStore, v *agentstore.S
 			failTool(v, api.SandboxToolErrDeleted, "the tool or this version was deleted while it was publishing")
 			return 0, nil
 		case h.now().Sub(v.CreatedAt) > time.Duration(api.SandboxToolPublishSec)*time.Second:
+			held := h.heldByPlan(ctx, store, v.AccountID, v.Progress.CleanSessionID) ||
+				h.heldByPlan(ctx, store, v.AccountID, v.Progress.Run.SessionID)
 			failTool(v, api.SandboxToolErrTimeout, fmt.Sprintf("the version was not ready within %d seconds", api.SandboxToolPublishSec))
+			if held {
+				v.Progress.FailureOutcome = toolOutcomePlanLimit
+			}
 			return 0, nil
 		}
 	}
@@ -155,8 +160,11 @@ func (h *Handler) toolSourceCheckpoint(ctx context.Context, store ToolStore, acc
 	switch {
 	case err != nil:
 		return 0, err
-	case refused != "":
-		failTool(v, api.SandboxToolErrCleanBoot, refused)
+	case refused != nil:
+		failTool(v, api.SandboxToolErrCleanBoot, refused.Reason)
+		if refused.PlanLimited {
+			v.Progress.FailureOutcome = toolOutcomePlanLimit
+		}
 		return 0, nil
 	}
 	v.Progress.CleanSessionID = id
@@ -275,6 +283,13 @@ func (h *Handler) toolExample(ctx context.Context, store ToolStore, acct state.A
 	p.Example++
 	if !res.Passed {
 		failTool(v, api.SandboxToolErrExample, fmt.Sprintf("example %q failed: %s", ex.Name, res.Error))
+		switch {
+		case res.PlanLimited:
+			p.FailureOutcome = toolOutcomePlanLimit
+		case res.Code != api.SandboxToolCallErrTool:
+			// The platform failed the run, not the publisher's command.
+			p.FailureOutcome = res.Code
+		}
 	}
 	return 0, nil
 }

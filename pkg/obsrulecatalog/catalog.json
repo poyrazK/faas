@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "fea5a31ef2978e80426ffb37db3473be44a7c3f1ee40c2bd1b6ed020d5823711",
+      "revision": "a14d05a38b86fece19f1ea3ac6d4d756a17714208615237fc23ff48f2fe2b102",
       "files": [
         "faas.rules.yml"
       ],
@@ -457,11 +457,11 @@
           "group_name": "faas_sandboxes",
           "rule_name": "FaasSandboxToolWorkerErrors",
           "definition": {
-            "expression_hash": "286caeeeed1496dcc3ca99cb3629c695e0ad8e3cb9aaa77464b374567a3745e4",
+            "expression_hash": "2a542a88aeba58d409dc3a21db67fe2de5182ce3811b13012bc50ff6e9eeb2c9",
             "labels_hash": "eda10f583d51338789a6e865374a6cba455e316c540b001f4bfc9d3d1d700e2b",
             "for_seconds": 600,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "97212621931095051052b16aeefb0c1a90eacd3c5bb47507ead0e3648a517799"
+            "fingerprint": "18f84bf52b14334bd79b3e8996f31fbda5359cc7751776f34526e4800c69dfc1"
           }
         },
         {
@@ -3044,11 +3044,11 @@
           "group_name": "faas_sandboxes",
           "rule_name": "FaasSandboxToolCallsFailing",
           "definition": {
-            "expression_hash": "29666bf1a5eecf273977dd1acd6e449ac4c0f4cdf072af1ccf48f63f771288b1",
+            "expression_hash": "d4cf773185c85d01b588ac3d9f47acc2005fe3329734fc1c231f9eb13b3d9460",
             "labels_hash": "eda10f583d51338789a6e865374a6cba455e316c540b001f4bfc9d3d1d700e2b",
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "de8cd081f039be23193a563674257ce071c35bb759c68a4e0fbb77c905d48bf1"
+            "fingerprint": "d53a748106bc0fe7fd06f62b3bfeb7dc4d35bfe62a626cc085e46062786c9700"
           }
         },
         {
@@ -7581,11 +7581,11 @@
           "group_name": "faas_sandboxes",
           "rule_name": "FaasSandboxToolPublishesFailing",
           "definition": {
-            "expression_hash": "c4dfebc3b9fe2c8e6f396efd9c951726706f903c89f54b5c7048df2b31d484f7",
+            "expression_hash": "5a0f15ef451857bec3437dc06455849bc367f291d854abae0b790be157b0032e",
             "labels_hash": "eda10f583d51338789a6e865374a6cba455e316c540b001f4bfc9d3d1d700e2b",
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "594edaaa956083824cd78bae485b8330464fe17507323c2935bd0ca75919d519"
+            "fingerprint": "1fa526673b4becc947cdf8d76923b26acb671a403c828d40fc7748346ee2c407"
           }
         },
         {
@@ -8034,7 +8034,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "caf0243479132b693e60c9f79a596676ad64a7cafd7f653dd4de97ebd8fd852e",
+      "revision": "1215387ceb0c86c7252efa92a27e8d170e286bc3c39db069f534fe61af4beccd",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -8504,11 +8504,11 @@
           "group_name": "faas_sandboxes",
           "rule_name": "FaasSandboxToolWorkerErrors",
           "definition": {
-            "expression_hash": "286caeeeed1496dcc3ca99cb3629c695e0ad8e3cb9aaa77464b374567a3745e4",
+            "expression_hash": "2a542a88aeba58d409dc3a21db67fe2de5182ce3811b13012bc50ff6e9eeb2c9",
             "labels_hash": "eda10f583d51338789a6e865374a6cba455e316c540b001f4bfc9d3d1d700e2b",
             "for_seconds": 600,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "97212621931095051052b16aeefb0c1a90eacd3c5bb47507ead0e3648a517799"
+            "fingerprint": "18f84bf52b14334bd79b3e8996f31fbda5359cc7751776f34526e4800c69dfc1"
           }
         },
         {
@@ -11195,11 +11195,11 @@
           "group_name": "faas_sandboxes",
           "rule_name": "FaasSandboxToolCallsFailing",
           "definition": {
-            "expression_hash": "29666bf1a5eecf273977dd1acd6e449ac4c0f4cdf072af1ccf48f63f771288b1",
+            "expression_hash": "d4cf773185c85d01b588ac3d9f47acc2005fe3329734fc1c231f9eb13b3d9460",
             "labels_hash": "eda10f583d51338789a6e865374a6cba455e316c540b001f4bfc9d3d1d700e2b",
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "de8cd081f039be23193a563674257ce071c35bb759c68a4e0fbb77c905d48bf1"
+            "fingerprint": "d53a748106bc0fe7fd06f62b3bfeb7dc4d35bfe62a626cc085e46062786c9700"
           }
         },
         {
@@ -15901,11 +15901,11 @@
           "group_name": "faas_sandboxes",
           "rule_name": "FaasSandboxToolPublishesFailing",
           "definition": {
-            "expression_hash": "c4dfebc3b9fe2c8e6f396efd9c951726706f903c89f54b5c7048df2b31d484f7",
+            "expression_hash": "5a0f15ef451857bec3437dc06455849bc367f291d854abae0b790be157b0032e",
             "labels_hash": "eda10f583d51338789a6e865374a6cba455e316c540b001f4bfc9d3d1d700e2b",
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "594edaaa956083824cd78bae485b8330464fe17507323c2935bd0ca75919d519"
+            "fingerprint": "1fa526673b4becc947cdf8d76923b26acb671a403c828d40fc7748346ee2c407"
           }
         },
         {

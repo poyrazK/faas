@@ -56,6 +56,15 @@ type toolRunResult struct {
 	StderrTail string
 	DurationMS int64
 	Files      *api.PersistSandboxWorkspaceResponse
+	// PlanLimited: the owner's plan limit refused the run's session.
+	PlanLimited bool
+}
+
+// toolRefusal says why a session was not started. PlanLimited is the
+// account's own limit, not a platform failure.
+type toolRefusal struct {
+	Reason      string
+	PlanLimited bool
 }
 
 // stepToolRun advances run by one step and returns the delay until the
@@ -69,8 +78,9 @@ func (h *Handler) stepToolRun(ctx context.Context, store ToolStore, acct state.A
 		if err != nil {
 			return 0, nil, err
 		}
-		if refused != "" {
-			return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrStart, Error: refused})
+		if refused != nil {
+			return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrStart, Error: refused.Reason,
+				PlanLimited: refused.PlanLimited})
 		}
 		now := h.now().UTC()
 		run.SessionID, run.StartedAt = id, &now
@@ -138,7 +148,7 @@ func (h *Handler) endExitedToolRun(ctx context.Context, store ToolStore, spec to
 // version owns (disk only for the clean boot), labelled with the tool. A
 // plan limit refuses it with the problem's detail.
 func (h *Handler) startToolSession(ctx context.Context, store ToolStore, acct state.Account, spec toolRunSpec,
-	diskOnly bool) (string, string, error) {
+	diskOnly bool) (string, *toolRefusal, error) {
 	idx := acct.Plan.PlanIndex()
 	sessions, err := store.StartSandboxCheckpoint(ctx, agentstore.SandboxCheckpointStart{AccountID: spec.AccountID,
 		Ref: spec.CheckpointID, Count: 1, Kind: api.SandboxKindEphemeral, ToolVersionID: spec.VersionID, DiskOnly: diskOnly,
@@ -147,27 +157,30 @@ func (h *Handler) startToolSession(ctx context.Context, store ToolStore, acct st
 	var limit *agentstore.LimitError
 	switch {
 	case errors.As(err, &limit):
-		h.ToolMetrics.limitRefused(toolStartKind(spec, diskOnly))
-		return "", h.problem(acct, "sandbox.tool.run", err).Detail, nil
+		return "", &toolRefusal{Reason: h.problem(acct, "sandbox.tool.run", err).Detail, PlanLimited: true}, nil
 	case errors.Is(err, agentstore.ErrNotFound):
-		return "", "the version's ready checkpoint is gone", nil
+		return "", &toolRefusal{Reason: "the version's ready checkpoint is gone"}, nil
 	case err != nil:
-		return "", "", err
+		return "", nil, err
 	case len(sessions) != 1:
-		return "", "", errors.New("sandbox tool: checkpoint start returned no session")
+		return "", nil, errors.New("sandbox tool: checkpoint start returned no session")
 	}
-	return sessions[0].ID, "", nil
+	return sessions[0].ID, nil, nil
 }
 
-// toolStartKind names what a tool session is for, in the metrics.
-func toolStartKind(spec toolRunSpec, diskOnly bool) string {
-	switch {
-	case diskOnly:
-		return toolStartCleanBoot
-	case spec.Files:
-		return toolStartCall
+// heldByPlan reports whether session id never started because the account's
+// other sessions fill its plan's concurrency: agentd leaves it queued. It
+// only classifies a failure in the metrics, so a failed read is false.
+func (h *Handler) heldByPlan(ctx context.Context, store ToolStore, accountID, id string) bool {
+	if id == "" {
+		return false
 	}
-	return toolStartExample
+	sb, err := h.Store.Sandbox(ctx, accountID, id)
+	if err != nil || sb.State != agentstore.SandboxQueued {
+		return false
+	}
+	full, err := store.SandboxConcurrencyFull(ctx, accountID)
+	return err == nil && full
 }
 
 // toolSession reads a run's session: ready when it runs (ready or frozen),

@@ -11,10 +11,10 @@ tests:
         values: '0+1x90'
       - series: 'sandbox_tool_calls_total{job="apid",instance="a",outcome="tool_error"}'
         values: '0+5x90'
-      - series: 'sandbox_tool_calls_total{job="apid",instance="a",outcome="start_failed"}'
+      - series: 'sandbox_tool_calls_total{job="apid",instance="a",outcome="plan_limit"}'
         values: '0+1x90'
-      - series: 'sandbox_tool_limit_refusals_total{job="apid",instance="a",start="call"}'
-        values: '0+1x40 40x50'
+      - series: 'sandbox_tool_calls_total{job="apid",instance="a",outcome="start_failed"}'
+        values: '0x40 0+1x50'
     alert_rule_test:
       - eval_time: 40m
         alertname: FaasSandboxToolCallsFailing
@@ -38,21 +38,17 @@ tests:
         values: '0+20x60'
       - series: 'sandbox_tool_calls_total{job="apid",instance="a",outcome="call_timeout"}'
         values: '0+1x60'
-      - series: 'sandbox_tool_limit_refusals_total{job="apid",instance="a",start="call"}'
-        values: '0x60'
     alert_rule_test:
       - eval_time: 50m
         alertname: FaasSandboxToolCallsFailing
         exp_alerts: []
-  - name: failed disk-only boots fire; publishers' own failures do not
+  - name: example sessions we cannot start fire; publishers' own failures do not
     interval: 1m
     input_series:
       - series: 'sandbox_tool_publishes_total{job="apid",instance="a",outcome="example_failed"}'
         values: '0+1x120'
-      - series: 'sandbox_tool_publishes_total{job="apid",instance="a",outcome="clean_boot_failed"}'
+      - series: 'sandbox_tool_publishes_total{job="apid",instance="a",outcome="start_failed"}'
         values: '0x60 0+1x60'
-      - series: 'sandbox_tool_limit_refusals_total{job="apid",instance="a",start="clean_boot"}'
-        values: '0x120'
     alert_rule_test:
       - eval_time: 55m
         alertname: FaasSandboxToolPublishesFailing
@@ -63,17 +59,20 @@ tests:
           - exp_labels: *labels
             exp_annotations:
               summary: "60 sandbox tool publishes failed on our side in an hour"
-              description: "More than a fifth of sandbox tool publishes failed in the pipeline: the disk-only boot, the ready checkpoint, or the 30 minute window. Tools already published keep working."
+              description: "More than a fifth of sandbox tool publishes failed in the pipeline: the disk-only boot, the ready checkpoint, starting an example, or the 30 minute window. Tools already published keep working."
               runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxToolsFailing.md"
-  - name: a worker that keeps failing fires; one stray error does not
+  - name: a worker that keeps failing fires; a short outage does not
     interval: 1m
     input_series:
       - series: 'sandbox_tool_worker_errors_total{job="apid",instance="a",worker="call"}'
         values: '0+1x60'
       - series: 'sandbox_tool_worker_errors_total{job="apid",instance="a",worker="publish"}'
-        values: '0x20 1x40'
+        values: '0x20 20x40'
     alert_rule_test:
-      - eval_time: 40m
+      - eval_time: 8m
+        alertname: FaasSandboxToolWorkerErrors
+        exp_alerts: []
+      - eval_time: 32m
         alertname: FaasSandboxToolWorkerErrors
         exp_alerts:
           - exp_labels:
