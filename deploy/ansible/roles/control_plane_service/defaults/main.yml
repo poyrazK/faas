@@ -261,7 +261,9 @@ faas_schedd_sandbox_ephemeral_detach: false
 # ADR-20261027090013 §12: new sandbox sessions restore from a warm snapshot of
 # their shape instead of cold-booting. faas_schedd_sandbox_prewarm lists the
 # shapes captured ahead of their first session, as base:ram_mb:vcpu:network
-# (ADR-20261128180407 amendment 2 §5; agent:1024:1:registries); any other
+# (ADR-20261128180407 amendment 2 §5). vcpu must be what the plan's sessions
+# boot with, AgentRunVCPUMax by default: agent:1024:2:registries for Pro and
+# Scale, :1: for Hobby. Any other
 # shape is captured after its first cold session on a node.
 faas_schedd_sandbox_snapshots: false
 faas_schedd_sandbox_prewarm: []
