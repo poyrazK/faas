@@ -55,9 +55,13 @@ type localOCIProvenance struct {
 }
 
 func loadLocalOCIArchiveContext(ctx context.Context, archivePath string) (oci.Config, []io.ReadCloser, func(), error) {
-	return loadLocalOCIArchiveWithProvenance(ctx, archivePath, nil)
+	return loadLocalOCIArchiveWithProvenance(ctx, archivePath, nil, runnerBaseLayers{})
 }
-func loadLocalOCIArchiveWithProvenance(ctx context.Context, archivePath string, proof *localOCIProvenance) (oci.Config, []io.ReadCloser, func(), error) {
+
+// loadLocalOCIArchiveWithProvenance extracts and verifies the archive's
+// layers. Layers that are base's own blobs are checked by digest alone
+// (verifyLocalOCIDiffIDs); a zero base verifies every layer in full.
+func loadLocalOCIArchiveWithProvenance(ctx context.Context, archivePath string, proof *localOCIProvenance, base runnerBaseLayers) (oci.Config, []io.ReadCloser, func(), error) {
 	archive, err := openLocalOCIArchive(archivePath)
 	if err != nil {
 		return oci.Config{}, nil, func() {}, err
@@ -102,7 +106,7 @@ func loadLocalOCIArchiveWithProvenance(ctx context.Context, archivePath string, 
 	if len(manifest.Layers) != len(config.DiffIDs) {
 		return fail(fmt.Errorf("OCI layer count mismatch: manifest=%d config=%d", len(manifest.Layers), len(config.DiffIDs)))
 	}
-	if err := verifyLocalOCIDiffIDs(ctx, manifest.Layers, layerFiles, config.DiffIDs, api.LocalOCIMaxUncompressedLayerBytes); err != nil {
+	if err := verifyLocalOCIDiffIDs(ctx, manifest.Layers, layerFiles, config.DiffIDs, base, api.LocalOCIMaxUncompressedLayerBytes); err != nil {
 		return fail(err)
 	}
 	for i, f := range layerFiles {
@@ -140,14 +144,14 @@ func loadLocalOCIArchiveWithProvenance(ctx context.Context, archivePath string, 
 // the image's layers. Otherwise the layers are extracted and verified, split
 // at the shared runner base when runtime names one, and built.
 func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state.Deployment, acct state.Account, source *sourceBuildRootfsBinding, runtime string, upstream *upstreamMatch, manifest api.AppManifest, in rootfs.BuildInput) (rootfs.BuildResult, error) {
-	var baseDiffIDs []string
+	var base runnerBaseLayers
 	if runtime != "" {
-		ids, err := h.sharedRuntimeBaseDiffIDs(ctx, runtime, dep)
-		if err != nil {
+		var err error
+		if base, err = h.sharedRuntimeBaseLayers(ctx, runtime, dep); err != nil {
 			return rootfs.BuildResult{}, fmt.Errorf("imaged: shared runtime app layer: %w", err)
 		}
-		baseDiffIDs = ids
 	}
+	baseDiffIDs := base.DiffIDs
 	release := sharedRuntimeSplit{
 		keepsToolchain: runtime != "" && sharedruntime.ReleaseNeedsPackageManager(runtime, dep.ReleaseCommand, dep.ReleaseCommandShell),
 		keepsApp:       runtime != "" && len(dep.ReleaseCommand) > 0,
@@ -186,7 +190,7 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 	in.Manifest = manifest
 	var prepareErr error
 	prepare := func(build *rootfs.BuildInput) (func(), error) {
-		config, layers, cleanup, err := loadLocalOCIArchiveContext(ctx, dep.RootfsPath)
+		config, layers, cleanup, err := loadLocalOCIArchiveWithProvenance(ctx, dep.RootfsPath, nil, base)
 		if err != nil {
 			prepareErr = fmt.Errorf("imaged: load built OCI image: %w", err)
 			return nil, prepareErr
@@ -210,7 +214,7 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 		if runtime == "" {
 			return cleanup, nil
 		}
-		shared, err := h.sharedRuntimeAppLayersAt(ctx, runtime, baseDiffIDs, dep.RootfsPath, config, layers, &build.Manifest, app, release)
+		shared, err := h.sharedRuntimeAppLayersAt(ctx, runtime, base, dep.RootfsPath, config, layers, &build.Manifest, app, release)
 		if err != nil {
 			cleanup()
 			prepareErr = fmt.Errorf("imaged: shared runtime app layer: %w", err)
@@ -311,16 +315,24 @@ func (h *Handler) functionBuildArtifact(ctx context.Context, runtime, archivePat
 }
 
 func (h *Handler) functionBuildArtifactForRef(ctx context.Context, runtime, archivePath, recordedRef string) ([]io.Reader, string, func(), error) {
-	config, layers, cleanup, err := loadLocalOCIArchiveContext(ctx, archivePath)
+	sourcePath, _, err := functionHandlerPaths(runtime)
+	if err != nil {
+		return nil, "", func() {}, err
+	}
+	goRuntime := runtime == RuntimeGo124 || runtime == RuntimeGo124Alpine || runtime == RuntimeBinary
+	var baseRef string
+	var base runnerBaseLayers
+	if !goRuntime {
+		// Resolved first, so the load does not decompress the base's layers.
+		if baseRef, base, err = h.runtimeBaseLayers(ctx, runtime, recordedRef); err != nil {
+			return nil, "", func() {}, err
+		}
+	}
+	config, layers, cleanup, err := loadLocalOCIArchiveWithProvenance(ctx, archivePath, nil, base)
 	if err != nil {
 		return nil, "", func() {}, fmt.Errorf("load built OCI image: %w", err)
 	}
-	sourcePath, _, err := functionHandlerPaths(runtime)
-	if err != nil {
-		cleanup()
-		return nil, "", func() {}, err
-	}
-	if runtime == RuntimeGo124 || runtime == RuntimeGo124Alpine || runtime == RuntimeBinary {
+	if goRuntime {
 		executable, err := goFunctionExecutable(runtime, config)
 		if err != nil {
 			cleanup()
@@ -337,12 +349,7 @@ func (h *Handler) functionBuildArtifactForRef(ctx context.Context, runtime, arch
 		}, nil
 	}
 
-	baseRef, baseDiffIDs, err := h.runtimeBaseDiffIDs(ctx, runtime, recordedRef)
-	if err != nil {
-		cleanup()
-		return nil, "", func() {}, err
-	}
-	above, err := oci.LayersAboveBase(baseDiffIDs, config.DiffIDs)
+	above, err := oci.LayersAboveBase(base.DiffIDs, config.DiffIDs)
 	if err != nil {
 		cleanup()
 		return nil, "", func() {}, fmt.Errorf("runtime base %q does not match builder artifact: %w", baseRef, err)
@@ -366,9 +373,29 @@ func (h *Handler) functionBuildArtifactForRef(ctx context.Context, runtime, arch
 // runtimeBaseDiffIDs resolves a runtime's runner base and returns its layer
 // diff IDs, so a build artifact made FROM that base can be split at it.
 func (h *Handler) runtimeBaseDiffIDs(ctx context.Context, runtime, recordedRef string) (string, []string, error) {
+	ref, base, err := h.runtimeBaseLayers(ctx, runtime, recordedRef)
+	return ref, base.DiffIDs, err
+}
+
+// runnerBaseLayers are a runner base's layers as its own manifest and config
+// list them: the compressed blob digests and the DiffIDs of their content.
+type runnerBaseLayers struct {
+	Digests []string
+	DiffIDs []string
+}
+
+// holds reports whether the layer at index i of an image is the base's own
+// layer i. The blob digest names the bytes the base's publisher recorded
+// diffID for, so a blob that matches it has that content.
+func (b runnerBaseLayers) holds(i int, digest, diffID string) bool {
+	return i < len(b.Digests) && i < len(b.DiffIDs) && digest != "" && b.Digests[i] == digest && b.DiffIDs[i] == diffID
+}
+
+// runtimeBaseLayers resolves a runtime's runner base and returns its layers.
+func (h *Handler) runtimeBaseLayers(ctx context.Context, runtime, recordedRef string) (string, runnerBaseLayers, error) {
 	mp, ok := h.oci.(oci.ManifestPuller)
 	if !ok {
-		return "", nil, errors.New("builder OCI artifact requires a manifest-capable runtime base puller")
+		return "", runnerBaseLayers{}, errors.New("builder OCI artifact requires a manifest-capable runtime base puller")
 	}
 	baseRef := recordedRef
 	if baseRef == "" {
@@ -378,22 +405,28 @@ func (h *Handler) runtimeBaseDiffIDs(ctx context.Context, runtime, recordedRef s
 		var err error
 		baseRef, err = resolveDeployBaseRef(runtime, os.Getenv)
 		if err != nil {
-			return "", nil, err
+			return "", runnerBaseLayers{}, err
 		}
 	}
 	baseManifest, err := pullManifestWithAuth(ctx, mp, baseRef, nil)
 	if err != nil {
-		return "", nil, fmt.Errorf("pull runtime base manifest %q: %w", baseRef, err)
+		return "", runnerBaseLayers{}, fmt.Errorf("pull runtime base manifest %q: %w", baseRef, err)
 	}
 	baseRepo := repoWithHost(baseRef)
 	if baseRepo == "" {
-		return "", nil, fmt.Errorf("invalid runtime base reference %q", baseRef)
+		return "", runnerBaseLayers{}, fmt.Errorf("invalid runtime base reference %q", baseRef)
 	}
 	baseConfig, err := h.pullConfig(ctx, mp, baseRepo, baseManifest.Config.Digest, nil)
 	if err != nil {
-		return "", nil, fmt.Errorf("pull runtime base config %q: %w", baseRef, err)
+		return "", runnerBaseLayers{}, fmt.Errorf("pull runtime base config %q: %w", baseRef, err)
 	}
-	return baseRef, baseConfig.DiffIDs, nil
+	base := runnerBaseLayers{DiffIDs: baseConfig.DiffIDs}
+	if len(baseManifest.Layers) == len(baseConfig.DiffIDs) {
+		for _, layer := range baseManifest.Layers {
+			base.Digests = append(base.Digests, layer.Digest)
+		}
+	}
+	return baseRef, base, nil
 }
 
 // makeFunctionAppLayers retains only /app from Railpack's deploy layers.
