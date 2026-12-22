@@ -1647,6 +1647,7 @@ test('card details are covered in screenshots, PDFs and recordings', { skip: !CH
   await cdp.send('Runtime.evaluate', { expression: 'scrollTo(0, 0)' });
   await act('--full-page');
   covered(await counts(readFileSync(file)), 'scrolled away');
+  assert.equal((await cdp.send('Runtime.evaluate', { expression: 'scrollY', returnByValue: true })).result.value, 0, 'the page is where it was');
 
   // A hosted checkout: only card fields are.
   await goto('checkout.pay.test', '/checkout');
@@ -1722,17 +1723,18 @@ test('card details are covered in screenshots, PDFs and recordings', { skip: !CH
   await new Promise((r) => setTimeout(r, 1000));
   // Chromium shows a frame's last drawing first. The recorder covers the
   // hidden frame, waits a second for it to draw and starts the screencast
-  // again: show it around then.
-  for (let i = 0; i < 6; i++) {
+  // again: show it around then, in a renderer as slow as a busy sandbox's.
+  await inner.send('Emulation.setCPUThrottlingRate', { rate: 20 });
+  for (let i = 0; i < 4; i++) {
     writeFileSync(control, JSON.stringify({ holder: 'person', pid: process.pid }));
     await until(async () => (await raw()).red > big, 'the person sees it again');
     await show('none');
     rmSync(control);
     await until(async () => (await inner.send('Runtime.evaluate', { expression: 'document.adoptedStyleSheets.length', returnByValue: true })).result.value > 0,
       'the hidden frame is covered');
-    await new Promise((r) => setTimeout(r, 930 + i * 15));
+    await new Promise((r) => setTimeout(r, 940 + i * 20));
     await show('block');
-    await new Promise((r) => setTimeout(r, 700));
+    await new Promise((r) => setTimeout(r, 2500));
   }
   await allCovered('shown later');
 
@@ -1798,6 +1800,49 @@ test('card masks have owners and stop when they are done', async () => {
   const broken = capture.cardMask(fake, { payments: async () => { throw new Error('gone'); } });
   assert.equal(await broken.cover(1_000), false);
   assert.equal(await broken.uncoverAll(), false);
+});
+
+// ADR-20261128180713 §4: a picture is kept only when the dots had time to
+// reach the screen, or the frame without them is shown to be out of it.
+test('a picture is kept only with its dots drawn or the frame out of it', async () => {
+  let state;
+  let inView;
+  const asked = [];
+  const order = [];
+  const fake = { send: async () => {
+    order.push('frame');
+    return { result: { value: state } };
+  } };
+  const mask = capture.cardMask(fake, { payments: async () => [{ frameId: 'F', contextId: 1, all: true, closed: [] }],
+    inView: async (id, page) => {
+      asked.push([id, page]);
+      order.push('page');
+      if (inView === 'fails') {
+        throw new Error('gone');
+      }
+      return inView;
+    } });
+  const check = (s, seen, options) => {
+    state = { cards: true, covered: true, hidden: false, drawn: 0, ...s };
+    inView = seen;
+    return mask.check(10_000, 1_000, options);
+  };
+  assert.equal(await check({}, false), true, 'out of view');
+  for (const seen of [true, null, 'fails']) {
+    assert.equal(await check({}, seen), false, `not drawn, in view: ${seen}`);
+  }
+  assert.equal(order[0], 'page', 'a slow frame does not delay the question');
+  assert.equal(await check({ drawn: 9_850 }, true), true);
+  assert.equal(await check({ drawn: 9_851 }, true), false, 'drawn too late for a screenshot');
+  assert.equal(await check({ drawn: 9_001 }, true, { settle: 1_000 }), false, 'drawn too late for a recording');
+  assert.equal(await check({ covered: false }, false), false);
+  assert.equal(await check({ cards: false }, true), true);
+  assert.equal(await check({ hidden: true }, true), true);
+  asked.length = 0;
+  assert.equal(await check({}, true, { picture: 'print' }), true, 'a print is drawn anew');
+  assert.deepEqual(asked, []);
+  await check({}, false, { picture: 'page' });
+  assert.deepEqual(asked, [['F', true]]);
 });
 
 // ADR-20261208072512 §2: page ranges Chromium refuses are refused first.

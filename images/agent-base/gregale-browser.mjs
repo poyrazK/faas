@@ -1589,9 +1589,9 @@ export async function sessionPaymentFrames(socket = captureSocket()) {
 // whether a field was not covered before. A hidden frame, or one out of
 // view, draws nothing, so it does not wait for long; when such a frame comes
 // into view Chromium first shows its last drawing, without the dots. So
-// 'check' answers when the dots were drawn, in Unix milliseconds: a picture
-// from before that may lack them. It is 0 when there is nothing to cover or
-// the frame is not in view, and -1 when a field is not covered by owner.
+// 'check' answers {covered, cards, drawn, hidden}: whether every card field
+// is covered by owner, whether there are any, when the dots were drawn (Unix
+// milliseconds, 0 for not yet), and whether the tab is in the background.
 // 'uncover' takes them off.
 export const cardScript = `function (op, owner, all, ...closed) {
   const PLAIN = 'data-gregale-plain', NAME = '--gregale-cards', DRAWN = '--gregale-drawn';
@@ -1611,9 +1611,9 @@ export const cardScript = `function (op, owner, all, ...closed) {
   const own = (root) => [...root.adoptedStyleSheets].find((s) => name(s) === owner);
   const has = (root) => !!own(root);
   const drawn = () => Number(own(document)?.cssRules[0].style.getPropertyValue(DRAWN)) || 0;
-  const wait = (ms, value) => new Promise((done) => {
+  const wait = (ms) => new Promise((done) => {
     const end = Date.now() + ms;
-    const poll = () => (drawn() || Date.now() >= end ? done(value()) : setTimeout(poll, 10));
+    const poll = () => (drawn() || Date.now() >= end ? done(changed) : setTimeout(poll, 10));
     poll();
   });
   const off = () => {
@@ -1627,9 +1627,8 @@ export const cardScript = `function (op, owner, all, ...closed) {
   if (op === 'uncover') { off(); return true; }
   if (op === 'check') {
     const cards = fields.filter((f) => !f.plain);
-    if (!cards.every((f) => has(f.root) && !f.el.hasAttribute(PLAIN) && getComputedStyle(f.el).webkitTextSecurity !== 'none')) return -1;
-    // One that has just come into view draws within this wait.
-    return cards.length === 0 ? 0 : drawn() || wait(100, drawn);
+    return { cards: cards.length > 0, drawn: drawn(), hidden: document.hidden,
+      covered: cards.every((f) => has(f.root) && !f.el.hasAttribute(PLAIN) && getComputedStyle(f.el).webkitTextSecurity !== 'none') };
   }
   let changed = false;
   for (const f of fields) {
@@ -1652,10 +1651,15 @@ export const cardScript = `function (op, owner, all, ...closed) {
     rule.removeProperty(DRAWN);
     requestAnimationFrame(() => requestAnimationFrame(() => rule.setProperty(DRAWN, String(Date.now()))));
   }
-  return document.hidden ? changed : wait(1000, () => changed);
+  return document.hidden ? changed : wait(1000);
 }`;
 
 let cardMasks = 0;
+
+// How long drawn dots have to reach the screen: for a screenshot, whose
+// capture draws the page again itself, and for a recording's screencast.
+const CARD_SHOT_SETTLE_MS = 150;
+const CARD_RECORD_SETTLE_MS = 1_000;
 
 // cardMask covers the card details of the tab cdp is on while pictures of it
 // are taken (ADR-20261128180713 §4): the fields whose values snapshots leave
@@ -1664,7 +1668,11 @@ let cardMasks = 0;
 // cover answers true once all are covered, false when they cannot be, and
 // null when the page did not answer in ms. check answers the same, without
 // changing the page, for a picture taken at a time: covered now, and drawn so
-// by then. A picture is kept only when both say true, before and after it.
+// by then, with settle milliseconds for the drawing to reach the screen on a
+// busy machine. Card details not drawn with dots yet must be out of the
+// picture: 'view' is of the viewport, 'page' of the whole page, and 'print'
+// is drawn anew whatever was on the screen. A picture is kept only when both
+// say true, before and after it.
 export function cardMask(cdp, frames = frameIndex(cdp), owner = `shot-${process.pid}-${++cardMasks}`) {
   const touched = new Map();
   let pass = 0;
@@ -1720,8 +1728,43 @@ export function cardMask(cdp, frames = frameIndex(cdp), owner = `shot-${process.
       }
       return out;
     },
-    check: (at, ms = 5_000) => within((async () => (await Promise.all((await frames.payments()).map((f) => run(f, 'check'))))
-      .every((drawn) => drawn >= 0 && drawn <= at))(), ms),
+    check: (at, ms = 5_000, { picture = 'view', settle = CARD_SHOT_SETTLE_MS } = {}) => within((async () => {
+      const list = await frames.payments();
+      const kept = await Promise.all(list.map(async (f) => {
+        // Asked at once: a slow frame may be gone from view when it answers.
+        const seen = picture === 'print' ? null : frames.inView(f.frameId, picture === 'page').catch(() => null);
+        const r = await run(f, 'check');
+        if (!r.covered) {
+          return false;
+        }
+        if (!r.cards || r.hidden || picture === 'print') {
+          return true;
+        }
+        return r.drawn ? r.drawn + settle <= at : (await seen) === false;
+      }));
+      return kept.every(Boolean);
+    })(), ms),
+    // draw has the frames of a whole-page picture that have not drawn their
+    // dots do so: Chromium captures a frame out of view as it last drew it.
+    // Each is scrolled into view, and the page back to where it was.
+    draw: (ms = 5_000) => within((async () => {
+      let from = null;
+      for (const f of await frames.payments()) {
+        const r = await run(f, 'check');
+        if (!r.cards || r.drawn || r.hidden || (await frames.inView(f.frameId, true)) === false) {
+          continue;
+        }
+        from = from || (await evalIn(cdp, null, '({ x: scrollX, y: scrollY })'));
+        await frames.showFrame(f.frameId);
+        for (const end = Date.now() + 1_000; Date.now() < end && !(await run(f, 'check')).drawn;) {
+          await new Promise((done) => setTimeout(done, 20));
+        }
+      }
+      if (from) {
+        await evalIn(cdp, null, `scrollTo({ left: ${Number(from.x)}, top: ${Number(from.y)}, behavior: 'instant' })`);
+      }
+      return true;
+    })(), ms),
     // uncover takes off what cover put on. A frame that is busy runs it
     // after the cover it was sent before, so no dots stay behind.
     async uncover(ms = 1_000) {
@@ -1751,7 +1794,7 @@ export function cardMask(cdp, frames = frameIndex(cdp), owner = `shot-${process.
 // into view has drawn them by the next one.
 // With several tabs, one that does not answer at all (a dialog is open, its
 // script is busy) cannot be captured either, and does not count.
-export async function captureCovered(masks, capture, until) {
+export async function captureCovered(masks, capture, until, picture = 'view') {
   const ms = () => Math.max(0, Math.min(5_000, (until - Date.now()) / 3));
   const alone = masks.length === 1;
   const each = () => (alone ? ms() : Math.min(2_000, ms()));
@@ -1761,9 +1804,15 @@ export async function captureCovered(masks, capture, until) {
       if (!before.every((b) => b || (b === null && !alone))) {
         continue;
       }
+      if (picture === 'page') {
+        await Promise.all(masks.filter((m) => m.found).map((m) => m.draw(each())));
+      }
+      if (picture !== 'print' && masks.some((m) => m.found)) {
+        await new Promise((r) => setTimeout(r, CARD_SHOT_SETTLE_MS + 10));
+      }
       const at = Date.now();
       const out = await capture();
-      const after = await Promise.all(masks.map((m) => m.check(at, each())));
+      const after = await Promise.all(masks.map((m) => m.check(at, each(), { picture })));
       if (after.every((a, n) => a || (a === null && !alone && (before[n] === null || !masks[n].found)))) {
         return out;
       }
@@ -1858,7 +1907,7 @@ async function mcpPaymentContext(port) {
 // mcpCoveredCall runs a Playwright MCP screenshot with the card details on
 // every tab covered (which one it takes is not known here), or answers null
 // when they could not be.
-export async function mcpCoveredCall(port, call, deadline = Date.now() + 30_000) {
+export async function mcpCoveredCall(port, call, deadline = Date.now() + 30_000, picture = 'view') {
   const sockets = [];
   try {
     const masks = [];
@@ -1871,7 +1920,7 @@ export async function mcpCoveredCall(port, call, deadline = Date.now() + 30_000)
         return null;
       }
     }
-    return await captureCovered(masks, call, deadline - 1_000);
+    return await captureCovered(masks, call, deadline - 1_000, picture);
   } finally {
     sockets.forEach((ws) => ws.close());
   }
@@ -1899,6 +1948,19 @@ export function crossRoot(origin, parentOrigin) {
   return !origin || !parentOrigin || origin === 'null' || parentOrigin === 'null' || origin !== parentOrigin;
 }
 
+// FRAME_IN_VIEW runs on a frame's owner element. An observer's own root is
+// the tab's viewport, through every frame and scroller in between; one in a
+// document that is not drawn itself never answers.
+const FRAME_IN_VIEW = `function (page) {
+  const box = this.getBoundingClientRect(), view = this.ownerDocument.defaultView;
+  if (!(box.width > 0 && box.height > 0) || getComputedStyle(this).visibility !== 'visible') return false;
+  if (page) return box.right + view.scrollX > 0 && box.bottom + view.scrollY > 0;
+  return new Promise((done) => {
+    new IntersectionObserver((seen, o) => { o.disconnect(); done(seen[0].isIntersecting); }).observe(this);
+    setTimeout(() => done(null), 1000);
+  });
+}`;
+
 // frameIndex finds a tab's cross-origin frames (ADR-20261128180713 §4): the
 // frames a page script's contentDocument walk cannot enter. An in-process
 // one is reached through an isolated world in its frame; an out-of-process
@@ -1909,11 +1971,14 @@ export function frameIndex(cdp) {
   // session and the session they were attached through (their parent's).
   const remotes = new Map();
   const attaching = new Set();
+  // owners are, by frame id, the session its owner element is in and the
+  // frame that is in, as payments last saw them.
+  const owners = new Map();
   let attached = null;
   let attachFailed = false;
   cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo }, parent) => {
     if (targetInfo && targetInfo.type === 'iframe') {
-      remotes.set(targetInfo.targetId, { session: sessionId, parent, url: targetInfo.url || '' });
+      remotes.set(targetInfo.targetId, { session: sessionId, parent, url: targetInfo.url || '', parentId: targetInfo.parentFrameId || '' });
       const p = cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId)
         .catch(() => {}).finally(() => attaching.delete(p));
       attaching.add(p);
@@ -2027,10 +2092,17 @@ export function frameIndex(cdp) {
         throw new Error("the page's frames could not be read");
       }
       const out = [];
+      owners.clear();
       const walk = (node, session, parent) => {
         const { frame } = node;
         if (parent && remotes.has(frame.id)) {
           return;
+        }
+        if (parent) {
+          owners.set(frame.id, { session, parentId: parent.id });
+        } else if (remotes.has(frame.id)) {
+          const r = remotes.get(frame.id);
+          owners.set(frame.id, { session: r.parent, parentId: r.parentId || frame.parentId || '' });
         }
         const inherits = parent && (/^about:/.test(frame.url) || !crossRoot(frame.securityOrigin, parent.origin));
         let all = inherits ? parent.all : null;
@@ -2041,7 +2113,7 @@ export function frameIndex(cdp) {
           out.push({ frameId: frame.id, session, all, closed: [] });
         }
         for (const child of node.childFrames || []) {
-          walk(child, session, { origin: frame.securityOrigin, all });
+          walk(child, session, { id: frame.id, origin: frame.securityOrigin, all });
         }
       };
       walk((await cdp.send('Page.getFrameTree')).frameTree, undefined, null);
@@ -2083,6 +2155,31 @@ export function frameIndex(cdp) {
         }
       }
       return out;
+    },
+    // inView answers whether a frame payments listed shows in the tab's
+    // viewport, or with page anywhere on its page; null when that cannot be
+    // told. The frame itself is not asked: it may be slow to draw.
+    async inView(frameId, page = false) {
+      const owner = owners.get(frameId);
+      if (!owner) {
+        return true;
+      }
+      const { backendNodeId } = await cdp.send('DOM.getFrameOwner', { frameId }, owner.session);
+      const { object } = await cdp.send('DOM.resolveNode', { backendNodeId }, owner.session);
+      const { result } = await cdp.send('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: FRAME_IN_VIEW,
+        arguments: [{ value: page }], returnByValue: true, awaitPromise: true }, owner.session);
+      if (typeof result.value === 'boolean') {
+        return result.value;
+      }
+      return owners.has(owner.parentId) && (await this.inView(owner.parentId, page)) === false ? false : null;
+    },
+    // showFrame scrolls a frame payments listed into view.
+    async showFrame(frameId) {
+      const owner = owners.get(frameId);
+      const { backendNodeId } = await cdp.send('DOM.getFrameOwner', { frameId }, owner.session);
+      const { object } = await cdp.send('DOM.resolveNode', { backendNodeId }, owner.session);
+      await cdp.send('Runtime.callFunctionOn', { objectId: object.objectId,
+        functionDeclaration: "function () { this.scrollIntoView({ block: 'center', behavior: 'instant' }); }" }, owner.session);
     },
     // offset is a frame's viewport in the tab's, in CSS pixels.
     async offset(f) {
@@ -2930,7 +3027,7 @@ export async function actOn(port, args, dialogs = null) {
             return fullPageScreenshot(cdp, watchTab, view, args.screenshot);
           }
           return writeScreenshot(args.screenshot, await cdp.send('Page.captureScreenshot', { ...VIEWPORT_SCREENSHOT }));
-        }, deadline - 1_000);
+        }, deadline - 1_000, args.fullPage ? 'page' : 'view');
         if (!shot) {
           rmSync(args.screenshot, { force: true });
         }
@@ -3217,7 +3314,7 @@ export async function mcpAct(port, args, deadline) {
   let result;
   let withheld = false;
   try {
-    result = await (screenshot ? mcpCoveredCall(port, () => mcpCallTool(args.tool, callArgs, deadline), deadline) : mcpCallTool(args.tool, callArgs, deadline));
+    result = await (screenshot ? mcpCoveredCall(port, () => mcpCallTool(args.tool, callArgs, deadline), deadline, callArgs.fullPage ? 'page' : 'view') : mcpCallTool(args.tool, callArgs, deadline));
     if (!result) {
       withheld = true;
       result = { content: [{ type: 'text', text: 'No screenshot: card details on the page could not be covered. Try again once the page has settled.' }] };
@@ -4228,9 +4325,8 @@ export function recordLoop(area = recordingArea(), port = CDP_PORT) {
     const { data, epoch, at } = c.waiting;
     c.waiting = null;
     if (!heldControl()) {
-      if ((await c.mask.check(at, 2_000)) !== true) {
-        c.missed = true;
-        await cover(c);
+      if ((await c.mask.check(at, 2_500, { settle: CARD_RECORD_SETTLE_MS })) !== true) {
+        c.missed = true; // the next step covers, and asks for a new frame
         return;
       }
       if (cast !== c || epoch !== c.epoch) {
@@ -6821,7 +6917,7 @@ export async function printPDF(port, args, dialogs) {
     const pdf = await captureCovered([cardMask(cdp)], async () => {
       const { stream } = await cdp.send('Page.printToPDF', args.params);
       return readPDFStream(cdp, stream);
-    }, deadline - 1_000);
+    }, deadline - 1_000, 'print');
     if (!pdf) {
       throw new Error("the page was not printed: card details on it could not be covered; try again once the page has settled");
     }
