@@ -36,7 +36,8 @@ func TestMetalSandboxWarmSnapshotAfterARestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := NewManager(wire.ExecRunner{}, newMetalVMM(t, 120*time.Second).WithStorage(store), Paths{Kernel: kernel}, version, slog.Default(), nil)
-		return m.WithStorage(store)
+		m.WithStorage(store)
+		return m
 	}
 	ctx := context.Background()
 	layer := sandboxRootLayer(t)
