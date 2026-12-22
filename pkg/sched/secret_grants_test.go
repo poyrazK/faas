@@ -4,12 +4,18 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
@@ -68,13 +74,57 @@ func TestSecretGrantorEnsure(t *testing.T) {
 	}
 
 	// A refused grant is not remembered: the next placement asks again.
-	refused := &fakeGrantRPC{err: errors.New("permission denied")}
+	refused := &fakeGrantRPC{err: fmt.Errorf("secretd: %w", status.Error(codes.PermissionDenied, "not the owner"))}
 	g = newGrantor(refused, nil)
 	g.Ensure(ctx, "n-peer", "app-1")
 	g.Ensure(ctx, "n-peer", "app-1")
 	if len(refused.calls) != 2 {
 		t.Fatalf("refused grant calls = %v, want 2", refused.calls)
 	}
+}
+
+// While secretd does not answer, one create waits for it and the rest go
+// ahead; the renew loop then grants the placed peers within seconds. A
+// refusal is left to the regular renewal.
+func TestSecretGrantorRetriesUnansweredGrants(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		rpc := &fakeGrantRPC{ttl: time.Hour}
+		var placed []sched.AppPlacement
+		g := newGrantor(rpc, func() []sched.AppPlacement { return placed })
+		go g.Run(ctx)
+		synctest.Wait()
+
+		rpc.err = status.Error(codes.Unavailable, "down")
+		placed = []sched.AppPlacement{{AppID: "app-1", NodeID: "n-peer"}, {AppID: "app-2", NodeID: "n-peer"}}
+		g.Ensure(ctx, "n-peer", "app-1")
+		g.Ensure(ctx, "n-peer", "app-2")
+		if len(rpc.calls) != 1 {
+			t.Fatalf("creates asked %v, want one call while secretd is down", rpc.calls)
+		}
+		time.Sleep(20 * time.Second) // the first retry fails too, and stops at one call
+		synctest.Wait()
+		if len(rpc.calls) != 2 {
+			t.Fatalf("calls after a failed retry = %v, want 2", rpc.calls)
+		}
+		rpc.err, rpc.calls = nil, nil
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		slices.Sort(rpc.calls)
+		if strings.Join(rpc.calls, ",") != "app-1@peer.faas,app-2@peer.faas" {
+			t.Fatalf("retry granted %v, want both placed apps", rpc.calls)
+		}
+
+		rpc.err, rpc.calls = status.Error(codes.PermissionDenied, "not the owner"), nil
+		placed = append(placed, sched.AppPlacement{AppID: "app-3", NodeID: "n-peer"})
+		g.Ensure(ctx, "n-peer", "app-3")
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		if len(rpc.calls) != 1 {
+			t.Fatalf("a refusal was retried early: %v", rpc.calls)
+		}
+		cancel()
+	})
 }
 
 // stubVMM answers CreateColdBoot; any other method panics (unused here).
