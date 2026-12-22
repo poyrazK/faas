@@ -486,6 +486,16 @@ jobs:
         run: make generate-check
       - name: sdk-check
         run: make sdk-check
+      # The parts of service-binding-contract.yml that api/openapi.yaml and
+      # pkg/api/limits.go can break: seconds, no SDK install.
+      - name: service-binding schema snapshot and SDK limits
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/binding-contract"
+          py="$RUNNER_TEMP/binding-contract/bin/python"
+          "$py" -m pip install --quiet 'ruamel.yaml==0.18.6'
+          "$py" scripts/sync_binding_runner.py --check
+          "$py" scripts/ci/check-service-binding-sdk-contract.py
       - name: install sqlc
         run: |
           set -euo pipefail
