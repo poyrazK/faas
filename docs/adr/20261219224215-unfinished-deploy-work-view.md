@@ -1,6 +1,6 @@
 # ADR-20261219224215: One view of unfinished deploy work
 
-- Status: Proposed
+- Status: Proposed; amendment 1 (2026-12-22)
 - Date: 2026-12-19
 - Related: ADR-20261218222848 (first Git deploy), #8960 (resume and promote),
   `gregale resume`, `gregale_context`
@@ -87,3 +87,44 @@ a new deploy beside the one already waiting for it.
 4. `gregale_context` `unfinished`.
 5. Docs and a journey: interrupt a first Git deploy, reconnect, resume from
    the list.
+
+## Amendment 1 (2026-12-22): work that waits on a person, a schedule or another environment
+
+The first list showed only what the caller's own deploy left behind. A
+reconnecting person or agent also needs what is waiting on them, or on
+someone else, before a deploy can finish. The owner chose four more kinds,
+each read from the state its own read route uses:
+
+| Kind | Listed while | Next |
+| --- | --- | --- |
+| `release_approval` | a release waits for approval (`GET /v1/apps/{slug}/release-approvals`, read only for apps with a release in flight) | `approve` when the caller's role may decide and the policy does not refuse the deployer's own approval; otherwise `wait`, naming who can ("an admin", "a developer or admin") |
+| `environment_promotion` | the newest promotion into a project environment is running, rolling back, being verified, failed or failed verification in the last 7 days, or could not roll back | `wait`, or `inspect` (also for a run older than an hour) |
+| `agent_approval` | a pending agent request, as `GET /v1/agent-approvals` lists it for the caller | `approve` for a person who may decide; `wait` for the agent that asked |
+| `scheduled_release` | a release is scheduled, or its schedule was blocked and the release is still staged | `wait` (with the start time), or `inspect` |
+
+- **Who can act.** An item the caller can see but cannot move forward is
+  listed with `wait` and says who can, rather than hidden: an agent or
+  developer then knows the deploy is blocked and on whom.
+- **Approving stays on the page.** `approve` carries the approval page in
+  `next.url`. Release approvals already require a signed-in person
+  (ADR-20261020085706 amendment 4), and agent approvals are decided by a
+  person; the CLI prints the page and the MCP context passes it on for the
+  agent to send. Neither ever approves.
+- **New fields.** Items gain `id`, `project` and `environment`, and `next`
+  gains `url`; the action enum gains `approve`. All are optional, so older
+  clients keep working, and an unknown kind is still skipped or inspected.
+- **Covering.** An approval or schedule item replaces the release item for
+  the same deployment, as a first Git item already did.
+- **Visibility.** Approvals and schedules are read only for the caller's
+  visible apps. Promotions are read for the projects of those apps (at most
+  25 per read; more sets `truncated`), only for a project-limited key's own
+  projects, and never for a key bound to one app, since a promotion moves
+  every workload of its project.
+- **Not listed.** An environment approval that was given but not yet used
+  is a token only its holder has, with no pending request to list.
+
+CLI commands: `gregale release approval status <deployment> --app <app>`,
+`gregale environment status <project> <promotion> --to <environment>`,
+`gregale mcp connection status` and `gregale release schedule list`. MCP
+tools: `gregale_get_deployment` for approvals and schedules and
+`gregale_get_environment_promotion` for promotions.
