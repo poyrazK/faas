@@ -83,6 +83,9 @@ func (s *toolStore) SaveSandboxToolCall(_ context.Context, c agentstore.SandboxT
 	if !release && s.fenceErr != nil {
 		return s.fenceErr
 	}
+	if release && s.saveErr != nil {
+		return s.saveErr
+	}
 	if c.Lease != "lease" {
 		return agentstore.ErrSandboxToolCallLeaseLost
 	}
@@ -288,35 +291,48 @@ func TestToolCallFailsWhenItsFilesDoNotSave(t *testing.T) {
 	}
 }
 
-// TestToolCallRecordsItsSessionBeforeGoingOn: a session the step could not
-// record is closed, so a re-claimed call starts one session, never two.
-func TestToolCallRecordsItsSessionBeforeGoingOn(t *testing.T) {
-	f, ts := readyTool(t, &guest{stdout: `{"score":0.9}`})
-	var call api.SandboxToolCall
-	callTool(t, f, `{"input":{"ticker":"ACME"}}`, "", &call)
-	ts.tmu.Lock()
-	ts.fenceErr = errors.New("database restarting")
-	starts := len(ts.starts)
-	ts.tmu.Unlock()
-	before := map[string]bool{}
-	for _, sb := range ts.sessions {
-		before[sb.ID] = true
-	}
-	if err := f.h.ProcessToolCall(t.Context(), ts); err == nil {
-		t.Fatal("a step whose session was not recorded succeeded")
-	}
-	ts.tmu.Lock()
-	ts.fenceErr = nil
-	started := len(ts.starts) - starts
-	ts.tmu.Unlock()
-	c, _ := ts.SandboxToolCall(t.Context(), account, call.ID)
-	if started != 1 || c.Run.SessionID != "" {
-		t.Fatalf("started %d sessions, recorded %q", started, c.Run.SessionID)
-	}
-	for _, sb := range ts.sessions {
-		if !before[sb.ID] && !agentstore.SandboxTerminal(sb.State) {
-			t.Fatalf("the unrecorded session %s is still %s", sb.ID, sb.State)
-		}
+// TestToolCallRecordsItsSessionBeforeStarting: no session starts before its
+// id is recorded, and a worker that dies right after the start leaves one
+// the next worker goes on with, or closes when the call ends instead.
+func TestToolCallRecordsItsSessionBeforeStarting(t *testing.T) {
+	for name, deleted := range map[string]bool{"resumed": false, "deleted": true} {
+		t.Run(name, func(t *testing.T) {
+			f, ts := readyTool(t, &guest{stdout: `{"score":0.9}`})
+			var call api.SandboxToolCall
+			callTool(t, f, `{"input":{"ticker":"ACME"}}`, "", &call)
+			ts.fenceErr = errors.New("database restarting")
+			starts := len(ts.starts)
+			if err := f.h.ProcessToolCall(t.Context(), ts); err == nil || len(ts.starts) != starts {
+				t.Fatalf("started %d sessions without a record: %v", len(ts.starts)-starts, err)
+			}
+			ts.fenceErr, ts.saveErr = nil, errors.New("worker killed")
+			if err := f.h.ProcessToolCall(t.Context(), ts); err == nil {
+				t.Fatal("the killed worker's step succeeded")
+			}
+			live := liveToolSessions(ts)
+			c, _ := ts.SandboxToolCall(t.Context(), account, call.ID)
+			if len(live) != 1 || c.Run.SessionID != live[0] || !c.Run.Starting {
+				t.Fatalf("recorded %+v, live %v", c.Run, live)
+			}
+			ts.saveErr, ts.version.Deleted = nil, deleted
+			if err := f.h.ProcessToolCall(t.Context(), ts); err != nil {
+				t.Fatal(err)
+			}
+			c, _ = ts.SandboxToolCall(t.Context(), account, call.ID)
+			again := liveToolSessions(ts)
+			if deleted {
+				if c.State != api.SandboxToolCallFailed || len(again) != 0 {
+					t.Fatalf("call %+v left sessions %v", c, again)
+				}
+				return
+			}
+			if len(again) != 1 || again[0] != live[0] || c.Run.SessionID != live[0] || c.Run.Starting || c.Run.StartedAt == nil {
+				t.Fatalf("resumed as %+v with sessions %v, want %v", c.Run, again, live)
+			}
+			if done := runToolCall(t, f, ts, call.ID); done.State != api.SandboxToolCallSucceeded {
+				t.Fatalf("call = %+v", done)
+			}
+		})
 	}
 }
 

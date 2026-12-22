@@ -44,8 +44,9 @@ type toolStore struct {
 	// which never records a disk-only boot.
 	memoryBoot bool
 	renewals   int
-	// startErr refuses the next checkpoint start.
-	startErr error
+	// startErr refuses the next checkpoint start; saveErr the version saves
+	// that end a step.
+	startErr, saveErr error
 	// full: the account's sessions fill its concurrency.
 	full bool
 }
@@ -142,9 +143,12 @@ func (s *toolStore) ClaimSandboxToolVersion(context.Context) (agentstore.Sandbox
 	return v, nil
 }
 
-func (s *toolStore) SaveSandboxToolVersion(_ context.Context, v agentstore.SandboxToolVersion, _ time.Duration, _ bool) error {
+func (s *toolStore) SaveSandboxToolVersion(_ context.Context, v agentstore.SandboxToolVersion, _ time.Duration, release bool) error {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
+	if release && s.saveErr != nil {
+		return s.saveErr
+	}
 	if v.Lease != "lease" {
 		return agentstore.ErrSandboxToolVersionLeaseLost
 	}
@@ -190,7 +194,7 @@ func (s *toolStore) SandboxCheckpoints(context.Context, string) ([]agentstore.Sa
 
 func (s *toolStore) DeleteSandboxCheckpoint(context.Context, string, string) error { return nil }
 
-func (s *toolStore) StartSandboxCheckpoint(_ context.Context, a agentstore.SandboxCheckpointStart) ([]agentstore.Sandbox, error) {
+func (s *toolStore) StartSandboxCheckpoint(ctx context.Context, a agentstore.SandboxCheckpointStart) ([]agentstore.Sandbox, error) {
 	s.tmu.Lock()
 	if err := s.startErr; err != nil {
 		s.startErr = nil
@@ -198,8 +202,14 @@ func (s *toolStore) StartSandboxCheckpoint(_ context.Context, a agentstore.Sandb
 		return nil, err
 	}
 	s.starts = append(s.starts, a)
-	id := s.nextID("sb")
+	id := a.SessionID
+	if id == "" {
+		id = s.nextID("sb")
+	}
 	s.tmu.Unlock()
+	if sb, err := s.Sandbox(ctx, a.AccountID, id); err == nil {
+		return []agentstore.Sandbox{sb}, nil
+	}
 	sb := agentstore.Sandbox{ID: id, AccountID: a.AccountID, Kind: a.Kind, State: agentstore.SandboxQueued, Labels: a.Labels}
 	s.mu.Lock()
 	s.sessions = append(s.sessions, sb)
@@ -523,5 +533,53 @@ func TestToolPipelineFailsWithoutConfirmedDiskOnlyBoot(t *testing.T) {
 		if k.Name == agentstore.SandboxToolCheckpointName(v.ID, "r") {
 			t.Fatal("a ready checkpoint was made from an unconfirmed boot")
 		}
+	}
+}
+
+// liveToolSessions are the open sessions started from a tool's checkpoint.
+func liveToolSessions(ts *toolStore) []string {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	var ids []string
+	for _, sb := range ts.sessions {
+		if sb.Labels["gregale.tool"] != "" && !agentstore.SandboxTerminal(sb.State) && sb.CloseRequestedAt == nil {
+			ids = append(ids, sb.ID)
+		}
+	}
+	return ids
+}
+
+// A publish worker that dies right after starting the clean session leaves
+// its id recorded: the next worker goes on with that session, and a publish
+// that ends instead closes it.
+func TestToolPipelineKeepsItsCleanSessionWhenTheWorkerDies(t *testing.T) {
+	for name, deleted := range map[string]bool{"resumed": false, "deleted": true} {
+		t.Run(name, func(t *testing.T) {
+			f, ts := toolFixture(t, &guest{})
+			var res api.PublishSandboxToolResponse
+			f.call(t, f.h.PublishTool, pro(), http.MethodPost, "/v1/sandbox-tools", publishBody, "", &res)
+			ts.readyCheckpoint(ts.current().Progress.SourceCheckpointID)
+			ts.saveErr = errors.New("worker killed")
+			if err := f.h.ProcessToolVersion(t.Context(), ts); err == nil {
+				t.Fatal("the killed worker's step succeeded")
+			}
+			live := liveToolSessions(ts)
+			if len(live) != 1 || ts.current().Progress.CleanSessionID != live[0] {
+				t.Fatalf("recorded %q, live %v", ts.current().Progress.CleanSessionID, live)
+			}
+			ts.tmu.Lock()
+			ts.saveErr, ts.version.Deleted = nil, deleted
+			ts.tmu.Unlock()
+			v := step(t, f, ts)
+			if !deleted {
+				if again := liveToolSessions(ts); v.Step != api.SandboxToolStepCleanBoot || v.Progress.CleanSessionID != live[0] || len(again) != 1 {
+					t.Fatalf("resumed at %+v with sessions %v, want %v", v, again, live)
+				}
+				return
+			}
+			if v = step(t, f, ts); v.State != api.SandboxToolFailed || len(liveToolSessions(ts)) != 0 {
+				t.Fatalf("version %+v left sessions %v", v, liveToolSessions(ts))
+			}
+		})
 	}
 }
