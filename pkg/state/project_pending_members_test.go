@@ -118,6 +118,31 @@ func projectPendingMembers(t *testing.T, store state.Store) {
 		if err != nil || outside != (member == "") {
 			t.Fatalf("%s outside the release = %v %v", app.Slug, outside, err)
 		}
+		// The gateway reads the same answers in its own snapshots.
+		if err := store.(interface {
+			WithInvocationVersionSnapshot(context.Context, func(state.InvocationVersionReader) error) error
+		}).WithInvocationVersionSnapshot(ctx, func(reader state.InvocationVersionReader) error {
+			_, got, err := reader.(interface {
+				ResolveProjectRelease(context.Context, string, string, string) (string, string, error)
+			}).ResolveProjectRelease(ctx, app.ID, "production", "")
+			if err == nil && got != member {
+				t.Errorf("%s snapshot resolves to %q, want %q", app.Slug, got, member)
+			}
+			return err
+		}); err != nil {
+			t.Fatalf("%s routing snapshot: %v", app.Slug, err)
+		}
+		if hosts, ok := store.(state.PublicHostPolicySnapshotStore); ok {
+			if err := hosts.WithPublicHostPolicySnapshot(ctx, func(reader state.PublicHostPolicyReader) error {
+				outside, err := reader.(state.ProjectReleaseOutsideReader).AppOutsideProductionRelease(ctx, app.ID)
+				if err == nil && outside != (member == "") {
+					t.Errorf("%s host snapshot outside = %v", app.Slug, outside)
+				}
+				return err
+			}); err != nil {
+				t.Fatalf("%s host snapshot: %v", app.Slug, err)
+			}
+		}
 	}
 	wantServing(apiApp, apiDeploy.ID)
 	wantServing(web, "")
