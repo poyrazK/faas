@@ -38,6 +38,13 @@ type preparedNetworkPolicy struct {
 	// ADR-361 decision 9 per-destination new-connection limit.
 	egressDestConnRate  int
 	egressDestConnBurst int
+	// ipv6 is the namespace's IPv6 decision, as Wake makes it.
+	ipv6 bool
+	// sandboxNetwork is a sandbox session's egress mode (registries or
+	// web; ADR-149 amendment 2026-12-21), empty for an application.
+	// sandboxPlan renders that mode's connection limits.
+	sandboxNetwork string
+	sandboxPlan    api.Plan
 }
 
 type preparedNetworkEntry struct {
@@ -62,6 +69,7 @@ type preparedNetworkPool struct {
 	ready    []preparedNetworkEntry
 	retired  []preparedNetworkEntry // failed teardown; retain the slot until removal succeeds
 	closed   bool
+	claimed  int // successful claims, for diagnostics
 	// refillDelay settles a wake-triggered refill; zero refills at once.
 	refillDelay time.Duration
 	// Injected only by tests; production uses the native namespace binding.
@@ -127,17 +135,82 @@ func (m *Manager) ClosePreparedNetworks() error {
 // the request's port (setupWakeNetwork), so apps on 3000 or 8000 share the
 // pool with apps on 8080. The full resulting config is checked again after
 // Wake validates its request.
-func (m *Manager) preparedPolicy(req WakeRequest) (preparedNetworkPolicy, bool) {
-	if req.RehearsalRunID != "" || req.environmentBranch != nil || req.EnvironmentBranchContained || !req.Plan.Valid() || req.ExecutionOnly || req.ExportDir != "" || req.StaticEgressIP != "" ||
+func (m *Manager) preparedPolicy(ctx context.Context, req WakeRequest) (preparedNetworkPolicy, bool) {
+	if req.RehearsalRunID != "" || req.environmentBranch != nil || req.EnvironmentBranchContained || !req.Plan.Valid() || req.ExportDir != "" || req.StaticEgressIP != "" ||
 		len(req.EgressAllowlist) != 0 || len(m.mergeOperatorBundle(nil)) != 0 ||
 		req.Port < 0 || req.Port > 65535 {
 		return preparedNetworkPolicy{}, false
+	}
+	if req.ExecutionOnly {
+		return m.preparedSandboxPolicy(ctx, req)
 	}
 	var egress netns.Config
 	applyTenantEgressPolicy(&egress, req.Plan, nil)
 	return preparedNetworkPolicy{egressMbit: req.EgressMbit, conntrackCap: m.conntrackCap, baseIP: hostIPForSlot(0),
 		egressConnRate: egress.EgressConnRate, egressConnBurst: egress.EgressConnBurst,
-		egressDestConnRate: egress.EgressDestConnRate, egressDestConnBurst: egress.EgressDestConnBurst}, true
+		egressDestConnRate: egress.EgressDestConnRate, egressDestConnBurst: egress.EgressDestConnBurst,
+		ipv6: m.tenantIPv6Default()}, true
+}
+
+// preparedSandboxPolicy admits a registries- or web-mode sandbox session
+// without per-session rule sets (ADR-149 amendment 2026-12-21). Its
+// namespace differs from an application's only in fields its mode fixes;
+// the agent tunnel, broker and dedicated address are host rules keyed by
+// the lease, installed after the claim. Execution and agent-run VMs have
+// no network and never reach here with a mode.
+func (m *Manager) preparedSandboxPolicy(ctx context.Context, req WakeRequest) (preparedNetworkPolicy, bool) {
+	if !m.preparedSandboxNetworks || req.AppTaskOnly || req.Quarantine || m.dnsGatingOff ||
+		len(req.sandboxEgressAllow) != 0 || len(req.sandboxEgressDeny) != 0 {
+		return preparedNetworkPolicy{}, false
+	}
+	var egress netns.Config
+	switch req.sandboxNetwork {
+	case api.SandboxNetworkRegistries:
+		applySandboxRegistriesEgress(&egress, req.Plan)
+	case api.SandboxNetworkWeb:
+		if m.sandboxWebEgressRefusal() != nil {
+			return preparedNetworkPolicy{}, false
+		}
+		applySandboxWebEgress(&egress, req.Plan)
+	default:
+		return preparedNetworkPolicy{}, false
+	}
+	// Wake decides IPv6 the same way; both checks cache their answer, so
+	// the claim and the later decision agree.
+	ipv6 := m.tenantIPv6For(ctx, req) && m.ensureTenantIPv6Bridge(ctx)
+	return preparedNetworkPolicy{egressMbit: req.EgressMbit, conntrackCap: m.conntrackCap, baseIP: hostIPForSlot(0),
+		egressConnRate: egress.EgressConnRate, egressConnBurst: egress.EgressConnBurst,
+		egressDestConnRate: egress.EgressDestConnRate, egressDestConnBurst: egress.EgressDestConnBurst,
+		ipv6: ipv6, sandboxNetwork: req.sandboxNetwork, sandboxPlan: req.Plan}, true
+}
+
+// SetPreparedSandboxNetworks lets registries- and web-mode sandbox sessions
+// claim prepared networks (ADR-149 amendment 2026-12-21). Daemon wiring:
+// call before serving Wake RPCs.
+func (m *Manager) SetPreparedSandboxNetworks(on bool) { m.preparedSandboxNetworks = on }
+
+// preparedNetworkConfig is the namespace config a spare for policy gets:
+// what Wake renders for a request of that policy, before the request's
+// instance and guest port are known.
+func (m *Manager) preparedNetworkConfig(lease Lease, policy preparedNetworkPolicy) netns.Config {
+	nc := netns.NewConfig(lease.Instance, lease.Netns, lease.VethHost, lease.VethPeer, lease.HostIP)
+	nc.TapUID, nc.EgressMbit, nc.ConntrackCap = lease.UID, policy.egressMbit, policy.conntrackCap
+	nc.IPv6 = policy.ipv6
+	switch policy.sandboxNetwork {
+	case api.SandboxNetworkRegistries:
+		applySandboxRegistriesEgress(&nc, policy.sandboxPlan)
+		return nc
+	case api.SandboxNetworkWeb:
+		applySandboxWebEgress(&nc, policy.sandboxPlan)
+		return nc
+	}
+	nc.EgressPorts = api.TenantEgressBasePorts()
+	nc.EgressConnRate, nc.EgressConnBurst = policy.egressConnRate, policy.egressConnBurst
+	nc.EgressDestConnRate, nc.EgressDestConnBurst = policy.egressDestConnRate, policy.egressDestConnBurst
+	nc.DNSGated = !m.dnsGatingOff // every prepared namespace serves a tenant (ADR-373)
+	nc.DatabaseEgress = true      // and may bind a managed database (ADR 20261026150000)
+	nc.EgressCircuitEnabled = m.egressCircuitEnabled
+	return nc
 }
 
 func (p *preparedNetworkPool) observe(policy preparedNetworkPolicy) {
@@ -204,6 +277,9 @@ func (p *preparedNetworkPool) claim(instance string, policy preparedNetworkPolic
 		p.discard(*entry)
 		return nil
 	}
+	p.mu.Lock()
+	p.claimed++
+	p.mu.Unlock()
 	return entry
 }
 
@@ -302,15 +378,7 @@ func (p *preparedNetworkPool) fill() {
 		if err != nil {
 			return
 		}
-		nc := netns.NewConfig(lease.Instance, lease.Netns, lease.VethHost, lease.VethPeer, lease.HostIP)
-		nc.TapUID, nc.EgressMbit, nc.ConntrackCap = lease.UID, policy.egressMbit, policy.conntrackCap
-		nc.EgressPorts = api.TenantEgressBasePorts()
-		nc.EgressConnRate, nc.EgressConnBurst = policy.egressConnRate, policy.egressConnBurst
-		nc.EgressDestConnRate, nc.EgressDestConnBurst = policy.egressDestConnRate, policy.egressDestConnBurst
-		nc.DNSGated = !p.m.dnsGatingOff // every prepared namespace serves a tenant (ADR-373)
-		nc.DatabaseEgress = true        // and may bind a managed database (ADR 20261026150000)
-		nc.EgressCircuitEnabled = p.m.egressCircuitEnabled
-		nc.IPv6 = p.m.tenantIPv6Default() // as tenantIPv6For decides for a pooled app
+		nc := p.m.preparedNetworkConfig(lease, policy)
 		e := preparedNetworkEntry{lease: lease, config: nc, policy: policy}
 		ctx, cancel := context.WithTimeout(p.ctx, preparedNetworkTimeout)
 		if j := p.m.resourceJournal; j != nil {
@@ -393,10 +461,10 @@ func (p *preparedNetworkPool) discard(e preparedNetworkEntry) {
 
 // strictEgress skips the pool: a prewarmed namespace has already sent
 // unfinanced control traffic, so a byte-funded attempt builds its own.
-func (m *Manager) acquireWakeNetwork(req WakeRequest, strictEgress bool) (Lease, *preparedNetworkEntry, error) {
+func (m *Manager) acquireWakeNetwork(ctx context.Context, req WakeRequest, strictEgress bool) (Lease, *preparedNetworkEntry, error) {
 	if p := m.preparedNetworks; p != nil && !strictEgress {
-		if policy, ok := m.preparedPolicy(req); ok {
-			if entry := p.claim(req.Instance, policy); entry != nil {
+		if policy, ok := m.preparedPolicy(ctx, req); ok {
+			if entry := p.claim(req.Instance, policy); entry != nil { //nolint:contextcheck // Failed cache claims use bounded daemon-owned cleanup, independent of a canceled Wake RPC.
 				return entry.lease, entry, nil
 			}
 		}

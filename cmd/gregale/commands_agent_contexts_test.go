@@ -385,3 +385,20 @@ func TestAgentContextSuite(t *testing.T) {
 		}
 	}
 }
+
+// With --json the command prints the API's answer and nothing else.
+func TestAgentContextListPrintsJSON(t *testing.T) {
+	srv := (&fakeAgentContextAPI{}).serve(t)
+	main.ResetJSONOut(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_test_x")
+	out, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"agent", "context", "package", "list", "--json"})
+	restore()
+	var list api.AgentContextList
+	if err := json.Unmarshal([]byte(out.String()), &list); err != nil || code != 0 || len(list.Packages) != 1 || list.Packages[0].Name != "frontend" {
+		t.Fatalf("list --json: code %d, err %v, out %q", code, err, out.String())
+	}
+}

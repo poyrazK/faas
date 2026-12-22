@@ -1,4 +1,4 @@
--- filename: 20261222075403100_agent_context_packages.sql
+-- filename: 20261222111616100_agent_context_packages.sql
 -- migration-compat: expand
 -- ADR-20261218233807 §1: agent context packages. apid writes every row:
 -- a package, its immutable numbered versions, each version's files, the

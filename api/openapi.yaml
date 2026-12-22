@@ -161937,7 +161937,7 @@ components:
             installation_id: { type: integer, format: int64 }
         context:
           type: string
-          description: The agent context whose drives the run's VM gets, as name or name@version (ADR-20261027090019 §3).
+          description: The agent context whose drives the run's VM gets, as name or name@version.
         state: { type: string, enum: [queued, starting, running, delivering, succeeded, failed, cancelled, timed_out, out_of_memory] }
         ram_mb: { type: integer }
         timeout_sec: { type: integer }
@@ -161966,6 +161966,7 @@ components:
         tool: { type: string }
         arguments_sha256: { type: string }
         arguments_summary: { type: string, description: Untrusted text supplied by the agent. }
+        reason: { type: string, enum: [policy, taint], description: "Why the request waits: the agent version asks for approval (policy), or the run has read outside content (taint)." }
         state: { type: string, enum: [pending, approved, denied, expired, closed] }
         note: { type: string }
         created_at: { type: string, format: date-time }

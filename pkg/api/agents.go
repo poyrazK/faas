@@ -254,9 +254,11 @@ var AgentCapabilityTools = []string{AgentCapabilityWebFetch, AgentCapabilityBrow
 	AgentCapabilityDesktop}
 
 // AgentCapabilityPolicy is a version's capability policy (ADR-20261027090016
-// §3, amendment 1). Sensitive, TaintMode and Data are refused until
-// their rollout steps ship, so a seller never believes a rule is enforced
-// that is not.
+// §3, amendment 1). Sensitive names tools to treat as sensitive besides the
+// catalog's, and TaintMode is what happens to a sensitive call that acts
+// once the run is tainted: approve (the default) or deny (amendment 5). Data
+// is refused until its rollout step ships, so a seller never believes a rule
+// is enforced that is not.
 type AgentCapabilityPolicy struct {
 	Tools     []AgentCapabilityTool   `json:"tools,omitempty"`
 	Budgets   *AgentCapabilityBudgets `json:"budgets,omitempty"`
@@ -369,21 +371,35 @@ const (
 
 	AgentRunApprovalDecisionApprove = "approve"
 	AgentRunApprovalDecisionDeny    = "deny"
+
+	// Why a call waits (amendment 5): its tool is in approve mode, or the
+	// run is tainted and the call acts.
+	AgentRunApprovalReasonPolicy = "policy"
+	AgentRunApprovalReasonTaint  = "taint"
+)
+
+// What taints a run before any tool does (amendment 5): input the seller
+// marked untrusted, or a GitHub issue or pull request, which others write.
+const (
+	AgentRunTaintInput  = "input"
+	AgentRunTaintGitHub = "github"
 )
 
 // AgentRunApproval is one call of a run waiting for, or holding, the
 // seller's decision. ArgumentsSummary is untrusted agent text.
 type AgentRunApproval struct {
-	ID               string     `json:"id"`
-	RunID            string     `json:"run_id"`
-	Tool             string     `json:"tool"`
-	ArgumentsSHA256  string     `json:"arguments_sha256"`
-	ArgumentsSummary string     `json:"arguments_summary"`
-	State            string     `json:"state"`
-	Note             string     `json:"note,omitempty"`
-	CreatedAt        time.Time  `json:"created_at"`
-	ExpiresAt        time.Time  `json:"expires_at"`
-	DecidedAt        *time.Time `json:"decided_at,omitempty"`
+	ID               string `json:"id"`
+	RunID            string `json:"run_id"`
+	Tool             string `json:"tool"`
+	ArgumentsSHA256  string `json:"arguments_sha256"`
+	ArgumentsSummary string `json:"arguments_summary"`
+	// Reason is why the call waits: policy or taint.
+	Reason    string     `json:"reason,omitempty"`
+	State     string     `json:"state"`
+	Note      string     `json:"note,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	DecidedAt *time.Time `json:"decided_at,omitempty"`
 }
 
 // AgentRunApprovalList is a run's approvals, oldest first.
@@ -407,6 +423,7 @@ type AgentRunApprovalRequestedWebhookPayload struct {
 	Tool             string    `json:"tool"`
 	ArgumentsSHA256  string    `json:"arguments_sha256"`
 	ArgumentsSummary string    `json:"arguments_summary"`
+	Reason           string    `json:"reason,omitempty"`
 	ExpiresAt        time.Time `json:"expires_at"`
 }
 
@@ -468,6 +485,9 @@ type CreateAgentRunRequest struct {
 	// ready one. A run takes a context or a checkout, not both.
 	Context string             `json:"context,omitempty"`
 	GitHub  *AgentGitHubTarget `json:"github,omitempty"`
+	// InputUntrusted marks the prompt and inputs as text an outsider may
+	// have written: the run starts tainted (ADR-20261027090016 amendment 5).
+	InputUntrusted bool `json:"input_untrusted,omitempty"`
 }
 
 // AgentRunFinishedWebhookPayload is the agent_run.finished delivery body:

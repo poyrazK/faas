@@ -243,7 +243,7 @@ type contextBuildEnv struct {
 
 func newContextBuildEnv(t *testing.T, archive []byte, withDeps bool) *contextBuildEnv {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	backend, err := storage.NewLocalStorageBackend(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

@@ -38,6 +38,9 @@ type RunCallStore interface {
 	// RunSandboxSessionTool is the tool that opened a run's session;
 	// ErrNotFound for a session the run did not open.
 	RunSandboxSessionTool(ctx context.Context, accountID, runID, sandboxID string) (string, error)
+	// RunTainted reports whether the run has read content an outsider may
+	// have written (amendment 5).
+	RunTainted(ctx context.Context, accountID, runID string) (bool, error)
 	// RunToolCallApproved reports whether the seller approved approvalID
 	// for the run's call of tool with arguments hashing to one of sums.
 	RunToolCallApproved(ctx context.Context, accountID, runID, approvalID, tool string, sums []string) (bool, error)
@@ -118,18 +121,36 @@ func (h *Handler) admitRunCall(ctx context.Context, acct state.Account, policy *
 }
 
 // requireRunCallApproval refuses a call to a tool the version sets to
-// approve unless the seller approved this call: the gateway holds such a
-// call for the decision, and apid checks the decision again, so a caller
-// holding the run's lease cannot skip it. Closing a session the run opened
-// needs no approval: it can only end what the run started.
+// approve, or an acting call of a tainted run (amendment 5), unless the
+// seller approved this call: the gateway holds such a call for the decision,
+// and apid checks the decision again, so a caller holding the run's lease
+// cannot skip it. Under taint_mode deny no approval lets it through.
+// Closing a session the run opened needs no approval: it can only end what
+// the run started.
 func (h *Handler) requireRunCallApproval(ctx context.Context, acct state.Account, policy *api.AgentCapabilityPolicy,
 	run agentstore.RunCaller, tool string, req api.AgentRunToolCallRequest) *api.Problem {
-	if policy.Mode(tool) != api.AgentCapabilityApprove || runCallCloses(req.Arguments) {
+	if runCallCloses(req.Arguments) {
 		return nil
+	}
+	tainted, err := h.RunCalls.RunTainted(ctx, run.AccountID, run.RunID)
+	if err != nil {
+		return h.problem(acct, "agent_run.tool_call_taint", err)
+	}
+	mode, byTaint := agenttools.CallMode(policy, tool, req.Arguments, tainted)
+	switch mode {
+	case api.AgentCapabilityAllow:
+		return nil
+	case api.AgentCapabilityDeny:
+		return api.NewProblem(http.StatusForbidden, api.CodeAgentToolDenied, "Tool denied",
+			fmt.Sprintf("the run has read outside content, and its agent version's taint_mode refuses this %s call", tool))
 	}
 	ok, err := h.RunCalls.RunToolCallApproved(ctx, run.AccountID, run.RunID, req.ApprovalID, tool, runCallArgumentSums(req.Arguments))
 	if err != nil {
 		return h.problem(acct, "agent_run.tool_call_approval", err)
+	}
+	if !ok && byTaint {
+		return api.NewProblem(http.StatusForbidden, api.CodeAgentToolDenied, "Approval required",
+			fmt.Sprintf("the run has read outside content, so this %s call needs the seller's approval; make the call again to ask for it", tool))
 	}
 	if !ok {
 		return api.NewProblem(http.StatusForbidden, api.CodeAgentToolDenied, "Approval required",

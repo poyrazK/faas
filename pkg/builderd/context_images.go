@@ -541,7 +541,7 @@ func (b *Builderd) publishContextImage(ctx context.Context, claim agentcontexts.
 	if err != nil {
 		return agentcontexts.Image{}, err
 	}
-	f, err := os.Open(out)
+	f, err := os.Open(out) //nolint:forbidigo // out is the image Assemble just wrote in the build's own work directory
 	if err != nil {
 		return agentcontexts.Image{}, err
 	}
