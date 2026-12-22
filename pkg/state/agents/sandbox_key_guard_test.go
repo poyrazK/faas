@@ -202,8 +202,9 @@ func TestCloseAccountSandboxes(t *testing.T) {
 func TestStopAccountSandboxesForAllowance(t *testing.T) {
 	pool, s := agentdFixture(t)
 	ctx := context.Background()
-	ready := func(kind string) agents.Sandbox {
-		t.Helper()
+	// One running session that keeps nothing and one persistent.
+	running := map[string]agents.Sandbox{}
+	for _, kind := range []string{"ephemeral", "persistent"} {
 		sb := admitSandbox(t, s, agents.SandboxAdmission{})
 		tok := "tok-" + sb.ID
 		if claim, found, err := s.ClaimSandbox(ctx, "agentd", tok, ttl, maxLive(5)); err != nil || !found || claim.ID != sb.ID {
@@ -215,10 +216,9 @@ func TestStopAccountSandboxesForAllowance(t *testing.T) {
 		if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET kind=$2 WHERE id=$1`, sb.ID, kind); err != nil {
 			t.Fatal(err)
 		}
-		return sb
+		running[kind] = sb
 	}
-	live := ready("ephemeral")
-	kept := ready("persistent")
+	live, kept := running["ephemeral"], running["persistent"]
 	queued := admitSandbox(t, s, agents.SandboxAdmission{})
 	paused := admitSandbox(t, s, agents.SandboxAdmission{})
 	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='paused', kind='persistent', paused_at=now() WHERE id=$1`, paused.ID); err != nil {
