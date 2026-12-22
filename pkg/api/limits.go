@@ -13373,6 +13373,11 @@ var (
 	// browser profiles'.
 	SandboxDesktopProfilesMax  = [4]int{0, 5, 50, 200}
 	SandboxDesktopProfileMaxMB = [4]int{0, 250, 500, 1000}
+	// ADR-20261215080439 amendment 4: an account has at most
+	// SandboxDesktopRunsActiveMax hosted computer-use runs active at once
+	// (queued, thinking, acting or waiting for a person), across its desktop
+	// sessions. Free and Hobby have no desktops (SandboxDesktopEnabled).
+	SandboxDesktopRunsActiveMax = [4]int{0, 0, 5, 20}
 	// ADR-20261201081510 §4: a browser session started with record: true
 	// writes at most SandboxBrowserRecordingFPS frames a second, in segments
 	// of SandboxBrowserRecordingSegmentSec, up to SandboxBrowserRecordingMaxMB
