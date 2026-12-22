@@ -217,15 +217,16 @@ What changes are the limits that assume a 62-character classic recipient:
 
 ### 4. Ciphertext caps grow before any writer switches
 
-Hybrid sealing adds 1,459 bytes per recipient. 39 registered sealed columns
-have a size cap of 64 KiB or less: 20 at 4,096 bytes, 9 at 8,192, 7 at
-16,384 and 3 at 65,536. Seven Go limits in `pkg/api` mirror them, for
+Hybrid sealing adds 1,459 bytes per recipient. 55 registered sealed columns
+have a size cap of 64 KiB or less: 20 at 4,096 bytes, 13 at 8,192, 7 at
+16,384, 5 at 65,536, and 10 hosted agent tool bodies at 1,792 to 3,072
+(plaintext limit plus 1 KiB for a classic envelope). Seven Go limits in `pkg/api` mirror them, for
 example `PostgresCheckpointCredentialCiphertextMaxBytes` and
 `InternalMailVerificationCipherMaxBytes`. A value near any of these caps
 today would not fit once it is sealed to a hybrid key.
 
 - `api.SealedHybridOverheadBytes` (3,072: two hybrid stanzas add 2,918) is
-  added to every such cap: the 37 `CHECK (octet_length(...))` constraints in
+  added to every such cap: the 53 `CHECK (octet_length(...))` constraints in
   the slice 2 migrations, the seven `pkg/api` constants, the
   outbound-credential and snapshot sealed-key checks in `pkg/state`, which
   move to `api.OutboundCredentialKeySealedMaxBytes` and
@@ -244,8 +245,12 @@ today would not fit once it is sealed to a hybrid key.
   fails when a registered sealed column has an `octet_length` cap below
   4,096 + `SealedHybridOverheadBytes`, so a new sealed column cannot merge
   with a cap too small for a hybrid envelope, or a cap of 64 KiB or less
-  that is still a power of two (every old cap was one), so a missed column
-  cannot either.
+  that is still a power of two (nearly every old cap was one), so a missed
+  column cannot either. The 10 hosted agent tool bodies are listed there with
+  their plaintext limits and need that limit + 1 KiB +
+  `SealedHybridOverheadBytes` instead.
+  `agentpayload.TestPayloadEnvelopeFitsColumnCaps` seals bodies of those sizes
+  to two recipients of each kind.
 
 ### 5. Order and target
 
@@ -339,7 +344,7 @@ No code changes for TLS. The custom lint check of §1 also fails on:
 |---|---|---|
 | 0 | cp-state operator recipients to `age1pq1…` (config) | — |
 | 1 | `pkg/agekey` (`*agekey.Identity`/`*agekey.Recipient`, both kinds), every caller moved to it, generation still classic, `dual`/mixed-kind refusal, `pqcryptocheck`, escrow, CD and manifest-credential checks accept `AGE-SECRET-KEY-PQ-1…` (§1, §7) | — |
-| 2 | Two contract migrations widening 63 CHECKs under their existing names (26 kid/recipient, 37 sealed-value caps over 39 columns; the two `platform_mail_producer_outbox` caps in their own migration), `api.AgeRecipientMaxBytes` and `api.SealedHybridOverheadBytes` in limits.go and the Go validators, size tests, and secretbox and `sealdomain.Recipients` seal to hybrid recipients (`ErrHybridSealing` removed) (§3, §4) | 1 |
+| 2 | Two contract migrations widening 79 CHECKs under their existing names (26 kid/recipient, 53 sealed-value caps over 55 columns; the two `platform_mail_producer_outbox` caps in their own migration), `api.AgeRecipientMaxBytes` and `api.SealedHybridOverheadBytes` in limits.go and the Go validators, size tests, and secretbox and `sealdomain.Recipients` seal to hybrid recipients (`ErrHybridSealing` removed) (§3, §4) | 1 |
 | 3 | Probe per kind (`<d>-pq` row), `migrate --check --previous` and `faas_seal_domain_classical_envelopes{domain}`, re-seal classical to hybrid through the rotation path, `seal-domain init --kind` defaulting to `pq` (so escrow `rotate` too) | 1 out of the rollback window, 2 |
 | 4 | `outbound`: rotate, switch writers, re-seal, contract | 1–3, slice 1 out of the rollback window |
 | 5 | `runtime`, then the §5 order, one domain per release | 4 |

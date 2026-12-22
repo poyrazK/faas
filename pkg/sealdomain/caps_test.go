@@ -20,6 +20,22 @@ const minHybridCap = 4096 + api.SealedHybridOverheadBytes
 // the stanzas.
 const maxWidenedCap = 64<<10 + api.SealedHybridOverheadBytes
 
+// hostedToolBodies maps the columns that hold a short hosted agent tool body
+// to its plaintext limit. agentpayload seals each with 1 KiB of room for a
+// classic envelope, so their widened caps are below minHybridCap.
+var hostedToolBodies = map[string]int{
+	"agent_handoffs.request_body":            1280,
+	"agent_handoffs.result_body":             1280,
+	"agent_human_inputs.definition":          1600,
+	"agent_human_inputs.answer":              1120,
+	"agent_queue_calls.receipt":              1024,
+	"agent_webhook_receipts.event_body":      2048,
+	"agent_work_checkpoints.state_data":      api.AgentWorkCheckpointBytes,
+	"agent_work_contracts.result_schema":     api.AgentWorkSchemaBytes,
+	"agent_work_contracts.validation_errors": 768,
+	"agent_work_items.result_data":           api.AgentWorkResultBytes,
+}
+
 var createTable = regexp.MustCompile(`(?s)CREATE TABLE public\.(\w+) \((.*?)\n\);`)
 
 // TestSealedColumnCapsLeaveHybridRoom fails when a registered sealed column
@@ -49,8 +65,12 @@ func TestSealedColumnCapsLeaveHybridRoom(t *testing.T) {
 			for _, m := range capRe.FindAllStringSubmatch(text, -1) {
 				limit, _ := strconv.Atoi(m[1])
 				checked++
-				if limit < minHybridCap {
-					t.Errorf("%s is capped at %d bytes; a hybrid envelope needs at least %d (ADR-20261203090749 §4)", col, limit, minHybridCap)
+				floor := minHybridCap
+				if body, ok := hostedToolBodies[col.Table+"."+col.Name]; ok {
+					floor = body + 1024 + api.SealedHybridOverheadBytes
+				}
+				if limit < floor {
+					t.Errorf("%s is capped at %d bytes; a hybrid envelope needs at least %d (ADR-20261203090749 §4)", col, limit, floor)
 				}
 				if limit <= maxWidenedCap && limit&(limit-1) == 0 {
 					t.Errorf("%s is still capped at %d bytes; widen it by api.SealedHybridOverheadBytes (ADR-20261203090749 §4)", col, limit)

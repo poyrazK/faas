@@ -11,7 +11,7 @@
 -- name still find it; re-runnable. The rename makes this a contract
 -- migration: between the drop and the rename the old name is missing, so only
 -- a full release applies it. Plaintext limits do not change.
--- 61 constraints; the two on platform_mail_producer_outbox are in
+-- 77 constraints; the two on platform_mail_producer_outbox are in
 -- 20261215210644200_post_quantum_mail_outbox_limits.sql.
 -- +goose NO TRANSACTION
 
@@ -627,6 +627,166 @@ BEGIN
 END
 $pq61$;
 -- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq62$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_request_body_check_pq') THEN
+    ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_request_body_check_pq
+      CHECK (((octet_length(request_body) >= 1) AND (octet_length(request_body) <= 5376))) NOT VALID;
+  END IF;
+END
+$pq62$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq63$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_result_body_check_pq') THEN
+    ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_result_body_check_pq
+      CHECK (((octet_length(result_body) >= 1) AND (octet_length(result_body) <= 5376))) NOT VALID;
+  END IF;
+END
+$pq63$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq64$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_human_inputs'::regclass AND conname = 'agent_human_inputs_answer_check_pq') THEN
+    ALTER TABLE agent_human_inputs ADD CONSTRAINT agent_human_inputs_answer_check_pq
+      CHECK (((octet_length(answer) >= 1) AND (octet_length(answer) <= 5216))) NOT VALID;
+  END IF;
+END
+$pq64$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq65$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_human_inputs'::regclass AND conname = 'agent_human_inputs_definition_check_pq') THEN
+    ALTER TABLE agent_human_inputs ADD CONSTRAINT agent_human_inputs_definition_check_pq
+      CHECK (((octet_length(definition) >= 1) AND (octet_length(definition) <= 5696))) NOT VALID;
+  END IF;
+END
+$pq65$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq66$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_inbox_payloads'::regclass AND conname = 'agent_inbox_payloads_body_check_pq') THEN
+    ALTER TABLE agent_inbox_payloads ADD CONSTRAINT agent_inbox_payloads_body_check_pq
+      CHECK (((octet_length(body) >= 1) AND (octet_length(body) <= 11264))) NOT VALID;
+  END IF;
+END
+$pq66$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq67$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_mcp_actions'::regclass AND conname = 'agent_mcp_actions_sealed_request_check_pq') THEN
+    ALTER TABLE agent_mcp_actions ADD CONSTRAINT agent_mcp_actions_sealed_request_check_pq
+      CHECK (((octet_length(sealed_request) >= 1) AND (octet_length(sealed_request) <= 68608))) NOT VALID;
+  END IF;
+END
+$pq67$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq68$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_mcp_actions'::regclass AND conname = 'agent_mcp_actions_sealed_result_check_pq') THEN
+    ALTER TABLE agent_mcp_actions ADD CONSTRAINT agent_mcp_actions_sealed_result_check_pq
+      CHECK (((octet_length(sealed_result) >= 1) AND (octet_length(sealed_result) <= 68608))) NOT VALID;
+  END IF;
+END
+$pq68$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq69$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_webhook_receipts'::regclass AND conname = 'agent_webhook_receipts_event_body_check_pq') THEN
+    ALTER TABLE agent_webhook_receipts ADD CONSTRAINT agent_webhook_receipts_event_body_check_pq
+      CHECK (((octet_length(event_body) >= 1) AND (octet_length(event_body) <= 6144))) NOT VALID;
+  END IF;
+END
+$pq69$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq70$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_queue_calls'::regclass AND conname = 'agent_queue_calls_receipt_check_pq') THEN
+    ALTER TABLE agent_queue_calls ADD CONSTRAINT agent_queue_calls_receipt_check_pq
+      CHECK (((octet_length(receipt) >= 1) AND (octet_length(receipt) <= 5120))) NOT VALID;
+  END IF;
+END
+$pq70$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq71$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_work_checkpoints'::regclass AND conname = 'agent_work_checkpoints_check_pq') THEN
+    ALTER TABLE agent_work_checkpoints ADD CONSTRAINT agent_work_checkpoints_check_pq
+      CHECK ((((state_data IS NULL) AND (completed = 0) AND (total = 0)) OR ((state_data IS NOT NULL) AND ((octet_length(state_data) >= 1) AND (octet_length(state_data) <= 5120)) AND (total > 0) AND ((completed >= 0) AND (completed <= total))))) NOT VALID;
+  END IF;
+END
+$pq71$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq72$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_work_contracts'::regclass AND conname = 'agent_work_contracts_result_schema_check_pq') THEN
+    ALTER TABLE agent_work_contracts ADD CONSTRAINT agent_work_contracts_result_schema_check_pq
+      CHECK (((octet_length(result_schema) >= 1) AND (octet_length(result_schema) <= 5120))) NOT VALID;
+  END IF;
+END
+$pq72$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq73$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_work_contracts'::regclass AND conname = 'agent_work_contracts_validation_errors_check_pq') THEN
+    ALTER TABLE agent_work_contracts ADD CONSTRAINT agent_work_contracts_validation_errors_check_pq
+      CHECK (((octet_length(validation_errors) >= 1) AND (octet_length(validation_errors) <= 4864))) NOT VALID;
+  END IF;
+END
+$pq73$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq74$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_work_items'::regclass AND conname = 'agent_work_items_result_data_check_pq') THEN
+    ALTER TABLE agent_work_items ADD CONSTRAINT agent_work_items_result_data_check_pq
+      CHECK (((octet_length(result_data) >= 1) AND (octet_length(result_data) <= 5120))) NOT VALID;
+  END IF;
+END
+$pq74$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq75$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'data_api_mcp_environment_keys'::regclass AND conname = 'data_api_mcp_environment_keys_sealed_key_check_pq') THEN
+    ALTER TABLE data_api_mcp_environment_keys ADD CONSTRAINT data_api_mcp_environment_keys_sealed_key_check_pq
+      CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 11264))) NOT VALID;
+  END IF;
+END
+$pq75$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq76$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'secret_syncs'::regclass AND conname = 'secret_syncs_token_present_pq') THEN
+    ALTER TABLE secret_syncs ADD CONSTRAINT secret_syncs_token_present_pq
+      CHECK (((octet_length(token_sealed) >= 1) AND (octet_length(token_sealed) <= 11264))) NOT VALID;
+  END IF;
+END
+$pq76$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq77$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'secret_syncs'::regclass AND conname = 'secret_syncs_webhook_secret_size_pq') THEN
+    ALTER TABLE secret_syncs ADD CONSTRAINT secret_syncs_webhook_secret_size_pq
+      CHECK (((webhook_secret_sealed IS NULL) OR ((octet_length(webhook_secret_sealed) >= 1) AND (octet_length(webhook_secret_sealed) <= 11264)))) NOT VALID;
+  END IF;
+END
+$pq77$;
+-- +goose StatementEnd
 ALTER TABLE agent_execution_workflows VALIDATE CONSTRAINT agent_execution_workflows_payload_kid_check_pq;
 ALTER TABLE application_standard_log_destinations VALIDATE CONSTRAINT application_standard_log_destinations_auth_header_sealed_che_pq;
 ALTER TABLE crash_captures VALIDATE CONSTRAINT crash_captures_encryption_chk_pq;
@@ -688,6 +848,22 @@ ALTER TABLE consumer_credentials VALIDATE CONSTRAINT consumer_credentials_sealed
 ALTER TABLE postgres_database_tasks VALIDATE CONSTRAINT postgres_database_tasks_login_chk_pq;
 ALTER TABLE sandbox_job_secrets VALIDATE CONSTRAINT sandbox_job_secrets_ciphertext_check_pq;
 ALTER TABLE consumer_credentials VALIDATE CONSTRAINT consumer_credentials_key_id_chk_pq;
+ALTER TABLE agent_handoffs VALIDATE CONSTRAINT agent_handoffs_request_body_check_pq;
+ALTER TABLE agent_handoffs VALIDATE CONSTRAINT agent_handoffs_result_body_check_pq;
+ALTER TABLE agent_human_inputs VALIDATE CONSTRAINT agent_human_inputs_answer_check_pq;
+ALTER TABLE agent_human_inputs VALIDATE CONSTRAINT agent_human_inputs_definition_check_pq;
+ALTER TABLE agent_inbox_payloads VALIDATE CONSTRAINT agent_inbox_payloads_body_check_pq;
+ALTER TABLE agent_mcp_actions VALIDATE CONSTRAINT agent_mcp_actions_sealed_request_check_pq;
+ALTER TABLE agent_mcp_actions VALIDATE CONSTRAINT agent_mcp_actions_sealed_result_check_pq;
+ALTER TABLE agent_webhook_receipts VALIDATE CONSTRAINT agent_webhook_receipts_event_body_check_pq;
+ALTER TABLE agent_queue_calls VALIDATE CONSTRAINT agent_queue_calls_receipt_check_pq;
+ALTER TABLE agent_work_checkpoints VALIDATE CONSTRAINT agent_work_checkpoints_check_pq;
+ALTER TABLE agent_work_contracts VALIDATE CONSTRAINT agent_work_contracts_result_schema_check_pq;
+ALTER TABLE agent_work_contracts VALIDATE CONSTRAINT agent_work_contracts_validation_errors_check_pq;
+ALTER TABLE agent_work_items VALIDATE CONSTRAINT agent_work_items_result_data_check_pq;
+ALTER TABLE data_api_mcp_environment_keys VALIDATE CONSTRAINT data_api_mcp_environment_keys_sealed_key_check_pq;
+ALTER TABLE secret_syncs VALIDATE CONSTRAINT secret_syncs_token_present_pq;
+ALTER TABLE secret_syncs VALIDATE CONSTRAINT secret_syncs_webhook_secret_size_pq;
 ALTER TABLE agent_execution_workflows DROP CONSTRAINT IF EXISTS agent_execution_workflows_payload_kid_check;
 ALTER TABLE application_standard_log_destinations DROP CONSTRAINT IF EXISTS application_standard_log_destinations_auth_header_sealed_check;
 ALTER TABLE crash_captures DROP CONSTRAINT IF EXISTS crash_captures_encryption_chk;
@@ -749,6 +925,22 @@ ALTER TABLE consumer_credentials DROP CONSTRAINT IF EXISTS consumer_credentials_
 ALTER TABLE postgres_database_tasks DROP CONSTRAINT IF EXISTS postgres_database_tasks_login_chk;
 ALTER TABLE sandbox_job_secrets DROP CONSTRAINT IF EXISTS sandbox_job_secrets_ciphertext_check;
 ALTER TABLE consumer_credentials DROP CONSTRAINT IF EXISTS consumer_credentials_key_id_chk;
+ALTER TABLE agent_handoffs DROP CONSTRAINT IF EXISTS agent_handoffs_request_body_check;
+ALTER TABLE agent_handoffs DROP CONSTRAINT IF EXISTS agent_handoffs_result_body_check;
+ALTER TABLE agent_human_inputs DROP CONSTRAINT IF EXISTS agent_human_inputs_answer_check;
+ALTER TABLE agent_human_inputs DROP CONSTRAINT IF EXISTS agent_human_inputs_definition_check;
+ALTER TABLE agent_inbox_payloads DROP CONSTRAINT IF EXISTS agent_inbox_payloads_body_check;
+ALTER TABLE agent_mcp_actions DROP CONSTRAINT IF EXISTS agent_mcp_actions_sealed_request_check;
+ALTER TABLE agent_mcp_actions DROP CONSTRAINT IF EXISTS agent_mcp_actions_sealed_result_check;
+ALTER TABLE agent_webhook_receipts DROP CONSTRAINT IF EXISTS agent_webhook_receipts_event_body_check;
+ALTER TABLE agent_queue_calls DROP CONSTRAINT IF EXISTS agent_queue_calls_receipt_check;
+ALTER TABLE agent_work_checkpoints DROP CONSTRAINT IF EXISTS agent_work_checkpoints_check;
+ALTER TABLE agent_work_contracts DROP CONSTRAINT IF EXISTS agent_work_contracts_result_schema_check;
+ALTER TABLE agent_work_contracts DROP CONSTRAINT IF EXISTS agent_work_contracts_validation_errors_check;
+ALTER TABLE agent_work_items DROP CONSTRAINT IF EXISTS agent_work_items_result_data_check;
+ALTER TABLE data_api_mcp_environment_keys DROP CONSTRAINT IF EXISTS data_api_mcp_environment_keys_sealed_key_check;
+ALTER TABLE secret_syncs DROP CONSTRAINT IF EXISTS secret_syncs_token_present;
+ALTER TABLE secret_syncs DROP CONSTRAINT IF EXISTS secret_syncs_webhook_secret_size;
 ALTER TABLE agent_execution_workflows RENAME CONSTRAINT agent_execution_workflows_payload_kid_check_pq TO agent_execution_workflows_payload_kid_check;
 ALTER TABLE application_standard_log_destinations RENAME CONSTRAINT application_standard_log_destinations_auth_header_sealed_che_pq TO application_standard_log_destinations_auth_header_sealed_check;
 ALTER TABLE crash_captures RENAME CONSTRAINT crash_captures_encryption_chk_pq TO crash_captures_encryption_chk;
@@ -810,6 +1002,22 @@ ALTER TABLE consumer_credentials RENAME CONSTRAINT consumer_credentials_sealed_c
 ALTER TABLE postgres_database_tasks RENAME CONSTRAINT postgres_database_tasks_login_chk_pq TO postgres_database_tasks_login_chk;
 ALTER TABLE sandbox_job_secrets RENAME CONSTRAINT sandbox_job_secrets_ciphertext_check_pq TO sandbox_job_secrets_ciphertext_check;
 ALTER TABLE consumer_credentials RENAME CONSTRAINT consumer_credentials_key_id_chk_pq TO consumer_credentials_key_id_chk;
+ALTER TABLE agent_handoffs RENAME CONSTRAINT agent_handoffs_request_body_check_pq TO agent_handoffs_request_body_check;
+ALTER TABLE agent_handoffs RENAME CONSTRAINT agent_handoffs_result_body_check_pq TO agent_handoffs_result_body_check;
+ALTER TABLE agent_human_inputs RENAME CONSTRAINT agent_human_inputs_answer_check_pq TO agent_human_inputs_answer_check;
+ALTER TABLE agent_human_inputs RENAME CONSTRAINT agent_human_inputs_definition_check_pq TO agent_human_inputs_definition_check;
+ALTER TABLE agent_inbox_payloads RENAME CONSTRAINT agent_inbox_payloads_body_check_pq TO agent_inbox_payloads_body_check;
+ALTER TABLE agent_mcp_actions RENAME CONSTRAINT agent_mcp_actions_sealed_request_check_pq TO agent_mcp_actions_sealed_request_check;
+ALTER TABLE agent_mcp_actions RENAME CONSTRAINT agent_mcp_actions_sealed_result_check_pq TO agent_mcp_actions_sealed_result_check;
+ALTER TABLE agent_webhook_receipts RENAME CONSTRAINT agent_webhook_receipts_event_body_check_pq TO agent_webhook_receipts_event_body_check;
+ALTER TABLE agent_queue_calls RENAME CONSTRAINT agent_queue_calls_receipt_check_pq TO agent_queue_calls_receipt_check;
+ALTER TABLE agent_work_checkpoints RENAME CONSTRAINT agent_work_checkpoints_check_pq TO agent_work_checkpoints_check;
+ALTER TABLE agent_work_contracts RENAME CONSTRAINT agent_work_contracts_result_schema_check_pq TO agent_work_contracts_result_schema_check;
+ALTER TABLE agent_work_contracts RENAME CONSTRAINT agent_work_contracts_validation_errors_check_pq TO agent_work_contracts_validation_errors_check;
+ALTER TABLE agent_work_items RENAME CONSTRAINT agent_work_items_result_data_check_pq TO agent_work_items_result_data_check;
+ALTER TABLE data_api_mcp_environment_keys RENAME CONSTRAINT data_api_mcp_environment_keys_sealed_key_check_pq TO data_api_mcp_environment_keys_sealed_key_check;
+ALTER TABLE secret_syncs RENAME CONSTRAINT secret_syncs_token_present_pq TO secret_syncs_token_present;
+ALTER TABLE secret_syncs RENAME CONSTRAINT secret_syncs_webhook_secret_size_pq TO secret_syncs_webhook_secret_size;
 
 -- +goose Down
 SET lock_timeout = '5s';
@@ -990,6 +1198,54 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM consumer_credentials WHERE NOT ((char_length(key_id) <= 128))) THEN
     blocked := array_append(blocked, 'consumer_credentials');
+  END IF;
+  IF EXISTS (SELECT 1 FROM agent_handoffs WHERE NOT (((octet_length(request_body) >= 1) AND (octet_length(request_body) <= 2304)))) THEN
+    blocked := array_append(blocked, 'agent_handoffs');
+  END IF;
+  IF EXISTS (SELECT 1 FROM agent_handoffs WHERE NOT (((octet_length(result_body) >= 1) AND (octet_length(result_body) <= 2304)))) THEN
+    blocked := array_append(blocked, 'agent_handoffs');
+  END IF;
+  IF EXISTS (SELECT 1 FROM agent_human_inputs WHERE NOT (((octet_length(answer) >= 1) AND (octet_length(answer) <= 2144)))) THEN
+    blocked := array_append(blocked, 'agent_human_inputs');
+  END IF;
+  IF EXISTS (SELECT 1 FROM agent_human_inputs WHERE NOT (((octet_length(definition) >= 1) AND (octet_length(definition) <= 2624)))) THEN
+    blocked := array_append(blocked, 'agent_human_inputs');
+  END IF;
+  IF EXISTS (SELECT 1 FROM agent_inbox_payloads WHERE NOT (((octet_length(body) >= 1) AND (octet_length(body) <= 8192)))) THEN
+    blocked := array_append(blocked, 'agent_inbox_payloads');
+  END IF;
+  IF EXISTS (SELECT 1 FROM agent_mcp_actions WHERE NOT (((octet_length(sealed_request) >= 1) AND (octet_length(sealed_request) <= 65536)))) THEN
+    blocked := array_append(blocked, 'agent_mcp_actions');
+  END IF;
+  IF EXISTS (SELECT 1 FROM agent_mcp_actions WHERE NOT (((octet_length(sealed_result) >= 1) AND (octet_length(sealed_result) <= 65536)))) THEN
+    blocked := array_append(blocked, 'agent_mcp_actions');
+  END IF;
+  IF EXISTS (SELECT 1 FROM agent_webhook_receipts WHERE NOT (((octet_length(event_body) >= 1) AND (octet_length(event_body) <= 3072)))) THEN
+    blocked := array_append(blocked, 'agent_webhook_receipts');
+  END IF;
+  IF EXISTS (SELECT 1 FROM agent_queue_calls WHERE NOT (((octet_length(receipt) >= 1) AND (octet_length(receipt) <= 2048)))) THEN
+    blocked := array_append(blocked, 'agent_queue_calls');
+  END IF;
+  IF EXISTS (SELECT 1 FROM agent_work_checkpoints WHERE NOT ((((state_data IS NULL) AND (completed = 0) AND (total = 0)) OR ((state_data IS NOT NULL) AND ((octet_length(state_data) >= 1) AND (octet_length(state_data) <= 2048)) AND (total > 0) AND ((completed >= 0) AND (completed <= total)))))) THEN
+    blocked := array_append(blocked, 'agent_work_checkpoints');
+  END IF;
+  IF EXISTS (SELECT 1 FROM agent_work_contracts WHERE NOT (((octet_length(result_schema) >= 1) AND (octet_length(result_schema) <= 2048)))) THEN
+    blocked := array_append(blocked, 'agent_work_contracts');
+  END IF;
+  IF EXISTS (SELECT 1 FROM agent_work_contracts WHERE NOT (((octet_length(validation_errors) >= 1) AND (octet_length(validation_errors) <= 1792)))) THEN
+    blocked := array_append(blocked, 'agent_work_contracts');
+  END IF;
+  IF EXISTS (SELECT 1 FROM agent_work_items WHERE NOT (((octet_length(result_data) >= 1) AND (octet_length(result_data) <= 2048)))) THEN
+    blocked := array_append(blocked, 'agent_work_items');
+  END IF;
+  IF EXISTS (SELECT 1 FROM data_api_mcp_environment_keys WHERE NOT (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192)))) THEN
+    blocked := array_append(blocked, 'data_api_mcp_environment_keys');
+  END IF;
+  IF EXISTS (SELECT 1 FROM secret_syncs WHERE NOT (((octet_length(token_sealed) >= 1) AND (octet_length(token_sealed) <= 8192)))) THEN
+    blocked := array_append(blocked, 'secret_syncs');
+  END IF;
+  IF EXISTS (SELECT 1 FROM secret_syncs WHERE NOT (((webhook_secret_sealed IS NULL) OR ((octet_length(webhook_secret_sealed) >= 1) AND (octet_length(webhook_secret_sealed) <= 8192))))) THEN
+    blocked := array_append(blocked, 'secret_syncs');
   END IF;
   IF cardinality(blocked) > 0 THEN
     RAISE EXCEPTION 'ADR-20261203090749 rollback: rows in % need the hybrid limits; re-seal them to a classic key first', array_to_string(blocked, ', ');
@@ -1730,3 +1986,195 @@ $restore61$;
 -- +goose StatementEnd
 ALTER TABLE consumer_credentials DROP CONSTRAINT IF EXISTS consumer_credentials_key_id_chk;
 ALTER TABLE consumer_credentials RENAME CONSTRAINT consumer_credentials_key_id_chk_v0 TO consumer_credentials_key_id_chk;
+-- +goose StatementBegin
+DO $restore62$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_request_body_check_v0') THEN
+    ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_request_body_check_v0
+      CHECK (((octet_length(request_body) >= 1) AND (octet_length(request_body) <= 2304))) NOT VALID;
+  END IF;
+END
+$restore62$;
+-- +goose StatementEnd
+ALTER TABLE agent_handoffs DROP CONSTRAINT IF EXISTS agent_handoffs_request_body_check;
+ALTER TABLE agent_handoffs RENAME CONSTRAINT agent_handoffs_request_body_check_v0 TO agent_handoffs_request_body_check;
+-- +goose StatementBegin
+DO $restore63$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_result_body_check_v0') THEN
+    ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_result_body_check_v0
+      CHECK (((octet_length(result_body) >= 1) AND (octet_length(result_body) <= 2304))) NOT VALID;
+  END IF;
+END
+$restore63$;
+-- +goose StatementEnd
+ALTER TABLE agent_handoffs DROP CONSTRAINT IF EXISTS agent_handoffs_result_body_check;
+ALTER TABLE agent_handoffs RENAME CONSTRAINT agent_handoffs_result_body_check_v0 TO agent_handoffs_result_body_check;
+-- +goose StatementBegin
+DO $restore64$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_human_inputs'::regclass AND conname = 'agent_human_inputs_answer_check_v0') THEN
+    ALTER TABLE agent_human_inputs ADD CONSTRAINT agent_human_inputs_answer_check_v0
+      CHECK (((octet_length(answer) >= 1) AND (octet_length(answer) <= 2144))) NOT VALID;
+  END IF;
+END
+$restore64$;
+-- +goose StatementEnd
+ALTER TABLE agent_human_inputs DROP CONSTRAINT IF EXISTS agent_human_inputs_answer_check;
+ALTER TABLE agent_human_inputs RENAME CONSTRAINT agent_human_inputs_answer_check_v0 TO agent_human_inputs_answer_check;
+-- +goose StatementBegin
+DO $restore65$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_human_inputs'::regclass AND conname = 'agent_human_inputs_definition_check_v0') THEN
+    ALTER TABLE agent_human_inputs ADD CONSTRAINT agent_human_inputs_definition_check_v0
+      CHECK (((octet_length(definition) >= 1) AND (octet_length(definition) <= 2624))) NOT VALID;
+  END IF;
+END
+$restore65$;
+-- +goose StatementEnd
+ALTER TABLE agent_human_inputs DROP CONSTRAINT IF EXISTS agent_human_inputs_definition_check;
+ALTER TABLE agent_human_inputs RENAME CONSTRAINT agent_human_inputs_definition_check_v0 TO agent_human_inputs_definition_check;
+-- +goose StatementBegin
+DO $restore66$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_inbox_payloads'::regclass AND conname = 'agent_inbox_payloads_body_check_v0') THEN
+    ALTER TABLE agent_inbox_payloads ADD CONSTRAINT agent_inbox_payloads_body_check_v0
+      CHECK (((octet_length(body) >= 1) AND (octet_length(body) <= 8192))) NOT VALID;
+  END IF;
+END
+$restore66$;
+-- +goose StatementEnd
+ALTER TABLE agent_inbox_payloads DROP CONSTRAINT IF EXISTS agent_inbox_payloads_body_check;
+ALTER TABLE agent_inbox_payloads RENAME CONSTRAINT agent_inbox_payloads_body_check_v0 TO agent_inbox_payloads_body_check;
+-- +goose StatementBegin
+DO $restore67$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_mcp_actions'::regclass AND conname = 'agent_mcp_actions_sealed_request_check_v0') THEN
+    ALTER TABLE agent_mcp_actions ADD CONSTRAINT agent_mcp_actions_sealed_request_check_v0
+      CHECK (((octet_length(sealed_request) >= 1) AND (octet_length(sealed_request) <= 65536))) NOT VALID;
+  END IF;
+END
+$restore67$;
+-- +goose StatementEnd
+ALTER TABLE agent_mcp_actions DROP CONSTRAINT IF EXISTS agent_mcp_actions_sealed_request_check;
+ALTER TABLE agent_mcp_actions RENAME CONSTRAINT agent_mcp_actions_sealed_request_check_v0 TO agent_mcp_actions_sealed_request_check;
+-- +goose StatementBegin
+DO $restore68$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_mcp_actions'::regclass AND conname = 'agent_mcp_actions_sealed_result_check_v0') THEN
+    ALTER TABLE agent_mcp_actions ADD CONSTRAINT agent_mcp_actions_sealed_result_check_v0
+      CHECK (((octet_length(sealed_result) >= 1) AND (octet_length(sealed_result) <= 65536))) NOT VALID;
+  END IF;
+END
+$restore68$;
+-- +goose StatementEnd
+ALTER TABLE agent_mcp_actions DROP CONSTRAINT IF EXISTS agent_mcp_actions_sealed_result_check;
+ALTER TABLE agent_mcp_actions RENAME CONSTRAINT agent_mcp_actions_sealed_result_check_v0 TO agent_mcp_actions_sealed_result_check;
+-- +goose StatementBegin
+DO $restore69$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_webhook_receipts'::regclass AND conname = 'agent_webhook_receipts_event_body_check_v0') THEN
+    ALTER TABLE agent_webhook_receipts ADD CONSTRAINT agent_webhook_receipts_event_body_check_v0
+      CHECK (((octet_length(event_body) >= 1) AND (octet_length(event_body) <= 3072))) NOT VALID;
+  END IF;
+END
+$restore69$;
+-- +goose StatementEnd
+ALTER TABLE agent_webhook_receipts DROP CONSTRAINT IF EXISTS agent_webhook_receipts_event_body_check;
+ALTER TABLE agent_webhook_receipts RENAME CONSTRAINT agent_webhook_receipts_event_body_check_v0 TO agent_webhook_receipts_event_body_check;
+-- +goose StatementBegin
+DO $restore70$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_queue_calls'::regclass AND conname = 'agent_queue_calls_receipt_check_v0') THEN
+    ALTER TABLE agent_queue_calls ADD CONSTRAINT agent_queue_calls_receipt_check_v0
+      CHECK (((octet_length(receipt) >= 1) AND (octet_length(receipt) <= 2048))) NOT VALID;
+  END IF;
+END
+$restore70$;
+-- +goose StatementEnd
+ALTER TABLE agent_queue_calls DROP CONSTRAINT IF EXISTS agent_queue_calls_receipt_check;
+ALTER TABLE agent_queue_calls RENAME CONSTRAINT agent_queue_calls_receipt_check_v0 TO agent_queue_calls_receipt_check;
+-- +goose StatementBegin
+DO $restore71$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_work_checkpoints'::regclass AND conname = 'agent_work_checkpoints_check_v0') THEN
+    ALTER TABLE agent_work_checkpoints ADD CONSTRAINT agent_work_checkpoints_check_v0
+      CHECK ((((state_data IS NULL) AND (completed = 0) AND (total = 0)) OR ((state_data IS NOT NULL) AND ((octet_length(state_data) >= 1) AND (octet_length(state_data) <= 2048)) AND (total > 0) AND ((completed >= 0) AND (completed <= total))))) NOT VALID;
+  END IF;
+END
+$restore71$;
+-- +goose StatementEnd
+ALTER TABLE agent_work_checkpoints DROP CONSTRAINT IF EXISTS agent_work_checkpoints_check;
+ALTER TABLE agent_work_checkpoints RENAME CONSTRAINT agent_work_checkpoints_check_v0 TO agent_work_checkpoints_check;
+-- +goose StatementBegin
+DO $restore72$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_work_contracts'::regclass AND conname = 'agent_work_contracts_result_schema_check_v0') THEN
+    ALTER TABLE agent_work_contracts ADD CONSTRAINT agent_work_contracts_result_schema_check_v0
+      CHECK (((octet_length(result_schema) >= 1) AND (octet_length(result_schema) <= 2048))) NOT VALID;
+  END IF;
+END
+$restore72$;
+-- +goose StatementEnd
+ALTER TABLE agent_work_contracts DROP CONSTRAINT IF EXISTS agent_work_contracts_result_schema_check;
+ALTER TABLE agent_work_contracts RENAME CONSTRAINT agent_work_contracts_result_schema_check_v0 TO agent_work_contracts_result_schema_check;
+-- +goose StatementBegin
+DO $restore73$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_work_contracts'::regclass AND conname = 'agent_work_contracts_validation_errors_check_v0') THEN
+    ALTER TABLE agent_work_contracts ADD CONSTRAINT agent_work_contracts_validation_errors_check_v0
+      CHECK (((octet_length(validation_errors) >= 1) AND (octet_length(validation_errors) <= 1792))) NOT VALID;
+  END IF;
+END
+$restore73$;
+-- +goose StatementEnd
+ALTER TABLE agent_work_contracts DROP CONSTRAINT IF EXISTS agent_work_contracts_validation_errors_check;
+ALTER TABLE agent_work_contracts RENAME CONSTRAINT agent_work_contracts_validation_errors_check_v0 TO agent_work_contracts_validation_errors_check;
+-- +goose StatementBegin
+DO $restore74$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_work_items'::regclass AND conname = 'agent_work_items_result_data_check_v0') THEN
+    ALTER TABLE agent_work_items ADD CONSTRAINT agent_work_items_result_data_check_v0
+      CHECK (((octet_length(result_data) >= 1) AND (octet_length(result_data) <= 2048))) NOT VALID;
+  END IF;
+END
+$restore74$;
+-- +goose StatementEnd
+ALTER TABLE agent_work_items DROP CONSTRAINT IF EXISTS agent_work_items_result_data_check;
+ALTER TABLE agent_work_items RENAME CONSTRAINT agent_work_items_result_data_check_v0 TO agent_work_items_result_data_check;
+-- +goose StatementBegin
+DO $restore75$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'data_api_mcp_environment_keys'::regclass AND conname = 'data_api_mcp_environment_keys_sealed_key_check_v0') THEN
+    ALTER TABLE data_api_mcp_environment_keys ADD CONSTRAINT data_api_mcp_environment_keys_sealed_key_check_v0
+      CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192))) NOT VALID;
+  END IF;
+END
+$restore75$;
+-- +goose StatementEnd
+ALTER TABLE data_api_mcp_environment_keys DROP CONSTRAINT IF EXISTS data_api_mcp_environment_keys_sealed_key_check;
+ALTER TABLE data_api_mcp_environment_keys RENAME CONSTRAINT data_api_mcp_environment_keys_sealed_key_check_v0 TO data_api_mcp_environment_keys_sealed_key_check;
+-- +goose StatementBegin
+DO $restore76$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'secret_syncs'::regclass AND conname = 'secret_syncs_token_present_v0') THEN
+    ALTER TABLE secret_syncs ADD CONSTRAINT secret_syncs_token_present_v0
+      CHECK (((octet_length(token_sealed) >= 1) AND (octet_length(token_sealed) <= 8192))) NOT VALID;
+  END IF;
+END
+$restore76$;
+-- +goose StatementEnd
+ALTER TABLE secret_syncs DROP CONSTRAINT IF EXISTS secret_syncs_token_present;
+ALTER TABLE secret_syncs RENAME CONSTRAINT secret_syncs_token_present_v0 TO secret_syncs_token_present;
+-- +goose StatementBegin
+DO $restore77$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'secret_syncs'::regclass AND conname = 'secret_syncs_webhook_secret_size_v0') THEN
+    ALTER TABLE secret_syncs ADD CONSTRAINT secret_syncs_webhook_secret_size_v0
+      CHECK (((webhook_secret_sealed IS NULL) OR ((octet_length(webhook_secret_sealed) >= 1) AND (octet_length(webhook_secret_sealed) <= 8192)))) NOT VALID;
+  END IF;
+END
+$restore77$;
+-- +goose StatementEnd
+ALTER TABLE secret_syncs DROP CONSTRAINT IF EXISTS secret_syncs_webhook_secret_size;
+ALTER TABLE secret_syncs RENAME CONSTRAINT secret_syncs_webhook_secret_size_v0 TO secret_syncs_webhook_secret_size;
