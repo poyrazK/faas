@@ -91,8 +91,8 @@ test('exception reporting retries the same event and keeps request context', asy
   assert.deepEqual(requests[0], requests[1]);
   assert.equal(requests[0]?.request_id, 'request');
   assert.ok(Array.isArray(requests[0]?.frames));
-  assert.equal(requests[0]?.grouping_strategy, undefined);
-  assert.equal(requests[0]?.frame_order, undefined);
+  assert.equal(requests[0]?.grouping_strategy, 'cause-chain-v1');
+  assert.equal(requests[0]?.frame_order, 'newest-first');
   await reporter.close();
 });
 
@@ -285,4 +285,17 @@ test('without a token the reporter authenticates with the gregale:issues workloa
 
 test('a static token must be an issue ingest token', () => {
   assert.throws(() => createIssueReporter({baseURL:'https://api.gregale.dev',app:'exports',token:'sk_live_x'}), /issue ingest token/);
+});
+
+test('issue reporter defaults to cause grouping, and legacy opts out', async () => {
+  for (const [groupingStrategy, wantCauses] of [[undefined, 1], ['legacy', undefined]] as const) {
+    const sent: Array<Record<string, any>> = [];
+    const reporter = createIssueReporter({ baseURL: 'https://api.gregale.dev', app: 'exports', token: 'g_issue_test', groupingStrategy,
+      fetch: async (_url, init) => { sent.push(JSON.parse(String(init?.body))); return new Response('{}', { status: 202 }); } });
+    reporter.captureException(new Error('checkout failed', { cause: new TypeError('no rows') }));
+    assert.equal(await reporter.flush(), true);
+    await reporter.close();
+    assert.equal(sent[0]?.grouping_strategy, groupingStrategy === 'legacy' ? undefined : 'cause-chain-v1');
+    assert.equal(sent[0]?.causes?.length, wantCauses);
+  }
 });
