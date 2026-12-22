@@ -67,6 +67,9 @@ func TestEnvironmentPromotionNextStep(t *testing.T) {
 		{"running", promotion("running", "", "", time.Minute), true, "running", api.UnfinishedActionWait},
 		{"stuck", promotion("running", "", "", 2*time.Hour), true, "running", api.UnfinishedActionInspect},
 		{"rolling_back", promotion("running", "rolling_back", "", 2*time.Hour), true, "rolling_back", api.UnfinishedActionWait},
+		// A rollback starts on a finished promotion and leaves its status.
+		{"succeeded_rolling_back", promotion("succeeded", "rolling_back", "verified", time.Hour), true, "rolling_back", api.UnfinishedActionWait},
+		{"failed_rolling_back", promotion("failed", "rolling_back", "", time.Hour), true, "rolling_back", api.UnfinishedActionWait},
 		{"failed_recent", promotion("failed", "rolled_back", "", time.Hour), true, "failed", api.UnfinishedActionInspect},
 		{"failed_old", promotion("failed", "", "", 8*24*time.Hour), false, "", ""},
 		{"rollback_failed_old", promotion("failed", "rollback_failed", "", 30*24*time.Hour), true, "rollback_failed", api.UnfinishedActionInspect},
@@ -151,5 +154,19 @@ func TestAssembleDropsReleaseCoveredByWaitingItem(t *testing.T) {
 	}
 	if got := strings.Join(kinds, ","); got != "agent_approval,release_approval,scheduled_release" {
 		t.Fatalf("kinds = %s", got)
+	}
+}
+
+// A stage that a schedule covers is still the app's newest stage: the older
+// stage behind it is history, and promoting it would roll production back.
+func TestAssembleKeepsOlderStageHiddenBehindCoveredStage(t *testing.T) {
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	out := unfinished.Assemble([]api.UnfinishedItem{
+		{Kind: api.UnfinishedKindRelease, DeploymentID: "dep-new", App: "web", Status: "staged", UpdatedAt: now},
+		{Kind: api.UnfinishedKindScheduledRelease, ID: "s", DeploymentID: "dep-new", App: "web", Status: "scheduled", UpdatedAt: now},
+		{Kind: api.UnfinishedKindRelease, DeploymentID: "dep-old", App: "web", Status: "staged", UpdatedAt: now.Add(-time.Hour)},
+	}, api.UnfinishedLimit)
+	if len(out.Items) != 1 || out.Items[0].Kind != api.UnfinishedKindScheduledRelease {
+		t.Fatalf("items = %+v", out.Items)
 	}
 }

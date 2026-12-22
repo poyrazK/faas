@@ -51,7 +51,10 @@ func (m *management) unfinished(ctx context.Context, out map[string]any) {
 	truncated := work.Truncated
 	for _, item := range work.Items {
 		if m.opts.AllowedApps != nil {
-			if _, ok := m.opts.AllowedApps[item.App]; !ok {
+			// A connection limited to some apps sees their items and its
+			// own approval requests, which name no app. A promotion moves
+			// every workload of a project, so it stays hidden.
+			if _, ok := m.opts.AllowedApps[item.App]; !ok && (item.App != "" || item.Kind != api.UnfinishedKindAgentApproval) {
 				continue
 			}
 		}

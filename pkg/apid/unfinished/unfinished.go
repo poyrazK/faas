@@ -187,11 +187,15 @@ func Assemble(items []api.UnfinishedItem, limit int) api.UnfinishedWork {
 			live := item.Status == "staged" || item.Status == "split" || item.Status == "rolling_out"
 			// Only the newest stage or split of an app is listed: an older
 			// one is history, and promoting it would roll production back.
-			if covered[item.DeploymentID] || live && staging[item.App] || (item.Status == "split" || item.Status == "staged") && split[item.App+"/"+item.Status] {
-				continue
-			}
-			if item.Status == "split" || item.Status == "staged" {
+			stage := item.Status == "split" || item.Status == "staged"
+			older := stage && split[item.App+"/"+item.Status]
+			// A stage another item covers is still the app's newest: the
+			// ones behind it stay history.
+			if stage {
 				split[item.App+"/"+item.Status] = true
+			}
+			if covered[item.DeploymentID] || live && staging[item.App] || older {
+				continue
 			}
 		}
 		out.Items = append(out.Items, item)

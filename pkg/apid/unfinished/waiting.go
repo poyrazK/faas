@@ -85,7 +85,7 @@ func EnvironmentPromotion(p state.ProjectEnvironmentPromotion, now time.Time) (a
 		item.Status = "rollback_failed"
 		item.Summary = fmt.Sprintf("Promotion %s of %s could not roll back", route, p.ProjectSlug)
 		item.Next = inspect
-	case p.Status == "running" && p.RollbackStatus == "rolling_back":
+	case p.RollbackStatus == "rolling_back":
 		item.Status = "rolling_back"
 		item.Summary = fmt.Sprintf("Promotion %s of %s is rolling back", route, p.ProjectSlug)
 		item.Next = api.UnfinishedNext{Action: api.UnfinishedActionWait, Label: "Wait for the rollback to finish"}

@@ -18,20 +18,18 @@ const unfinishedProjectScan = 25
 
 // unfinishedWaiting lists the flows that wait on a person, a schedule or
 // another environment (ADR-20261219224215 amendment 1). releases are the
-// release items already found: approvals and schedules are read only for
-// the apps they name, and a blocked schedule only while its release is
-// still staged.
+// release items already found: a blocked schedule is listed only while its
+// release is still staged.
 func (s *server) unfinishedWaiting(r *http.Request, acct state.Account, apps []state.App, releases []api.UnfinishedItem, now time.Time) ([]api.UnfinishedItem, bool, *api.Problem) {
-	inFlight, staged := map[string]bool{}, map[string]bool{}
+	staged := map[string]bool{}
 	for _, item := range releases {
-		inFlight[item.App] = true
 		staged[item.DeploymentID] = item.Status == "staged"
 	}
-	items, problem := s.unfinishedReleaseApprovals(r, acct, apps, inFlight, now)
+	items, problem := s.unfinishedReleaseApprovals(r, acct, apps, now)
 	if problem != nil {
 		return nil, false, problem
 	}
-	schedules, problem := s.unfinishedScheduledReleases(r, acct, apps, staged, now)
+	schedules, cut, problem := s.unfinishedScheduledReleases(r, acct, apps, staged, now)
 	if problem != nil {
 		return nil, false, problem
 	}
@@ -39,6 +37,7 @@ func (s *server) unfinishedWaiting(r *http.Request, acct state.Account, apps []s
 	if problem != nil {
 		return nil, false, problem
 	}
+	truncated = truncated || cut
 	agents, problem := s.unfinishedAgentApprovals(r, acct, now)
 	if problem != nil {
 		return nil, false, problem
@@ -47,9 +46,10 @@ func (s *server) unfinishedWaiting(r *http.Request, acct state.Account, apps []s
 	return items, truncated, nil
 }
 
-// A release waits for approval only while it is in flight, so only apps
-// with a release item are read.
-func (s *server) unfinishedReleaseApprovals(r *http.Request, acct state.Account, apps []state.App, inFlight map[string]bool, now time.Time) ([]api.UnfinishedItem, *api.Problem) {
+// Every visible app with an approval policy is read, not only the apps with
+// a release item: a release can wait for days, behind more deployments than
+// the release scan reads, or in a rollout state the release rules skip.
+func (s *server) unfinishedReleaseApprovals(r *http.Request, acct state.Account, apps []state.App, now time.Time) ([]api.UnfinishedItem, *api.Problem) {
 	store, ok := s.store.(state.ReleaseApprovalStore)
 	if !ok {
 		return nil, nil
@@ -57,9 +57,6 @@ func (s *server) unfinishedReleaseApprovals(r *http.Request, acct state.Account,
 	actor := actorAccount(r, acct)
 	var items []api.UnfinishedItem
 	for _, app := range apps {
-		if !inFlight[app.Slug] {
-			continue
-		}
 		policy, err := store.ReleaseApprovalPolicy(r.Context(), app.ID)
 		if errors.Is(err, state.ErrNotFound) {
 			continue
@@ -97,14 +94,29 @@ func releaseApproversLabel(approvers string) string {
 // A scheduled release is listed while its start is ahead; a blocked one
 // only while its release is still staged, since a later release or a hand
 // promotion ends it.
-func (s *server) unfinishedScheduledReleases(r *http.Request, acct state.Account, apps []state.App, staged map[string]bool, now time.Time) ([]api.UnfinishedItem, *api.Problem) {
+//
+// The account read is capped before the caller's visible apps are known, so
+// a full page may have cut the caller's own schedules: each visible app is
+// then read by itself, and the list says it may be incomplete.
+func (s *server) unfinishedScheduledReleases(r *http.Request, acct state.Account, apps []state.App, staged map[string]bool, now time.Time) ([]api.UnfinishedItem, bool, *api.Problem) {
 	store, ok := s.scheduledReleases()
 	if !ok {
-		return nil, nil
+		return nil, false, nil
 	}
 	rows, err := store.ListScheduledReleases(r.Context(), acct.ID, "", api.ScheduledReleaseListMax)
 	if err != nil {
-		return nil, api.ErrCapacity("could not list scheduled releases")
+		return nil, false, api.ErrCapacity("could not list scheduled releases")
+	}
+	truncated := len(rows) >= api.ScheduledReleaseListMax
+	if truncated {
+		rows = rows[:0]
+		for _, app := range apps {
+			own, err := store.ListScheduledReleases(r.Context(), acct.ID, app.ID, api.ScheduledReleaseListMax)
+			if err != nil {
+				return nil, false, api.ErrCapacity("could not list scheduled releases")
+			}
+			rows = append(rows, own...)
+		}
 	}
 	visible := make(map[string]bool, len(apps))
 	for _, app := range apps {
@@ -125,7 +137,7 @@ func (s *server) unfinishedScheduledReleases(r *http.Request, acct state.Account
 			items = append(items, item)
 		}
 	}
-	return items, nil
+	return items, truncated, nil
 }
 
 // Promotions are read for the projects of the caller's visible apps, and
