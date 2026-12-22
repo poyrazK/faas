@@ -6,6 +6,7 @@
 package fcvm
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"os"
@@ -27,6 +28,15 @@ func TestMetalSandboxWarmSnapshotAfterARestart(t *testing.T) {
 	withCgroupRootAt(t, "/sys/fs/cgroup")
 	snapRoot := t.TempDir()
 	if err := os.Mkdir(filepath.Join(snapRoot, "snap"), 0o2770); err != nil {
+		t.Fatal(err)
+	}
+	// A manager with storage boots only a scanned base (issue #299).
+	scans, err := storage.NewLocalStorageBackend(snapRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean := []byte(`{"image":"warm-restart","findings":{"CRITICAL":0}}`)
+	if err := scans.Put(context.Background(), wire.ScanKeyForBaseKey(base), bytes.NewReader(clean)); err != nil {
 		t.Fatal(err)
 	}
 	version := os.Getenv("FAAS_TEST_FC_VERSION")
