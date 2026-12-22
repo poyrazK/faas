@@ -486,6 +486,10 @@ func TestIsLongWaitRequest(t *testing.T) {
 		{http.MethodPost, "/v1/orgs/acme/projects/scan/source-ref", true},
 		{http.MethodGet, "/v1/projects/scan", false},
 		{http.MethodPost, "/v1/apps/demo/deployments/dev-source", true},
+		{http.MethodPost, "/v1/projects/shop/environments/try/branch/reset", true},
+		{http.MethodPost, "/v1/orgs/acme/projects/shop/environments/try/branch/reset", true},
+		{http.MethodPost, "/v1/projects/shop/environments/try/branch/extend", false},
+		{http.MethodGet, "/v1/projects/shop/environments/try/branch", false},
 		// Handlers with their own longer timeouts that the 5 s default cut.
 		{http.MethodPost, "/v1/notification-channels/c1/test", true},
 		{http.MethodPost, "/v1/apps/demo/alert-presets/latency/test", true},
@@ -551,6 +555,7 @@ func TestMiddleware_LongWaitRouteOutlastsTheDefault(t *testing.T) {
 		{http.MethodGet, "/v1/apps/demo/routes/traffic", http.StatusOK},
 		{http.MethodPost, "/v1/apps/demo/deployments/d1/route-review", http.StatusOK},
 		{http.MethodPost, "/v1/apps/demo/routes/verdicts", http.StatusOK},
+		{http.MethodPost, "/v1/projects/shop/environments/try/branch/reset", http.StatusOK},
 		{http.MethodGet, "/v1/apps/demo/routes", http.StatusGatewayTimeout},
 	} {
 		rec := httptest.NewRecorder()
