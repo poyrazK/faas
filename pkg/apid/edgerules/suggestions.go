@@ -6,6 +6,7 @@ package edgerules
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -48,13 +49,20 @@ func (s *Service) GetEdgeRuleSuggestions(w http.ResponseWriter, r *http.Request,
 // RecipeSuggestions ranks protection recipes for app from the last days of
 // request telemetry and its current rules. A challenge alternative is
 // offered only once challenge rules are released to acct
-// (ADR-20261023113721). An internal app gets none: the public edge does not
-// serve it and service-to-service calls skip edge rules, so no rule would
-// ever match (ADR-20261020105000 amendment 3).
+// (ADR-20261023113721). An app the public edge does not serve gets neither
+// recipes nor block offers (ADR-20261020105000 amendment 3): service-to-service
+// calls skip edge rules, so a rule could not match its traffic. Its "*" rule
+// can still match the account's public apps, but those detections are stored
+// under the app that served them, so its own review has no evidence to offer
+// block from.
 func (s *Service) RecipeSuggestions(ctx context.Context, acct state.Account, app state.App, days int) (api.EdgeRuleRecipeSuggestionsResponse, error) {
 	until := time.Now().UTC()
 	since := until.AddDate(0, 0, -days)
-	if api.NormalizeAppVisibility(app.Visibility) == api.AppVisibilityInternal {
+	public, err := s.publiclyServed(ctx, app)
+	if err != nil {
+		return api.EdgeRuleRecipeSuggestionsResponse{}, fmt.Errorf("app visibility: %w", err)
+	}
+	if !public {
 		return api.EdgeRuleRecipeSuggestionsResponse{Window: fmt.Sprintf("%dd", days), Since: since, Suggestions: []api.EdgeRuleRecipeSuggestion{}}, nil
 	}
 	store := s.Host.Store()
@@ -108,6 +116,39 @@ func (s *Service) RecipeSuggestions(ctx context.Context, acct state.Account, app
 	}
 	return api.EdgeRuleRecipeSuggestionsResponse{Window: fmt.Sprintf("%dd", days), Since: since, Suggestions: suggestions,
 		WAFPromotions: s.wafPromotions(ctx, acct, app, rules, until)}, nil
+}
+
+// publiclyServed reports whether the public edge serves app anywhere. The
+// gateway takes a project app's visibility from the settings each live
+// deployment was built with, not from the app row, so an app edited to
+// internal keeps serving a stage that was deployed public. Other apps, and a
+// project app with nothing live, follow the row.
+func (s *Service) publiclyServed(ctx context.Context, app state.App) (bool, error) {
+	rowPublic := api.NormalizeAppVisibility(app.Visibility) != api.AppVisibilityInternal
+	if app.ProjectID == "" {
+		return rowPublic, nil
+	}
+	store := s.Host.Store()
+	deployments, err := store.LiveDeployments(ctx, app.ID)
+	if err != nil {
+		return false, fmt.Errorf("live deployments: %w", err)
+	}
+	if len(deployments) == 0 {
+		return rowPublic, nil
+	}
+	for _, deployment := range deployments {
+		resolved, err := state.ResolveAppForDeployment(ctx, store, app, deployment)
+		if errors.Is(err, state.ErrConflict) {
+			continue // retired or inconsistent: the gateway does not serve it
+		}
+		if err != nil {
+			return false, fmt.Errorf("deployment %s: %w", deployment.ID, err)
+		}
+		if api.NormalizeAppVisibility(resolved.Visibility) != api.AppVisibilityInternal {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // wafPromotions offers block for WAF rules whose false-positive review over

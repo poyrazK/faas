@@ -174,3 +174,64 @@ func TestGetEdgeRuleSuggestionsVisibility(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261020105000 — amendment 3: a project app's visibility is that of its
+// live deployments, as the gateway resolves it, not that of the edited row.
+func TestRecipeSuggestionsProjectAppVisibility(t *testing.T) {
+	const public, internal = api.AppVisibilityPublic, api.AppVisibilityInternal
+	for _, tc := range []struct {
+		name     string
+		row      api.AppVisibility
+		deployed []api.AppVisibility // one live deployment per environment
+		want     int
+	}{
+		{name: "row internal, stage deployed public", row: internal, deployed: []api.AppVisibility{public}, want: 1},
+		{name: "row internal, one of two public", row: internal, deployed: []api.AppVisibility{internal, public}, want: 1},
+		{name: "row public, deployed internal", row: public, deployed: []api.AppVisibility{internal}, want: 0},
+		{name: "row internal, nothing live", row: internal, want: 0},
+		{name: "row public, nothing live", row: public, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			mem := state.NewMemStore()
+			acct, err := mem.CreateAccount(ctx, "suggestion-visibility@example.test", api.PlanPro)
+			if err != nil {
+				t.Fatal(err)
+			}
+			project, err := mem.CreateProject(ctx, state.Project{AccountID: acct.ID, Slug: "shop"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			app, err := mem.CreateApp(ctx, state.App{AccountID: acct.ID, ProjectID: project.ID, Slug: "cart", RAMMB: 256, Status: state.AppActive, Visibility: tc.row})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, visibility := range tc.deployed {
+				env := []string{"staging", "qa"}[i]
+				if _, err := mem.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: acct.ID, ProjectID: project.ID, Slug: env}); err != nil {
+					t.Fatal(err)
+				}
+				settings, err := state.WorkloadSettingsFromApp(app)
+				if err != nil {
+					t.Fatal(err)
+				}
+				settings.Visibility = visibility
+				if _, err := mem.PutProjectEnvironmentWorkloadSpec(ctx, acct.ID, project.ID, env, app.ID, 0, settings); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := mem.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: env, Status: state.DeployLive}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fake := &telemetryStore{MemStore: mem, routes: []sqlc.RequestTelemetryAnalyticsByRouteRow{{Route: "POST /items", Method: "POST", Requests: 5000}}}
+			svc := &Service{Host: suggestionHost{store: statetest.NewMem(fake), app: app}}
+			out, err := svc.RecipeSuggestions(ctx, acct, app, 7)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out.Suggestions) != tc.want {
+				t.Fatalf("suggestions = %+v, want %d", out.Suggestions, tc.want)
+			}
+		})
+	}
+}

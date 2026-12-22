@@ -810,8 +810,8 @@ the same time.
   reason and status.
 - `gregale edge rule suggest` proposes rules from your recent traffic, and
   `gregale edge rule recipes` lists ready-made rules that start in log mode.
-  Internal apps get no suggestions, because edge rules apply only to public
-  traffic.
+  An app with no public deployment gets no suggestions, because edge rules
+  apply only to public traffic.
 
 ## Limits
 

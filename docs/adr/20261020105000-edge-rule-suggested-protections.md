@@ -163,9 +163,20 @@ amendment keeps that line.
 
 A check of production suggestions found four internal apps told to add the
 WAF. The public edge does not serve an internal app, and service-to-service
-calls do not evaluate edge rules, so no recipe can match there and a clean
-WAF review only means nothing was scored. The endpoint now returns no
-suggestions and no block offers for an app with `visibility: internal`.
+calls do not evaluate edge rules, so a rule cannot match that app's traffic.
+The endpoint now returns no suggestions and no block offers for an app the
+public edge does not serve.
+
+- **Visibility is the gateway's, not the row's.** The gateway takes a project
+  app's visibility from the settings each live deployment was built with. So
+  a project app counts as public when any live deployment resolves to public,
+  in any environment, and as internal when none does. An app without a
+  project, or with nothing live, follows its own `visibility`.
+- **Block offers are dropped on purpose.** An internal app's rule with match
+  host `*` or a host pattern still applies to the account's public apps in
+  the same scope. Its detections are stored under the app that served the
+  request, while the offer reviews only the rule owner's events, so a clean
+  review there means nothing was looked at, not that nothing was found.
 
 Known limit, left as is: since ADR-20261026143210 a path the app answers
 with 404 is recorded under `__route_other__`, so probes of paths the app
