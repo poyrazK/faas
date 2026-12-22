@@ -54,6 +54,7 @@ func (h *Handler) ListRunEvents(w http.ResponseWriter, r *http.Request, acct sta
 		httpkit.WriteJSON(w, http.StatusOK, page)
 		return
 	}
+	//nolint:contextcheck // StartStream derives the stream's context from r.
 	h.followRunEvents(w, r, acct, page, limit)
 }
 
