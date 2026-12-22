@@ -99510,7 +99510,13 @@ const readProjectEnvironmentCloneProductionValueScope = `-- name: ReadProjectEnv
 SELECT coalesce((CASE
   WHEN EXISTS (SELECT 1 FROM project_release_sets rs
       WHERE rs.project_id = $1::uuid
-        AND rs.environment_slug = 'production' AND rs.active) THEN
+        AND rs.environment_slug = 'production' AND rs.active)
+    -- A pending member outside the release serves its weighted deployment.
+    AND NOT EXISTS (SELECT 1 FROM project_pending_members pending
+      WHERE pending.app_id = $2::uuid AND pending.project_id = $1::uuid
+        AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                        WHERE production.project_id = pending.project_id AND production.environment_slug = 'production' AND production.active
+                          AND included.app_id = pending.app_id)) THEN
     (SELECT d.scope FROM project_release_sets rs
        JOIN project_release_members rm ON rm.release_id = rs.id
          AND rm.app_id = $2::uuid
@@ -100444,7 +100450,13 @@ WITH destination AS MATERIALIZED (
    ELSE coalesce((CASE
   WHEN EXISTS (SELECT 1 FROM project_release_sets rs
       WHERE rs.project_id = a.project_id
-        AND rs.environment_slug = 'production' AND rs.active) THEN
+        AND rs.environment_slug = 'production' AND rs.active)
+    -- A pending member outside the release serves its weighted deployment.
+    AND NOT EXISTS (SELECT 1 FROM project_pending_members pending
+      WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+        AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                        WHERE production.project_id = pending.project_id AND production.environment_slug = 'production' AND production.active
+                          AND included.app_id = pending.app_id)) THEN
     (SELECT d.scope FROM project_release_sets rs
        JOIN project_release_members rm ON rm.release_id = rs.id
          AND rm.app_id = a.id
