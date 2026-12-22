@@ -715,11 +715,13 @@ func (s *PgStore) JobRecordImageMaterializationFailure(ctx context.Context, id, 
 		return Job{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Without the cast, a CASE of null and a bare parameter is text, and
+	// Postgres refuses to store it in a timestamptz column (SQLSTATE 42804).
 	row := tx.QueryRow(ctx,
 		`update jobs set
 		   image_materialization_status = case when image_materialization_attempts >= $6 then 'failed' else 'pending' end,
 		   image_materialization_error = nullif($4, ''),
-		   image_materialization_next_attempt_at = case when image_materialization_attempts >= $6 then null else $5 end,
+		   image_materialization_next_attempt_at = case when image_materialization_attempts >= $6 then null else $5::timestamptz end,
 		   image_materialization_lease_owner = null,
 		   image_materialization_lease_until = null,
 		   image_materialized_at = null,
