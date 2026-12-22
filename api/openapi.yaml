@@ -162037,6 +162037,7 @@ components:
         tool: { type: string }
         arguments_sha256: { type: string }
         arguments_summary: { type: string, description: Untrusted text supplied by the agent. }
+        reason: { type: string, enum: [policy, taint], description: "Why the request waits: the agent version asks for approval (policy), or the run has read outside content (taint)." }
         state: { type: string, enum: [pending, approved, denied, expired, closed] }
         note: { type: string }
         created_at: { type: string, format: date-time }

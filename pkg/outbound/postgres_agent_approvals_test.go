@@ -49,7 +49,8 @@ func TestPostgresAgentRunApprovals(t *testing.T) {
 		t.Fatal(err)
 	}
 	identity := AgentRunIdentity{AccountID: account, RunID: run.ID, LeaseToken: lease, AgentID: agent.ID, AgentVersion: 1}
-	req := ToolApprovalRequest{Tool: api.AgentCapabilityWebFetch, ArgumentsSHA256: strings.Repeat("b", 64), ArgumentsSummary: `{"url":"x"}`}
+	req := ToolApprovalRequest{Tool: api.AgentCapabilityWebFetch, ArgumentsSHA256: strings.Repeat("b", 64), ArgumentsSummary: `{"url":"x"}`,
+		Reason: api.AgentRunApprovalReasonTaint}
 	if _, err := a.RequestApproval(ctx, identity, req); !errors.Is(err, ErrApprovalRefused) {
 		t.Fatalf("a starting run asked: %v", err)
 	}

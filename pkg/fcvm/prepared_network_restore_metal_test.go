@@ -179,7 +179,7 @@ func TestMetalPreparedNetworkServesCustomGuestPort(t *testing.T) {
 
 func waitPreparedBenchmarkNetwork(t *testing.T, m *Manager, ctx context.Context) {
 	t.Helper()
-	policy, ok := m.preparedPolicy(WakeRequest{Plan: "scale", Port: netns.AppPort, EgressMbit: 250})
+	policy, ok := m.preparedPolicy(context.Background(), WakeRequest{Plan: "scale", Port: netns.AppPort, EgressMbit: 250})
 	if !ok {
 		t.Fatal("benchmark request is ineligible for prepared networks")
 	}
