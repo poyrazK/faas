@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	sandboxToolsUsage       = "usage: gregale sandbox tool <publish|call|list|get|rm|price|grant|grants|revoke|granted|statements|finalize|invoice> [args]"
+	sandboxToolsUsage       = "usage: gregale sandbox tool <publish|call|history|list|get|rm|price|grant|grants|revoke|granted|statements|finalize|invoice> [args]"
 	sandboxToolPublishUsage = "usage: gregale sandbox tool publish <session-id> --name NAME (--entrypoint FILE | --command CMD) --description TEXT --schema FILE --example NAME=FILE... [--output-schema FILE] [--timeout D] [--price USD] [--no-wait] [--wait-timeout D]"
 	sandboxToolWaitDefault  = 30 * time.Minute
 	sandboxToolCallUsage    = "usage: gregale sandbox tool call <name|owner.name>[@N] (--input FILE | --input-json JSON | --input - ) [--key KEY] [--no-wait] [--wait-timeout D]"
@@ -41,6 +41,8 @@ func cmdSandboxTools(args []string) int {
 		return cmdSandboxToolPublish(args[1:])
 	case "call":
 		return cmdSandboxToolCall(args[1:])
+	case "history":
+		return cmdSandboxToolHistory(args[1:])
 	case subList:
 		return cmdSandboxToolList(args[1:])
 	case subGet:

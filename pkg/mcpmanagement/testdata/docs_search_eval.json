@@ -290,6 +290,8 @@
     {"query": "preview whether extra rollout instances fit the database connection budget", "want": ["postgres-query-regressions#preview-rollout-connection-capacity", "postgres-query-regressions"]},
     {"query": "rehearse app recovery on a restored PostgreSQL copy with an expected response body", "want": ["postgres-recovery-rehearsals#plan-an-app-recovery-rehearsal", "postgres-recovery-rehearsals"]},
     {"query": "schedule restore drills with strict row checks", "want": ["postgres-restore-drill-schedules#plan-a-first-schedule-with-strict-row-checks", "postgres-restore-drill-schedules"]},
-    {"query": "check restore drill freshness for every database a release requires", "want": ["postgres-restore-drill-schedules#check-every-database-required-by-a-release", "postgres-restore-drill-schedules"]}
+    {"query": "check restore drill freshness for every database a release requires", "want": ["postgres-restore-drill-schedules#check-every-database-required-by-a-release", "postgres-restore-drill-schedules"]},
+    {"query": "prepared statement already exists error behind pgbouncer", "want": ["pgbouncer-prepared-statements"]},
+    {"query": "django iterator cursor does not exist behind a transaction pooler", "want": ["pgbouncer-prepared-statements#django", "pgbouncer-prepared-statements"]}
   ]
 }
