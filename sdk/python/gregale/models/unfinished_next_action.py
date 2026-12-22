@@ -1,12 +1,13 @@
 from typing import Literal
 
 UnfinishedNextAction = Literal[
-    "activate_production", "apply", "inspect", "promote", "review", "stage_production", "verify", "wait"
+    "activate_production", "apply", "approve", "inspect", "promote", "review", "stage_production", "verify", "wait"
 ]
 
 UNFINISHED_NEXT_ACTION_VALUES: set[UnfinishedNextAction] = {
     "activate_production",
     "apply",
+    "approve",
     "inspect",
     "promote",
     "review",
