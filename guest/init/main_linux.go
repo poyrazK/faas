@@ -97,6 +97,9 @@ func main() {
 	if os.Getenv(dependencyInputsHelperEnv) == nodeTraceHelperValue && os.Getpid() != 1 {
 		os.Exit(runNodeTrace(os.Args[1:]))
 	}
+	if os.Getenv(dependencyInputsHelperEnv) == miseRuntimeHelperValue && os.Getpid() != 1 {
+		os.Exit(runMiseRuntime(os.Args[1:]))
+	}
 	// A re-executed copy-out child (ADR-1037) never boots.
 	if len(os.Args) > 0 && os.Args[0] == appTaskCopyOutHelperArg0 && os.Getpid() != 1 {
 		os.Exit(runCopyOutHelper(os.Args[1:]))
@@ -642,6 +645,25 @@ func boot() error {
 
 func guestStage(stage string) {
 	_, _ = fmt.Fprintf(os.Stderr, "guest-init: stage %s\n", stage)
+	markKernelLog("stage " + stage)
+}
+
+// markKernelLog writes one debug-level line to the guest kernel log, which
+// stamps it with the guest's uptime: dmesg then shows when each boot stage
+// was reached, next to the kernel's own lines. The console line above has no
+// time on it, and a cold sandbox start's 256 ms in the guest could not be
+// split between the kernel and guest-init (2026-12-20). Debug level stays
+// off the serial console, so a mark costs one write to the ring buffer.
+// /dev/kmsg is missing before the kernel's devtmpfs mount and in a root that
+// has no /dev: the mark is dropped.
+func markKernelLog(line string) {
+	//nolint:forbidigo // the guest kernel's own log device
+	f, err := os.OpenFile("/dev/kmsg", os.O_WRONLY, 0)
+	if err != nil {
+		return
+	}
+	_, _ = f.WriteString("<7>guest-init: " + line + "\n")
+	_ = f.Close()
 }
 
 // runAppWithEnv is the secrets+apiEnv-aware entrypoint — same execve
@@ -2226,6 +2248,10 @@ func buildArgv(m api.BuildManifest) []string {
 	if len(m.PublicBuildURLs) > 0 || m.BuildDependencyDigest != "" {
 		prepare += " && " + dependencyInputsHelperEnv + "=" + publicBuildURLsHelperValue + " /proc/1/exe " + shellQuote(planPath)
 	}
+	// Keep mise out of the app image (ADR-20261213190000). Never fails the
+	// build: an unrewritten plan only keeps the binary.
+	prepare += " && { " + dependencyInputsHelperEnv + "=" + miseRuntimeHelperValue + " /proc/1/exe " + shellQuote(planPath) + " " +
+		shellQuote(m.StartCommand) + " " + shellQuote(m.ReleaseCommand) + " || true; }"
 	if m.CacheExportOnly {
 		// Solve the plan the deferred run built, not a fresh one, so every
 		// step hits the BuildKit state it left on this drive.

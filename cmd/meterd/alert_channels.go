@@ -150,7 +150,7 @@ func startAgentPauseNotifications(ctx context.Context, store any, m mail.Sender,
 // startSavedInsights runs saved insights' digests and threshold alerts
 // (ADR-20261122190000) for accounts that still have saved insights and
 // product analytics.
-func startSavedInsights(ctx context.Context, store any, channels savedinsightnotify.ChannelSender, release *observeRelease, reg prometheus.Registerer, log *slog.Logger) {
+func startSavedInsights(ctx context.Context, store any, channels savedinsightnotify.ChannelSender, release *observeRelease, reg prometheus.Registerer, log *slog.Logger, dashboardURL string) {
 	runStore, ok := store.(savedinsightnotify.Store)
 	if !ok {
 		log.Info("meterd: saved insights off", "store", ok)
@@ -167,10 +167,14 @@ func startSavedInsights(ctx context.Context, store any, channels savedinsightnot
 		reg.MustRegister(c)
 	}
 	r := &savedinsightnotify.Runner{
-		Store: runStore, Channels: channels, Log: log,
+		Store: runStore, Channels: channels, Log: log, DashboardBaseURL: dashboardURL,
 		Released: release.savedInsights, Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() },
 	}
 	go r.Run(ctx)
+	go r.RunReleaseMonitors(ctx)
+	go r.RunReleaseRecoveryCloseouts(ctx)
+	go r.RunRetentionFollowUpCloseouts(ctx)
+	go r.RunRetentionFollowUpNotifications(ctx)
 }
 
 // startFlagNotifications delivers queued experiment decisions and problems,

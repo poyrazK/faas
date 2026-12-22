@@ -1,6 +1,6 @@
 # ADR-171 · Disposable one-shot executions from sanitized runtime snapshots
 
-- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs
+- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs; amendment 5 (2026-12-20): default-shape templates in every runtime; amendment 6 (2026-12-20): a Run records its start path
 - **Date:** 2026-09-09
 - **Decision:** Add a first-class `execution` resource for authenticated, caller-supplied Node.js or Python source. `POST /v1/executions` admits a closed request envelope (`runtime`, single-file `source`, JSON `input`, resource `limits`, and `network.mode=none`), persists encrypted execution intent, and returns a durable execution id. The caller may wait for a terminal response or poll `GET /v1/executions/{id}`; disconnecting does not extend or cancel the admitted deadline. `DELETE /v1/executions/{id}` requests cancellation. The public routes remain disabled until the restore-execute-destroy path and metal isolation suite land.
 - **Language contract:** `node22` and `node24` source is an ES module whose default export is `async function main(input, context)`. `python312` and `python313` source defines `def main(input, context)` (an `async def` is also accepted). `input` may be any JSON value and the return value must be JSON-serializable. The initial contract has no dependency install, tenant secrets, environment injection, or multi-file bundle. Go and other compiled languages require the existing builder isolation boundary and are deferred.
@@ -198,3 +198,86 @@ and 3) remain the gate for turning on native process recovery on compute
 nodes, which needs its own change: dropping running-VM adoption, zero
 prepared networks, the native roots, and remote-backend support in the native
 template producer. Amendment 1's step (4) applies to that profile only.
+
+## Amendment 5 (2026-12-20): default-shape templates in every runtime
+
+A template serves a Run only when runtime, memory and ephemeral disk all
+match. Production started with one shape, node24 at 512 MB / 512 MB, so no
+Run at the default shape (`api.ExecutionMemoryDefaultMB` 128,
+`api.ExecutionEphemeralDiskDefaultMB` 64) restored from a template in any
+runtime: every default Run cold booted. On production a node24 template cut
+the time from admission to result from about 2.9 s to 1.6 s (p50, 512 MB,
+250 millicores, 2026-12-19).
+
+**Decision (owner, 2026-12-20).** Compute nodes capture the default shape for
+node22, node24, python312 and python313, beside the node24 512 MB shape.
+This replaces amendment 4's "templates cover node24 only".
+
+1. **Evidence.** `TestSourceDefaultShapeTemplatesMetal` joins the release-mode
+   `template-clones` cohort: it captures the default shape in every runtime on
+   that runtime's own release base, checks each catalog row is sanitized,
+   payload-free and node-local, and restores two default Runs from each. The
+   cohort verdict requires all of its scenarios whenever it requires the
+   per-runtime cold boots.
+2. **Cost.** Four more node-local templates per compute node, one 128 MB
+   memory file each. Cold boot stays the fallback (ADR-005).
+3. **Not covered.** A template is captured before any interpreter starts, so
+   it does not shorten interpreter startup, which is billed wall time
+   (python312 about 340 ms at 1000 millicores). Other shapes still cold boot.
+
+## Amendment 6 (2026-12-20): a Run records its start path
+
+Whether a Run restored from a template or cold booted was visible only in
+schedd's `schedd_execution_restore_seconds{path}` histogram. The journey
+suite is black-box, so it passed either way: amendment 5 found that no
+default Run had ever restored from a template, and no test had noticed.
+
+**Decision (owner, 2026-12-20).** The Run receipt says how its VM started.
+
+1. **Field.** `ExecutionResponse.start_path` is `template` or `cold_boot`
+   (`api.ExecutionStartPath`), absent until the Run is running and on Runs
+   that never started. It is the same value the histogram's `path` label
+   counts: the claim resolver attached a template snapshot, or none.
+2. **Storage.** `executions.start_path` (nullable, CHECK), written by schedd
+   in the same compare-and-set that marks the Run running
+   (`MarkExecutionRunningVia`). Rows started by an older schedd stay null, and
+   an older apid ignores the column.
+3. **Not a promise.** A template only starts a Run sooner; cold boot stays the
+   fallback (ADR-005) and any Run may take it. The field explains start time
+   and carries no billing meaning.
+4. **Journey.** `TestDisposableCodeRuns` requires a default-shape Run in each
+   runtime to report `template`, retrying while a node captures its template,
+   and skips the check on a target that predates the field.
+
+## Amendment 7 (2026-12-21): a node's templates follow the base its vmmd boots
+
+schedd keyed template identity, for capture and for every Run's claim, by
+the runtime base's fleet-wide current producer
+(`base_image_producer_current`). That row names whichever node's imaged
+published or reused the base last. Each node's vmmd boots the base its own
+release pins (`FAAS_DEPLOY_BASE_REF_<RUNTIME>`, ADR-20261026181418), and the
+base embeds that release's guest-init. On production on 2026-12-21, with
+bhs-2 on rc.416 and bhs-3 on rc.415, the row named one node's node24 base:
+every minute the other node's capture failed vmmd's backing check
+(`snapshot backing images changed`), and its default Runs cold booted. The
+failing node swapped whenever the other imaged restarted. A phased rollout
+leaves the fleet mixed for hours.
+
+**Decision (owner, 2026-12-21).** A node's templates and claims use the base
+that node's vmmd boots.
+
+1. **RPC.** vmmd's `DescribeExecutionBase(base_key)` (schedd-only) adopts the
+   configured base generation as a code-run boot does, and returns the content
+   digest of the base file it attaches and the guest-init digest from the
+   base's digest sidecar.
+2. **schedd.** The standard-profile artifact catalog asks its own node's vmmd
+   and uses that answer for `BaseImageDigest` and `GuestExecutorDigest`; the
+   base, layer and kernel keys still come from the catalog. Answers, failures
+   included, are cached for 30 s, and one call waits at most 5 s.
+3. **Fallback.** When vmmd cannot answer (a release before this amendment, a
+   base not adopted yet, a malformed reply), the current producer's identity
+   stands, as before: capture may fail the backing check and Runs cold boot.
+   A Run never fails because its node could not name its base.
+4. **Unchanged.** vmmd's backing check at capture and restore still guards
+   every template (ADR-510); this changes only which identity schedd asks for.
+   Environment and non-standard-profile Runs keep their own pins.

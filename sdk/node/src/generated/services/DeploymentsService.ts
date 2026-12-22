@@ -54,6 +54,7 @@ import type { CreateDatabaseSwitchRequest } from '../models/CreateDatabaseSwitch
 import type { CreateDeploymentRequest } from '../models/CreateDeploymentRequest.js';
 import type { CreateReleaseFreezeRequest } from '../models/CreateReleaseFreezeRequest.js';
 import type { CreateReleaseGateRequest } from '../models/CreateReleaseGateRequest.js';
+import type { DatabaseRestoreSwitchPreview } from '../models/DatabaseRestoreSwitchPreview.js';
 import type { DatabaseSwitch } from '../models/DatabaseSwitch.js';
 import type { DatabaseSwitchList } from '../models/DatabaseSwitchList.js';
 import type { DecideReleaseApprovalRequest } from '../models/DecideReleaseApprovalRequest.js';
@@ -92,6 +93,8 @@ import type { ListReleaseFreezesResponse } from '../models/ListReleaseFreezesRes
 import type { ListReleaseGatesResponse } from '../models/ListReleaseGatesResponse.js';
 import type { MigrationDatabaseSwitch } from '../models/MigrationDatabaseSwitch.js';
 import type { MigrationDatabaseSwitchList } from '../models/MigrationDatabaseSwitchList.js';
+import type { PostgresRestoreSwitchStatus } from '../models/PostgresRestoreSwitchStatus.js';
+import type { PostgresRestoreSwitchVerification } from '../models/PostgresRestoreSwitchVerification.js';
 import type { PreparedCachePromotionRequest } from '../models/PreparedCachePromotionRequest.js';
 import type { PreviewReleaseLookup } from '../models/PreviewReleaseLookup.js';
 import type { Problem } from '../models/Problem.js';
@@ -169,6 +172,7 @@ import type { SetReleaseApprovalPolicyRequest } from '../models/SetReleaseApprov
 import type { SetReleaseAutomationRequest } from '../models/SetReleaseAutomationRequest.js';
 import type { SourceRefDeployRequest } from '../models/SourceRefDeployRequest.js';
 import type { SourceTarballDeployRequest } from '../models/SourceTarballDeployRequest.js';
+import type { UnfinishedWork } from '../models/UnfinishedWork.js';
 import type { UpdateDeploymentTrafficRequest } from '../models/UpdateDeploymentTrafficRequest.js';
 import type { WorkerRolloutObservation } from '../models/WorkerRolloutObservation.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
@@ -176,6 +180,33 @@ import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
 export class DeploymentsService {
   protected static readonly clientConfig?: typeof OpenAPI;
+  /**
+   * List deploy work left in progress, with the step that continues each item.
+   * Requires read access. Lists first Git previews (only to a caller with personal workspace deploy access), releases that have not gone live, and live releases staged at 0%, split or rolling out that were never promoted, newest first, at most 50. Each item names its next step as an action, never a client command. This read never wakes an app, probes a deployment or contacts GitHub.
+   * @returns UnfinishedWork Unfinished deploy work, newest first.
+   * @throws ApiError
+   */
+  public static listUnfinished(): CancelablePromise<UnfinishedWork> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/unfinished',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
   /**
    * Draft an API sandbox scenario from a retained request.
    * Read-only endpoint for the serving release, method, and any matching declared route. Supply synthetic inputs and the desired expected status before saving.
@@ -2850,6 +2881,78 @@ export class DeploymentsService {
     });
   }
   /**
+   * Preview a point-in-time restore and app switch.
+   * Read the serving release, affected bindings, restore evidence and admission blockers. Needs apps:read and postgres:read. The preview leaves traffic and the database unchanged.
+   * @returns DatabaseRestoreSwitchPreview The proposed restore switch or its current blocker.
+   * @throws ApiError
+   */
+  public static previewDatabaseRestoreSwitch({
+    slug,
+    databaseId,
+    name,
+    pointInTime,
+    scope,
+    rehearsalRunId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the PostgreSQL database bound to the app and selected as the restore source.
+     */
+    databaseId: string,
+    /**
+     * New name for the restored copy.
+     */
+    name: string,
+    /**
+     * UTC recovery time to review for the proposed restore switch.
+     */
+    pointInTime: string,
+    /**
+     * Environment whose bindings would move. Omit for the default scope.
+     */
+    scope?: string,
+    /**
+     * Optional completed app recovery rehearsal to review for the same release, binding and restore point.
+     */
+    rehearsalRunId?: string,
+  }): CancelablePromise<DatabaseRestoreSwitchPreview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/database-switches/restore-preview',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'database_id': databaseId,
+        'name': name,
+        'point_in_time': pointInTime,
+        'scope': scope,
+        'rehearsal_run_id': rehearsalRunId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
    * Preview a managed database restore for an exact rollback pair.
    * Read-only check of the database, restore point, and release tasks the copy would roll back past. Starting the rollback rechecks conditions.
    * @returns RollbackDatabaseRestorePreview The proposed restore for the current pair.
@@ -3203,6 +3306,110 @@ export class DeploymentsService {
         'id': id,
       },
       errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a restore switch and its recorded application verification.
+   * Reads the latest verification attempt and last pass for the switch. With max_age, also evaluates the recorded evidence using the control-plane clock. With require_current and max_age, also confirms the serving release and restored database binding. Requires app read access and postgres:read.
+   * @returns PostgresRestoreSwitchStatus Current switch state, recorded verification receipts and optional freshness gate.
+   * @throws ApiError
+   */
+  public static getPostgresRestoreSwitchStatus({
+    slug,
+    id,
+    maxAge,
+    requireCurrent,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Restore switch UUID.
+     */
+    id: string,
+    /**
+     * Positive probe age limit, such as 30m or 1d. Omit for receipt status alone.
+     */
+    maxAge?: string,
+    /**
+     * With max_age, require the verified environment, serving release and restored database binding to still match.
+     */
+    requireCurrent?: boolean,
+  }): CancelablePromise<PostgresRestoreSwitchStatus> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/database-switches/{id}/restore/verification',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      query: {
+        'max_age': maxAge,
+        'require_current': requireCurrent,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Verify a rehearsal-backed PostgreSQL restore switch.
+   * Checks the serving release and restored binding before and after one owner-authorized GET using the rehearsal probe. Requires deploy access and postgres:read.
+   * @returns PostgresRestoreSwitchVerification Switch phase and a separate application verification outcome.
+   * @throws ApiError
+   */
+  public static verifyPostgresRestoreSwitch({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the completed restore switch whose application response should be verified.
+     */
+    id: string,
+  }): CancelablePromise<PostgresRestoreSwitchVerification> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/database-switches/{id}/restore/verification',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,

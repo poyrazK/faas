@@ -2291,6 +2291,7 @@ func (s *server) getDeployment(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	response := s.withRolloutHold(r.Context(), s.deploymentResponseWithBuild(r.Context(), d, app))
+	response.TaskRolloutsEnabled = s.outboundAI.CanRollout(acct)
 	response.CanaryCachePreparation = s.canaryCachePreparationView(r.Context(), d)
 	if store, ok := s.store.(canaryCachePreflightStore); ok && d.CanaryTotalSteps >= 2 && state.IsProductionRoutingScope(d.Scope) {
 		preflight, err := store.ReadCanaryCachePreflight(r.Context(), d.ID)
@@ -5854,6 +5855,9 @@ func (s *server) rotateKey(w http.ResponseWriter, r *http.Request, acct state.Ac
 			return
 		}
 		api.WriteProblem(w, api.ErrCapacity("could not load key"))
+		return
+	}
+	if refuseSignInKeyRotation(w, r, oldKey) {
 		return
 	}
 

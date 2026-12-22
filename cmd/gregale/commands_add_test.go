@@ -3,8 +3,11 @@ package main_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -331,4 +334,50 @@ func TestCmdAddPostgresCreateKeyFollowsRegion(t *testing.T) {
 	if len(keys) != 3 || keys[0] == keys[1] || keys[1] != keys[2] {
 		t.Fatalf("keys = %q, want a new key for the corrected region and the same key for an identical retry", keys)
 	}
+}
+
+// adr: 20261220081023
+// --versioning asks for a versioned bucket, and is resent for an existing
+// bucket so the server can confirm it is versioned instead of reusing an
+// unversioned one silently.
+func TestCmdAddBucketVersioningAsksForAVersionedBucket(t *testing.T) {
+	backend, bucketCreates, _ := addBucketTestServer(t)
+	var versioned atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/apps/api/buckets" {
+			body, _ := io.ReadAll(r.Body)
+			var req api.CreateObjectBucketRequest
+			if json.Unmarshal(body, &req) == nil && req.Versioning {
+				versioned.Add(1)
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		proxy := httputil.NewSingleHostReverseProxy(mustParseURL(t, backend.URL))
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_test")
+	var out bytes.Buffer
+	previousOut, previousJSON := (*main.OsStdout), (*main.JsonOutput)
+	(*main.OsStdout), (*main.JsonOutput) = &out, false
+	t.Cleanup(func() { (*main.OsStdout), (*main.JsonOutput) = previousOut, previousJSON })
+	args := []string{"--json", "add", "bucket", "assets", "--app", "api", "--env", "production", "--region", "eu", "--versioning"}
+	for i := range 2 {
+		if code := main.Run(append([]string(nil), args...)); code != 0 {
+			t.Fatalf("add %d exit = %d, output = %s", i, code, out.String())
+		}
+	}
+	if bucketCreates.Load() != 2 || versioned.Load() != 2 {
+		t.Fatalf("creates = %d, versioned creates = %d; want both runs to ask for versioning", bucketCreates.Load(), versioned.Load())
+	}
+}
+
+func mustParseURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

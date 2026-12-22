@@ -53,6 +53,12 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * (gregale sandbox browser proxies). Implies network web.
    */
   egressProxy?: string;
+  /**
+   * Leave from a published static address (GET /v1/sandbox-egress-addresses):
+   * 'shared' is the pool on paid plans, 'dedicated' the account's own address.
+   * Implies network web; not with egressProxy.
+   */
+  staticEgress?: 'shared' | 'dedicated';
   /** Idle seconds before the session freezes, within the plan's limits. */
   idleTimeoutS?: number;
   /** Seconds the session may live, within SandboxMaxLifetimeSec. */
@@ -94,6 +100,13 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * a persistent session.
    */
   docker?: boolean;
+  /**
+   * With docker: pull private images with a project's stored registry
+   * credentials (`gregale registry set --project`). The session sees
+   * placeholders the egress proxy swaps on the registry's hosts, never the
+   * password. The key needs the registry_credentials:read scope.
+   */
+  registryCredentials?: { project: string; registries: string[] };
   /**
    * Start the browser on a saved, account-scoped profile (needs browser).
    * read_write (default) saves it back at close, on saveBrowserProfile()
@@ -583,6 +596,12 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     if (network !== undefined && network !== 'web') throw new TypeError("egressProxy needs network 'web'");
     network = 'web';
   }
+  if (options.staticEgress) {
+    // ADR-20261220090000 §1: a proxied session leaves from the proxy's address.
+    if (options.egressProxy) throw new TypeError('staticEgress and egressProxy exclude each other');
+    if (network === 'none') throw new TypeError("staticEgress needs network 'web' or 'registries'");
+    network ??= 'web';
+  }
   if (options.credentials?.length) {
     // The gateway brokers only where it sees the traffic (ADR-20261208174206 §6).
     if (network === 'none') throw new TypeError("credentials need network 'web' or 'registries'");
@@ -593,7 +612,9 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     preset: options.preset ?? 'codex',
     volumes: volumesWire(options.volumes),
     ram_mb: options.ramMb,
-    network: network ? { mode: network, egress_proxy: options.egressProxy || undefined } : undefined,
+    network: network
+      ? { mode: network, egress_proxy: options.egressProxy || undefined, static_egress: options.staticEgress || undefined }
+      : undefined,
     idle_timeout_s: options.idleTimeoutS,
     lifetime_s: options.lifetimeS,
     labels: options.labels,
@@ -601,6 +622,9 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     snapshot_id: options.snapshotId,
     browser: options.browser || undefined,
     docker: options.docker || undefined,
+    registry_credentials: options.registryCredentials
+      ? { project: options.registryCredentials.project, registries: options.registryCredentials.registries }
+      : undefined,
     kind: options.kind,
     volume_gb: options.volumeGb,
     vcpu: options.vcpu,

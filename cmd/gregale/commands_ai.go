@@ -17,7 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const aiUsageText = "usage: gregale ai <policy|content-policy|app-limit|request-policy|guardrails|prices|catalog|usage|users|customers|customer-limits|tags|tag-limits|traces|feedback|quality-alerts|deployments|routes|keys|alerts|logs|replay|evaluate|tokens> ..."
+const aiUsageText = "usage: gregale ai <policy|content-policy|app-limit|request-policy|guardrails|prices|catalog|usage|users|customers|customer-limits|tags|tag-limits|traces|feedback|quality-alerts|deployments|routes|keys|alerts|logs|replay|evaluate|tokens|studies|task-canaries|dev> ..."
 
 func cmdAI(args []string) int {
 	parent, _ := lookupCliCommand("ai")
@@ -78,6 +78,12 @@ func cmdAI(args []string) int {
 		return cmdAIPrompts(args[1:])
 	case "tokens":
 		return cmdAITokens(args[1:])
+	case "studies":
+		return cmdAIStudies(args[1:])
+	case "task-canaries":
+		return cmdAITaskCanaries(args[1:])
+	case "dev":
+		return cmdAIDev(args[1:])
 	}
 	printCommandValidation(osStderr, "unknown ai subcommand %q\n", args[0])
 	return unknownSubcommandChoices(osStderr, "ai", parent, args[0])

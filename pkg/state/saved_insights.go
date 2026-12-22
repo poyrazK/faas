@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -23,6 +24,9 @@ import (
 // maximum number of saved insights.
 var ErrSavedInsightLimit = errors.New("state: saved insight limit reached")
 
+// ErrSavedInsightChanged is returned when a guarded update no longer matches.
+var ErrSavedInsightChanged = errors.New("state: saved insight changed")
+
 // Saved insight alert states.
 const (
 	SavedInsightOK     = "ok"
@@ -33,35 +37,43 @@ const (
 type SavedInsight struct {
 	ID, AccountID, EnvironmentID, Key, Name, Kind string
 	// Query is the kind's request without its range.
-	Query           json.RawMessage
-	RangeDays       int
-	Digest          string
-	AlertComparison string
-	AlertThreshold  float64
-	ChannelIDs      []string
-	AlertState      string
-	LastValue       *float64
-	LastRunAt       *time.Time
-	LastError       string
-	NextDigestAt    *time.Time
-	NextCheckAt     *time.Time
-	CreatedBy       string
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	Query                json.RawMessage
+	RangeDays            int
+	Digest               string
+	AlertComparison      string
+	AlertThreshold       float64
+	AlertMinEntrants     int
+	AlertSegmentProperty string
+	ChannelIDs           []string
+	AlertState           string
+	LastValue            *float64
+	LastRunAt            *time.Time
+	LastError            string
+	NextDigestAt         *time.Time
+	NextCheckAt          *time.Time
+	CreatedBy            string
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	// ExpectedUpdatedAt is an optional precondition for UpdateSavedInsight.
+	ExpectedUpdatedAt *time.Time
 	// Plan, ProjectID and EnvironmentSlug are set on claimed rows.
 	Plan, ProjectID, EnvironmentSlug string
 }
 
 // SavedInsightSettle is the outcome of one scheduled run.
 type SavedInsightSettle struct {
-	ID               string
-	ClaimedUpdatedAt time.Time
-	Now              time.Time
-	LastValue        *float64
-	LastError        string
-	AlertState       string
-	NextDigestAt     *time.Time
-	NextCheckAt      *time.Time
+	ID                      string
+	ClaimedUpdatedAt        time.Time
+	ClaimedLeaseUntil       *time.Time
+	Now                     time.Time
+	LastValue               *float64
+	LastError               string
+	AlertState              string
+	NextDigestAt            *time.Time
+	NextCheckAt             *time.Time
+	FunnelAlert             *api.FunnelAlertSnapshot
+	RetentionAlert          *api.RetentionAlertSnapshot
+	RetentionMissedAccounts []SavedRetentionMissedAccount
 }
 
 // SavedInsightStore keeps saved insights and leases the due ones.
@@ -81,7 +93,7 @@ type SavedInsightStore interface {
 	// is false.
 	SettleSavedInsight(ctx context.Context, s SavedInsightSettle) (applied bool, err error)
 	// ReleaseSavedInsight drops a claim's lease without recording a run.
-	ReleaseSavedInsight(ctx context.Context, id string) error
+	ReleaseSavedInsight(ctx context.Context, id string, claimedLeaseUntil time.Time) error
 	// SavedInsightChannels returns the account's channels among ids.
 	SavedInsightChannels(ctx context.Context, accountID string, ids []string) ([]NotificationChannel, error)
 }
@@ -105,6 +117,7 @@ func savedInsightFromRow(r sqlc.SavedInsight) SavedInsight {
 		ID: pgUUIDString(r.ID), AccountID: pgUUIDString(r.AccountID), EnvironmentID: pgUUIDString(r.EnvironmentID),
 		Key: r.Key, Name: r.Name, Kind: r.Kind, Query: json.RawMessage(r.Query), RangeDays: int(r.RangeDays),
 		Digest: r.Digest, AlertComparison: r.AlertComparison, AlertThreshold: r.AlertThreshold,
+		AlertMinEntrants: int(r.AlertMinEntrants), AlertSegmentProperty: r.AlertSegmentProperty,
 		ChannelIDs: pgUUIDStrings(r.ChannelIds), AlertState: r.AlertState, LastError: r.LastError,
 		LastRunAt: optionalTimestamptz(r.LastRunAt), NextDigestAt: optionalTimestamptz(r.NextDigestAt),
 		NextCheckAt: optionalTimestamptz(r.NextCheckAt), CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.Time.UTC(),
@@ -113,6 +126,12 @@ func savedInsightFromRow(r sqlc.SavedInsight) SavedInsight {
 	if r.LastValue.Valid {
 		v := r.LastValue.Float64
 		s.LastValue = &v
+	}
+	switch s.AlertState {
+	case "retention_ok":
+		s.AlertState = SavedInsightOK
+	case "retention_firing":
+		s.AlertState = SavedInsightFiring
 	}
 	return s
 }
@@ -142,8 +161,10 @@ func (s *PgStore) CreateSavedInsight(ctx context.Context, in SavedInsight, maxIn
 		row, err = q.CreateSavedInsight(ctx, tx, sqlc.CreateSavedInsightParams{
 			AccountID: uuidToPgtype(in.AccountID), EnvironmentID: uuidToPgtype(in.EnvironmentID), Key: in.Key, Name: in.Name,
 			Kind: in.Kind, Query: []byte(in.Query), RangeDays: int32(in.RangeDays), Digest: in.Digest,
-			AlertComparison: in.AlertComparison, AlertThreshold: in.AlertThreshold, ChannelIds: pgUUIDList(in.ChannelIDs),
-			NextDigestAt: pgOptionalTimestamptz(in.NextDigestAt), NextCheckAt: pgOptionalTimestamptz(in.NextCheckAt),
+			AlertComparison: in.AlertComparison, AlertThreshold: in.AlertThreshold, AlertMinEntrants: int32(in.AlertMinEntrants),
+			AlertSegmentProperty: in.AlertSegmentProperty,
+			ChannelIds:           pgUUIDList(in.ChannelIDs),
+			NextDigestAt:         pgOptionalTimestamptz(in.NextDigestAt), NextCheckAt: pgOptionalTimestamptz(in.NextCheckAt),
 			CreatedBy: in.CreatedBy, MaxInsights: int64(maxInsights)})
 		return err
 	})
@@ -161,8 +182,13 @@ func (s *PgStore) UpdateSavedInsight(ctx context.Context, in SavedInsight) (Save
 	row, err := sqlc.New().UpdateSavedInsight(ctx, s.pool, sqlc.UpdateSavedInsightParams{
 		EnvironmentID: uuidToPgtype(in.EnvironmentID), Key: in.Key, Name: in.Name, Kind: in.Kind, Query: []byte(in.Query),
 		RangeDays: int32(in.RangeDays), Digest: in.Digest, AlertComparison: in.AlertComparison,
-		AlertThreshold: in.AlertThreshold, ChannelIds: pgUUIDList(in.ChannelIDs),
-		NextDigestAt: pgOptionalTimestamptz(in.NextDigestAt), NextCheckAt: pgOptionalTimestamptz(in.NextCheckAt)})
+		AlertThreshold: in.AlertThreshold, AlertMinEntrants: int32(in.AlertMinEntrants), AlertSegmentProperty: in.AlertSegmentProperty,
+		ChannelIds:   pgUUIDList(in.ChannelIDs),
+		NextDigestAt: pgOptionalTimestamptz(in.NextDigestAt), NextCheckAt: pgOptionalTimestamptz(in.NextCheckAt),
+		ExpectedUpdatedAt: pgOptionalTimestamptz(in.ExpectedUpdatedAt)})
+	if errors.Is(err, pgx.ErrNoRows) && in.ExpectedUpdatedAt != nil {
+		return SavedInsight{}, ErrSavedInsightChanged
+	}
 	if err != nil {
 		return SavedInsight{}, savedInsightErr("update", err)
 	}
@@ -212,7 +238,8 @@ func (s *PgStore) ClaimDueSavedInsights(ctx context.Context, now, leaseUntil tim
 		si := savedInsightFromRow(sqlc.SavedInsight{
 			ID: r.ID, AccountID: r.AccountID, EnvironmentID: r.EnvironmentID, Key: r.Key, Name: r.Name, Kind: r.Kind,
 			Query: r.Query, RangeDays: r.RangeDays, Digest: r.Digest, AlertComparison: r.AlertComparison,
-			AlertThreshold: r.AlertThreshold, ChannelIds: r.ChannelIds, AlertState: r.AlertState, LastValue: r.LastValue,
+			AlertThreshold: r.AlertThreshold, AlertMinEntrants: r.AlertMinEntrants, AlertSegmentProperty: r.AlertSegmentProperty,
+			ChannelIds: r.ChannelIds, AlertState: r.AlertState, LastValue: r.LastValue,
 			LastRunAt: r.LastRunAt, LastError: r.LastError, NextDigestAt: r.NextDigestAt, NextCheckAt: r.NextCheckAt,
 			LeaseUntil: r.LeaseUntil, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt})
 		si.Plan, si.ProjectID, si.EnvironmentSlug = r.Plan, pgUUIDString(r.ProjectID), r.EnvironmentSlug
@@ -224,24 +251,68 @@ func (s *PgStore) ClaimDueSavedInsights(ctx context.Context, now, leaseUntil tim
 // SettleSavedInsight implements SavedInsightStore.
 func (s *PgStore) SettleSavedInsight(ctx context.Context, st SavedInsightSettle) (bool, error) {
 	q := sqlc.New()
-	n, err := q.SettleSavedInsight(ctx, s.pool, sqlc.SettleSavedInsightParams{
+	args := sqlc.SettleSavedInsightParams{
 		LastValue: pgFloat8(st.LastValue), Now: pgTimestamptzUTC(st.Now), LastError: truncateUTF8(st.LastError, 512),
 		AlertState: st.AlertState, NextDigestAt: pgOptionalTimestamptz(st.NextDigestAt),
 		NextCheckAt: pgOptionalTimestamptz(st.NextCheckAt), ID: uuidToPgtype(st.ID),
-		ClaimedUpdatedAt: pgtype.Timestamptz{Time: st.ClaimedUpdatedAt, Valid: true}})
+		ClaimedUpdatedAt:  pgTimestamptzUTC(st.ClaimedUpdatedAt),
+		ClaimedLeaseUntil: pgOptionalTimestamptz(st.ClaimedLeaseUntil),
+	}
+	var n int64
+	var err error
+	if st.FunnelAlert == nil && st.RetentionAlert == nil {
+		n, err = q.SettleSavedInsight(ctx, s.pool, args)
+	} else {
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			count, err := q.SettleSavedInsight(ctx, tx, args)
+			n = count
+			if err != nil || count == 0 {
+				return err
+			}
+			if alert := st.RetentionAlert; alert != nil {
+				snapshot, err := json.Marshal(alert)
+				if err != nil {
+					return fmt.Errorf("encode saved retention alert: %w", err)
+				}
+				alertID := uuidToPgtype(alert.ID)
+				if err := q.InsertSavedRetentionAlert(ctx, tx, sqlc.InsertSavedRetentionAlertParams{
+					SavedInsightID: args.ID, ID: alertID, Snapshot: snapshot,
+				}); err != nil {
+					return err
+				}
+				return insertSavedRetentionMissedAccounts(ctx, tx, args.ID, alertID, st.RetentionMissedAccounts)
+			}
+			alert := st.FunnelAlert
+			snapshot, err := json.Marshal(alert)
+			if err != nil {
+				return fmt.Errorf("encode saved funnel alert: %w", err)
+			}
+			return q.InsertSavedFunnelAlert(ctx, tx, sqlc.InsertSavedFunnelAlertParams{
+				ID: uuidToPgtype(alert.ID), SavedInsightID: args.ID,
+				OccurredAt: pgTimestamptzUTC(alert.OccurredAt), Transition: alert.Transition,
+				DropFraction: alert.Drop, Snapshot: snapshot,
+			})
+		})
+	}
 	if err != nil {
 		return false, savedInsightErr("settle", err)
 	}
 	if n > 0 {
 		return true, nil
 	}
-	// A definition changed since the claim was not settled; drop the lease.
-	return false, s.ReleaseSavedInsight(ctx, st.ID)
+	// An edit keeps its schedule, and another claim keeps its lease.
+	return false, s.releaseSavedInsight(ctx, st.ID, st.ClaimedLeaseUntil)
 }
 
 // ReleaseSavedInsight implements SavedInsightStore.
-func (s *PgStore) ReleaseSavedInsight(ctx context.Context, id string) error {
-	if err := sqlc.New().ReleaseSavedInsightLease(ctx, s.pool, uuidToPgtype(id)); err != nil {
+func (s *PgStore) ReleaseSavedInsight(ctx context.Context, id string, claimedLeaseUntil time.Time) error {
+	return s.releaseSavedInsight(ctx, id, &claimedLeaseUntil)
+}
+
+func (s *PgStore) releaseSavedInsight(ctx context.Context, id string, claimedLeaseUntil *time.Time) error {
+	if err := sqlc.New().ReleaseSavedInsightLease(ctx, s.pool, sqlc.ReleaseSavedInsightLeaseParams{
+		ID: uuidToPgtype(id), ClaimedLeaseUntil: pgOptionalTimestamptz(claimedLeaseUntil),
+	}); err != nil {
 		return savedInsightErr("release", err)
 	}
 	return nil
@@ -327,15 +398,24 @@ func (m *MemStore) UpdateSavedInsight(_ context.Context, in SavedInsight) (Saved
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := m.memSavedInsight(in.EnvironmentID, in.Key)
+	if in.ExpectedUpdatedAt != nil && (s == nil || !s.UpdatedAt.Equal(*in.ExpectedUpdatedAt)) {
+		return SavedInsight{}, ErrSavedInsightChanged
+	}
 	if s == nil {
 		return SavedInsight{}, ErrNotFound
 	}
-	if s.AlertComparison != in.AlertComparison || s.AlertThreshold != in.AlertThreshold ||
+	if s.AlertComparison != in.AlertComparison || s.AlertThreshold != in.AlertThreshold || s.AlertMinEntrants != in.AlertMinEntrants ||
 		string(s.Query) != string(in.Query) || s.RangeDays != in.RangeDays {
 		s.AlertState = SavedInsightOK
 	}
+	if s.AlertComparison != in.AlertComparison &&
+		(s.AlertMinEntrants > 0 || in.AlertMinEntrants > 0) {
+		s.LastValue = nil
+	}
 	s.Name, s.Kind, s.Query, s.RangeDays, s.Digest = in.Name, in.Kind, slices.Clone(in.Query), in.RangeDays, in.Digest
 	s.AlertComparison, s.AlertThreshold, s.ChannelIDs = in.AlertComparison, in.AlertThreshold, slices.Clone(in.ChannelIDs)
+	s.AlertMinEntrants = in.AlertMinEntrants
+	s.AlertSegmentProperty = in.AlertSegmentProperty
 	s.NextDigestAt, s.NextCheckAt = in.NextDigestAt, in.NextCheckAt
 	s.UpdatedAt = time.Now().UTC()
 	return cloneSavedInsight(s.SavedInsight), nil
@@ -375,6 +455,11 @@ func (m *MemStore) DeleteSavedInsight(_ context.Context, environmentID, key stri
 		return false, nil
 	}
 	delete(m.savedInsights, s.ID)
+	delete(m.savedFunnelAlerts, s.ID)
+	delete(m.savedRetentionAlerts, s.ID)
+	if monitor := m.funnelReleaseMonitors[environmentID]; monitor != nil && monitor.reportID == s.ID {
+		delete(m.funnelReleaseMonitors, environmentID)
+	}
 	return true, nil
 }
 
@@ -416,13 +501,24 @@ func (m *MemStore) SettleSavedInsight(_ context.Context, st SavedInsightSettle) 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s, ok := m.savedInsights[st.ID]
-	if !ok {
+	if !ok || (st.ClaimedLeaseUntil != nil && !s.leaseUntil.Equal(*st.ClaimedLeaseUntil)) {
 		return false, nil
+	}
+	if !s.UpdatedAt.Equal(st.ClaimedUpdatedAt) {
+		s.leaseUntil = time.Time{}
+		return false, nil
+	}
+	if st.FunnelAlert != nil {
+		if err := m.recordSavedFunnelAlert(st.ID, *st.FunnelAlert); err != nil {
+			return false, err
+		}
+	}
+	if st.RetentionAlert != nil {
+		if err := m.recordSavedRetentionAlert(st.ID, *st.RetentionAlert, st.RetentionMissedAccounts); err != nil {
+			return false, err
+		}
 	}
 	s.leaseUntil = time.Time{}
-	if !s.UpdatedAt.Equal(st.ClaimedUpdatedAt) {
-		return false, nil
-	}
 	now := st.Now.UTC()
 	s.LastValue, s.LastRunAt, s.LastError, s.AlertState = st.LastValue, &now, st.LastError, st.AlertState
 	s.NextDigestAt, s.NextCheckAt = st.NextDigestAt, st.NextCheckAt
@@ -430,10 +526,10 @@ func (m *MemStore) SettleSavedInsight(_ context.Context, st SavedInsightSettle) 
 }
 
 // ReleaseSavedInsight implements SavedInsightStore.
-func (m *MemStore) ReleaseSavedInsight(_ context.Context, id string) error {
+func (m *MemStore) ReleaseSavedInsight(_ context.Context, id string, claimedLeaseUntil time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if s, ok := m.savedInsights[id]; ok {
+	if s, ok := m.savedInsights[id]; ok && s.leaseUntil.Equal(claimedLeaseUntil) {
 		s.leaseUntil = time.Time{}
 	}
 	return nil

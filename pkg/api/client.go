@@ -2275,6 +2275,9 @@ func (c *Client) ScanProjectWithBindingEnvironment(
 	if err := writeProjectAppSlugPrefix(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build app name prefix field: %w", err)
 	}
+	if err := writeProjectAdopt(ctx, w); err != nil {
+		return PlanResponse{}, fmt.Errorf("build adopt field: %w", err)
+	}
 	if err := writeProjectLocalImages(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build local images field: %w", err)
 	}
@@ -2548,6 +2551,21 @@ func (c *Client) GetProjectWithRollback(ctx context.Context, slug string) (Proje
 func (c *Client) UpdateProject(ctx context.Context, slug string, req UpdateProjectRequest) (ProjectResponse, error) {
 	var out ProjectResponse
 	return out, c.do(ctx, http.MethodPatch, "/v1/projects/"+url.PathEscape(slug), req, &out)
+}
+
+// AddAppToProject moves the standalone app into the project
+// (ADR-20261219113705) and returns the moved app.
+func (c *Client) AddAppToProject(ctx context.Context, project string, req AddProjectAppRequest) (AppResponse, error) {
+	var out AppResponse
+	return out, c.do(ctx, http.MethodPost, "/v1/projects/"+url.PathEscape(project)+"/apps", req, &out)
+}
+
+// StopAppScope stops serving a standalone app's non-production scope
+// (ADR-20261219113705 amendment 1).
+func (c *Client) StopAppScope(ctx context.Context, app, scope string) (StopAppScopeResponse, error) {
+	var out StopAppScopeResponse
+	path := "/v1/apps/" + url.PathEscape(app) + "/environments/" + url.PathEscape(scope) + "/stop"
+	return out, c.do(ctx, http.MethodPost, path, nil, &out)
 }
 
 // ListProjectEnvironments returns the durable environment registry for a
@@ -6133,11 +6151,16 @@ func (c *Client) GetAppRequestAnalytics(ctx context.Context, slug, since string)
 
 // AppRequestAnalyticsOptions carries the optional historical analytics
 // window. Since accepts a duration (24h, 7d) or an RFC3339 start timestamp;
-// Until is an optional RFC3339 exclusive upper bound.
+// Until is an optional RFC3339 exclusive upper bound. Status keeps only the
+// requests answered with one HTTP status code (404) or class (4xx, 5xx);
+// it goes with GroupBy route or status. Compare "previous" adds the window
+// of the same length just before (RequestAnalyticsResponse.Previous).
 type AppRequestAnalyticsOptions struct {
 	Since   string
 	Until   string
 	GroupBy string
+	Status  string
+	Compare string
 }
 
 // GetAppRequestAnalyticsOpts returns the bounded historical request analytics
@@ -6155,6 +6178,12 @@ func (c *Client) GetAppRequestAnalyticsOpts(ctx context.Context, slug string, op
 	if opts.GroupBy != "" {
 		q.Set("group_by", opts.GroupBy)
 	}
+	if opts.Status != "" {
+		q.Set("status", opts.Status)
+	}
+	if opts.Compare != "" {
+		q.Set("compare", opts.Compare)
+	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
@@ -6164,13 +6193,15 @@ func (c *Client) GetAppRequestAnalyticsOpts(ctx context.Context, slug string, op
 // AppRequestAnalyticsTimeseriesOptions carries the optional historical
 // analytics window and exact route/method drill-down for the zero-filled
 // hourly series. Route and Method must be supplied together; empty values
-// request the app-wide series.
+// request the app-wide series. Status is the same filter as
+// AppRequestAnalyticsOptions.Status.
 type AppRequestAnalyticsTimeseriesOptions struct {
 	Since   string
 	Until   string
 	Route   string
 	Method  string
 	GroupBy string
+	Status  string
 }
 
 // GetAppRequestAnalyticsTimeseries returns the zero-filled hourly request
@@ -6194,6 +6225,9 @@ func (c *Client) GetAppRequestAnalyticsTimeseries(ctx context.Context, slug stri
 	}
 	if opts.GroupBy != "" {
 		q.Set("group_by", opts.GroupBy)
+	}
+	if opts.Status != "" {
+		q.Set("status", opts.Status)
 	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()
@@ -6893,6 +6927,29 @@ func (c *Client) changeAccountAbuseHold(ctx context.Context, method, accountID, 
 	req.Header.Set("Idempotency-Key", newUUIDv4())
 	req.Header.Set("Content-Type", "application/json")
 	var out AccountAbuseHoldActionResponse
+	return out, c.doReq(c.http, req, &out)
+}
+
+// CloseAccountSandboxSessions closes every sandbox session of an account,
+// paused ones included, via POST
+// /v1/admin/accounts/{id}/sandbox-sessions/close (operator-only). note is the
+// operator's audit note (3..500 chars).
+func (c *Client) CloseAccountSandboxSessions(ctx context.Context, accountID, note string) (AccountSandboxCloseResponse, error) {
+	body, err := json.Marshal(AccountSandboxCloseAction{Note: note})
+	if err != nil {
+		return AccountSandboxCloseResponse{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		c.baseURL+"/v1/admin/accounts/"+url.PathEscape(accountID)+"/sandbox-sessions/close", bytes.NewReader(body))
+	if err != nil {
+		return AccountSandboxCloseResponse{}, err
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	req.Header.Set("Idempotency-Key", newUUIDv4())
+	req.Header.Set("Content-Type", "application/json")
+	var out AccountSandboxCloseResponse
 	return out, c.doReq(c.http, req, &out)
 }
 

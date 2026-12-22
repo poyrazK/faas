@@ -69,6 +69,9 @@ func TestSandboxDesktopRunWorker(t *testing.T) {
 		messagesResponse(`[{"type":"text","text":"42 rows"}]`, "end_turn"),
 		messagesResponse(`[{"type":"text","text":"{\"rows\": 42}"}]`, "end_turn"),
 		messagesResponse(`[]`, "refusal"),
+		`{"id":"resp_1","object":"response","status":"completed","output":[{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"e1"},` +
+			`{"type":"computer_call","id":"cu_1","call_id":"call_1","actions":[{"type":"click","button":"left","x":10,"y":20}],"pending_safety_checks":[],"status":"completed"}],` +
+			`"usage":{"input_tokens":900,"output_tokens":30,"input_tokens_details":{"cached_tokens":100}}}`,
 	}
 	var mu sync.Mutex
 	var bodies []string
@@ -141,13 +144,21 @@ func TestSandboxDesktopRunWorker(t *testing.T) {
 		turn.AIRequestID == "" {
 		t.Fatalf("acts turn = %+v, %v", turn, ok)
 	}
-	if len(bodies) != 5 {
+	if len(bodies) != 6 {
 		t.Fatalf("provider calls = %d", len(bodies))
 	}
-	for _, p := range paths {
-		if p != "/v1/messages" {
-			t.Fatalf("provider path = %s, want the native Messages API", p)
+	for i, p := range paths {
+		want := "/v1/messages"
+		if i == 5 {
+			want = "/v1/responses"
 		}
+		if p != want {
+			t.Fatalf("provider path %d = %s, want %s", i, p, want)
+		}
+	}
+	if b := bodies[5]; !strings.Contains(b, `"type":"computer"`) || !strings.Contains(b, `"store":false`) ||
+		!strings.Contains(b, `"name":"request_help"`) || !strings.Contains(b, `"type":"function"`) || !strings.Contains(b, `"instructions"`) {
+		t.Fatalf("openai request = %s", b)
 	}
 	first := bodies[0]
 	if !strings.Contains(first, `"type":"computer_toolset_20260801"`) || !strings.Contains(first, `"name":"request_help"`) ||
@@ -172,8 +183,9 @@ func TestSandboxDesktopRunWorker(t *testing.T) {
 	if o := store.outcomes["limit"]; o.ErrorCode != api.CodeSandboxDesktopRunStepLimit || o.Usage.Calls != 0 {
 		t.Fatalf("limit = %+v", o)
 	}
-	if o := store.outcomes["openai"]; o.ErrorCode != api.CodeSandboxDesktopRunIntegration || !strings.Contains(o.ErrorDetail, "openai") {
-		t.Fatalf("openai = %+v", o)
+	if turn, ok := store.turns["openai"]; !ok || !strings.Contains(string(turn.Content), `"call_id":"call_1"`) ||
+		!strings.Contains(string(turn.Content), `"encrypted_content":"e1"`) || turn.Usage.CacheReadTokens != 100 || turn.Usage.InputTokens != 800 {
+		t.Fatalf("openai turn = %+v, %v", turn, ok)
 	}
 	if o := store.outcomes["foreign"]; o.ErrorCode != api.CodeSandboxDesktopRunIntegration || o.Usage.Calls != 0 {
 		t.Fatalf("foreign = %+v", o)

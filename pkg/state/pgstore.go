@@ -1891,14 +1891,17 @@ func (s *PgStore) TouchKeyLastUsed(ctx context.Context, keyID string) error {
 // (status IN ('active','grace')) so the query is O(1) per account
 // in the common case. Used by create + rotate handlers to enforce
 // limits.KeysMax BEFORE minting a new key. Returns 0 for a fresh
-// account.
+// account. Keys bound to an organization that owns its resources are
+// left out: that organization's plan caps them (orgKeyCapProblem).
 //
 // Issue #189 / IAM-5.
 func (s *PgStore) CountAPIKeys(ctx context.Context, accountID string) (int, error) {
 	var n int
 	err := s.pool.QueryRow(ctx,
-		`select count(*) from api_keys
-		 where account_id = $1 and status in ('active','grace')`,
+		`select count(*) from api_keys k
+		 where k.account_id = $1 and k.status in ('active','grace')
+		   and not exists (select 1 from orgs o where o.id = k.org_id
+		     and not o.personal_org and o.resource_ownership_enabled)`,
 		accountID).Scan(&n)
 	if err != nil {
 		return 0, err
@@ -2837,8 +2840,10 @@ func createAppIfUnderQuotaTx(ctx context.Context, tx pgx.Tx, app App, limits api
 		return App{}, fmt.Errorf("state: lock account %s: %w", app.AccountID, err)
 	}
 
+	pendingMember := false
 	if app.AddToProject {
-		if err := validateProjectAppCreateTx(ctx, tx, app); err != nil {
+		var err error
+		if pendingMember, err = validateProjectAppCreateTx(ctx, tx, app); err != nil {
 			return App{}, err
 		}
 	}
@@ -3098,6 +3103,11 @@ func createAppIfUnderQuotaTx(ctx context.Context, tx pgx.Tx, app App, limits api
 			}); err != nil {
 				return App{}, fmt.Errorf("state: reserve sandbox run: %w", mapErr(err))
 			}
+		}
+	}
+	if pendingMember {
+		if err := insertPendingProjectMemberTx(ctx, tx, created, PendingMemberSourceCreate); err != nil {
+			return App{}, err
 		}
 	}
 	return created, nil
@@ -5464,6 +5474,24 @@ func (s *PgStore) deleteAppPermanentlyOnce(ctx context.Context, id string) error
 	}
 	if cutoverRefs != 0 {
 		return &AppPurgeBlockedError{Reason: AppPurgeBlockedManagedPostgresBinding, Count: cutoverRefs}
+	}
+	// An unfinished restore switch re-reads its rehearsal copy's pinned
+	// request when it fences admission. Purging the copy first would fail an
+	// accepted switch with restore_switch_plan_changed, so the copy waits.
+	// Locking the copy's runs first orders this count with CreateDatabaseSwitch,
+	// which key-share locks the run it names before inserting the switch.
+	if _, err := tx.Exec(ctx, `select 1 from api_sandbox_runs where sandbox_app_id = $1 for update`, id); err != nil {
+		return fmt.Errorf("state: lock app rehearsal runs: %w", err)
+	}
+	var rehearsalRefs int64
+	if err := tx.QueryRow(ctx,
+		`select count(*) from release_database_switches s
+		   join api_sandbox_runs r on r.id = s.rehearsal_run_id
+		  where r.sandbox_app_id = $1 and s.finished_at is null`, id).Scan(&rehearsalRefs); err != nil {
+		return fmt.Errorf("state: count restore switch rehearsal references: %w", err)
+	}
+	if rehearsalRefs != 0 {
+		return &AppPurgeBlockedError{Reason: AppPurgeBlockedRestoreSwitchRehearsal, Count: rehearsalRefs}
 	}
 	var exists int
 	if err := tx.QueryRow(ctx,
@@ -29108,8 +29136,15 @@ func mapErr(err error) error {
 			}
 			if pgErr.ConstraintName == "object_copy_source_fenced" || pgErr.ConstraintName == "object_bucket_default_fenced" || pgErr.ConstraintName == "object_bucket_encryption_fenced" || pgErr.ConstraintName == "object_fixed_multipart_admission_fenced" || pgErr.ConstraintName == "object_upload_route_encryption_fenced" || pgErr.ConstraintName == "object_url_capability_fenced" || pgErr.ConstraintName == "object_deletion_fenced" || pgErr.ConstraintName == "object_capacity_write_fenced" ||
 				pgErr.ConstraintName == "object_bucket_pending_write_fenced" || pgErr.ConstraintName == "object_write_key_fenced" || pgErr.ConstraintName == "object_bucket_account_cleanup_fenced" || pgErr.ConstraintName == "app_has_object_buckets" ||
-				pgErr.ConstraintName == "app_secret_managed_postgres_owner" || pgErr.ConstraintName == "org_has_managed_postgres_databases" || pgErr.ConstraintName == "org_has_object_buckets" || pgErr.ConstraintName == "org_has_queue_bindings" {
+				pgErr.ConstraintName == "app_secret_managed_postgres_owner" || pgErr.ConstraintName == "org_has_managed_postgres_databases" || pgErr.ConstraintName == "org_has_object_buckets" || pgErr.ConstraintName == "org_has_queue_bindings" || pgErr.ConstraintName == "org_has_apps" {
 				return ErrConflict
+			}
+			// A live app created in, moved into or restored into an
+			// organization being deleted: the organization takes no apps,
+			// as the quota admission answers. Not ErrConflict, which the
+			// create paths read as a taken slug.
+			if pgErr.ConstraintName == "app_org_deleted" {
+				return ErrOrgAppAdmissionUnavailable
 			}
 			// CHECK violations surface as ErrInvalidArgument ONLY
 			// for the constraints named in

@@ -35,7 +35,11 @@ test secret blocks the preview, use the owner entry flow described below.
 After verification, the deployment retains the exact check. Reopen it from
 a fresh MCP connection with `gregale_open_release`, the repo URL as `repo`,
 and the full `commit_sha`, even after the branch advances. The saved result
-includes the HTTP status and exact deployment ID. To enable future PR
+includes the HTTP status and exact deployment ID. A later check with
+`fresh_probe` does not replace it, so the CLI and the tool's `evidence`
+lines show both: `Verified at <time>: GET /ready returned HTTP 200 ...`
+for the saved proof and `Last checked at <time>: ... HTTP 500 ...` for the
+newest probe. To enable future PR
 previews, approve `--enable-repository-previews` separately while the
 approved commit is still the default branch head.
 
@@ -201,6 +205,81 @@ Open the current preview using its PR URL. To reopen evidence for one commit
 from a fresh MCP connection, use `gregale_open_release` with the GitHub
 repository URL as `repo` and the complete `commit_sha`. If several previews
 built that commit, choose the intended deployment from the returned matches.
+
+## Promote a verified repository preview
+
+Run `gregale promote`, pass the GitHub repository URL, or paste the exact
+private preview or review URL. If several verified attempts match, choose
+one by its commit and deployment. A pull request preview is ineligible.
+Use a default branch preview in a personal workspace with traffic controls.
+
+1. Check the repository, branch, commit and app. Gregale checks production
+   configuration separately. Enter any missing values in the private owner
+   form, then return to the review.
+2. Approve **Stage at 0% traffic**. Gregale builds the reviewed source with
+   production configuration and checks that new deployment directly.
+3. Choose **Review public activation**. Check the public URL, production
+   deployment and commit. Only the separate activation approval makes the
+   app public and routes 100% of production traffic to it.
+4. Check the attributed public response. If the check fails while this
+   release still controls routing, Gregale restores private visibility and
+   zero traffic. The CLI offers a separate review for future GitHub pushes.
+
+Use `gregale resume` for an accepted stage or activation in your recent
+reviews. To find it on the dashboard, choose **Resume a preview**, select the
+original deployment and choose **Resume production**. Discovery never
+replays activation. `gregale --json promote` inspects the next review without
+submitting or probing a deployment. Use the CLI or dashboard to approve.
+
+## Start or resume a private FastAPI preview
+
+Use `gregale_plan_first_git_preview` in hosted MCP to review a connected
+GitHub repository or open pull request. Pass `repository_url` for the
+default branch or `pull_request` for one PR. Show the owner the pinned
+commit, source directory, GET path, missing keys and quota before applying.
+Only after approval, use `gregale_continue_first_git_preview` with the
+reviewed `operation_id` and `apply: true`.
+
+After reconnecting, use `gregale_list_first_git_previews` with the optional
+`source` URL. Match the commit and deployment. Ask the owner to select one
+when multiple attempts match. Continue with just `operation_id` to verify the
+private response. An HTTP success counts only for the selected deployment.
+A newer GitHub head does not change the release you verified.
+
+```sh
+gregale start https://github.com/acme/api --source-root api --check-path /ready
+gregale resume
+gregale resume https://github.com/acme/api
+```
+
+The CLI asks before deploying. In JSON mode `start` returns the review.
+Use `gregale preview first run --resume OPERATION_ID --yes` after approval.
+With a URL, when `gregale --json resume URL` returns several `items` it exits
+nonzero and does no work on any of them. Choose an ID and run
+`gregale preview first run --resume OPERATION_ID` to check that deployment.
+
+### Pick up unfinished deploy work
+
+`gregale resume` without a URL lists every deploy you left in progress, newest
+first, with the command that continues each:
+
+- first Git previews not yet applied, verified, staged or activated;
+- releases still building, staged at 0% traffic, split or rolling out;
+- first deploys reviewed with `gregale start` on this machine and not yet
+  submitted.
+
+In a terminal, pick one and the CLI runs its next step, which still asks
+before it changes anything. Promotions are printed, never run. Scripts and
+agents use `gregale --json resume`; the list comes from `GET /v1/unfinished`,
+and `gregale_context` with `compact=true` returns it to MCP agents as
+`unfinished`, each item with the tool and arguments that continue it.
+Reading the list never wakes an app or starts a build.
+
+The personal workspace shows up to 20 recent reviews. Unsubmitted reviews
+expire after 15 minutes. Accepted operations remain resumable for another
+24 hours unless the preview closes earlier. Keep the operation ID if you
+need to find it after newer reviews push it off the list. A repository URL
+selects default branch reviews only. Use the exact PR URL for a pull request.
 
 ## Which app a pull request previews
 

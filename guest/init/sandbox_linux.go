@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -12,8 +13,6 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
@@ -69,11 +68,12 @@ func runSandboxGuest(log *slog.Logger) error {
 		}
 		cancel()
 	}
-	runner := execRunner{uid: sandboxUID, openPTY: openSandboxPTY, setSize: setAppTaskPTYSize}
+	runner := execRunner{uid: sandboxUID, openPTY: openSandboxPTY, setSize: setAppTaskPTYSize, startLimited: startLimitedSandboxCommand}
 	if os.Getpid() == 1 {
 		runner.reap = startSandboxReaper().wait
 	}
 	srv := newSandboxServer(sandboxWorkspace, sandboxHome, sandboxUID, runner, log)
+	defer srv.commands.closeServiceRestarts()
 	srv.workspaceArchiveExclude = archiveExclude
 	srv.docker.onVolume = volume
 	// A template's ready command gates the listener, so vmmd's wait for the
@@ -133,7 +133,11 @@ func startSandboxTemplate(srv *sandboxServer, runner sandboxRunner, log *slog.Lo
 		return false, err
 	}
 	if brokered {
-		if _, err := srv.egressTrust(sandboxproto.Request{EgressCA: trust.EgressCA, Env: trust.Env}); err != nil {
+		req := sandboxproto.Request{Op: sandboxproto.OpEgressTrust, EgressCA: trust.EgressCA, Env: trust.Env, DockerAuths: trust.DockerAuths}
+		if err := req.Validate(); err != nil {
+			return false, fmt.Errorf("%s: %w", sandboxEgressTrustBootRelativePath, err)
+		}
+		if _, err := srv.egressTrust(req); err != nil {
 			return false, err
 		}
 	}
@@ -197,8 +201,9 @@ func startSandboxReaper() *sandboxReaper {
 
 func (r *sandboxReaper) loop() {
 	for {
-		var status unix.WaitStatus
-		pid, err := unix.Wait4(-1, &status, 0, nil)
+		var status syscall.WaitStatus
+		var usage syscall.Rusage
+		pid, err := syscall.Wait4(-1, &status, 0, &usage)
 		if errors.Is(err, syscall.EINTR) {
 			continue
 		}
@@ -210,7 +215,7 @@ func (r *sandboxReaper) loop() {
 		if err != nil || pid <= 0 {
 			continue
 		}
-		r.deliver(pid, exitFromStatus(syscall.WaitStatus(status)))
+		r.deliver(pid, exitFromStatus(status, &usage))
 	}
 }
 

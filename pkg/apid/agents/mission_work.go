@@ -77,7 +77,8 @@ func missionWorkFor(inv rapInvocation) (kind string, units int, queue string) {
 		return agentstore.MissionWorkJob, len(args.Items), args.Queue
 	case toolRun:
 		return agentstore.MissionWorkRun, 1, ""
-	case toolTask:
+	case toolTask, toolListMCPTools, toolCallMCPTool:
+		// The MCP tools run the connection's generated Run task.
 		return agentstore.MissionWorkTask, 1, ""
 	case toolPipeline:
 		return agentstore.MissionWorkPipeline, 1, ""

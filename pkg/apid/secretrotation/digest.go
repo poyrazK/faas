@@ -137,10 +137,16 @@ func (d *Digest) owner(ctx context.Context, owner string, now time.Time) error {
 	return failed
 }
 
-// recipients is who gets owner's digest: the owners of the organization
-// whose resource account owner is, or else the account itself.
+// recipients is who gets owner's digest.
 func (d *Digest) recipients(ctx context.Context, owner string) ([]string, string, error) {
-	org, err := d.Store.OrgByID(ctx, owner)
+	return OwnerRecipients(ctx, d.Store, owner)
+}
+
+// OwnerRecipients is who gets an owner's account mail: the owners of the
+// organization whose resource account owner is, or else the account itself,
+// with the organization's slug. A deleting organization has none.
+func OwnerRecipients(ctx context.Context, store state.Store, owner string) ([]string, string, error) {
+	org, err := store.OrgByID(ctx, owner)
 	if errors.Is(err, state.ErrNotFound) || err == nil && org.Personal {
 		return []string{owner}, "", nil
 	}
@@ -150,7 +156,7 @@ func (d *Digest) recipients(ctx context.Context, owner string) ([]string, string
 	if org.DeletedPending || org.Status == state.OrgStatusDeletedPending {
 		return nil, "", nil
 	}
-	members, err := d.Store.ListOrgMembers(ctx, org.ID)
+	members, err := store.ListOrgMembers(ctx, org.ID)
 	if err != nil {
 		return nil, "", err
 	}

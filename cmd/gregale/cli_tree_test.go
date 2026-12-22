@@ -34,6 +34,8 @@ var cliTreeVerbs = []string{
 	"open", "fail", "move", "repair", "rebuild", "follow", "checkout", "request",
 	// `mcp server credentials declare` declares a credential consumers supply.
 	"declare",
+	// `ai dev` issues expiring AI credentials for development (ADR-20261217191000).
+	"dev",
 	// `bucket sign` mints a signed URL (ADR-20261106114500).
 	"sign",
 	// `org convert` turns an organization into its owner's personal account
@@ -66,13 +68,16 @@ var cliTreeReadNouns = []string{
 	"capabilities", "captures", "catalog", "channels", "codeowners", "completeness", "connections",
 	"controls", "costs", "coverage", "credits", "customers", "daily", "declarations", "deliveries",
 	"dependencies", "deployments", "diagnostics", "events", "evidence", "feedback", "forecast",
-	"guardrails", "impact", "inbox", "incidents", "insights", "issues", "keys", "links", "me", "metrics", "network",
+	"guardrails", "impact", "inbox", "incidents", "insights", "issues", "keys", "limits", "links", "me", "metrics", "network",
 	"occurrences", "outcomes", "overview", "parts", "pending", "policies", "prices", "priority",
 	"profiles", "progress", "provenance", "readiness", "receipt", "records", "releases", "report",
 	"results", "retention", "routes", "runs", "running", "sbom", "stats", "uptime", "steps", "storage",
 	"summary", "tables", "tags", "tasks", "executions", "milestones", "timeline", "teams", "tickets", "tokens", "traces", "types", "usage",
 	"users", "views", "signups", "statements", "switches", "recipes", "repos", "resumes", "state",
 	"stages", "regression",
+	// `ai studies` and `ai task-canaries` take their verb as an argument, as
+	// `ai routes` and `ai tokens` do (ADR-20261217222500, ADR-20261217234800).
+	"studies", "task-canaries",
 }
 
 // Rule 6: hyphens only inside these compound words.
@@ -86,7 +91,7 @@ var cliTreeCompoundWords = []string{
 	"grace-window", "payment-method", "server-key", "egress-overage",
 	"ack-sync", "billing-connection", "content-policy", "tag-limit", "customer-limit", "app-limit", "request-policy", "legal-hold",
 	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map",
-	"suspend-timeout", "app-wake", "captcha-channels",
+	"suspend-timeout", "app-wake", "captcha-channels", "task-canaries",
 }
 
 // cliTreeValueWord matches a word that is a value, not a verb: today's
@@ -232,6 +237,9 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"sandbox job rerun job --detach", "sandbox-jobs rerun job --detach"},
 		{"sandbox session checkout session owner/repo", "sandbox-sessions checkout session owner/repo"},
 		{"mcp server deploy", "mcp deploy"},
+		{"mcp server uptime get --app api", "mcp uptime --app api"},
+		{"mcp server uptime --app api", "mcp uptime --app api"},
+		{"mcp connection limits --self --json", "mcp connections limits --self --json"},
 		{"mcp client call tool", "mcp call tool"},
 		{"mcp serve", "mcp serve"},
 		{"open dashboard", "dashboard"},
@@ -400,6 +408,7 @@ func TestCliTreeSpelling(t *testing.T) {
 		{"preview show 12", "preview get 12"},
 		{"mcp serve --transport stdio", ""},
 		{"mcp doctor", "mcp server doctor"},
+		{"mcp uptime", "mcp server uptime get"},
 		{"mcp server readiness", "mcp readiness"}, // readiness sits directly under mcp (round 8)
 		{"dashboard list", ""},
 		{"run --image alpine", ""}, // a shortcut keeps its name

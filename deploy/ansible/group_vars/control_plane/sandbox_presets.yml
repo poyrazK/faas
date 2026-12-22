@@ -52,11 +52,11 @@ faas_sandbox_desktop: true
 # or later on schedd, agentd, meterd and vmmd.
 #
 # Typed credentials are brokered credentials too: apid refuses any
-# credentials (sandbox_unsupported) until FAAS_SANDBOX_CREDENTIALS=1, which
-# needs agentproxyd on the agent-run nodes and its own switch-on
-# (ADR-20261208174206). Neither is on in production, so type_secret stays off.
+# credentials (sandbox_unsupported) until FAAS_SANDBOX_CREDENTIALS=1
+# (faas_sandbox_credentials in sandbox_sessions.yml, ADR-20261208174206), so
+# type_secret renders on only with it.
 faas_agent_desktop_help: true
-faas_agent_desktop_type_secret: false
+faas_agent_desktop_type_secret: true
 
 # ADR-20261215080439 §10: hosted computer-use runs on desktop sessions, in two
 # steps because the control-plane play converges apid before agentd.
@@ -73,6 +73,12 @@ faas_agent_desktop_type_secret: false
 # with help status (agent_base.yml pin, #8920) staged on the agent-run nodes.
 faas_sandbox_desktop_run_workers: true
 faas_sandbox_desktop_runs: true
+# ADR-20261215080439 amendment 1: agentd runs a run turn's consecutive
+# screen-changing actions as one desktop_steps action and answers a turn that
+# ends with an action with the screen after it
+# (FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS). Renders on only while agentd's run
+# workers are on. Model A/B (amendment 2): ~28% fewer actions, no success loss.
+faas_sandbox_desktop_run_steps: true
 
 # Hosted repair (GitHub repair proposals and promotion repair patches on paid
 # accounts), each in a 360 s Ubuntu repair sandbox (pkg/apid/sandboxes/repair.go).

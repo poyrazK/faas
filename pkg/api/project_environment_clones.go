@@ -21,8 +21,18 @@ type ProjectEnvironmentCloneOperationResponse struct {
 	Revision           int64                                     `json:"revision"`
 	Resources          []ProjectEnvironmentCloneResourceResponse `json:"resources"`
 	ErrorCode          string                                    `json:"error_code,omitempty"`
+	ErrorDetail        *ProjectEnvironmentCloneErrorDetail       `json:"error_detail,omitempty"`
 	CreatedAt          string                                    `json:"created_at"`
 	UpdatedAt          string                                    `json:"updated_at"`
+}
+
+// ProjectEnvironmentCloneErrorDetail explains a named failure code: what
+// stopped the copy and, for a limit, the limit and the value it reached.
+type ProjectEnvironmentCloneErrorDetail struct {
+	Message  string `json:"message"`
+	Limit    int    `json:"limit,omitempty"`
+	Observed int    `json:"observed,omitempty"`
+	DocsURL  string `json:"docs_url,omitempty"`
 }
 
 type ProjectEnvironmentCloneResourceResponse struct {

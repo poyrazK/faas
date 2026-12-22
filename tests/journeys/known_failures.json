@@ -60,8 +60,23 @@
     "since": "2026-11-14"
   },
   {
-    "step": "TestDisposableCodeRuns/code_runs_enabled",
-    "bug": "code runs (`gregale run --runtime`, ADR-171) are off on production: FAAS_EXECUTION_API_ENABLED=0 until the run-lifecycle native qualification passes on a bare-metal host (vmmd run-release preflight) and ADR-171 is accepted",
-    "since": "2026-12-10"
+    "step": "TestAIModelComparisons/comparisons_enabled",
+    "bug": "model comparisons (ai_gateway_model_comparisons, ADR 20261217151500) are off for the e2e account on production; remove once the owner allows the flag for it",
+    "since": "2026-12-20"
+  },
+  {
+    "step": "TestAITaskStudies/task_studies_enabled",
+    "bug": "AI task studies (ai_gateway_task_outcomes, ADR 20261217151500) are off for the e2e account on production; remove once the owner allows the flag for it",
+    "since": "2026-12-20"
+  },
+  {
+    "step": "TestAIDevelopmentCredentials/development_enabled",
+    "bug": "AI development credentials (ai_gateway_dev_credentials_and_ci, ADR 20261217151500) are off for the e2e account on production; remove once the owner allows the flag for it",
+    "since": "2026-12-20"
+  },
+  {
+    "step": "TestAITaskCanaries/task_canaries_enabled",
+    "bug": "AI task canaries (ai_gateway_task_canaries, ADR 20261217151500) are off for the e2e account on production; remove once the owner allows the flag for it",
+    "since": "2026-12-20"
   }
 ]

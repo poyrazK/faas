@@ -35,6 +35,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agenttrial"
+	"github.com/onebox-faas/faas/pkg/aidev"
+	"github.com/onebox-faas/faas/pkg/aitasks"
 	"github.com/onebox-faas/faas/pkg/apid/background"
 	"github.com/onebox-faas/faas/pkg/apid/certexpiry"
 	"github.com/onebox-faas/faas/pkg/apid/consumersignup"
@@ -50,6 +53,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/livequeries"
 	"github.com/onebox-faas/faas/pkg/apid/managedpg"
@@ -859,6 +863,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		ctx = state.WithBackgroundWork(ctx)
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCronActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runJobPrefixLister(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretSyncLoop(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretSyncFailureNotices(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresChangesActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEventSubscriptionActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSafeProjectReleaseWorker(ctx) })
@@ -896,6 +902,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// ADR-20261209093623 amendment 1: customers below zero margin are
 		// recorded for the negative_margin_customers alert.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerMarginCheck(ctx) })
+		// ADR-20261220191127: customers' health scores and their events.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerHealthCheck(ctx) })
 		// ADR-061 amendment 1: a deleted shared organization's slug is
 		// released 30 days after deletion.
 		if purge, ok := srv.store.(state.DeletedOrgPurgeStore); ok {
@@ -1118,13 +1126,17 @@ func run(ctx context.Context, log *slog.Logger) error {
 			srv.logArchive = archiveClient
 			srv.analyticsArchive = archiveClient
 		}
-		reportLogArchiveEnabled(srv, archiveClient != nil)
+		reportLogArchiveEnabled(srv, archiveClient != nil &&
+			logArchiveBucketReachable(ctx, archiveClient, archiveCfg.Bucket, log))
+		// After the archive client is set: the attacher reads it once.
+		startRuntimeIssueEvidence(ctx, srv, log)
 		startFeatureFlagAutoAdvancer(ctx, srv, log)
 		startFeatureFlagLifecycleReconciler(ctx, srv, log)
 		startFlagExperimentReconciler(ctx, srv, log) // ADR 20261115163113
 		startCohortRefresher(ctx, srv, log)          // ADR 20261119102741
 		startAnalyticsArchiver(ctx, srv)             // ADR 20261208165344
 		startPlatformFlagRamps(ctx, srv, log)        // ADR 20261021080640
+		startTenantPlanChangeWorker(ctx, srv, log)   // ADR 20261219084814
 		srv.startIssuesMaintenance(ctx)
 		srv.startIssueTrackerAutoSync(ctx)
 		srv.startIssueTrackerReminders(ctx)
@@ -1963,7 +1975,18 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return fmt.Errorf("apid live queries configuration: %w", err)
 	}
 	srv.configureAgents(deps.pool)
+	if deps.pool != nil {
+		srv.outboundAI.Development = aidev.New(deps.pool)
+		srv.outboundAI.Tasks = aitasks.New(deps.pool)
+		srv.outboundAI.Trials = agenttrial.Store{Pool: deps.pool}
+		srv.outboundAI.Rollouts = aitasks.NewRollouts(deps.pool, deps.getenv("FAAS_AI_AGENT_CHECK_POLICIES"))
+	}
 	srv.agentAPI.WebSearchEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_WEB_SEARCH")) == "1"
+	presetTools, err := agents.ParsePresetDefaultTools(deps.getenv("FAAS_AGENT_PRESET_DEFAULT_TOOLS"))
+	if err != nil {
+		return fmt.Errorf("apid agents: %w", err)
+	}
+	srv.agentAPI.PresetDefaultTools = presetTools
 	if err := srv.configureSandboxes(deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid sandbox sessions: %w", err)
 	}
@@ -2100,6 +2123,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// (ADR-20261122132055 §8 amendment 2), and only records while that is off.
 	if b := srv.sandboxStorageBilling; b != nil {
 		b.Sink, _ = srv.billingProvider.(billing.SandboxStorageLineItemSink)
+		go background.Staggered(ctx, background.StartSpread, func() { b.Run(ctx) })
+	}
+	if b := srv.sandboxDedicatedEgressBilling; b != nil {
 		go background.Staggered(ctx, background.StartSpread, func() { b.Run(ctx) })
 	}
 
@@ -2639,6 +2665,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	go srv.runRouteProbeWorker(ctx)
 	if srv.sandboxAPI != nil {
 		go srv.sandboxAPI.RunJobs(ctx)
+		// ADR-20261218142233 §4: the sandbox tool publish pipeline; it
+		// returns at once while FAAS_SANDBOX_TOOLS is off.
+		go srv.sandboxAPI.RunTools(ctx)
+		go srv.sandboxAPI.RunToolCalls(ctx)
 	}
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)
 	go srv.runWorkflowReadinessReminderWorker(ctx)
@@ -2919,7 +2949,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	tracing := receivers.TracingReleased(srv.tracingReleased)
 	spans := spansIngest{limiter: spansLimiter, tracing: tracing, sessions: sessions, agents: srv.agentRequestsForGateways(),
 		consumers: srv.oauthConsumersForGateways(), upgrades: &srv.consumerSignup, credentialLinks: &srv.consumerCreds, links: &srv.consumerSignup,
-		accountTools: &srv.consumerSignup, sandboxResumer: srv.sandboxResumerForGateways()}
+		accountTools: &srv.consumerSignup, sandboxResumer: srv.sandboxResumerForGateways(), tenantUpgrades: &srv.tenantPlans}
 	// ADR-958: one in-guest span ingester shared by both SpansWriter listeners.
 	// Its flush loop writes back through WriteSpansSummary so guest spans share
 	// that path's validation, rate cap and outcome metrics.
@@ -3831,6 +3861,9 @@ type spansIngest struct {
 	// upgrades mints consumers' upgrade links for gateways' plan-limit
 	// refusals (ADR-20261124094745).
 	upgrades receivers.UpgradeLinks
+	// tenantUpgrades mints platform tenants' plan page links
+	// (ADR-20261219084814 §5).
+	tenantUpgrades receivers.TenantUpgradeLinks
 	// credentialLinks mints consumer credential page links (ADR-20261206150000).
 	credentialLinks receivers.CredentialLinks
 	// links links gateways' OAuth callers to key consumers

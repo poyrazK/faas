@@ -15,8 +15,8 @@ import (
 // Run approvals (ADR-20261027090016 amendment 2). outboundd writes the
 // requests; apid lists them and writes the seller's decision, once.
 
-// ErrApprovalClosed refuses a decision on an approval that already has one
-// or has expired.
+// ErrApprovalClosed refuses a decision after expiry, release, cancellation,
+// run completion or another reviewer's decision.
 var ErrApprovalClosed = errors.New("agents: approval already decided or expired")
 
 // runApprovalsMax bounds one listing: a run holds at most
@@ -31,6 +31,7 @@ type Approval struct {
 	Decision, Note                    string
 	CreatedAt, ExpiresAt              time.Time
 	DecidedAt                         *time.Time
+	Closed                            bool
 }
 
 // State is the approval's state at now.
@@ -42,6 +43,8 @@ func (a Approval) State(now time.Time) string {
 		return api.AgentRunApprovalDenied
 	case !now.Before(a.ExpiresAt):
 		return api.AgentRunApprovalExpired
+	case a.Closed:
+		return api.AgentRunApprovalClosed
 	}
 	return api.AgentRunApprovalPending
 }
@@ -98,7 +101,7 @@ func (s *Store) DecideRunApproval(ctx context.Context, accountID, runID, approva
 
 func approvalFrom(r sqlc.GetAgentRunApprovalRow) Approval {
 	a := Approval{ID: r.ID, RunID: r.RunID, Tool: r.Tool, ArgumentsSHA256: r.ArgumentsSha256, ArgumentsSummary: r.ArgumentsSummary,
-		Decision: r.Decision, Note: r.Note, CreatedAt: r.CreatedAt.Time, ExpiresAt: r.ExpiresAt.Time}
+		Decision: r.Decision, Note: r.Note, CreatedAt: r.CreatedAt.Time, ExpiresAt: r.ExpiresAt.Time, Closed: r.Closed}
 	if r.DecidedAt.Valid {
 		t := r.DecidedAt.Time
 		a.DecidedAt = &t

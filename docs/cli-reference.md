@@ -16,7 +16,9 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 
 | Command | What it does |
 |---|---|
-| [`start`](#start) | Get your first app live with a few guided prompts |
+| [`start`](#start) | Deploy a directory or review a private GitHub preview |
+| [`resume`](#resume) | List unfinished deploy work, or recover a GitHub preview, production stage or public activation |
+| [`promote`](#promote) | Stage and activate a verified GitHub repository preview |
 | [`menu`](#menu) | Choose a common task and open its guided command |
 | [`init`](#init) | Scaffold a project from a built-in template |
 | [`deploy`](#deploy) | Deploy an app, function, or project |
@@ -51,6 +53,8 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`secret-group`](#secret-group) | Share sealed values across projects and apps |
 | [`domain`](#domain) | Manage custom domains |
 | [`edge`](#edge) | Manage edge rules, rule lists, caching and CORS |
+| [`api`](#api) | Manage your API: routes, OpenAPI spec, consumers and tenants |
+| [`flag`](#flag) | Roll out feature flags to selected customers |
 | [`postgres`](#postgres) | Create, attach and restore managed PostgreSQL databases |
 | [`redis`](#redis) | Create and bind Redis-compatible caches (Valkey) |
 | [`bucket`](#bucket) | Manage object storage buckets |
@@ -64,6 +68,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`webhook`](#webhook) | Register webhooks and deliver events to them |
 | [`metric`](#metric) | Show app metrics, request breakdowns and the service map |
 | [`debug`](#debug) | Inspect requests, traces, issues, profiles and regressions |
+| [`insight`](#insight) | Count product events, funnels and retention, by flag variant |
 | [`audit`](#audit) | Search your account&#39;s audit log |
 | [`alert`](#alert) | Manage alert rules, channels, incidents, SLOs and checks |
 | [`mcp`](#mcp) | Connect agents, host MCP servers, or call MCP tools |
@@ -76,12 +81,14 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 
 ## start
 
-Get your first app live with a few guided prompts
+Deploy a directory or review a private GitHub preview
 
-`gregale start [path] [--name <SLUG>] [--resume <RUN_ID>] [--yes] [--check-path <PATH>]`
+`gregale start [path] [--source-root <DIR>] [--start-command <CMD>] [--name <SLUG>] [--resume <RUN_ID>] [--yes] [--check-path <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--source-root <DIR>` | App directory within the GitHub repository |  |
+| `--start-command <CMD>` | Start command to pin when the repository has none Gregale can trust |  |
 | `--name <SLUG>` | review a new app from one unlinked HTTP source directory |  |
 | `--resume <RUN_ID>` | continue the reviewed first deploy |  |
 | `--yes` | apply the reviewed run or retry its unchanged submission |  |
@@ -92,8 +99,43 @@ Examples:
 ```sh
 gregale start
 gregale start ./my-api
+gregale start https://github.com/acme/api
+gregale start https://github.com/acme/api/pull/42 --source-root api
 gregale --non-interactive --json start ./my-api --name my-api
 gregale --non-interactive --json start --resume RUN_ID --yes
+```
+
+
+## resume
+
+List unfinished deploy work, or recover a GitHub preview, production stage or public activation
+
+`gregale resume [GITHUB_URL]`
+
+Without a URL, lists every deploy left in progress (first Git previews, releases still building, staged or rolling out, and first deploys reviewed on this machine) with the command that continues each. In a terminal, pick one to continue; promotions are printed, never run.
+
+Examples:
+
+```sh
+gregale resume
+gregale --json resume
+gregale resume https://github.com/acme/api
+gregale --json resume https://github.com/acme/api/pull/42
+```
+
+
+## promote
+
+Stage and activate a verified GitHub repository preview
+
+`gregale promote [URL]`
+
+Examples:
+
+```sh
+gregale promote
+gregale promote https://github.com/acme/api
+gregale --json promote
 ```
 
 
@@ -143,7 +185,7 @@ gregale init --agents --name my-api
 
 Deploy an app, function, or project
 
-`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--local-images] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--first-deploy-target <ID|new>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--event-fixtures <PATH>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--max-event-loss <N>] [--postgres-capacity] [--postgres-pool-max <N>] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
+`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--local-images] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--adopt] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--first-deploy-target <ID|new>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--event-fixtures <PATH>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--max-event-loss <N>] [--postgres-capacity] [--postgres-pool-max <N>] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
 
 Source defaults to committed HEAD when origin exists; otherwise local files. Use --source=worktree to include local changes.
 
@@ -215,6 +257,7 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--persist-exclude` | save --exclude slugs for future project deploys |  |
 | `--project-slug <SLUG>` | kebab slug for the project (one-key provision) |  |
 | `--prefix <PREFIX>` | name new project apps &lt;prefix&gt;&lt;service&gt; (overrides x-gregale-slug-prefix) |  |
+| `--adopt` | move your standalone apps named like new services into the project (they keep URLs, domains, secrets and history) |  |
 | `--rollout <MODE>` | how this release reaches traffic: safe (adaptive canary with rollback; waits for 100%), fast (5% -&gt; 50% -&gt; 100%) or immediate; default: the app release policy | one of `safe` · `fast` · `immediate` |
 | `--override-freeze <REASON>` | release to production during a deploy freeze; the reason is audited |  |
 | `--at <WHEN>` | build now and start the production rollout at this time: +2h, 02:00, &#34;2026-10-22 02:00&#34; (local) or RFC 3339; freezes are checked then |  |
@@ -881,7 +924,7 @@ gregale release rollback --app my-api --from-comparison COMPARISON_ID
 
 ### rollback protect
 
-Retain a production revision and its signed layers for up to seven days
+Keep a production revision and its signed layers for up to 7 days
 
 `gregale rollback protect [<slug>] [--app <SLUG>] --to <deployment_id|vN> [--ttl <duration>] [--json]`
 
@@ -970,7 +1013,7 @@ For a code rollback, use --operation with the rollback UUID. For a database roll
 
 ### rollback cancel
 
-Cancel a pending checked app rollback, including a partial traffic split
+Cancel a pending checked rollback, including a partial traffic split
 
 `gregale rollback cancel <slug> --operation <UUID> [--json]`
 
@@ -1108,7 +1151,7 @@ gregale add postgres --database orders --app checkout --scope staging --with-mig
 
 Provision or attach object storage and inject sealed S3 settings
 
-`gregale add bucket [--app <APP>] [--env <SCOPE>] [--scope <SCOPE>] [--region <REGION>] [--object-lock] [--public] [--serve-at <PATH>] [--permission <MODE>] [--label <LABEL>] [--prefix <PREFIX>] [--key-prefix <KEYS/>] [--keyless] [--wait-timeout <DURATION>] <name>`
+`gregale add bucket [--app <APP>] [--env <SCOPE>] [--scope <SCOPE>] [--region <REGION>] [--object-lock] [--versioning] [--public] [--serve-at <PATH>] [--permission <MODE>] [--label <LABEL>] [--prefix <PREFIX>] [--key-prefix <KEYS/>] [--keyless] [--wait-timeout <DURATION>] <name>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -1117,6 +1160,7 @@ Provision or attach object storage and inject sealed S3 settings
 | `--scope <SCOPE>` | environment scope (alias for --env) |  |
 | `--region <REGION>` | object-storage region |  |
 | `--object-lock` | create the bucket with Object Lock (permanent; keeps every version) |  |
+| `--versioning` | create the bucket versioned (permanent; keeps every version) |  |
 | `--public` | serve objects publicly from the app host |  |
 | `--serve-at <PATH>` | public mount path |  |
 | `--permission <MODE>` | compute binding permission | one of `read` · `write` · `read_write` |
@@ -1128,7 +1172,7 @@ Provision or attach object storage and inject sealed S3 settings
 
 ### add redis
 
-Declare a Redis-compatible cache in gregale.yaml and bind it to the app
+Declare a Redis-compatible cache in gregale.yaml and bind it
 
 `gregale add redis [--app <APP>] [--environment-key <KEY>] [--memory <MB>] [--eviction-policy <POLICY>] [--idle-timeout <SECONDS>] [--no-save] [--dry-run] [name]`
 
@@ -1513,7 +1557,7 @@ gregale release logs v42 --app my-api
 
 ### release wait
 
-Wait for deployment readiness, rollout, or exact production verification
+Wait for readiness, rollout, or exact production verification
 
 `gregale release wait [--app <SLUG>] [--for <CONDITION>] [--attempt <ID>] [--rollout] [--progress] [--timeout <SECONDS|DURATION>] <id|vN|latest>`
 
@@ -1699,7 +1743,7 @@ gregale release diagnose --app my-api --from-promotion ATTEMPT_ID
 
 ### release repair
 
-Reproduce a production failure locally or validate a hosted repair patch
+Reproduce a production failure locally or validate a repair patch
 
 `gregale release repair [--app <SLUG>] [--from-promotion <ATTEMPT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--path <PATH>] [--source <PATH>] [--fetch] [--env-file <PATH>] [--check-fix] [--patch <FILE>] [--patch-run <ID>] [--revalidate] [--propose] [--fixture <FILE>]`
 
@@ -2025,13 +2069,13 @@ With --operation UUID in place of a switch ID, it reads a rollback operation, as
 
 #### release rollback target
 
-List production rollback targets, health evidence, protection and blockers
+List rollback targets with health evidence, protection and blockers
 
 `gregale release rollback target <list>`
 
 ##### release rollback target list
 
-List production rollback targets, health evidence, protection and blockers
+List rollback targets with health evidence, protection and blockers
 
 `gregale release rollback target list [<slug>] [--app <SLUG>] [--cursor <TOKEN>] [--before-revision <N>] [--json]`
 
@@ -2050,7 +2094,7 @@ gregale release rollback target list my-api
 
 #### release rollback protect
 
-Retain a production revision and its signed layers for up to seven days
+Keep a production revision and its signed layers for up to 7 days
 
 `gregale release rollback protect [<slug>] [--app <SLUG>] --to <deployment_id|vN> [--ttl <duration>] [--json]`
 
@@ -2139,7 +2183,7 @@ For a code rollback, use --operation with the rollback UUID. For a database roll
 
 #### release rollback cancel
 
-Cancel a pending checked app rollback, including a partial traffic split
+Cancel a pending checked rollback, including a partial traffic split
 
 `gregale release rollback cancel <slug> --operation <UUID> [--json]`
 
@@ -2518,9 +2562,27 @@ gregale release open https://github.com/owner/repo/pull/42
 gregale release open RELEASE_URL --rebuild REBUILD_ID --watch
 ```
 
+### release stop
+
+Stop serving a standalone app&#39;s non-production scope
+
+`gregale release stop --env <SCOPE> [--scope <SCOPE>] [--yes] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | the scope to stop (staging, qa, ...) | required |
+| `--scope <SCOPE>` | alias for --env |  |
+| `--yes` | confirm the stop |  |
+
+Examples:
+
+```sh
+gregale release stop my-api --env staging
+```
+
 ### release rebuild
 
-Review, apply or resume a zero-traffic rebuild of an exact GitHub deployment
+Review, apply or resume a GitHub rebuild without routing traffic
 
 `gregale release rebuild [--cache <reuse|bypass>] [--rebuild <ID>] [--apply] [--follow] [--timeout <DURATION>] <deployment-id>`
 
@@ -2582,13 +2644,14 @@ Manage pull-request preview environments
 
 ### preview first
 
-Review and verify the first private preview of a GitHub repository or pull request
+Review and verify the first private preview of a GitHub repo or PR
 
-`gregale preview first [run] [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
+`gregale preview first [run] [--source-root <DIR>] [--start-command <CMD>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--source-root <DIR>` | repository-relative FastAPI root |  |
+| `--source-root <DIR>` | repository-relative app directory |  |
+| `--start-command <CMD>` | start command to pin when the repository has none Gregale can trust |  |
 | `--check-path <PATH>` | application GET path to verify |  |
 | `--resume <OPERATION_ID>` | operation ID from the review |  |
 | `--yes` | submit the reviewed preview, production stage, or activation |  |
@@ -2617,13 +2680,14 @@ gregale preview first run --resume OPERATION_ID --activate-production --activati
 
 #### preview first run
 
-Review and verify the first private preview of a GitHub repository or pull request
+Review and verify the first private preview of a GitHub repo or PR
 
-`gregale preview first run [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
+`gregale preview first run [--source-root <DIR>] [--start-command <CMD>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--source-root <DIR>` | repository-relative FastAPI root |  |
+| `--source-root <DIR>` | repository-relative app directory |  |
+| `--start-command <CMD>` | start command to pin when the repository has none Gregale can trust |  |
 | `--check-path <PATH>` | application GET path to verify |  |
 | `--resume <OPERATION_ID>` | operation ID from the review |  |
 | `--yes` | submit the reviewed preview, production stage, or activation |  |
@@ -2756,7 +2820,7 @@ Register a pushed fix using its failed release link and --fix-commit. Open the t
 
 #### preview fix verify
 
-Compare recorded HTTP checks, browser checks, or builds for a failed preview and its fix
+Compare recorded checks or builds for a failed preview and its fix
 
 `gregale preview fix verify [--failed-deployment <UUID>] [--failed-browser-check <UUID>] [--fix-commit <SHA>] [--fix-deployment <UUID>] [--fix-browser-check <UUID>] [--wait] [--wait-for-fix] [--timeout <SECONDS|DURATION>] <preview-slug-or-review-url>`
 
@@ -3059,7 +3123,7 @@ Check an application response from the exact PR preview head
 
 ### preview checkout
 
-Prepare a repair checkout for a recorded PR preview release or browser run
+Prepare a repair checkout for a PR preview release or browser run
 
 `gregale preview checkout --path <PATH> [--source <PATH>] [--fetch] [--reproduce] [--env-file <PATH>] [--browser-check <UUID>] [--check-fix] [--workload <APP>] <release-url-or-preview-slug>`
 
@@ -3328,7 +3392,7 @@ Same as `app restart --project &lt;project&gt;`; takes the same flags.
 
 ### project move
 
-Move a project and its apps into another organization, in your signed-in browser
+Move a project and its apps to another organization, in a browser
 
 `gregale project move --to-org <ORG> [--from-org <ORG>] <project>`
 
@@ -4030,7 +4094,7 @@ Purging cannot be undone. Delete the app&#39;s object storage buckets first.
 
 ### app move
 
-Move an app that is not in a project into another organization, in your signed-in browser
+Move an app outside any project to another organization, in a browser
 
 `gregale app move --to-org <ORG> [--from-org <ORG>] <slug>`
 
@@ -4895,7 +4959,7 @@ Run code in disposable sandboxes and inspect past runs
 
 ### sandbox sdk
 
-List or download the sandbox SDK packages (E2B clients and framework adapters)
+List or download the sandbox SDK packages (E2B clients, adapters)
 
 #### sandbox sdk list
 
@@ -5442,7 +5506,7 @@ With --plain the pairs stay readable; a value that looks like a credential stops
 
 ### env import
 
-Import secrets from Doppler, 1Password, AWS Secrets Manager or Vault, sealed
+Import sealed secrets from Doppler, 1Password, AWS or Vault
 
 `gregale env import [--app <slug>] [--env <SCOPE>] [--project-env <PROJECT/ENV>] [--secret-group <NAME>] [--org <ORG>] [--overwrite] [--only <KEYS>] [--prefix <PREFIX>] [--skip-invalid] [--key <NAME>] [--restart] [--dry-run] <source>`
 
@@ -6144,7 +6208,7 @@ gregale edge rule emergency disable GM-0001 --app my-api
 
 ##### edge rule emergency enable
 
-Let an excluded Gregale WAF emergency rule check the app&#39;s requests again
+Let an excluded WAF emergency rule check the app&#39;s requests again
 
 `gregale edge rule emergency enable [--app <slug>] <GM-NNNN>`
 
@@ -6800,6 +6864,1035 @@ Show per-app default CORS + active rules (defaults to linked context)
 `gregale edge cors get [<slug>]`
 
 
+## api
+
+Manage your API: routes, OpenAPI spec, consumers and tenants
+
+`gregale api [<subcommand>]`
+
+### api consumer
+
+Issue keys to your API&#39;s consumers and meter their requests
+
+Examples:
+
+```sh
+gregale api consumer create my-api --external-ref customer-42 --name "Customer 42"
+gregale api consumer key create my-api CONSUMER_ID --name production --scopes read,write
+```
+
+#### api consumer key
+
+create · revoke
+
+`gregale api consumer key <create|revoke>`
+
+##### api consumer key create
+
+Issue a consumer API key (secret shown once)
+
+`gregale api consumer key create --name <TEXT> [--scopes <LIST>] [--expires <RFC3339>] <slug> <consumer-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--name <TEXT>` | key display name | required |
+| `--scopes <LIST>` | comma-separated scopes: read, write, admin (default write) |  |
+| `--expires <RFC3339>` | key expiry |  |
+
+##### api consumer key revoke
+
+Revoke one consumer API key
+
+`gregale api consumer key revoke [--yes] <slug> <consumer-id> <key-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | accepted for scripts; revoke does not prompt |  |
+
+#### api consumer list
+
+List an app&#39;s API consumers
+
+`gregale api consumer list [--env <ENV>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <ENV>` | project environment whose consumers to list; omitted is production (also --environment) |  |
+
+#### api consumer create
+
+Register an API consumer
+
+`gregale api consumer create --external-ref <REF> --name <TEXT> [--env <ENV>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--external-ref <REF>` | stable consumer reference | required |
+| `--name <TEXT>` | consumer display name | required |
+| `--env <ENV>` | project environment whose consumers to create it in; trials are production&#39;s; omitted is production (also --environment) |  |
+
+#### api consumer get
+
+Show one API consumer
+
+`gregale api consumer get <slug> <consumer-id>`
+
+#### api consumer revoke
+
+Revoke an API consumer; its keys stop authenticating
+
+`gregale api consumer revoke [--yes] <slug> <consumer-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | accepted for scripts; revoke does not prompt |  |
+
+#### api consumer keys
+
+List a consumer&#39;s API keys
+
+`gregale api consumer keys <slug> <consumer-id>`
+
+### api tenant
+
+Manage one customer across app consumers and tenant hostnames
+
+#### api tenant consumer
+
+Attach an existing app consumer
+
+`gregale api tenant consumer <link>`
+
+##### api tenant consumer link
+
+Attach an existing app consumer
+
+`gregale api tenant consumer link --id <UUID> --consumer-id <UUID>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--id <UUID>` | platform tenant UUID | required |
+| `--consumer-id <UUID>` | existing app consumer UUID | required |
+
+#### api tenant list
+
+List platform customers
+
+`gregale api tenant list [--limit <N>] [--offset <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | page size (1..100) |  |
+| `--offset <N>` | page offset |  |
+
+#### api tenant create
+
+Register a customer by external reference
+
+`gregale api tenant create --external-ref <REF> --name <TEXT>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--external-ref <REF>` | stable customer reference | required |
+| `--name <TEXT>` | customer display name | required |
+
+#### api tenant get
+
+Show linked consumers and surfaces
+
+`gregale api tenant get --id <UUID>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--id <UUID>` | platform tenant UUID | required |
+
+#### api tenant suspend
+
+Stop linked credentials and hostnames
+
+`gregale api tenant suspend --id <UUID>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--id <UUID>` | platform tenant UUID | required |
+
+#### api tenant resume
+
+Restore linked credentials and hostnames
+
+`gregale api tenant resume --id <UUID>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--id <UUID>` | platform tenant UUID | required |
+
+
+## flag
+
+Roll out feature flags to selected customers
+
+`gregale flag [<subcommand>] [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+Examples:
+
+```sh
+gregale flag create new-export --project exports
+gregale flag rollout set new-export 10 --project exports
+gregale flag rule create new-export --id pilot --group pilot-customers --project exports
+gregale flag rule create new-export --id eu-pro --attr country=DE,FR --attr plan=pro --project exports
+gregale flag kill set new-export --project exports
+gregale flag stale list --project exports
+```
+
+### flag init
+
+Create a first flag and print the code that checks it
+
+`gregale flag init [--project <slug>] [--env <slug>] [--lang <LANG>] [--no-create] [<key>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--lang <LANG>` | node, python or go (default: detected from package.json, go.mod, pyproject.toml or requirements.txt) |  |
+| `--no-create` | only print the code; create no flag |  |
+
+Examples:
+
+```sh
+gregale flag init
+gregale flag init new-export --lang python
+```
+
+### flag enable
+
+Enable a flag
+
+`gregale flag enable [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag disable
+
+Disable a flag (a boolean flag&#39;s default becomes false)
+
+`gregale flag disable [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag rollout
+
+Roll a flag out to a share of customers, at once or in stages
+
+#### flag rollout set
+
+Roll a flag out to a share of customers, at once or in stages
+
+`gregale flag rollout set [--project <slug>] [--env <slug>] [--stages <PCTS>] [--every <DURATION>] [--metric <EVENT>] [--max-decrease <N>] [--min-units <N>] [--min-requests <N>] [--max-error-rate <PCT>] [--max-p95 <DURATION>] <key> <percent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--stages <PCTS>` | staged rollout percentages ending at 100, e.g. 5,25,50,100 (&lt;percent&gt; is the current stage); none drops the plan |  |
+| `--every <DURATION>` | advance a stage on its own after this healthy window, 1m to 168h (default: manual, gregale flag promote) |  |
+| `--metric <EVENT>` | track() event a stage may not make worse: a clear drop rolls the stage back |  |
+| `--max-decrease <N>` | conversion points the metric may drop (default 1) |  |
+| `--min-units <N>` | customers each group needs before the metric decides (default 100) |  |
+| `--min-requests <N>` | flag-using requests a stage needs before it advances (default 100) |  |
+| `--max-error-rate <PCT>` | highest 5xx rate a stage may show, percent (default 1) |  |
+| `--max-p95 <DURATION>` | highest p95 latency a stage may show (default 2s) |  |
+
+Examples:
+
+```sh
+gregale flag rollout set new-export 10
+gregale flag rollout set new-export 5 --stages 5,25,50,100 --every 1h --metric checkout --max-decrease 1
+```
+
+0 removes the rollout. With --stages, &lt;percent&gt; is the current stage.
+
+### flag rule
+
+create · delete
+
+#### flag rule create
+
+Add a targeting rule before the percentage rollout
+
+`gregale flag rule create [--project <slug>] [--env <slug>] --id <ID> [--customer <CUSTOMER>] [--group <NAME>] [--attr <COND>] [--percent <number>] [--value <value>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--id <ID>` | rule ID | required |
+| `--customer <CUSTOMER>` | platform customer: UUID or ref:EXTERNAL_REF (repeatable) |  |
+| `--group <NAME>` | customer group |  |
+| `--attr <COND>` | attribute condition: NAME=V1,V2 (in), NAME!=V1,V2 (not in), NAME$=SUFFIX (ends with); NAME is country, ua_family, cohort, tenant_plan or an app attribute (repeatable) |  |
+| `--percent <number>` | percentage of matching customers |  |
+| `--value <value>` | value served (default true, or weighted variants) |  |
+
+#### flag rule delete
+
+Remove a targeting rule
+
+`gregale flag rule delete [--project <slug>] [--env <slug>] --id <ID> <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--id <ID>` | rule ID | required |
+
+### flag kill
+
+Serve the code fallback for a flag from the next request
+
+#### flag kill set
+
+Serve the code fallback for a flag from the next request
+
+`gregale flag kill set [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag kill unset
+
+Revive a killed flag
+
+`gregale flag kill unset [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag edge
+
+set · delete · list
+
+#### flag edge set
+
+Serve a variant flag&#39;s variant at the edge by rewriting a path
+
+`gregale flag edge set [--project <slug>] [--env <slug>] --path <path> --variant <variant> --rewrite <path> <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--path <path>` | routed path: /page, or /prefix/* for a subtree | required |
+| `--variant <variant>` | the variant this rewrite serves | required |
+| `--rewrite <path>` | the path the variant serves instead | required |
+
+#### flag edge delete
+
+Stop routing a flag at the edge (one path, or every path)
+
+`gregale flag edge delete [--project <slug>] [--env <slug>] [--path <path>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--path <path>` | the routed path to remove |  |
+
+#### flag edge list
+
+List the paths flags route at the edge
+
+`gregale flag edge list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag stale
+
+List flags that are expired, stale, unused or without an owner
+
+`gregale flag stale [list] [--project <slug>] [--env <slug>] [--all]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--all` | list every flag |  |
+
+#### flag stale list
+
+List flags that are expired, stale, unused or without an owner
+
+`gregale flag stale list [--project <slug>] [--env <slug>] [--all]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--all` | list every flag |  |
+
+### flag notify
+
+get · set · clear
+
+#### flag notify get
+
+Show the environment&#39;s flag notification channels
+
+`gregale flag notify get [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag notify set
+
+Send the environment&#39;s flag notifications to these channels
+
+`gregale flag notify set [--project <slug>] [--env <slug>] --channel <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--channel <id>` | notification channel ID (repeatable; gregale alert channel list) | required |
+
+#### flag notify clear
+
+Turn the environment&#39;s flag notifications off
+
+`gregale flag notify clear [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag experiment
+
+list · create · get · start · stop · promote · delete · result · layer · holdout
+
+#### flag experiment list
+
+List the environment&#39;s experiments
+
+`gregale flag experiment list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiment create
+
+Create an experiment on a variant flag&#39;s weighted rule
+
+`gregale flag experiment create [--project <slug>] [--env <slug>] --flag <KEY> --rule <ID> --control <VARIANT> [--metric <EVENT>] [--metric-kind <KIND>] [--unit <UNIT>] [--layer <KEY>] [--traffic <PERCENT>] [--allocation <MODE>] [--denominator-event <EVENT>] [--percentile <N>] [--step <EVENT>]... [--window <DURATION>] [--return-event <EVENT>] [--period <PERIOD>] [--period-number <N>] [--no-cuped] [--mixing-lift <N>] [--max-error-increase <N>] [--max-slow-increase <N>] [--max-ai-cost-increase <PCT>] [--no-guardrails] [--start] [--notify <id>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--flag <KEY>` | the variant flag | required |
+| `--rule <ID>` | the flag&#39;s weighted rule ID | required |
+| `--control <VARIANT>` | the baseline variant | required |
+| `--metric <EVENT>` | the metric event name (conversion, mean) |  |
+| `--metric-kind <KIND>` | conversion (default), mean (mean event value per customer), funnel, retention, ratio, percentile or ai_cost (mean AI cost per customer, lower is better; preview) |  |
+| `--unit <UNIT>` | customer (default) or subject: end users of a rule with rollout_unit subject |  |
+| `--layer <KEY>` | exclusive layer the experiment joins |  |
+| `--traffic <PERCENT>` | percent of the layer the experiment holds |  |
+| `--allocation <MODE>` | fixed (default) or bandit: Thompson sampling shifts traffic to the leading arm |  |
+| `--denominator-event <EVENT>` | a ratio metric&#39;s denominator event |  |
+| `--percentile <N>` | a percentile metric&#39;s percentile, 50 to 99 |  |
+| `--step <EVENT>` | funnel step event (repeatable, 2 to 6) |  |
+| `--window <DURATION>` | funnel window after first exposure, 1h to 720h |  |
+| `--return-event <EVENT>` | retention return event |  |
+| `--period <PERIOD>` | retention period: day or week |  |
+| `--period-number <N>` | retention period N after exposure, 1 to 12 |  |
+| `--no-cuped` | turn CUPED variance reduction off |  |
+| `--mixing-lift <N>` | sequential test mixing lift: absolute (default 0.02), standardized for mean (default 0.1) |  |
+| `--max-error-increase <N>` | server error rate guardrail tolerance (default 0.005) |  |
+| `--max-slow-increase <N>` | p95 latency guardrail tolerance: share of requests slower than control&#39;s p95 (default 0.02) |  |
+| `--max-ai-cost-increase <PCT>` | turn on the AI cost guardrail (preview): largest increase of mean AI cost per customer, e.g. 20% or 0.2 |  |
+| `--no-guardrails` | turn both guardrails off |  |
+| `--start` | start at once |  |
+| `--notify <id>` | notification channel ID for decisions and problems (repeatable; default: the environment&#39;s) |  |
+
+#### flag experiment get
+
+Show one experiment
+
+`gregale flag experiment get [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiment start
+
+Start a draft experiment
+
+`gregale flag experiment start [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiment stop
+
+Stop a running experiment and freeze its results
+
+`gregale flag experiment stop [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiment promote
+
+Serve one variant to every customer and stop the experiment
+
+`gregale flag experiment promote [--project <slug>] [--env <slug>] <key> <variant>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiment delete
+
+Delete an experiment that is not running
+
+`gregale flag experiment delete [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiment result
+
+Show variant lift, significance, guardrails and a recommendation
+
+`gregale flag experiment result <get>`
+
+##### flag experiment result get
+
+Show variant lift, significance, guardrails and a recommendation
+
+`gregale flag experiment result get [--project <slug>] [--env <slug>] [--segment <COHORT>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--segment <COHORT>` | split the results by a cohort&#39;s members, or plan:NAME by tenant plan |  |
+
+#### flag experiment layer
+
+list · create · delete
+
+`gregale flag experiment layer <list|create|delete>`
+
+##### flag experiment layer list
+
+List layers and the slices experiments hold
+
+`gregale flag experiment layer list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiment layer create
+
+Create an experiment layer
+
+`gregale flag experiment layer create [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiment layer delete
+
+Delete a layer no running experiment uses
+
+`gregale flag experiment layer delete [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiment holdout
+
+get · set · report
+
+`gregale flag experiment holdout <get|set|report>`
+
+##### flag experiment holdout get
+
+Show the environment holdout
+
+`gregale flag experiment holdout get [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiment holdout set
+
+Set the holdout percent, 0 to 20 (no experiment may run)
+
+`gregale flag experiment holdout set [--project <slug>] [--env <slug>] <percent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiment holdout report
+
+Compare held-out customers with everyone else on an event
+
+`gregale flag experiment holdout report [--project <slug>] [--env <slug>] --event <EVENT> [--from <TIME>] [--until <TIME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--event <EVENT>` | the event whose senders count as converted | required |
+| `--from <TIME>` | start (RFC 3339; default 30 days ago) |  |
+| `--until <TIME>` | end (RFC 3339; default now) |  |
+
+### flag list
+
+List flags with their state, default and rule count
+
+`gregale flag list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag create
+
+Create an enabled boolean or variant flag
+
+`gregale flag create [--project <slug>] [--env <slug>] [--variants <a,b>] [--default <value>] [--description <TEXT>] [--owner <TEXT>] [--expires <YYYY-MM-DD>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--variants <a,b>` | comma-separated variant keys; weights split evenly |  |
+| `--default <value>` | default value (default false, or the first variant) |  |
+| `--description <TEXT>` | flag description |  |
+| `--owner <TEXT>` | who decides about the flag: a team or an email |  |
+| `--expires <YYYY-MM-DD>` | expiry date, or never to clear |  |
+
+### flag set
+
+Change a flag&#39;s default, description, owner or expiry
+
+`gregale flag set [--project <slug>] [--env <slug>] [--default <value>] [--description <TEXT>] [--owner <TEXT>] [--expires <YYYY-MM-DD>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--default <value>` | default value |  |
+| `--description <TEXT>` | flag description |  |
+| `--owner <TEXT>` | who decides about the flag: a team or an email |  |
+| `--expires <YYYY-MM-DD>` | expiry date, or never to clear |  |
+
+### flag experiments
+
+Compare a weighted rule&#39;s variants on a conversion, funnel or mean
+
+#### flag experiments list
+
+List the environment&#39;s experiments
+
+`gregale flag experiments list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiments create
+
+Create an experiment on a variant flag&#39;s weighted rule
+
+`gregale flag experiments create [--project <slug>] [--env <slug>] --flag <KEY> --rule <ID> --control <VARIANT> [--metric <EVENT>] [--metric-kind <KIND>] [--unit <UNIT>] [--layer <KEY>] [--traffic <PERCENT>] [--allocation <MODE>] [--denominator-event <EVENT>] [--percentile <N>] [--step <EVENT>]... [--window <DURATION>] [--return-event <EVENT>] [--period <PERIOD>] [--period-number <N>] [--no-cuped] [--mixing-lift <N>] [--max-error-increase <N>] [--max-slow-increase <N>] [--max-ai-cost-increase <PCT>] [--no-guardrails] [--start] [--notify <id>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--flag <KEY>` | the variant flag | required |
+| `--rule <ID>` | the flag&#39;s weighted rule ID | required |
+| `--control <VARIANT>` | the baseline variant | required |
+| `--metric <EVENT>` | the metric event name (conversion, mean) |  |
+| `--metric-kind <KIND>` | conversion (default), mean (mean event value per customer), funnel, retention, ratio, percentile or ai_cost (mean AI cost per customer, lower is better; preview) |  |
+| `--unit <UNIT>` | customer (default) or subject: end users of a rule with rollout_unit subject |  |
+| `--layer <KEY>` | exclusive layer the experiment joins |  |
+| `--traffic <PERCENT>` | percent of the layer the experiment holds |  |
+| `--allocation <MODE>` | fixed (default) or bandit: Thompson sampling shifts traffic to the leading arm |  |
+| `--denominator-event <EVENT>` | a ratio metric&#39;s denominator event |  |
+| `--percentile <N>` | a percentile metric&#39;s percentile, 50 to 99 |  |
+| `--step <EVENT>` | funnel step event (repeatable, 2 to 6) |  |
+| `--window <DURATION>` | funnel window after first exposure, 1h to 720h |  |
+| `--return-event <EVENT>` | retention return event |  |
+| `--period <PERIOD>` | retention period: day or week |  |
+| `--period-number <N>` | retention period N after exposure, 1 to 12 |  |
+| `--no-cuped` | turn CUPED variance reduction off |  |
+| `--mixing-lift <N>` | sequential test mixing lift: absolute (default 0.02), standardized for mean (default 0.1) |  |
+| `--max-error-increase <N>` | server error rate guardrail tolerance (default 0.005) |  |
+| `--max-slow-increase <N>` | p95 latency guardrail tolerance: share of requests slower than control&#39;s p95 (default 0.02) |  |
+| `--max-ai-cost-increase <PCT>` | turn on the AI cost guardrail (preview): largest increase of mean AI cost per customer, e.g. 20% or 0.2 |  |
+| `--no-guardrails` | turn both guardrails off |  |
+| `--start` | start at once |  |
+| `--notify <id>` | notification channel ID for decisions and problems (repeatable; default: the environment&#39;s) |  |
+
+#### flag experiments get
+
+Show one experiment
+
+`gregale flag experiments get [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiments start
+
+Start a draft experiment
+
+`gregale flag experiments start [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiments stop
+
+Stop a running experiment and freeze its results
+
+`gregale flag experiments stop [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiments ship
+
+Serve one variant to every customer and stop the experiment
+
+`gregale flag experiments ship [--project <slug>] [--env <slug>] <key> <variant>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiments delete
+
+Delete an experiment that is not running
+
+`gregale flag experiments delete [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiments results
+
+Show variant lift, significance, guardrails and a recommendation
+
+`gregale flag experiments results [--project <slug>] [--env <slug>] [--segment <COHORT>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--segment <COHORT>` | split the results by a cohort&#39;s members, or plan:NAME by tenant plan |  |
+
+#### flag experiments layers
+
+Keep experiments on disjoint customers with exclusive layers
+
+`gregale flag experiments layers <list|create|delete>`
+
+##### flag experiments layers list
+
+List layers and the slices experiments hold
+
+`gregale flag experiments layers list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiments layers create
+
+Create an experiment layer
+
+`gregale flag experiments layers create [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiments layers delete
+
+Delete a layer no running experiment uses
+
+`gregale flag experiments layers delete [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiments holdout
+
+Hold a share of customers out of every experiment
+
+`gregale flag experiments holdout <get|set|report>`
+
+##### flag experiments holdout get
+
+Show the environment holdout
+
+`gregale flag experiments holdout get [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiments holdout set
+
+Set the holdout percent, 0 to 20 (no experiment may run)
+
+`gregale flag experiments holdout set [--project <slug>] [--env <slug>] <percent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiments holdout report
+
+Compare held-out customers with everyone else on an event
+
+`gregale flag experiments holdout report [--project <slug>] [--env <slug>] --event <EVENT> [--from <TIME>] [--until <TIME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--event <EVENT>` | the event whose senders count as converted | required |
+| `--from <TIME>` | start (RFC 3339; default 30 days ago) |  |
+| `--until <TIME>` | end (RFC 3339; default now) |  |
+
+### flag notifications
+
+Send experiment decisions and stale-flag digests to channels
+
+#### flag notifications get
+
+Show the environment&#39;s flag notification channels
+
+`gregale flag notifications get [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag notifications set
+
+Send the environment&#39;s flag notifications to these channels
+
+`gregale flag notifications set [--project <slug>] [--env <slug>] --channel <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--channel <id>` | notification channel ID (repeatable; gregale alert channel list) | required |
+
+#### flag notifications clear
+
+Turn the environment&#39;s flag notifications off
+
+`gregale flag notifications clear [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag delete
+
+Remove a flag
+
+`gregale flag delete [--project <slug>] [--env <slug>] [--yes] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--yes` | accepted for consistency; rm does not prompt |  |
+
+### flag get
+
+Read current flag configuration
+
+`gregale flag get [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag apply
+
+Publish a versioned configuration
+
+`gregale flag apply [--project <slug>] [--env <slug>] --file <path>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--file <path>` | JSON update bundle | required |
+
+### flag history
+
+List immutable configuration versions
+
+`gregale flag history [--project <slug>] [--env <slug>] [--before-version <number>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--before-version <number>` | page before this version |  |
+
+### flag inspect
+
+Explain a customer&#39;s decision
+
+`gregale flag inspect [--project <slug>] [--env <slug>] --key <key> [--customer-id <CUSTOMER>] [--subject-id <ID>] [--fallback-variant <NAME>] [--attr <NAME=VALUE>] [--version <number>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--key <key>` | flag key | required |
+| `--customer-id <CUSTOMER>` | customer UUID or ref:EXTERNAL_REF |  |
+| `--subject-id <ID>` | authenticated application subject (requires --customer-id) |  |
+| `--fallback-variant <NAME>` | named-variant fallback |  |
+| `--attr <NAME=VALUE>` | simulated request attribute NAME=VALUE (repeatable) |  |
+| `--version <number>` | historical configuration version |  |
+
+### flag rollback
+
+Publish an earlier configuration
+
+`gregale flag rollback [--project <slug>] [--env <slug>] --version <number> --expected-version <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--version <number>` | version to restore | required |
+| `--expected-version <number>` | current version | required |
+
+### flag requests
+
+Inspect request evidence by flag value
+
+`gregale flag requests [--project <slug>] [--env <slug>] --key <key> [--customer-id <CUSTOMER>] [--value <bool>] [--variant <NAME>] [--used <bool>] [--since <duration>] [--cursor <cursor>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--key <key>` | flag key | required |
+| `--customer-id <CUSTOMER>` | customer UUID or ref:EXTERNAL_REF |  |
+| `--value <bool>` | true or false |  |
+| `--variant <NAME>` | filter by named variant |  |
+| `--used <bool>` | true or false exposure |  |
+| `--since <duration>` | lookback (default 24h) |  |
+| `--cursor <cursor>` | next-page cursor |  |
+
+### flag outcomes
+
+Inspect flag decision outcomes
+
+`gregale flag outcomes [--project <slug>] [--env <slug>] --key <key> [--customer-id <CUSTOMER>] [--rule-id <ID>] [--config-version <number>] [--since <duration>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--key <key>` | flag key | required |
+| `--customer-id <CUSTOMER>` | customer UUID or ref:EXTERNAL_REF |  |
+| `--rule-id <ID>` | filter to a targeting rule |  |
+| `--config-version <number>` | filter to one configuration version |  |
+| `--since <duration>` | lookback (default 24h) |  |
+
+### flag promote
+
+Promote a targeting rule rollout
+
+`gregale flag promote [--project <slug>] [--env <slug>] --key <key> --rule-id <ID> --expected-version <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--key <key>` | flag key | required |
+| `--rule-id <ID>` | targeting rule ID | required |
+| `--expected-version <number>` | current configuration version | required |
+
+
 ## postgres
 
 Create, attach and restore managed PostgreSQL databases
@@ -6941,18 +8034,19 @@ Read compute resize progress
 
 ### postgres drill
 
-run · status · list · check · plan · schedule
+run · status · list · check · policy · plan · schedule
 
 #### postgres drill run
 
 Restore and check a temporary PostgreSQL copy
 
-`gregale postgres drill run --point-in-time <TIMESTAMP> [--expect-table <SCHEMA.TABLE>] [--run-id <UUID>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
+`gregale postgres drill run --point-in-time <TIMESTAMP> [--expect-table <SCHEMA.TABLE>] [--checks <FILE>] [--run-id <UUID>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--point-in-time <TIMESTAMP>` | RFC3339 restore timestamp | required |
 | `--expect-table <SCHEMA.TABLE>` | check that this table can be read on the copy |  |
+| `--checks <FILE>` | JSON file with named row checks |  |
 | `--run-id <UUID>` | stable run UUID to reuse after an uncertain response |  |
 | `--wait` | wait for the check and cleanup to finish |  |
 | `--timeout <DURATION>` | with --wait, how long to wait (default 10m) |  |
@@ -6962,11 +8056,12 @@ Examples:
 
 ```sh
 gregale postgres drill run orders --point-in-time 2026-11-26T09:00:00Z --expect-table public.orders --wait --json
+gregale postgres drill run orders --point-in-time 2026-11-26T09:00:00Z --checks ./postgres-recovery-checks.json --wait --json
 ```
 
 Uses a short-lived branch allowance and runs a read-only SQL check on the copy. The run continues if you stop waiting.
 
-Reuse the run ID with the same restore point and table check to retry safely.
+Reuse the run ID with the same restore point and checks to retry safely.
 
 #### postgres drill status
 
@@ -6995,21 +8090,95 @@ gregale postgres drill list orders --json
 
 Check restore drill freshness for CI
 
-`gregale postgres drill check --max-age <DURATION> <database>`
+`gregale postgres drill check [--max-age <DURATION>] [--require-scheduled-checks] [--schedule-revision <UUID>] [--verification-receipt <FILE>] [--policy <FILE>] [<database>]`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--max-age <DURATION>` | maximum age of the latest drill&#39;s successful SQL check, such as 7d | required |
+| `--max-age <DURATION>` | maximum age for one database&#39;s successful SQL check, such as 7d |  |
+| `--require-scheduled-checks` | require passing row checks from the current schedule |  |
+| `--schedule-revision <UUID>` | require scheduled evidence for this reviewed revision |  |
+| `--verification-receipt <FILE>` | pin the live check to a passing schedule verification receipt |  |
+| `--policy <FILE>` | check all databases in a versioned restore drill policy |  |
 
 Examples:
 
 ```sh
 gregale postgres drill check orders --max-age 7d --json
+gregale postgres drill check orders --max-age 48h --require-scheduled-checks --json
+gregale postgres drill check orders --max-age 48h --require-scheduled-checks --schedule-revision $REVIEWED_REVISION --json
+gregale postgres drill check orders --max-age 48h --verification-receipt ./orders-verification.json --json
+gregale postgres drill check --policy ./recovery-gate.json --json
 ```
 
-Reads recorded evidence and leaves the database idle.
+Use DATABASE --max-age for a single database or --policy FILE for a reviewed database list.
 
-Exits 0 when the latest attempt passed within the requested age limit and 1 when the gate is blocked.
+Reads recorded evidence and leaves the databases idle.
+
+Exits 0 when every requested check passes and 1 when the gate is blocked.
+
+#### postgres drill policy
+
+Plan and verify a restore drill release policy
+
+`gregale postgres drill policy <plan|verify>`
+
+##### postgres drill policy plan
+
+Draft a restore drill policy from the destination&#39;s PostgreSQL bindings
+
+`gregale postgres drill policy plan --project <SLUG> --env <NAME> --max-age <DURATION> [--pin-bindings]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <SLUG>` | project slug | required |
+| `--env <NAME>` | registered destination environment | required |
+| `--max-age <DURATION>` | freshness limit to put in the draft policy, such as 48h | required |
+| `--pin-bindings` | require the same environment and bindings when CI checks the policy |  |
+
+Examples:
+
+```sh
+gregale --org commerce postgres drill policy plan --project shop --env production --max-age 48h --json
+gregale --org commerce postgres drill policy plan --project shop --env production --max-age 48h --pin-bindings --json
+```
+
+Reads destination bindings and schedules. The JSON policy field is a draft for review.
+
+Exits 1 when inventory or schedules need attention.
+
+##### postgres drill policy verify
+
+Verify the reviewed schedules and save each policy receipt
+
+`gregale postgres drill policy verify --plan <FILE> --policy <FILE> [--max-new-drills <N>] [--concurrency <N>] [--request-key <SHA256>] [--recover] [--dry-run] [--timeout <DURATION>] [--poll-interval <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--plan <FILE>` | reviewed restore drill policy plan JSON | required |
+| `--policy <FILE>` | reviewed restore drill policy JSON | required |
+| `--max-new-drills <N>` | maximum admissions to attempt, including unresolved requests (default 32) |  |
+| `--concurrency <N>` | maximum concurrent verifications from 1 to 8 (default 1) |  |
+| `--request-key <SHA256>` | lowercase SHA-256 key for stable admission identities |  |
+| `--recover` | recover reviewed runs without submitting admissions |  |
+| `--dry-run` | preview verification decisions and admission needs |  |
+| `--timeout <DURATION>` | wait deadline per drill and cleanup (default 10m) |  |
+| `--poll-interval <DURATION>` | time between run status reads (default 2s) |  |
+
+Examples:
+
+```sh
+gregale --org commerce postgres drill policy verify --plan restore-drill-plan.json --policy recovery-gate.json --max-new-drills 2 --json
+```
+
+Rerun the same command to resume interrupted verifications from the saved receipt files.
+
+Use --concurrency to overlap waits while sharing one admission cap and reporting in policy order.
+
+Use --recover with the original --request-key to recover runs when receipt files are missing.
+
+Preflight with --dry-run reads current evidence without admitting drills or writing receipts. Exit 0 means the projected work fits the admission cap and has no known blockers.
+
+Exits 0 when every receipt is ready and 1 when any verification needs attention.
 
 #### postgres drill plan
 
@@ -7036,24 +8205,144 @@ Read status and command_args to act on the plan.
 
 Schedule recurring PostgreSQL restore drills
 
-`gregale postgres drill schedule <set|status|disable>`
+`gregale postgres drill schedule <run|plan|setup|verify|set|update|status|disable>`
 
-##### postgres drill schedule set
+##### postgres drill schedule run
 
-Enable or update the restore drill schedule
+Run the active restore drill schedule immediately
 
-`gregale postgres drill schedule set --every <DURATION> [--expect-table <SCHEMA.TABLE>] <database>`
+`gregale postgres drill schedule run [--schedule-revision <UUID>] [--request-id <UUID>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--every <DURATION>` | cadence from 1h to 30d, such as 24h or 7d | required |
+| `--schedule-revision <UUID>` | require this active schedule revision |  |
+| `--request-id <UUID>` | reuse this UUID after an uncertain request |  |
+| `--wait` | wait for the check and cleanup to finish |  |
+| `--timeout <DURATION>` | with --wait, how long to wait (default 10m) |  |
+| `--poll-interval <DURATION>` | with --wait, time between status reads (default 2s) |  |
+
+Examples:
+
+```sh
+gregale postgres drill schedule run orders --wait --json
+```
+
+Runs the saved checks and preserves the next recurring slot. Reuse the request ID to read the same run.
+
+##### postgres drill schedule plan
+
+Plan a first restore drill schedule with strict row checks
+
+`gregale postgres drill schedule plan --every <DURATION> --max-age <DURATION> --checks <FILE> [--expect-table <SCHEMA.TABLE>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--every <DURATION>` | cadence from 1h to 30d | required |
+| `--max-age <DURATION>` | maximum age for strict recovery evidence | required |
+| `--checks <FILE>` | JSON file with named row checks | required |
 | `--expect-table <SCHEMA.TABLE>` | table each drill should check |  |
 
 Examples:
 
 ```sh
-gregale postgres drill schedule set orders --every 24h --expect-table public.orders
+gregale postgres drill schedule plan orders --every 24h --max-age 48h --checks ./postgres-recovery-checks.json --json
 ```
+
+Reads restore readiness and branch capacity and validates the manifest locally. A ready plan gives the steps to create the schedule, run it, and check strict recovery evidence.
+
+##### postgres drill schedule setup
+
+Create a first restore drill schedule and verify strict recovery evidence
+
+`gregale postgres drill schedule setup [--every <DURATION>] --max-age <DURATION> [--checks <FILE>] [--expect-table <SCHEMA.TABLE>] [--schedule-revision <UUID>] [--request-id <UUID>] [--receipt-out <FILE>] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--every <DURATION>` | cadence from 1h to 30d for a new schedule |  |
+| `--max-age <DURATION>` | maximum age for strict recovery evidence | required |
+| `--checks <FILE>` | JSON file with named row checks for a new schedule |  |
+| `--expect-table <SCHEMA.TABLE>` | table each drill should check |  |
+| `--schedule-revision <UUID>` | resume the setup for this schedule revision |  |
+| `--request-id <UUID>` | resume with the original run request UUID |  |
+| `--receipt-out <FILE>` | save checkpoints to a new local JSON file |  |
+| `--timeout <DURATION>` | wait deadline for the drill and cleanup (default 10m) |  |
+| `--poll-interval <DURATION>` | time between run status reads (default 2s) |  |
+
+Examples:
+
+```sh
+gregale postgres drill schedule setup orders --every 24h --max-age 48h --checks ./postgres-recovery-checks.json --receipt-out ./orders-drill-setup.json --json
+```
+
+Use --every and --checks to create a first schedule, or resume with both --schedule-revision and --request-id from the receipt. The command needs postgres:manage and waits for copy cleanup and fresh passing evidence on the selected revision.
+
+##### postgres drill schedule verify
+
+Verify fresh recovery evidence for a reviewed restore drill schedule
+
+`gregale postgres drill schedule verify --schedule-revision <UUID> --max-age <DURATION> [--request-id <UUID>] [--run-id <UUID>] [--receipt-out <FILE>] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--schedule-revision <UUID>` | verify this reviewed schedule revision | required |
+| `--max-age <DURATION>` | maximum age for strict recovery evidence | required |
+| `--request-id <UUID>` | resume a drill admission with its original request UUID |  |
+| `--run-id <UUID>` | resume waiting for this scheduled run UUID |  |
+| `--receipt-out <FILE>` | save verification checkpoints to a new local JSON file |  |
+| `--timeout <DURATION>` | wait deadline for the drill and cleanup (default 10m) |  |
+| `--poll-interval <DURATION>` | time between run status reads (default 2s) |  |
+
+Examples:
+
+```sh
+gregale postgres drill schedule verify orders --schedule-revision $REVIEWED_REVISION --max-age 48h --receipt-out ./orders-verification.json --json
+```
+
+Reuse fresh evidence after cleanup, wait for a matching run, or use a regular postgres:manage credential to start one. Resume with the original request ID or the run ID from the receipt.
+
+##### postgres drill schedule set
+
+Enable or update the restore drill schedule
+
+`gregale postgres drill schedule set --every <DURATION> [--expect-table <SCHEMA.TABLE>] [--checks <FILE>] [--create-only] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--every <DURATION>` | cadence from 1h to 30d, such as 24h or 7d | required |
+| `--expect-table <SCHEMA.TABLE>` | table each drill should check |  |
+| `--checks <FILE>` | JSON file with named row checks |  |
+| `--create-only` | return a conflict if a schedule already exists |  |
+
+Examples:
+
+```sh
+gregale postgres drill schedule set orders --every 24h --expect-table public.orders
+gregale postgres drill schedule set orders --every 24h --checks ./postgres-recovery-checks.json
+```
+
+##### postgres drill schedule update
+
+Preview or apply a partial restore drill schedule update
+
+`gregale postgres drill schedule update [--every <DURATION>] [--checks <FILE>] [--clear-checks] [--dry-run] [--schedule-revision <UUID>] [--review-digest <SHA256>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--every <DURATION>` | new cadence from 1h to 30d |  |
+| `--checks <FILE>` | JSON file with replacement named row checks |  |
+| `--clear-checks` | explicitly remove the saved row checks |  |
+| `--dry-run` | preview the changes |  |
+| `--schedule-revision <UUID>` | revision from the preview, required when applying |  |
+| `--review-digest <SHA256>` | digest from the preview, required when replacing checks |  |
+
+Examples:
+
+```sh
+gregale postgres drill schedule update orders --every 12h --dry-run --json
+gregale postgres drill schedule update orders --checks ./postgres-recovery-checks.json --dry-run --json
+```
+
+A cadence edit preserves saved row checks and the expected table. Use the preview&#39;s apply arguments to update exactly the revision and row checks you reviewed.
 
 ##### postgres drill schedule status
 
@@ -7317,17 +8606,17 @@ Verify configured staged writer cases after backfill. Use --writer-case to rerun
 
 ### postgres backup
 
-List issues with the first backup for current reviewed project schedules
+List first-backup issues for reviewed project backup schedules
 
 #### postgres backup schedule
 
-List issues with the first backup for current reviewed project schedules
+List first-backup issues for reviewed project backup schedules
 
 `gregale postgres backup schedule <issues>`
 
 ##### postgres backup schedule issues
 
-List issues with the first backup for current reviewed project schedules
+List first-backup issues for reviewed project backup schedules
 
 `gregale postgres backup schedule issues --project <SLUG> [--limit <COUNT>] [--cursor <CURSOR>] [--diagnose]`
 
@@ -7396,7 +8685,7 @@ gregale postgres recovery ci create --record release-record.json --out recovery-
 
 ##### postgres recovery ci run
 
-Dispatch the verified recovery workflow and return its exact GitHub run
+Dispatch the verified recovery workflow and return its GitHub run
 
 `gregale postgres recovery ci run --record <FILE> [--job <ID>] [--mcp-url <URL>] [--token-env <ENV>] [--wait-for-run <DURATION>] [--receipt-out <FILE>] --yes <binding-id>`
 
@@ -7534,7 +8823,7 @@ gregale postgres recovery ci report --repo example-org/shop --run RUN_ID --recor
 
 #### postgres recovery export
 
-Build a CI release record for an admitted recovery and its original promotion
+Build a CI release record for an admitted recovery and its promotion
 
 `gregale postgres recovery export --promotion-file <FILE> --recovery-file <FILE> --commit <SHA>`
 
@@ -7554,17 +8843,21 @@ gregale postgres recovery export --promotion-file original-promotion.json --reco
 
 Read recovery status for one database or the fleet
 
-`gregale postgres recovery status [--max-age <DURATION>] [database]`
+`gregale postgres recovery status [--max-age <DURATION>] [--app <SLUG>] [--env <SCOPE>] [--rehearsal-max-age <DURATION>] [database]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--max-age <DURATION>` | maximum age of a passing restore check (default 7d) |  |
+| `--app <SLUG>` | app slug for the rehearsal view |  |
+| `--env <SCOPE>` | app environment (defaults to the linked environment or default) (also --scope) |  |
+| `--rehearsal-max-age <DURATION>` | maximum age of a passing app rehearsal (default 24h) |  |
 
 Examples:
 
 ```sh
 gregale --org commerce postgres recovery status --json
 gregale postgres recovery status orders --json
+gregale postgres recovery status orders --app checkout --env staging --rehearsal-max-age 24h --json
 ```
 
 #### postgres recovery alerts
@@ -7577,18 +8870,20 @@ Configure PostgreSQL recovery email and inspect alert history
 
 Enable or update recovery alerts
 
-`gregale postgres recovery alerts set [--max-age <DURATION>] [--blocked-for <DURATION>] [--backup-grace <DURATION|off>] <database>`
+`gregale postgres recovery alerts set [--max-age <DURATION>] [--blocked-for <DURATION>] [--backup-grace <DURATION|off>] [--require-scheduled-checks] <database>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--max-age <DURATION>` | maximum evidence age (default 7d) |  |
 | `--blocked-for <DURATION>` | schedule blocker grace period (default 30m) |  |
 | `--backup-grace <DURATION|off>` | portable backup alert grace period, or off to disable |  |
+| `--require-scheduled-checks` | require passing row checks from the current schedule |  |
 
 Examples:
 
 ```sh
 gregale postgres recovery alerts set orders --max-age 7d --blocked-for 30m
+gregale postgres recovery alerts set orders --max-age 48h --require-scheduled-checks
 ```
 
 ##### postgres recovery alerts status
@@ -7602,6 +8897,177 @@ Read the policy and recent recovery alerts
 Disable recovery alert monitoring
 
 `gregale postgres recovery alerts disable <database>`
+
+### postgres rehearsal
+
+Rehearse HTTP app recovery on a temporary PostgreSQL copy
+
+#### postgres rehearsal switch
+
+Preview a restore switch at the rehearsed point
+
+`gregale postgres rehearsal switch <plan>`
+
+##### postgres rehearsal switch plan
+
+Preview a restore switch at the rehearsed point
+
+`gregale postgres rehearsal switch plan [--app <SLUG>] [--env <SCOPE>] --name <NAME> <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--env <SCOPE>` | binding scope (defaults to the linked environment or default) (also --scope) |  |
+| `--name <NAME>` | name for the restored database | required |
+
+Save the --json output, review it, then apply with gregale postgres restore --plan FILE --yes.
+
+#### postgres rehearsal probe
+
+Compare the reviewed probe with one live application response
+
+`gregale postgres rehearsal probe <verify>`
+
+##### postgres rehearsal probe verify
+
+Compare the reviewed probe with one live application response
+
+`gregale postgres rehearsal probe verify --plan <FILE>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--plan <FILE>` | reviewed rehearsal plan JSON file | required |
+
+Sends one authorized GET that can wake the app. The result is advisory for the restore rehearsal.
+
+#### postgres rehearsal plan
+
+Review the serving release, restore point and binding
+
+`gregale postgres rehearsal plan [--app <SLUG>] [--env <SCOPE>] --point-in-time <RFC3339|latest> [--path <PATH>] [--expect-sha256 <SHA256>] [--expect-body-file <FILE>] [--probe-from <SOURCE>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--env <SCOPE>` | binding scope (defaults to the linked environment or default) (also --scope) |  |
+| `--point-in-time <RFC3339|latest>` | exact RFC3339 restore point or latest | required |
+| `--path <PATH>` | app-relative GET path for the database-backed check |  |
+| `--expect-sha256 <SHA256>` | SHA-256 of the expected response body |  |
+| `--expect-body-file <FILE>` | hash a local file containing the exact expected response body |  |
+| `--probe-from <SOURCE>` | reuse a completed passing rehearsal&#39;s HTTP check by run ID or last-passing |  |
+
+Read-only preflight. Save the JSON output to approve a hosted run.
+
+#### postgres rehearsal run
+
+Start a hosted rehearsal from a reviewed plan
+
+`gregale postgres rehearsal run --plan <FILE> [--run-id <UUID>] --yes [--wait] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--plan <FILE>` | reviewed rehearsal plan JSON file | required |
+| `--run-id <UUID>` | reuse a specific rehearsal UUID for retries |  |
+| `--yes` | approve the temporary restore and isolated app | required |
+| `--wait` | wait for the HTTP verdict and cleanup |  |
+| `--timeout <DURATION>` | maximum wait after submission with --wait (default 25m) |  |
+
+#### postgres rehearsal status
+
+Read the HTTP verdict and cleanup status
+
+`gregale postgres rehearsal status [--app <SLUG>] [--wait] [--timeout <DURATION>] <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--wait` | wait for the HTTP verdict and cleanup |  |
+| `--timeout <DURATION>` | maximum wait with --wait (default 25m) |  |
+
+#### postgres rehearsal check
+
+Check current app recovery rehearsal evidence
+
+`gregale postgres rehearsal check [--app <SLUG>] [--env <SCOPE>] --max-age <DURATION> <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--env <SCOPE>` | binding environment scope (defaults to the linked environment or default) (also --scope) |  |
+| `--max-age <DURATION>` | maximum age of the successful HTTP check | required |
+
+### postgres switch
+
+Verify a restore switch and read its recorded results
+
+#### postgres switch verify
+
+Check the restored binding and run the rehearsed app probe
+
+`gregale postgres switch verify [--app <SLUG>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <switch-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--wait` | wait for the switch to complete before verifying |  |
+| `--timeout <DURATION>` | maximum wait for the switch (default 1h, with --wait) |  |
+| `--poll-interval <DURATION>` | delay between status reads (default 2s, with --wait) |  |
+
+Examples:
+
+```sh
+gregale postgres switch verify SWITCH_ID --app checkout --json
+gregale postgres switch verify SWITCH_ID --app checkout --wait --timeout 20m --json
+```
+
+Sends one authorized GET after the switch completes. Requires deploy access and postgres:read.
+
+With --wait, reads the switch status until it completes. An interrupted wait returns the switch ID and last observed phase.
+
+The switch phase and application verification outcome are reported separately.
+
+#### postgres switch status
+
+Read the switch, latest verification attempt, and last pass
+
+`gregale postgres switch status [--app <SLUG>] <switch-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+
+Examples:
+
+```sh
+gregale postgres switch status SWITCH_ID --app checkout --json
+```
+
+Reads saved evidence from the control plane. Requires app read access and postgres:read.
+
+#### postgres switch check
+
+Require a fresh passing verification for a completed restore switch
+
+`gregale postgres switch check [--app <SLUG>] --max-age <DURATION> [--require-current] <switch-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--max-age <DURATION>` | maximum age of the latest passing probe | required |
+| `--require-current` | require the verified release and restored database binding to still match |  |
+
+Examples:
+
+```sh
+gregale postgres switch check SWITCH_ID --app checkout --max-age 30m --json
+gregale postgres switch check SWITCH_ID --app checkout --max-age 30m --require-current --json
+```
+
+Evaluates saved evidence with the control-plane clock and requires app read access and postgres:read.
+
+With --require-current, also reads the current environment, release and binding metadata.
+
+Exits 0 for a fresh pass or 1 for a blocked gate.
 
 ### postgres schema
 
@@ -7712,7 +9178,7 @@ With --handoff-out, the JSON result includes the private directory and the check
 
 #### postgres schema verify
 
-Verify a release commit&#39;s PostgreSQL manifest against a baseline PR report
+Verify a release commit&#39;s PostgreSQL manifest against a baseline
 
 `gregale postgres schema verify --review-report <FILE> --release-commit <SHA> --manifest <PATH> --out <FILE>`
 
@@ -8034,29 +9500,38 @@ Causes are best guesses from timing: wake-with-app, a cron, a request, an app co
 
 Restore a database to a new database
 
-`gregale postgres restore --name <NAME> --point-in-time <TIMESTAMP> [--switch <APP>] [--env <SCOPE>] [--yes] [--no-wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
+`gregale postgres restore [--name <NAME>] [--point-in-time <TIMESTAMP>] [--switch <APP>] [--dry-run] [--plan-hash <HASH>] [--plan <FILE>] [--rehearsal-run <UUID>] [--env <SCOPE>] [--yes] [--no-wait] [--timeout <DURATION>] [--poll-interval <DURATION>] [database]`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--name <NAME>` | name for the restored database when creating a copy | required |
-| `--point-in-time <TIMESTAMP>` | RFC3339 restore timestamp | required |
+| `--name <NAME>` | name for the restored database when creating a copy |  |
+| `--point-in-time <TIMESTAMP>` | RFC3339 restore timestamp |  |
 | `--switch <APP>` | move this app to the copy, keeping its code |  |
+| `--dry-run` | with --switch: preview the database switch without starting it |  |
+| `--plan-hash <HASH>` | with --switch: apply the reviewed preview |  |
+| `--plan <FILE>` | apply a saved rehearsal restore-switch preview with --yes |  |
+| `--rehearsal-run <UUID>` | with --switch: use this app rehearsal in the review |  |
 | `--env <SCOPE>` | with --switch: environment whose bindings move |  |
-| `--yes` | with --switch: switch without prompting |  |
-| `--no-wait` | with --switch: return once the switch starts |  |
-| `--timeout <DURATION>` | with --switch: wait deadline |  |
-| `--poll-interval <DURATION>` | with --switch: poll interval |  |
+| `--yes` | approve the saved plan or switch without prompting |  |
+| `--no-wait` | return once the switch starts |  |
+| `--timeout <DURATION>` | wait deadline for a switch |  |
+| `--poll-interval <DURATION>` | poll interval for a switch |  |
 
 Examples:
 
 ```sh
 gregale postgres restore orders --name orders-before-import --point-in-time 2026-10-30T09:00:00Z
 gregale postgres restore orders --name orders-0900 --point-in-time 2026-10-30T09:00:00Z --switch my-api
+gregale postgres restore --plan switch.json --yes --json
 ```
+
+To create a copy directly at a timestamp, supply DATABASE, --name, and --point-in-time.
 
 With --switch the app moves to the copy without changing its code: it stops serving while it is fenced and drained, then cold starts on the copy.
 
 Writes after the restore point stay only in the source database, which keeps every write.
+
+Save the JSON from rehearsal switch plan, then apply it with --plan FILE --yes.
 
 Follow or cancel the switch with `gregale release rollback status &lt;app&gt; &lt;switch-id&gt;`.
 
@@ -8667,6 +10142,240 @@ Check restored files against local checkpoints or a receipt
 | `--receipt <PATH>` | verify against an exported restore receipt |  |
 | `--directory <PATH>` | verify a copied restore directory with --receipt |  |
 
+### bucket backup
+
+Copy and verify a saved pull plan in a separate S3 bucket
+
+#### bucket backup drill
+
+Restore the latest offsite backup into temporary storage and record the result
+
+`gregale bucket backup drill <run>`
+
+##### bucket backup drill run
+
+Restore the latest offsite backup into temporary storage and record the result
+
+`gregale bucket backup drill run <policy> --endpoint <URL> --region <REGION> --destination <BUCKET> [--max-bytes <N>] [--scratch <DIRECTORY>] [--timeout <DURATION>] [--out <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--max-bytes <N>` | maximum total payload bytes to restore (default 1 GiB) |  |
+| `--scratch <DIRECTORY>` | directory for temporary drill files (default system temp directory) |  |
+| `--timeout <DURATION>` | deadline for reading and restoring the backup (default 15m) |  |
+| `--out <PATH>` | save a successful restore drill receipt to a new private file |  |
+
+#### bucket backup recovery
+
+apply · plan
+
+`gregale bucket backup recovery <apply|plan>`
+
+##### bucket backup recovery apply
+
+Recover reviewed objects into a replacement bucket with create-only writes
+
+`gregale bucket backup recovery apply <plan.json> --confirm --plan-sha256 <SHA256> --state <DIRECTORY> [--resume] [--scratch <DIRECTORY>] [--max-staging-bytes <N>] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | apply the reviewed recovery plan | required |
+| `--plan-sha256 <SHA256>` | SHA-256 of the reviewed plan file | required |
+| `--state <DIRECTORY>` | private recovery checkpoint directory | required |
+| `--resume` | continue using the original recovery checkpoint directory |  |
+| `--scratch <DIRECTORY>` | directory for staging one verified object at a time |  |
+| `--max-staging-bytes <N>` | maximum bytes to stage for one object (default 8 GiB) |  |
+| `--timeout <DURATION>` | deadline per object (default 30m) |  |
+
+##### bucket backup recovery plan
+
+Review recovery from a verified backup into a replacement bucket
+
+`gregale bucket backup recovery plan <backup-id> --manifest-sha256 <SHA256> [--manifest-version-id <VERSION>] --endpoint <URL> --region <REGION> --destination <BUCKET> --target-app <APP> --target-bucket <BUCKET_ID> --out <PATH> [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--manifest-sha256 <SHA256>` | SHA-256 from the offsite backup receipt | required |
+| `--manifest-version-id <VERSION>` | exact destination version from the backup receipt |  |
+| `--endpoint <URL>` | offsite backup S3 HTTPS endpoint | required |
+| `--region <REGION>` | offsite backup signing region | required |
+| `--destination <BUCKET>` | offsite backup bucket | required |
+| `--target-app <APP>` | app that owns the replacement bucket | required |
+| `--target-bucket <BUCKET_ID>` | replacement Gregale bucket UUID | required |
+| `--out <PATH>` | save a new private recovery plan | required |
+| `--timeout <DURATION>` | deadline for inspecting the manifest and replacement bucket (default 5m) |  |
+
+#### bucket backup retention
+
+apply · plan · review
+
+`gregale bucket backup retention <apply|plan|review>`
+
+##### bucket backup retention apply
+
+Apply a reviewed backup cleanup plan
+
+`gregale bucket backup retention apply <plan.json> --confirm --plan-sha256 <SHA256> [--confirm-legacy-writers-stopped] [--timeout <DURATION>] [--state <DIRECTORY>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | apply the reviewed cleanup plan | required |
+| `--plan-sha256 <SHA256>` | SHA-256 of the reviewed plan file | required |
+| `--confirm-legacy-writers-stopped` | confirm older backup writers have drained before migrating an existing policy |  |
+| `--timeout <DURATION>` | deadline for cleanup (default 15m) |  |
+| `--state <DIRECTORY>` | private directory for reusing verified manifest pages on retry |  |
+
+##### bucket backup retention plan
+
+Save a reviewed cleanup plan for one older backup
+
+`gregale bucket backup retention plan <policy> --backup-id <UUID> --keep-last <N> [--keep-days <DAYS>] [--versioned] --endpoint <URL> --region <REGION> --destination <BUCKET> --out <PATH> [--timeout <DURATION>] [--state <DIRECTORY>] [--batch-runs <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--backup-id <UUID>` | older backup to inspect | required |
+| `--keep-last <N>` | number of newest verified backups to keep | required |
+| `--keep-days <DAYS>` | also keep backups captured within this many days |  |
+| `--versioned` | save a review plan with exact S3 versions |  |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--out <PATH>` | save a new private cleanup plan | required |
+| `--timeout <DURATION>` | deadline for the complete inventory (default 5m) |  |
+| `--state <DIRECTORY>` | private directory for resuming a guarded policy scan |  |
+| `--batch-runs <N>` | maximum new runs to inspect before saving progress (requires --state) |  |
+
+##### bucket backup retention review
+
+Inspect older backups and shared payloads without deleting
+
+`gregale bucket backup retention review <policy> --keep-last <N> [--keep-days <DAYS>] [--versioned] --endpoint <URL> --region <REGION> --destination <BUCKET> [--timeout <DURATION>] [--state <DIRECTORY>] [--batch-runs <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--keep-last <N>` | number of newest verified backups to keep | required |
+| `--keep-days <DAYS>` | also keep backups captured within this many days |  |
+| `--versioned` | inspect exact payload versions in a versioned backup bucket |  |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--timeout <DURATION>` | deadline for the complete inventory (default 5m) |  |
+| `--state <DIRECTORY>` | private directory for resuming a guarded policy scan |  |
+| `--batch-runs <N>` | maximum new runs to inspect before saving progress (requires --state) |  |
+
+#### bucket backup guard
+
+Recover a backup policy guard after its owner stops
+
+`gregale bucket backup guard <clear>`
+
+##### bucket backup guard clear
+
+Recover a backup policy guard after its owner stops
+
+`gregale bucket backup guard clear <policy> --owner <UUID> --confirm-stopped --endpoint <URL> --region <REGION> --destination <BUCKET>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--owner <UUID>` | observed guard owner UUID | required |
+| `--confirm-stopped` | confirm the guard owner and its requests have stopped | required |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+
+#### bucket backup create
+
+Create or resume a verified offsite backup
+
+`gregale bucket backup create <plan.json> --endpoint <URL> --region <REGION> --destination <BUCKET> --state <DIRECTORY> [--resume] [--versioned] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--state <DIRECTORY>` | private backup checkpoint directory | required |
+| `--resume` | resume with the original plan and state directory |  |
+| `--versioned` | pin exact versions in a versioned backup destination |  |
+| `--timeout <DURATION>` | timeout per object (default 30m) |  |
+
+#### bucket backup restore
+
+Restore verified objects using only the backup bucket
+
+`gregale bucket backup restore <backup-id> <directory> --endpoint <URL> --region <REGION> --destination <BUCKET> --manifest-sha256 <SHA256> [--manifest-version-id <VERSION>] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--manifest-sha256 <SHA256>` | manifest SHA-256 from backup create | required |
+| `--manifest-version-id <VERSION>` | exact destination version from the backup receipt |  |
+| `--timeout <DURATION>` | timeout per object (default 30m) |  |
+
+#### bucket backup run
+
+Back up a prefix with a durable run checkpoint
+
+`gregale bucket backup run <policy> <app> <bucket-id> --prefix <PREFIX> --endpoint <URL> --region <REGION> --destination <BUCKET> [--run-id <UUID>] [--incremental] [--versioned] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--prefix <PREFIX>` | nonempty source key prefix | required |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--run-id <UUID>` | stable run UUID (defaults to GREGALE_RUN_ID) |  |
+| `--incremental` | reuse verified payloads from the previous backup |  |
+| `--versioned` | pin exact versions in a versioned backup destination |  |
+| `--timeout <DURATION>` | timeout per object (default 30m) |  |
+
+#### bucket backup status
+
+Check whether a policy has a fresh verified backup
+
+`gregale bucket backup status <policy> --max-age <DURATION> [--verification-receipt <PATH>] --endpoint <URL> --region <REGION> --destination <BUCKET>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--max-age <DURATION>` | maximum age of the last verified source snapshot | required |
+| `--verification-receipt <PATH>` | show a saved full verification receipt |  |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+
+#### bucket backup verify
+
+Read and verify every payload in the latest offsite backup
+
+`gregale bucket backup verify <policy> --endpoint <URL> --region <REGION> --destination <BUCKET> [--timeout <DURATION>] [--out <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--timeout <DURATION>` | deadline for verifying the entire snapshot (default 15m) |  |
+| `--out <PATH>` | save a successful verification receipt to a new private file |  |
+
+#### bucket backup abandon
+
+Permanently stop an unfinished scheduled backup run
+
+`gregale bucket backup abandon <policy> --run-id <UUID> --confirm --endpoint <URL> --region <REGION> --destination <BUCKET>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--run-id <UUID>` | run UUID of the unfinished backup | required |
+| `--confirm` | confirm the run can no longer resume | required |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+
 ### bucket copy-source
 
 Manage copy-only owned source grants
@@ -8778,6 +10487,40 @@ Download an object to a file after a complete transfer
 | `--resume` | save and resume a parallel download after interruption |  |
 | `--force` | replace destination after a complete transfer |  |
 | `--timeout <DURATION>` | transfer deadline (default 30m) |  |
+
+### bucket copy
+
+Plan and resume a verified copy between Gregale buckets
+
+#### bucket copy plan
+
+Review source objects and destination conflicts across placements
+
+`gregale bucket copy plan <source-app> <source-bucket-id> --prefix <PREFIX> --target-app <APP> --target-bucket <BUCKET_ID> --out <PATH> [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--prefix <PREFIX>` | nonempty source key prefix | required |
+| `--target-app <APP>` | destination app | required |
+| `--target-bucket <BUCKET_ID>` | destination bucket UUID | required |
+| `--out <PATH>` | save a new private copy plan | required |
+| `--timeout <DURATION>` | deadline for reading and hashing the source prefix (default 30m) |  |
+
+#### bucket copy apply
+
+Copy reviewed objects with create-only writes
+
+`gregale bucket copy apply <plan.json> --confirm --plan-sha256 <SHA256> --state <DIRECTORY> [--scratch <DIRECTORY>] [--max-staging-bytes <N>] [--timeout <DURATION>] [--resume]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | apply the reviewed plan | required |
+| `--plan-sha256 <SHA256>` | SHA-256 of the reviewed plan file | required |
+| `--state <DIRECTORY>` | private copy checkpoint directory | required |
+| `--scratch <DIRECTORY>` | directory for staging one verified object at a time |  |
+| `--max-staging-bytes <N>` | maximum bytes to stage for one object (default 8 GiB) |  |
+| `--timeout <DURATION>` | deadline per object (default 30m) |  |
+| `--resume` | continue using the original checkpoint directory |  |
 
 ### bucket writes
 
@@ -9392,7 +11135,7 @@ gregale data-api serve --port 0 --check --once
 
 ### data-api agents
 
-Per-agent scopes for MCP data tools: tables, functions, subject, read-only
+Per-agent MCP data scopes: tables, functions, subject, read-only
 
 #### data-api agents mode
 
@@ -10211,7 +11954,7 @@ An API with storage buckets is refused before anything is revoked: delete its bu
 
 Change access, aggregates, usage reporting or caps
 
-`gregale data-api configure [--public-read <SCHEMA.RELATION[,...]>] [--no-public-read] [--public-rpc <SCHEMA.FUNCTION[,...]>] [--no-public-rpc] [--allow-without-rls <SCHEMA.RELATION[,...]>] [--no-allow-without-rls] [--public-read-cache <DURATION|off>] [--usage-reporting <on|off>] [--shared-budget <POLICY>] [--monthly-caps <requests=N[,anonymous=N]|off>] [--aggregates <on|off>] [--query-shapes <on|off>] [--pool <N|default>] [--server-key-concurrency <N|default>] [--server-key-rate-limit <N[,burst=M]|off>] [--mcp <on|off>] [--mcp-subject <SUBJECT>] [--mcp-read-only] [--env <SCOPE>] [--no-restart] <name>`
+`gregale data-api configure [--public-read <SCHEMA.RELATION[,...]>] [--no-public-read] [--public-rpc <SCHEMA.FUNCTION[,...]>] [--no-public-rpc] [--allow-without-rls <SCHEMA.RELATION[,...]>] [--no-allow-without-rls] [--public-read-cache <DURATION|off>] [--usage-reporting <on|off>] [--shared-budget <POLICY>] [--monthly-caps <requests=N[,anonymous=N]|off>] [--aggregates <on|off>] [--query-shapes <on|off>] [--engine-batching <on|off>] [--pool <N|default>] [--server-key-concurrency <N|default>] [--server-key-rate-limit <N[,burst=M]|off>] [--mcp <on|off>] [--mcp-subject <SUBJECT>] [--mcp-read-only] [--env <SCOPE>] [--no-restart] <name>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -10227,6 +11970,7 @@ Change access, aggregates, usage reporting or caps
 | `--monthly-caps <requests=N[,anonymous=N]|off>` | monthly owner caps; reached caps answer 429 until the next UTC month |  |
 | `--aggregates <on|off>` | aggregate queries; on also enables the SQL deadline | one of `on` · `off` |
 | `--query-shapes <on|off>` | log query shapes for data-api insights (on for new Data APIs) | one of `on` · `off` |
+| `--engine-batching <on|off>` | send each request&#39;s database transaction in one round trip (on unless turned off) | one of `on` · `off` |
 | `--pool <N|default>` | engine connections per instance, 1 to 8 (default 2) |  |
 | `--server-key-concurrency <N|default>` | admission slots server keys may hold together (default: all but one) |  |
 | `--server-key-rate-limit <N[,burst=M]|off>` | requests per second per server key; refusals answer 429 |  |
@@ -10557,6 +12301,8 @@ gregale ai customer-limits <integration-id> --set ref:acme:tokens=2000000 --set 
 gregale ai catalog openai --model gpt-4o-mini
 gregale ai routes create --name chat --format openai --target <openai-id> --target <anthropic-id>:claude-sonnet-4
 gregale ai routes canary <route-id> --position 2 --percent 10 --max-latency-increase 50
+gregale ai routes compare <route-id> --position 2 --judge <openai-id>:gpt-4o-mini --budget 0.50 --fixture 'Summarize our refund policy.'
+gregale ai routes canary <route-id> --position 2 --comparison <comparison-id>
 gregale ai routes set <route-id> --target <openai-id> --target <anthropic-id>:claude-sonnet-4-5 --strategy latency
 gregale ai content-policy <integration-id> --moderation block --moderation-kind classifier --moderation-integration <id> --moderation-model gpt-5-nano --moderation-categories prompt_injection,harassment
 printf '%s\n' "$SECOND_KEY" | gregale ai keys add <integration-id> --label second --from-stdin
@@ -11026,9 +12772,9 @@ Customers come from the X-Gregale-AI-Customer header, most expensive first.
 
 ### ai routes
 
-Manage AI routes, run a model canary, or show target stats
+Manage AI routes, compare two targets, run a model canary, or show target stats
 
-`gregale ai routes [--name <NAME>] [--format <FORMAT>] [--target <TARGET>] [--strategy <STRATEGY>] [--weights <70,30>] [--max-ttfb-ms <N>] [--position <N>] [--percent <N>] [--max-error-increase <N>] [--max-latency-increase <N>] [--min-calls <N>] [--window <N>] <list|create|set|rm|canary|stats> [<route-id>] [status|promote|stop]`
+`gregale ai routes [--name <NAME>] [--format <FORMAT>] [--target <TARGET>] [--strategy <STRATEGY>] [--weights <70,30>] [--max-ttfb-ms <N>] [--position <N>] [--percent <N>] [--max-error-increase <N>] [--max-latency-increase <N>] [--min-calls <N>] [--window <N>] [--max-cost-increase <N>] [--max-flagged-increase <N>] [--comparison <ID>] [--judge <TARGET>] [--budget <USD>] [--fixture <TEXT>] [--fixture-file <PATH>] [--app <SLUG>] [--capture <ID>] [--feature <NAME>] [--capture-model <MODEL>] [--model <MODEL>] [--max-loss-rate <N>] [--require-json] [--expect <KEY=JSON>] [--approve <QUOTE>] [--yes] [--no-wait] [--timeout <duration>] <list|create|set|rm|canary|compare|stats> [<route-id>] [status|promote|stop|show] [<comparison-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -11044,8 +12790,29 @@ Manage AI routes, run a model canary, or show target stats
 | `--max-latency-increase <N>` | canary: roll back past this many percent slower time to first byte |  |
 | `--min-calls <N>` | canary: calls needed before judging (default 50) |  |
 | `--window <N>` | canary: minutes of calls to judge (default 30) |  |
+| `--max-cost-increase <N>` | canary: roll back past this many percent higher mean cost per call |  |
+| `--max-flagged-increase <N>` | canary: roll back past this many flagged-rate points worse |  |
+| `--comparison <ID>` | canary: start from this passed comparison, at 5% of calls |  |
+| `--judge <TARGET>` | compare: &lt;integration-id&gt;:&lt;model&gt; that judges each pair of answers |  |
+| `--budget <USD>` | compare: the most the run may cost, in US dollars |  |
+| `--fixture <TEXT>` | compare: a user message sent to both targets (repeat) |  |
+| `--fixture-file <PATH>` | compare: a file whose text is one fixture (repeat) |  |
+| `--app <SLUG>` | compare: use this app&#39;s captured calls instead of fixtures |  |
+| `--capture <ID>` | compare: a captured call from the eligible list (repeat) |  |
+| `--feature <NAME>` | compare: only captures of this feature |  |
+| `--capture-model <MODEL>` | compare: only captures answered by this model |  |
+| `--model <MODEL>` | compare: the model for route targets that pin none |  |
+| `--max-loss-rate <N>` | compare: pass when losses and errors are at most this percent of cases (default 0) |  |
+| `--require-json` | compare: count a candidate answer that is not valid JSON as a loss |  |
+| `--expect <KEY=JSON>` | compare: count a candidate answer as a loss unless its JSON key has this value (repeat) |  |
+| `--approve <QUOTE>` | compare: run the comparison this quote was printed for |  |
+| `--yes` | compare: run without reviewing the estimate; --budget still caps it |  |
+| `--no-wait` | compare: print the queued comparison without waiting |  |
+| `--timeout <duration>` | compare: how long to wait for the verdict (default 30m) |  |
 
 List, create, update (set) or delete (rm) routes.
+
+compare prints an estimate and a quote; run it again with --approve &lt;quote&gt; (or pass --yes) to spend up to --budget. A passed comparison can start a canary with canary --comparison &lt;id&gt;.
 
 ### ai keys
 
@@ -11151,6 +12918,91 @@ Manage tokens that let dev, CI or notebooks call the AI gateway
 | `--integration <INTEGRATION>` | limit the token to this AI integration (repeat) |  |
 
 List, create or revoke tokens; a token acts as the app.
+
+### ai studies
+
+Compare two AI routes by what an app&#39;s tasks cost and how they end (internal opt-in)
+
+`gregale ai studies [--app <SLUG>] [--task-type <NAME>] [--control <ROUTE>] [--candidate <ROUTE>] [--min-completion <N>] [--min-quality <N>] [--max-p95-ms <N>] [--deadline-minutes <N>] [--status <STATUS>] [--quality <RESULT>] [--event <UUID>] <list|create|show|start|outcome> [<study-id>] [<task-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | the app whose tasks are measured |  |
+| `--task-type <NAME>` | the one kind of task measured, such as support-reply |  |
+| `--control <ROUTE>` | the AI route tasks use today |  |
+| `--candidate <ROUTE>` | the AI route to compare with it |  |
+| `--min-completion <N>` | lowest acceptable share of tasks completed, 1 to 100 percent |  |
+| `--min-quality <N>` | lowest acceptable share of completed tasks passing their quality check, 1 to 100 percent |  |
+| `--max-p95-ms <N>` | highest acceptable p95 time to complete a task, in milliseconds |  |
+| `--deadline-minutes <N>` | how long to wait for a task&#39;s outcome, 1 to 10080 |  |
+| `--status <STATUS>` | outcome: completed or failed | one of `completed` · `failed` |
+| `--quality <RESULT>` | outcome: passed or failed, for a completed task | one of `passed` · `failed` |
+| `--event <UUID>` | outcome: the event&#39;s UUID, so a retry is not a second report |  |
+
+A study changes no traffic: your app starts each task, sends the task&#39;s AI calls to the route it is assigned with the trace it is given, and reports the outcome.
+
+show prints both arms and a recommendation.
+
+### ai task-canaries
+
+Send a measured share of an app&#39;s tasks to a second AI route (internal opt-in)
+
+`gregale ai task-canaries [--app <SLUG>] [--task-type <NAME>] [--control <ROUTE>] [--candidate <ROUTE>] [--min-completion <N>] [--min-quality <N>] [--max-p95-ms <N>] [--deadline-minutes <N>] [--release <ID>] [--prompt <ID>] [--prompt-version <N>] [--enrollment-minutes <N>] [--success-rule <NAME>] [--comparison <ID>] [--max-pass-loss <POINTS>] [--agent-receipt <RECEIPT>] [--eligible-per-day <N>] [--expected-completion <N>] [--quality-failures <N>] [--control-cost <USD>] [--candidate-cost <USD>] [--revision <N>] <list|plan|launch|show|promote|stop> [<canary-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | the app whose tasks are measured |  |
+| `--task-type <NAME>` | the one kind of task measured, such as support-reply |  |
+| `--control <ROUTE>` | the AI route tasks use today |  |
+| `--candidate <ROUTE>` | the AI route to compare with it |  |
+| `--min-completion <N>` | lowest acceptable share of tasks completed, 1 to 100 percent |  |
+| `--min-quality <N>` | lowest acceptable share of completed tasks passing their quality check, 1 to 100 percent |  |
+| `--max-p95-ms <N>` | highest acceptable p95 time to complete a task, in milliseconds |  |
+| `--deadline-minutes <N>` | how long to wait for a task&#39;s outcome, 1 to 10080 |  |
+| `--release <ID>` | the app&#39;s live production deployment the canary is pinned to (also --deployment) |  |
+| `--prompt <ID>` | the managed prompt&#39;s ID; its live version must call the control route |  |
+| `--prompt-version <N>` | the prompt&#39;s live version |  |
+| `--enrollment-minutes <N>` | how long new tasks join the canary, 1 to 10080 |  |
+| `--success-rule <NAME>` | a name for the rule your app uses to call a task completed |  |
+| `--comparison <ID>` | launch: a passed model comparison of the two routes, as evidence |  |
+| `--max-pass-loss <POINTS>` | launch: most percentage points of quality passes the candidate may lose |  |
+| `--agent-receipt <RECEIPT>` | launch: the receipt of a passed agent rehearsal, where required |  |
+| `--eligible-per-day <N>` | plan: tasks of this type the app starts per day |  |
+| `--expected-completion <N>` | plan: share of tasks you expect to complete, 1 to 100 percent |  |
+| `--quality-failures <N>` | plan: completed candidate tasks you expect to fail their quality check |  |
+| `--control-cost <USD>` | plan: average AI cost of one control task in US dollars |  |
+| `--candidate-cost <USD>` | plan: average AI cost of one candidate task in US dollars |  |
+| `--revision <N>` | promote: the canary&#39;s revision in the review you are approving |  |
+
+plan forecasts the sample and spend and starts nothing. launch is your approval to send measured tasks to the candidate route.
+
+show prints the review; promote needs the --revision that review printed.
+
+### ai dev
+
+Issue expiring AI credentials for a laptop or CI, and pin CI fixture suites (internal opt-in)
+
+`gregale ai dev [--app <SLUG>] [--name <NAME>] [--integration <ID>] [--environment <ENV>] [--model <MODEL>] [--budget <USD>] [--hours <N>] [--approve-preview] [--token-out <PRIVATE_FILE>] [--suite <NAME>] [--version <N>] [--file <PATH>] [--digest <SHA256>] <status|issue|revoke|approve|check> [<credential-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | the app the credential acts as |  |
+| `--name <NAME>` | issue: credential name |  |
+| `--integration <ID>` | issue: the AI integration the credential may call |  |
+| `--environment <ENV>` | issue: development (default), production or preview | one of `development` · `production` · `preview` |
+| `--model <MODEL>` | issue: a model the credential may call (repeat, at most 8) |  |
+| `--budget <USD>` | issue: the most the credential may spend, in US dollars (at most 10) |  |
+| `--hours <N>` | issue: lifetime, 1 to 168 hours (default 1) |  |
+| `--approve-preview` | issue: approve live AI calls from this preview app |  |
+| `--token-out <PRIVATE_FILE>` | issue: write the credential to this new private file instead of printing it |  |
+| `--suite <NAME>` | approve, check: the fixture suite&#39;s name |  |
+| `--version <N>` | approve, check: the suite version |  |
+| `--file <PATH>` | approve, check: the fixture file to take the SHA-256 of |  |
+| `--digest <SHA256>` | approve, check: the SHA-256 of the fixture file, in hex |  |
+
+A credential is limited to one app, integration, environment, model list and budget, and is shown once.
+
+approve pins a reviewed fixture file by its SHA-256; check fails when the file is no longer that version.
 
 ### ai logs
 
@@ -13642,7 +15494,7 @@ Create a receiver; omitted signing secret is generated and shown once
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | HTTPS receiver URL | required |
-| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
+| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
 | `--from-stdin` | read the signing secret from stdin; mutually exclusive with --secret |  |
 | `--retry-policy <POLICY>` | delivery retry policy | one of `default` · `aggressive` · `none` |
@@ -13655,7 +15507,7 @@ gregale webhook account add --target-url https://ops.example.com/hooks --event d
 gregale webhook account add --target-url https://agents.example.com/hooks --event sandbox.job.finished --event sandbox.ended
 ```
 
-Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished); a filter names up to 24.
+Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished, sandbox.pipeline.finished, sandbox.pipeline.superseded, sandbox.stage.retry_scheduled, sandbox.pipeline.budget_exceeded). A filter names up to 24.
 
 #### webhook account get
 
@@ -13672,7 +15524,7 @@ Update a receiver
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | replacement HTTPS receiver URL |  |
-| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
+| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
 | `--enable` | enable the receiver; mutually exclusive with --disable |  |
 | `--disable` | disable the receiver; mutually exclusive with --enable |  |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
@@ -13853,13 +15705,15 @@ Show app metrics, request breakdowns and the service map
 
 Break down past requests by route, country, referrer or status
 
-`gregale metric requests [--since <WINDOW>] [--until <TIMESTAMP>] [--by <DIMENSION>] [--range <WINDOW>] [<slug>]`
+`gregale metric requests [--since <WINDOW>] [--until <TIMESTAMP>] [--by <DIMENSION>] [--status <STATUS>] [--compare] [--range <WINDOW>] [<slug>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--since <WINDOW>` | lookback window |  |
 | `--until <TIMESTAMP>` | exclusive RFC3339 end |  |
 | `--by <DIMENSION>` | grouping dimension | one of `route` · `country` · `referrer_host` · `ua_family` · `status` · `consumer_id` |
+| `--status <STATUS>` | only requests answered with this status code or class, such as 404 or 5xx (with --by route or status) |  |
+| `--compare` | compare with the previous window of the same length |  |
 | `--range <WINDOW>` | lookback window; same as --since (gregale metric --range) |  |
 
 ### metric resources
@@ -13947,7 +15801,7 @@ create · revoke · list
 
 ##### debug issue token create
 
-Create a deployment-bound ingest credential (reporters outside Gregale; code on Gregale needs none)
+Create a deployment-bound ingest credential for outside reporters
 
 `gregale debug issue token create --app <SLUG> --release <UUID|vN> [--name <NAME>] [--expires-in <D>] [--env <ENV>]`
 
@@ -14710,7 +16564,7 @@ Runs offline. Verifies artifact fingerprints and report associations before rest
 
 #### debug incidents merge
 
-Merge a completed baseline and verification reports into a saved incident
+Merge a baseline and verification reports into a saved incident
 
 `gregale debug incidents merge <archive> --incident-dir <DIR> [--dry-run] [--expect-plan <SHA256>]`
 
@@ -15071,6 +16925,683 @@ gregale debug evidence --archive checkout.incident.json --summary --verification
 ```
 
 Choose --incident-dir DIR or --archive PATH. Use --source to open one field or --summary to open the latest failed replacement&#39;s evidence. Summary output reports a value or error for each source and exits 1 when any item fails.
+
+
+## insight
+
+Count product events, funnels and retention, by flag variant
+
+`gregale insight [<subcommand>]`
+
+Events come from the Flags SDK&#39;s track(). Breakdowns take flag:KEY or property:KEY; a unit&#39;s flag value is the one on its anchor event, else its earliest event that carries the flag.
+
+### insight event
+
+Count an event per day or hour
+
+#### insight event list
+
+Count an event per day or hour
+
+`gregale insight event list [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--unit <UNIT>] [--by <BREAKDOWN>] [--interval <INTERVAL>] [--where <KEY:VALUE>]... <event>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--unit <UNIT>` | customer (default) or subject |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--interval <INTERVAL>` | day (default) or hour |  |
+| `--where <KEY:VALUE>` | property filter KEY:VALUE (repeatable) |  |
+
+### insight funnel
+
+Count units that complete steps in order within a window
+
+`gregale insight funnel [get] [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--unit <UNIT>] [--by <BREAKDOWN>] [--window <DURATION>] <step> <step> [<step>...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--unit <UNIT>` | customer (default) or subject |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--window <DURATION>` | conversion window, 1h to 720h (default 168h) |  |
+
+#### insight funnel get
+
+Count units that complete steps in order within a window
+
+`gregale insight funnel get [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--unit <UNIT>] [--by <BREAKDOWN>] [--window <DURATION>] <step> <step> [<step>...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--unit <UNIT>` | customer (default) or subject |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--window <DURATION>` | conversion window, 1h to 720h (default 168h) |  |
+
+### insight retention
+
+Show how many units come back after their first start event
+
+`gregale insight retention [get] [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--unit <UNIT>] [--by <BREAKDOWN>] [--period <PERIOD>] [--periods <N>] <start-event> <return-event>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--unit <UNIT>` | customer (default) or subject |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--period <PERIOD>` | day (default) or week |  |
+| `--periods <N>` | periods after the cohort, 1 to 12 (default 7) |  |
+
+#### insight retention get
+
+Show how many units come back after their first start event
+
+`gregale insight retention get [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--unit <UNIT>] [--by <BREAKDOWN>] [--period <PERIOD>] [--periods <N>] <start-event> <return-event>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--unit <UNIT>` | customer (default) or subject |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--period <PERIOD>` | day (default) or week |  |
+| `--periods <N>` | periods after the cohort, 1 to 12 (default 7) |  |
+
+### insight request
+
+Show requests, server errors and p95 latency per value of a flag
+
+#### insight request list
+
+Show requests, server errors and p95 latency per value of a flag
+
+`gregale insight request list [--project <slug>] [--env <slug>] --flag <KEY> [--from <TIME>] [--until <TIME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--flag <KEY>` | the flag to split by | required |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 36h (default 1 day) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+
+### insight cohort
+
+list · create · get · update · delete · refresh
+
+#### insight cohort list
+
+List the environment&#39;s cohorts and their member counts
+
+`gregale insight cohort list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight cohort create
+
+Save a cohort from an event, a missing event or a funnel
+
+`gregale insight cohort create [--project <slug>] [--env <slug>] --kind <KIND> [--event <EVENT>] --days <N> [--min-count <N>] [--step <EVENT>]... [--window <DURATION>] [--where <KEY:VALUE>]... [--events] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--kind <KIND>` | did, did_not or funnel | required |
+| `--event <EVENT>` | the event (did, did_not) |  |
+| `--days <N>` | look back this many days | required |
+| `--min-count <N>` | did: at least this many events (default 1) |  |
+| `--step <EVENT>` | funnel step event (repeatable, 2 to 6) |  |
+| `--window <DURATION>` | funnel completion window, 1h to 720h |  |
+| `--where <KEY:VALUE>` | event property filter KEY:VALUE (repeatable) |  |
+| `--events` | publish gregale.analytics cohort.entered/cohort.left when members change |  |
+
+Examples:
+
+```sh
+gregale insight cohort create power-buyers --kind did --event order_completed --min-count 3 --days 30 --project shop
+```
+
+#### insight cohort get
+
+Show a cohort&#39;s definition, members and last refresh
+
+`gregale insight cohort get [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight cohort update
+
+Turn a cohort&#39;s membership events on or off
+
+`gregale insight cohort update [--project <slug>] [--env <slug>] --events <value> <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--events <value>` | --events=true or --events=false (with the equals sign): publish cohort.entered/cohort.left on the event bus | required |
+
+Examples:
+
+```sh
+gregale insight cohort update power-buyers --events=true --project shop
+```
+
+#### insight cohort delete
+
+Delete a cohort; rules that target it stop matching
+
+`gregale insight cohort delete [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight cohort refresh
+
+Recompute a cohort&#39;s members now
+
+`gregale insight cohort refresh [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### insight saved
+
+Save analytics queries to run, export, digest and alert on
+
+Anyone who can read the project lists and runs saved insights. Digests go out at 08:00 UTC (weekly on Mondays); alerts are checked every 15 minutes. 50 saved insights per environment, 5 channels each.
+
+#### insight saved list
+
+List the environment&#39;s saved insights, last values and schedules
+
+`gregale insight saved list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight saved create
+
+Save an events, funnel or retention query
+
+`gregale insight saved create [--project <slug>] [--env <slug>] --kind <KIND> [--name <NAME>] [--days <N>] [--event <EVENT>] [--measure <MEASURE>] [--interval <INTERVAL>] [--where <KEY:VALUE>]... [--step <EVENT>]... [--window <DURATION>] [--start-event <EVENT>] [--return-event <EVENT>] [--period <PERIOD>] [--periods <N>] [--unit <UNIT>] [--by <BREAKDOWN>] [--digest <SCHEDULE>] [--alert <OP:THRESHOLD>] [--channel <ID>]... [--replace] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--kind <KIND>` | events, funnel or retention | required |
+| `--name <NAME>` | display name (default the key) |  |
+| `--days <N>` | cover the last N days (default 7, 28 for retention) |  |
+| `--event <EVENT>` | events: the event |  |
+| `--measure <MEASURE>` | events: events (default) or value |  |
+| `--interval <INTERVAL>` | events: day (default) or hour |  |
+| `--where <KEY:VALUE>` | events: property filter KEY:VALUE (repeatable) |  |
+| `--step <EVENT>` | funnel: step event (repeatable, 2 to 6) |  |
+| `--window <DURATION>` | funnel: conversion window, 1h to 720h |  |
+| `--start-event <EVENT>` | retention: the start event |  |
+| `--return-event <EVENT>` | retention: the return event |  |
+| `--period <PERIOD>` | retention: day (default) or week |  |
+| `--periods <N>` | retention: periods after the cohort, 1 to 12 |  |
+| `--unit <UNIT>` | customer (default) or subject |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--digest <SCHEDULE>` | send a daily or weekly digest |  |
+| `--alert <OP:THRESHOLD>` | alert when the value crosses OP:THRESHOLD (gt, gte, lt, lte); funnel and retention values are fractions |  |
+| `--channel <ID>` | notification channel ID for digests and alerts (repeatable) |  |
+| `--replace` | replace the saved insight with this key |  |
+
+Examples:
+
+```sh
+gregale insight saved create checkout-conv --kind funnel --step signup --step order_completed --days 14 --project shop
+gregale insight saved create orders --kind events --event order_completed --digest weekly --alert lt:100 --channel CHANNEL_ID --project shop
+```
+
+#### insight saved get
+
+Show a saved insight, its schedule and last scheduled run
+
+`gregale insight saved get [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight saved run
+
+Run a saved insight now, or export it as CSV
+
+`gregale insight saved run [--project <slug>] [--env <slug>] [--format <FORMAT>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--format <FORMAT>` | table (default), json or csv |  |
+
+#### insight saved delete
+
+Delete a saved insight; its digests and alert stop
+
+`gregale insight saved delete [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### insight key
+
+list · create · delete
+
+#### insight key list
+
+List the environment&#39;s ingest keys and when each was last used
+
+`gregale insight key list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight key create
+
+Create a server or browser ingest key; the key is shown once
+
+`gregale insight key create [--project <slug>] [--env <slug>] [--kind <KIND>] [--origin <ORIGIN>]... <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--kind <KIND>` | server (default) or browser |  |
+| `--origin <ORIGIN>` | browser: allowed page origin (repeatable, 1 to 10) |  |
+
+Examples:
+
+```sh
+gregale insight key create backend
+gregale insight key create shop --kind browser --origin https://shop.example
+```
+
+#### insight key delete
+
+Revoke an ingest key; events sent with it are refused
+
+`gregale insight key delete [--project <slug>] [--env <slug>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### insight setting
+
+get · set
+
+#### insight setting get
+
+Show the environment&#39;s analytics settings
+
+`gregale insight setting get [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight setting set
+
+Change the environment&#39;s analytics settings
+
+`gregale insight setting set [--project <slug>] [--env <slug>] --request-events <on|off>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--request-events <on|off>` | on or off | required |
+
+Examples:
+
+```sh
+gregale insight setting set --request-events on
+```
+
+### insight destination
+
+list · create · delete
+
+#### insight destination list
+
+List export destinations, their progress and last error
+
+`gregale insight destination list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight destination create
+
+Create a bucket or webhook export destination
+
+`gregale insight destination create [--project <slug>] [--env <slug>] --kind <KIND> [--url <URL>] [--endpoint <URL>] [--region <REGION>] [--bucket <NAME>] [--prefix <PREFIX>] [--access-key-id <ID>] [--secret-access-key-stdin] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--kind <KIND>` | bucket or webhook | required |
+| `--url <URL>` | webhook: the https URL |  |
+| `--endpoint <URL>` | bucket: the S3-compatible service URL |  |
+| `--region <REGION>` | bucket: region (default auto) |  |
+| `--bucket <NAME>` | bucket: bucket name |  |
+| `--prefix <PREFIX>` | bucket: key prefix |  |
+| `--access-key-id <ID>` | bucket: access key ID (default $AWS_ACCESS_KEY_ID) |  |
+| `--secret-access-key-stdin` | bucket: read the secret access key from stdin (default $AWS_SECRET_ACCESS_KEY) |  |
+
+Examples:
+
+```sh
+gregale insight destination create warehouse --kind bucket --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1 --bucket acme-events --prefix gregale
+gregale insight destination create stream --kind webhook --url https://hooks.example.com/gregale
+```
+
+#### insight destination delete
+
+Delete an export destination; nothing more is sent to it
+
+`gregale insight destination delete [--project <slug>] [--env <slug>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### insight cohorts
+
+Save customer cohorts that flag rules can target
+
+Rules target a cohort with --attr cohort=KEY. Members are recomputed hourly; Hobby 1,000 / Pro 10,000 / Scale 100,000 customers per cohort, 20 cohorts per environment.
+
+#### insight cohorts list
+
+List the environment&#39;s cohorts and their member counts
+
+`gregale insight cohorts list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight cohorts create
+
+Save a cohort from an event, a missing event or a funnel
+
+`gregale insight cohorts create [--project <slug>] [--env <slug>] --kind <KIND> [--event <EVENT>] --days <N> [--min-count <N>] [--step <EVENT>]... [--window <DURATION>] [--where <KEY:VALUE>]... [--events] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--kind <KIND>` | did, did_not or funnel | required |
+| `--event <EVENT>` | the event (did, did_not) |  |
+| `--days <N>` | look back this many days | required |
+| `--min-count <N>` | did: at least this many events (default 1) |  |
+| `--step <EVENT>` | funnel step event (repeatable, 2 to 6) |  |
+| `--window <DURATION>` | funnel completion window, 1h to 720h |  |
+| `--where <KEY:VALUE>` | event property filter KEY:VALUE (repeatable) |  |
+| `--events` | publish gregale.analytics cohort.entered/cohort.left when members change |  |
+
+Examples:
+
+```sh
+gregale insight cohort create power-buyers --kind did --event order_completed --min-count 3 --days 30 --project shop
+```
+
+#### insight cohorts get
+
+Show a cohort&#39;s definition, members and last refresh
+
+`gregale insight cohorts get [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight cohorts update
+
+Turn a cohort&#39;s membership events on or off
+
+`gregale insight cohorts update [--project <slug>] [--env <slug>] --events <value> <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--events <value>` | --events=true or --events=false (with the equals sign): publish cohort.entered/cohort.left on the event bus | required |
+
+Examples:
+
+```sh
+gregale insight cohort update power-buyers --events=true --project shop
+```
+
+#### insight cohorts delete
+
+Delete a cohort; rules that target it stop matching
+
+`gregale insight cohorts delete [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight cohorts refresh
+
+Recompute a cohort&#39;s members now
+
+`gregale insight cohorts refresh [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### insight keys
+
+Create ingest keys to send events from any backend or browser
+
+A server key is secret and sends events from any backend to POST https://api.gregale.dev/v1/events. A browser key is publishable: it sends analytics events only, only from its allowed origins. 10 keys per environment; 20 batches a second per key.
+
+#### insight keys list
+
+List the environment&#39;s ingest keys and when each was last used
+
+`gregale insight keys list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight keys create
+
+Create a server or browser ingest key; the key is shown once
+
+`gregale insight keys create [--project <slug>] [--env <slug>] [--kind <KIND>] [--origin <ORIGIN>]... <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--kind <KIND>` | server (default) or browser |  |
+| `--origin <ORIGIN>` | browser: allowed page origin (repeatable, 1 to 10) |  |
+
+Examples:
+
+```sh
+gregale insight key create backend
+gregale insight key create shop --kind browser --origin https://shop.example
+```
+
+#### insight keys delete
+
+Revoke an ingest key; events sent with it are refused
+
+`gregale insight keys delete [--project <slug>] [--env <slug>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### insight settings
+
+Turn automatic request events on or off
+
+With request events on, each request your apps serve to a verified customer becomes a gregale.request event (route, method, status; latency as the value), up to 100 per telemetry row. Request events count toward the monthly event quota.
+
+#### insight settings get
+
+Show the environment&#39;s analytics settings
+
+`gregale insight settings get [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight settings set
+
+Change the environment&#39;s analytics settings
+
+`gregale insight settings set [--project <slug>] [--env <slug>] --request-events <on|off>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--request-events <on|off>` | on or off | required |
+
+Examples:
+
+```sh
+gregale insight setting set --request-events on
+```
+
+### insight export
+
+Download the environment&#39;s raw events as NDJSON
+
+`gregale insight export [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--event <EVENT>] [--output <FILE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 start (default 7 days ago) |  |
+| `--until <TIME>` | RFC 3339 end (default now) |  |
+| `--event <EVENT>` | only this event |  |
+| `--output <FILE>` | write to this file instead of stdout |  |
+
+Examples:
+
+```sh
+gregale insight export --from 2026-12-01T00:00:00Z --output events.ndjson
+```
+
+Pages of 10,000 events are fetched until the range is done; one JSON object per line with id, name, at, customer_id, subject_hash, value, properties, flags and source. The range stays within the plan&#39;s analytics retention.
+
+### insight destinations
+
+Send events daily to a bucket or continuously to a webhook
+
+A bucket gets each complete UTC day as gzipped NDJSON at PREFIX/environment=ENV/date=YYYY-MM-DD/events-N.ndjson.gz (100,000 events a file) after 00:15 UTC. A webhook gets new events every minute in signed batches of up to 500. Failed runs retry every 30 minutes. 5 destinations per environment.
+
+#### insight destinations list
+
+List export destinations, their progress and last error
+
+`gregale insight destinations list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight destinations create
+
+Create a bucket or webhook export destination
+
+`gregale insight destinations create [--project <slug>] [--env <slug>] --kind <KIND> [--url <URL>] [--endpoint <URL>] [--region <REGION>] [--bucket <NAME>] [--prefix <PREFIX>] [--access-key-id <ID>] [--secret-access-key-stdin] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--kind <KIND>` | bucket or webhook | required |
+| `--url <URL>` | webhook: the https URL |  |
+| `--endpoint <URL>` | bucket: the S3-compatible service URL |  |
+| `--region <REGION>` | bucket: region (default auto) |  |
+| `--bucket <NAME>` | bucket: bucket name |  |
+| `--prefix <PREFIX>` | bucket: key prefix |  |
+| `--access-key-id <ID>` | bucket: access key ID (default $AWS_ACCESS_KEY_ID) |  |
+| `--secret-access-key-stdin` | bucket: read the secret access key from stdin (default $AWS_SECRET_ACCESS_KEY) |  |
+
+Examples:
+
+```sh
+gregale insight destination create warehouse --kind bucket --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1 --bucket acme-events --prefix gregale
+gregale insight destination create stream --kind webhook --url https://hooks.example.com/gregale
+```
+
+#### insight destinations delete
+
+Delete an export destination; nothing more is sent to it
+
+`gregale insight destinations delete [--project <slug>] [--env <slug>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
 
 
 ## audit
@@ -16204,6 +18735,91 @@ Examples:
 gregale mcp server tasks status --app mcp-worker --json
 ```
 
+#### mcp server team
+
+Share one subscription with your team
+
+`gregale mcp server team <handoff|list|invite|delete|usage|update>`
+
+Members share the plan&#39;s usage; the plan sets how many seats a team has. Owner and admins invite, remove and cap members; a member may leave.
+
+Removing a member revokes their keys at once. list prints a one-hour link to the hosted team page for owner and admins.
+
+##### mcp server team handoff
+
+Make another active member the owner (owner only)
+
+`gregale mcp server team handoff --app <SLUG> [--timeout <DURATION>] <member-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+##### mcp server team list
+
+List members and seats
+
+`gregale mcp server team list --app <SLUG> [--all] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--all` | include removed members |  |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+##### mcp server team invite
+
+Invite an address; prints the join link
+
+`gregale mcp server team invite --app <SLUG> [--role <ROLE>] [--timeout <DURATION>] <email>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--role <ROLE>` | admin or member (default member) | one of `admin` · `member` |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+Examples:
+
+```sh
+GREGALE_CONSUMER_KEY=ck_... gregale mcp server team invite --app my-mcp ada@example.com --role admin
+```
+
+##### mcp server team delete
+
+Remove a member or cancel an invite; revokes their keys
+
+`gregale mcp server team delete --app <SLUG> [--timeout <DURATION>] <member-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+##### mcp server team usage
+
+Show each member&#39;s share of the pool
+
+`gregale mcp server team usage --app <SLUG> [--months <N>] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--months <N>` | whole UTC months, the current one included (default 1, max 12) |  |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+##### mcp server team update
+
+Make a member an admin or a member
+
+`gregale mcp server team update --role <ROLE> --cap <CAP> <member-id> <admin|member>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--role <ROLE>` | admin or member (with it: --app, --timeout) | required |
+| `--cap <CAP>` | units per month inside the shared pool (0 for none) (with it: --app, --timeout) | required |
+
 #### mcp server approvals
 
 get · set
@@ -16489,102 +19105,6 @@ Examples:
 gregale mcp server capabilities --json
 gregale mcp server capabilities --runtime python
 ```
-
-#### mcp server team
-
-Share one subscription with your team (consumer key in GREGALE_CONSUMER_KEY)
-
-`gregale mcp server team <list|invite|remove|role|cap|transfer|usage>`
-
-Members share the plan&#39;s usage; the plan sets how many seats a team has. Owner and admins invite, remove and cap members; a member may leave.
-
-Removing a member revokes their keys at once. list prints a one-hour link to the hosted team page for owner and admins.
-
-##### mcp server team list
-
-List members and seats
-
-`gregale mcp server team list --app <SLUG> [--all] [--timeout <DURATION>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug | required |
-| `--all` | include removed members |  |
-| `--timeout <DURATION>` | API deadline (default 30s) |  |
-
-##### mcp server team invite
-
-Invite an address; prints the join link
-
-`gregale mcp server team invite --app <SLUG> [--role <ROLE>] [--timeout <DURATION>] <email>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug | required |
-| `--role <ROLE>` | admin or member (default member) | one of `admin` · `member` |
-| `--timeout <DURATION>` | API deadline (default 30s) |  |
-
-Examples:
-
-```sh
-GREGALE_CONSUMER_KEY=ck_... gregale mcp server team invite --app my-mcp ada@example.com --role admin
-```
-
-##### mcp server team remove
-
-Remove a member or cancel an invite; revokes their keys
-
-`gregale mcp server team remove --app <SLUG> [--timeout <DURATION>] <member-id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug | required |
-| `--timeout <DURATION>` | API deadline (default 30s) |  |
-
-##### mcp server team role
-
-Make a member an admin or a member
-
-`gregale mcp server team role --app <SLUG> [--timeout <DURATION>] <member-id> <admin|member>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug | required |
-| `--timeout <DURATION>` | API deadline (default 30s) |  |
-
-##### mcp server team cap
-
-Cap a member&#39;s units per month inside the shared pool (0 for none)
-
-`gregale mcp server team cap --app <SLUG> [--timeout <DURATION>] <member-id> <units>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug | required |
-| `--timeout <DURATION>` | API deadline (default 30s) |  |
-
-##### mcp server team transfer
-
-Make another active member the owner (owner only)
-
-`gregale mcp server team transfer --app <SLUG> [--timeout <DURATION>] <member-id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug | required |
-| `--timeout <DURATION>` | API deadline (default 30s) |  |
-
-##### mcp server team usage
-
-Show each member&#39;s share of the pool
-
-`gregale mcp server team usage --app <SLUG> [--months <N>] [--timeout <DURATION>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug | required |
-| `--months <N>` | whole UTC months, the current one included (default 1, max 12) |  |
-| `--timeout <DURATION>` | API deadline (default 30s) |  |
 
 #### mcp server access
 
@@ -18615,7 +21135,7 @@ The last owner adds another owner or transfers ownership first. Personal orgs ca
 
 ### org convert
 
-Move everything into your personal account and delete the org, in your signed-in browser
+Move everything to your personal account and delete the org
 
 `gregale org convert --org <SLUG>`
 

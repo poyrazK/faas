@@ -9,16 +9,31 @@ faas_code_runs_enabled: true
 # The dedicated active Scale platform account that owns template captures.
 # Empty leaves templates off: every run cold boots.
 #
-# Off on production since 2026-12-18. With an account set, vmmd checks its
-# native snapshot tree at startup with openat2(2). faas-vmmd.service has
-# RestrictSUIDSGID=yes, and systemd's filter for that option answers every
-# openat2 call with ENOSYS, so vmmd exits ("open private root
-# /srv/fc/native-snap: function not implemented") and never becomes ready.
-# rc.411 took bhs-2 down this way. The account to restore once vmmd can open
-# the tree under its unit is 022d0347-c6d2-4908-b583-dee2026873bf
-# (code-runs template platform account, Scale, complimentary).
-faas_execution_template_account_id: ""
+# rc.411 set this while vmmd still checked its native snapshot tree with
+# openat2(2), which faas-vmmd.service's RestrictSUIDSGID=yes filter answers
+# with ENOSYS: vmmd exited on bhs-2 ("open private root /srv/fc/native-snap:
+# function not implemented") and it was cleared (#8980). vmmd resolves the
+# tree without openat2 since #8987 (rc.413), shown under the unit's sandbox
+# on 2026-12-19. Code-runs template platform account (Scale, complimentary).
+faas_execution_template_account_id: "022d0347-c6d2-4908-b583-dee2026873bf"
+# A template serves a Run only on its exact runtime, memory and disk. The
+# first four are the default Run shape (api.ExecutionMemoryDefaultMB,
+# api.ExecutionEphemeralDiskDefaultMB) in every offered runtime, restored in
+# the release evidence by TestSourceDefaultShapeTemplatesMetal; without them
+# every default Run cold boots.
 faas_execution_template_shapes:
+  - runtime: node22
+    memory_mb: 128
+    ephemeral_disk_mb: 64
+  - runtime: node24
+    memory_mb: 128
+    ephemeral_disk_mb: 64
+  - runtime: python312
+    memory_mb: 128
+    ephemeral_disk_mb: 64
+  - runtime: python313
+    memory_mb: 128
+    ephemeral_disk_mb: 64
   - runtime: node24
     memory_mb: 512
     ephemeral_disk_mb: 512

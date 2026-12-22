@@ -1242,7 +1242,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		startSandboxChallengeNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
 		startMissionBudgetNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
 	}
-	startSavedInsights(ctx, store, evaluator, release, ops.Registry(), log)
+	startSavedInsights(ctx, store, evaluator, release, ops.Registry(), log, dashboardURL)
 	startAnalyticsExport(ctx, store, evaluator.UnsealIdentities, log)
 	startFlagNotifications(ctx, store, evaluator, release, ops.Registry(), log)
 	startPlatformAlerts(ctx, store, mailer, promClient, ops.Registry(), log, dashboardURL, release)

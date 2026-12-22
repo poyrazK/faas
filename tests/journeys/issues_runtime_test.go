@@ -11,8 +11,8 @@ import (
 // journey (ADR-20261215205834): with no SDK, an app that runs out of memory
 // gets a RuntimeOutOfMemory issue, and its occurrence carries the instance's
 // last log lines once the log archive has them. The probe is deployed at
-// 256 MB and its /grow route holds 128 MB per call, so the third call passes
-// the plan. Runtime failure issues are opened only while the
+// --size small (256 MB) and its /grow route holds 128 MB per call (384 MB at
+// most), so the call after the plan is full passes it. Runtime failure issues are opened only while the
 // issue_runtime_failures platform flag is on for the account: when the kill
 // is recorded but no issue appears, the step skips as not released.
 func TestIssuesRuntimeFailures(t *testing.T) {
@@ -29,10 +29,14 @@ func TestIssuesRuntimeFailures(t *testing.T) {
 	s := newStory(t)
 
 	var base, issueID string
-	if !s.step("deploy_256mb", func(t *testing.T) {
-		receipt := tg.deployVersion(t, slug, "v1", "--ram", "256")
+	var ramMB int
+	if !s.step("deploy_small", func(t *testing.T) {
+		receipt := tg.deployVersion(t, slug, "v1", "--size", "small")
 		if base = strings.TrimRight(str(receipt, "app_url"), "/"); base == "" {
 			base = tg.appURL(slug)
+		}
+		if ramMB = int(num(object(t, tg.ok(t, time.Minute, "app", slug).stdout), "ram_mb")); ramMB < 128 || ramMB > 256 {
+			t.Fatalf("app %s reports ram_mb %d: /grow holds at most 384 MB, so the plan must be 256 MB or less", slug, ramMB)
 		}
 	}) {
 		return
@@ -40,7 +44,7 @@ func TestIssuesRuntimeFailures(t *testing.T) {
 	if !s.step("out_of_memory", func(t *testing.T) {
 		// The call that passes the plan is killed mid-response; its answer
 		// does not matter, the recorded kill does.
-		for i := 0; i < 3; i++ {
+		for i := 0; i < ramMB/128+1; i++ {
 			get(fmt.Sprintf("%s/grow?mb=128&marker=%s", base, marker))
 		}
 		eventually(t, "the OOM kill recorded", 3*time.Minute, 10*time.Second, func() (bool, string) {
@@ -77,7 +81,7 @@ func TestIssuesRuntimeFailures(t *testing.T) {
 		}
 		e := events[0]
 		if str(e, "source_kind") != "runtime" || str(e, "exception_type") != "RuntimeOutOfMemory" ||
-			str(e, "grouping_strategy") != "runtime-v1" || !strings.Contains(str(e, "message"), "of its 256 MB plan") {
+			str(e, "grouping_strategy") != "runtime-v1" || !strings.Contains(str(e, "message"), fmt.Sprintf("of its %d MB plan", ramMB)) {
 			t.Fatalf("occurrence: %s", compact(e))
 		}
 	})

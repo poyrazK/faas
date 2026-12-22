@@ -1319,6 +1319,9 @@ type runDeps struct {
 	accountTools gateway.MCPAccountToolAnswerer
 	// upgradeLinks adds apid's upgrade links to plan-limit refusals.
 	upgradeLinks gateway.ConsumerUpgradeLinker
+	// tenantUpgradeLinks adds tenants' plan page links to budget refusals
+	// (ADR-20261219084814 §5).
+	tenantUpgradeLinks gateway.TenantUpgradeLinker
 	// credentialLinks adds apid's credentials page to missing-credential
 	// refusals (ADR-20261206150000).
 	credentialLinks gateway.ConsumerCredentialLinker
@@ -2638,6 +2641,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// verified MCP OAuth caller as the app's consumer.
 	deps.oauthConsumers = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	deps.upgradeLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
+	deps.tenantUpgradeLinks = apidgrpc.TenantUpgradeLinks{Auth: credentialAuth}
 	deps.credentialLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	deps.oauthLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	deps.accountTools = apidgrpc.OAuthConsumers{Auth: credentialAuth}
@@ -3350,6 +3354,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if deps.oauthLinks != nil {
 		handler.WithOAuthConsumerLinks(deps.oauthLinks)
+	}
+	if deps.tenantUpgradeLinks != nil {
+		handler.WithTenantUpgradeLinks(deps.tenantUpgradeLinks)
 	}
 	if deps.upgradeLinks != nil {
 		handler.WithUpgradeLinks(deps.upgradeLinks)

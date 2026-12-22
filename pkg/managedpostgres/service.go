@@ -214,6 +214,15 @@ func (s *Service) reservationLimit(ctx context.Context, accountID string) (int, 
 	return limit, nil
 }
 
+// DatabaseLimit is the number of databases the account may hold, counting
+// ones still provisioning, restoring or deleting.
+func (s *Service) DatabaseLimit(ctx context.Context, accountID string) (int, error) {
+	if accountID == "" {
+		return 0, ErrInvalid
+	}
+	return s.reservationLimit(ctx, accountID)
+}
+
 func (s *Service) Create(ctx context.Context, request CreateRequest) (Database, error) {
 	return s.create(ctx, request, "", Backend{})
 }
@@ -444,7 +453,7 @@ func (s *Service) prepareRestore(ctx context.Context, request RestoreDatabaseReq
 		}
 	} else if limited := s.historyLimitedRestoreWindow(ctx, source); limited > 0 && now.Sub(request.PointInTime) > time.Duration(limited)*time.Second {
 		return restorePlan{}, fmt.Errorf("%w: point in time is outside the source's %s restore window: restore history this month passed twice the plan's included history with overage off, so older history was dropped; "+
-			"turn overage on (gregale postgres overage on) to keep the full window again from the next sweep", ErrInvalid, time.Duration(limited)*time.Second)
+			"turn overage on (gregale postgres overage set on) to keep the full window again from the next sweep", ErrInvalid, time.Duration(limited)*time.Second)
 	}
 	// No database has history from before it existed. The provider rejects
 	// such a point only after the target is reserved, leaving a failed row

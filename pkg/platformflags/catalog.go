@@ -35,7 +35,18 @@ const (
 // Flag keys. Each one is consumed through Set.Enabled by the daemons listed
 // in its Spec.Consumers.
 const (
-	AIGateway            = "ai_gateway"
+	AIGateway = "ai_gateway"
+
+	AIGatewayModelComparisons    = "ai_gateway_model_comparisons"
+	AIGatewayDevCredentialsAndCI = "ai_gateway_dev_credentials_and_ci"
+	AIGatewayTaskOutcomes        = "ai_gateway_task_outcomes"
+	AIGatewayTaskCanaries        = "ai_gateway_task_canaries"
+	AIGatewayCanaryPlanning      = "ai_gateway_canary_planning"
+	AIGatewayAgentRehearsals     = "ai_gateway_agent_rehearsals"
+	AIGatewayCostPerQualityPass  = "ai_gateway_cost_per_quality_pass"
+	AIGatewaySimulatedToolTrials = "ai_gateway_simulated_tool_trials"
+	AIGatewayFallbackAnalysis    = "ai_gateway_fallback_analysis"
+
 	CustomerFlags        = "customer_flags"
 	ApplicationAuth      = "application_auth"
 	LiveQueries          = "live_queries"
@@ -183,6 +194,9 @@ const (
 	// GitHub repository no installation of the account sees
 	// (ADR-20261126164847).
 	PublicSourceDeploys = "public_source_deploys"
+	// FirstGitFrameworks lets first Git deploy plan every inferred HTTP
+	// server framework, not only FastAPI (ADR-20261218222848).
+	FirstGitFrameworks = "first_git_frameworks"
 	// OneClickStarters lets the console deploy a starter that needs no setup
 	// from the archive the CLI uploads (ADR-20261206162856).
 	OneClickStarters = "one_click_starters"
@@ -290,6 +304,78 @@ type Spec struct {
 
 var catalog = []Spec{
 	{
+		Key:         AIGatewayModelComparisons,
+		Label:       "AI gateway model comparisons",
+		Description: "Compare candidate models in the playground, apply stricter evaluation scoring and run extended route canary checks.",
+		Consumers:   []string{"apid", "outboundd"},
+		ADR:         "ADR-20261217151500",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewayDevCredentialsAndCI,
+		Label:       "AI gateway development credentials and CI",
+		Description: "Issue scoped development credentials, isolate preview usage and check reviewed fixtures in CI. Includes the bring-your-own-key pilot.",
+		Consumers:   []string{"apid", "outboundd"},
+		ADR:         "ADR-20261217191000",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewayTaskOutcomes,
+		Label:       "AI gateway task outcomes",
+		Description: "Record task outcomes and compare cost per completion across two routes without changing traffic.",
+		Consumers:   []string{"apid", "outboundd"},
+		ADR:         "ADR-20261217222500",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewayTaskCanaries,
+		Label:       "AI gateway task canaries",
+		Description: "Compare pinned routes on live tasks for one deployment and require manual promotion.",
+		Consumers:   []string{"apid", "outboundd"},
+		ADR:         "ADR-20261217234800",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewayCanaryPlanning,
+		Label:       "AI gateway canary planning",
+		Description: "Estimate sample size, spend and decision feasibility before enrolling tasks.",
+		Consumers:   []string{"apid"},
+		ADR:         "ADR-20261218003000",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewayAgentRehearsals,
+		Label:       "AI gateway agent rehearsals",
+		Description: "Require a verified agent rehearsal to launch a task canary and recheck the evidence before promotion.",
+		Consumers:   []string{"apid"},
+		ADR:         "ADR-20261218004500",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewayCostPerQualityPass,
+		Label:       "AI gateway cost per quality pass",
+		Description: "Show cost per quality pass and compare quality between routes without changing the live promotion rule.",
+		Consumers:   []string{"apid"},
+		ADR:         "ADR-20261218010000",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewaySimulatedToolTrials,
+		Label:       "AI gateway simulated tool trials",
+		Description: "Compare two pinned models on synthetic tickets with simulated tools before a task canary.",
+		Consumers:   []string{"apid", "outboundd"},
+		ADR:         "ADR-20261218013000",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewayFallbackAnalysis,
+		Label:       "AI gateway fallback analysis",
+		Description: "Count tasks that reached a backup model and estimate how price changes affect savings per quality pass.",
+		Consumers:   []string{"apid"},
+		ADR:         "ADR-20261218020000",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
 		Key:         AIGateway,
 		Label:       "AI gateway",
 		Description: "Release the AI gateway preview to accounts. The kill switch turns the gateway off platform-wide; plan entitlement is still enforced.",
@@ -310,6 +396,8 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		LegacyEnv:    []string{"FAAS_FLAGS_ENABLED"},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/flags", "PUT /v1/projects/{slug}/environments/{environment}/flags", "POST /v1/projects/{slug}/environments/{environment}/flags/{key}/inspect"},
+		// Beta (ADR-20261210122852): on for every account until an operator writes it.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:         ApplicationAuth,
@@ -666,6 +754,10 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/insights/events"},
 		RetireBy:     "2027-06-30",
+		// Beta (ADR-20261210122852 amendment 4): on for every account until an
+		// operator writes it. Free keeps no events, so its handlers refuse it
+		// with 402 plan_feature_gated or 422, not the route gate's 404.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:   FlagExperimentAICost,
@@ -686,6 +778,8 @@ var catalog = []Spec{
 		Consumers:  []string{"apid", "gatewayd-internal"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",
+		// Beta (ADR-20261210122852): on for every account until an operator writes it.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:        FlagNotifications,
@@ -699,6 +793,8 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/flags/notifications"},
 		RetireBy:     "2027-06-30",
+		// Beta (ADR-20261210122852): on for every account until an operator writes it.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:        SavedInsights,
@@ -711,6 +807,10 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/insights/saved"},
 		RetireBy:     "2027-06-30",
+		// Beta (ADR-20261210122852 amendment 4): on for every account until an
+		// operator writes it. Free keeps no events, so its handlers refuse it
+		// with 402 plan_feature_gated or 422, not the route gate's 404.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:   QuietPauseUnbilled,
@@ -915,6 +1015,17 @@ var catalog = []Spec{
 			"through githubd's public-read path, pinned to one commit and with no push-to-deploy binding. Decided by account and plan. " +
 			"Off, apid answers such a repository with the installation refusal it always gave.",
 		ADR:        "ADR-20261126164847",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   FirstGitFrameworks,
+		Label: "First Git deploy frameworks",
+		Description: "Let first Git deploy (start, resume and promote from a GitHub repository or pull request) plan every HTTP server " +
+			"framework whose start command is inferred: FastAPI, Django, Flask, Express, Hono, Fastify, NestJS, Node and Go. " +
+			"Off, it plans FastAPI workloads only, as before.",
+		ADR:        "ADR-20261218222848",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",

@@ -38,6 +38,9 @@ const (
 type AICustomerLimitRefusal struct {
 	Kind            string
 	Limit, Observed int64
+	// FromPlan reports that the customer's tenant plan set the limit
+	// (ADR-20261219084814 §5).
+	FromPlan bool
 }
 
 // aiCustomerState is one customer's effective limits, settled UTC day and
@@ -46,6 +49,9 @@ type aiCustomerState struct {
 	tokenLimit, costLimit int64
 	tokens, cost          int64
 	heldTokens, heldCost  int64
+	// tokenFromPlan and costFromPlan report that the tenant plan set the
+	// limit, no own override above it.
+	tokenFromPlan, costFromPlan bool
 }
 
 // aiCustomerRefusal describes a refusal by one of the customer's limits
@@ -55,16 +61,18 @@ type aiCustomerState struct {
 func aiCustomerRefusal(reason string, state aiBudgetState, limits aiBudgetLimits) *AICustomerLimitRefusal {
 	switch {
 	case reason == ReasonCustomerDailyTokenLimit && limits.customerTokens != nil && state.customerTokens >= *limits.customerTokens:
-		return &AICustomerLimitRefusal{Kind: "tokens", Limit: *limits.customerTokens, Observed: state.customerTokens}
+		return &AICustomerLimitRefusal{Kind: "tokens", Limit: *limits.customerTokens, Observed: state.customerTokens,
+			FromPlan: limits.customerTokensFromPlan}
 	case reason == ReasonCustomerDailyCostLimit && limits.customerCost != nil && state.customerCost >= *limits.customerCost:
-		return &AICustomerLimitRefusal{Kind: "cost", Limit: *limits.customerCost, Observed: state.customerCost}
+		return &AICustomerLimitRefusal{Kind: "cost", Limit: *limits.customerCost, Observed: state.customerCost,
+			FromPlan: limits.customerCostFromPlan}
 	}
 	return nil
 }
 
 // writeAICustomerLimitRefusal answers a customer-limit refusal with the
 // limit, the customer's observed use and the docs link.
-func writeAICustomerLimitRefusal(w http.ResponseWriter, refusal *AICustomerLimitRefusal, retry string) {
+func writeAICustomerLimitRefusal(w http.ResponseWriter, refusal *AICustomerLimitRefusal, retry, upgradeURL string) {
 	w.Header().Del(AIOutputCappedHeader)
 	limit, observed := refusal.Limit, refusal.Observed
 	detail := "The customer's daily AI " + refusal.Kind + " limit is " + strconv.FormatInt(limit, 10) +
@@ -75,20 +83,40 @@ func writeAICustomerLimitRefusal(w http.ResponseWriter, refusal *AICustomerLimit
 	p := api.NewProblem(http.StatusTooManyRequests, CodeAICustomerLimit, titleAICustomerLimit, detail)
 	p.Type = "https://gregale.dev/docs/errors/" + CodeAICustomerLimit
 	p.Limit, p.Observed, p.LimitKind, p.DocsURL = &limit, &observed, "ai_customer_daily_"+refusal.Kind, aiCustomerLimitDocs
+	p.UpgradeURL = upgradeURL
 	if retry != "" {
 		p = p.WithHeader("Retry-After", retry)
 	}
 	api.WriteProblem(w, p)
 }
 
-// queueAICustomerState reads the customer's effective limits (its own, or
-// the integration's), its settled UTC day and what its live leases and
-// unsettled AI batches reserve. It joins the admission batch, so it adds
-// no round trip.
+// aiCustomerPlanLimitsJoin joins the AI limits of the customer's tenant
+// plan in effect (ADR-20261218203421 §3): the plan of its latest assignment
+// in the integration's account whose effective_from has passed, as flag
+// targeting by plan reads it. Callers name the integration row
+// "integration" and pass the customer as the given parameter.
+func aiCustomerPlanLimitsJoin(customerParam string) string {
+	return `
+		  LEFT JOIN LATERAL (
+		      SELECT plan.ai_customer_daily_token_limit AS tokens, plan.ai_customer_daily_cost_limit_millicents AS cost
+		        FROM platform_tenant_plan_assignments assignment
+		        JOIN platform_tenant_plans plan ON plan.id = assignment.plan_id AND plan.account_id = assignment.account_id
+		       WHERE assignment.tenant_id = ` + customerParam + ` AND assignment.account_id = integration.account_id
+		         AND assignment.effective_from <= now()
+		       ORDER BY assignment.effective_from DESC, assignment.created_at DESC
+		       LIMIT 1) tenant_plan ON true`
+}
+
+// queueAICustomerState reads the customer's effective limits (its own,
+// else its tenant plan's, else the integration's: ADR-20261218203421 §4),
+// its settled UTC day and what its live leases and unsettled AI batches
+// reserve. It joins the admission batch, so it adds no round trip.
 func queueAICustomerState(batch *pgx.Batch, integrationID uuid.UUID, today, now time.Time, customer uuid.UUID) {
 	batch.Queue(`
-		SELECT COALESCE(own.daily_token_limit, integration.ai_customer_daily_token_limit, 0)::bigint,
-		       COALESCE(own.daily_cost_limit_millicents, integration.ai_customer_daily_cost_limit_millicents, 0)::bigint,
+		SELECT COALESCE(own.daily_token_limit, tenant_plan.tokens, integration.ai_customer_daily_token_limit, 0)::bigint,
+		       COALESCE(own.daily_cost_limit_millicents, tenant_plan.cost, integration.ai_customer_daily_cost_limit_millicents, 0)::bigint,
+		       (own.daily_token_limit IS NULL AND tenant_plan.tokens IS NOT NULL),
+		       (own.daily_cost_limit_millicents IS NULL AND tenant_plan.cost IS NOT NULL),
 		       COALESCE((SELECT usage.input_tokens + usage.output_tokens FROM outbound_ai_customer_usage_daily usage
 		                  WHERE usage.integration_id = $1 AND usage.usage_date = $2::date AND usage.platform_tenant_id = $3), 0)::bigint,
 		       COALESCE((SELECT usage.cost_millicents FROM outbound_ai_customer_usage_daily usage
@@ -102,13 +130,15 @@ func queueAICustomerState(batch *pgx.Batch, integrationID uuid.UUID, today, now 
 		        COALESCE((SELECT sum(ai_batch.reserved_cost_millicents) FROM outbound_ai_batches ai_batch
 		                  WHERE ai_batch.integration_id = $1 AND ai_batch.state <> 'settled' AND ai_batch.platform_tenant_id = $3), 0))::bigint
 		  FROM outbound_integrations integration
-		  LEFT JOIN outbound_ai_customer_limits own ON own.integration_id = integration.id AND own.platform_tenant_id = $3
+		  LEFT JOIN outbound_ai_customer_limits own ON own.integration_id = integration.id AND own.platform_tenant_id = $3`+
+		aiCustomerPlanLimitsJoin("$3")+`
 		 WHERE integration.id = $1`, integrationID, today, customer, now)
 }
 
 func scanAICustomerState(results pgx.BatchResults) (aiCustomerState, error) {
 	var state aiCustomerState
-	err := results.QueryRow().Scan(&state.tokenLimit, &state.costLimit, &state.tokens, &state.cost, &state.heldTokens, &state.heldCost)
+	err := results.QueryRow().Scan(&state.tokenLimit, &state.costLimit, &state.tokenFromPlan, &state.costFromPlan,
+		&state.tokens, &state.cost, &state.heldTokens, &state.heldCost)
 	return state, err
 }
 
@@ -118,11 +148,45 @@ func (c aiCustomerState) applyCustomer(state *aiBudgetState, limits *aiBudgetLim
 	state.customerTokens, state.customerCost = c.tokens, c.cost
 	state.inflightCustomerTokens, state.inflightCustomerCost = c.heldTokens, c.heldCost
 	limits.customerTokens, limits.customerCost = positiveLimit(c.tokenLimit), positiveLimit(c.costLimit)
+	limits.customerTokensFromPlan, limits.customerCostFromPlan = c.tokenFromPlan, c.costFromPlan
 }
 
 // memoryCustomerLimit is one customer's own limits in the memory backend.
 type memoryCustomerLimit struct {
 	tokens, cost *int64
+}
+
+// SetAICustomerPlanLimit gives a customer (tenant ID) the AI limits of its
+// tenant plan in effect, in every integration (ADR-20261218203421); nil for
+// both removes them. For tests and local development.
+func (b *MemoryBackend) SetAICustomerPlanLimit(tenantID string, tokens, cost *int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if tokens == nil && cost == nil {
+		delete(b.aiCustomerPlanLimits, tenantID)
+		return
+	}
+	if b.aiCustomerPlanLimits == nil {
+		b.aiCustomerPlanLimits = make(map[string]memoryCustomerLimit)
+	}
+	b.aiCustomerPlanLimits[tenantID] = memoryCustomerLimit{tokens: copyInt64Pointer(tokens), cost: copyInt64Pointer(cost)}
+}
+
+// effectiveCustomerLimits applies ADR-20261218203421 §4 per kind: the
+// customer's own limit on the integration, else its plan's, else the
+// integration default. Callers hold b.mu.
+func (b *MemoryBackend) effectiveCustomerLimits(integrationID, tenantID string, defaults memoryCustomerLimit) memoryCustomerLimit {
+	own := b.aiCustomerLimits[integrationID+"/"+tenantID]
+	plan := b.aiCustomerPlanLimits[tenantID]
+	pick := func(layers ...*int64) *int64 {
+		for _, v := range layers {
+			if v != nil {
+				return v
+			}
+		}
+		return nil
+	}
+	return memoryCustomerLimit{tokens: pick(own.tokens, plan.tokens, defaults.tokens), cost: pick(own.cost, plan.cost, defaults.cost)}
 }
 
 // SetAICustomerLimit gives a customer (tenant ID) its own limits on an
@@ -144,17 +208,15 @@ func (b *MemoryBackend) SetAICustomerLimit(integrationID, tenantID string, token
 // customerState reads the call's customer like the Postgres backend: its
 // own limits over the spec's integration defaults, its day and its leases.
 func (b *MemoryBackend) customerState(state *memoryState, spec AdmissionSpec, inflight memoryInflight) aiCustomerState {
-	own := b.aiCustomerLimits[spec.IntegrationID+"/"+spec.AICustomer]
-	tokens, cost := own.tokens, own.cost
-	if tokens == nil {
-		tokens = spec.CustomerDailyAITokenLimit
-	}
-	if cost == nil {
-		cost = spec.CustomerDailyAICostLimit
-	}
+	limits := b.effectiveCustomerLimits(spec.IntegrationID, spec.AICustomer,
+		memoryCustomerLimit{tokens: spec.CustomerDailyAITokenLimit, cost: spec.CustomerDailyAICostLimit})
+	tokens, cost := limits.tokens, limits.cost
 	day := state.customerUsage[spec.AICustomer]
+	own := b.aiCustomerLimits[spec.IntegrationID+"/"+spec.AICustomer]
+	plan := b.aiCustomerPlanLimits[spec.AICustomer]
 	out := aiCustomerState{tokens: day.InputTokens + day.OutputTokens, cost: day.CostMillicents,
-		heldTokens: inflight.customerTokens, heldCost: inflight.customerCost}
+		heldTokens: inflight.customerTokens, heldCost: inflight.customerCost,
+		tokenFromPlan: own.tokens == nil && plan.tokens != nil, costFromPlan: own.cost == nil && plan.cost != nil}
 	if tokens != nil {
 		out.tokenLimit = *tokens
 	}
@@ -197,20 +259,17 @@ func (b *MemoryBackend) publishCustomerLimitEvent(event AICustomerLimitEvent) {
 // reaches OutboundAICustomerThresholdPercent of an effective limit.
 // Callers hold b.mu.
 func (b *MemoryBackend) publishCustomerThresholdEvents(state *memoryState, integrationID, tenantID string, utcNow time.Time) {
-	own := b.aiCustomerLimits[integrationID+"/"+tenantID]
+	effective := b.effectiveCustomerLimits(integrationID, tenantID, state.customerDefaults)
 	day := state.customerUsage[tenantID]
 	for _, check := range []struct {
-		kind       string
-		limit, own *int64
-		used       int64
+		kind  string
+		limit *int64
+		used  int64
 	}{
-		{"tokens", state.customerDefaults.tokens, own.tokens, day.InputTokens + day.OutputTokens},
-		{"cost", state.customerDefaults.cost, own.cost, day.CostMillicents},
+		{"tokens", effective.tokens, day.InputTokens + day.OutputTokens},
+		{"cost", effective.cost, day.CostMillicents},
 	} {
 		limit := check.limit
-		if check.own != nil {
-			limit = check.own
-		}
 		if limit == nil || check.used*100 < *limit*api.OutboundAICustomerThresholdPercent {
 			continue
 		}

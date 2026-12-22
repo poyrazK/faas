@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.request_analytics_group_method import RequestAnalyticsGroupMethod, check_request_analytics_group_method
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.request_analytics_group_previous import RequestAnalyticsGroupPrevious
+
 
 T = TypeVar("T", bound="RequestAnalyticsGroup")
 
@@ -35,6 +39,10 @@ class RequestAnalyticsGroup:
     guest_cpu_avg_ms: int | None | Unset = UNSET
     guest_cpu_p95_ms: int | None | Unset = UNSET
     guest_peak_rss_max_mb: int | None | Unset = UNSET
+    previous: RequestAnalyticsGroupPrevious | Unset = UNSET
+    """One group's counts in the previous window (compare=previous). Absent when unknown: the group was not among
+    the previous window's top groups and the rest were folded into __other__. A group the previous window did not
+    see reports zero."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -100,6 +108,10 @@ class RequestAnalyticsGroup:
         else:
             guest_peak_rss_max_mb = self.guest_peak_rss_max_mb
 
+        previous: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.previous, Unset):
+            previous = self.previous.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -130,11 +142,15 @@ class RequestAnalyticsGroup:
             field_dict["guest_cpu_p95_ms"] = guest_cpu_p95_ms
         if guest_peak_rss_max_mb is not UNSET:
             field_dict["guest_peak_rss_max_mb"] = guest_peak_rss_max_mb
+        if previous is not UNSET:
+            field_dict["previous"] = previous
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.request_analytics_group_previous import RequestAnalyticsGroupPrevious
+
         d = dict(src_dict)
         value = d.pop("value")
 
@@ -222,6 +238,13 @@ class RequestAnalyticsGroup:
 
         guest_peak_rss_max_mb = _parse_guest_peak_rss_max_mb(d.pop("guest_peak_rss_max_mb", UNSET))
 
+        _previous = d.pop("previous", UNSET)
+        previous: RequestAnalyticsGroupPrevious | Unset
+        if isinstance(_previous, Unset):
+            previous = UNSET
+        else:
+            previous = RequestAnalyticsGroupPrevious.from_dict(_previous)
+
         request_analytics_group = cls(
             value=value,
             requests=requests,
@@ -239,6 +262,7 @@ class RequestAnalyticsGroup:
             guest_cpu_avg_ms=guest_cpu_avg_ms,
             guest_cpu_p95_ms=guest_cpu_p95_ms,
             guest_peak_rss_max_mb=guest_peak_rss_max_mb,
+            previous=previous,
         )
 
         request_analytics_group.additional_properties = d

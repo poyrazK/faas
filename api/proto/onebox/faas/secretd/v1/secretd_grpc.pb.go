@@ -22,24 +22,25 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Secretd_VerifyPostgresCutover_FullMethodName      = "/onebox.faas.secretd.v1.Secretd/VerifyPostgresCutover"
-	Secretd_OpenAppSecrets_FullMethodName             = "/onebox.faas.secretd.v1.Secretd/OpenAppSecrets"
-	Secretd_GrantPeer_FullMethodName                  = "/onebox.faas.secretd.v1.Secretd/GrantPeer"
-	Secretd_OpenCaptureKey_FullMethodName             = "/onebox.faas.secretd.v1.Secretd/OpenCaptureKey"
-	Secretd_OpenSidecarEnv_FullMethodName             = "/onebox.faas.secretd.v1.Secretd/OpenSidecarEnv"
-	Secretd_OpenLogDrainHeader_FullMethodName         = "/onebox.faas.secretd.v1.Secretd/OpenLogDrainHeader"
-	Secretd_OpenTriggerConfig_FullMethodName          = "/onebox.faas.secretd.v1.Secretd/OpenTriggerConfig"
-	Secretd_OpenEdgeHeaderSecret_FullMethodName       = "/onebox.faas.secretd.v1.Secretd/OpenEdgeHeaderSecret"
-	Secretd_OpenConsumerCredential_FullMethodName     = "/onebox.faas.secretd.v1.Secretd/OpenConsumerCredential"
-	Secretd_RegistryFetch_FullMethodName              = "/onebox.faas.secretd.v1.Secretd/RegistryFetch"
-	Secretd_MintInternalServiceToken_FullMethodName   = "/onebox.faas.secretd.v1.Secretd/MintInternalServiceToken"
-	Secretd_MintWorkflowIdentity_FullMethodName       = "/onebox.faas.secretd.v1.Secretd/MintWorkflowIdentity"
-	Secretd_GrantStorageObjects_FullMethodName        = "/onebox.faas.secretd.v1.Secretd/GrantStorageObjects"
-	Secretd_OpenVerificationSecrets_FullMethodName    = "/onebox.faas.secretd.v1.Secretd/OpenVerificationSecrets"
-	Secretd_OpenAppSecretsForDeveloper_FullMethodName = "/onebox.faas.secretd.v1.Secretd/OpenAppSecretsForDeveloper"
-	Secretd_CheckRegistryImages_FullMethodName        = "/onebox.faas.secretd.v1.Secretd/CheckRegistryImages"
-	Secretd_SealSandboxCredential_FullMethodName      = "/onebox.faas.secretd.v1.Secretd/SealSandboxCredential"
-	Secretd_OpenA2ACredential_FullMethodName          = "/onebox.faas.secretd.v1.Secretd/OpenA2ACredential"
+	Secretd_VerifyPostgresCutover_FullMethodName         = "/onebox.faas.secretd.v1.Secretd/VerifyPostgresCutover"
+	Secretd_OpenAppSecrets_FullMethodName                = "/onebox.faas.secretd.v1.Secretd/OpenAppSecrets"
+	Secretd_GrantPeer_FullMethodName                     = "/onebox.faas.secretd.v1.Secretd/GrantPeer"
+	Secretd_OpenCaptureKey_FullMethodName                = "/onebox.faas.secretd.v1.Secretd/OpenCaptureKey"
+	Secretd_OpenSidecarEnv_FullMethodName                = "/onebox.faas.secretd.v1.Secretd/OpenSidecarEnv"
+	Secretd_OpenLogDrainHeader_FullMethodName            = "/onebox.faas.secretd.v1.Secretd/OpenLogDrainHeader"
+	Secretd_OpenTriggerConfig_FullMethodName             = "/onebox.faas.secretd.v1.Secretd/OpenTriggerConfig"
+	Secretd_OpenEdgeHeaderSecret_FullMethodName          = "/onebox.faas.secretd.v1.Secretd/OpenEdgeHeaderSecret"
+	Secretd_OpenConsumerCredential_FullMethodName        = "/onebox.faas.secretd.v1.Secretd/OpenConsumerCredential"
+	Secretd_RegistryFetch_FullMethodName                 = "/onebox.faas.secretd.v1.Secretd/RegistryFetch"
+	Secretd_MintInternalServiceToken_FullMethodName      = "/onebox.faas.secretd.v1.Secretd/MintInternalServiceToken"
+	Secretd_MintWorkflowIdentity_FullMethodName          = "/onebox.faas.secretd.v1.Secretd/MintWorkflowIdentity"
+	Secretd_GrantStorageObjects_FullMethodName           = "/onebox.faas.secretd.v1.Secretd/GrantStorageObjects"
+	Secretd_OpenVerificationSecrets_FullMethodName       = "/onebox.faas.secretd.v1.Secretd/OpenVerificationSecrets"
+	Secretd_OpenAppSecretsForDeveloper_FullMethodName    = "/onebox.faas.secretd.v1.Secretd/OpenAppSecretsForDeveloper"
+	Secretd_CheckRegistryImages_FullMethodName           = "/onebox.faas.secretd.v1.Secretd/CheckRegistryImages"
+	Secretd_SealSandboxCredential_FullMethodName         = "/onebox.faas.secretd.v1.Secretd/SealSandboxCredential"
+	Secretd_OpenA2ACredential_FullMethodName             = "/onebox.faas.secretd.v1.Secretd/OpenA2ACredential"
+	Secretd_SealSandboxRegistryCredential_FullMethodName = "/onebox.faas.secretd.v1.Secretd/SealSandboxRegistryCredential"
 )
 
 // SecretdClient is the client API for Secretd service.
@@ -152,6 +153,15 @@ type SecretdClient interface {
 	// value itself, checks it is bound to account_id and answers with it; apid
 	// holds it in memory for the one call and never stores or logs it.
 	OpenA2ACredential(ctx context.Context, in *OpenA2ACredentialRequest, opts ...grpc.CallOption) (*OpenA2ACredentialResponse, error)
+	// SealSandboxRegistryCredential seals one project registry password for a
+	// Docker sandbox session's egress broker (ADR-20261207161113 §12). Only
+	// apid's sandbox-credentials leaf may call it, after checking the caller
+	// may use the project's registry credentials. secretd reads the project's
+	// credential itself, opens it with the build domain, records the seal and
+	// returns the password sealed to the fleet recipient in the credential
+	// set's namespace, with the username. The password never leaves secretd in
+	// the clear.
+	SealSandboxRegistryCredential(ctx context.Context, in *SealSandboxRegistryCredentialRequest, opts ...grpc.CallOption) (*SealSandboxRegistryCredentialResponse, error)
 }
 
 type secretdClient struct {
@@ -351,6 +361,16 @@ func (c *secretdClient) OpenA2ACredential(ctx context.Context, in *OpenA2ACreden
 	return out, nil
 }
 
+func (c *secretdClient) SealSandboxRegistryCredential(ctx context.Context, in *SealSandboxRegistryCredentialRequest, opts ...grpc.CallOption) (*SealSandboxRegistryCredentialResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SealSandboxRegistryCredentialResponse)
+	err := c.cc.Invoke(ctx, Secretd_SealSandboxRegistryCredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SecretdServer is the server API for Secretd service.
 // All implementations must embed UnimplementedSecretdServer
 // for forward compatibility.
@@ -461,6 +481,15 @@ type SecretdServer interface {
 	// value itself, checks it is bound to account_id and answers with it; apid
 	// holds it in memory for the one call and never stores or logs it.
 	OpenA2ACredential(context.Context, *OpenA2ACredentialRequest) (*OpenA2ACredentialResponse, error)
+	// SealSandboxRegistryCredential seals one project registry password for a
+	// Docker sandbox session's egress broker (ADR-20261207161113 §12). Only
+	// apid's sandbox-credentials leaf may call it, after checking the caller
+	// may use the project's registry credentials. secretd reads the project's
+	// credential itself, opens it with the build domain, records the seal and
+	// returns the password sealed to the fleet recipient in the credential
+	// set's namespace, with the username. The password never leaves secretd in
+	// the clear.
+	SealSandboxRegistryCredential(context.Context, *SealSandboxRegistryCredentialRequest) (*SealSandboxRegistryCredentialResponse, error)
 	mustEmbedUnimplementedSecretdServer()
 }
 
@@ -524,6 +553,9 @@ func (UnimplementedSecretdServer) SealSandboxCredential(context.Context, *SealSa
 }
 func (UnimplementedSecretdServer) OpenA2ACredential(context.Context, *OpenA2ACredentialRequest) (*OpenA2ACredentialResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OpenA2ACredential not implemented")
+}
+func (UnimplementedSecretdServer) SealSandboxRegistryCredential(context.Context, *SealSandboxRegistryCredentialRequest) (*SealSandboxRegistryCredentialResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SealSandboxRegistryCredential not implemented")
 }
 func (UnimplementedSecretdServer) mustEmbedUnimplementedSecretdServer() {}
 func (UnimplementedSecretdServer) testEmbeddedByValue()                 {}
@@ -863,6 +895,24 @@ func _Secretd_OpenA2ACredential_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Secretd_SealSandboxRegistryCredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SealSandboxRegistryCredentialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecretdServer).SealSandboxRegistryCredential(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Secretd_SealSandboxRegistryCredential_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecretdServer).SealSandboxRegistryCredential(ctx, req.(*SealSandboxRegistryCredentialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Secretd_ServiceDesc is the grpc.ServiceDesc for Secretd service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -937,6 +987,10 @@ var Secretd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "OpenA2ACredential",
 			Handler:    _Secretd_OpenA2ACredential_Handler,
+		},
+		{
+			MethodName: "SealSandboxRegistryCredential",
+			Handler:    _Secretd_SealSandboxRegistryCredential_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

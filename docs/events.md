@@ -128,7 +128,12 @@ without a webhook receiver
 | `gregale.email` | `email.delivered`, `email.bounced`, `email.complained`, `email.deferred`, `email.expired`, `email.suppressed` | A recipient of a message sent with [Gregale email](email.md) is accepted by the receiving server, bounces, complains, is deferred for a retry, expires undelivered or is skipped as suppressed | `message_id`, `recipient_id`, `domain`; `code` (a machine code such as `dsn_5.1.1` or `smtp_450`) when there is one |
 | `gregale.sandboxes` | `sandbox.ready`, `sandbox.paused`, `sandbox.resumed`, `sandbox.ended` | A sandbox first becomes ready (a fork too), pauses, resumes, or closes, expires or fails. The idle freeze between calls publishes nothing | `sandbox_id`, `labels`; `kind`, `preset`, `forked_from`, or `state` and `outcome_code` when it ends |
 | `gregale.sandboxes` | `sandbox.job.finished`, `sandbox.action.finished`, `sandbox.recording.finished` | A sandbox job succeeds, fails or is cancelled; an action finishes; a browser recording finishes | `sandbox_id`, `labels`; `job_id`, `state`, `exit_code`, `signal`, `failure_code`, `failure_phase`; `action_id`, `kind`, `exit_code`; or `recording_id` |
+| `gregale.sandboxes` | `sandbox.pipeline.finished`, `sandbox.pipeline.superseded`, `sandbox.pipeline.budget_exceeded`, `sandbox.stage.retry_scheduled` | A pipeline ends, is superseded, exceeds budget or schedules a retry | `app_id`, `workflow_name`, `run_id`, `generation` and [outcome or retry metadata](account-webhooks-preview-events.md#sandbox-events) |
 | `gregale.ai` | `ai.customer_limit_threshold`, `ai.customer_limit_reached` | A customer's AI gateway use first reaches 80% of a daily limit, or its first call of the UTC day is refused by one. Each at most once per integration, customer, day and limit | `integration_id`, `tenant_id`, `usage_date`, `limit` (`tokens` or `cost`); `percent` on the threshold |
+| `gregale.analytics` | `cohort.entered`, `cohort.left` | A refresh of an [analytics cohort](flags.md#target-a-cohort) with events on adds or removes a customer. The first computation, and turning events on, publish nothing | `cohort_id`, `cohort` (key), `tenant_id` |
+| `gregale.analytics` | `cohort.changed` | One refresh changed more than 1,000 members: the first 1,000 changes publish as above, then this summary | `cohort_id`, `cohort`, `entered`, `left`, `published`, `truncated` |
+| `gregale.secrets` | `secret.sync.applied`, `secret.sync.failed` | A [secret sync](secrets.md#sync-from-a-provider) run changes keys, or the sync starts failing, fails with a new error code or is disabled. A retry that fails the same way publishes nothing | `sync_id`, `source`, `status`, `app_id`, `environment`; `changed_keys` (names only, never values) or `error_code` |
+| `gregale.customers` | `customer.health_band_changed`, `customer.health_dropped` | A customer's hourly [health score](platform-tenants.md) moves to another band (`healthy`, `at_risk`, `critical`; not to or from `unknown`), or falls 20 points or more below its highest daily score of the last 7 days, counted from its last drop event. Each at most once per customer per UTC day; a customer's first score publishes nothing. Internal preview | `tenant_id`, `score`, `reasons` (codes); `band` and `previous_band`, or `from_score` |
 | `gregale.storage` | `object.created`, `object.removed` | See [object storage events](object-storage.md#events-and-notifications) | |
 
 `environment` is `production` for production deployments and issues,
@@ -168,7 +173,7 @@ unchanged.
 
 ### Start from a starter
 
-Six stored workflow starters react to platform events without handler code.
+Seven stored workflow starters react to platform events without handler code.
 Each step calls the provider through an
 [outbound integration](outbound-integrations.md):
 
@@ -185,6 +190,7 @@ gregale workflow stored init --template deploy-failed-slack
 | `budget-stop-incident-io` | `gregale.budgets` `budget.stopped` | incident.io HTTP alert source |
 | `customer-lifecycle-slack` | `gregale.product` `product.customer.*` | Slack `chat.postMessage` |
 | `issue-resolved-notify-customers` | `gregale.issues` `issue.resolved` | Your Auth app: mail each linked customer organization's owners and admins ([customer updates](application-auth.md#customer-updates)) |
+| `customer-health-slack` | `gregale.customers` `customer.health_band_changed` | Slack `chat.postMessage` (the health score is an internal preview) |
 
 Each starter's README covers the integration setup, and its scenarios simulate
 sample events before you publish

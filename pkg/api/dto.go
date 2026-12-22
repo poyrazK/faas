@@ -3658,6 +3658,7 @@ type StartupProbeFailure struct {
 }
 
 type DeploymentResponse struct {
+	TaskRolloutsEnabled bool `json:"task_rollouts_enabled,omitempty"`
 	// StartupProbeFailure is omitted unless the startup probe recorded a non-2xx HTTP response.
 	StartupProbeFailure *StartupProbeFailure `json:"startup_probe_failure,omitempty"`
 
@@ -4591,6 +4592,20 @@ type AccountAbuseHoldActionResponse struct {
 	AccountID string            `json:"account_id"`
 	AbuseHold *AccountAbuseHold `json:"abuse_hold"`
 	Changed   bool              `json:"changed"`
+}
+
+// AccountSandboxCloseAction is an operator's request to close every sandbox
+// session of an account. Note (3..500 characters) is kept in the audit log
+// only; the account sees a fixed outcome message.
+type AccountSandboxCloseAction struct {
+	Note string `json:"note"`
+}
+
+// AccountSandboxCloseResponse lists the sessions an operator close closed or
+// asked agentd to close. A session asked before is not listed again.
+type AccountSandboxCloseResponse struct {
+	AccountID string   `json:"account_id"`
+	Closed    []string `json:"closed"`
 }
 
 // AccountResponse is the whoami payload. Limits is the plan's
@@ -7995,6 +8010,8 @@ type ProjectSourceRefScanRequest struct {
 	// Migration leaves the project unbound from unattended GitHub push deploys
 	// and suppresses triggers while the customer verifies the first service.
 	Migration bool `json:"migration,omitempty"`
+	// Adopt is `deploy --project --adopt` (ADR-20261219113705 slice 3).
+	Adopt bool `json:"adopt,omitempty"`
 }
 
 // ProjectInitialSecrets maps exact selected workload names to initial sealed
@@ -8397,9 +8414,14 @@ type PlanAsyncRoute struct {
 type PlanAffectedApp struct {
 	Slug            string `json:"slug"`
 	ID              string `json:"id,omitempty"` // empty iff Action == "create"
-	Action          string `json:"action"`       // "create" | "update" | "remove" | "noop"
+	Action          string `json:"action"`       // "create" | "update" | "remove" | "noop" | "adopt"
 	ExistingRootDir string `json:"existing_root_dir,omitempty"`
 }
+
+// PlanAffectedActionAdopt marks a service that `deploy --project --adopt`
+// maps onto one of the caller's standalone apps: the app moves into the
+// project and keeps its ID (ADR-20261219113705 slice 3).
+const PlanAffectedActionAdopt = "adopt"
 
 // QuotaBlock is the limit + observed extension on a plan-quota
 // problem. Mirrors api.Problem.WithLimit — emitted alongside any
@@ -13269,6 +13291,33 @@ type RequestAnalyticsGroup struct {
 	GuestCPUAvgMS       *int    `json:"guest_cpu_avg_ms,omitempty"`
 	GuestCPUP95MS       *int    `json:"guest_cpu_p95_ms,omitempty"`
 	GuestPeakRSSMaxMB   *int    `json:"guest_peak_rss_max_mb,omitempty"`
+	// Previous is the group in the previous window, with ?compare=previous.
+	// Nil when that is unknown: the group was not among the previous
+	// window's top groups and the rest were folded into __other__.
+	Previous *RequestAnalyticsGroupPrevious `json:"previous,omitempty"`
+}
+
+// RequestAnalyticsGroupPrevious is one group's counts in the previous window.
+type RequestAnalyticsGroupPrevious struct {
+	Requests      int64   `json:"requests"`
+	ErrorRequests int64   `json:"error_requests"`
+	ErrorRatePct  float64 `json:"error_rate_pct"`
+	P95MS         int     `json:"p95_ms"`
+}
+
+// RequestAnalyticsPreviousPeriod is the window of the same length just
+// before the analytics window, for ?compare=previous. Its edges may widen
+// to whole hours past the minute tier's horizon.
+type RequestAnalyticsPreviousPeriod struct {
+	From          string  `json:"from"`
+	Until         string  `json:"until"`
+	Requests      int64   `json:"requests"`
+	ErrorRequests int64   `json:"error_requests"`
+	ErrorRatePct  float64 `json:"error_rate_pct"`
+	ColdBoots     int64   `json:"cold_boots"`
+	P50MS         int     `json:"p50_ms"`
+	P95MS         int     `json:"p95_ms"`
+	P99MS         int     `json:"p99_ms"`
 }
 
 // RequestAnalyticsResponse is the bounded historical request analytics
@@ -13276,20 +13325,27 @@ type RequestAnalyticsGroup struct {
 // longer requested since value is represented by WindowClamped=true.
 type RequestAnalyticsResponse struct {
 	// Omitted names optional enrichments unavailable within their query budget.
-	Omitted               []string                                 `json:"omitted,omitempty"`
-	Slug                  string                                   `json:"slug"`
-	Since                 string                                   `json:"since"`
-	From                  string                                   `json:"from"`
-	Until                 string                                   `json:"until"`
-	WindowClamped         bool                                     `json:"window_clamped"`
-	Requests              int64                                    `json:"requests"`
-	ErrorRequests         int64                                    `json:"error_requests"`
-	ErrorRatePct          float64                                  `json:"error_rate_pct"`
-	ColdBoots             int64                                    `json:"cold_boots"`
-	P50MS                 int                                      `json:"p50_ms"`
-	P95MS                 int                                      `json:"p95_ms"`
-	P99MS                 int                                      `json:"p99_ms"`
-	GroupBy               string                                   `json:"group_by"`
+	Omitted       []string `json:"omitted,omitempty"`
+	Slug          string   `json:"slug"`
+	Since         string   `json:"since"`
+	From          string   `json:"from"`
+	Until         string   `json:"until"`
+	WindowClamped bool     `json:"window_clamped"`
+	Requests      int64    `json:"requests"`
+	ErrorRequests int64    `json:"error_requests"`
+	ErrorRatePct  float64  `json:"error_rate_pct"`
+	ColdBoots     int64    `json:"cold_boots"`
+	P50MS         int      `json:"p50_ms"`
+	P95MS         int      `json:"p95_ms"`
+	P99MS         int      `json:"p99_ms"`
+	GroupBy       string   `json:"group_by"`
+	// Status echoes the ?status filter (a code or a class, 404 or 4xx);
+	// empty when the answer covers every status.
+	Status string `json:"status,omitempty"`
+	// Previous is the previous window's totals, with ?compare=previous.
+	// Absent, and previous_period in Omitted, when that window is past the
+	// plan's retention or the rollups do not cover it.
+	Previous              *RequestAnalyticsPreviousPeriod          `json:"previous,omitempty"`
 	Groups                []RequestAnalyticsGroup                  `json:"groups"`
 	GroupsLimit           int                                      `json:"groups_limit"`
 	GroupsTruncated       bool                                     `json:"groups_truncated"`
@@ -13395,10 +13451,12 @@ type RequestExecutionPathsResponse struct {
 // for customer-facing request analytics charts. The effective window is
 // bounded by the account's telemetry retention.
 type RequestAnalyticsTimeseriesResponse struct {
-	Slug          string                             `json:"slug"`
-	Route         string                             `json:"route,omitempty"`
-	Method        string                             `json:"method,omitempty"`
-	GroupBy       string                             `json:"group_by,omitempty"`
+	Slug    string `json:"slug"`
+	Route   string `json:"route,omitempty"`
+	Method  string `json:"method,omitempty"`
+	GroupBy string `json:"group_by,omitempty"`
+	// Status echoes the ?status filter; see RequestAnalyticsResponse.
+	Status        string                             `json:"status,omitempty"`
 	Since         string                             `json:"since"`
 	From          string                             `json:"from"`
 	Until         string                             `json:"until"`

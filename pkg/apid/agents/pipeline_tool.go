@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/runtasks"
 	"github.com/onebox-faas/faas/pkg/state"
 	"net/http"
 )
 
-const toolPipeline = "gregale_pipeline"
+const toolPipeline = agenttools.NamePipeline
 
 type PipelineStarter func(context.Context, state.Account, api.CreateManagedExecutionWorkflowRequest, map[string][]string, *state.ExecutionTaskCallback) (state.ExecutionWorkflowJob, bool, error)
 

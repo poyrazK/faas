@@ -127,8 +127,14 @@ func (s *Service) createProviderBucket(ctx context.Context, backend objectstorag
 	if b.EnvironmentCloneOperationID != "" {
 		// An environment clone's target bucket is reserved without a
 		// creation request, and the owner lookup hides it until the clone is
-		// ready, so there is no journal to read.
-		return backend.Provider.CreateBucket(ctx, b.PhysicalName)
+		// ready, so there is no journal to read. The clone requests and
+		// accounts versioning itself before copying (ADR-20261103160000);
+		// on an always-versioned backend the provider bucket is versioned
+		// from the start all the same.
+		if err := backend.Provider.CreateBucket(ctx, b.PhysicalName); err != nil || !backend.AlwaysVersioned() {
+			return err
+		}
+		return s.enableProviderVersioning(ctx, backend, b)
 	}
 	// An unreadable journal must not create the bucket without the flag.
 	locked, err := objectLockRequired(ctx, s.Host.Store(), b)
@@ -136,13 +142,72 @@ func (s *Service) createProviderBucket(ctx context.Context, backend objectstorag
 		return err
 	}
 	if !locked {
-		return backend.Provider.CreateBucket(ctx, b.PhysicalName)
-	}
-	creator, ok := backend.Provider.(objectstorage.ObjectLockBucketCreator)
-	if !ok {
+		err = backend.Provider.CreateBucket(ctx, b.PhysicalName)
+	} else if creator, ok := backend.Provider.(objectstorage.ObjectLockBucketCreator); ok {
+		err = creator.CreateObjectLockBucket(ctx, b.PhysicalName)
+	} else {
 		return objectstorage.ErrInvalid
 	}
-	return creator.CreateObjectLockBucket(ctx, b.PhysicalName)
+	if err != nil || !backend.AlwaysVersioned() {
+		return err
+	}
+	return s.versionProviderBucket(ctx, backend, b)
+}
+
+// versionProviderBucket makes a new bucket of an always-versioned backend
+// versioned before it is ready, so nothing is ever written to it unversioned,
+// and starts it in all-version accounting at Enabled (ADR-20261220081023).
+// A retry repeats it safely: an Enabled bucket is left alone and a bucket
+// already accounted for is not started twice.
+func (s *Service) versionProviderBucket(ctx context.Context, backend objectstorage.Backend, b state.ObjectBucket) error {
+	accounting, ok := s.Host.Store().(state.ObjectBucketVersionedStartStore)
+	if !ok {
+		return objectstorage.ErrConfiguration
+	}
+	if err := s.enableProviderVersioning(ctx, backend, b); err != nil {
+		return err
+	}
+	started, err := accounting.StartObjectBucketVersionedAccounting(ctx, b.AccountID, b.ID)
+	if err == nil && !started {
+		// Something already wrote accounting for a bucket that was never
+		// ready. Becoming ready now would leave its versions uncounted, so
+		// it stays provisioning for an operator.
+		s.Host.Logger().Error("object storage: versioned bucket could not start in all-version accounting", "bucket_id", b.ID, "backend_id", b.BackendID)
+		err = objectstorage.ErrConflict
+	}
+	return err
+}
+
+// enableProviderVersioning turns versioning on at the provider and reads it
+// back as Enabled. A bucket already Enabled is left alone.
+func (s *Service) enableProviderVersioning(ctx context.Context, backend objectstorage.Backend, b state.ObjectBucket) error {
+	p, ok := backend.Provider.(objectstorage.BucketVersioningProvider)
+	if !ok {
+		return objectstorage.ErrConfiguration
+	}
+	record := s.inventoryRequestRecorder(b)
+	if err := record(ctx); err != nil {
+		return err
+	}
+	v, err := p.GetBucketVersioning(ctx, b.PhysicalName)
+	if err == nil && v.Status != "Enabled" {
+		if err = record(ctx); err == nil {
+			err = p.PutBucketVersioning(ctx, b.PhysicalName, "Enabled")
+		}
+		if err == nil {
+			if err = record(ctx); err == nil {
+				v, err = p.GetBucketVersioning(ctx, b.PhysicalName)
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if v.Status != "Enabled" {
+		// The provider has not reported the change yet; retry later.
+		return objectstorage.ErrUnavailable
+	}
+	return nil
 }
 
 // accountErasureDue reports a bucket whose owner's deletion grace has ended:

@@ -2,7 +2,9 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
@@ -73,7 +75,8 @@ func (s *server) configureSandboxGroupCredentials(ctx context.Context, getenv fu
 	if err != nil || sealer == nil {
 		return err
 	}
-	s.sandboxGroupSealer.Store(&sealer)
+	s.sandboxGroupSealer.Store(&sealer.Group)
+	s.sandboxRegistrySealer.Store(&sealer.Registry)
 	return nil
 }
 
@@ -90,6 +93,20 @@ func (s *server) configureA2ACredentials(ctx context.Context, getenv func(string
 	}
 	s.a2aCredentialOpener.Store(&open)
 	return nil
+}
+
+// sandboxRegistryProject resolves the project a Docker session's registry
+// credentials come from (ADR-20261207161113 §12). A key limited to other
+// projects sees it as missing.
+func (s *server) sandboxRegistryProject(ctx context.Context, acct state.Account, slug string, key *state.APIKey) (string, *api.Problem) {
+	project, err := s.store.ProjectBySlug(ctx, acct.ID, slug)
+	if errors.Is(err, state.ErrNotFound) || err == nil && key != nil && key.ProjectLimited && !slices.Contains(key.ProjectIDs, project.ID) {
+		return "", projectNotFound(slug)
+	}
+	if err != nil {
+		return "", api.ErrCapacity("could not load project")
+	}
+	return project.ID, nil
 }
 
 // productionWorkloadApps maps workload names to the production apps whose

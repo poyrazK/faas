@@ -89,6 +89,7 @@
         "/v1/desktop-profiles",
         "/v1/orgs/{}/browser-profiles",
         "/v1/sandbox-browser-challenge-channels",
+        "/v1/sandbox-egress-addresses",
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-egress-proxies",
         "/v1/sandbox-job-secrets",
@@ -98,7 +99,10 @@
         "/v1/sandbox-storage",
         "/v1/sandbox-templates",
         "/v1/sandboxes",
-        "=/v1/sandboxes:batch_create"
+        "=/v1/sandboxes:batch_create",
+        "/v1/sandbox-job-definitions",
+        "/v1/sandbox-pipelines",
+        "/dashboard/agent-mcp"
       ],
       "cli": [
         "agents",
@@ -177,7 +181,11 @@
         "/v1/apps/{}/ai-deployments",
         "/v1/outbound/integrations/{}/ai",
         "/v1/outbound/integrations/{}/ai-quality-alerts",
-        "/v1/outbound/integrations/{}/ai-traces"
+        "/v1/outbound/integrations/{}/ai-traces",
+        "/v1/apps/{}/ai-development",
+        "/v1/apps/{}/ai-rollouts",
+        "/v1/apps/{}/ai-task-studies",
+        "/v1/outbound/integrations/{}/ai-customer-limits"
       ],
       "cli": [
         "ai"
@@ -433,7 +441,12 @@
         "/v1/apps/{}/consumer-signups",
         "/v1/apps/{}/rate-cards",
         "/v1/consumer-billing",
-        "/v1/consumer-signup"
+        "/v1/consumer-signup",
+        "/v1/apps/{}/consumer-credential-fields",
+        "/v1/apps/{}/consumer-email",
+        "/v1/consumer-credentials",
+        "/v1/consumer-email",
+        "/v1/consumer-team"
       ]
     },
     {
@@ -548,6 +561,9 @@
       ],
       "cli": [
         "auth"
+      ],
+      "settings": [
+        "app.managed_kind=auth"
       ]
     },
     {
@@ -654,7 +670,17 @@
         "/v1/apps/{}/release-performance-snapshots/{}",
         "/v1/deployments/{}/retry",
         "/v1/deployments/{}/stages",
-        "/v1/deployments/{}/url"
+        "/v1/deployments/{}/url",
+        "/dashboard/apps/{}/deployment-check-policy",
+        "/v1/apps/{}/deployment-check-policy",
+        "/v1/apps/{}/environments/{}/stop",
+        "/v1/apps/{}/mcp-status",
+        "/v1/apps/{}/release-automation",
+        "/v1/apps/{}/replay-comparisons/{}/draft",
+        "/v1/apps/{}/replay-comparisons/{}/repair",
+        "/v1/deployments/{}/check-retries",
+        "/v1/deployments/{}/rebuilds",
+        "/v1/releases/rebuild-lookup"
       ],
       "cli": [
         "apps",
@@ -1336,6 +1362,20 @@
       ]
     },
     {
+      "id": "customer-health",
+      "name": "Customer health score",
+      "category": "account",
+      "description": "Score each customer 0-100 every hour from usage, errors, issues, limits, margin and billing, with the reasons, and publish band changes and drops as events.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/platform-tenants",
+      "acceptance_test": "pkg/apid/customers/health_score_test.go::TestScoreHealth",
+      "parent": "customer-360",
+      "routes": [
+        "/v1/platform-tenant-self/health"
+      ]
+    },
+    {
       "id": "customer-support",
       "name": "Customer support",
       "category": "account",
@@ -1406,7 +1446,8 @@
       "routes": [
         "/dashboard/apps/{}/data-api",
         "/v1/apps/{}/data-api",
-        "/v1/runtime/data-api"
+        "/v1/runtime/data-api",
+        "/v1/apps/{}/environments/{}/data-api/mcp"
       ],
       "cli": [
         "data-api"
@@ -1466,7 +1507,8 @@
       "acceptance_test": "pkg/apid/databaseswitch/worker_test.go::TestDatabaseSwitchRestoresFencesDrainsSwitchesAndResumes",
       "parent": "postgres-restore",
       "routes": [
-        "/v1/apps/{}/database-switches"
+        "/v1/apps/{}/database-switches",
+        "/v1/apps/{}/database-switches/restore-preview"
       ],
       "cli": [
         "rollback switch",
@@ -1567,7 +1609,8 @@
       "acceptance_test": "pkg/apid/apidserver/handlers_admin_obs_regression_test.go::TestObsRegressionFailedJob",
       "parent": "debug",
       "routes": [
-        "/v1/apps/{}/debug/regressions"
+        "/v1/apps/{}/debug/regressions",
+        "/v1/apps/{}/regression-incidents/{}/repair"
       ],
       "cli": [
         "debug regressions"
@@ -1899,7 +1942,8 @@
         "/acceptable-use",
         "/docs",
         "/privacy",
-        "/terms"
+        "/terms",
+        "=/v1/analytics/organic"
       ]
     },
     {
@@ -2744,9 +2788,14 @@
       "id": "feature-flags",
       "name": "Customer-aware feature flags",
       "category": "delivery",
-      "description": "Release deployed application behavior to selected platform customers with sticky rollout, decision explanations, and request cohort evidence.",
-      "maturity": "internal",
-      "plans": [],
+      "description": "Release deployed application behavior to selected customers without a deployment: boolean and variant flags, customer, user and attribute targeting, staged rollouts, a kill switch, edge routing and experiments, with Node, Python and Go runtime SDKs.",
+      "maturity": "beta",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
       "docs_url": "/docs/flags",
       "operator_flag": "FAAS_FLAGS_ENABLED",
       "acceptance_test": "cmd/e2e/feature_flags_native_restore_metal_test.go::TestFeatureFlagsNativeParkRestoreMetal",
@@ -2757,6 +2806,9 @@
         "/v1/projects/{}/environments/{}/experiment-layers",
         "/v1/projects/{}/environments/{}/cohorts",
         "/v1/projects/{}/environments/{}/insights",
+        "/v1/orgs/{}/projects/{}/environments/{}/flags",
+        "/v1/orgs/{}/projects/{}/environments/{}/cohorts",
+        "/v1/orgs/{}/projects/{}/environments/{}/insights",
         "/v1/runtime/flags"
       ],
       "cli": [
@@ -2785,8 +2837,13 @@
       "name": "Flag customers",
       "category": "delivery",
       "description": "Register the customers that feature flag rules and experiments target: create tenants, give them API consumer keys and require a verified customer on an app.",
-      "maturity": "internal",
-      "plans": [],
+      "maturity": "beta",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
       "docs_url": "/docs/flags",
       "acceptance_test": "pkg/apid/apidserver/capability_gate_test.go::TestFlagCustomersFollowFeatureFlags",
       "parent": "feature-flags",
@@ -2825,9 +2882,14 @@
       "name": "Flag notifications",
       "category": "delivery",
       "description": "Send experiment decisions and problems, a weekly digest of flags that need a decision and flag expiries to notification channels.",
-      "maturity": "internal",
-      "plans": [],
-      "docs_url": "/docs/adr/20261125085913-flag-notifications",
+      "maturity": "beta",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/flags#get-notified-about-experiments-and-stale-flags",
       "acceptance_test": "pkg/flagnotify/flagnotify_test.go::TestRunner",
       "parent": "feature-flags",
       "routes": [
@@ -3521,6 +3583,7 @@
         "/dashboard/apps/{}/postgres/rehearsals",
         "/dashboard/postgres",
         "/v1/account/managed-postgres-usage",
+        "/v1/apps/{}/postgres/app-recovery-rehearsals/{}",
         "/v1/apps/{}/postgres/rehearsals",
         "/v1/orgs/{}/postgres/databases/{}/schema",
         "/v1/postgres/capabilities",
@@ -4286,6 +4349,7 @@
       "core": true,
       "routes": [
         "/v1/capabilities",
+        "=/v1/executions/capabilities",
         "/v1/openapi.json",
         "/v1/openapi.yaml"
       ]
@@ -4632,7 +4696,8 @@
         "/v1/apps/{}/webhooks/{}/deliveries",
         "/v1/apps/{}/webhooks/{}/health",
         "/v1/apps/{}/webhooks/{}/rotate-secret",
-        "=/v1/apps/{}/webhooks/{}/data-change-test"
+        "=/v1/apps/{}/webhooks/{}/data-change-test",
+        "/v1/apps/{}/webhooks/{}/rollout-outcomes"
       ],
       "cli": [
         "webhooks"
@@ -4682,7 +4747,12 @@
         "/v1/account/platform-tenant-plans",
         "/v1/account/platform-tenants",
         "/v1/platform-tenant-self",
-        "=/v1/account/platform-tenants/apply"
+        "=/v1/account/platform-tenants/apply",
+        "=/v1/platform-tenant-upgrade",
+        "=/v1/platform-tenant-upgrade.css",
+        "=/v1/platform-tenant-upgrade.js",
+        "/v1/platform-tenant-upgrade/plan-changes",
+        "/v1/platform-tenant-upgrade/plans"
       ],
       "cli": [
         "platform-tenants"
@@ -4883,6 +4953,7 @@
         "postgres restore-drill-run",
         "postgres restore-drill-schedule set",
         "postgres restore-drill-schedule status",
+        "postgres restore-drill-schedule run-now",
         "postgres restore-drill-schedule disable",
         "postgres restore-drill-status"
       ]
@@ -4920,10 +4991,17 @@
         "/v1/previews/request",
         "/v1/previews/request-evidence",
         "/v1/previews/request-comparison",
-        "/v1/previews/request-comparison/staged"
+        "/v1/previews/request-comparison/staged",
+        "/v1/unfinished",
+        "/dashboard/apps/{}/preview-production",
+        "/dashboard/apps/{}/preview-request-comparisons",
+        "/dashboard/apps/{}/preview-requests",
+        "/v1/preview-review"
       ],
       "cli": [
-        "preview"
+        "preview",
+        "resume",
+        "promote"
       ]
     },
     {
@@ -5011,16 +5089,24 @@
       "name": "Product analytics",
       "category": "observability",
       "description": "Keep raw track() events and serve event series, funnels, retention, cohorts and request breakdowns by a flag's served value.",
-      "maturity": "internal",
-      "plans": [],
-      "docs_url": "/docs/adr/20261117084505-product-analytics-events-funnels-retention",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/flags#analyze-product-events",
       "acceptance_test": "pkg/apid/insights/insights_test.go::TestFunnelOrderWindowAndFlagBreakdown",
       "parent": "feature-flags",
       "routes": [
         "/v1/projects/{}/environments/{}/insights/events",
         "/v1/projects/{}/environments/{}/insights/funnel",
         "/v1/projects/{}/environments/{}/insights/requests",
-        "/v1/projects/{}/environments/{}/insights/retention"
+        "/v1/projects/{}/environments/{}/insights/retention",
+        "/v1/projects/{}/environments/{}/insights/saved-cohorts",
+        "/v1/orgs/{}/projects/{}/environments/{}/insights/events",
+        "/v1/orgs/{}/projects/{}/environments/{}/insights/saved-cohorts",
+        "/v1/orgs/{}/projects/{}/environments/{}/insights/retention/compare"
       ]
     },
     {
@@ -5226,7 +5312,8 @@
         "/v1/projects/{}/environments/{}/secrets",
         "/v1/projects/{}/exclusions",
         "/v1/projects/{}/release-secrets",
-        "/v1/projects/{}/rollbacks"
+        "/v1/projects/{}/rollbacks",
+        "=/v1/projects/{}/apps"
       ],
       "cli": [
         "projects",
@@ -6108,19 +6195,42 @@
       ]
     },
     {
+      "id": "sandbox-tools",
+      "name": "Sandbox tools",
+      "category": "runtime",
+      "description": "Publish a sandbox session's disk as a versioned tool other agents call, with JSON in and out and nothing running between calls. Needs apid's FAAS_SANDBOX_TOOLS and FAAS_SANDBOX_CHECKPOINTS switches as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261218142233-sandbox-session-tools",
+      "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestSandboxCheckpointsAndVolumesFollowTheirSwitches",
+      "parent": "agents",
+      "routes": [
+        "/v1/sandbox-tools"
+      ],
+      "cli": [
+        "sandbox-tools"
+      ]
+    },
+    {
       "id": "saved-insights",
       "name": "Saved insights",
       "category": "observability",
       "description": "Save analytics queries per environment, run and export them as CSV or JSON, and send their value to notification channels as daily or weekly digests and threshold alerts.",
-      "maturity": "internal",
-      "plans": [],
-      "docs_url": "/docs/adr/20261122190000-saved-insights",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/flags#save-share-and-export-an-insight",
       "acceptance_test": "pkg/apid/insights/saved_test.go::TestRunSavedValues",
       "parent": "product-analytics",
       "routes": [
         "/v1/projects/{}/environments/{}/insights/saved",
         "/v1/projects/{}/environments/{}/insights/saved/{}",
-        "/v1/projects/{}/environments/{}/insights/saved/{}/run"
+        "/v1/projects/{}/environments/{}/insights/saved/{}/run",
+        "/v1/projects/{}/environments/{}/insights/saved/{}/retention-alert-history/{}",
+        "/v1/orgs/{}/projects/{}/environments/{}/insights/saved/{}/retention-alert-history/{}"
       ]
     },
     {
@@ -6198,6 +6308,27 @@
       "docs_url": "/docs/sdks",
       "acceptance_test": "sdk/go/preview/application_standard_assignments_test.go::TestApplicationStandardSDKAssignmentInventory",
       "always_on": true
+    },
+    {
+      "id": "secret-sync",
+      "name": "Secret sync",
+      "category": "runtime",
+      "description": "Keep app secrets in step with a Doppler config: changes, additions and removals apply on their own.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/secrets",
+      "acceptance_test": "pkg/apid/secretsync/runner_test.go::TestRunnerMirrorsTheSource",
+      "parent": "secrets",
+      "routes": [
+        "/v1/secret-syncs"
+      ],
+      "cli": [
+        "env sync"
+      ]
     },
     {
       "id": "secrets",
@@ -7064,7 +7195,8 @@
         "=/v1/jobs/{}",
         "/v1/jobs/{}/occurrences",
         "/v1/jobs/{}/registry-credentials",
-        "/v1/jobs/{}/runs"
+        "/v1/jobs/{}/runs",
+        "/v1/apps/{}/session-agents"
       ]
     },
     {

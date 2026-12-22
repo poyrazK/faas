@@ -263,6 +263,7 @@ var registry = []Spec{
 		cols("agent_handoffs", "request_body", "result_body"),
 		cols("agent_human_inputs", "definition", "answer"),
 		cols("agent_inbox_payloads", "body"),
+		cols("agent_mcp_actions", "sealed_request", "sealed_result"),
 		cols("agent_webhook_receipts", "event_body"),
 		cols("agent_queue_calls", "receipt"),
 		cols("agent_work_checkpoints", "state_data"),
@@ -276,6 +277,7 @@ var registry = []Spec{
 		// apid keeps the Data API's MCP server key to relay agent requests
 		// (ADR-20261129150000); the runtime only ever sees its hash.
 		cols("data_api_mcp_keys", "sealed_key"),
+		cols("data_api_mcp_environment_keys", "sealed_key"),
 		cols("inbound_webhook_endpoints", "signing_secret_sealed", "previous_signing_secret_sealed"),
 		cols("gitlab_oauth_connections", "credentials_sealed"),
 		cols("issue_slack_installations", "token_sealed"),
@@ -288,6 +290,9 @@ var registry = []Spec{
 		cols("managed_realtime_push_devices", "sealed"),
 		cols("managed_realtime_push_providers", "sealed"),
 		cols("mcp_readiness_pagerduty_acknowledgements", "signing_secret_sealed"),
+		// apid opens a secret sync's provider token to read the provider and its
+		// webhook secret to verify deliveries (ADR-20261218082208).
+		cols("secret_syncs", "token_sealed", "webhook_secret_sealed"),
 		cols("product_control_email_deliveries", "recipient_sealed", "unsubscribe_sealed"),
 		cols("product_control_email_subscriptions", "grant_sealed", "pause_recipient_sealed"),
 		cols("project_environment_clone_checkpoint_pg_connection_values", "ciphertext"),
@@ -349,14 +354,20 @@ var NonSecretColumns = []Column{
 	// SHA-256 digests used for replay and lease identity checks.
 	{Table: "agent_lock_calls", Name: "request_hash"},
 	{Table: "agent_memory_calls", Name: "request_hash"},
+	{Table: "agent_object_import_batches", Name: "request_sha256"},
+	{Table: "agent_postgres_exports", Name: "request_sha256"},
 	{Table: "agent_queue_calls", Name: "request_hash"},
 	{Table: "agent_queue_calls", Name: "lease_fingerprint"},
 	{Table: "agent_result_calls", Name: "request_hash"},
 	{Table: "agent_worker_pool_calls", Name: "request_hash"},
+	{Table: "hosted_agent_approval_threads", Name: "scope_sha256"},
 	// Lease status, memory revision (no value) and pool capacity counters.
 	{Table: "agent_lock_calls", Name: "result"},
 	{Table: "agent_memory_calls", Name: "receipt"},
 	{Table: "agent_worker_pool_calls", Name: "receipt"},
+	// Artifact receipts carry bounded status, IDs, counts and digests.
+	{Table: "agent_object_import_batches", Name: "items"},
+	{Table: "agent_postgres_exports", Name: "receipt"},
 	// Producer/issuer identity and wait selectors. A wait, cancellation or
 	// replay receipt carries job IDs and counts only, never worker output.
 	{Table: "agent_queue_calls", Name: "routing"},

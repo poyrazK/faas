@@ -27,6 +27,8 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentinbox"
+	"github.com/onebox-faas/faas/pkg/agentmcp"
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -44,7 +46,7 @@ const (
 	// ToolsetPath is the base URL path of the toolset; RAP runtimes append
 	// /.well-known/rap-toolset to discover it.
 	ToolsetPath = "/v1/agent-tools"
-	toolSleep   = "gregale_sleep"
+	toolSleep   = agenttools.NameSleep
 	// sleepSchedulePrefix names the inbox schedules that are sleeps.
 	sleepSchedulePrefix = agentinbox.SleepPrefix
 	// A wake-up that fails to publish is retried, so a database blip does
@@ -135,31 +137,15 @@ func (h *Handler) toolset() rapToolset {
 		Name:        "gregale",
 		Description: "Gregale platform tools for stateless agents. Each result arrives at the call's callback URL.",
 		Endpoint:    h.CallbackBaseURL + ToolsetPath + "/invoke",
-		Tools: []rapTool{{
-			Name: toolSleep,
-			Description: "Wake this thread later, after a number of seconds or at a time, at most 30 days ahead. " +
-				"The wake-up arrives as this tool's result. Nothing runs while the thread sleeps.",
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"seconds": map[string]any{"type": "number", "minimum": 1, "maximum": api.AgentSleepMaxSeconds, "description": "Seconds to sleep"},
-					"until":   map[string]any{"type": "string", "format": "date-time", "description": "RFC 3339 time to wake at, instead of seconds"},
-					"reason":  map[string]any{"type": "string", "description": "Why the thread sleeps"},
-				},
-				"additionalProperties": false,
-			},
-			DisplayScript: `if args.until != () { "Sleeping until " + args.until } else { "Sleeping " + args.seconds + "s" }`,
-		}, runTool(), githubSubscribeTool(), browseTool(), browserTool(h.BrowserExtract, h.BrowserFormActions)},
 	}
-	// gregale_desktop is listed once desktops are on (ADR-20261124075005
-	// amendment 4).
-	if h.DesktopOpen != nil {
-		manifest.Tools = append(manifest.Tools, desktopTool(h.desktopToolOptions()))
+	for _, tool := range agenttools.Catalog(h.toolOptions()) {
+		if h.toolListed(tool.Name) {
+			manifest.Tools = append(manifest.Tools, rapTool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema,
+				DisplayScript: tool.DisplayScript})
+		}
 	}
-	// gregale_sandbox is listed once its switch is on (ADR-20261207200000).
-	if h.ExecOpen != nil {
-		manifest.Tools = append(manifest.Tools, sandboxTool())
-	}
+	// The workflow tools are not in the catalog yet; each family is listed
+	// once its store is wired.
 	hasArtifacts := h.artifactStore() != nil
 	if hasArtifacts {
 		manifest.Tools = append(manifest.Tools, artifactTools()...)
@@ -167,11 +153,26 @@ func (h *Handler) toolset() rapToolset {
 			manifest.Tools = append(manifest.Tools, workPublicationTools()...)
 		}
 	}
-	if h.PipelineToolEnabled {
-		manifest.Tools = append(manifest.Tools, pipelineTool())
+	// gregale_pipeline and gregale_task come from the catalog above.
+	if h.TaskToolEnabled && h.MCPConnections != nil {
+		manifest.Tools = append(manifest.Tools, mcpTools()...)
 	}
-	if h.TaskToolEnabled {
-		manifest.Tools = append(manifest.Tools, taskTool())
+	if h.InvokeMCP != nil {
+		manifest.Tools = append(manifest.Tools, oauthMCPTools()...)
+	}
+	if h.ApprovalInbox != nil {
+		manifest.Tools = append(manifest.Tools, hostedApprovalTools()...)
+	}
+	if h.Observations != nil {
+		manifest.Tools = append(manifest.Tools, h.Observations.tools()...)
+		manifest.Tools = append(manifest.Tools, h.Observations.inventoryTools()...)
+		manifest.Tools = append(manifest.Tools, h.Observations.postgresTools(hasArtifacts)...)
+		manifest.Tools = append(manifest.Tools, h.Observations.hostedJobTools()...)
+		manifest.Tools = append(manifest.Tools, h.Observations.hostedWorkflowTools()...)
+		manifest.Tools = append(manifest.Tools, h.Observations.storageTools(hasArtifacts)...)
+		if h.Observations.Changes != nil {
+			manifest.Tools = append(manifest.Tools, h.Observations.Changes.tools()...)
+		}
 	}
 	if h.EventSubscriptions != nil {
 		manifest.Tools = append(manifest.Tools, eventTools()...)
@@ -251,6 +252,30 @@ func (h *Handler) CloseThread(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// toolOptions are the actions this control plane offers, as the catalog
+// declares its tools.
+func (h *Handler) toolOptions() agenttools.Options {
+	return agenttools.Options{BrowserExtract: h.BrowserExtract, BrowserFormActions: h.BrowserFormActions, Desktop: h.desktopToolOptions()}
+}
+
+// toolListed reports whether the manifest lists a catalog tool: the tools
+// behind a switch only once it is on. gregale_desktop is listed once
+// desktops are on (ADR-20261124075005 amendment 4) and gregale_sandbox once
+// its switch is on (ADR-20261207200000).
+func (h *Handler) toolListed(name string) bool {
+	switch name {
+	case toolDesktop:
+		return h.DesktopOpen != nil
+	case toolSandbox:
+		return h.ExecOpen != nil
+	case toolPipeline:
+		return h.PipelineToolEnabled
+	case toolTask:
+		return h.TaskToolEnabled
+	}
+	return true
+}
+
 func (h *Handler) toolsConfigured() bool {
 	return h.callbacksConfigured() && h.Sleeps != nil
 }
@@ -283,6 +308,28 @@ func (h *Handler) toolHandler(operation string) toolHandler {
 		return h.startPipeline
 	case toolTask:
 		return h.startTask
+	case toolListMCPConnections, toolListMCPTools, toolCallMCPTool:
+		return h.mcpTool
+	case agentmcp.ListOAuth, agentmcp.ListActions, agentmcp.Propose, agentmcp.Status:
+		return h.mcpAction
+	case listHostedApprovals, getHostedApproval, watchHostedApproval:
+		return h.hostedApprovalTool
+	case observeHealth, observeLogs, observeMetrics, observeTrace, observeIssues, observeDiff, observeDiagnosis, verifyRelease, planRollback, requestRollback:
+		return h.observe
+	case pgList, pgSchema, pgQuery, pgExport, pgInsights, pgHealth, pgPlan, pgRequest:
+		return h.postgres
+	case jobList, jobRunList, jobRunGet, jobArtifacts, jobPlan, jobRequest:
+		return h.hostedJobTool
+	case storedWorkflowList, storedWorkflowRuns, storedWorkflowDiag, storedWorkflowPlan, storedWorkflowAsk:
+		return h.hostedWorkflowTool
+	case listBuckets, listObjects, listObjectVersions, getObjectMetadata, createDownloadLink, importObject, importObjects, getObjectImportBatch,
+		planObjectUpload, requestObjectUpload, planArtifactUpload, requestArtifactUpload, planObjectDeletion, requestObjectDeletion:
+		return h.storageTool
+	case listApps, listProjects, listEnvironments, listResources, getAppCosts, getAgentBudget, listCapacityCosts, estimateScalingCost:
+		return h.inventory
+	case planDeployment, requestDeployment, planScaling, requestScaling, planEnv, requestEnv,
+		listDeployments, getDeployment, requestResponse, planPromotion, requestPromotion, getPromotion:
+		return h.appChange
 	case toolRun:
 		return h.startRun
 	case toolGitHubSubscribe:

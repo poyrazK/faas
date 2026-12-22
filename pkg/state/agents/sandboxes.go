@@ -94,6 +94,9 @@ type Sandbox struct {
 	// was admitted under (ADR-20261117091026 §2); empty is none.
 	EgressAllow []string
 	EgressDeny  []string
+	// StaticEgress is "shared" or "dedicated" when the session leaves from a
+	// static address (ADR-20261220090000 §1).
+	StaticEgress string
 	// Persistent sessions (ADR-20261122132055): the shape and volume asked
 	// for (0: the defaults), the pending pause and resume requests, when the
 	// session paused, where its capture is (node or remote), whether its
@@ -134,6 +137,14 @@ type Sandbox struct {
 	Credentials []api.SandboxCredentialView
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool
+	// Record says the browser session is recorded (ADR-20261201081510 §2).
+	Record bool
+	// MaxActions is the session's own action cap (ADR-20261203195815 §4);
+	// 0 is the plan's.
+	MaxActions int
+	// EgressProxy names the account egress proxy a web session leaves
+	// through (ADR-20261202083459 §1); "" for none.
+	EgressProxy string
 }
 
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
@@ -158,6 +169,10 @@ type SandboxAdmission struct {
 	// EgressProxyID is the customer egress proxy a web session leaves
 	// through (ADR-20261202083459 §1).
 	EgressProxyID string
+	// StaticEgress is "shared" or "dedicated" when the session asked for a
+	// static source address (ADR-20261220090000 §1); schedd then places it
+	// only on the nodes holding that address.
+	StaticEgress string
 	// MaxActions is the session's own action cap (ADR-20261203195815 §4);
 	// 0 is the plan's.
 	MaxActions int
@@ -389,7 +404,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels, WorkspaceSnapshotID: optText(a.WorkspaceSnapshotID),
 		ImageRef: optText(a.ImageRef), ImageJobID: optText(a.ImageJobID), TemplateID: optText(a.TemplateID), Browser: a.Browser,
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
-		EgressProxyID: optText(a.EgressProxyID), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
+		EgressProxyID: optText(a.EgressProxyID), StaticEgress: optText(a.StaticEgress), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
 		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
 		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID),
 		CreatedByRunTokenID: optText(a.Caps.RunTokenID)}
@@ -746,7 +761,8 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
 		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker,
-		RequestRulesRevision: row.BrowserRequestRulesRevision, RequestRulesAppliedRevision: row.BrowserRequestRulesApplied}
+		RequestRulesRevision: row.BrowserRequestRulesRevision, RequestRulesAppliedRevision: row.BrowserRequestRulesApplied, StaticEgress: row.StaticEgress,
+		Record: row.Record, MaxActions: int(row.MaxActions), EgressProxy: row.EgressProxy}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
 	}

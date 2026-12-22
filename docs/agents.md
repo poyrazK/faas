@@ -27,6 +27,16 @@ To run several agents toward one goal with shared limits, a timeline and
 one cancel for all of it, [start a mission](agent-missions.md).
 To let agents find each other and hand work to a declared skill,
 [publish an agent card](agent-directory.md).
+To look up data on another service, [connect a hosted agent to a
+read-only MCP server](agent-mcp-connections.md).
+For writes, [connect OAuth and review each MCP action](agent-mcp-actions.md).
+Before scaling, [find apps and resources and check the cost against the agent budget](agent-infrastructure.md).
+For managed databases, [inspect PostgreSQL, read rows and request an approved schema change](agent-postgres.md).
+For object storage, [browse buckets, create a temporary download link or request an approved file change](agent-storage.md).
+For a failed release, [inspect production evidence and request a checked rollback](agent-incident-response.md).
+To stage an image, adjust scaling or edit public configuration,
+[plan a change and request owner approval](agent-app-changes.md).
+After staging, [check the exact deployment and request promotion](agent-release-tools.md).
 When a task needs a person's decision or more context, [ask a person for
 input](agent-human-input.md) and resume when their reply arrives.
 When several threads need the same staging environment or test fixture,
@@ -68,6 +78,28 @@ To set up one agent step by step, see
 Starting with an empty directory and a Free account? Follow the
 [private Node quickstart](quickstart.md#deploy-a-private-node-app-on-free)
 for a small internal HTTP app and a CLI deploy, verify, and edit loop.
+
+## Recover a private preview in a fresh MCP client
+
+Use `gregale_plan_first_git_preview` for the initial review of a connected
+GitHub repository. After reconnecting, find the existing review with
+`gregale_list_first_git_previews`. Resume its `operation_id` with
+`gregale_continue_first_git_preview`. Check the commit, deployment ID and
+HTTP status in the [private preview workflow](pr-preview-create.md#start-or-resume-a-private-fastapi-preview).
+
+Read `next_actions` on each receipt. For a tool action, combine its
+`arguments` with the parent `operation_id`. A production recovery action
+names the accepted production deployment. Check it against the result.
+A separate owner approval is required for each write. For activation, show
+the exact commit, deployment, hostname and 100% traffic effect before adding
+`activation.review_token` as `activation_review`. Never log the token.
+When the action points to an owner form, share the entry link privately and
+leave the value to the owner.
+
+Normal recovery can return saved proof. To check the private deployment
+again, pass `fresh_probe: true` with just the operation ID to
+`gregale_continue_first_git_preview`. Require the new `verification` and
+the selected deployment ID. This GET may wake the app.
 
 ## Guides
 
@@ -502,6 +534,13 @@ connections, and organization connections do not expose `execute`: app/environme
 access to account jobs. A local token still needs native account job access;
 selecting tools grants no API permissions. See [execution tools](mcp.md#execute-existing-jobs)
 for the tool catalog, retry window and download contract.
+
+For hosted inbox threads, use [explicit job grants and reviewed runs](agent-jobs.md)
+to inspect and run existing jobs.
+
+An inbox agent can also inspect its app's production stored workflows,
+diagnose a failed run and request an owner-reviewed continuation.
+See [diagnose and resume stored workflows](agent-stored-workflows.md).
 
 ## Build and publish MCP tools
 

@@ -2434,6 +2434,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	projectDeploy := fs.Bool("project", false, "deploy all detected workloads as one project (slug defaults from --name or source)")
 	projectSlug := fs.String("project-slug", "", "kebab slug for the project (triggers one-key provision)")
 	appSlugPrefix := fs.String("prefix", "", "name the project's new apps <prefix><service>, e.g. --prefix shop- (overrides x-gregale-slug-prefix)")
+	adoptApps := fs.Bool("adopt", false, "move your standalone apps named like new services into the project instead of failing")
 	// --environment targets a registered project environment. The server
 	// resolves the name to the deployment scope after checking the app's
 	// project registry; omitted preserves the legacy default scope.
@@ -2766,6 +2767,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		}
 		ctx = api.ContextWithProjectAppSlugPrefix(ctx, *appSlugPrefix)
 	}
+	// This CLI understands adoption, so a name collision refuses the plan
+	// instead of taking a suffixed name (ADR-20261219113705 slice 3).
+	ctx = api.ContextWithProjectAdopt(ctx, *adoptApps)
 	selectedSourceMode, sourceModeErr := resolveDeploySourceMode(*sourceMode, explicit["source"], *worktree,
 		*image != "" || *tarball != "" || *repo != "" || *templateName != "" || *githubSnippet, *createOnly)
 	if sourceModeErr != nil {
@@ -3475,6 +3479,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	// need to know the convention; for app templates we leave them
 	// unset so imaged auto-detects.
 	if *templateName != "" {
+		if *templateName == "coding-agent" {
+			return printErr("Deploy the functions project from source", errors.New("run gregale init --template coding-agent --path reviewer and follow README.md in that directory"))
+		}
 		if templates.CategoryFor(*templateName) == "operations" && !*createOnly {
 			return printErr("Prepare the Operations starter first", fmt.Errorf("use gregale init --template %s --path %s, install the local SDK bundle and follow README.md, then deploy that source directory", *templateName, *templateName))
 		}
@@ -3745,6 +3752,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}
 	if *appSlugPrefix != "" && !projectRequested {
 		return printErr("Invalid --prefix", errors.New("--prefix names a project's new apps; use it with --project"))
+	}
+	if *adoptApps && !projectRequested {
+		return printErr("Invalid --adopt", errors.New("--adopt moves standalone apps into a project; use it with --project"))
 	}
 	var explicitHeadProv *zeroConfigProvenance
 	if selectedSourceMode == deploySourceHEAD {

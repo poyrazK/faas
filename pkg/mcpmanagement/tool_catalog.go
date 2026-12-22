@@ -62,6 +62,9 @@ type toolCatalog struct {
 	hidden       map[string]bool
 	capsReadAt   time.Time
 	refreshEvery time.Duration
+	// extra are the sandbox tools listed under their own names
+	// (sandbox_session_tools.go): always listed, never deferred.
+	extra map[string]bool
 }
 
 func (m *management) queueTool(name, description string, add func()) {
@@ -219,7 +222,7 @@ func pinnedCatalogTools(tools []queuedTool, limit int) map[string]bool {
 	reserved := min(maxFoundTools, max(1, limit/8))
 	budget := max(0, limit-discoverySlots-reserved)
 	priority := []string{
-		openReleaseTool, continueFirstDeployTool, planFirstGitPreviewTool, continueFirstGitPreviewTool, firstGitProductionTrackingTool, "gregale_context",
+		openReleaseTool, continueFirstDeployTool, listFirstGitPreviewsTool, planFirstGitPreviewTool, continueFirstGitPreviewTool, firstGitProductionTrackingTool, "gregale_context",
 		previewReviewTool, getDeploymentRebuildTool, getReleaseBuildLogsTool,
 		previewInspectionTool, "gregale_verify_preview", "gregale_verify_application_response",
 		productionPromotionVerifyTool, incidentRepairStatusTool, "gregale_get_deployment",
@@ -279,7 +282,7 @@ func (m *management) catalogMiddleware(s *mcp.Server) mcp.Middleware {
 }
 
 func (c *toolCatalog) visibleLocked(name string, found []string) bool {
-	return !c.hidden[name] && (!c.deferring || name == findToolsName || c.pinned[name] || slices.Contains(found, name))
+	return c.extra[name] || !c.hidden[name] && (!c.deferring || name == findToolsName || c.pinned[name] || slices.Contains(found, name))
 }
 
 // Match tools/list without changing discovery state. Agent keys select a

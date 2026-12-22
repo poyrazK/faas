@@ -52,7 +52,7 @@ func (s *Service) ListRoutes(w http.ResponseWriter, r *http.Request, acct state.
 		problem(w, http.StatusServiceUnavailable, "outbound_ai_routes_unavailable", "Outbound AI routes are unavailable")
 		return
 	}
-	out := api.OutboundAIRouteList{Items: make([]api.OutboundAIRoute, 0, len(routes))}
+	out := api.OutboundAIRouteList{TaskRolloutsEnabled: s.CanRollout(acct), TaskOutcomesEnabled: s.tasksEnabled(acct), ComparisonEnabled: s.comparisonsEnabled(acct) && s.contentReadable(r), Items: make([]api.OutboundAIRoute, 0, len(routes))}
 	for _, route := range routes {
 		out.Items = append(out.Items, routeResponse(route))
 	}

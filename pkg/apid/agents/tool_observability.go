@@ -206,7 +206,7 @@ func (h *Handler) appendToolReply(ctx context.Context, g CallbackToken, tool, ca
 	// Seal at this shared boundary so new delivery paths inherit it too.
 	var err error
 	if deferredTool(tool) {
-		ctx, g, err = h.deferredOwner(ctx, g, tool, callID)
+		ctx, g, err = h.deferredOwner(ctx, g, tool, callID, true)
 	}
 	if err == nil {
 		_, err = h.Inbox.AppendManagedRealtimeChannelMetadata(privateInbox(ctx, g), g.EndpointID, api.AgentInboxChannel, post.Data, false, callbackIdempotencyKey(g.ThreadID, post.MessageID), callbackMetadata(g.ThreadID, post))

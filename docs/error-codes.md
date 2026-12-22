@@ -60,6 +60,10 @@ HTTP 402 Payment Required · Spend cap reached
 
 See [Billing](billing.md#spend-cap), [Cost controls](cost-controls.md).
 
+### `agent_limit`
+
+HTTP 403 Forbidden or 429 Too Many Requests or 503 Service Unavailable · Many operations send this code; the response's `title` and `detail` name the failure.
+
 ### `alert_preset_disabled`
 
 HTTP 400 Bad Request · Alert preset not yet available
@@ -88,21 +92,43 @@ See [Alerts](alerts.md).
 
 HTTP 503 Service Unavailable · Analytics archive unavailable
 
+See [Flags reference](flags-reference.md).
+
+### `analytics_cohort_changed`
+
+HTTP 409 Conflict · Saved cohort membership changed; Cohort membership changed
+
 ### `analytics_cohort_limit`
 
-HTTP 409 Conflict · Cohort limit reached
+HTTP 409 Conflict · Saved cohort limit reached; Cohort limit reached
+
+See [Flags reference](flags-reference.md).
+
+### `analytics_dashboard_changed`
+
+HTTP 409 Conflict · Dashboard changed
+
+### `analytics_dashboard_limit`
+
+HTTP 409 Conflict · Dashboard limit reached
 
 ### `analytics_export_destination_limit`
 
 HTTP 409 Conflict · Export destination limit reached
 
+See [Flags reference](flags-reference.md).
+
 ### `analytics_ingest_key_limit`
 
 HTTP 409 Conflict · Ingest key limit reached
 
+See [Flags reference](flags-reference.md).
+
 ### `analytics_range_archived`
 
 HTTP 422 Unprocessable Entity · Analytics range archived
+
+See [Flags reference](flags-reference.md), [Gregale Flags](flags.md).
 
 ### `another_canary_active`
 
@@ -128,7 +154,7 @@ See [Authentication](auth.md#expiry-and-rotation).
 
 ### `api_rate_limited`
 
-HTTP 429 Too Many Requests · API rate limit reached; Too many event batches
+HTTP 429 Too Many Requests · API rate limit reached; Too many event batches; Too many requests
 
 See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
@@ -272,6 +298,14 @@ Your app used more than its RAM limit and was killed
 
 See [Size an app: RAM, CPU and instances](app-sizing.md), [Check an app and explain a rollback](debug-status.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
+### `app_scope_in_project`
+
+HTTP 409 Conflict · App is in a project
+
+### `app_scope_production`
+
+HTTP 422 Unprocessable Entity · Production cannot be stopped
+
 ### `app_startup_crash`
 
 HTTP 422 Unprocessable Entity · App exited during startup
@@ -346,7 +380,7 @@ HTTP 409 Conflict · Automatic promotion is unavailable for this app
 
 HTTP 409 Conflict · Backup policy disabled
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `backup_schedule_first_run_wait_timeout`
 
@@ -354,7 +388,7 @@ HTTP 408 Request Timeout · PostgreSQL backup wait timed out
 
 Run the same check again to read the latest status or resume waiting.
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `bad_gateway`
 
@@ -778,7 +812,7 @@ See [Deploys](deploys.md#limits).
 
 ### `deploy_settings_conflict`
 
-HTTP 409 Conflict · Deploy settings changed
+HTTP 409 Conflict · Deploy settings changed; Review the active release
 
 ### `deploy_signature_invalid`
 
@@ -807,6 +841,10 @@ See [Deploys](deploys.md#cancel), [Roll back to an earlier revision](rollback-to
 HTTP 409 Conflict · Deployment is not in a cancellable state
 
 See [Deploys](deploys.md#cancel).
+
+### `deployment_changed`
+
+HTTP 409 Conflict · Reviewed deployment changed
 
 ### `deployment_check_policy_changed`
 
@@ -1382,6 +1420,60 @@ HTTP 409 Conflict · Verified private preview required
 
 HTTP 409 Conflict · First-run webhook unavailable
 
+### `flag_experiment_conflict`
+
+HTTP 409 Conflict · Experiment conflict
+
+See [Flags reference](flags-reference.md).
+
+### `flag_experiment_layer_full`
+
+HTTP 409 Conflict · Layer full
+
+See [Flags reference](flags-reference.md).
+
+### `flag_experiment_layer_limit`
+
+HTTP 409 Conflict · Layer limit reached
+
+See [Flags reference](flags-reference.md).
+
+### `flag_experiment_limit`
+
+HTTP 409 Conflict · Experiment limit reached
+
+See [Flags reference](flags-reference.md).
+
+### `flag_experiment_not_found`
+
+HTTP 404 Not Found · Experiment not found
+
+See [Flags reference](flags-reference.md).
+
+### `flag_experiment_rule_changed`
+
+HTTP 409 Conflict · Rule changed
+
+See [Flags reference](flags-reference.md).
+
+### `flag_experiment_running`
+
+HTTP 409 Conflict · Experiment is running
+
+See [Flags reference](flags-reference.md).
+
+### `flags_sdk_capability_required`
+
+HTTP 426 Upgrade Required · Runtime SDK update required
+
+See [Flags reference](flags-reference.md).
+
+### `flags_version_conflict`
+
+HTTP 409 Conflict · Configuration changed
+
+See [Flags reference](flags-reference.md).
+
 ### `forged`
 
 HTTP 403 Forbidden · GitHub installation could not be verified
@@ -1680,6 +1772,8 @@ The response's `title` and `detail` describe the failure.
 
 HTTP 503 Service Unavailable · Analytics query timed out
 
+See [Flags reference](flags-reference.md).
+
 ### `instance_busy`
 
 HTTP 409 Conflict or 503 Service Unavailable · Function still running; Instance busy
@@ -1851,6 +1945,10 @@ HTTP 400 Bad Request · Many operations send this code; the response's `title` a
 ### `invalid_resource_profile`
 
 HTTP 422 Unprocessable Entity · Conflicting resource profile; Invalid resource profile
+
+### `invalid_restore_switch_plan`
+
+HTTP 400 Bad Request · Invalid restore switch plan
 
 ### `invalid_scheduled_at`
 
@@ -2476,6 +2574,10 @@ HTTP 410 Gone · Invitation invalid
 
 See [Account and organization management](account.md#invitations).
 
+### `org_key_person_required`
+
+HTTP 403 Forbidden · Organization keys cannot do this
+
 ### `org_last_owner`
 
 HTTP 409 Conflict · Cannot remove the last owner
@@ -2508,7 +2610,7 @@ See [Account and organization management](account.md#members-roles-and-invitatio
 
 ### `org_role_forbidden`
 
-HTTP 403 Forbidden · Application standards mutation forbidden; Approver not allowed; Insufficient role for this action
+HTTP 403 Forbidden · API key cannot act on this organization; Application standards mutation forbidden; Approver not allowed
 
 Ask a teammate the policy lets approve to approve this promotion, then promote with their approval.
 
@@ -2603,6 +2705,18 @@ The customer's AI calls in flight hold the rest of its daily limit on this integ
 ### `outbound_ai_customer_limits_full`
 
 HTTP 409 Conflict · Too many customer limits
+
+### `outbound_ai_development_budget`
+
+Development allowance exhausted
+
+### `outbound_ai_development_scope`
+
+Development access is unavailable; Development credential is no longer active; This token requires an allowed text model and explicit output limit
+
+### `outbound_ai_development_unavailable`
+
+Development ledger unavailable
 
 ### `outbound_ai_endpoint_unmetered`
 
@@ -2726,6 +2840,10 @@ The response's `title` and `detail` describe the failure.
 
 The gateway could not check the AI response against the content policy
 
+### `outbound_ai_rollout_unavailable`
+
+Task, pinned revision or outcome unavailable
+
 ### `outbound_ai_route_limit`
 
 The response's `title` and `detail` describe the failure.
@@ -2840,6 +2958,10 @@ Outbound integration is unavailable
 
 The gateway's own call cannot use this outbound integration
 
+### `outbound_mcp_session`
+
+MCP connections require a stateless server
+
 ### `outbound_method_not_allowed`
 
 AI prompts take POST requests; CONNECT is not supported; Feedback takes POST
@@ -2886,7 +3008,7 @@ The replay cannot use this outbound integration
 
 ### `outbound_request_invalid`
 
-Outbound request could not be constructed
+Outbound request could not be constructed; Run request body could not be read
 
 ### `outbound_request_too_large`
 
@@ -2902,11 +3024,11 @@ Outbound provider response headers exceed the gateway limit
 
 ### `outbound_response_sensitive`
 
-Workflow outbound response contains sensitive authorization data
+Outbound response contains sensitive authorization data
 
 ### `outbound_response_too_large`
 
-Outbound provider response exceeds the gateway limit; Workflow outbound response is incomplete or exceeds the limit
+Outbound response is incomplete or exceeds the limit; Outbound provider response exceeds the gateway limit
 
 ### `outbound_retry_budget_exhausted`
 
@@ -2944,6 +3066,10 @@ Outbound integrations serve production deployments; a stage calls the provider w
 
 Outbound integration target is invalid
 
+### `outbound_trial_unavailable`
+
+Model trial unavailable
+
 ### `outbound_unauthorized`
 
 Outbound identity is ambiguous; Outbound token is invalid; Outbound workload identity is invalid
@@ -2977,6 +3103,10 @@ HTTP 422 Unprocessable Entity · Spend cap required
 See [Billing](billing.md#spend-cap).
 
 ## P
+
+### `page_load_failed`
+
+The response's `title` and `detail` describe the failure.
 
 ### `password_too_weak`
 
@@ -3446,7 +3576,7 @@ See [Event-driven workloads](event-driven.md).
 
 HTTP 409 Conflict · Backup schedule review required
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `plan_static_egress_ip_not_allowed`
 
@@ -3852,6 +3982,36 @@ HTTP 409 Conflict · Replay repair unavailable
 
 HTTP 409 Conflict · Production replay unavailable
 
+### `project_app_adoption_required`
+
+HTTP 409 Conflict · Service names are held by standalone apps
+
+See [How Gregale turns a repository into services](compose-services.md).
+
+### `project_app_adoption_unsupported`
+
+HTTP 409 Conflict · Apps cannot be adopted in this deploy
+
+### `project_app_already_in_project`
+
+HTTP 409 Conflict · App is already in a project
+
+### `project_app_has_scoped_deployments`
+
+HTTP 409 Conflict · App has deployments outside production
+
+### `project_app_managed`
+
+HTTP 409 Conflict · Project manages its apps
+
+### `project_app_not_movable`
+
+HTTP 422 Unprocessable Entity · App cannot join a project
+
+### `project_app_owner_mismatch`
+
+HTTP 409 Conflict · App and project have different owners
+
 ### `project_apply_stale`
 
 HTTP 409 Conflict · Project changed during apply
@@ -4018,6 +4178,10 @@ HTTP 409 Conflict · Project submission already registered
 
 HTTP 409 Conflict · Project submission intent changed
 
+### `project_workload_name_taken`
+
+HTTP 409 Conflict · Workload name taken
+
 ### `promotion_backup_evidence_unavailable`
 
 HTTP 503 Service Unavailable · Promotion backup evidence unavailable
@@ -4182,7 +4346,7 @@ See [Authentication](auth.md), [Account and organization management](account.md)
 
 HTTP 409 Conflict · Backup schedule recovery already started
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `recovery_ci_dispatch_receipt_write_failed`
 
@@ -4238,9 +4402,9 @@ See [Redis-compatible caches (Valkey)](redis.md).
 
 ### `registry_credential_not_found`
 
-HTTP 400 Bad Request · Registry credential not set
+HTTP 400 Bad Request · Registry credential not found; Registry credential not set
 
-See [Registry credentials](registry-credentials.md).
+See [Registry credentials](registry-credentials.md), [Run Docker in a sandbox](sandbox-docker.md).
 
 ### `registry_image_unavailable`
 
@@ -4434,6 +4598,38 @@ HTTP 422 Unprocessable Entity · Release commands unavailable
 
 See [Application scenario tests](scenario-tests.md).
 
+### `release_recovery_fix_changed`
+
+HTTP 409 Conflict · Recovery fix changed
+
+### `release_recovery_membership_changed`
+
+HTTP 409 Conflict · Drop-off path changed
+
+### `release_recovery_retention_changed`
+
+HTTP 409 Conflict · Retention comparison changed
+
+### `release_recovery_retention_snapshot_not_found`
+
+HTTP 404 Not Found · Saved comparison unavailable
+
+### `release_recovery_target_locked`
+
+HTTP 409 Conflict · Success target locked
+
+### `release_recovery_validation_accounts_changed`
+
+HTTP 409 Conflict · Account list unavailable
+
+### `release_recovery_validation_segment_not_found`
+
+HTTP 404 Not Found · Saved segment unavailable
+
+### `release_recovery_window_locked`
+
+HTTP 409 Conflict · Validation window locked
+
 ### `release_scheduled`
 
 HTTP 409 Conflict · Release is scheduled
@@ -4492,9 +4688,79 @@ HTTP 413 Request Entity Too Large · Response exceeded plan cap
 
 See [Data API reference](data-api-reference.md).
 
+### `restore_drill_policy_bindings_changed`
+
+HTTP 400 Bad Request · Restore drill policy coverage could not be confirmed
+
+Run postgres drill policy plan again and review the destination bindings before updating the policy.
+
+### `restore_drill_policy_database_coverage_changed`
+
+HTTP 400 Bad Request · Restore drill policy coverage could not be confirmed
+
+Run postgres drill policy plan again and review the destination bindings before updating the policy.
+
+### `restore_drill_policy_environment_changed`
+
+HTTP 400 Bad Request · Restore drill policy coverage could not be confirmed
+
+Run postgres drill policy plan again and review the destination bindings before updating the policy.
+
+### `restore_drill_policy_invalid`
+
+HTTP 400 Bad Request · Invalid restore drill policy
+
+See [Schedule PostgreSQL restore drills with row checks and release policies](postgres-restore-drill-schedules.md).
+
+### `restore_drill_policy_inventory_incomplete`
+
+HTTP 400 Bad Request · Restore drill policy coverage could not be confirmed
+
+Run postgres drill policy plan again and review the destination bindings before updating the policy.
+
+### `restore_drill_policy_inventory_invalid`
+
+HTTP 400 Bad Request · Restore drill policy coverage could not be confirmed
+
+Run postgres drill policy plan again and review the destination bindings before updating the policy.
+
+### `restore_drill_schedule_already_configured`
+
+HTTP 409 Conflict · Restore drill schedule already configured
+
+### `restore_drill_schedule_disabled`
+
+HTTP 409 Conflict · Restore drill schedule disabled
+
 ### `restore_drill_schedule_requires_regular_credential`
 
 HTTP 403 Forbidden · A regular credential is required
+
+### `restore_drill_schedule_review_changed`
+
+HTTP 409 Conflict · Restore drill schedule review changed
+
+### `restore_drill_schedule_revision_changed`
+
+HTTP 409 Conflict · Restore drill schedule changed
+
+See [Schedule PostgreSQL restore drills with row checks and release policies](postgres-restore-drill-schedules.md).
+
+### `restore_drill_source_busy`
+
+HTTP 409 Conflict · Restore drill already pending
+
+### `restore_drill_verification_receipt_invalid`
+
+HTTP 400 Bad Request · Invalid restore drill verification receipt
+
+See [Schedule PostgreSQL restore drills with row checks and release policies](postgres-restore-drill-schedules.md).
+
+### `restore_drill_verification_receipt_target_mismatch`
+
+HTTP 400 Bad Request · Restore drill verification receipt target mismatch
+
+See [Schedule PostgreSQL restore drills with row checks and release policies](postgres-restore-drill-schedules.md).
 
 ### `restore_plan_changed`
 
@@ -4503,6 +4769,68 @@ HTTP 409 Conflict · Database restore plan changed
 Review the current restore plan and confirm it again.
 
 See [Undo a bad migration: roll back the app and its database](rollback-with-database.md).
+
+### `restore_switch_binding_changed`
+
+HTTP 409 Conflict · App recovery rehearsal blocked
+
+### `restore_switch_environment_changed`
+
+HTTP 409 Conflict · App recovery rehearsal blocked
+
+### `restore_switch_plan_changed`
+
+HTTP 409 Conflict · Restore switch plan changed
+
+Run the dry run again and review the new plan.
+
+See [Managed PostgreSQL](postgres.md).
+
+### `restore_switch_plan_context_mismatch`
+
+HTTP 409 Conflict · Restore switch plan context changed
+
+See [Managed PostgreSQL](postgres.md).
+
+### `restore_switch_plan_expired`
+
+HTTP 409 Conflict · Restore switch plan expired
+
+See [Managed PostgreSQL](postgres.md).
+
+### `restore_switch_point_outside_window`
+
+HTTP 409 Conflict · Restore point is outside the reported bounds; Restore point is outside the retention policy
+
+### `restore_switch_probe_missing`
+
+HTTP 404 Not Found · Restore switch probe missing
+
+### `restore_switch_rehearsal_changed`
+
+HTTP 409 Conflict · App recovery rehearsal blocked
+
+### `restore_switch_release_changed`
+
+HTTP 409 Conflict · App recovery rehearsal blocked
+
+### `restore_switch_target_busy`
+
+HTTP 409 Conflict · App recovery rehearsal blocked
+
+### `restore_switch_target_changed`
+
+HTTP 409 Conflict · App recovery rehearsal blocked
+
+### `restore_switch_target_evidence_missing`
+
+HTTP 404 Not Found · Target evidence missing
+
+### `restore_switch_target_exists`
+
+HTTP 409 Conflict · Restore target name is taken
+
+Choose a new name for the restored database.
 
 ### `restored_object_policy_expired`
 
@@ -4520,11 +4848,15 @@ HTTP 409 Conflict · Handler retry unavailable
 
 HTTP 409 Conflict · Retry batch key already used
 
+### `review_changed`
+
+HTTP 409 Conflict · Review required; Plan changed
+
 ### `reviewed_environment_changed`
 
 HTTP 409 Conflict · Reviewed environment changed
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `rollback_artifacts_changed`
 
@@ -4714,9 +5046,15 @@ HTTP 503 Service Unavailable · Sandbox previews are off
 
 See [Run Docker in a sandbox](sandbox-docker.md).
 
+### `saved_insight_changed`
+
+HTTP 409 Conflict · Saved report changed
+
 ### `saved_insight_limit`
 
 HTTP 409 Conflict · Saved insight limit reached
+
+See [Flags reference](flags-reference.md).
 
 ### `scaling_request_conflict`
 
@@ -4740,7 +5078,7 @@ HTTP 503 Service Unavailable · Many operations send this code; the response's `
 
 HTTP 409 Conflict · Backup schedule review required
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `schedule_headroom_insufficient`
 
@@ -4770,7 +5108,7 @@ HTTP 404 Not Found · No persisted exclusion matches
 
 HTTP 409 Conflict · Backup schedule review required
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `secret_entry_unavailable`
 
@@ -4788,7 +5126,7 @@ HTTP 409 Conflict · Secret group is linked
 
 ### `secret_group_ownership_required`
 
-HTTP 409 Conflict · Organization billing adoption required
+The response's `title` and `detail` describe the failure.
 
 ### `secret_group_value_not_found`
 
@@ -4799,6 +5137,12 @@ HTTP 404 Not Found · Secret group value not found
 HTTP 400 Bad Request · Invalid secret key
 
 See [Secrets](secrets.md), [Add, change and remove secrets for an app](secrets-set.md).
+
+### `secret_key_synced`
+
+HTTP 409 Conflict · Key is synced from a provider
+
+See [Secrets](secrets.md#sync-from-a-provider).
 
 ### `secret_not_found`
 

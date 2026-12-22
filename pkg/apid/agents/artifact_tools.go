@@ -14,6 +14,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentartifacts"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -29,7 +30,11 @@ const (
 
 type artifactStore interface {
 	AgentArtifact(context.Context, agentstore.ArtifactRequest) (agentstore.ArtifactResult, error)
-	ArtifactDownload(context.Context, string, string, string) (agentstore.Artifact, error)
+	ImportBucketObject(context.Context, agentstore.ArtifactRequest, func(context.Context, string) (api.AgentArtifactReceipt, error)) error
+	ImportBucketObjects(context.Context, agentstore.ObjectImportBatchRequest, func(context.Context, int, string, int64) (api.AgentArtifactReceipt, error)) (agentstore.ObjectImportBatchReceipt, error)
+	ObjectImportBatchStatus(context.Context, agentstore.EventOwner, time.Time, string) (agentstore.ObjectImportBatchReceipt, error)
+	ExportPostgresArtifact(context.Context, agentstore.PostgresExportRequest, func(context.Context, string) (agentstore.PostgresExportReceipt, error)) (agentstore.PostgresExport, error)
+	ArtifactDownload(context.Context, string, string, string, bool) (agentstore.Artifact, error)
 	SweepAgentArtifacts(context.Context, func(context.Context, string, string) error) error
 }
 
@@ -203,6 +208,18 @@ func parseArtifact(inv rapInvocation) (agentstore.ArtifactRequest, string) {
 	return in, ""
 }
 
+func (h *Handler) artifactOwner(ctx context.Context, g CallbackToken) (agentstore.EventOwner, *api.Problem) {
+	revoked, _, err := h.Revocations.CallbacksRevokedAt(ctx, g.EndpointID, g.ThreadID)
+	if err != nil {
+		return agentstore.EventOwner{}, api.ErrCapacity("could not verify artifact access")
+	}
+	if !g.IssuedAt.After(revoked) {
+		return agentstore.EventOwner{}, errCallbackGone
+	}
+	return agentstore.EventOwner{AccountID: g.AccountID, EndpointID: g.EndpointID, ThreadID: g.ThreadID, IssuerOrg: g.IssuerOrgID,
+		IssuerAccount: g.IssuerAccountID, IssuerRevision: g.IssuerOrgVersion, RevokedBefore: revoked}, nil
+}
+
 func (h *Handler) artifactTool(ctx context.Context, g CallbackToken, inv rapInvocation, caller *CallbackCaller) *api.Problem {
 	if caller == nil {
 		return errSandboxNeedsCaller
@@ -218,16 +235,12 @@ func (h *Handler) artifactTool(ctx context.Context, g CallbackToken, inv rapInvo
 	if why != "" {
 		return h.answerTool(ctx, g, inv, why)
 	}
-	revoked, _, err := h.Revocations.CallbacksRevokedAt(ctx, g.EndpointID, g.ThreadID)
-	if err != nil {
-		return api.ErrCapacity("could not verify artifact access")
+	owner, problem := h.artifactOwner(ctx, g)
+	if problem != nil {
+		return problem
 	}
-	if !g.IssuedAt.After(revoked) {
-		return errCallbackGone
-	}
-	in.Plan, in.IssuedAt = caller.Account.Plan, g.IssuedAt
-	in.Owner = agentstore.EventOwner{AccountID: g.AccountID, EndpointID: g.EndpointID, ThreadID: g.ThreadID, IssuerOrg: g.IssuerOrgID,
-		IssuerAccount: g.IssuerAccountID, IssuerRevision: g.IssuerOrgVersion, RevokedBefore: revoked}
+	in.Plan, in.IssuedAt, in.Owner = caller.Account.Plan, g.IssuedAt, owner
+	in.ReadPostgres = caller.AppID != "" || canReadPostgresData(ctx)
 	if in.Operation == "share" {
 		if cs, ok := s.(artifactCopyStore); ok {
 			if cross, err := cs.CrossAccountHandoff(ctx, in.HandoffID, in.Owner.AccountID); err != nil {
@@ -343,6 +356,11 @@ func (h *Handler) SweepAgentArtifacts(ctx context.Context) error {
 	})
 }
 
+func canReadPostgresData(ctx context.Context) bool {
+	p, ok := httpkit.PrincipalFrom((&http.Request{}).WithContext(ctx))
+	return ok && (p.Key == nil || httpkit.APIKeyCarriesScope(*p.Key, api.ScopeAdmin) || httpkit.APIKeyCarriesScope(*p.Key, api.ScopeDataRead))
+}
+
 // DownloadAgentArtifact serves an authorized owner app's immutable bytes.
 // The URL contains no bearer capability.
 func (h *Handler) DownloadAgentArtifact(w http.ResponseWriter, r *http.Request, account, app string) {
@@ -355,7 +373,7 @@ func (h *Handler) DownloadAgentArtifact(w http.ResponseWriter, r *http.Request, 
 	if !h.requireAgentsEnabled(w, r, account) {
 		return
 	}
-	f, err := s.ArtifactDownload(r.Context(), account, app, id)
+	f, err := s.ArtifactDownload(r.Context(), account, app, id, canReadPostgresData(r.Context()))
 	if errors.Is(err, agentstore.ErrNotFound) {
 		http.NotFound(w, r)
 		return

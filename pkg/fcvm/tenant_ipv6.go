@@ -7,9 +7,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -27,6 +29,9 @@ func (m *Manager) WithTenantIPv6(enabled bool) *Manager {
 	return m
 }
 
+// TenantIPv6 reports whether the node gives VMs IPv6 egress (WithTenantIPv6).
+func (m *Manager) TenantIPv6() bool { return m.tenantIPv6 }
+
 // tenantIPv6Default is whether a VM leaving from the node gets IPv6 on this
 // node: the switch is on and tenant egress is not routed through the
 // gateway interface, whose host masquerade is IPv4 only (§1, §9).
@@ -40,16 +45,26 @@ func (m *Manager) tenantIPv6Default() bool {
 
 // tenantIPv6For decides one VM's IPv6 egress (§1): apps without a static
 // egress address, and registries- or web-mode sandbox sessions that leave
-// from the node rather than through the agent egress gateway. Builders,
+// from the node, or through an agent egress gateway that carries IPv6
+// (amendment 2026-12-18). Builders,
 // executions, quarantined and rehearsal VMs stay IPv4.
-func (m *Manager) tenantIPv6For(req WakeRequest) bool {
+func (m *Manager) tenantIPv6For(ctx context.Context, req WakeRequest) bool {
 	if !m.tenantIPv6Default() || req.Quarantine || req.RehearsalRunID != "" || req.ExportDir != "" || req.environmentBranch != nil {
 		// A contained environment branch's inet chain drops IPv6 too.
 		return false
 	}
+	if req.sandboxDedicatedEgress.IsValid() {
+		// A dedicated address is IPv4 only (ADR-20261220090000 §5).
+		return false
+	}
 	switch req.sandboxNetwork {
 	case api.SandboxNetworkWeb, api.SandboxNetworkRegistries:
-		return !m.agentEgressOn()
+		if m.agentEgressOn() {
+			// Through the agent tunnel only when it carries IPv6
+			// (ADR-20261213134629 amendment 2026-12-18, G1).
+			return m.agentEgressIPv6Ready(ctx)
+		}
+		return true
 	}
 	if req.ExecutionOnly || req.StaticEgressIP != "" {
 		return false
@@ -279,16 +294,31 @@ func (m *Manager) revokeTenantIPv6(ctx context.Context, inst *Instance) {
 	}
 }
 
-// TenantIPv6Uplink reports the interface carrying the node's IPv6 default
-// route when that interface also holds a global address, or why it cannot
-// carry tenant IPv6 egress (§6). It reads /proc, so it answers "no route"
-// off Linux.
-func TenantIPv6Uplink() (string, error) {
-	iface, err := ipv6DefaultRouteIface("/proc/net/ipv6_route")
+// TenantIPv6Uplink reports the interface carrying the main table's IPv6
+// default route when that interface also holds a global address, or why it
+// cannot carry tenant IPv6 egress (§6). Forwarded tenant IPv6 follows the
+// main table, so only its default counts: /proc/net/ipv6_route also lists
+// policy tables' defaults (the agent egress gateway's table 51821 has one
+// out wg-agent) without naming their table, so the main table is asked for
+// by name. Off Linux there is no ip(8) route table, so it answers an error.
+func TenantIPv6Uplink(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ip", "-6", "route", "show", "default", "table", "main").Output()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read the main table's IPv6 default route: %w", err)
 	}
-	ok, err := ipv6GlobalAddressOn("/proc/net/if_inet6", iface)
+	return tenantIPv6UplinkFrom(string(out), "/proc/net/if_inet6")
+}
+
+// tenantIPv6UplinkFrom checks `ip -6 route show default table main` output
+// against an if_inet6 table.
+func tenantIPv6UplinkFrom(mainDefaults, addrsPath string) (string, error) {
+	iface, ok := defaultRouteDev(mainDefaults)
+	if !ok {
+		return "", errors.New("no IPv6 default route in the main table")
+	}
+	ok, err := ipv6GlobalAddressOn(addrsPath, iface)
 	if err != nil {
 		return "", err
 	}
@@ -298,26 +328,17 @@ func TenantIPv6Uplink() (string, error) {
 	return iface, nil
 }
 
-// ipv6DefaultRouteIface returns the device of the first ::/0 route in an
-// ipv6_route table.
-func ipv6DefaultRouteIface(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", fmt.Errorf("read IPv6 routes: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		// dest dest_len src src_len next_hop metric refcnt use flags dev
-		fields := strings.Fields(sc.Text())
-		if len(fields) == 10 && fields[0] == strings.Repeat("0", 32) && fields[1] == "00" && fields[9] != "lo" {
-			return fields[9], nil
+// defaultRouteDev returns the first device named in `ip route show default`
+// output: the route's own `dev`, or its first nexthop's for a multipath
+// route. A default out lo (unreachable, blackhole) is no uplink.
+func defaultRouteDev(out string) (string, bool) {
+	fields := strings.Fields(out)
+	for i := 0; i+1 < len(fields); i++ {
+		if fields[i] == "dev" && fields[i+1] != "lo" {
+			return fields[i+1], true
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return "", fmt.Errorf("read IPv6 routes: %w", err)
-	}
-	return "", fmt.Errorf("no IPv6 default route")
+	return "", false
 }
 
 // if_inet6 address flags (IFA_F_*) that make an address unusable as a

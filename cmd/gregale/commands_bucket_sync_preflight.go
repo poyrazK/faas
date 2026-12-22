@@ -563,12 +563,11 @@ func checkBucketSyncBatch(ctx context.Context, client bucketSyncPreflightClient,
 	}
 	response, err := client.BatchBucketObjectSyncHead(ctx, plan.App, plan.Bucket, request)
 	if err != nil {
-		var problem *api.APIError
-		errors.As(err, &problem)
-		if routeNotOffered(err) || problem != nil && problem.Problem.Status == http.StatusNotImplemented &&
-			problem.Problem.Code == "object_storage_unsupported" {
+		if bucketSyncHeadUnavailable(err) {
 			return true
 		}
+		var problem *api.APIError
+		errors.As(err, &problem)
 		detail := "could not obtain batch metadata"
 		if problem != nil && problem.Problem.Status != 0 {
 			detail = fmt.Sprintf("batch metadata request returned HTTP %d", problem.Problem.Status)
@@ -600,6 +599,12 @@ func checkBucketSyncBatch(ctx context.Context, client bucketSyncPreflightClient,
 		}
 	}
 	return false
+}
+
+func bucketSyncHeadUnavailable(err error) bool {
+	var problem *api.APIError
+	return routeNotOffered(err) || errors.As(err, &problem) && problem.Problem.Status == http.StatusNotImplemented &&
+		problem.Problem.Code == "object_storage_unsupported"
 }
 
 func checkBucketSyncRemote(ctx context.Context, client bucketTransferClient, plan bucketSyncPlan, row *bucketSyncPreflightEntry) {

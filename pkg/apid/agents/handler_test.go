@@ -36,6 +36,8 @@ type fakeStore struct {
 	audits    []string
 	approvals []agentstore.Approval
 	decided   []string
+	// latest is the agent's latest version, as Agent answers it.
+	latest agentstore.VersionSpec
 }
 
 func (f *fakeStore) RunApprovals(context.Context, string, string) ([]agentstore.Approval, error) {
@@ -63,7 +65,7 @@ func (f *fakeStore) AddVersion(_ context.Context, _, name string, spec agentstor
 }
 
 func (f *fakeStore) Agent(_ context.Context, _, name string) (agentstore.Agent, agentstore.Version, error) {
-	return agentstore.Agent{ID: "a1", Name: name, LatestVersion: 1}, agentstore.Version{Version: 1}, f.err
+	return agentstore.Agent{ID: "a1", Name: name, LatestVersion: 1}, agentstore.Version{Version: 1, VersionSpec: f.latest}, f.err
 }
 
 func (f *fakeStore) Version(_ context.Context, _, _ string, version int) (agentstore.Version, error) {
@@ -375,6 +377,10 @@ func TestListPaging(t *testing.T) {
 	if f := store.filter; f.Agent != "triage" || f.State != "queued" || f.TenantID == "" || f.Before == nil || f.Before.ID != runID || f.Limit != 3 {
 		t.Fatalf("filter %+v", f)
 	}
+	rec = serve(newHandler(store).ListRuns, api.PlanPro, http.MethodGet, "/v1/agent-runs?state=awaiting_approval", "", nil)
+	if rec.Code != http.StatusOK || !store.filter.AwaitingApproval || store.filter.State != agentstore.StateRunning {
+		t.Fatalf("approval inbox: %d %+v", rec.Code, store.filter)
+	}
 	for _, target := range []string{"/v1/agent-runs?limit=0", "/v1/agent-runs?limit=101", "/v1/agent-runs?state=paused", "/v1/agent-runs?tenant=x"} {
 		if rec := serve(newHandler(&fakeStore{}).ListRuns, api.PlanPro, http.MethodGet, target, "", nil); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", target, rec.Code)
@@ -396,6 +402,8 @@ func TestIsAgentPath(t *testing.T) {
 	for path, want := range map[string]bool{
 		"/v1/agents": true, "/v1/agents/triage/runs": true, "/v1/agent-runs/" + runID: true,
 		"/v1/agentsx": false, "/v1/agent-runsy": false, "/v1/apps": false,
+		"/v1/apps/shop/session-agents": true, "/v1/apps/shop/session-agentsx": false,
+		"/v1/apps/shop/workflows/review/agent-sessions/id": true, "/v1/apps/shop/workflows/review/runs": false,
 		"/v1/apps/reports/agent-artifacts/id": true, "/v1/apps/reports/agent-artifacts-other/id": false,
 	} {
 		if got := agents.IsAgentPath(path); got != want {

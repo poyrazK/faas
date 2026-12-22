@@ -348,17 +348,27 @@ func (h *Handler) workspaceRerunByKey(r *http.Request, acct state.Account, origi
 
 func workspaceRerunInput(original agentstore.SandboxJob, req api.SandboxJobWorkspaceRerunRequest) (agentstore.SandboxJobInput, error) {
 	stored := original.Request
+	if (len(stored.Cache) > 0 || stored.OutputFile != "" || stored.JUnitFile != "") && len(req.Secrets) > 0 {
+		return agentstore.SandboxJobInput{}, api.ErrValidation("job caches and structured outputs cannot be combined with job secrets")
+	}
 	if stored.Template != "" && (stored.TemplateBuild == nil || stored.TemplateBuild.BuildID == "" || stored.TemplateID == "") {
 		return agentstore.SandboxJobInput{}, api.NewProblem(http.StatusConflict, api.CodeSandboxTemplateBuildUnavailable,
 			"Sandbox job has no pinned template build", "rerun a job that recorded its template build")
 	}
 	input := agentstore.SandboxJobInput{
 		CreateSandboxJobRequest: api.CreateSandboxJobRequest{
+			RAMMB:   stored.RAMMB,
 			Command: stored.Command, Artifact: stored.Artifact, Network: stored.Network, TimeoutSeconds: stored.TimeoutSeconds,
+			Steps: stored.Steps, Artifacts: stored.Artifacts, OnFailure: stored.OnFailure,
+			Cache: stored.Cache, Concurrency: stored.Concurrency,
+			OutputFile: stored.OutputFile, JUnitFile: stored.JUnitFile, TestGate: stored.TestGate, Assertions: stored.Assertions,
 			Template: stored.Template, Secrets: req.Secrets, Docker: stored.Docker,
+			RegistryCredentials: stored.RegistryCredentials,
 		},
 		TemplateID: stored.TemplateID, TemplateBuild: stored.TemplateBuild, RerunOf: original.ID,
+		Definition: stored.Definition, RequestedRevision: stored.RequestedRevision,
 		WorkspaceSource: &req.SandboxJobWorkspaceSource,
+		PreviousOutputs: stored.PreviousOutputs,
 	}
 	if original.Progress.TimeoutSeconds > 0 {
 		input.TimeoutSeconds = original.Progress.TimeoutSeconds

@@ -32,6 +32,13 @@ turns, tool use, tokens, cost and time. The variants:
   hosted  gregale_desktop, the stateless agents' tool, through the real
           platform: TestMetalAgentDesktopTool's bridge (--bridge) runs each
           call through apid, agentd, schedd and vmmd in a desktop VM
+  run     a hosted computer-use run (ADR-20261215080439) on an API desktop
+          session through the same bridge: Gregale's own model loop, not an
+          agent CLI; the bridge calls Anthropic with the request outboundd
+          builds (FAAS_E2E_ANTHROPIC_API_KEY on the test host) and agentd
+          acts. Whether agentd groups a turn's actions (amendment 1) is the
+          harness's FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS; the record's
+          variant gains +steps when it does
 
   python3 scripts/agent-eval/desktop_eval.py run --variants tree,pixels \\
       --ssh ubuntu@host --ssh-key key.pem --sudo --image gregale/sandbox-desktop:eval
@@ -63,7 +70,12 @@ import agent_eval  # noqa: E402  (shares the Claude command parsing and runner)
 
 TASKS = HERE / "desktop_tasks.json"
 REPO = HERE.parent.parent
-VARIANTS = ("tree", "pixels", "tree-always", "full-size", "one-step", "no-text", "no-choose-file", "hosted")
+VARIANTS = ("tree", "pixels", "tree-always", "full-size", "one-step", "no-text", "no-choose-file", "hosted", "run")
+# The variants that need no local MCP server: the bridge serves them.
+BRIDGE_VARIANTS = {"hosted", "run"}
+# $ per million tokens (input, output, cache read) for a run's cost; cache
+# writes are billed as input here, so it is a slight underestimate.
+RUN_PRICES = {"claude-opus-5-5": (4.0, 20.0, 0.20), "claude-sonnet-5-5": (2.0, 10.0, 0.10), "claude-haiku-5-5": (0.10, 0.50, 0.01)}
 SERVER = "desktop"
 TOOLS = (f"mcp__{SERVER}__gregale_screenshot_sandbox_desktop", f"mcp__{SERVER}__gregale_act_sandbox_desktop")
 HOSTED_TOOLS = (f"mcp__{SERVER}__gregale_desktop",)
@@ -177,6 +189,23 @@ class Bridge:
             self._post("/call", {"action": "close", "session_id": session}, 120)
         except EvalError:
             pass
+
+    def open_api(self, resolution: str = RESOLUTION) -> tuple[str, float]:
+        """An API desktop session: runs refuse agent-thread sessions."""
+        out = self._post("/session", {"resolution": resolution}, 600)
+        if not out.get("session_id"):
+            raise EvalError(f"open session: {out}")
+        return out["session_id"], round(out.get("open_s") or 0, 1)
+
+    def close_api(self, session: str) -> None:
+        try:
+            self._post("/session/close", {"session_id": session}, 120)
+        except EvalError:
+            pass
+
+    def run(self, session: str, goal: str, model: str, timeout_s: int) -> dict:
+        return self._post("/run", {"session_id": session, "goal": goal, "model": model, "timeout_s": timeout_s},
+                          timeout_s + 300)
 
     def exec(self, name: str, cmd: list[str], data: bytes | None = None, check: bool = True, timeout: float = 60,
              background: bool = False) -> subprocess.CompletedProcess:
@@ -389,7 +418,84 @@ def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, 
     return command
 
 
+def run_cost(model: str, usage: dict) -> float | None:
+    prices = RUN_PRICES.get(model)
+    if not prices:
+        return None
+    cached = usage.get("cache_read_tokens") or 0
+    fresh = max((usage.get("input_tokens") or 0) - cached, 0)
+    return round((fresh * prices[0] + (usage.get("output_tokens") or 0) * prices[1] + cached * prices[2]) / 1e6, 4)
+
+
+def run_one_hosted_run(task: dict, variant: str, options) -> dict:
+    """One task as a hosted computer-use run through the bridge."""
+    bridge = Bridge(options.bridge)
+    model = options.model or "claude-sonnet-5-5"
+    record = {"task": task["id"], "kind": task["kind"], "variant": variant, "agent": "run", "model": model,
+              "resolution": getattr(options, "resolution", RESOLUTION)}
+    started = time.monotonic()
+    session = ""
+    try:
+        if task.get("typed_credentials"):
+            raise EvalError(f"task {task['id']} uses typed credentials, which the run variants do not set up")
+        session, record["open_s"] = bridge.open_api(getattr(options, "resolution", RESOLUTION))
+        record["sandbox"] = session
+        apply_setup(bridge, session, task["setup"])
+        out = bridge.run(session, task["prompt"], model, task["timeout_s"])
+        if out.get("agentd_steps"):
+            record["variant"] = variant + "+steps"
+        usage = out.get("usage") or {}
+        record.update({"completed": out.get("state") == "succeeded", "turns": usage.get("calls"), "steps": out.get("steps"),
+                       "blocks": out.get("blocks"), "actions": out.get("actions"), "screens": out.get("screens"),
+                       "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
+                       "cache_read_tokens": usage.get("cache_read_tokens"), "cost_usd": run_cost(model, usage) or 0.0,
+                       "agent_s": round(out.get("agent_s") or 0, 1), "model_s": round(out.get("model_s") or 0, 1),
+                       "run_state": out.get("state"), "answer": (out.get("answer") or "")[-300:]})
+        if out.get("error_code"):
+            record["error"] = f"{out['error_code']}: {out.get('error_detail', '')[:300]}"
+        record["checks"] = run_checks(bridge, session, task["checks"])
+        record["success"] = all(c["ok"] for c in record["checks"])
+    except (EvalError, subprocess.TimeoutExpired) as e:
+        record["success"], record["error"] = False, f"harness: {e}"
+    except Exception as e:  # noqa: BLE001 - one broken run must not end the whole eval
+        record["success"], record["error"] = False, f"harness: {type(e).__name__}: {e}"
+    finally:
+        record["wall_s"] = round(time.monotonic() - started, 1)
+        if session and not options.keep:
+            bridge.close_api(session)
+    return record
+
+
+def run_summary(records: list[dict]) -> str:
+    """The run variants' own table: model calls, actions and time."""
+    runs = [r for r in records if r.get("agent") == "run"]
+    if not runs:
+        return ""
+    rows = ["", "| Task | Variant | Success | Model calls | Blocks | Actions | Screens | Cost $ | Model s | Agent s |",
+            "|---|---|---|---|---|---|---|---|---|---|"]
+    for r in runs:
+        rows.append(f"| {r['task']} | {r['variant']} | {'yes' if r.get('success') else 'no'} | {r.get('turns', '-')} | "
+                    f"{r.get('blocks', '-')} | {r.get('actions', '-')} | {r.get('screens', '-')} | {r.get('cost_usd') or 0:.2f} | "
+                    f"{r.get('model_s', '-')} | {r.get('agent_s', '-')} |")
+    by = {}
+    for r in runs:
+        v = by.setdefault(r["variant"], {"n": 0, "ok": 0, "calls": 0, "actions": 0, "cost": 0.0, "secs": 0.0})
+        v["n"] += 1
+        v["ok"] += 1 if r.get("success") else 0
+        v["calls"] += r.get("turns") or 0
+        v["actions"] += r.get("actions") or 0
+        v["cost"] += r.get("cost_usd") or 0
+        v["secs"] += r.get("agent_s") or 0
+    rows += ["", "| Variant | Success | Mean model calls | Mean actions | Mean cost $ | Mean agent s |", "|---|---|---|---|---|---|"]
+    for name, v in by.items():
+        n = v["n"]
+        rows.append(f"| {name} | {v['ok']}/{n} | {v['calls'] / n:.1f} | {v['actions'] / n:.1f} | {v['cost'] / n:.3f} | {v['secs'] / n:.0f} |")
+    return "\n".join(rows) + "\n"
+
+
 def run_one(task: dict, variant: str, docker: Docker, options) -> dict:
+    if variant == "run":
+        return run_one_hosted_run(task, variant, options)
     hosted = variant == "hosted"
     sandbox = f"gde-{task['id']}-{variant}-{uuid.uuid4().hex[:6]}"
     run_dir = Path(tempfile.mkdtemp(prefix=f"desktop-eval-{task['id']}-{variant}-"))
@@ -501,7 +607,7 @@ def main(argv: list[str] | None = None) -> int:
     selected = [t for t in tasks if not wanted or t["id"] in wanted]
     out = Path(options.out or tempfile.mkdtemp(prefix="desktop-eval-"))
     out.mkdir(parents=True, exist_ok=True)
-    if set(variants) - {"hosted"}:
+    if set(variants) - BRIDGE_VARIANTS:
         options.mcp_binary = options.mcp_binary or build_mcp(out)
     docker = Docker(options.ssh, options.ssh_key, options.sudo)
     records = []
@@ -514,8 +620,8 @@ def main(argv: list[str] | None = None) -> int:
                     f.write(json.dumps(record) + "\n")
                 print(f"{task['id']} {variant}: {'PASS' if record.get('success') else 'FAIL'} "
                       f"turns={record.get('turns')} cost=${record.get('cost_usd') or 0:.2f} {record.get('error') or ''}", flush=True)
-    (out / "summary.md").write_text(summary(records))
-    print(summary(records))
+    (out / "summary.md").write_text(summary(records) + run_summary(records))
+    print(summary(records) + run_summary(records))
     print(f"results: {out}")
     return 0
 

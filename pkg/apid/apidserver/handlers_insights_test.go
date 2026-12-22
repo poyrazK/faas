@@ -3,11 +3,13 @@ package apidserver_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/insights"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 )
 
@@ -30,7 +32,9 @@ func TestInsightsFromRuntimeEvents(t *testing.T) {
 	}
 	now := time.Now().UTC()
 
-	// Off: events still count for experiments, but insights refuse and keep nothing.
+	// Off: events still count for experiments, but insights refuse and keep
+	// nothing. Product analytics is beta and on by default, so switch it off.
+	(*e.S()).SeedPlatformFlag(platformflags.ProductAnalytics, platformflags.Definition{Enabled: true})
 	ingest([]api.FlagEvent{{Name: "signup", CustomerID: customer, At: now.Add(-3 * time.Hour)}})
 	if res := e.Do(t, http.MethodGet, base+"/events?event=signup", nil, nil); res.Code != http.StatusForbidden {
 		t.Fatalf("insights with the flag off = %d %s; want 403", res.Code, res.Body.String())
@@ -64,6 +68,26 @@ func TestInsightsFromRuntimeEvents(t *testing.T) {
 		t.Fatalf("series events = %d; want 1 (the event sent before analytics was on is not kept)", total)
 	}
 
+	res = e.Do(t, http.MethodGet, base+"/event-catalog", nil, nil)
+	var catalog api.InsightEventCatalog
+	if err := json.Unmarshal(res.Body.Bytes(), &catalog); res.Code != http.StatusOK || err != nil {
+		t.Fatalf("catalog = %d %s", res.Code, res.Body.String())
+	}
+	if len(catalog.Events) != 2 || catalog.Events[0].Name != "checkout" || catalog.Events[1].Name != "signup" ||
+		!catalog.Events[0].LastSeen.Equal(now.Add(-time.Hour)) || !catalog.Events[1].LastSeen.Equal(now.Add(-2*time.Hour)) {
+		t.Fatalf("catalog events = %+v; want latest observed names in descending timestamp order", catalog.Events)
+	}
+	activityURL := base + "/accounts/" + customer + "/activity?" + (url.Values{
+		"from": {now.Add(-4 * time.Hour).Format(time.RFC3339Nano)}, "until": {now.Format(time.RFC3339Nano)}, "event": {"signup"},
+	}).Encode()
+	res = e.Do(t, http.MethodGet, activityURL, nil, nil)
+	var activity api.InsightAccountActivityPage
+	if err := json.Unmarshal(res.Body.Bytes(), &activity); err != nil || res.Code != http.StatusOK || res.Header().Get("Cache-Control") != "no-store" ||
+		len(activity.Events) != 1 || activity.Events[0].Event != "signup" || activity.Events[0].Properties["source"] != "email" ||
+		!activity.Events[0].At.Equal(now.Add(-2*time.Hour)) {
+		t.Fatalf("account activity = %d %s", res.Code, res.Body.String())
+	}
+
 	res = e.Do(t, http.MethodPost, base+"/funnel", api.InsightFunnelRequest{Unit: "subject", By: "property:source",
 		Steps: []api.InsightStepRequest{{Event: "signup"}, {Event: "checkout"}}}, nil)
 	var funnel api.InsightFunnel
@@ -73,11 +97,31 @@ func TestInsightsFromRuntimeEvents(t *testing.T) {
 	if funnel.Steps[0].Units != 1 || funnel.Steps[1].Units != 1 || len(funnel.Breakdowns) != 1 || funnel.Breakdowns[0].Value != "email" {
 		t.Fatalf("funnel = %+v", funnel)
 	}
+	res = e.Do(t, http.MethodPost, base+"/funnel/accounts", insights.FunnelAccountsRequest{
+		Funnel: api.InsightFunnelRequest{Steps: []api.InsightStepRequest{{Event: "signup"}, {Event: "checkout"}}},
+		Step:   2, Outcome: "reached",
+	}, nil)
+	var accounts insights.FunnelAccountsPage
+	if err := json.Unmarshal(res.Body.Bytes(), &accounts); res.Code != http.StatusOK || err != nil ||
+		accounts.Total != 1 || len(accounts.Accounts) != 1 || accounts.Accounts[0].CustomerID != customer ||
+		accounts.Accounts[0].Name == "" || len(accounts.Accounts[0].Events) != 2 || res.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("funnel accounts = %d %s", res.Code, res.Body.String())
+	}
 
 	res = e.Do(t, http.MethodPost, base+"/retention", api.InsightRetentionRequest{Start: api.InsightStepRequest{Event: "signup"},
 		Return: api.InsightStepRequest{Event: "checkout"}, Period: "week"}, nil)
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"period":"week"`) {
 		t.Fatalf("retention = %d %s", res.Code, res.Body.String())
+	}
+	res = e.Do(t, http.MethodPost, base+"/retention/accounts", insights.RetentionAccountsRequest{
+		Retention: api.InsightRetentionRequest{Start: api.InsightStepRequest{Event: "signup"},
+			Return: api.InsightStepRequest{Event: "checkout"}, Period: "day"},
+		Period: 1, Outcome: "missed",
+	}, nil)
+	var retentionAccounts insights.RetentionAccountsPage
+	if err := json.Unmarshal(res.Body.Bytes(), &retentionAccounts); res.Code != http.StatusOK || err != nil ||
+		retentionAccounts.Eligible != 0 || len(retentionAccounts.Accounts) != 0 || res.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("pending retention accounts = %d %s", res.Code, res.Body.String())
 	}
 
 	for _, tc := range []struct {
@@ -102,17 +146,31 @@ func TestInsightsFromRuntimeEvents(t *testing.T) {
 // events (an experiment, an ingest key, a saved insight) is refused up front
 // with the 402 plan problem rather than running with nothing to measure.
 func TestFreePlanRefusesWhatNeedsEvents(t *testing.T) {
-	// "beta flip": product_analytics and saved_insights default on for
-	// Hobby, Pro and Scale only, so Free has them off; the refusal must still
-	// be the 402 plan problem, not the platform flag's 403.
-	for name, released := range map[string][]string{
-		"all flags on": {platformflags.CustomerFlags, platformflags.ProductAnalytics, platformflags.SavedInsights},
-		"beta flip":    {platformflags.CustomerFlags},
+	// "flags off": with product_analytics and saved_insights off, the
+	// refusal must still be the 402 plan problem, not the platform flag's
+	// 403. "route gate": with the production gate and the catalog defaults
+	// (amendment 4), Free reaches the handlers instead of a 404.
+	for name, run := range map[string]struct {
+		on, off []string
+		gate    bool
+	}{
+		"all flags on": {on: []string{platformflags.ProductAnalytics, platformflags.SavedInsights}},
+		"flags off":    {off: []string{platformflags.ProductAnalytics, platformflags.SavedInsights}},
+		"route gate":   {gate: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, _, _ := flagEventsRuntime(t, api.PlanFree)
-			for _, f := range released {
-				(*e.S()).EnablePlatformFlagForAll(f)
+			srv := *e.S()
+			for _, f := range run.on {
+				srv.EnablePlatformFlagForAll(f)
+			}
+			for _, f := range run.off {
+				srv.SeedPlatformFlag(f, platformflags.Definition{Enabled: true})
+			}
+			if run.gate {
+				if err := srv.InstallCapabilityGate(); err != nil {
+					t.Fatal(err)
+				}
 			}
 			base := "/v1/projects/flags-events/environments/production"
 			for _, tc := range []struct {
@@ -141,5 +199,9 @@ func TestInsightsFreePlanHasNoRetention(t *testing.T) {
 	res := e.Do(t, http.MethodGet, "/v1/projects/flags-events/environments/production/insights/events?event=signup", nil, nil)
 	if res.Code != http.StatusUnprocessableEntity || !strings.Contains(res.Body.String(), "keeps no events") {
 		t.Fatalf("free insights = %d %s; want 422", res.Code, res.Body.String())
+	}
+	res = e.Do(t, http.MethodGet, "/v1/projects/flags-events/environments/production/insights/event-catalog", nil, nil)
+	if res.Code != http.StatusPaymentRequired || !strings.Contains(res.Body.String(), api.CodePlanFeatureGated) {
+		t.Fatalf("free catalog = %d %s; want 402", res.Code, res.Body.String())
 	}
 }

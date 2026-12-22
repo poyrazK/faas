@@ -263,6 +263,12 @@ const (
 	// database egress overage is billed. It is mailed on its own, never as
 	// the most severe compute threshold.
 	CapThresholdEgressHeld = "egress_held"
+	// CapThresholdHistoryLimited: the restore history limit shortened the
+	// subject's restore window (ADR-20261123062111 D2). It is recorded in
+	// HistoryLimitNoticeStore, never as a cap event; Used, Allowance and
+	// Ceiling are byte-seconds: the month's restore history and snapshots,
+	// the included history and the limit.
+	CapThresholdHistoryLimited = "history_limited"
 )
 
 // CapEvent is one threshold a subject reached in a month.

@@ -257,6 +257,7 @@ import type { SLOResponse } from '../models/SLOResponse.js';
 import type { SlowRoutesResponse } from '../models/SlowRoutesResponse.js';
 import type { SourceReviewRequest } from '../models/SourceReviewRequest.js';
 import type { SourceReviewResponse } from '../models/SourceReviewResponse.js';
+import type { StopAppScopeResponse } from '../models/StopAppScopeResponse.js';
 import type { SyntheticCheckResponse } from '../models/SyntheticCheckResponse.js';
 import type { TCPListenerResponse } from '../models/TCPListenerResponse.js';
 import type { TCPListenerTLSStatusResponse } from '../models/TCPListenerTLSStatusResponse.js';
@@ -3860,6 +3861,8 @@ export class AppsService {
     since = '24h',
     until,
     groupBy = 'route',
+    status,
+    compare,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -3877,6 +3880,14 @@ export class AppsService {
      * Bounded top-N grouping dimension. Defaults to route.
      */
     groupBy?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'consumer_id',
+    /**
+     * Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default) or status. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected.
+     */
+    status?: string,
+    /**
+     * `previous` adds the window of the same length just before this one: its totals in `previous` and each group's counts in `groups[].previous`. Read from the analytics rollups with the same `group_by` and `status`. When that window starts before the plan's retention or the rollups do not cover it, `previous` is absent and `omitted` names `previous_period`.
+     */
+    compare?: 'previous',
   }): CancelablePromise<RequestAnalyticsResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -3888,6 +3899,8 @@ export class AppsService {
         'since': since,
         'until': until,
         'group_by': groupBy,
+        'status': status,
+        'compare': compare,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -4629,6 +4642,7 @@ export class AppsService {
     route,
     method,
     groupBy,
+    status,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -4658,6 +4672,10 @@ export class AppsService {
      * Return grouped series for the selected dimension. Omitted preserves the app-wide points shape; route/method filters require group_by=route or omission.
      */
     groupBy?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'consumer_id',
+    /**
+     * Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route or status, or omission. Counts come from the analytics rollups; a window they do not cover is rejected.
+     */
+    status?: string,
   }): CancelablePromise<RequestAnalyticsTimeseriesResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -4672,6 +4690,7 @@ export class AppsService {
         'route': route,
         'method': method,
         'group_by': groupBy,
+        'status': status,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -13556,6 +13575,55 @@ export class AppsService {
         400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
         401: `code: unauthorized`,
         404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Stop serving a standalone app's non-production scope.
+   * Cancels the scope's in-flight deployments and stops its live ones,
+   * so its URL stops answering and its instances drain. The scope's
+   * variables, secrets and policies stay; a later deploy to it serves
+   * again. Stopping a scope with nothing serving returns zero counts.
+   * Production is refused with 422 (app_scope_production), and an app in
+   * a project with 409 (app_scope_in_project): its environments are
+   * deleted instead.
+   *
+   * @returns StopAppScopeResponse The stopped scope.
+   * @throws ApiError
+   */
+  public static stopAppScope({
+    slug,
+    environment,
+  }: {
+    /**
+     * Slug of a standalone app.
+     */
+    slug: string,
+    /**
+     * The non-production scope to stop, e.g. staging.
+     */
+    environment: string,
+  }): CancelablePromise<StopAppScopeResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/environments/{environment}/stop',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

@@ -93,7 +93,7 @@ Use credentials with app and PostgreSQL metadata access and `data:read`.
 Reading the catalog can wake a suspended database. Treat baseline files
 as schema metadata, including literals in index definitions. Run the
 check as its own step before the promotion so CI advances only on a match.
-Use [a reviewed digest manifest](environment-promotion.md#check-destination-postgresql-schema-during-preflight)
+Use [a reviewed digest manifest](environment-promotion-postgres-checks.md#check-destination-postgresql-schema-during-preflight)
 to include the same check in Gregale's environment preflight.
 
 ## Check both releases against a migration

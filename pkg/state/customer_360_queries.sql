@@ -100,18 +100,21 @@ GROUP BY e.verified_platform_tenant_id;
 
 -- name: Customer360ActivityEvents :many
 -- The tenant's platform_tenant.* and product.customer.* audit records in a
--- window, newest first (slice 1c). Only the kind, time and the IDs and plan
--- or status the record names are read, never its actor.
-SELECT a.id, a.kind, a.received_at,
-       COALESCE(a.data->>'app_id', '')::text AS app_id,
-       COALESCE(a.data->>'plan', '')::text AS plan,
-       COALESCE(a.data->>'status', '')::text AS status
-FROM audit_log a
-WHERE a.account_id = sqlc.arg(account_id)
-  AND a.received_at >= sqlc.arg(since) AND a.received_at < sqlc.arg(until)
-  AND (a.kind LIKE 'platform\_tenant.%' OR a.kind LIKE 'product.customer.%')
-  AND a.data->>'tenant_id' = sqlc.arg(tenant_id)::text
-ORDER BY a.received_at DESC, a.id
+-- window, newest first (slice 1c). apid writes them to events with the
+-- account as subject; audit_log only receives operator actions. The kind
+-- ranges use events_subject_kind_c_at_id_idx. Only the kind, time and the
+-- IDs and plan or status the record names are read, never its actor.
+SELECT e.id::text AS id, e.kind, e.at,
+       COALESCE(e.data->>'app_id', '')::text AS app_id,
+       COALESCE(e.data->>'plan', '')::text AS plan,
+       COALESCE(e.data->>'status', '')::text AS status
+FROM events e
+WHERE e.subject = sqlc.arg(account_id)
+  AND ((e.kind COLLATE "C" >= 'platform_tenant.' AND e.kind COLLATE "C" < 'platform_tenant/')
+    OR (e.kind COLLATE "C" >= 'product.customer.' AND e.kind COLLATE "C" < 'product.customer/'))
+  AND e.at >= sqlc.arg(since) AND e.at < sqlc.arg(until)
+  AND e.data->>'tenant_id' = sqlc.arg(tenant_id)::text
+ORDER BY e.at DESC, e.id DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: Customer360SLOEpisodes :many

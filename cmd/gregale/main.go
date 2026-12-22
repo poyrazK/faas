@@ -436,6 +436,8 @@ func run(args []string) (status int) {
 		return cmdDeployTarball(args[1:])
 	case "start":
 		return cmdStart(args[1:])
+	case "resume", "promote":
+		return cmdGitRecovery(args[0], args[1:])
 	case "menu":
 		return cmdMenu(args[1:])
 	case "diff":
@@ -646,6 +648,8 @@ func run(args []string) (status int) {
 		return cmdGitHubPushFollow(args[1:])
 	case "release-open":
 		return cmdReleaseOpen(args[1:])
+	case "release-stop":
+		return cmdReleaseStop(args[1:])
 	case "release-rebuild":
 		return cmdDeploymentRebuild(args[1:])
 	case "release-checks":
@@ -704,6 +708,8 @@ func run(args []string) (status int) {
 		return cmdSandboxCheckpoints(args[1:])
 	case "sandbox-volumes":
 		return cmdSandboxVolumes(args[1:])
+	case "sandbox-tools":
+		return cmdSandboxTools(args[1:])
 	case "sandbox-browser":
 		return cmdSandboxBrowser(args[1:])
 	case "sandbox-egress-policy":

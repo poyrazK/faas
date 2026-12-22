@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -51,6 +52,10 @@ type SandboxStore interface {
 	FinishSandbox(ctx context.Context, id, token, state, code, message string) error
 	PauseLostSandbox(ctx context.Context, id, token string, retention time.Duration) (bool, error)
 	ExpireSandboxLeases(ctx context.Context) (requeued, failed, expired int64, err error)
+	// CloseEndedRunSandboxSessions ends the sessions agent runs opened
+	// through the capability gateway once their run is over
+	// (ADR-20261027090016 amendment 4).
+	CloseEndedRunSandboxSessions(ctx context.Context) (closed, asked int64, err error)
 	ReserveSandboxSnapshot(ctx context.Context, r agentstore.SnapshotReservation) (agentstore.SandboxSnapshot, error)
 	CompleteReservedSandboxSnapshot(ctx context.Context, id, key string, bytes int64, sha256 string, unpackedBytes *int64) error
 	DeleteReservedSandboxSnapshot(ctx context.Context, id, key string) error
@@ -160,6 +165,11 @@ type SandboxConfig struct {
 	// the desktop sessions it holds (ADR-20261215080439;
 	// FAAS_AGENTD_SANDBOX_DESKTOP_RUNS).
 	DesktopRuns bool
+	// DesktopRunSteps runs a run turn's consecutive screen-changing actions
+	// as one desktop_steps action and answers the turn's last action with
+	// the screen (ADR-20261215080439 amendment 1;
+	// FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS).
+	DesktopRunSteps bool
 }
 
 func (c SandboxConfig) withDefaults() SandboxConfig {
@@ -206,6 +216,9 @@ const (
 	// broker its credentials (ADR-20261208174206 §6); it never runs with a
 	// value inside.
 	sandboxOutcomeCredentialBroker = api.CodeSandboxCredentialBrokerUnsupported
+	// sandboxOutcomeDiskOnly: a disk-only start (ADR-20261218142233 §5)
+	// restored its checkpoint's memory on a node from before disk_only.
+	sandboxOutcomeDiskOnly = "unsupported_node"
 	// sandboxOutcomeDocker: the session asked for Docker and its daemon did
 	// not start (ADR-20261207161113 §1), for example in an image without a
 	// Docker Engine.
@@ -342,8 +355,20 @@ func (s *Sandboxes) SweepOnce(ctx context.Context) error {
 	if requeued+failed+expired > 0 {
 		s.log.Info("agentd: expired sandbox leases", "requeued", requeued, "failed", failed, "expired", expired)
 	}
-	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepBrowserProfiles(ctx), s.sweepBrowserRecordings(ctx), s.sweepScreenshots(ctx), s.sweepExtractions(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx),
+	return errors.Join(err, s.sweepRunSessions(ctx), s.sweepSnapshots(ctx), s.sweepBrowserProfiles(ctx), s.sweepBrowserRecordings(ctx), s.sweepScreenshots(ctx), s.sweepExtractions(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx),
 		s.sweepVolumes(ctx), s.sweepForks(ctx), s.sweepCheckpoints(ctx), s.meterStorage(ctx))
+}
+
+// sweepRunSessions ends the sessions that agent runs opened through the
+// capability gateway and whose run has ended or was asked to cancel. A
+// claimed session's holder sees the request on its next lease renewal and
+// tears the VM down, as for a close apid asked for.
+func (s *Sandboxes) sweepRunSessions(ctx context.Context) error {
+	closed, asked, err := s.store.CloseEndedRunSandboxSessions(ctx)
+	if closed+asked > 0 {
+		s.log.Info("agentd: closing sessions of ended agent runs", "closed_queued", closed, "asked_to_close", asked)
+	}
+	return err
 }
 
 func (s *Sandboxes) sweep(ctx context.Context) {
@@ -365,6 +390,9 @@ func (s *Sandboxes) sweep(ctx context.Context) {
 // event receiver share it under mu.
 type session struct {
 	claim agentstore.SandboxClaim
+	// warmth is the checkpoint's warm nodes this start preferred and
+	// whether a tool version owns it (ADR-20261218142233 §8).
+	warmth agentstore.SandboxCheckpointWarmth
 
 	mu sync.Mutex
 	// ready: the VM is up and its placement recorded.
@@ -579,6 +607,9 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	if cmd, ready, timeout, ok := desktopCommands(claim); ok {
 		start.StartCmd, start.ReadyCmd, start.ReadyTimeoutMs = cmd, ready, timeout.Milliseconds()
 	}
+	// ADR-20261220090000 §3: schedd places the session on its static egress
+	// address's nodes.
+	start.StaticEgress = claim.StaticEgress
 	if claim.VolumeGB > 0 {
 		// The session's /workspace is its volume, backed up while a
 		// persistent session runs (ADR-20261122132055 §4). A fork's starts
@@ -613,6 +644,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		// state (ADR-20261209094558 §2.4).
 		start.NamedVolumes = nil
 	}
+	var warmth agentstore.SandboxCheckpointWarmth
 	if c := claim.Resume; c != nil && claim.ForkOf != "" {
 		// A fork restores its source's capture. Until the shared store holds
 		// it, the fork runs on the capture's node, from that node's copy
@@ -620,7 +652,15 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		start.WorkspaceKey = ""
 		start.Resume = &scheddpb.SandboxRunResume{StorageKey: c.StorageKey, VmstateStorageKey: c.VMStateStorageKey,
 			FcVersion: c.FCVersion, MemBytes: c.MemBytes, NodeId: c.NodeID, Fork: true, RequireNode: localFork(claim),
-			ForkedFrom: claim.ForkOf}
+			ForkedFrom: claim.ForkOf, DiskOnly: claim.DiskOnly}
+		if claim.CheckpointID != "" {
+			// Nodes that started this checkpoint lately likely still cache
+			// its capture (ADR-20261218142233 §8).
+			warmth = s.checkpointWarmth(ctx, claim)
+			if !start.Resume.RequireNode {
+				start.Resume.WarmNodeIds = warmth.Nodes
+			}
+		}
 	}
 	if claim.Resuming {
 		// A resumed session's workspace is in its capture; one without a
@@ -662,7 +702,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		namedWriteGB: writeGB, clearVolumePins: claim.Resuming && !pinnedSince.IsZero(),
 		acceptedOlderVolumes: olderAccepted && claim.Resume != nil && start.Resume == nil,
 		frozen:               claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]string{},
-		recordingSegs: map[string]recordingSegment{}}
+		recordingSegs: map[string]recordingSegment{}, warmth: warmth}
 	// A running action of an earlier claim ran in a VM that is gone.
 	s.endOpenActions(ctx, claim, agentstore.SandboxActionRunning)
 	defer s.actions.remove(claim.ID)
@@ -853,9 +893,19 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 				}
 				continue
 			}
+			// A disk-only start never runs with its source's memory: an older
+			// schedd or vmmd that dropped disk_only restored it (fails closed,
+			// ADR-20261218142233 §5).
+			if diskOnlyRestored(ss.claim, ev.GetBooted().GetMethod()) {
+				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeDiskOnly, "the node restored the checkpoint's memory instead of booting its disk only") {
+					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
+				}
+				continue
+			}
 			// The VM's network flags land before the row says ready, so a
 			// change made as soon as it does is not refused as unsupported.
-			s.networkBooted(ctx, ss, ev.GetBooted().GetNetworkUpdate(), ev.GetBooted().GetCredentialsUpdate())
+			b := ev.GetBooted()
+			s.networkBooted(ctx, ss, agentstore.SandboxNetworkBoot{Live: b.GetNetworkUpdate(), Credentials: b.GetCredentialsUpdate(), IPv6: b.GetIpv6()})
 			switch {
 			case ss.claim.Reattach != nil:
 				// The session is ready where it was; only its stream is new.
@@ -873,7 +923,14 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 				if ss.claim.ForkOf != "" && ss.claim.CheckpointID == "" {
 					s.metrics.forkOutcome(forkStartOutcome(ss.claim, placed.GetNodeId(), ev.GetBooted().GetMethod()), 1)
 				}
-				s.metrics.sandboxStarted(sandboxStartSource(ss.claim), sandboxStartMethod(ev.GetBooted().GetMethod()), s.startTimes(ss, ev.GetBooted().GetBootMs()))
+				if ss.claim.CheckpointID != "" {
+					s.metrics.checkpointStarted(checkpointStartOutcome(ss.claim, ss.warmth, placed.GetNodeId(), ev.GetBooted().GetMethod()))
+				}
+				source := sandboxStartSource(ss.claim)
+				if ss.warmth.Tool {
+					source = "tool"
+				}
+				s.metrics.sandboxStarted(source, sandboxStartMethod(ev.GetBooted().GetMethod()), s.startTimes(ss, ev.GetBooted().GetBootMs()))
 			}
 			if ss.claim.Reattach == nil {
 				if err := s.markVolumeNode(ctx, ss, placed.GetNodeId()); err != nil {
@@ -1614,6 +1671,55 @@ func (s *Sandboxes) requeue(ctx context.Context, claim agentstore.SandboxClaim, 
 // capture: only the capture's node can restore it.
 func localFork(claim agentstore.SandboxClaim) bool {
 	return claim.ForkOf != "" && claim.Resume != nil && !claim.Resume.Remote && claim.Resume.NodeID != ""
+}
+
+// diskOnlyRestored reports a disk-only start that booted by restoring its
+// capture's memory: a node that ignored disk_only. Only the first start,
+// from the checkpoint's capture, is disk-only; a later resume of the
+// session restores its own pause capture, as any resume does.
+func diskOnlyRestored(claim agentstore.SandboxClaim, method string) bool {
+	return claim.DiskOnly && claim.ForkOf != "" && !claim.Resuming && claim.Reattach == nil && method == vmmdWakeRestore
+}
+
+// checkpointWarmthStore reads the nodes that lately started a checkpoint;
+// *agentstore.Store implements it.
+type checkpointWarmthStore interface {
+	SandboxCheckpointWarmth(ctx context.Context, checkpointID, sessionID string, window time.Duration, maxNodes int) (agentstore.SandboxCheckpointWarmth, error)
+}
+
+// checkpointWarmth is claim's checkpoint's warm nodes other than its
+// capture's node. A failed read prefers the capture's node alone.
+func (s *Sandboxes) checkpointWarmth(ctx context.Context, claim agentstore.SandboxClaim) agentstore.SandboxCheckpointWarmth {
+	store, ok := s.store.(checkpointWarmthStore)
+	if !ok {
+		return agentstore.SandboxCheckpointWarmth{}
+	}
+	w, err := store.SandboxCheckpointWarmth(ctx, claim.CheckpointID, claim.ID,
+		time.Duration(api.SandboxCheckpointWarmWindowSec)*time.Second, api.SandboxCheckpointWarmNodesMax+1)
+	if err != nil {
+		s.log.Warn("agentd: read checkpoint warm nodes", "sandbox_id", claim.ID, "checkpoint_id", claim.CheckpointID, "err", err)
+		return agentstore.SandboxCheckpointWarmth{}
+	}
+	nodes := make([]string, 0, len(w.Nodes))
+	for _, n := range w.Nodes {
+		if (claim.Resume == nil || n != claim.Resume.NodeID) && len(nodes) < api.SandboxCheckpointWarmNodesMax {
+			nodes = append(nodes, n)
+		}
+	}
+	w.Nodes = nodes
+	return w
+}
+
+// checkpointStartOutcome is how a session from a checkpoint started:
+// restored on the capture's node, on a warm node, on another node from the
+// shared store, or cold-booted.
+func checkpointStartOutcome(claim agentstore.SandboxClaim, w agentstore.SandboxCheckpointWarmth, node, method string) string {
+	switch outcome := forkStartOutcome(claim, node, method); {
+	case outcome == forkRemote && slices.Contains(w.Nodes, node):
+		return checkpointStartWarm
+	default:
+		return outcome
+	}
 }
 
 // forkStartOutcome is how a fork started: restored on its capture's node,

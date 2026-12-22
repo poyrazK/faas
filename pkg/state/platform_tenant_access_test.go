@@ -46,7 +46,7 @@ func testPlatformTenantAccessTokenLifecycle(t *testing.T, store platformTenantAc
 		Name: "billing reader", Prefix: prefix, TokenHash: hash,
 		Scopes: []string{api.ScopePlatformTenantStatementsRead, api.ScopePlatformTenantActivationRead,
 			api.ScopePlatformTenantCredentialsRead, api.ScopePlatformTenantCredentialsManage,
-			api.ScopePlatformTenantConsumersManage}, ExpiresAt: time.Now().UTC().Add(time.Hour)}
+			api.ScopePlatformTenantConsumersManage, api.ScopePlatformTenantHealthRead}, ExpiresAt: time.Now().UTC().Add(time.Hour)}
 	token, err := store.CreatePlatformTenantAccessToken(ctx, input)
 	if err != nil {
 		t.Fatal(err)

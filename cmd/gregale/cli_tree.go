@@ -79,7 +79,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"audit", "Search your account's audit log", "Observe"},
 	{"alert", "Manage alert rules, channels, incidents, SLOs and checks", "Observe"},
 	{"mcp", "Connect agents, host MCP servers, or call MCP tools", "Agents"},
-	{"agent", "Answer agent questions, decide run approvals and manage missions", "Agents"},
+	{"agent", "Configure hosted MCP, answer agent questions and manage missions", "Agents"},
 	{"account", "Manage your account, MFA and data exports", "Account"},
 	{"org", "Manage orgs, members and invitations", "Account"},
 	{"key", "Manage your account's API keys", "Account"},
@@ -136,6 +136,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release automation", "release-automation"},
 	{"release checks", "release-checks"},
 	{"release open", "release-open"},
+	{"release stop", "release-stop"},
 	{"release rebuild", "release-rebuild"},
 	{"release follow", "release-follow"},
 	{"release approval", "approvals"},
@@ -202,11 +203,23 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox session repo import", "sandbox-sessions checkout"},
 	// ADR-20261210094342: a running session's network policy.
 	{"sandbox session network update", "sandbox-sessions network"},
+	// #8981's session stacks and workspace baselines: tree names for verbs
+	// outside the rules. The old spellings keep working.
+	{"sandbox session stack start", "sandbox-sessions stack up"},
+	{"sandbox session stack stop", "sandbox-sessions stack down"},
+	{"sandbox session workspace capture", "sandbox-sessions workspace baseline"},
 	{"sandbox session", "sandbox-sessions"},
 	// ADR-20261209094558: checkpoints and named volumes.
 	{"sandbox checkpoint", "sandbox-checkpoints"},
 	{"sandbox volume version list", "sandbox-volumes versions"},
 	{"sandbox volume", "sandbox-volumes"},
+	// ADR-20261218142233: sandbox tools. Tree names for verbs outside the
+	// rules; the old spellings keep working.
+	{"sandbox tool grantee list", "sandbox-tools grants"},
+	{"sandbox tool granted list", "sandbox-tools granted"},
+	{"sandbox tool price set", "sandbox-tools price"},
+	{"sandbox tool statement export", "sandbox-tools invoice"},
+	{"sandbox tool", "sandbox-tools"},
 	{"sandbox job artifact get", "sandbox-jobs artifact"},
 	{"sandbox job debug open", "sandbox-jobs debug"},
 	{"sandbox job patch export", "sandbox-jobs patch"},
@@ -312,6 +325,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"insight cohort list", "insights cohorts list"},
 	{"insight cohort create", "insights cohorts create"},
 	{"insight cohort get", "insights cohorts get"},
+	{"insight cohort update", "insights cohorts update"},
 	{"insight cohort delete", "insights cohorts delete"},
 	{"insight cohort refresh", "insights cohorts refresh"},
 	{"insight saved list", "insights saved list"},
@@ -351,6 +365,13 @@ var cliTreeAliases = []cliTreeAlias{
 	{"bucket sync recovery rollback", "bucket sync rollback-review"},
 	{"bucket sync recovery status", "bucket sync recovery-status"},
 	{"bucket sync recovery prune", "bucket sync recovery-cleanup"},
+	{"bucket backup drill run", "bucket backup restore-drill"},
+	{"bucket backup recovery apply", "bucket backup restore-to-bucket-apply"},
+	{"bucket backup recovery plan", "bucket backup restore-to-bucket-plan"},
+	{"bucket backup retention apply", "bucket backup retention-apply"},
+	{"bucket backup retention plan", "bucket backup retention-plan"},
+	{"bucket backup retention review", "bucket backup retention-preview"},
+	{"bucket backup guard clear", "bucket backup retention-unlock"},
 	{"bucket", "bucket"},
 	{"pipeline connection explain", "pipeline connection guide"},
 	{"pipeline index review", "pipeline indexes"},
@@ -472,6 +493,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp connect", "mcp connect"},
 	{"mcp connection", "mcp connections"},
 	{"mcp server invocation run", "mcp invocation-run"},
+	{"mcp server uptime get", "mcp uptime"},
 	{"mcp server", "mcp"},
 	{"mcp client tools", "mcp tools"},
 	{"mcp client call", "mcp call"},
@@ -524,6 +546,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent approval list", "agents approvals list"},
 	{"agent approval approve", "agents approvals approve"},
 	{"agent approval deny", "agents approvals deny"},
+	{"agent mcp generate", "agents mcp-generate"},
 
 	// Account.
 	{"account mfa", "mfa"},
@@ -599,6 +622,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"api tenant rate-card create", "platform-tenants rate-card-create"},
 	{"api tenant rate-card list", "platform-tenants rate-cards"},
 	{"api tenant plan set", "platform-tenants set-plan"},
+	{"api tenant plan link", "platform-tenants upgrade-link"},
 	{"api tenant spend-cap delete", "platform-tenants spend-cap-delete"},
 	{"api tenant spend-cap set", "platform-tenants spend-cap-set"},
 	{"api tenant statement draft", "platform-tenants statement-draft"},
@@ -684,6 +708,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp server tasks deploy", "mcp tasks release"},
 	// #7335's Task release intent (prepare/get/approve/reject/revoke a
 	// pinned review) and guarded execution take their action as an argument.
+	// Consumer teams (ADR-20261209184216): handing the owner role over.
+	{"mcp server team handoff", "mcp team transfer"},
 	{"mcp server tasks review", "mcp tasks intent"},
 	{"mcp server tasks run", "mcp tasks execution"},
 	// Retained hosted Task source review takes its action as an argument too.
@@ -869,6 +895,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"postgres drill status", "postgres restore-drill-status"},
 	{"postgres drill list", "postgres restore-drill-list"},
 	{"postgres drill check", "postgres restore-drill-check"},
+	{"postgres drill policy", "postgres restore-drill-policy"},
 	{"postgres drill plan", "postgres restore-drill-plan"},
 	{"postgres incident get", "postgres incident"},
 	{"postgres migration check", "postgres migration preflight"},
@@ -890,6 +917,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"postgres recovery ci run", "postgres recovery-ci dispatch"},
 	{"postgres recovery export", "postgres recovery-record"},
 	{"postgres drill schedule", "postgres restore-drill-schedule"},
+	{"postgres drill schedule run", "postgres restore-drill-schedule run-now"},
+	{"postgres rehearsal switch plan", "postgres rehearsal preview-switch"},
+	{"postgres rehearsal probe verify", "postgres rehearsal verify-probe"},
+	{"postgres switch", "postgres restore-switch"},
 	{"postgres schema capture", "postgres schema snapshot"},
 	{"postgres schema generate", "postgres schema manifest"},
 

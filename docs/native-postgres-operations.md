@@ -310,7 +310,7 @@ a parked database. The destination's configured single-upload limit applies.
 The status shows the next run, the last successful backup and its object key,
 and any error from the most recent run.
 
-Use [a schedule time preview](environment-promotion.md#preview-a-backup-schedule-time)
+Use [a schedule time preview](environment-promotion-backup-schedules.md#preview-a-backup-schedule-time)
 to compare a proposed UTC start with an environment's backup freshness deadline.
 
 The worker uploads the `.dump` first. The adjacent `.dump.manifest.json`
@@ -661,7 +661,7 @@ reports its parked state.
 
 Live diagnostics require account-wide PostgreSQL read access. To see
 the aggregate sample alongside release and budget evidence, use
-[`postgres incident --live-pressure`](postgres.md#triage-a-postgresql-incident).
+[`postgres incident --live-pressure`](postgres-incident-triage.md).
 
 ## Inspect sessions and cancel queries
 
@@ -756,7 +756,7 @@ covered by complete samples. A restart, reset, or statement eviction starts
 a new baseline. Disabling collection stops new samples and retains recent
 history until it expires.
 
-Enable [saved promotion comparisons](postgres.md#save-comparisons-with-promotions)
+Enable [saved promotion comparisons](postgres-query-regressions.md#save-comparisons-with-promotions)
 to keep database-wide before and after evidence with an environment promotion.
 
 ## Query error history

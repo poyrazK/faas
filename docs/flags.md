@@ -117,6 +117,27 @@ configuration version. Owner and expiry never change evaluation.
 
 ## Publish a customer release
 
+### Register your customers
+
+Customer rules, rollouts and experiments decide for a verified customer: a
+request that carries a consumer key whose consumer is linked to a platform
+tenant. Register each customer once, then give their client the key:
+
+```bash
+gregale api tenant create --external-ref acme --name "Acme"            # prints the tenant id
+gregale api consumer create my-app --external-ref acme --name "Acme"   # prints the consumer id
+gregale api tenant consumer link --id TENANT_ID --consumer-id CONSUMER_ID
+gregale api consumer key create my-app CONSUMER_ID --name production --scopes read
+```
+
+The client sends the key as `Authorization: Bearer ck_...`. To refuse
+requests without one, run `gregale app my-app --consumer-auth-mode required
+--platform-tenant-required`. Use the tenant id in rules and in `gregale flag
+inspect --customer-id`. Free accounts can register up to 10 customers
+(tenants) and 10 consumer keys, and create up to 50 consumers. These are
+lifetime limits: suspended tenants and revoked consumers still count.
+Upgrade to register more.
+
 Flags are scoped to a project and named environment. A project app's `default`
 deployment scope reads `production`; other scopes must match the environment
 registry. Standalone apps and PR preview apps do not currently read runtime flags.
@@ -1158,6 +1179,29 @@ so neither `in` nor `not_in` matches. Runtime SDKs need capability
 `cohort-targeting-v1`; older SDKs receive `426 flags_sdk_capability_required`
 while an enabled flag targets a cohort. Edge-routed flags see a verified
 customer's cohorts and tenant plan too.
+
+#### React when customers enter or leave a cohort
+
+With events on, each refresh that changes a cohort's members publishes to the
+[event bus](events.md#platform-events): `cohort.entered` and `cohort.left`
+from source `gregale.analytics`, with the cohort and the customer's tenant ID.
+A workflow or subscription on them can email a nudge or open a task. The
+cohort's first computation is the baseline and publishes nothing, as does
+turning events on. One refresh publishes at most 1,000 per-customer events;
+past that it adds one `cohort.changed` summary with the counts, so read the
+members list for the rest. Events go to the cohort's environment's
+subscriptions, and only production cohorts start workflows.
+
+```bash
+gregale insight cohort create quiet-14d --kind did_not --event order_completed --days 14 --events --project shop
+gregale insight cohort update power-buyers --events=true --project shop
+```
+
+```yaml
+event_triggers:
+  - source: gregale.analytics
+    type: cohort.entered
+```
 
 ### Save, share and export an insight
 
