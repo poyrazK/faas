@@ -33,16 +33,23 @@ reason that has nothing to do with their database.
    raise cost.
 4. **A restore is still refused** when recorded usage is at a monthly ceiling
    (`managed_postgres_usage_limit_reached`), and when the accounting itself is
-   unsure: `identity_unknown`, `window_mismatch`, `shutdown_unconfirmed`, or a
-   database with no coverage record. The plan, database limit, fleet ceilings and
+   unsure: `identity_unknown`, `window_mismatch` or `shutdown_unconfirmed`. It is
+   also refused while 3 or more deleted databases still owe readings
+   (`ManagedPostgresLateUsageDeletedMax`): a deleted database leaves the database
+   limit at once, so restoring and purging in a loop would otherwise add unseen
+   spend without end. The plan, database limit, fleet ceilings and
    rollout gates are unchanged.
 
 ## Consequences
 
 - During a gap an account can add restored databases that recorded usage does
-  not yet show. The plan's database limit bounds how many. Their usage is
+  not yet show. The plan's database limit bounds the live ones and the
+  deleted-database cap bounds the rest. Their usage is
   collected and counted once the provider reports it, so nothing goes unbilled,
   but a monthly ceiling can be passed before it is seen.
+- A ready database that has never had a reading is `coverage_missing`, so it does
+  not refuse a restore, however old it is. That is a collection fault on our
+  side; `gregalectl billing postgres diagnostics` shows it.
 - The grace has no time limit: a long provider outage is when recovery matters
   most. The collector's own alerts still fire.
 - No schema, API or configuration change.
@@ -57,5 +64,5 @@ reason that has nothing to do with their database.
 ## Tests
 
 `TestRestoreAdmissionPassesOnlyLateUsage` covers each reason for creates and
-restores. `TestRestoreAdmissionScope` covers a restore, a switch's copy, a
+restores, and the deleted-database cap. `TestRestoreAdmissionScope` covers a restore, a switch's copy, a
 branch and an environment copy.

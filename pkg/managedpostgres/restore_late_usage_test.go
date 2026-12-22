@@ -22,6 +22,9 @@ func TestRestoreAdmissionPassesOnlyLateUsage(t *testing.T) {
 	hour := now.Truncate(time.Hour)
 	policy := enabledUsagePolicy() // cost ceiling 100
 	backlog := UsageProgress{Window: time.Hour, ObservedAt: now, CollectedUntil: hour.Add(-2 * time.Hour)}
+	purged := UsageProgress{CreatedAt: hour.Add(-6 * time.Hour), Terminal: true, EndedAt: hour.Add(-5 * time.Hour)}
+	justPurged := UsageProgress{CreatedAt: hour, Terminal: true, EndedAt: now}
+	corrected := UsageProgress{Window: time.Hour, ObservedAt: now, Terminal: true, EndedAt: hour.Add(-6 * time.Hour), CollectedUntil: hour.Add(-6 * time.Hour)}
 	for _, tc := range []struct {
 		name            string
 		snapshot        UsageSnapshot
@@ -32,12 +35,15 @@ func TestRestoreAdmissionPassesOnlyLateUsage(t *testing.T) {
 		{"observation stale", UsageSnapshot{Databases: []UsageProgress{{Window: time.Hour, ObservedAt: now.Add(-7 * time.Hour), CollectedUntil: hour}}}, ErrUsageStale, nil},
 		{"never collected", UsageSnapshot{Databases: []UsageProgress{{CreatedAt: hour.Add(-5 * time.Hour)}}}, ErrUsageStale, nil},
 		{"latest hour pending near a ceiling", UsageSnapshot{CostMillicents: 95, Databases: []UsageProgress{{Window: time.Hour, ObservedAt: now, CollectedUntil: hour.Add(-time.Hour)}}}, ErrUsageStale, nil},
-		{"deleted database's correction overdue", UsageSnapshot{Databases: []UsageProgress{{Window: time.Hour, ObservedAt: now, Terminal: true, EndedAt: hour.Add(-6 * time.Hour), CollectedUntil: hour.Add(-6 * time.Hour)}}}, ErrUsageStale, nil},
+		{"deleted database's correction overdue", UsageSnapshot{Databases: []UsageProgress{corrected}}, ErrUsageStale, nil},
 		{"late and over a ceiling", UsageSnapshot{CostMillicents: 100, Databases: []UsageProgress{backlog}}, ErrUsageStale, ErrUsageLimitReached},
 		{"identity unknown", UsageSnapshot{Databases: []UsageProgress{backlog, {Unresolved: true}}}, ErrUsageStale, ErrUsageStale},
 		{"window mismatch", UsageSnapshot{Databases: []UsageProgress{{Window: 24 * time.Hour, ObservedAt: now}}}, ErrUsageStale, ErrUsageStale},
 		{"shutdown unconfirmed", UsageSnapshot{Databases: []UsageProgress{{Window: time.Hour, ObservedAt: now, Terminal: true}}}, ErrUsageStale, ErrUsageStale},
-		{"database without coverage row", UsageSnapshot{ReadyDatabases: 2, Databases: []UsageProgress{backlog}}, ErrUsageStale, ErrUsageStale},
+		{"deleted databases owing readings under the cap", UsageSnapshot{Databases: []UsageProgress{backlog, purged, purged}}, ErrUsageStale, nil},
+		{"deleted databases owing readings at the cap", UsageSnapshot{Databases: []UsageProgress{backlog, purged, purged, purged}}, ErrUsageStale, ErrUsageStale},
+		{"just deleted databases count too", UsageSnapshot{Databases: []UsageProgress{backlog, purged, purged, justPurged}}, ErrUsageStale, ErrUsageStale},
+		{"overdue corrections do not count", UsageSnapshot{Databases: []UsageProgress{backlog, corrected, corrected, corrected}}, ErrUsageStale, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := snapshotUsageStore{snapshot: tc.snapshot}

@@ -145,6 +145,10 @@ const (
 	// what to read, and block every reservation.
 	usageLateIssues = usageSoftIssues | usageCoverageMissing | usageCoverageIncomplete |
 		usageObservationStale | usageFinalCorrectionPending
+
+	// usageOwedIssues mean a window has no reading at all. An overdue
+	// correction only revises readings already counted.
+	usageOwedIssues = usageSoftIssues | usageCoverageMissing | usageCoverageIncomplete
 )
 
 // hard reports an issue that blocks admission whatever the account's usage.

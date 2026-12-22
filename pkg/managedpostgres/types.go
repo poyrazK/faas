@@ -950,17 +950,24 @@ func (s UsageSnapshot) Stale(policy UsagePolicy, now time.Time) bool {
 }
 
 // onlyLate reports that whatever makes the snapshot Stale is late readings of
-// known databases, so the recorded usage is a true lower bound.
+// known databases, so the recorded usage is a true lower bound, and that few
+// enough deleted databases owe readings. The plan's database limit bounds the
+// live ones; ManagedPostgresLateUsageDeletedMax bounds restore-and-purge.
 func (s UsageSnapshot) onlyLate(policy UsagePolicy, now time.Time) bool {
 	if len(s.Databases) < s.ReadyDatabases {
 		return false
 	}
+	deleted := 0
 	for _, progress := range s.Databases {
-		if !progress.blockingIssues(policy, now).late() {
+		issues := progress.blockingIssues(policy, now)
+		if !issues.late() {
 			return false
 		}
+		if progress.Terminal && issues&usageOwedIssues != 0 {
+			deleted++
+		}
 	}
-	return true
+	return deleted < api.ManagedPostgresLateUsageDeletedMax
 }
 
 // finalWindowHeadroomPercent is the share of each monthly ceiling an account
