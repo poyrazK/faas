@@ -359,8 +359,11 @@ for beta. The owner replaced that requirement, for this beta only, with:
    contains #9101, #9122 and #9138. Passed on 2026-12-22
    ([evidence](../ops/evidence/20261222-run-template-clones-beta/README.md)).
 2. `TestDisposableCodeRuns` passing 15/15 on production, on a release that
-   contains those three changes. **Open, and required before this merges.** On
-   rc.417, which lacks #9138, it passed 14/15.
+   contains those three changes. **Open.** On rc.417, which lacks #9138, it
+   passed 14/15. The owner merged the beta before this run: the first full
+   release after the merge carries both #9138 and the beta, and the journey is
+   checked on that release. If it does not pass, `disposable-runs` goes back to
+   preview until it does.
 
 Why: the acceptance runner refuses to start while any Gregale service or
 Firecracker process runs, so a bare-metal cohort means stopping a production

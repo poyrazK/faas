@@ -36,8 +36,8 @@ and the compute nodes (#8966). Free is not entitled.
 - **Beta (amendment 10):** the owner accepted the nested-KVM `template-clones`
   cohort plus the production journey in place of bare-metal evidence
   ([evidence](ops/evidence/20261222-run-template-clones-beta/README.md)). The
-  journey must pass 15/15 on a release with #9138 first. GA still needs bare
-  metal.
+  journey must pass 15/15 on the first release that carries the beta and
+  #9138. GA still needs bare metal.
 - **Open on Free:** the daily `free-plan-journeys` step
   `TestRunsFreePlanRefused/code_runs_not_entitled` has failed since
   2026-12-11. The capability gate hides `GET /v1/executions/capabilities` from
