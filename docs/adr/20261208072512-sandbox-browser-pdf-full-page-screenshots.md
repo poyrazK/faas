@@ -29,6 +29,9 @@ The screenshot is then the page's whole scrollable area, not the viewport:
 the guest reads the page's content size (`Page.getLayoutMetrics`) and
 captures it beyond the viewport, at one image pixel per CSS pixel as
 today's screenshots are (§5 of ADR-20261117065818, ADR-20261205144118).
+On a device session `start` takes the capture, on the DevTools session that
+set the device's metrics: a clip captured on any other shrinks the image and
+drops the metrics until the next navigation (2026-12-22).
 
 - Each side is at most `SandboxScreenshotFullPageMaxPx` (16,384) device
   pixels, Chromium's largest capture: Chromium renders the page at the
