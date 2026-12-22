@@ -1581,6 +1581,65 @@
     },
     {
       "type": "timeseries",
+      "title": "Sandbox checkpoint starts (per hour)",
+      "id": 31,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 95
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(sandbox_checkpoint_starts_total[1h])) by (outcome)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "ADR-20261218142233 §8: sessions started from a sandbox checkpoint by how they found its capture: node (the capture's node), warm (a node that lately started the same checkpoint), remote (another node, from the shared store) or cold. Warm against remote shows how often warm placement pays."
+    },
+    {
+      "type": "timeseries",
       "title": "Sandbox writers waiting on an older volume version",
       "id": 30,
       "gridPos": {

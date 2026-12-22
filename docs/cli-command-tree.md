@@ -147,6 +147,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-sdk` | `gregale sandbox sdk` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
+| `gregale sandbox-tools` | `gregale sandbox tool` |
 | `gregale sandbox-volumes` | `gregale sandbox volume` |
 | `gregale scan` | `gregale deploy --plan` |
 | `gregale scheduled-releases` | `gregale release schedule` |
@@ -776,6 +777,10 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-sessions stack up` | `gregale sandbox session stack start` |
 | `gregale sandbox-sessions workspace baseline` | `gregale sandbox session workspace capture` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
+| `gregale sandbox-tools granted` | `gregale sandbox tool granted list` |
+| `gregale sandbox-tools grants` | `gregale sandbox tool grantee list` |
+| `gregale sandbox-tools invoice` | `gregale sandbox tool statement export` |
+| `gregale sandbox-tools price` | `gregale sandbox tool price set` |
 | `gregale sandbox-volumes versions` | `gregale sandbox volume version list` |
 | `gregale secret-group purge-history` | `gregale secret-group version purge` |
 | `gregale secrets audit` | `gregale env audit` |

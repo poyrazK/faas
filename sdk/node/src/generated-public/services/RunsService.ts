@@ -5,6 +5,7 @@
 import type { CreateDataAPIInspectionRequest } from '../models/CreateDataAPIInspectionRequest.js';
 import type { CreateManagedExecutionWorkflowRequest } from '../models/CreateManagedExecutionWorkflowRequest.js';
 import type { DataAPIInspectionResponse } from '../models/DataAPIInspectionResponse.js';
+import type { ExecutionCapabilitiesResponse } from '../models/ExecutionCapabilitiesResponse.js';
 import type { ExecutionWorkflowResponse } from '../models/ExecutionWorkflowResponse.js';
 import type { ManagedExecutionWorkflowResponse } from '../models/ManagedExecutionWorkflowResponse.js';
 import type { CancelablePromise } from '../../generated/core/CancelablePromise.js';
@@ -12,6 +13,27 @@ import { OpenAPI } from '../../generated/core/OpenAPI.js';
 import { request as __request } from '../../generated/core/request.js';
 export class RunsService {
   protected static readonly clientConfig?: typeof OpenAPI;
+  /**
+   * Get Runs capabilities and account limits.
+   * Returns the authenticated account's Runs admission state, accepted
+   * runtimes and profiles, and plan-specific request limits. This describes
+   * the control-plane admission contract only; it does not guarantee that
+   * a scheduler dispatcher or a profile image is currently available.
+   * Requires `apps:read`, `runs:read`, `runs:write`, or `admin`.
+   *
+   * @returns ExecutionCapabilitiesResponse Runs admission contract and limits for the authenticated account.
+   * @throws ApiError
+   */
+  public static getExecutionCapabilities(): CancelablePromise<ExecutionCapabilitiesResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/executions/capabilities',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+      },
+    });
+  }
   /**
    * Submit a server-managed Runs DAG.
    * Stores a bounded dependency graph encrypted with the host age identity

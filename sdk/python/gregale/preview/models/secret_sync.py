@@ -44,6 +44,8 @@ class SecretSync:
     last_run_at: datetime.datetime | Unset = UNSET
     last_success_at: datetime.datetime | Unset = UNSET
     failing_since: datetime.datetime | Unset = UNSET
+    webhook_configured: bool | Unset = UNSET
+    """Whether the sync has a Doppler webhook signing secret."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -89,6 +91,8 @@ class SecretSync:
         if not isinstance(self.failing_since, Unset):
             failing_since = self.failing_since.isoformat()
 
+        webhook_configured = self.webhook_configured
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -117,6 +121,8 @@ class SecretSync:
             field_dict["last_success_at"] = last_success_at
         if failing_since is not UNSET:
             field_dict["failing_since"] = failing_since
+        if webhook_configured is not UNSET:
+            field_dict["webhook_configured"] = webhook_configured
 
         return field_dict
 
@@ -179,6 +185,8 @@ class SecretSync:
         else:
             failing_since = datetime.datetime.fromisoformat(_failing_since)
 
+        webhook_configured = d.pop("webhook_configured", UNSET)
+
         secret_sync = cls(
             id=id,
             provider=provider,
@@ -197,6 +205,7 @@ class SecretSync:
             last_run_at=last_run_at,
             last_success_at=last_success_at,
             failing_since=failing_since,
+            webhook_configured=webhook_configured,
         )
 
         secret_sync.additional_properties = d

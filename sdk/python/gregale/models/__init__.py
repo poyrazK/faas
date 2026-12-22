@@ -804,6 +804,7 @@ from .create_scenario_objects_request import CreateScenarioObjectsRequest
 from .create_scenario_postgres_request import CreateScenarioPostgresRequest
 from .create_secret_group_link_request import CreateSecretGroupLinkRequest
 from .create_secret_group_request import CreateSecretGroupRequest
+from .create_secret_sync_request import CreateSecretSyncRequest
 from .create_workflow_callback_webhook_binding_request import CreateWorkflowCallbackWebhookBindingRequest
 from .created_outbound_ai_access_token import CreatedOutboundAIAccessToken
 from .cron_response import CronResponse
@@ -1076,6 +1077,7 @@ from .deployment_stage_state_staged_preview_route_checks_additional_property imp
 from .deployment_submission_receipt import DeploymentSubmissionReceipt
 from .deployment_summary_response import DeploymentSummaryResponse
 from .deployment_worker_drain_status import DeploymentWorkerDrainStatus
+from .detach_secret_sync_key_request import DetachSecretSyncKeyRequest
 from .dev_patch_preview import DevPatchPreview
 from .dev_patch_preview_reason import DevPatchPreviewReason
 from .diff_app_config_patch import DiffAppConfigPatch
@@ -1315,8 +1317,22 @@ from .event_subscription_spec_work_action import EventSubscriptionSpecWorkAction
 from .event_workflow_recovery_plan import EventWorkflowRecoveryPlan
 from .event_workflow_recovery_target import EventWorkflowRecoveryTarget
 from .execution_artifact_input import ExecutionArtifactInput
+from .execution_capabilities_response import ExecutionCapabilitiesResponse
+from .execution_capabilities_response_environment_runtimes_item import (
+    ExecutionCapabilitiesResponseEnvironmentRuntimesItem,
+)
+from .execution_capabilities_response_network_modes_item import ExecutionCapabilitiesResponseNetworkModesItem
+from .execution_capabilities_response_runtimes_item import ExecutionCapabilitiesResponseRuntimesItem
+from .execution_capabilities_response_unavailable_reasons_item import (
+    ExecutionCapabilitiesResponseUnavailableReasonsItem,
+)
+from .execution_capability_limits import ExecutionCapabilityLimits
+from .execution_class_capability import ExecutionClassCapability
+from .execution_class_capability_execution_class import ExecutionClassCapabilityExecutionClass
+from .execution_environment_limits import ExecutionEnvironmentLimits
 from .execution_file import ExecutionFile
 from .execution_file_input import ExecutionFileInput
+from .execution_file_limits import ExecutionFileLimits
 from .execution_finished_webhook_payload import ExecutionFinishedWebhookPayload
 from .execution_limit_request import ExecutionLimitRequest
 from .execution_limit_request_cpu_millicores import ExecutionLimitRequestCpuMillicores
@@ -1354,6 +1370,10 @@ from .execution_pipeline_step_progress import ExecutionPipelineStepProgress
 from .execution_pipeline_step_progress_reason import ExecutionPipelineStepProgressReason
 from .execution_pipeline_step_progress_state import ExecutionPipelineStepProgressState
 from .execution_pipeline_step_response import ExecutionPipelineStepResponse
+from .execution_profile_capability import ExecutionProfileCapability
+from .execution_profile_capability_packages import ExecutionProfileCapabilityPackages
+from .execution_profile_capability_profile import ExecutionProfileCapabilityProfile
+from .execution_profile_capability_runtimes_item import ExecutionProfileCapabilityRuntimesItem
 from .execution_retry_policy import ExecutionRetryPolicy
 from .execution_task_batch import ExecutionTaskBatch
 from .execution_task_batch_item import ExecutionTaskBatchItem
@@ -4105,8 +4125,10 @@ from .route_splits_response import RouteSplitsResponse
 from .run_budget_kind import RunBudgetKind
 from .run_budget_refusal import RunBudgetRefusal
 from .run_budget_refusal_metric import RunBudgetRefusalMetric
+from .run_control_capabilities import RunControlCapabilities
 from .run_managed_postgres_restore_drill_schedule_request import RunManagedPostgresRestoreDrillScheduleRequest
 from .run_project_saved_insight_format import RunProjectSavedInsightFormat
+from .run_secret_sync_request import RunSecretSyncRequest
 from .run_stored_workflow_tests_request import RunStoredWorkflowTestsRequest
 from .runtime_config_restart_status_response import RuntimeConfigRestartStatusResponse
 from .runtime_config_restart_status_response_failure_reason import RuntimeConfigRestartStatusResponseFailureReason
@@ -4343,6 +4365,16 @@ from .secret_runtime_reload_observation_reload_support import SecretRuntimeReloa
 from .secret_runtime_reload_observation_runtime_state import SecretRuntimeReloadObservationRuntimeState
 from .secret_runtime_reload_observation_signal import SecretRuntimeReloadObservationSignal
 from .secret_scan_result import SecretScanResult
+from .secret_sync import SecretSync
+from .secret_sync_last_error_code import SecretSyncLastErrorCode
+from .secret_sync_plan import SecretSyncPlan
+from .secret_sync_provider import SecretSyncProvider
+from .secret_sync_response import SecretSyncResponse
+from .secret_sync_status import SecretSyncStatus
+from .secret_sync_target import SecretSyncTarget
+from .secret_sync_target_kind import SecretSyncTargetKind
+from .secret_sync_webhook import SecretSyncWebhook
+from .secret_syncs_response import SecretSyncsResponse
 from .security_activity_event import SecurityActivityEvent
 from .security_activity_response import SecurityActivityResponse
 from .service_abort_receipt import ServiceAbortReceipt
@@ -4419,6 +4451,7 @@ from .set_release_recovery_fix_request import SetReleaseRecoveryFixRequest
 from .set_release_recovery_fix_request_validation_window_days import SetReleaseRecoveryFixRequestValidationWindowDays
 from .set_secret_group_value_request import SetSecretGroupValueRequest
 from .set_secret_rotation_policy_request import SetSecretRotationPolicyRequest
+from .set_secret_sync_token_request import SetSecretSyncTokenRequest
 from .set_service_wake_ahead_request import SetServiceWakeAheadRequest
 from .set_stored_workflow_enabled_request import SetStoredWorkflowEnabledRequest
 from .set_stored_workflow_failure_policy_request import SetStoredWorkflowFailurePolicyRequest
@@ -5757,6 +5790,7 @@ __all__ = (
     "CreateScenarioPostgresRequest",
     "CreateSecretGroupLinkRequest",
     "CreateSecretGroupRequest",
+    "CreateSecretSyncRequest",
     "CreateWorkflowCallbackWebhookBindingRequest",
     "CronResponse",
     "CronResponseKind",
@@ -6022,6 +6056,7 @@ __all__ = (
     "DeployTokenResponse",
     "DeployTokenResponseScopesItem",
     "DeployTokenResponseStatus",
+    "DetachSecretSyncKeyRequest",
     "DevPatchPreview",
     "DevPatchPreviewReason",
     "DiffAppConfigPatch",
@@ -6249,8 +6284,18 @@ __all__ = (
     "EventWorkflowRecoveryPlan",
     "EventWorkflowRecoveryTarget",
     "ExecutionArtifactInput",
+    "ExecutionCapabilitiesResponse",
+    "ExecutionCapabilitiesResponseEnvironmentRuntimesItem",
+    "ExecutionCapabilitiesResponseNetworkModesItem",
+    "ExecutionCapabilitiesResponseRuntimesItem",
+    "ExecutionCapabilitiesResponseUnavailableReasonsItem",
+    "ExecutionCapabilityLimits",
+    "ExecutionClassCapability",
+    "ExecutionClassCapabilityExecutionClass",
+    "ExecutionEnvironmentLimits",
     "ExecutionFile",
     "ExecutionFileInput",
+    "ExecutionFileLimits",
     "ExecutionFinishedWebhookPayload",
     "ExecutionLimitRequest",
     "ExecutionLimitRequestCpuMillicores",
@@ -6288,6 +6333,10 @@ __all__ = (
     "ExecutionPipelineStepProgressReason",
     "ExecutionPipelineStepProgressState",
     "ExecutionPipelineStepResponse",
+    "ExecutionProfileCapability",
+    "ExecutionProfileCapabilityPackages",
+    "ExecutionProfileCapabilityProfile",
+    "ExecutionProfileCapabilityRuntimesItem",
     "ExecutionRetryPolicy",
     "ExecutionTaskBatch",
     "ExecutionTaskBatchItem",
@@ -8839,8 +8888,10 @@ __all__ = (
     "RunBudgetKind",
     "RunBudgetRefusal",
     "RunBudgetRefusalMetric",
+    "RunControlCapabilities",
     "RunManagedPostgresRestoreDrillScheduleRequest",
     "RunProjectSavedInsightFormat",
+    "RunSecretSyncRequest",
     "RunStoredWorkflowTestsRequest",
     "RuntimeConfigRestartStatusResponse",
     "RuntimeConfigRestartStatusResponseFailureReason",
@@ -9073,6 +9124,16 @@ __all__ = (
     "SecretRuntimeReloadObservationRuntimeState",
     "SecretRuntimeReloadObservationSignal",
     "SecretScanResult",
+    "SecretSync",
+    "SecretSyncLastErrorCode",
+    "SecretSyncPlan",
+    "SecretSyncProvider",
+    "SecretSyncResponse",
+    "SecretSyncsResponse",
+    "SecretSyncStatus",
+    "SecretSyncTarget",
+    "SecretSyncTargetKind",
+    "SecretSyncWebhook",
     "SecurityActivityEvent",
     "SecurityActivityResponse",
     "ServiceAbortReceipt",
@@ -9145,6 +9206,7 @@ __all__ = (
     "SetReleaseRecoveryFixRequestValidationWindowDays",
     "SetSecretGroupValueRequest",
     "SetSecretRotationPolicyRequest",
+    "SetSecretSyncTokenRequest",
     "SetServiceWakeAheadRequest",
     "SetStoredWorkflowEnabledRequest",
     "SetStoredWorkflowFailurePolicyRequest",

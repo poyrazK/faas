@@ -864,6 +864,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCronActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runJobPrefixLister(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretSyncLoop(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretSyncFailureNotices(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresChangesActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEventSubscriptionActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSafeProjectReleaseWorker(ctx) })
@@ -2661,6 +2662,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	go srv.runRouteProbeWorker(ctx)
 	if srv.sandboxAPI != nil {
 		go srv.sandboxAPI.RunJobs(ctx)
+		// ADR-20261218142233 §4: the sandbox tool publish pipeline; it
+		// returns at once while FAAS_SANDBOX_TOOLS is off.
+		go srv.sandboxAPI.RunTools(ctx)
+		go srv.sandboxAPI.RunToolCalls(ctx)
 	}
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)
 	go srv.runWorkflowReadinessReminderWorker(ctx)

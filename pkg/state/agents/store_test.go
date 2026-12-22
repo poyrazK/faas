@@ -203,7 +203,10 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
-		"20261221110913200_agent_run_sandbox_sessions.sql"} {
+		"20261221110913200_agent_run_sandbox_sessions.sql",
+		// ADR-20261218142233: sandbox tools, their calls and grants; disk-only checkpoint boots.
+		"20261221232534100_sandbox_tools.sql"} {
+
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

@@ -26,7 +26,7 @@ const SecretSyncWebhookSecretMaxBytes = 256
 
 // SecretSyncTokenMaxBytes caps a provider token before sealing; a Doppler
 // service token or 1Password service account token is far smaller.
-const SecretSyncTokenMaxBytes = 2048
+const SecretSyncTokenMaxBytes = 4096
 
 // SecretSync interval bounds (ADR-20261218082208 §8). The interval is hot
 // config between the floor and the ceiling.
@@ -58,6 +58,12 @@ const (
 	CodeSecretSyncKeyOwned = "secret_sync_key_owned"
 	// CodeSecretKeySynced is the 409 for a hand edit of a key a sync owns.
 	CodeSecretKeySynced = "secret_key_synced"
+	// CodeSecretSyncWebhookUnsupported is the 400 for a webhook secret on a
+	// provider with no change webhook (1Password follows the schedule).
+	CodeSecretSyncWebhookUnsupported = "secret_sync_webhook_unsupported"
+	// CodeSecretSyncOwnershipRequired refuses organization syncs until the
+	// organization owns its resources (billing adoption).
+	CodeSecretSyncOwnershipRequired = "secret_sync_ownership_required"
 )
 
 // ErrSecretKeySynced is the 409 for a set, unset, rotate or undo of a key
@@ -139,16 +145,19 @@ type CreateSecretSyncRequest struct {
 // config slugs are lower-case letters, digits, dashes and underscores.
 var secretSyncDopplerSource = regexp.MustCompile(`^doppler:[a-z0-9][a-z0-9_-]{0,63}/[a-z0-9][a-z0-9_-]{0,63}$`)
 
+// secretSyncOnePasswordSource matches op://<vault>/<item>, each a vault or
+// item ID or title without a slash, as `env import` reads it.
+var secretSyncOnePasswordSource = regexp.MustCompile(`^op://[^/\s-][^/\x00-\x1f]{0,127}/[^/\s-][^/\x00-\x1f]{0,127}$`)
+
 // ParseSecretSyncSource returns the provider of a source reference.
-// 1Password (op://vault/item) is recognised but not yet offered.
 func ParseSecretSyncSource(source string) (string, *Problem) {
 	switch {
 	case secretSyncDopplerSource.MatchString(source):
 		return "doppler", nil
-	case strings.HasPrefix(source, "op://"):
-		return "", ErrValidation("1Password sources are not yet available for sync; import once with `gregale env import op://...`")
+	case secretSyncOnePasswordSource.MatchString(source):
+		return "1password", nil
 	}
-	return "", ErrValidation("source must be doppler:<project>/<config>")
+	return "", ErrValidation("source must be doppler:<project>/<config> or op://<vault>/<item>")
 }
 
 // Validate checks the request shape. Key names in Only are checked after
@@ -234,6 +243,9 @@ type SecretSync struct {
 	NextRunAt       time.Time        `json:"next_run_at"`
 	Keys            []string         `json:"keys"`
 	CreatedAt       time.Time        `json:"created_at"`
+	// WebhookConfigured reports whether the sync has a webhook signing
+	// secret; the secret itself is shown once, at create or rotate.
+	WebhookConfigured bool `json:"webhook_configured"`
 }
 
 // SecretSyncResponse wraps one sync, and the plan of the run a create,
@@ -242,6 +254,17 @@ type SecretSyncResponse struct {
 	Sync   *SecretSync     `json:"sync,omitempty"`
 	Plan   *SecretSyncPlan `json:"plan,omitempty"`
 	DryRun bool            `json:"dry_run,omitempty"`
+	// Webhook is the provider webhook to configure, returned once by a
+	// create of a Doppler sync and by a webhook rotate.
+	Webhook *SecretSyncWebhook `json:"webhook,omitempty"`
+}
+
+// SecretSyncWebhook is where the provider calls when the source changes and
+// the secret it signs the call with (ADR-20261218082208 §2). A valid call
+// only marks the sync due; its body is never trusted for values.
+type SecretSyncWebhook struct {
+	URL    string `json:"url"`
+	Secret string `json:"secret"`
 }
 
 // SecretSyncsResponse lists an owner's syncs.
@@ -249,48 +272,66 @@ type SecretSyncsResponse struct {
 	Syncs []SecretSync `json:"syncs"`
 }
 
-// SecretSyncsPath is the collection route of secret syncs.
+// SecretSyncsPath is the collection route of the caller's own secret syncs.
 const SecretSyncsPath = "/v1/secret-syncs"
 
-func secretSyncPath(id string) string { return SecretSyncsPath + "/" + url.PathEscape(id) }
-
-// CreateSecretSync creates a sync, or with req.DryRun returns its plan.
-func (c *Client) CreateSecretSync(ctx context.Context, req CreateSecretSyncRequest) (SecretSyncResponse, error) {
-	var out SecretSyncResponse
-	return out, c.do(ctx, http.MethodPost, SecretSyncsPath, req, &out)
+// SecretSyncsPathFor is the collection route of org's syncs, or the
+// caller's own when org is empty.
+func SecretSyncsPathFor(org string) string {
+	if org == "" {
+		return SecretSyncsPath
+	}
+	return "/v1/orgs/" + url.PathEscape(org) + "/secret-syncs"
 }
 
-// ListSecretSyncs lists the account's syncs.
-func (c *Client) ListSecretSyncs(ctx context.Context) (SecretSyncsResponse, error) {
+func secretSyncPath(org, id string) string { return SecretSyncsPathFor(org) + "/" + url.PathEscape(id) }
+
+// Each call below acts on org's syncs, or the caller's own when org is empty.
+
+// CreateSecretSync creates a sync, or with req.DryRun returns its plan.
+func (c *Client) CreateSecretSync(ctx context.Context, org string, req CreateSecretSyncRequest) (SecretSyncResponse, error) {
+	var out SecretSyncResponse
+	return out, c.do(ctx, http.MethodPost, SecretSyncsPathFor(org), req, &out)
+}
+
+// ListSecretSyncs lists the owner's syncs.
+func (c *Client) ListSecretSyncs(ctx context.Context, org string) (SecretSyncsResponse, error) {
 	var out SecretSyncsResponse
-	return out, c.do(ctx, http.MethodGet, SecretSyncsPath, nil, &out)
+	return out, c.do(ctx, http.MethodGet, SecretSyncsPathFor(org), nil, &out)
 }
 
 // GetSecretSync reads one sync.
-func (c *Client) GetSecretSync(ctx context.Context, id string) (SecretSyncResponse, error) {
+func (c *Client) GetSecretSync(ctx context.Context, org, id string) (SecretSyncResponse, error) {
 	var out SecretSyncResponse
-	return out, c.do(ctx, http.MethodGet, secretSyncPath(id), nil, &out)
+	return out, c.do(ctx, http.MethodGet, secretSyncPath(org, id), nil, &out)
 }
 
 // DeleteSecretSync deletes a sync; its keys stay as ordinary secrets.
-func (c *Client) DeleteSecretSync(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, secretSyncPath(id), nil, nil)
+func (c *Client) DeleteSecretSync(ctx context.Context, org, id string) error {
+	return c.do(ctx, http.MethodDelete, secretSyncPath(org, id), nil, nil)
 }
 
 // RunSecretSync runs a sync now.
-func (c *Client) RunSecretSync(ctx context.Context, id string, req RunSecretSyncRequest) (SecretSyncResponse, error) {
+func (c *Client) RunSecretSync(ctx context.Context, org, id string, req RunSecretSyncRequest) (SecretSyncResponse, error) {
 	var out SecretSyncResponse
-	return out, c.do(ctx, http.MethodPost, secretSyncPath(id)+"/run", req, &out)
+	return out, c.do(ctx, http.MethodPost, secretSyncPath(org, id)+"/run", req, &out)
+}
+
+// RotateSecretSyncWebhook replaces a Doppler sync's webhook signing secret
+// and returns the webhook to configure.
+func (c *Client) RotateSecretSyncWebhook(ctx context.Context, org, id string) (SecretSyncResponse, error) {
+	var out SecretSyncResponse
+	return out, c.do(ctx, http.MethodPost, secretSyncPath(org, id)+"/webhook-secret", nil, &out)
 }
 
 // SetSecretSyncToken replaces a sync's provider token.
-func (c *Client) SetSecretSyncToken(ctx context.Context, id, token string) (SecretSyncResponse, error) {
+func (c *Client) SetSecretSyncToken(ctx context.Context, org, id, token string) (SecretSyncResponse, error) {
 	var out SecretSyncResponse
-	return out, c.do(ctx, http.MethodPut, secretSyncPath(id)+"/token", SetSecretSyncTokenRequest{Token: token}, &out)
+	return out, c.do(ctx, http.MethodPut, secretSyncPath(org, id)+"/token", SetSecretSyncTokenRequest{Token: token}, &out)
 }
 
 // DetachSecretSyncKey stops a sync from managing one key.
-func (c *Client) DetachSecretSyncKey(ctx context.Context, id, key string) (SecretSyncResponse, error) {
+func (c *Client) DetachSecretSyncKey(ctx context.Context, org, id, key string) (SecretSyncResponse, error) {
 	var out SecretSyncResponse
-	return out, c.do(ctx, http.MethodPost, secretSyncPath(id)+"/detach", DetachSecretSyncKeyRequest{Key: key}, &out)
+	return out, c.do(ctx, http.MethodPost, secretSyncPath(org, id)+"/detach", DetachSecretSyncKeyRequest{Key: key}, &out)
 }
