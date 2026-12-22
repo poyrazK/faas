@@ -151,13 +151,13 @@ func TestSharedRuntimeAppLayersNodeTrace(t *testing.T) {
 			}
 			defer cleanup()
 			manifest := api.AppManifest{Entrypoint: []string{"/bin/bash", "-c", tt.start}, Env: map[string]string{}}
-			_, baseDiffIDs, err := h.runtimeBaseDiffIDs(t.Context(), RuntimeNode24, "")
+			_, base, err := h.runtimeBaseLayers(t.Context(), RuntimeNode24, "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			split := sharedRuntimeSplit{keepsToolchain: tt.toolchain, npxBins: tt.npxBins, keepsApp: tt.release != "", releaseCommand: tt.release,
 				plan: api.PlanFree, guestInitBytes: 1 << 20}
-			got, err := h.sharedRuntimeAppLayersAt(t.Context(), RuntimeNode24, baseDiffIDs, archive, config, layers, &manifest, state.App{Type: state.AppTypeApp}, split)
+			got, err := h.sharedRuntimeAppLayersAt(t.Context(), RuntimeNode24, base, archive, config, layers, &manifest, state.App{Type: state.AppTypeApp}, split)
 			if err != nil {
 				t.Fatal(err)
 			}
