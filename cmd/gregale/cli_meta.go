@@ -6358,7 +6358,7 @@ var cliCommands = []cliCommand{
 			}, Examples: []string{"gregale sandbox session list --paused"}},
 			{Name: subGet, Short: "Show one session", Positionals: []string{"<id>"}},
 			{Name: "usage", Short: "Show a session's measured running, paused and memory use and cost", Positionals: []string{"<id>"},
-				Notes:    []string{"The cost is an estimate at the GB-hour overage rate: sandbox sessions are not billed yet. Paused and frozen time cost nothing. The figures lag the session by up to a minute and add up across pauses and resumes."},
+				Notes:    []string{"Running time draws on your plan's included GB-hours first, then costs the GB-hour overage rate. Paused and frozen time cost nothing. The figures lag the session by up to a minute and add up across pauses and resumes."},
 				Examples: []string{"gregale sandbox session usage $SANDBOX_ID --json"}},
 			{Name: "stats", Short: "Show session resource usage or the status and usage of one background command", Positionals: []string{"<id>", "[handle]"},
 				Flags: []cliFlag{
@@ -6456,6 +6456,14 @@ var cliCommands = []cliCommand{
 					{Name: "no-wait", Short: "return once the call is queued", Bool: true},
 					{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 				}, Examples: []string{`gregale sandbox tool call analyze-report --input-json '{"ticker":"ACME"}'`, "gregale sandbox tool call analyze-report@2 --input acme.json"}},
+			{Name: "history", Short: "List a tool's calls and who made them, with totals", Positionals: []string{"<name>"},
+				Notes: []string{"Calls are kept 7 days after they finish. Only the tool's owner sees them; an org's calls show the org, not the member."},
+				Flags: []cliFlag{
+					{Name: "caller", Short: "only this grantee's calls: the email or org its grant names, or me for your own", Value: "EMAIL|ORG|me"},
+					{Name: "state", Short: "only calls in this state", Value: "STATE", ClosedSet: []string{"queued", "running", "succeeded", "failed"}},
+					{Name: "limit", Short: "calls per page (default 50, at most 200)", Value: "N"},
+					{Name: "cursor", Short: "the page after this cursor", Value: "CURSOR"},
+				}, Examples: []string{"gregale sandbox tool history analyze-report", "gregale sandbox tool history analyze-report --caller analyst@example.com --state failed"}},
 			{Name: subList, Short: "List sandbox tools and their latest ready version"},
 			{Name: subGet, Short: "Show a tool's versions and their example results", Positionals: []string{"<name>"}},
 			{Name: subRm, Short: "Delete a tool and every version of it, or with @N one version", Positionals: []string{"<name>[@N]"},

@@ -5975,6 +5975,7 @@ func (m *MemStore) prepareAppIfUnderQuotaLocked(app App, limits api.Limits, apps
 			return App{}, ErrProjectAppManaged
 		}
 		app.AddToProject, app.allowManagedProject = false, false
+		app.Manifest.AddedToProject = true
 	}
 	limits, _, err := m.resolveAppQuotaLocked(&app, limits)
 	if err != nil {
