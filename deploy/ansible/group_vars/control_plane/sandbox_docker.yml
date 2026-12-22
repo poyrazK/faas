@@ -6,3 +6,10 @@
 # true is sandbox_unsupported. Applies to every account and plan that has
 # sandbox sessions; there is no per-account gate.
 faas_sandbox_docker: true
+
+# ADR-20261207161113 §12: a Docker session's project registry logins
+# (registry_credentials), brokered like sandbox credentials. Turn on only
+# after every vmmd and guest-init carries docker_auths (rc.417 or later);
+# needs faas_sandbox_docker and faas_sandbox_credentials. Off,
+# registry_credentials is sandbox_unsupported.
+faas_sandbox_docker_registry_credentials: true
