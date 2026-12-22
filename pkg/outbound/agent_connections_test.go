@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -257,9 +258,9 @@ func TestConnectionWriteIsCheckedAgainBeforeItIsSent(t *testing.T) {
 
 func TestConnectionLostReplyIsNotRetried(t *testing.T) {
 	f := newConnectionFixture(t, lookupTool)
-	var requests int
+	var requests atomic.Int32
 	f.server.intercept = func(w http.ResponseWriter, _ *http.Request) bool {
-		requests++
+		requests.Add(1)
 		conn, _, err := w.(http.Hijacker).Hijack()
 		if err == nil {
 			_ = conn.Close()
@@ -267,8 +268,8 @@ func TestConnectionLostReplyIsNotRetried(t *testing.T) {
 		return true
 	}
 	text, isError := callConnection(t, f.connect(t), "billing__lookup")
-	if !isError || !strings.Contains(text, "may have happened") || requests != 1 {
-		t.Fatalf("%q after %d requests", text, requests)
+	if !isError || !strings.Contains(text, "may have happened") || requests.Load() != 1 {
+		t.Fatalf("%q after %d requests", text, requests.Load())
 	}
 }
 
