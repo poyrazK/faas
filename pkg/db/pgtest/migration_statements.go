@@ -83,11 +83,52 @@ func ExecMigration(ctx context.Context, t *testing.T, pool *pgxpool.Pool, raw st
 		_, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", migrationLockKey)
 	}()
 	for _, statement := range MigrationStatements(raw, up) {
-		if _, err := conn.Exec(ctx, statement); err != nil {
+		if err := execStatement(ctx, conn, statement); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// concurrentLockTimeout replaces a migration's own lock_timeout while a
+// CONCURRENTLY statement runs. Such a statement waits for every snapshot open
+// in the database, so a slow query of another test package would otherwise
+// fail it.
+const concurrentLockTimeout = "2min"
+
+// execStatement runs one migration statement, giving a CONCURRENTLY one
+// concurrentLockTimeout and then restoring the session's value.
+func execStatement(ctx context.Context, conn *pgxpool.Conn, statement string) error {
+	if !runsConcurrently(statement) {
+		_, err := conn.Exec(ctx, statement)
+		return err
+	}
+	var previous string
+	if err := conn.QueryRow(ctx, "SELECT current_setting('lock_timeout')").Scan(&previous); err != nil {
+		return err
+	}
+	if _, err := conn.Exec(ctx, "SELECT set_config('lock_timeout', $1, false)", concurrentLockTimeout); err != nil {
+		return err
+	}
+	if _, err := conn.Exec(ctx, statement); err != nil {
+		return err
+	}
+	_, err := conn.Exec(ctx, "SELECT set_config('lock_timeout', $1, false)", previous)
+	return err
+}
+
+// runsConcurrently reports whether a statement builds, rebuilds or drops an
+// index CONCURRENTLY, ignoring the comment lines above it.
+func runsConcurrently(statement string) bool {
+	for _, line := range strings.Split(statement, "\n") {
+		line = strings.ToUpper(strings.TrimSpace(line))
+		if line == "" || strings.HasPrefix(line, "--") {
+			continue
+		}
+		return (strings.HasPrefix(line, "CREATE ") || strings.HasPrefix(line, "DROP ") || strings.HasPrefix(line, "REINDEX ")) &&
+			strings.Contains(line, " CONCURRENTLY")
+	}
+	return false
 }
 
 // migrationLockKey serializes ExecMigration across a database's test schemas.
