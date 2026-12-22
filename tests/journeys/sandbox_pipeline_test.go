@@ -12,9 +12,10 @@ import (
 	"time"
 )
 
-// sourceSnapshotRe finds the source snapshot a job run uploads; the CLI
-// prints it to stderr before the job starts.
-var sourceSnapshotRe = regexp.MustCompile(`Source snapshot ([0-9a-f-]{36})`)
+// sourceSnapshotRe finds a job run's source snapshot, which the CLI prints to
+// stderr before the job starts: "Source snapshot ID" when it uploads one,
+// "Reusing source snapshot ID" when an earlier run left the same source.
+var sourceSnapshotRe = regexp.MustCompile(`(?i)source snapshot ([0-9a-f-]{36})`)
 
 // pipeline runs a stored workflow of two sandbox stages on the shared probe
 // app (ADR-20261206154100, sequential sandbox workflows): build saves a dist

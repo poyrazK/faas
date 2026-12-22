@@ -898,7 +898,11 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		return r.runResumedSandbox(ctx, router, placement, spec, hooks, control)
 	}
 	shape := r.sandboxShape(placement.NodeID, spec)
-	if !a.PinnedTemplateBuild {
+	// A warm snapshot has no volume drives, so vmmd cold-boots a session
+	// with one whatever snapshot it is given. Offering it the shape's
+	// snapshot would read that cold boot as a failed restore and drop a
+	// good snapshot for every other session.
+	if !a.PinnedTemplateBuild && a.Volume.GB == 0 && len(a.NamedVolumes) == 0 {
 		spec.Snapshot = r.sandboxSnapshotFor(shape, spec)
 	}
 	var method string

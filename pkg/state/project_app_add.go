@@ -194,7 +194,9 @@ func addAppToProjectTx(ctx context.Context, tx pgx.Tx, add ProjectAppAddition) e
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, `update apps set project_id = $2, workload_name = slug where id = $1`, add.AppID, add.ProjectID); err != nil {
+	// An app that was in another project before may carry that project's source
+	// digest; this project's source has not named it yet.
+	if _, err := tx.Exec(ctx, `update apps set project_id = $2, workload_name = slug, manifest = (manifest - 'project_source_sha256') || '{"added_to_project": true}'::jsonb where id = $1`, add.AppID, add.ProjectID); err != nil {
 		return fmt.Errorf("state: move app into project: %w", mapErr(err))
 	}
 	if pendingMember {
@@ -239,6 +241,7 @@ func (m *MemStore) AddAppsToProject(ctx context.Context, adds []ProjectAppAdditi
 				m.recordPendingMemberLocked(app.ID, add.ProjectID)
 			}
 			app.ProjectID, app.WorkloadName = add.ProjectID, app.Slug
+			app.Manifest.ProjectSourceSHA256, app.Manifest.AddedToProject = "", true
 			m.apps[app.ID] = app
 		}
 		moved = append(moved, app)
