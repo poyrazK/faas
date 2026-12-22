@@ -63,6 +63,9 @@ class ScopedAppSecretResponse:
     """Opaque monotonic version of the runtime value."""
     delivery_status: ScopedAppSecretResponseDeliveryStatus
     value_changed_at: datetime.datetime | Unset = UNSET
+    synced_by: str | Unset = UNSET
+    """Source of the provider sync that owns this key in this scope, such as doppler:shop/prd. Absent for a key set
+    by hand."""
     kid: str | Unset = UNSET
     """age-1.. recipient string of the host identity that sealed this row. Empty for rows sealed before migration
     00166. Mirrors the `kid` field on the parent `AppSecretResponse` — see that schema for the cross-reference."""
@@ -110,6 +113,8 @@ class ScopedAppSecretResponse:
         value_changed_at: str | Unset = UNSET
         if not isinstance(self.value_changed_at, Unset):
             value_changed_at = self.value_changed_at.isoformat()
+
+        synced_by = self.synced_by
 
         kid = self.kid
 
@@ -177,6 +182,8 @@ class ScopedAppSecretResponse:
         )
         if value_changed_at is not UNSET:
             field_dict["value_changed_at"] = value_changed_at
+        if synced_by is not UNSET:
+            field_dict["synced_by"] = synced_by
         if kid is not UNSET:
             field_dict["kid"] = kid
         if value_hash is not UNSET:
@@ -237,6 +244,8 @@ class ScopedAppSecretResponse:
             value_changed_at = UNSET
         else:
             value_changed_at = datetime.datetime.fromisoformat(_value_changed_at)
+
+        synced_by = d.pop("synced_by", UNSET)
 
         kid = d.pop("kid", UNSET)
 
@@ -331,6 +340,7 @@ class ScopedAppSecretResponse:
             delivery_version=delivery_version,
             delivery_status=delivery_status,
             value_changed_at=value_changed_at,
+            synced_by=synced_by,
             kid=kid,
             value_hash=value_hash,
             delivered_version=delivered_version,
