@@ -151,7 +151,8 @@ CREATE TABLE agent_runs (
  github_installation_id bigint,
  workflow_run_id uuid,
  workflow_step text,
- workflow_event text
+ workflow_event text,
+ input_untrusted boolean NOT NULL DEFAULT false
 );
 CREATE TABLE agent_run_callbacks (
  run_id uuid PRIMARY KEY,
@@ -964,6 +965,16 @@ CREATE TABLE sandbox_templates (
  updated_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE (account_id, name)
 );
+CREATE TABLE agent_run_capability_summaries (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ tool_calls integer NOT NULL DEFAULT 0,
+ refused_calls integer NOT NULL DEFAULT 0,
+ first_call_at timestamptz NOT NULL DEFAULT now(),
+ last_call_at timestamptz NOT NULL DEFAULT now(),
+ tainted_at timestamptz,
+ taint_source text
+);
 CREATE TABLE agent_run_approvals (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  run_id uuid NOT NULL,
@@ -973,7 +984,8 @@ CREATE TABLE agent_run_approvals (
  arguments_summary text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now(),
  expires_at timestamptz NOT NULL,
- released_at timestamptz
+ released_at timestamptz,
+ reason text NOT NULL DEFAULT 'policy'
 );
 CREATE TABLE agent_run_approval_decisions (
  approval_id uuid PRIMARY KEY,

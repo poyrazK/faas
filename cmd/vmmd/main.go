@@ -1487,6 +1487,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if preparedCleanupErr != nil {
 		return fmt.Errorf("vmmd: recover prepared networks: %w", preparedCleanupErr)
 	}
+	mgr.SetPreparedSandboxNetworks(cfg.PreparedSandboxNetworks)
 	if err := mgr.EnablePreparedNetworks(ctx, cfg.PreparedNetworks); err != nil {
 		// ADR-149: the default-on cache must not stop a host without the
 		// tenant bridge from starting; wakes then set up networks inline.

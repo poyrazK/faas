@@ -451,6 +451,7 @@ type AgentRun struct {
 	WorkflowRunID          pgtype.UUID
 	WorkflowStep           pgtype.Text
 	WorkflowEvent          pgtype.Text
+	InputUntrusted         bool
 }
 
 type AgentRunApproval struct {
@@ -463,6 +464,7 @@ type AgentRunApproval struct {
 	CreatedAt        pgtype.Timestamptz
 	ExpiresAt        pgtype.Timestamptz
 	ReleasedAt       pgtype.Timestamptz
+	Reason           string
 }
 
 type AgentRunApprovalDecision struct {
@@ -484,6 +486,17 @@ type AgentRunCallback struct {
 	IssuedAt       pgtype.Timestamptz
 	DeliveredAt    pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
+}
+
+type AgentRunCapabilitySummary struct {
+	RunID        pgtype.UUID
+	AccountID    pgtype.UUID
+	ToolCalls    int32
+	RefusedCalls int32
+	FirstCallAt  pgtype.Timestamptz
+	LastCallAt   pgtype.Timestamptz
+	TaintedAt    pgtype.Timestamptz
+	TaintSource  pgtype.Text
 }
 
 type AgentRunOutput struct {

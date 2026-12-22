@@ -245,7 +245,8 @@ func withPresetDefaults(h agentstore.Harness) agentstore.Harness {
 
 // runRequest validates a run admission's caller-supplied fields.
 func runRequest(in api.CreateAgentRunRequest) (agentstore.Admission, *api.Problem) {
-	a := agentstore.Admission{Version: in.Version, DedupeKey: in.DedupeKey, Prompt: in.Prompt, Trigger: "api"}
+	a := agentstore.Admission{Version: in.Version, DedupeKey: in.DedupeKey, Prompt: in.Prompt, Trigger: "api",
+		InputUntrusted: in.InputUntrusted}
 	if in.Version < 0 {
 		return a, api.ErrValidation("version must be positive, or omitted for the latest")
 	}
