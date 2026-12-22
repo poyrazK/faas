@@ -1,6 +1,7 @@
 package journeys
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"strings"
@@ -22,6 +23,8 @@ type targetingJourney struct {
 	worker string // the function subscribed to cohort events
 	apiKey string // for release analytics, which has no CLI
 	review map[string]any
+	// environment the insights API is called for; empty is production.
+	environment string
 }
 
 // TestFlagsCustomerTargeting follows a product team that targets flags by
@@ -44,6 +47,9 @@ func TestFlagsCustomerTargeting(t *testing.T) {
 	j.app = j.project + "-web"
 	tg.ownApp(t, j.app)
 	t.Cleanup(func() {
+		// A project keeps its stage environments until they are deleted; this
+		// one exists only when the release comparisons ran.
+		tg.run(t, 2*time.Minute, "environment", "delete", j.project, "staging", "--yes")
 		if res := tg.run(t, 2*time.Minute, "project", "delete", j.project, "--yes"); res.exit != 0 {
 			t.Logf("warning: cleanup could not delete project %s (%s)", j.project, res.problem())
 		}
@@ -285,7 +291,7 @@ func (j *targetingJourney) cohortEvents(t, top *testing.T) {
 
 // insightsPath is the environment's insights API.
 func (j *targetingJourney) insightsPath(rest string) string {
-	return "/v1/projects/" + j.project + "/environments/production/insights/" + rest
+	return "/v1/projects/" + j.project + "/environments/" + cmp.Or(j.environment, "production") + "/insights/" + rest
 }
 
 // analyticsAPI calls the insights API and decodes the answer, which must have
@@ -317,7 +323,10 @@ func (j *targetingJourney) releaseReview(t *testing.T) {
 		t.Fatalf("flag get reports version %d", version)
 	}
 	for i, c := range j.customers {
-		j.served(t, c, "/checkout", func(d map[string]any) bool { return int(num(d, "config_version")) >= version })
+		// Without an event: a customer's first counted view must carry the
+		// new publication's value, not the fallback of an instance that is
+		// still loading it.
+		j.served(t, c, "/checkout?peek=1", func(d map[string]any) bool { return int(num(d, "config_version")) >= version })
 		j.view(t, c, i < 2)
 	}
 	request := map[string]any{"flag": "checkout", "config_version": version, "report_key": "checkout-conv", "kind": "funnel"}
@@ -372,17 +381,22 @@ func (j *targetingJourney) firstMinute(t *testing.T) {
 	}
 }
 
-// publishRelease publishes the project's live deployment as its release set
-// and returns the activation that records.
+// publishRelease deploys the project to a staging environment, publishes that
+// deployment as its release set and returns the activation that records.
+// Production cannot be used: an ordinary deploy gives it a deployment in the
+// default scope, which its release sets refuse (409, prod 2026-12-22).
 func (j *targetingJourney) publishRelease(t *testing.T) map[string]any {
 	t.Helper()
+	j.environment = "staging"
+	j.tg.ok(t, time.Minute, "environment", "create", j.project, j.environment)
+	j.deployTo(t, "--env", j.environment)
 	deployment := str(object(t, j.tg.ok(t, time.Minute, "deployment", "latest", "--app", j.app).stdout), "id")
 	if deployment == "" {
 		t.Fatalf("no deployment of %s", j.app)
 	}
 	// A release's members stay reachable for at least the release's TTL.
 	j.tg.ok(t, time.Minute, "app", "update", j.app, "--revision-pin-ttl", "1h")
-	base := "/v1/projects/" + j.project + "/environments/production/release-sets"
+	base := "/v1/projects/" + j.project + "/environments/" + j.environment + "/release-sets"
 	res := j.tg.apiCall(http.MethodPost, base, map[string]any{"ttl_seconds": 3600, "deployments": map[string]string{j.app: deployment}}, j.apiKey)
 	if res.err != nil || res.status/100 != 2 {
 		t.Fatalf("publish the release set: %s", j.tg.redact(res.String()))
@@ -401,7 +415,12 @@ func (j *targetingJourney) publishRelease(t *testing.T) map[string]any {
 // releaseComparisons publishes a release and asks for the comparisons around
 // it. It is seconds old, so both must say when they can answer.
 func (j *targetingJourney) releaseComparisons(t *testing.T) {
+	defer func() { j.environment = "" }()
 	activation := j.publishRelease(t)
+	if _, problem := j.insight(t, "saved", "create", "checkout-conv", "--env", j.environment, "--kind", "funnel",
+		"--step", "checkout_viewed", "--step", "order_completed", "--window", "1h", "--days", "1"); problem != "" {
+		t.Fatalf("save the staging funnel: %s", problem)
+	}
 	id := str(activation, "id")
 	at, err := time.Parse(time.RFC3339Nano, str(activation, "recorded_at"))
 	if err != nil {

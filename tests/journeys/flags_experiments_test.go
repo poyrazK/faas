@@ -121,6 +121,22 @@ func skipFlagsUnreleased(t *testing.T, tg *target) {
 
 func (j *flagsJourney) deploy(t *testing.T) {
 	tg := j.tg
+	j.deployTo(t)
+	// Project apps take the plan's auth default; customers call with
+	// consumer keys, which the gateway resolves either way.
+	tg.ok(t, time.Minute, "app", j.app, "--no-require-authn")
+	j.base = tg.appURL(j.app)
+	eventually(t, j.app+" serving", 3*time.Minute, 3*time.Second, func() (bool, string) {
+		r := get(j.base + "/")
+		return r.status == http.StatusOK && str(jsonBody(t, r), "probe") == "gregale-e2e-flags", r.String()
+	})
+}
+
+// deployTo deploys the probe's project and waits for it. extra are more
+// deploy flags, such as --env.
+func (j *flagsJourney) deployTo(t *testing.T, extra ...string) {
+	t.Helper()
+	tg := j.tg
 	probe, ok := flagsProbes[j.runtime]
 	if !ok {
 		t.Fatalf("no flags probe for runtime %q", j.runtime)
@@ -140,19 +156,12 @@ func (j *flagsJourney) deploy(t *testing.T) {
 	}
 	tg.deploySlots <- struct{}{}
 	defer func() { <-tg.deploySlots }()
-	res := tg.exec(t, tg.token, t.TempDir(), deployLimit+5*time.Minute, "deploy", "--project", "--project-slug", j.project,
-		"--path", src, "--wait", "--timeout", deployLimit.String(), "--yes")
+	args := append([]string{"deploy", "--project", "--project-slug", j.project,
+		"--path", src, "--wait", "--timeout", deployLimit.String(), "--yes"}, extra...)
+	res := tg.exec(t, tg.token, t.TempDir(), deployLimit+5*time.Minute, args...)
 	if res.exit != 0 {
 		t.Fatalf("project deploy failed (exit %d): %s\n%s", res.exit, tg.redact(res.problem()), tg.redact(tail(string(res.stdout)+string(res.stderr), 2000)))
 	}
-	// Project apps take the plan's auth default; customers call with
-	// consumer keys, which the gateway resolves either way.
-	tg.ok(t, time.Minute, "app", j.app, "--no-require-authn")
-	j.base = tg.appURL(j.app)
-	eventually(t, j.app+" serving", 3*time.Minute, 3*time.Second, func() (bool, string) {
-		r := get(j.base + "/")
-		return r.status == http.StatusOK && str(jsonBody(t, r), "probe") == "gregale-e2e-flags", r.String()
-	})
 }
 
 // makeCustomers registers flagsCustomers platform tenants, each linked to a
