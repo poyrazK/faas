@@ -303,15 +303,17 @@ SELECT r.customer_key_id, count(*)::bigint AS starts,
  coalesce(sum(CASE WHEN r.resolved_state='succeeded' AND w.operation_id IS NULL THEN r.units ELSE 0 END),0)::bigint AS units,
  coalesce(sum(CASE WHEN r.resolved_state='succeeded' AND w.operation_id IS NULL THEN r.unit_price_millicents+r.usage_amount_millicents ELSE 0 END),0)::bigint AS amount_millicents
 FROM product_control_receipts r LEFT JOIN product_control_waivers w USING(operation_id)
-WHERE r.account_id=$1 AND r.app_id=$2 AND r.tenant_id=$3 AND r.period=$4 AND r.customer_key_id IS NOT NULL
+WHERE r.customer_key_id = ANY($1::uuid[]) AND r.period=$2
+ AND r.account_id=$3 AND r.app_id=$4 AND r.tenant_id=$5
 GROUP BY r.customer_key_id
 `
 
 type ProductCustomerKeyUsageTotalsParams struct {
+	KeyIds    []pgtype.UUID
+	Period    string
 	AccountID pgtype.UUID
 	AppID     pgtype.UUID
 	TenantID  pgtype.UUID
-	Period    string
 }
 
 type ProductCustomerKeyUsageTotalsRow struct {
@@ -322,14 +324,17 @@ type ProductCustomerKeyUsageTotalsRow struct {
 	AmountMillicents int64
 }
 
-// What each key of a customer started in a month, with the charge and units
-// the month's billing review counts (ProductBillingLines).
+// What each listed key of a customer started in a month, with the charge and
+// units the month's billing review counts (ProductBillingLines). It reads
+// only those keys' receipts (product_control_receipts_customer_key), never
+// the customer's whole month.
 func (q *Queries) ProductCustomerKeyUsageTotals(ctx context.Context, db DBTX, arg ProductCustomerKeyUsageTotalsParams) ([]ProductCustomerKeyUsageTotalsRow, error) {
 	rows, err := db.Query(ctx, productCustomerKeyUsageTotals,
+		arg.KeyIds,
+		arg.Period,
 		arg.AccountID,
 		arg.AppID,
 		arg.TenantID,
-		arg.Period,
 	)
 	if err != nil {
 		return nil, err

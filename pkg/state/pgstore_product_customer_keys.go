@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -94,18 +95,31 @@ func (s *PgStore) ListProductCustomerKeys(ctx context.Context, account, app, ten
 	if !validProductCustomerKeyScope(account, app, tenant) {
 		return nil, ErrInvalidArgument
 	}
-	rows, err := sqlc.New().ProductCustomerKeyList(ctx, s.pool, sqlc.ProductCustomerKeyListParams{AccountID: mustPgUUID(account), AppID: mustPgUUID(app), TenantID: mustPgUUID(tenant), PageLimit: api.ProductControlKeyListMax})
+	// One snapshot: a key's state and its totals describe the same moment.
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	rows, err := sqlc.New().ProductCustomerKeyList(ctx, tx, sqlc.ProductCustomerKeyListParams{AccountID: mustPgUUID(account), AppID: mustPgUUID(app), TenantID: mustPgUUID(tenant), PageLimit: api.ProductControlKeyListMax})
 	if err != nil {
 		return nil, err
 	}
 	period := productcontrol.Period(now)
-	totals, err := sqlc.New().ProductCustomerKeyUsageTotals(ctx, s.pool, sqlc.ProductCustomerKeyUsageTotalsParams{AccountID: mustPgUUID(account), AppID: mustPgUUID(app), TenantID: mustPgUUID(tenant), Period: period})
-	if err != nil {
-		return nil, err
-	}
-	usage := make(map[string]api.ProductCustomerKeyUsage, len(totals))
-	for _, t := range totals {
-		usage[pgUUIDString(t.CustomerKeyID)] = api.ProductCustomerKeyUsage{Period: period, Starts: t.Starts, Succeeded: t.Succeeded, Units: t.Units, AmountMillicents: t.AmountMillicents}
+	usage := make(map[string]api.ProductCustomerKeyUsage, len(rows))
+	if len(rows) > 0 {
+		ids := make([]pgtype.UUID, 0, len(rows))
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		totals, err := sqlc.New().ProductCustomerKeyUsageTotals(ctx, tx, sqlc.ProductCustomerKeyUsageTotalsParams{KeyIds: ids, Period: period, AccountID: mustPgUUID(account), AppID: mustPgUUID(app), TenantID: mustPgUUID(tenant)})
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range totals {
+			amount := t.AmountMillicents
+			usage[pgUUIDString(t.CustomerKeyID)] = api.ProductCustomerKeyUsage{Period: period, Starts: t.Starts, Succeeded: t.Succeeded, Units: t.Units, AmountMillicents: &amount}
+		}
 	}
 	out := make([]api.ProductCustomerKey, 0, len(rows))
 	for _, row := range rows {

@@ -77,5 +77,8 @@ func productKeyUsage(totals map[string]api.ProductCustomerKeyUsage, id, period s
 	if !ok {
 		u = api.ProductCustomerKeyUsage{Period: period}
 	}
+	if u.AmountMillicents == nil {
+		u.AmountMillicents = new(int64)
+	}
 	return &u
 }

@@ -75,12 +75,14 @@ func (m *MemStore) ListProductCustomerKeys(_ context.Context, account, app, tena
 			continue
 		}
 		u := usage[id]
-		u.Period = period
+		if u.AmountMillicents == nil {
+			u.Period, u.AmountMillicents = period, new(int64)
+		}
 		u.Starts++
 		if r.resolvedState == api.OperationSucceeded && r.waivedAt == nil {
 			u.Succeeded++
 			u.Units += r.receipt.Units
-			u.AmountMillicents += r.receipt.ChargeMillicents()
+			*u.AmountMillicents += r.receipt.ChargeMillicents()
 		}
 		usage[id] = u
 	}
