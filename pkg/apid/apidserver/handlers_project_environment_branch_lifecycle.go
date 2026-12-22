@@ -174,9 +174,9 @@ func (s *server) extendProjectEnvironmentBranch(w http.ResponseWriter, r *http.R
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid request body", "the body must be a JSON environment branch extend request"))
 		return
 	}
-	ttl, err := api.ParseEnvironmentBranchTTL(req.TTL)
-	if err != nil {
-		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid environment branch TTL", err.Error()))
+	ttl, problem := api.MustLimitsFor(acct.Plan).EnvironmentBranchTTL(req.TTL)
+	if problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	if branch.DataState == state.EnvironmentBranchDataPending {
@@ -208,10 +208,11 @@ func (s *server) moveEnvironmentBranchExpiry(ctx context.Context, extender state
 	if err != nil {
 		return state.ProjectEnvironmentBranch{}, api.ErrCapacity("could not list the branch's database copies")
 	}
+	limits := api.MustLimitsFor(acct.Plan)
 	if clamp {
-		expiresAt = environmentBranchLifetimeEnd(branch, len(copies) > 0, expiresAt)
+		expiresAt = environmentBranchLifetimeEnd(limits, branch, len(copies) > 0, expiresAt)
 	}
-	if problem := environmentBranchLifetimeProblem(branch, len(copies) > 0, expiresAt); problem != nil {
+	if problem := environmentBranchLifetimeProblem(limits, branch, len(copies) > 0, expiresAt); problem != nil {
 		return state.ProjectEnvironmentBranch{}, problem
 	}
 	// The copies move first: a copy that ended before its branch would take
@@ -238,12 +239,8 @@ func (s *server) moveEnvironmentBranchExpiry(ctx context.Context, extender state
 
 // environmentBranchLifetimeEnd is expiresAt, or the end of the branch's
 // longest lifetime when expiresAt is past it.
-func environmentBranchLifetimeEnd(branch state.ProjectEnvironmentBranch, hasCopies bool, expiresAt time.Time) time.Time {
-	longest := api.EnvironmentBranchMaxTTL
-	if hasCopies {
-		longest = api.EnvironmentBranchWithDatabasesMaxLifetime
-	}
-	if end := branch.CreatedAt.Add(longest).Truncate(time.Second); expiresAt.After(end) {
+func environmentBranchLifetimeEnd(limits api.Limits, branch state.ProjectEnvironmentBranch, hasCopies bool, expiresAt time.Time) time.Time {
+	if end := branch.CreatedAt.Add(limits.EnvironmentBranchLifetime(hasCopies)).Truncate(time.Second); expiresAt.After(end) {
 		return end
 	}
 	return expiresAt
@@ -255,14 +252,13 @@ func environmentBranchDataPending(slug string) *api.Problem {
 }
 
 // environmentBranchLifetimeProblem refuses an expiry past the branch's
-// longest lifetime: EnvironmentBranchMaxTTL after its creation, or, with
+// longest lifetime: the plan's maximum after its creation, or, with
 // database copies, EnvironmentBranchWithDatabasesMaxLifetime, which keeps
 // the copies in the plan's PostgreSQL branch allowance.
-func environmentBranchLifetimeProblem(branch state.ProjectEnvironmentBranch, hasCopies bool, expiresAt time.Time) *api.Problem {
-	lifetime := api.EnvironmentBranchMaxTTL
+func environmentBranchLifetimeProblem(limits api.Limits, branch state.ProjectEnvironmentBranch, hasCopies bool, expiresAt time.Time) *api.Problem {
+	lifetime := limits.EnvironmentBranchLifetime(hasCopies)
 	why := ""
 	if hasCopies {
-		lifetime = api.EnvironmentBranchWithDatabasesMaxLifetime
 		why = " A branch with database copies lives at most 7 days, so its copies stay in the plan's PostgreSQL branch allowance."
 	}
 	limit := branch.CreatedAt.Add(lifetime)
@@ -295,7 +291,7 @@ func (s *server) moveEnvironmentBranchCopyExpiry(ctx context.Context, acct state
 		// carried a TTL): the branch's delete removes it either way.
 		return nil
 	case errors.Is(err, managedpostgres.ErrQuotaExceeded):
-		return environmentBranchLifetimeProblem(branch, true, expiresAt)
+		return environmentBranchLifetimeProblem(api.MustLimitsFor(acct.Plan), branch, true, expiresAt)
 	default:
 		if s.log != nil {
 			s.log.Error("environment branch copy expiry could not move", "environment_id", branch.EnvironmentID, "database_id", copy.CopyDatabaseID, "err", err)
@@ -325,8 +321,14 @@ func (s *server) resetProjectEnvironmentBranch(w http.ResponseWriter, r *http.Re
 	// A pull request's branch stays its pull request's: githubd only uses a
 	// branch with the PR's number, and its data follows the previews setting.
 	spec := environmentBranchSpec{parent: branch.ParentSlug, slug: branch.Slug, egress: branch.EgressMode,
-		privateNetworks: branch.PrivateNetworks, ttl: environmentBranchResetTTL(branch), pullRequest: branch.PullRequestNumber}
+		privateNetworks: branch.PrivateNetworks, ttl: environmentBranchResetTTL(api.MustLimitsFor(acct.Plan), branch), pullRequest: branch.PullRequestNumber}
 	if problem := s.environmentBranchEgressProblem(spec.egress, spec.privateNetworks); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	// The reset deletes the branch before it makes it again, so a parent the
+	// plan cannot branch is refused while the old branch still exists.
+	if problem := s.environmentBranchResetDataProblem(r.Context(), acct, project, branch.ParentSlug); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
@@ -376,11 +378,33 @@ func (s *server) resetProjectEnvironmentBranch(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, response)
 }
 
+// environmentBranchResetDataProblem refuses a reset whose parent binds
+// managed data on a plan whose branches carry none: the create would refuse
+// it after the old branch was gone.
+func (s *server) environmentBranchResetDataProblem(ctx context.Context, acct state.Account, project state.Project, parent string) *api.Problem {
+	limits := api.MustLimitsFor(acct.Plan)
+	if limits.EnvironmentBranchDataAllowed {
+		return nil
+	}
+	apps, snapshot, err := s.captureProjectEnvironmentValues(ctx, acct, project, parent)
+	if err != nil {
+		return api.ErrCapacity("could not read the parent environment; the branch was not reset")
+	}
+	plans, err := s.planProjectEnvironmentBindingClonesFor(ctx, acct, apps, snapshot.ValueScopes, false, true)
+	if err != nil {
+		return api.ErrCapacity("could not read the parent environment's data; the branch was not reset")
+	}
+	if len(plans) > 0 {
+		return api.ErrPlanEnvironmentBranchData(limits, parent)
+	}
+	return nil
+}
+
 // environmentBranchResetTTL is the lifetime a reset branch gets: the one it
-// was created with, in whole seconds, inside the TTL range.
-func environmentBranchResetTTL(branch state.ProjectEnvironmentBranch) time.Duration {
+// was created with, in whole seconds, inside the plan's TTL range.
+func environmentBranchResetTTL(limits api.Limits, branch state.ProjectEnvironmentBranch) time.Duration {
 	ttl := branch.ExpiresAt.Sub(branch.CreatedAt).Round(time.Second)
-	return min(max(ttl, api.EnvironmentBranchMinTTL), api.EnvironmentBranchMaxTTL)
+	return min(max(ttl, api.EnvironmentBranchMinTTL), limits.EnvironmentBranchLifetime(false))
 }
 
 // describeUnservedEnvironmentBranchWorkload fills in a workload with no live

@@ -151203,7 +151203,7 @@ components:
           description: Slug of the new environment.
         ttl:
           type: string
-          description: Time to live, a duration such as 24h between 1h and 720h. Defaults to 168h.
+          description: Time to live, a duration such as 24h between 1h and 720h. Defaults to 168h. On the Free plan the maximum and the default are 24h.
         egress:
           type: string
           enum: [live, contained, simulated]

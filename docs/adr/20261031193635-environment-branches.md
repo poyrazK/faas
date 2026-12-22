@@ -670,6 +670,24 @@ or `production` (refused for branches).
   plan). `environment-branches` is a child of `environments`, which is still preview: an
   account sees branches only while both flags are on for it, so the rollout releases
   `environments` to the same plans.
+- *Amendment 2026-12-22 (owner decision): Free gets one short-lived branch.* The beta
+  opens to Free with rules in `pkg/api/limits.go`:
+  - one branch at a time (`EnvironmentBranches` 1), at most 24 hours after its creation
+    (`EnvironmentBranchMaxHours` 24, also Free's default TTL). A reset starts a new 24 hours;
+  - no data (`EnvironmentBranchDataAllowed` false): a parent that binds managed PostgreSQL
+    or object storage is refused with `environment_branch_managed_data_unsupported`, in the creating
+    transaction. A reset checks first, before it deletes the branch, so an account that
+    moved to Free keeps a branch it can no longer make;
+  - pull requests keep app previews (`EnvironmentBranchPRPreviewsAllowed` false), with no
+    reason on the check run, so a pull request never takes the only branch;
+  - no other environments (`ProjectEnvironmentsAllowed` false). Showing branches needs the
+    parent `environments` flag on for Free, which also opens environment creation. Schedd
+    counts `max_concurrency` per environment and environments have no count limit, so
+    without this a Free account could multiply its one instance. Creating or full-cloning
+    one answers `plan_feature_gated`.
+  A Free app and its branch can each run one instance; both are metered against the plan's
+  included GB-hours. This replaces the 2026-12-15 rule that Free has no branches. After the
+  release that carries it, an operator adds `free` to the plan rules of both flags.
 
 ### 9. Slices
 

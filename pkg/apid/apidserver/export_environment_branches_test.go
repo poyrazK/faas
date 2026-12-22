@@ -60,8 +60,8 @@ func EnvironmentBranchDatabaseTTL(branch state.ProjectEnvironmentBranch, point t
 
 // EnvironmentBranchLifetimeProblem refuses an extend past a branch's longest
 // lifetime.
-func EnvironmentBranchLifetimeProblem(branch state.ProjectEnvironmentBranch, hasCopies bool, expiresAt time.Time) *api.Problem {
-	return environmentBranchLifetimeProblem(branch, hasCopies, expiresAt)
+func EnvironmentBranchLifetimeProblem(plan api.Plan, branch state.ProjectEnvironmentBranch, hasCopies bool, expiresAt time.Time) *api.Problem {
+	return environmentBranchLifetimeProblem(api.MustLimitsFor(plan), branch, hasCopies, expiresAt)
 }
 
 // Branch data copies still in progress (environment_branch_data.go).
@@ -96,4 +96,8 @@ func (r *server) DescribeUnservedEnvironmentBranchWorkload(ctx context.Context, 
 // at point.
 func DatabaseCopyRestoreError(cloned, source managedpostgres.Database, point time.Time, err error) error {
 	return projectEnvironmentDatabaseCopyRestoreError(cloned, projectEnvironmentDatabaseCopy{source: source, pointInTime: point}, err)
+}
+
+func (s *server) ResetProjectEnvironmentBranch(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	s.resetProjectEnvironmentBranch(w, r, acct)
 }

@@ -183,6 +183,10 @@ type ProjectEnvironmentBranchCreate struct {
 	// object relay (ADR-20261031193635 slice 6c). apid sets it only behind
 	// api.EnvironmentBranchContainedObjectsEnv.
 	ContainedObjects bool
+	// RefuseManagedData refuses a parent that binds managed PostgreSQL or
+	// object storage (*ProjectEnvironmentCloneManagedBindingsError), for a
+	// plan whose branches carry no data.
+	RefuseManagedData bool
 }
 
 func (r ProjectEnvironmentBranchCreate) validate() error {

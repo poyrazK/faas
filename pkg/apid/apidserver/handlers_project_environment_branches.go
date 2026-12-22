@@ -58,9 +58,9 @@ func (s *server) createProjectEnvironmentBranch(w http.ResponseWriter, r *http.R
 			"slug must be a valid environment slug that differs from production and the parent"))
 		return
 	}
-	ttl, err := api.ParseEnvironmentBranchTTL(req.TTL)
-	if err != nil {
-		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid environment branch TTL", err.Error()))
+	ttl, problem := api.MustLimitsFor(acct.Plan).EnvironmentBranchTTL(req.TTL)
+	if problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	egress := req.Egress
@@ -107,7 +107,7 @@ func (s *server) branchProjectEnvironment(ctx context.Context, store state.Proje
 		ExpiresAt:      time.Now().UTC().Add(spec.ttl), EgressMode: spec.egress, PrivateNetworks: spec.privateNetworks,
 		PullRequestNumber: spec.pullRequest,
 		MaxDepth:          api.EnvironmentBranchMaxDepth, MaxBranches: limits.EnvironmentBranches,
-		ContainedObjects: s.environmentBranchContainedObjectsEnabled,
+		ContainedObjects: s.environmentBranchContainedObjectsEnabled, RefuseManagedData: !limits.EnvironmentBranchDataAllowed,
 	}, limits)
 	if err != nil {
 		return api.ProjectEnvironmentResponse{}, s.environmentBranchCreateProblem(ctx, acct, project, spec.parent, spec.slug, limits, err)
@@ -216,6 +216,8 @@ func (s *server) environmentBranchCreateProblem(ctx context.Context, acct state.
 		return api.NewProblem(http.StatusConflict, api.CodeEnvironmentBranchContainedObjects,
 			"Contained environment branch cannot use object storage",
 			"the parent environment binds object storage, and the bridge object relay contained branches reach their buckets through is switched off. Create the branch with live egress.")
+	case errors.As(err, &managed) && !limits.EnvironmentBranchDataAllowed:
+		return api.ErrPlanEnvironmentBranchData(limits, parent)
 	case errors.As(err, &managed):
 		return api.NewProblem(http.StatusConflict, api.CodeEnvironmentBranchManagedData,
 			"Environment branch cannot copy the parent's managed data",
