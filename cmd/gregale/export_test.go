@@ -3829,3 +3829,4 @@ var HumanControlProblem = humanControlProblem
 
 // PrintSandboxSession exposes the session get text printer.
 var PrintSandboxSession = printSandboxSession
+var PrintSandboxBrowserPage = printSandboxBrowserPage

@@ -794,6 +794,7 @@ func (s *PgStore) CompleteExecution(ctx context.Context, params CompleteExecutio
 		return Execution{}, fmt.Errorf("%w: execution cannot succeed after its deadline", ErrExecutionInvalidTerminal)
 	}
 
+	params.Usage.WallTimeMS = interruptedExecutionWallMS(executionFromSQL(locked), params.Status, params.Usage.WallTimeMS, params.FinishedAt)
 	if err := completeExecutionFilesTx(ctx, tx, executionFromSQL(locked), params); err != nil {
 		return Execution{}, err
 	}
