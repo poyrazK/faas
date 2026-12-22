@@ -23,8 +23,15 @@ import (
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
-// sandboxWarmPrivateMaxPct is the §6 gate.
-const sandboxWarmPrivateMaxPct = 60
+// The §6 gate: a restored session's private memory is at most
+// sandboxWarmPrivateMaxPct of a cold one's, and at least
+// sandboxWarmSharedMinPct of the difference is mapped as Shared_Clean, so the
+// saving is the snapshot's shared pages and not pages swapped out, unmapped
+// or copied per jail.
+const (
+	sandboxWarmPrivateMaxPct = 60
+	sandboxWarmSharedMinPct  = 80
+)
 
 // warmDensitySample is what one live session costs the host.
 type warmDensitySample struct{ private, sharedClean, charge []int64 }
@@ -146,8 +153,11 @@ func TestMetalSandboxWarmSnapshotSharing(t *testing.T) {
 	}{{"idle", coldIdle, warmIdle}, {"worked", coldWorked, warmWorked}} {
 		cold, warm := benchPct(c.cold.private, 50), benchPct(c.warm.private, 50)
 		t.Logf("%s: a restored session's private memory is %d%% of a cold one's", c.name, warm*100/max(cold, 1))
-		if c.name == "idle" && warm*100 > cold*sandboxWarmPrivateMaxPct {
-			t.Errorf("restored sessions hold %d MB private against %d MB cold, above %d%%", warm, cold, sandboxWarmPrivateMaxPct)
+		if warm*100 > cold*sandboxWarmPrivateMaxPct {
+			t.Errorf("%s: restored sessions hold %d MB private against %d MB cold, above %d%%", c.name, warm, cold, sandboxWarmPrivateMaxPct)
+		}
+		if shared := benchPct(c.warm.sharedClean, 50); shared*100 < (cold-warm)*sandboxWarmSharedMinPct {
+			t.Errorf("%s: restored sessions map %d MB Shared_Clean, under %d%% of the %d MB they save", c.name, shared, sandboxWarmSharedMinPct, cold-warm)
 		}
 	}
 }
