@@ -475,6 +475,9 @@ func TestExecutionCoordinatorDeadlineDestroysBeforeDurableSweep(t *testing.T) {
 	if row.Status != api.ExecutionStatusTimedOut || !destroyed.Load() {
 		t.Fatalf("deadline execution = %#v, destroyed=%v", row, destroyed.Load())
 	}
+	if row.Usage.WallTimeMS <= 0 {
+		t.Fatalf("timed-out run recorded wall_time_ms=%d, want the time it ran", row.Usage.WallTimeMS)
+	}
 }
 
 func TestExecutionCoordinatorCancellationRaceOverridesGuestSuccess(t *testing.T) {

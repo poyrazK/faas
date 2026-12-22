@@ -8231,10 +8231,10 @@ const UpstreamAffinityTTL = 30 * time.Second
 //
 // Plans (deployed/concurrent/RAM MB/GB-h):
 //
-//	Free  1 / 1  / 128  / 5
-//	Hobby 5 / 2  / 256  / 50
-//	Pro   25/ 5  / 512  / 250
-//	Scale 100/20 / 1024 / 1500
+//	Free  1 / 1  / 256  / 20
+//	Hobby 5 / 2  / 512  / 200
+//	Pro   25/ 5  / 1024 / 1000
+//	Scale 100/20 / 2048 / 3000
 var planLimits = map[Plan]Limits{
 	PlanFree: {
 		Plan:                      PlanFree,
@@ -13573,6 +13573,10 @@ var (
 	// value "42" would turn Content-Length: 1042 into garbage).
 	SandboxCredentialValueMinBytes = 8
 	SandboxCredentialFieldsMax     = 8
+	// SandboxRegistryCredentialsMax bounds the project registry
+	// credentials one Docker session brokers (ADR-20261207161113 §12);
+	// they count toward SandboxCredentialsMax too.
+	SandboxRegistryCredentialsMax = 5
 	// SandboxCredentialCAValidityDays is how long a session's broker CA is
 	// valid (ADR-20261208174206 §5).
 	SandboxCredentialCAValidityDays = 400
@@ -13722,6 +13726,77 @@ var (
 	SandboxCheckpointsMax       = [4]int{0, 3, 20, 100}
 	SandboxCheckpointCaptureSec = 600
 	SandboxCheckpointUploadSec  = 3600
+	// SandboxToolsMax bounds an account's sandbox tools and
+	// SandboxToolVersionsMax the live (publishing or ready) versions of one
+	// (ADR-20261218142233 §10). A version's checkpoints are not the
+	// account's: they never count toward SandboxCheckpointsMax.
+	SandboxToolsMax        = [4]int{0, 5, 50, 200}
+	SandboxToolVersionsMax = [4]int{0, 5, 20, 50}
+	// SandboxToolExamplesMax bounds a version's examples, each run at
+	// publish. SandboxToolSchemaMaxBytes bounds an input or output schema,
+	// SandboxToolInputMaxBytes one input and SandboxToolOutputMaxBytes one
+	// result. SandboxToolExampleLogMaxBytes is the stderr a failed example
+	// keeps. A version without a timeout_sec runs for
+	// SandboxToolTimeoutDefaultSec, and one not ready within
+	// SandboxToolPublishSec fails. Its examples must fit in that window:
+	// SandboxToolPublishSetupSec is left for the clean boot and the
+	// checkpoints, and each example gets SandboxToolExampleStartSec for its
+	// session's start plus its timeout_sec, so a version's timeout_sec is at
+	// most (SandboxToolPublishSec - SandboxToolPublishSetupSec) / examples
+	// - SandboxToolExampleStartSec (SandboxToolTimeoutMaxSec).
+	SandboxToolExamplesMax        = 5
+	SandboxToolSchemaMaxBytes     = 64 << 10
+	SandboxToolInputMaxBytes      = 256 << 10
+	SandboxToolOutputMaxBytes     = 1 << 20
+	SandboxToolExampleLogMaxBytes = 4 << 10
+	SandboxToolTimeoutDefaultSec  = 60
+	SandboxToolPublishSec         = 1800
+	SandboxToolPublishSetupSec    = 600
+	SandboxToolExampleStartSec    = 60
+	// SandboxToolCallsActiveMax bounds an account's queued and running
+	// sandbox tool calls (ADR-20261218142233 §6); each running call is one
+	// session, which the session limits bound as well. A finished call is
+	// kept SandboxToolCallRetentionDays for its result, then pruned.
+	// SandboxToolCallStartSec bounds the wait for a call's session before
+	// its command's own timeout starts, and SandboxToolCallWaitMaxSec a
+	// request's wait for the result.
+	SandboxToolCallsActiveMax = [4]int{0, 5, 20, 100}
+	// SandboxToolGrantCallsActiveMax bounds the queued and running calls
+	// grantees hold on the owner's account together, below
+	// SandboxToolCallsActiveMax, so grantees can never take every slot and
+	// lock the owner out of its own tools.
+	SandboxToolGrantCallsActiveMax = [4]int{0, 4, 15, 80}
+	SandboxToolCallRetentionDays   = 7
+	SandboxToolCallStartSec        = 300
+	// SandboxToolCallFilesSec bounds the archive of the files a call's
+	// command left under SandboxToolFilesDir.
+	SandboxToolCallFilesSec   = 600
+	SandboxToolCallWaitMaxSec = 60
+	// SandboxToolGrantsMax bounds a tool's live grants to other accounts
+	// and orgs (ADR-20261218142233 §7). A grant's daily call cap is 1 to
+	// SandboxToolGrantCallsPerDayMax, since the owner pays for every call;
+	// it lasts SandboxToolGrantDaysDefault days unless the owner says, at
+	// most SandboxToolGrantDaysMax.
+	SandboxToolGrantsMax           = [4]int{0, 10, 50, 200}
+	SandboxToolGrantCallsPerDayMax = 10_000
+	SandboxToolGrantDaysDefault    = 30
+	SandboxToolGrantDaysMax        = 365
+	// SandboxToolMCPListedMax bounds the sandbox tools the management MCP
+	// lists under their own names (ADR-20261218142233 §7), own tools
+	// before granted ones. Others are still called through
+	// gregale_call_sandbox_tool.
+	SandboxToolMCPListedMax = 50
+	// SandboxToolPriceMaxMillicents bounds the per-call price a publisher
+	// sets on a version or a grant (ADR-20261218142233 §9): US$100 in USD
+	// millicents (100,000 per dollar). Another account owes it per
+	// succeeded call, on the owner's monthly statement for that grantee.
+	SandboxToolPriceMaxMillicents int64 = 10_000_000
+	// A session started from a checkpoint prefers, after the capture's
+	// node, the SandboxCheckpointWarmNodesMax nodes that most recently
+	// started sessions from it within SandboxCheckpointWarmWindowSec: their
+	// node caches likely still hold the capture (ADR-20261218142233 §8).
+	SandboxCheckpointWarmNodesMax  = 3
+	SandboxCheckpointWarmWindowSec = 3600
 	// SandboxNamedVolumesMax bounds an account's named volumes and
 	// SandboxVolumeAttachMax the named volumes one session attaches
 	// (ADR-20261209094558 §2.6). A named volume's size is bounded by
@@ -13835,6 +13910,13 @@ var (
 	// AgentToolCallsPerRunMax is one run's tool-call ceiling over the
 	// capability gateway (ADR-20261027090016 Limits), by plan.
 	AgentToolCallsPerRunMax = [4]int{0, 1_000, 5_000, 20_000}
+
+	// AgentPresetDefaultToolCalls is the tool-call budget of the presets'
+	// default capability policy (ADR-20261027090016 amendment 4 rollout
+	// step 7): a run whose seller set no policy calls its read-only tools
+	// without approval, so the default bounds how many it may make, below
+	// AgentToolCallsPerRunMax. A seller's own policy sets its own budget.
+	AgentPresetDefaultToolCalls = 100
 
 	// AgentRunToolCallIDMaxBytes bounds the gateway's ID of one tool call
 	// that apid admits for a run (ADR-20261027090016 amendment 4), as a
@@ -24065,3 +24147,13 @@ const (
 	AITaskMaxCallsPerTask = 64
 	AITaskOutcomeMaxBytes = 1024
 )
+
+// SandboxToolTimeoutMaxSec is the longest timeout_sec a version with
+// examples examples may have under a plan's command timeout planMaxSec:
+// every example must fit in the publish window (SandboxToolPublishSec).
+func SandboxToolTimeoutMaxSec(planMaxSec, examples int) int {
+	if examples <= 0 {
+		return planMaxSec
+	}
+	return min(planMaxSec, (SandboxToolPublishSec-SandboxToolPublishSetupSec)/examples-SandboxToolExampleStartSec)
+}

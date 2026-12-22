@@ -4635,6 +4635,7 @@ export type { SecretSync } from './SecretSync.js';
 export type { SecretSyncPlan } from './SecretSyncPlan.js';
 export type { SecretSyncResponse } from './SecretSyncResponse.js';
 export type { SecretSyncTarget } from './SecretSyncTarget.js';
+export type { SecretSyncWebhook } from './SecretSyncWebhook.js';
 export type { SecretSyncsResponse } from './SecretSyncsResponse.js';
 export type { SecurityActivityEvent } from './SecurityActivityEvent.js';
 export type { SecurityActivityResponse } from './SecurityActivityResponse.js';

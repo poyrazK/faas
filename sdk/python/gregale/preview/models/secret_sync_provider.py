@@ -1,8 +1,9 @@
 from typing import Literal
 
-SecretSyncProvider = Literal["doppler"]
+SecretSyncProvider = Literal["1password", "doppler"]
 
 SECRET_SYNC_PROVIDER_VALUES: set[SecretSyncProvider] = {
+    "1password",
     "doppler",
 }
 

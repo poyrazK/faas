@@ -23,6 +23,7 @@ type Store interface {
 	state.SecretSyncStore
 	AccountByID(ctx context.Context, id string) (state.Account, error)
 	AppByID(ctx context.Context, id string) (state.App, error)
+	OrgByID(ctx context.Context, id string) (state.Org, error)
 }
 
 // AppSecret is one secret in the target scope: its key and the fingerprint
@@ -80,6 +81,12 @@ type Host interface {
 	// OpenToken opens it. Neither error carries the token.
 	SealToken(ownerID, token string) ([]byte, error)
 	OpenToken(ownerID string, sealed []byte) (string, error)
+	// SealWebhookSecret and OpenWebhookSecret do the same for a sync's
+	// webhook signing secret, under its own namespace.
+	SealWebhookSecret(ownerID, secret string) ([]byte, error)
+	OpenWebhookSecret(ownerID string, sealed []byte) (string, error)
+	// WebhookURL is the public URL the provider calls for one sync.
+	WebhookURL(syncID string) string
 	// Fetch reads the source's pairs with token.
 	Fetch(ctx context.Context, provider, source, token string) ([]secretimport.Pair, error)
 

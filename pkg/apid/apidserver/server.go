@@ -172,6 +172,10 @@ type server struct {
 	// sessions (ADR-20261208174206 §4); nil refuses group credentials. Set
 	// once at startup, after the sandbox handler is built.
 	sandboxGroupSealer atomic.Pointer[sandboxes.GroupCredentialSealer]
+	// sandboxRegistrySealer has secretd seal a project's registry
+	// credentials for Docker sessions (ADR-20261207161113 §12), over the
+	// same connection; nil refuses them.
+	sandboxRegistrySealer atomic.Pointer[sandboxes.RegistryCredentialSealer]
 	// sandboxStorageBilling closes months of paused sandbox storage when
 	// FAAS_SANDBOX_STORAGE_BILLING=record (ADR-20261122132055 §8
 	// amendment 2); nil while off.
@@ -864,6 +868,7 @@ type server struct {
 	executionTasksEnabled        bool
 	executionPipelinesEnabled    bool
 	executionExtendedEnabled     bool
+	executionPythonDataEnabled   bool
 	executionEnvironmentsEnabled bool
 	executionEnvironmentBases    map[api.ExecutionRuntime]string
 	executionFileStorage         artifactstorage.StorageBackend
@@ -4344,6 +4349,24 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandbox-checkpoints/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetCheckpoint)))))
 	mux.HandleFunc("DELETE /v1/sandbox-checkpoints/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteCheckpoint)))))
 	mux.HandleFunc("POST /v1/sandbox-checkpoints/{id}/start", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).StartCheckpoint))))))
+	// Sandbox tools (ADR-20261218142233), dark behind FAAS_SANDBOX_TOOLS.
+	mux.HandleFunc("POST /v1/sandbox-tools", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PublishTool)))))))
+	mux.HandleFunc("GET /v1/sandbox-tools", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListTools)))))
+	mux.HandleFunc("GET /v1/sandbox-tools/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetTool)))))
+	mux.HandleFunc("GET /v1/sandbox-tools/{name}/versions/{n}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetToolVersion)))))
+	mux.HandleFunc("DELETE /v1/sandbox-tools/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteTool)))))
+	mux.HandleFunc("DELETE /v1/sandbox-tools/{name}/versions/{n}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteToolVersion)))))
+	mux.HandleFunc("POST /v1/sandbox-tools/{name}/calls", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).CallTool))))))
+	mux.HandleFunc("GET /v1/sandbox-tools/{name}/calls/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetToolCall)))))
+	mux.HandleFunc("GET /v1/sandbox-tool-statements", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListToolStatements)))))
+	mux.HandleFunc("POST /v1/sandbox-tool-statements/finalize", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).FinalizeToolStatements))))))
+	mux.HandleFunc("GET /v1/sandbox-tool-statements/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetToolStatement)))))
+	mux.HandleFunc("POST /v1/sandbox-tool-statements/{id}/invoice", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).InvoiceToolStatement))))))
+	mux.HandleFunc("PUT /v1/sandbox-tools/{name}/price", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).SetToolPrice))))))
+	mux.HandleFunc("POST /v1/sandbox-tools/{name}/grants", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).GrantTool))))))
+	mux.HandleFunc("GET /v1/sandbox-tools/{name}/grants", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListToolGrants)))))
+	mux.HandleFunc("DELETE /v1/sandbox-tools/{name}/grants/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).RevokeToolGrant)))))
+	mux.HandleFunc("GET /v1/sandbox-tools-granted", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListGrantedTools)))))
 	mux.HandleFunc("POST /v1/sandbox-volumes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateVolume)))))))
 	mux.HandleFunc("GET /v1/sandbox-volumes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListVolumes)))))
 	mux.HandleFunc("GET /v1/sandbox-volumes/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetVolume)))))
@@ -8268,6 +8291,15 @@ func (s *server) WithExtendedExecutionsEnabled(enabled bool) *server {
 	s.executionExtendedEnabled = enabled
 	return s
 }
+
+// WithPythonDataProfileEnabled offers the python-data-v1 profile. Compute
+// nodes must stage its base image and pin its artifacts first: without them
+// every such run fails before it starts (ADR-171 amendment 8).
+func (s *server) WithPythonDataProfileEnabled(enabled bool) *server {
+	s.executionPythonDataEnabled = enabled
+	return s
+}
+
 func (s *server) WithExecutionEnvironments(enabled bool, bases map[api.ExecutionRuntime]string) *server {
 	s.executionEnvironmentsEnabled = enabled
 	s.executionEnvironmentBases = bases

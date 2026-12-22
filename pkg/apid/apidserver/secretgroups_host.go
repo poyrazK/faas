@@ -61,6 +61,13 @@ func (h secretGroupsHost) SyncedKeyProblem(ctx context.Context, ownerID, name, k
 
 var _ secretgroups.SyncedKeyGuard = secretGroupsHost{}
 
+// SyncedKeys names the group's synced keys for synced_by.
+func (h secretGroupsHost) SyncedKeys(ctx context.Context, groupID string) map[string]string {
+	return h.s.secretSyncedTargetKeys(ctx, state.SecretSyncGroupTarget(groupID))
+}
+
+var _ secretgroups.SyncedKeyLister = secretGroupsHost{}
+
 // registerSecretGroupRoutes mounts the personal and organization secret group
 // routes; secretgroups.Access resolves the owner for both.
 func (s *server) registerSecretGroupRoutes(mux *http.ServeMux) {

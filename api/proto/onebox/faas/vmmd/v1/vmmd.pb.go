@@ -16013,6 +16013,10 @@ type RunSandboxStart struct {
 	// up to the plan's budget; vmmd puts both in gregale-browser's start
 	// command.
 	BrowserCaptureBodies bool `protobuf:"varint,37,opt,name=browser_capture_bodies,json=browserCaptureBodies,proto3" json:"browser_capture_bodies,omitempty"`
+	// ADR-20261128180713 §4: the browser's agents may type into payment
+	// providers' frames; vmmd puts GREGALE_BROWSER_PAYMENT_FRAMES=1 in
+	// gregale-browser's start command, which act asks for it.
+	BrowserPaymentFrames bool `protobuf:"varint,50,opt,name=browser_payment_frames,json=browserPaymentFrames,proto3" json:"browser_payment_frames,omitempty"`
 	// ADR-20261206152828 §2: how the browser answers its pages' JavaScript
 	// dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in
 	// gregale-browser's start command.
@@ -16045,8 +16049,12 @@ type RunSandboxStart struct {
 	// dedicated sessions only once FAAS_SANDBOX_DEDICATED_EGRESS is on, after
 	// the runtime release).
 	DedicatedEgressIp string `protobuf:"bytes,48,opt,name=dedicated_egress_ip,json=dedicatedEgressIp,proto3" json:"dedicated_egress_ip,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// disk_only: with session_capture and forked_from, boot the capture's
+	// drive1 cold without restoring its memory (ADR-20261218142233 §5). A
+	// vmmd from before it restores the memory; the booted method tells.
+	DiskOnly      bool `protobuf:"varint,49,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunSandboxStart) Reset() {
@@ -16338,6 +16346,13 @@ func (x *RunSandboxStart) GetBrowserCaptureBodies() bool {
 	return false
 }
 
+func (x *RunSandboxStart) GetBrowserPaymentFrames() bool {
+	if x != nil {
+		return x.BrowserPaymentFrames
+	}
+	return false
+}
+
 func (x *RunSandboxStart) GetBrowserDialogs() string {
 	if x != nil {
 		return x.BrowserDialogs
@@ -16385,6 +16400,13 @@ func (x *RunSandboxStart) GetDedicatedEgressIp() string {
 		return x.DedicatedEgressIp
 	}
 	return ""
+}
+
+func (x *RunSandboxStart) GetDiskOnly() bool {
+	if x != nil {
+		return x.DiskOnly
+	}
+	return false
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -29740,7 +29762,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xd4\x0e\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xa7\x0f\n" +
 	"\x0fRunSandboxStart\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -29787,14 +29809,16 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x13egress_proxy_sealed\x18\" \x01(\fR\x11egressProxySealed\x12=\n" +
 	"\x06locale\x18# \x01(\v2%.onebox.faas.vmmd.v1.RunSandboxLocaleR\x06locale\x12=\n" +
 	"\x06device\x18$ \x01(\v2%.onebox.faas.vmmd.v1.RunSandboxDeviceR\x06device\x124\n" +
-	"\x16browser_capture_bodies\x18% \x01(\bR\x14browserCaptureBodies\x12'\n" +
+	"\x16browser_capture_bodies\x18% \x01(\bR\x14browserCaptureBodies\x124\n" +
+	"\x16browser_payment_frames\x182 \x01(\bR\x14browserPaymentFrames\x12'\n" +
 	"\x0fbrowser_dialogs\x18& \x01(\tR\x0ebrowserDialogs\x12-\n" +
 	"\x12credentials_sealed\x18- \x01(\fR\x11credentialsSealed\x12'\n" +
 	"\x0fcredentials_set\x18. \x01(\tR\x0ecredentialsSet\x12\x16\n" +
 	"\x06docker\x18' \x01(\bR\x06docker\x12O\n" +
 	"\rnamed_volumes\x18( \x03(\v2*.onebox.faas.vmmd.v1.RunSandboxNamedVolumeR\fnamedVolumes\x122\n" +
 	"\x15browser_request_rules\x18/ \x01(\fR\x13browserRequestRules\x12.\n" +
-	"\x13dedicated_egress_ip\x180 \x01(\tR\x11dedicatedEgressIp\"\xcb\x01\n" +
+	"\x13dedicated_egress_ip\x180 \x01(\tR\x11dedicatedEgressIp\x12\x1b\n" +
+	"\tdisk_only\x181 \x01(\bR\bdiskOnly\"\xcb\x01\n" +
 	"\x15RunSandboxNamedVolume\x12\x1b\n" +
 	"\tvolume_id\x18\x01 \x01(\tR\bvolumeId\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1d\n" +

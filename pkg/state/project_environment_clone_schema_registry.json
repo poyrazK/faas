@@ -21036,6 +21036,19 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_registry_credential_seal_audit",
+    "columns": [
+      "account_id",
+      "created_by",
+      "credential_set",
+      "id",
+      "project_id",
+      "registry",
+      "sealed_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_running_billing_notices",
     "columns": [
       "account_id",
@@ -21348,11 +21361,14 @@
       "browser",
       "browser_capture_bodies",
       "browser_dialogs",
+      "browser_payment_frames",
       "browser_profile_id",
       "browser_profile_mode",
       "browser_request_rules",
       "browser_request_rules_applied",
       "browser_request_rules_revision",
+      "checkpoint_disk_only",
+      "checkpoint_disk_only_booted",
       "checkpoint_id",
       "checkpoint_requested_at",
       "close_reason_code",
@@ -21523,6 +21539,7 @@
       "ready_at",
       "source_session_id",
       "state",
+      "tool_version_id",
       "updated_at",
       "vcpu",
       "volume_gb"
@@ -21539,6 +21556,130 @@
       "position",
       "version_id",
       "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tools",
+    "columns": [
+      "account_id",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_calls",
+    "columns": [
+      "account_id",
+      "caller_account_id",
+      "created_at",
+      "error_code",
+      "error_message",
+      "exit_code",
+      "files",
+      "finished_at",
+      "grant_id",
+      "id",
+      "idempotency_key",
+      "input",
+      "lease_token",
+      "lease_until",
+      "next_at",
+      "output",
+      "price_millicents",
+      "progress",
+      "started_at",
+      "state",
+      "stderr_tail",
+      "tool_id",
+      "updated_at",
+      "version_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_charges",
+    "columns": [
+      "account_id",
+      "calls",
+      "grantee_id",
+      "grantee_kind",
+      "grantee_label",
+      "period_start",
+      "price_millicents",
+      "tool_name",
+      "updated_at",
+      "version_n"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_grants",
+    "columns": [
+      "account_id",
+      "calls_per_day",
+      "created_at",
+      "expires_at",
+      "grantee_id",
+      "grantee_kind",
+      "grantee_label",
+      "id",
+      "max_version",
+      "min_version",
+      "price_millicents",
+      "revoked_at",
+      "tool_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_statements",
+    "columns": [
+      "account_id",
+      "currency",
+      "finalized_at",
+      "grantee_id",
+      "grantee_kind",
+      "grantee_label",
+      "handoff_invoice_id",
+      "id",
+      "lines",
+      "period_start",
+      "total_millicents"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_versions",
+    "columns": [
+      "account_id",
+      "command",
+      "created_at",
+      "deleted_at",
+      "description",
+      "error_code",
+      "error_message",
+      "examples",
+      "id",
+      "input_schema",
+      "lease_token",
+      "lease_until",
+      "n",
+      "next_at",
+      "output_schema",
+      "price_millicents",
+      "progress",
+      "ready_at",
+      "source_session_id",
+      "state",
+      "step",
+      "timeout_sec",
+      "tool_id",
+      "updated_at"
     ],
     "kind": "operational"
   },
@@ -23913,6 +24054,7 @@
       "created_at",
       "created_by",
       "failing_since",
+      "failure_notified_at",
       "id",
       "interval_seconds",
       "key_prefix",

@@ -51,6 +51,11 @@ Environment=FAAS_SANDBOX_BROWSER_LIVE=1
 # (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md).
 Environment=FAAS_SANDBOX_CHECKPOINTS=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_checkpoints | default(false) | bool) and (faas_sandbox_tools | default(false) | bool) %}
+# ADR-20261218142233: sandbox tools, versions of which are checkpoints
+# (docs/runbooks/SandboxToolsSwitchOn.md).
+Environment=FAAS_SANDBOX_TOOLS=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_named_volumes | default(false) | bool) %}
 # ADR-20261209094558 §2: named sandbox volumes.
 Environment=FAAS_SANDBOX_NAMED_VOLUMES=1
@@ -83,6 +88,8 @@ Environment=FAAS_SANDBOX_JOB_QUEUE={{ '1' if ((faas_sandbox_job_steps | default(
 Environment=FAAS_SANDBOX_JOB_PIPELINES={{ '1' if ((faas_sandbox_job_steps | default(false) | bool) and (faas_sandbox_job_pipeline_workers | default(false) | bool)) else '0' }}
 # Sandbox job secret references (faas_sandbox_job_secrets); independent of steps.
 Environment=FAAS_SANDBOX_JOB_SECRETS={{ '1' if (faas_sandbox_job_secrets | default(false) | bool) else '0' }}
+# Template-backed sandbox jobs (faas_sandbox_job_templates).
+Environment=FAAS_SANDBOX_JOB_TEMPLATES={{ '1' if (faas_sandbox_job_templates | default(false) | bool) else '0' }}
 {% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_code_interpreter | default(false) | bool) %}
 # ADR-20261027090013 step 14: preset code-interpreter boots this image

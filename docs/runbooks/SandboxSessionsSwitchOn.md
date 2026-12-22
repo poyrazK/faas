@@ -493,6 +493,33 @@ also drain the jobs that carry bindings
 (`SELECT count(*) FROM sandbox_jobs WHERE request ? 'secret_bindings' AND state NOT IN ('succeeded', 'failed', 'cancelled')`
 reaches 0) and delete their reports or let them expire.
 
+## 12. Template-backed sandbox jobs
+
+`gregale sandbox job run --template NAME` (API `template`) boots the job in
+a sandbox template's newest ready build, pinned at admission, instead of the
+default image (ADR-20261206154100,
+[release compatibility](../release-compatibility.md#template-backed-sandbox-jobs)).
+`faas_sandbox_job_templates` in `group_vars/control_plane/sandbox_sessions.yml`
+renders apid's `FAAS_SANDBOX_JOB_TEMPLATES`. With it off a template job is
+refused with `sandbox_unsupported` (`template:`).
+
+Before turning it on: every sandbox agentd and schedd replica runs rc.415 or
+later (the pinned build shipped with #8561), and template sessions work:
+`gregale sandbox template publish DIR` reaches `ready`, and
+`gregale sandbox session create --template NAME` boots it.
+
+Verify: `systemctl show faas-apid -p Environment` shows
+`FAAS_SANDBOX_JOB_TEMPLATES=1`; `gregale sandbox job run --template NAME
+--source DIR -- CMD` succeeds and `gregale sandbox job get ID --json` shows
+`template` and `template_build_id`. The `TestSandboxJobs` journey's
+`template` step does this with a template it publishes and deletes.
+
+Off: set `faas_sandbox_job_templates: false` and converge; new template
+jobs are refused. Before rolling agentd or schedd back, also let the
+template jobs already admitted finish
+(`SELECT count(*) FROM sandbox_jobs WHERE request->>'template' <> '' AND state NOT IN ('succeeded', 'failed', 'cancelled')`
+reaches 0).
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions
@@ -506,6 +533,8 @@ to refuse new placements.
 - **Public TCP ports:** need tcpd on the edge (`faas_sandbox_tcpd_enabled`).
 - **Checkpoints and named volumes:** see
   [SandboxCheckpointsVolumesSwitchOn](SandboxCheckpointsVolumesSwitchOn.md).
+- **Sandbox tools** (sessions published as tools; need checkpoints): see
+  [SandboxToolsSwitchOn](SandboxToolsSwitchOn.md).
 - **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
   `faas_sandbox_ubuntu` in `group_vars/control_plane/sandbox_presets.yml`):
   each renders its digest-pinned image into apid's `zz-faas-environment.conf`

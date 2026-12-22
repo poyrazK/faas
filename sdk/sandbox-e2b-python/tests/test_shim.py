@@ -486,6 +486,12 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(self.fake.created["capture_bodies"], True)
         with self.assertRaises(InvalidArgumentException):
             Sandbox.create("base", capture_bodies=True, **self.opts)
+        # adr: 20261128180713 §4
+        Sandbox.create("base", network="web", browser=True, allow_payment_frames=True, **self.opts)
+        self.assertEqual(self.fake.created["allow_payment_frames"], True)
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", allow_payment_frames=True, **self.opts)
+        sbx = Sandbox.create("base", network="web", browser=True, capture_bodies=True, **self.opts)
         page = {"entries": [{"seq": 4, "state": "done", "method": "GET", "url": "https://a.test/"}], "next_after": 4, "dropped": 0, "pending": 0}
         self.fake.action_results = {
             1: {"exit_code": 0, "result": page},

@@ -281,3 +281,37 @@ that node's vmmd boots.
 4. **Unchanged.** vmmd's backing check at capture and restore still guards
    every template (ADR-510); this changes only which identity schedd asks for.
    Environment and non-standard-profile Runs keep their own pins.
+
+## Amendment 8 (2026-12-22): node concurrency, billing interrupted runs, unavailable profiles
+
+An end-to-end test of production (rc.416, 2026-12-21) found three gaps that
+the journeys did not cover:
+
+- Each compute node ran one code run at a time: schedd's worker pool defaults
+  to 1 and nothing set it. Two nodes gave every customer together two slots,
+  while Scale is offered 20 concurrent runs. Six 3 s runs submitted together
+  queued for 0.2, 3.5 and 6.8 s, and runs with a 4 s timeout expired queued.
+- Timed-out runs and runs cancelled while running recorded 0 ms, so they were
+  not billed, against amendment 1. The guest reports usage only when it ends
+  by itself.
+- `GET /v1/executions/capabilities` offered `python-data-v1`, but no node
+  stages its base, so every such run failed with `restore_failed`.
+
+**Decision.**
+
+1. **Concurrency.** `faas_code_runs_concurrency` (default 16) sets each
+   node's workers, 32 across two nodes. Idle workers take turns polling the
+   queue, so the pool size does not multiply the database's idle query rate.
+2. **Admission.** A run reserves its memory plus the VM overhead, its vCPUs
+   and its CPU quota in the node ledger (`KindExecution`) from before restore
+   until teardown, so invariant 2 covers code runs. They have no `instances`
+   row, so measured admission (ADR-909) charges the full reservation. A run
+   whose node has no memory free waits for it until its deadline.
+3. **Billing.** A run ended by its deadline or a cancellation bills from its
+   start until the deadline, the cancellation request or its last lease,
+   whichever came first. The time between a cancellation request and teardown
+   is not billed. A run whose scheduler died (`lease_expired`) bills nothing.
+4. **Profile.** `python-data-v1` is offered and admitted only with
+   `FAAS_EXECUTION_PYTHON_DATA_V1_ENABLED=1` on apid. Requests for it, for the
+   extended class and for custom environments answer 501 `not_implemented`
+   while each is off, instead of failing later or reporting full capacity.

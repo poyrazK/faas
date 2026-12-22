@@ -4639,6 +4639,7 @@ export type { SecretSyncPlan } from './models/SecretSyncPlan.js';
 export type { SecretSyncResponse } from './models/SecretSyncResponse.js';
 export type { SecretSyncsResponse } from './models/SecretSyncsResponse.js';
 export type { SecretSyncTarget } from './models/SecretSyncTarget.js';
+export type { SecretSyncWebhook } from './models/SecretSyncWebhook.js';
 export type { SecurityActivityEvent } from './models/SecurityActivityEvent.js';
 export type { SecurityActivityResponse } from './models/SecurityActivityResponse.js';
 export type { SecurityQuarantineRecoveryRequest } from './models/SecurityQuarantineRecoveryRequest.js';
