@@ -211,10 +211,28 @@ page whose state never echoes it (`credential_set_on_page`), the app receiving
 `Gregale-Credential-github-token`, proved by a hash the patched starter reports
 (`tool_sees_credential`), and the field removed (`credential_removed`)), a
 revoked customer refused (`revoked_customer_refused`) and unpublishing
-(`listing_unpublished`). Not covered: paid plans, card checkout and upgrades
-(need a connected Stripe test account), the URL elicitation form of the plan
+(`listing_unpublished`). Not covered: paid plans and cards (see
+`TestPaidAPISeller`), the URL elicitation form of the plan
 refusal, fetch-mode credential tickets, oauth-proxy sign-in through Gregale
 Auth, and the management MCP tool for seller stats.
+
+Selling for money (API monetization) is not a GA row. `TestPaidAPISeller`
+(full tier) skips without `GREGALE_E2E_STRIPE_TEST_KEY` or the
+`api_monetization` flag, and refuses a live key. In that Stripe test account it
+covers: connecting with `--collection charge` (`stripe_connected`), two paid
+plans on the sign-up form (`paid_plans_offered`), sign-up handing off to
+Checkout with no key before a card is saved (`signup_needs_a_card`), a customer
+with a card (`customer_with_a_card`), metered calls (`customer_calls`), the
+customer moving to the bigger plan (`customer_upgrades`), each call priced at
+its plan (`usage_priced`), the statement charged to the card for the exact
+amount (`customer_charged`), the paid invoice read with the customer's key
+(`customer_sees_paid_invoice`), billing the period again
+(`not_billed_twice`), the Stripe customer portal (`customer_portal_opens`), a
+refund made in Stripe (`refund_reaches_customer`) and the customer closing the
+account (`customer_closes_account`). Completing the hosted Checkout needs a
+person and `GREGALE_E2E_STRIPE_CHECKOUT_WAIT`. Not covered: declined cards and
+overdue holds, monthly billing runs, taxes, credit packs (live mode only) and
+the card upgrade link of a free OAuth customer.
 
 Consumer teams (ADR-20261209184216) are not a GA row. `TestConsumerTeams`
 (full tier) skips without the `api_monetization` or `api_consumer_teams`

@@ -404,6 +404,23 @@ target, named by a full-access API key:
   subscription renewing on its plan; a run that stops halfway keeps the
   subscription in its cleanup.
 
+### Selling for money
+
+`TestPaidAPISeller` sells an API on the suite's main account and moves test
+money in a Stripe account you own:
+
+- `GREGALE_E2E_STRIPE_TEST_KEY`: a Stripe test-mode key (`sk_test_` or
+  `rk_test_`; a live key is refused). A restricted key needs write access to
+  Customers, Checkout Sessions, PaymentMethods, Invoices, Refunds and the
+  Customer portal, and read access to SetupIntents and PaymentIntents.
+- `GREGALE_E2E_STRIPE_CHECKOUT_WAIT=15m`: wait for a person to save a test
+  card on the hosted Checkout the journey logs. Without it the journey saves
+  the card through Stripe's API and creates the consumer itself.
+
+A Gregale account has one Stripe connection. The journey fails rather than
+replace one that exists, and disconnects its own when it ends. Its Stripe
+customer, invoice and refund stay in the test account.
+
 ## Known bugs, history and trends
 
 - `known_failures.json` lists steps that fail on a known platform bug. Such a
