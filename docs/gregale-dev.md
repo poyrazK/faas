@@ -477,6 +477,7 @@ gregale dev --env-file .env.dev # opt in to syncing local config as secrets
 gregale dev --service-override-file .env.services.local # opt in to service URL overrides
 gregale dev --postgres         # provision an isolated database and inject DATABASE_URL
 gregale dev --postgres --postgres-region eu-central-1 # choose database placement
+gregale dev --postgres-from orders # start the database as a copy of orders
 gregale dev --postgres --postgres-seed "npm run seed" # seed a new database once
 gregale dev --postgres --postgres-seed "npm run seed" --reseed # run the seed again
 gregale dev --once --json      # emit mode and edit-to-live NDJSON records
@@ -656,6 +657,51 @@ already has a `DATABASE_URL` or `MIGRATION_DATABASE_URL` secret, for example
 from an earlier `--env-file` run: remove it with
 `gregale env unset --app <dev app> <KEY>` and start again. New developer databases use the default PostgreSQL major
 (17); one created earlier keeps its major.
+
+#### Start from a copy of a real database
+
+`--postgres-from orders` (or `dev.postgres_from`) starts the developer database
+as a copy of the managed database `orders` instead of an empty one, with its
+schema and rows. It implies `--postgres`, and the bindings, seed and cleanup
+work the same. This is a preview capability
+([ADR-20261222125255](adr/20261222125255-dev-session-database-copies.md)).
+
+The database's own setting decides whether it may be copied, and how, the same
+setting [PR preview databases](preview-databases.md) use:
+
+```sh
+gregale postgres previews set orders copy                               # a full copy
+gregale postgres previews set orders masked --policy preview-policy.json # only what the policy keeps
+gregale dev --postgres-from orders
+```
+
+With `off` or `empty`, `gregale dev` stops with
+`dev_postgres_copy_not_allowed`. A full copy holds the real rows, so anyone who
+can run code in the developer environment can read them; prefer `masked` when
+the database holds personal data.
+
+- The copy is taken once, when the environment gets it, and the CLI prints the
+  time it was taken. Your changes to it never reach `orders`, and later changes
+  to `orders` never reach it. For a fresh copy, run `gregale dev --stop` and
+  start again.
+- An environment that already has an empty database, or a copy of another one,
+  keeps it: `--postgres-from` then stops with `dev_postgres_source_conflict`
+  until you run `gregale dev --stop`.
+- Copies do not count toward your plan's database limit. You can have one per
+  developer environment. They share the platform's preview database capacity
+  and the 80% compute hold described in
+  [Limits and capacity](preview-databases.md#limits-and-capacity).
+- A copy lives in its source's region, so `--postgres-region` cannot be combined
+  with it. With `--all`, set `dev.postgres_from` in each app's `gregale.yaml`.
+  `gregale dev --local --offline` always starts an empty local database.
+- Deleting `orders` deletes its copies. Databases owned by an organization
+  cannot be copied yet.
+
+If the copy is not ready after five minutes, `gregale dev` stops before the
+first sync, so a release command never runs against a missing database; run the
+same command again to keep waiting.
+
+#### Seed the database
 
 `--postgres-seed` (or `dev.postgres_seed`) loads development data into that
 database. The CLI never receives database credentials, so the command runs
@@ -1042,7 +1088,7 @@ databases and buckets; `--yes` skips the question. With
 
 `--once`, `--stop`, `--no-logs`, `--open`, `--postgres`, `--postgres-region`,
 and `--ttl` apply to every app. `--name`, `--env-file`,
-`--service-override-file`, `--postgres-seed`, and `--reseed` are rejected with
+`--service-override-file`, `--postgres-from`, `--postgres-seed`, and `--reseed` are rejected with
 `--all`; put per-app values in each app's own `gregale.yaml` `dev:` block, which
 its loop reads from its source root. Before creating anything, the CLI checks the account's developer
 environment budget: an app whose environment already exists reuses its slot,

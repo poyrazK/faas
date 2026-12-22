@@ -1,6 +1,6 @@
 # ADR-20261222125255: Developer sessions start from a copy of a managed database
 
-- **Status:** proposed
+- **Status:** accepted (owner 2026-12-22)
 - **Date:** 2026-12-22
 - **Scope:** `cmd/gregale` (`dev --postgres-from`), apid (`/v1/dev/sessions`, `pkg/apid/previewdb`), `pkg/managedpostgres`, one migration
 - **Amends:** ADR-20261102123523 (PR preview databases), ADR-20261203140817 (local Postgres logins)

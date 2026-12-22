@@ -297,7 +297,7 @@ func runDevWatchLoop(ctx context.Context, sourceDir string, previous [sha256.Siz
 	}
 }
 
-const devUsage = "usage: gregale dev [--path DIR] [--all] [--name PROJECT] [--env-file PATH] [--service-override-file PATH] [--bucket NAME] [--once|--stop] [--no-logs] [--open] [--postgres [--postgres-region REGION] [--postgres-seed CMD [--reseed]]] [--ttl DURATION] [--debug [--debug-port N]] [--watch [--watch-command CMD]] [--go-command NAME]"
+const devUsage = "usage: gregale dev [--path DIR] [--all] [--name PROJECT] [--env-file PATH] [--service-override-file PATH] [--bucket NAME] [--once|--stop] [--no-logs] [--open] [--postgres [--postgres-region REGION | --postgres-from DATABASE] [--postgres-seed CMD [--reseed]]] [--ttl DURATION] [--debug [--debug-port N]] [--watch [--watch-command CMD]] [--go-command NAME]"
 
 // cmdDev provides the preview-like inner loop for local source: reserve one
 // stable remote environment, upload the dirty working tree, then redeploy when
@@ -349,6 +349,7 @@ func cmdDev(args []string) int {
 	withPostgres := fs.Bool("postgres", false, "provision an isolated PostgreSQL database and inject DATABASE_URL")
 	postgresRegion := fs.String("postgres-region", "", "managed PostgreSQL region (default: platform default)")
 	ttl := fs.String("ttl", "", "keep the environment this long after the latest sync, e.g. 72h (default 24h; plan maximum applies)")
+	postgresFrom := fs.String("postgres-from", "", "start the developer database as a copy of this managed database (implies --postgres)")
 	postgresSeed := fs.String("postgres-seed", "", "shell command run once in the developer app after its database is ready")
 	reseed := fs.Bool("reseed", false, "run the --postgres-seed command again even if this database was already seeded")
 	debug := fs.Bool("debug", false, "start the Node.js inspector and expose it on a local port (ADR-741)")
@@ -404,6 +405,9 @@ func cmdDev(args []string) int {
 	if *stop && (*postgresSeed != "" || *reseed) {
 		return printErr("Invalid flags", fmt.Errorf("--postgres-seed and --reseed cannot be combined with --stop"))
 	}
+	if *stop && *postgresFrom != "" {
+		return printErr("Invalid flags", fmt.Errorf("--postgres-from cannot be combined with --stop"))
+	}
 	if *stop && (*debug || explicitFlags["debug-port"]) {
 		return printErr("Invalid flags", fmt.Errorf("--debug cannot be combined with --stop"))
 	}
@@ -454,6 +458,9 @@ func cmdDev(args []string) int {
 	debugFromManifest := false
 	if !*stop {
 		applyDevManifestDefaults(manifest, explicitFlags, sourceDir, envFile, serviceOverrideFile, withPostgres, postgresRegion, ttl)
+		if err := resolveDevPostgresFrom(manifest, explicitFlags, postgresFrom, withPostgres, postgresRegion); err != nil {
+			return printErr("Invalid flags", err)
+		}
 		applyDevSeedManifestDefault(manifest, explicitFlags, postgresSeed)
 		debugFromManifest = applyDevDebugManifestDefault(manifest, explicitFlags, debug, debugPort)
 	}
@@ -594,6 +601,11 @@ func cmdDev(args []string) int {
 		return 0
 	}
 
+	postgresSource, err := resolveDevPostgresSource(client, *postgresFrom)
+	if err != nil {
+		return printErr("Invalid --postgres-from", err)
+	}
+
 	// A Compose project gets a data-only session (ADR-20261203140817).
 	if group == "" && (*withPostgres || len(buckets) > 0) && devComposeApplies(sourceDir) {
 		if err := devComposeDataOnlyConflicts(*debug, *watch, *watchCommand, *goCommand, *postgresSeed, *once, envFilePath, serviceOverrideFilePath); err != nil {
@@ -603,7 +615,7 @@ func cmdDev(args []string) int {
 		if *withPostgres {
 			req.Postgres = &api.DevPostgresRequest{Region: *postgresRegion}
 		}
-		return runDevComposeDataOnlySession(client, project, sourceDir, req)
+		return runDevComposeDataOnlySession(client, project, sourceDir, withDevPostgresSource(req, postgresSource))
 	}
 	config, err := resolveDevSourceConfig(sourceDir)
 	if err != nil {
@@ -636,7 +648,7 @@ func cmdDev(args []string) int {
 	if err != nil {
 		return printErr("Invalid --watch", err)
 	}
-	session, devMode, err := upsertDevSessionWithMode(client, project, withDevGoCommand(config.sessionRequest(workspaceID, *withPostgres, *postgresRegion, lease, devMode.watch(), buckets...), *goCommand), devMode)
+	session, devMode, err := upsertDevSessionWithMode(client, project, withDevGoCommand(withDevPostgresSource(config.sessionRequest(workspaceID, *withPostgres, *postgresRegion, lease, devMode.watch(), buckets...), postgresSource), *goCommand), devMode)
 	if err != nil {
 		return printErr("Could not create developer environment", err)
 	}
@@ -673,6 +685,9 @@ func cmdDev(args []string) int {
 		PrintProgress(osStdout, "lease %s after the latest sync (expires %s unless renewed)", formatDevLease(lease), session.ExpiresAt.UTC().Format("2006-01-02 15:04 MST"))
 		if session.Postgres != nil {
 			PrintProgress(osStdout, "PostgreSQL: %s (%s); %s is injected when the binding is ready", session.Postgres.Name, session.Postgres.BindingState, session.Postgres.EnvironmentKey)
+			if session.Postgres.CopiedAt != nil {
+				PrintProgress(osStdout, "PostgreSQL: a copy as of %s; changes to it never reach the source", session.Postgres.CopiedAt.UTC().Format("2006-01-02 15:04 MST"))
+			}
 		}
 		for _, bucket := range session.Buckets {
 			PrintProgress(osStdout, "Bucket: %s (%s); binding %s under %s", bucket.Bucket.Name, bucket.Bucket.State, bucket.Binding.Credential.Permission, bucket.Binding.Prefix)
@@ -693,7 +708,7 @@ func cmdDev(args []string) int {
 		// the lease so the janitor never tears it (and its database) down
 		// under a running `gregale dev`. Ctrl-C stops the renewals.
 		go renewDevSessionWhileWatching(ctx, devLeaseHeartbeat, func() error {
-			_, err := upsertDevSession(client, project, withDevGoCommand(config.sessionRequest(workspaceID, *withPostgres, *postgresRegion, lease, devWatch, buckets...), *goCommand))
+			_, err := upsertDevSession(client, project, withDevGoCommand(withDevPostgresSource(config.sessionRequest(workspaceID, *withPostgres, *postgresRegion, lease, devWatch, buckets...), postgresSource), *goCommand))
 			return err
 		})
 	}
@@ -709,6 +724,9 @@ func cmdDev(args []string) int {
 			return printErr("Developer PostgreSQL is not ready", waitErr)
 		}
 		session.Postgres = waited.Postgres
+		if err := devPostgresCopyPending(session.Postgres, *postgresFrom); err != nil {
+			return printErr("Developer PostgreSQL is not ready", err)
+		}
 		if session.Postgres != nil && session.Postgres.BindingState != "ready" {
 			PrintWarn(osStderr, "PostgreSQL %s is still %s; a release command that runs before it is ready fails, and the next sync retries it", session.Postgres.Name, session.Postgres.BindingState)
 		}
@@ -954,7 +972,7 @@ func cmdDev(args []string) int {
 			if err != nil {
 				return err
 			}
-			refreshed, refreshErr := upsertDevSession(client, project, withDevGoCommand(config.sessionRequest(workspaceID, *withPostgres, *postgresRegion, lease, devWatch, requests...), *goCommand))
+			refreshed, refreshErr := upsertDevSession(client, project, withDevGoCommand(withDevPostgresSource(config.sessionRequest(workspaceID, *withPostgres, *postgresRegion, lease, devWatch, requests...), postgresSource), *goCommand))
 			if refreshErr == nil {
 				session = refreshed
 			}

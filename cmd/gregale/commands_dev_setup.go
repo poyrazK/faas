@@ -67,7 +67,7 @@ type devSetupDoctorSummary struct {
 	Errors   int           `json:"errors"`
 }
 
-const devSetupUsage = "usage: gregale dev setup [--path DIR] [--name PROJECT] [--env-file PATH] [--service-override-file PATH] [--bucket NAME] [--start] [--save [--dry-run]] [--once] [--no-logs] [--open] [--postgres [--postgres-region REGION]] [--ttl DURATION]"
+const devSetupUsage = "usage: gregale dev setup [--path DIR] [--name PROJECT] [--env-file PATH] [--service-override-file PATH] [--bucket NAME] [--start] [--save [--dry-run]] [--once] [--no-logs] [--open] [--postgres [--postgres-region REGION | --postgres-from DATABASE]] [--ttl DURATION]"
 
 // cmdDevSetup prepares the first developer environment without making a
 // remote mutation. --start hands the validated, exact plan to cmdDev, which
@@ -88,6 +88,7 @@ func cmdDevSetup(args []string) int {
 	fs.Var(&bucketNames, "bucket", "provision a private workspace bucket when starting; repeatable")
 	withPostgres := fs.Bool("postgres", false, "provision an isolated PostgreSQL database when starting")
 	postgresRegion := fs.String("postgres-region", "", "managed PostgreSQL region (default: platform default)")
+	postgresFrom := fs.String("postgres-from", "", "start the developer database as a copy of this managed database (implies --postgres)")
 	ttl := fs.String("ttl", "", "keep the environment this long after the latest sync, e.g. 72h (default 24h; plan maximum applies)")
 	if err := fs.Parse(args); err != nil {
 		PrintUsage(osStderr, devSetupUsage, "dev")
@@ -131,6 +132,9 @@ func cmdDevSetup(args []string) int {
 		return printErr("Invalid developer manifest", err)
 	}
 	applyDevManifestDefaults(manifest, explicitFlags, sourceDir, envFile, serviceOverrideFile, withPostgres, postgresRegion, ttl)
+	if err := resolveDevPostgresFrom(manifest, explicitFlags, postgresFrom, withPostgres, postgresRegion); err != nil {
+		return printErr("Invalid flags", err)
+	}
 	if !*withPostgres && *postgresRegion != "" {
 		return printErr("Invalid flags", errors.New("--postgres-region requires --postgres"))
 	}
@@ -199,6 +203,9 @@ func cmdDevSetup(args []string) int {
 	receipt.Development = &mode
 
 	receipt.Buckets = buckets
+	if *postgresFrom != "" {
+		receipt.StartCommand = append(receipt.StartCommand, "--postgres-from", *postgresFrom)
+	}
 	receipt.StartCommand = appendDevBucketArgs(receipt.StartCommand, bucketNames)
 	receipt.StartCommand = devSetupPreserveExplicitArgs(receipt.StartCommand, fs)
 	devArgs := receipt.StartCommand[2:]
@@ -213,7 +220,7 @@ func cmdDevSetup(args []string) int {
 		receipt.Warnings = append(receipt.Warnings, "local source checks found errors; fix them before starting")
 	}
 	if *save && receipt.Doctor.Errors == 0 {
-		receipt.SavedConfig, err = saveDevSetup(receipt, *withPostgres, *postgresRegion, *dryRun)
+		receipt.SavedConfig, err = saveDevSetup(receipt, *withPostgres, *postgresRegion, *postgresFrom, *dryRun)
 		if err != nil {
 			return printErr("Could not save developer setup", err)
 		}
@@ -436,7 +443,7 @@ func devSetupProfileArgs(args []string) []string {
 func devSetupPreserveExplicitArgs(args []string, fs *flag.FlagSet) []string {
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
-		case "path", "name", "env-file", "service-override-file", "postgres", "postgres-region":
+		case "path", "name", "env-file", "service-override-file", "postgres", "postgres-region", "postgres-from":
 			if slices.Contains(args, "--"+f.Name) {
 				return
 			}

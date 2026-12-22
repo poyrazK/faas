@@ -21,7 +21,7 @@ type devSetupSavedConfig struct {
 	Values  map[string]any `json:"dev"`
 }
 
-func saveDevSetup(receipt devSetupReceipt, postgres bool, region string, dryRun bool) (*devSetupSavedConfig, error) {
+func saveDevSetup(receipt devSetupReceipt, postgres bool, region, from string, dryRun bool) (*devSetupSavedConfig, error) {
 	env, err := portableDevFile(receipt.Path, receipt.EnvFile)
 	if err != nil {
 		return nil, err
@@ -30,7 +30,7 @@ func saveDevSetup(receipt devSetupReceipt, postgres bool, region string, dryRun 
 	if err != nil {
 		return nil, err
 	}
-	values := map[string]any{"ttl": receipt.TTL, "postgres": postgres, "postgres_region": region, "env_file": env, "service_override_file": services, "buckets": receipt.Buckets}
+	values := map[string]any{"ttl": receipt.TTL, "postgres": postgres, "postgres_region": region, "postgres_from": from, "env_file": env, "service_override_file": services, "buckets": receipt.Buckets}
 	edit, exists, err := devSetupManifestEdit(receipt.Path, values)
 	if err != nil {
 		return nil, err

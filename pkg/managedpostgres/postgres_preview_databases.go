@@ -50,13 +50,13 @@ func (s *PostgresStore) FindPreviewDatabase(ctx context.Context, owner PreviewOw
 }
 
 // ReservePreview implements PreviewDatabaseStore.
-func (s *PostgresStore) ReservePreview(ctx context.Context, database Database, limit int) (Database, bool, error) {
+func (s *PostgresStore) ReservePreview(ctx context.Context, database Database, limit PreviewLimit) (Database, bool, error) {
 	owner := database.Preview
 	// The owner and a copy's restore are checked apart: a copy restores its
 	// own source.
 	plain := database
 	plain.Preview, plain.RestoreSourceDatabaseID, plain.RestoreSourceResourceID, plain.RestorePointInTime = PreviewOwner{}, "", "", time.Time{}
-	if err := validateReservation(plain, 1); err != nil || limit < 0 || !previewRestoreValid(database) {
+	if err := validateReservation(plain, 1); err != nil || !limit.valid() || !previewRestoreValid(database) {
 		return Database{}, false, ErrInvalid
 	}
 	params, err := previewOwnerParams(owner)
@@ -111,11 +111,11 @@ func (s *PostgresStore) ReservePreview(ctx context.Context, database Database, l
 	if err := previewSourceAllows(source, database); err != nil {
 		return Database{}, false, err
 	}
-	held, err := s.countPreviewOwner(ctx, tx, database)
+	kind, total, err := s.countPreviewOwner(ctx, tx, database)
 	if err != nil {
 		return Database{}, false, mapPostgresError(err)
 	}
-	if held >= int64(limit) {
+	if limit.reached(kind, total) {
 		return Database{}, false, ErrPreviewDatabaseLimit
 	}
 	if _, err := q.InsertManagedPostgresLifecycleDatabase(ctx, tx, lifecycleInsertParams(database, accountID, databaseID)); err != nil {
@@ -183,19 +183,27 @@ func (s *PostgresStore) ListPreviewDatabasePage(ctx context.Context, afterID str
 	return databases, nil
 }
 
-// countPreviewOwner counts the reservation owner's preview databases under
-// its reservation lock, as countReservationOwner counts its databases.
-func (s *PostgresStore) countPreviewOwner(ctx context.Context, tx sqlc.DBTX, database Database) (int64, error) {
+// countPreviewOwner counts the reservation owner's preview databases of
+// database's kind, and of both kinds, under its reservation lock, as
+// countReservationOwner counts its databases.
+func (s *PostgresStore) countPreviewOwner(ctx context.Context, tx sqlc.DBTX, database Database) (kind, total int64, err error) {
 	q := sqlc.New()
 	owner, err := q.LockManagedPostgresReservationOwner(ctx, tx, sqlc.LockManagedPostgresReservationOwnerParams{OrgID: databaseNullableUUID(database.OrgID), AccountID: databaseNullableUUID(database.AccountID)})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	params := sqlc.CountManagedPostgresPreviewDatabasesParams{AccountID: databaseNullableUUID(database.AccountID)}
 	if !owner.PersonalOrg && owner.ResourceOwnershipEnabled {
 		params.OrgID = owner.ID
 	}
-	return q.CountManagedPostgresPreviewDatabases(ctx, tx, params)
+	held, err := q.CountManagedPostgresPreviewDatabases(ctx, tx, params)
+	if err != nil {
+		return 0, 0, err
+	}
+	if database.Preview.Developer() {
+		return held.Developer, held.Total, nil
+	}
+	return held.Total - held.Developer, held.Total, nil
 }
 
 func previewOwnerParams(owner PreviewOwner) (sqlc.FindManagedPostgresPreviewDatabaseParams, error) {
@@ -220,6 +228,8 @@ func previewSourceAllows(source, preview Database) error {
 		return ErrPreviewDatabase
 	case source.State == StateDeleting || source.State == StateDeleted:
 		return ErrConflict
+	case preview.Preview.Developer() && !developerCopyAllowed(source.Previews):
+		return ErrDeveloperCopyNotAllowed
 	case source.Previews == "" || source.Previews == PreviewsOff:
 		return ErrPreviewsOff
 	case source.Previews == PreviewsMasked:

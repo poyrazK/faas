@@ -8,6 +8,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/postgresaccess"
+	"github.com/onebox-faas/faas/pkg/apid/previewdb"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -75,6 +76,9 @@ func (s *server) ensureDevPostgres(ctx context.Context, acct state.Account, app 
 			break
 		}
 	}
+	if request.SourceDatabaseID != "" || existing != nil && !existing.Preview.IsZero() {
+		return s.ensureDevPostgresCopy(ctx, acct, app, request, existing)
+	}
 	region := request.Region
 	if region == "" {
 		if existing != nil {
@@ -123,12 +127,23 @@ func (s *server) ensureDevPostgres(ctx context.Context, acct state.Account, app 
 		return nil, err
 	}
 
+	return s.bindDevPostgres(ctx, app, database, !wasExisting)
+}
+
+// bindDevPostgres binds the developer app to its database under
+// devPostgresBindings. When a binding fails it undoes the bindings it made,
+// and with newDatabase the database too.
+func (s *server) bindDevPostgres(ctx context.Context, app state.App, database managedpostgres.Database, newDatabase bool) (*api.DevPostgresResponse, error) {
+	create := s.managedPostgresBindings.CreateWithResult
+	if database.Preview.Developer() {
+		create = s.previewDatabaseManager().BindDeveloper
+	}
 	var created []string
 	var primary managedpostgres.Binding
 	states := make([]managedpostgres.BindingState, 0, len(devPostgresBindings))
 	for i, want := range devPostgresBindings {
-		binding, bindingCreated, err := s.managedPostgresBindings.CreateWithResult(ctx, managedpostgres.CreateBindingRequest{
-			AccountID:      acct.ID,
+		binding, bindingCreated, err := create(ctx, managedpostgres.CreateBindingRequest{
+			AccountID:      app.AccountID,
 			DatabaseID:     database.ID,
 			AppID:          app.ID,
 			Scope:          api.DefaultEnvScope,
@@ -141,8 +156,8 @@ func (s *server) ensureDevPostgres(ctx context.Context, acct state.Account, app 
 		if err != nil {
 			// Sandbox setup retries under a durable lease and reuses partial
 			// resources. Its janitor owns cleanup after the sandbox closes.
-			if !sandbox {
-				s.compensateDevPostgres(ctx, acct.ID, database.ID, created, !wasExisting)
+			if !state.IsAPISandbox(app) {
+				s.compensateDevPostgres(ctx, database, created, newDatabase)
 			}
 			return nil, err
 		}
@@ -151,23 +166,42 @@ func (s *server) ensureDevPostgres(ctx context.Context, acct state.Account, app 
 		}
 		states = append(states, binding.State)
 	}
-	return &api.DevPostgresResponse{
+	out := devPostgresResponse(database, primary)
+	out.BindingState = devPostgresBindingsState(states)
+	// The CLI counts this key as provided, so a release command that reads
+	// it passes the developer configuration check.
+	out.MigrationEnvironmentKey = devPostgresMigrationKey
+	return out, nil
+}
+
+// devPostgresResponse is a developer database's receipt without its bindings'
+// combined state.
+func devPostgresResponse(database managedpostgres.Database, primary managedpostgres.Binding) *api.DevPostgresResponse {
+	out := &api.DevPostgresResponse{
 		DatabaseID:     database.ID,
 		Name:           database.Name,
 		State:          string(database.State),
 		BindingID:      primary.ID,
-		BindingState:   devPostgresBindingsState(states),
 		EnvironmentKey: primary.EnvironmentKey,
-		// The CLI counts this key as provided, so a release command that reads
-		// it passes the developer configuration check.
-		MigrationEnvironmentKey: devPostgresMigrationKey,
-	}, nil
+	}
+	if database.Preview.Developer() {
+		// A masked copy records no restore point: it holds the source as of
+		// its own creation.
+		at := database.RestorePointInTime
+		if at.IsZero() {
+			at = database.CreatedAt
+		}
+		at = at.UTC()
+		out.SourceDatabaseID, out.CopiedAt = database.Preview.SourceDatabaseID, &at
+	}
+	return out
 }
 
 // compensateDevPostgres undoes what a failed ensureDevPostgres created: the
 // bindings it made and, when it made the database too, the database.
-func (s *server) compensateDevPostgres(ctx context.Context, accountID, databaseID string, bindingIDs []string, deleteDatabase bool) {
+func (s *server) compensateDevPostgres(ctx context.Context, database managedpostgres.Database, bindingIDs []string, deleteDatabase bool) {
 	ctx = context.WithoutCancel(ctx)
+	accountID, databaseID := database.AccountID, database.ID
 	for _, id := range bindingIDs {
 		if _, err := s.managedPostgresBindings.Delete(ctx, accountID, id); err != nil && s.log != nil {
 			s.log.Warn("dev postgres binding compensation failed", "binding_id", id, "err", err)
@@ -176,7 +210,11 @@ func (s *server) compensateDevPostgres(ctx context.Context, accountID, databaseI
 	if !deleteDatabase {
 		return
 	}
-	if _, err := s.managedPostgres.Delete(ctx, accountID, databaseID); err != nil && s.log != nil {
+	remove := s.managedPostgres.Delete
+	if database.Preview.Developer() {
+		remove = s.managedPostgres.DeletePreviewDatabase
+	}
+	if _, err := remove(ctx, accountID, databaseID); err != nil && s.log != nil {
 		s.log.Warn("dev postgres database compensation failed", "database_id", databaseID, "err", err)
 	}
 }
@@ -243,13 +281,7 @@ func (s *server) describeDevPostgres(ctx context.Context, app state.App) (*api.D
 			if binding.EnvironmentKey != devPostgresEnvironmentKey {
 				continue
 			}
-			out = &api.DevPostgresResponse{
-				DatabaseID:     database.ID,
-				Name:           database.Name,
-				State:          string(database.State),
-				BindingID:      binding.ID,
-				EnvironmentKey: binding.EnvironmentKey,
-			}
+			out = devPostgresResponse(database, binding)
 		}
 		if out != nil {
 			out.BindingState = devPostgresBindingsState(states)
@@ -284,6 +316,9 @@ func (s *server) cleanupDevPostgres(ctx context.Context, app state.App) error {
 	for _, database := range databases {
 		if database.Name != app.Slug || (sandbox && database.ID != app.ID) {
 			continue
+		}
+		if previewdb.OwnsDeveloperCopy(app, database) {
+			return s.previewDatabaseManager().PurgeDeveloper(ctx, app.AccountID, database.ID)
 		}
 		bindings, listErr := s.managedPostgresBindings.List(ctx, app.AccountID, database.ID)
 		if listErr != nil {

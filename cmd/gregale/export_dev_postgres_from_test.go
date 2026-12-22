@@ -1,0 +1,6 @@
+package main
+
+var ResolveDevPostgresFromForTest = resolveDevPostgresFrom
+var ResolveDevPostgresSourceForTest = resolveDevPostgresSource
+var WithDevPostgresSourceForTest = withDevPostgresSource
+var DevPostgresCopyPendingForTest = devPostgresCopyPending

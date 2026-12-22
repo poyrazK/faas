@@ -1056,6 +1056,12 @@ const (
 	// secret of its own (from an earlier --env-file or by hand): the managed
 	// binding cannot replace it, so the app would keep the old database.
 	CodeDevPostgresDatabaseURLSecret = "dev_postgres_database_url_secret"
+	// CodeDevPostgresCopyNotAllowed refuses `gregale dev --postgres-from`
+	// for a database whose previews setting is not copy or masked.
+	CodeDevPostgresCopyNotAllowed = "dev_postgres_copy_not_allowed"
+	// CodeDevPostgresSourceConflict refuses it while the developer
+	// environment has an empty database or a copy of another one.
+	CodeDevPostgresSourceConflict = "dev_postgres_source_conflict"
 	// ADR-1151 frozen tier. CodeInstanceNotFreezable is vmmd's refusal to
 	// freeze an instance whose traffic or lifecycle does not allow it (warm
 	// pool, job, app task, builder, private network member, pending waitUntil
@@ -3095,6 +3101,26 @@ func ErrDevPostgresDatabaseURLSecret(appSlug, key string) *Problem {
 		"A database variable is already set in this developer environment",
 		fmt.Sprintf("--postgres provides DATABASE_URL and MIGRATION_DATABASE_URL, but this environment already has a %s secret (from an earlier --env-file or set by hand), and the app would keep using that database", key)).
 		WithHint(fmt.Sprintf("Remove it with `gregale env unset --app %s %s` and run gregale dev --postgres again, or drop --postgres to keep your own database.", appSlug, key)).
+		WithDocs(docsBase + "/dev")
+}
+
+// ErrDevPostgresCopyNotAllowed is the 409 for `gregale dev --postgres-from`
+// when the source's previews setting does not allow a copy.
+func ErrDevPostgresCopyNotAllowed() *Problem {
+	return NewProblem(http.StatusConflict, CodeDevPostgresCopyNotAllowed,
+		"This database does not allow copies",
+		"A developer environment can copy a database only while the database's previews setting is copy or masked. The setting covers PR previews and developer environments.").
+		WithHint("Allow it with `gregale postgres previews set DATABASE copy`, or run gregale dev --postgres for an empty database.").
+		WithDocs(docsBase + "/dev")
+}
+
+// ErrDevPostgresSourceConflict is the 409 for `gregale dev --postgres-from`
+// when the developer environment already has a database from somewhere else.
+func ErrDevPostgresSourceConflict() *Problem {
+	return NewProblem(http.StatusConflict, CodeDevPostgresSourceConflict,
+		"This developer environment already has another database",
+		"The environment has an empty database or a copy of a different one, and a copy is taken only once.").
+		WithHint("Run `gregale dev --stop` to remove the environment and its database, then start again with --postgres-from.").
 		WithDocs(docsBase + "/dev")
 }
 

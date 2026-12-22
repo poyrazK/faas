@@ -507,6 +507,7 @@ func TestCmdDevAllFromFlagsRejectsSingleAppFlags(t *testing.T) {
 		{name: "name", explicit: map[string]bool{"name": true}, want: "--name cannot be combined with --all"},
 		{name: "env file", explicit: map[string]bool{"env-file": true}, want: "--env-file cannot be combined with --all"},
 		{name: "service override file", explicit: map[string]bool{"service-override-file": true}, want: "--service-override-file cannot be combined with --all"},
+		{name: "postgres from", explicit: map[string]bool{"postgres-from": true}, want: "--postgres-from cannot be combined with --all"},
 		{name: "region without postgres", opts: devAllOptions{postgresRegion: "eu"}, want: "--postgres-region requires --postgres"},
 	}
 	for _, tt := range tests {

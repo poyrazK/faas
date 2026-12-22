@@ -67,7 +67,7 @@ func offlineNames(projectDir string) devOfflineNames {
 func offlineOptionsFor(projectDir string, postgres bool, buckets []string, reset bool) (devOfflineOptions, error) {
 	opts := devOfflineOptions{Postgres: postgres, Reset: reset}
 	if m, found, err := gregalemanifest.Load(projectDir); err == nil && found && m.Dev != nil {
-		if m.Dev.Postgres != nil && *m.Dev.Postgres {
+		if m.Dev.WantsPostgres() {
 			opts.Postgres = true
 		}
 		for _, b := range m.Dev.Buckets {

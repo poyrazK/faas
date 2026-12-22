@@ -183,16 +183,18 @@ type ManagedPostgresDatabase struct {
 	// Previews is what this database gives PR preview environments
 	// (ADR-20261102123523): "empty", "copy" or "masked"; omitted when off.
 	Previews string `json:"previews,omitempty"`
-	// Preview is set on a database a PR preview environment owns: it is
-	// purged with the environment.
+	// Preview is set on a database a PR preview environment or a developer
+	// session owns: it is purged with the environment.
 	Preview *ManagedPostgresPreviewOwner `json:"preview,omitempty"`
 }
 
-// ManagedPostgresPreviewOwner names the PR preview environment that owns a
-// database: the production database it stands in for and the pull request.
+// ManagedPostgresPreviewOwner names the environment that owns a database: the
+// production database it stands in for and the pull request, or for a
+// developer session's copy the session app (PRNumber is then 0).
 type ManagedPostgresPreviewOwner struct {
 	SourceDatabaseID string `json:"source_database_id"`
 	PRNumber         int    `json:"pr_number"`
+	DeveloperAppID   string `json:"developer_app_id,omitempty"`
 }
 
 // SetManagedPostgresPreviewsRequest sets what a database gives PR preview
