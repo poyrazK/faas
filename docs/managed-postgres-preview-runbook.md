@@ -238,7 +238,10 @@ follow the fleet ceilings; see
 
 - `managed_postgres_usage_stale`: stop new reservations, verify the provider
   usage API and the usage collector logs, then wait for a complete window. Do
-  not bypass the gate by raising a plan limit. Deleting a database also holds
+  not bypass the gate by raising a plan limit. Customer restores, including
+  `restore --switch`, pass while readings are only late; one refused with this
+  code means an unknown identity, a window mismatch, an unconfirmed shutdown or
+  a missing coverage record (ADR-20261222122624). Deleting a database also holds
   the gate for its account until the final usage correction lands (the final
   window end plus three collection windows); `gregalectl billing postgres diagnostics`
   shows the deleted database's `final_correction` time. Requests for a region

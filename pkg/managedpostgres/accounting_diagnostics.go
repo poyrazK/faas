@@ -138,11 +138,23 @@ const (
 
 	// usageSoftIssues are admitted while the account has headroom.
 	usageSoftIssues = usageFinalWindowPending | usageLatestWindowPending
+
+	// usageLateIssues mean only that readings of a known resource have not
+	// arrived yet. A customer's restore is admitted through them
+	// (ADR-20261222122624). The others mean the accounting itself is unsure
+	// what to read, and block every reservation.
+	usageLateIssues = usageSoftIssues | usageCoverageMissing | usageCoverageIncomplete |
+		usageObservationStale | usageFinalCorrectionPending
 )
 
 // hard reports an issue that blocks admission whatever the account's usage.
 func (i usageIssues) hard() bool {
 	return i&^usageSoftIssues != 0
+}
+
+// late reports issues that are all missing readings (usageLateIssues).
+func (i usageIssues) late() bool {
+	return i&^usageLateIssues == 0
 }
 
 // finalWindowOnSchedule reports a deleted resource whose only missing

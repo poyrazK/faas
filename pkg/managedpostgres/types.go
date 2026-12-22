@@ -157,7 +157,7 @@ const (
 // Without a timed hint the wait reads like an outage (production-us hunt #9,
 // H9-P101; ADR-20261104143000). A deleted database's final hour holds the gate
 // only for an account near a monthly ceiling (ADR-20261115190000).
-const UsageStaleDetail = "Usage collection for this account has not caught up, so new databases, restores and resizes are paused. Near a monthly usage limit, a recently deleted database also holds this until the hour it was deleted in has closed and its usage is collected, usually under an hour. Existing databases keep running; retry later."
+const UsageStaleDetail = "Usage collection for this account has not caught up, so this request is paused, as are new databases, branches and resizes. Near a monthly usage limit, a recently deleted database also holds this until the hour it was deleted in has closed and its usage is collected, usually under an hour. Existing databases keep running; retry later."
 
 type State string
 
@@ -947,6 +947,20 @@ func (s UsageSnapshot) Stale(policy UsagePolicy, now time.Time) bool {
 		return false
 	}
 	return s.LastObservedAt.IsZero() || now.Sub(s.LastObservedAt) > policy.StaleAfter
+}
+
+// onlyLate reports that whatever makes the snapshot Stale is late readings of
+// known databases, so the recorded usage is a true lower bound.
+func (s UsageSnapshot) onlyLate(policy UsagePolicy, now time.Time) bool {
+	if len(s.Databases) < s.ReadyDatabases {
+		return false
+	}
+	for _, progress := range s.Databases {
+		if !progress.blockingIssues(policy, now).late() {
+			return false
+		}
+	}
+	return true
 }
 
 // finalWindowHeadroomPercent is the share of each monthly ceiling an account
