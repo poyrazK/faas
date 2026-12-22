@@ -44,6 +44,8 @@ type toolStore struct {
 	// which never records a disk-only boot.
 	memoryBoot bool
 	renewals   int
+	// history is the last call-history query.
+	history agentstore.SandboxToolCallQuery
 	// startErr refuses the next checkpoint start.
 	startErr error
 	// full: the account's sessions fill its concurrency.

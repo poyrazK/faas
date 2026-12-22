@@ -5623,6 +5623,40 @@ SELECT c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS to
  WHERE (c.account_id=sqlc.arg(account_id)::text::uuid OR c.caller_account_id=sqlc.arg(account_id)::text::uuid)
    AND c.id=sqlc.arg(id)::text::uuid;
 
+-- name: ListSandboxToolCalls :many
+-- The owner's history of one tool's calls, newest first, by who made them:
+-- the grantee as the owner named it, or the owner itself (no grant).
+-- before_id is the last call of the page before.
+SELECT c.id::text AS id, v.n, c.state, coalesce(g.grantee_kind, '')::text AS grantee_kind,
+  coalesce(g.grantee_label, '')::text AS grantee_label, c.exit_code, coalesce(c.error_code, '')::text AS error_code,
+  coalesce(c.error_message, '')::text AS error_message, c.created_at, c.started_at, c.finished_at, c.price_millicents
+  FROM sandbox_tool_calls c
+  JOIN sandbox_tool_versions v ON v.id=c.version_id
+  LEFT JOIN sandbox_tool_grants g ON g.id=c.grant_id
+ WHERE c.tool_id=sqlc.arg(tool_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid
+   AND (sqlc.arg(state)::text='' OR c.state=sqlc.arg(state)::text)
+   AND (sqlc.arg(caller)::text='' OR g.grantee_label=sqlc.arg(caller)::text)
+   AND (NOT sqlc.arg(own)::boolean OR c.grant_id IS NULL)
+   AND (sqlc.arg(before_id)::text='' OR (c.created_at, c.id) < (
+     SELECT b.created_at, b.id FROM sandbox_tool_calls b
+      WHERE b.id=NULLIF(sqlc.arg(before_id)::text, '')::uuid AND b.tool_id=c.tool_id))
+ ORDER BY c.created_at DESC, c.id DESC
+ LIMIT sqlc.arg(max_rows)::int;
+
+-- name: SandboxToolCallTotals :one
+-- What ListSandboxToolCalls covers in every state, added up. charged is
+-- what grantees owe: only succeeded calls cost their price.
+SELECT count(*)::bigint AS calls, (count(*) FILTER (WHERE c.state='succeeded'))::bigint AS succeeded,
+  (count(*) FILTER (WHERE c.state='failed'))::bigint AS failed,
+  (count(*) FILTER (WHERE c.state IN ('queued','running')))::bigint AS active,
+  coalesce(sum(c.price_millicents) FILTER (WHERE c.state='succeeded'), 0)::bigint AS charged_millicents,
+  coalesce(avg(extract(epoch FROM c.finished_at - c.started_at) * 1000) FILTER (WHERE c.state='succeeded'), 0)::bigint AS average_ms
+  FROM sandbox_tool_calls c
+  LEFT JOIN sandbox_tool_grants g ON g.id=c.grant_id
+ WHERE c.tool_id=sqlc.arg(tool_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid
+   AND (sqlc.arg(caller)::text='' OR g.grantee_label=sqlc.arg(caller)::text)
+   AND (NOT sqlc.arg(own)::boolean OR c.grant_id IS NULL);
+
 -- name: SandboxDiskOnlyBooted :one
 -- The publish worker checkpoints a clean session only once an agentd that
 -- checks disk-only starts saw it boot its disk only (ADR-20261218142233 §5).

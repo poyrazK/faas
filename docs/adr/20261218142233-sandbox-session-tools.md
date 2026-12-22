@@ -200,7 +200,7 @@ Known gaps in slice 3a:
 - **Own names.** On a connection that names the `sandbox-tools` toolset (not through `all`, so other connections make no extra API call on `tools/list`) and may call tools, every tool the account may call with a ready version is also listed under its own name (`NAME`, or `OWNER.NAME` for a granted tool), its description and input schema those of the newest ready version (for a granted tool, the newest its grant covers). Calling that name is a call of `gregale_call_sandbox_tool` with the arguments as the input, with the same authorization, audit and error results. `tools/list` re-reads the set at most once a minute (and at once after a publish through MCP); adding or removing a tool sends `notifications/tools/list_changed`. At most `SandboxToolMCPListedMax` (50) are listed, own tools first; a name a Gregale tool already has is not listed. These tools are never deferred by the 128-tool catalog cap.
 - **Results.** A call waits up to 20 s, below the API client's 30 s request timeout. A succeeded call answers its output object, a failed one an error result whose code is `sandbox_<error code>` (`sandbox_tool_error` for the command's own failure) with the exit code and stderr tail, and a longer call `done: false` with the call ID to read with `gregale_get_sandbox_tool_call`.
 
-Known gaps in slice 3b: the own-name listing is per connection and refreshed on `tools/list`, so a client that never lists again does not see a tool published elsewhere until it reconnects or lists; grants and revocations are CLI and API only.
+Known gaps in slice 3b: the own-name listing is per connection and refreshed on `tools/list`, so a client that never lists again does not see a tool published elsewhere until it reconnects or lists; grants and revocations are CLI and API only (built since, see amendment 3).
 
 ## As built (slice 4, warm starts)
 
@@ -240,3 +240,13 @@ Known gaps in slice 5:
 - **Dashboard.** Three panels on the agent runs dashboard: publishes, calls, times.
 - **Switch.** `faas_sandbox_tools` (`group_vars/control_plane/sandbox_sessions.yml`, default false) renders `FAAS_SANDBOX_TOOLS=1` into apid's production drop-in, only with `faas_sandbox_checkpoints` on. Runbook `SandboxToolsSwitchOn`.
 - **Journey.** `TestSandboxTools` (`tests/journeys/sandboxes_tools_test.go`) publishes a tool, calls it over the CLI and MCP, calls it from a second account through a priced grant, reads the charge on the owner's statement, revokes and deletes. It has not run yet: the feature is off on production.
+
+## Amendment 3 (2026-12-22): call history and sharing from MCP
+
+- **History.** `GET /v1/sandbox-tools/{name}/calls?caller=&state=&limit=&cursor=` lists the calls of one of the owner's own tools, newest first: id, version, state, error, times, price and charge, and who made it, as the owner named the grantee (`owner`/`me` for its own calls). A call through an org's grant shows the org, not the member. Input, output and files stay on the call's own read. `caller` is a grantee's email or org slug, or `me`. A page holds 50 calls, at most `SandboxToolCallsPageMax` (200); the cursor is the last call's id. The first page has `totals` over every state for that caller: calls, succeeded, failed, active, average duration, and what grantees owe. Calls are kept `SandboxToolCallRetentionDays` (7) after they finish, so totals cover that window; statements remain the record of what is owed. A grantee does not see the history.
+- **Where.** CLI `gregale sandbox tool history NAME`; MCP `gregale_list_sandbox_tool_calls`.
+- **Sharing from MCP.** `gregale_grant_sandbox_tool`, `gregale_list_sandbox_tool_grants` and `gregale_revoke_sandbox_tool_grant`, in the `sandbox-tools` toolset.
+- **Approval.** A grant lets others spend the owner's money, so `POST .../grants` from an agent key is in the `billing` approval category (`pkg/agentapproval`), which asks a person by default. It was an unlisted write before, which asks only where the person chose `production`. A revoke asks under `delete`, like every DELETE.
+- **What the person sees.** The approval page shows a request's URL and the agent's own reason, not its body. A grant's terms (grantee, daily cap, versions, expiry, price) are therefore repeated as query parameters, and apid refuses an agent's grant without them, or anyone's whose URL and body differ. The CLI, the Go client and MCP add them.
+
+Known gap: an agent that sends its grant without the parameters is refused only after a person approved it.

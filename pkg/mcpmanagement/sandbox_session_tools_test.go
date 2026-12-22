@@ -20,6 +20,10 @@ import (
 type sandboxToolsAPI struct {
 	mu    sync.Mutex
 	calls map[string]api.CallSandboxToolRequest
+	// history and grantTerms are the last queries; a grant asks a person
+	// until approved.
+	history, grantTerms string
+	approved, revoked   bool
 }
 
 func (f *sandboxToolsAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
@@ -48,6 +52,25 @@ func (f *sandboxToolsAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 				StderrTail: "boom\n", Error: &api.SandboxToolError{Code: api.SandboxToolCallErrTool, Message: "the command exited 3"}}
 		}
 		_ = json.NewEncoder(w).Encode(c)
+	case "GET /v1/sandbox-tools/analyze-report/calls":
+		f.history = r.URL.RawQuery
+		_ = json.NewEncoder(w).Encode(api.ListSandboxToolCallsResponse{Calls: []api.SandboxToolCallSummary{{ID: "call-1", Version: 1,
+			State: api.SandboxToolCallSucceeded, Caller: api.SandboxToolGrantee{Kind: api.SandboxToolGranteeAccount, Label: "b@example.com"}}},
+			Totals: &api.SandboxToolCallTotals{Calls: 1, Succeeded: 1}})
+	case "GET /v1/sandbox-tools/analyze-report/grants":
+		_ = json.NewEncoder(w).Encode(api.ListSandboxToolGrantsResponse{Grants: []api.SandboxToolGrant{{ID: "grant-1", CallsPerDay: 5}}})
+	case "POST /v1/sandbox-tools/analyze-report/grants":
+		if f.grantTerms = r.URL.RawQuery; !f.approved {
+			p := api.NewProblem(http.StatusPreconditionRequired, api.CodeApprovalRequired, "Approval required", "ask a person")
+			p.AgentApproval = &api.AgentApprovalPendingInfo{ID: "11111111-1111-4111-8111-111111111111", Category: api.AgentApprovalBilling,
+				ReviewURL: "https://api.example.test/cli-auth?agent_approval=1", ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}
+			api.WriteProblem(w, p)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxToolGrant{ID: "grant-1", Tool: "analyze-report", CallsPerDay: 5})
+	case "DELETE /v1/sandbox-tools/analyze-report/grants/grant-1":
+		f.revoked = true
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		http.NotFound(w, r)
 	}
@@ -137,5 +160,44 @@ func TestSandboxToolsAreListedAndCalledByTheirOwnNames(t *testing.T) {
 	}
 	if got := string(f.calls["analyze-report"].Input); !strings.Contains(got, "9007199254740993") {
 		t.Fatalf("sent input %s, want the integer unchanged", got)
+	}
+}
+
+// adr: 20261218142233 amendment 3 — the owner's agent reads a tool's calls
+// and grants, and shares it only once a person approved the terms.
+func TestSandboxToolSharing(t *testing.T) {
+	f := &sandboxToolsAPI{calls: map[string]api.CallSandboxToolRequest{}}
+	cs, ctx := connectSandboxToolsClient(t, f)
+	call := func(name string, args map[string]any) (bool, string) {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return res.IsError, res.Content[0].(*mcp.TextContent).Text
+	}
+	failed, text := call(listSandboxToolCallsTool, map[string]any{"name": "analyze-report", "caller": "b@example.com", "state": "succeeded"})
+	if failed || !strings.Contains(text, "call-1") || !strings.Contains(text, `"totals"`) || f.history != "caller=b%40example.com&state=succeeded" {
+		t.Fatalf("history = %v %s for %q", failed, text, f.history)
+	}
+	if failed, text = call(listSandboxToolGrantsTool, map[string]any{"name": "analyze-report"}); failed || !strings.Contains(text, "grant-1") {
+		t.Fatalf("grants = %v %s", failed, text)
+	}
+	grant := map[string]any{"name": "analyze-report", "grantee": "b@example.com", "calls_per_day": 5}
+	if failed, text = call(grantSandboxToolTool, grant); !failed || !strings.Contains(text, api.CodeApprovalRequired) || !strings.Contains(text, waitForApprovalTool) {
+		t.Fatalf("grant without approval = %v %s", failed, text)
+	}
+	if f.grantTerms != "calls_per_day=5&grantee=b%40example.com" {
+		t.Fatalf("the approver sees %q", f.grantTerms)
+	}
+	f.approved = true
+	if failed, text = call(grantSandboxToolTool, grant); failed || !strings.Contains(text, "grant-1") {
+		t.Fatalf("approved grant = %v %s", failed, text)
+	}
+	if failed, text = call(revokeSandboxToolGrantTool, map[string]any{"name": "analyze-report", "grant_id": "grant-1"}); failed || !f.revoked {
+		t.Fatalf("revoke = %v %s", failed, text)
+	}
+	if failed, _ = call(listSandboxToolCallsTool, map[string]any{"name": "owner.lint"}); !failed {
+		t.Fatal("listed the calls of a granted tool")
 	}
 }
