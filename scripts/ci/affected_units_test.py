@@ -975,12 +975,12 @@ class RepositoryContractTest(unittest.TestCase):
 
     def test_prometheus_and_grafana_converge_without_restarting_daemons(self):
         # Their rule and dashboard files ride the control-plane lane's
-        # convergence; the roles reload their own service and notify no
-        # other role's handlers, so no FaaS daemon or database restarts.
+        # convergence; the roles reload their own service and need no other
+        # role (handlers, facts), so no FaaS daemon or database restarts.
         tree = host_roles.fs_tree(str(REPO))
         order = host_roles.group_hashes(tree, "control_plane")["order"]
         restart = host_roles.restart_roles(tree, "control_plane", ("faas-", "postgresql", "pgbouncer"))
-        deps = host_roles.notify_targets(tree, order)
+        deps = host_roles.dependencies(tree, "control_plane")
         for role in ("prometheus", "grafana"):
             with self.subTest(role):
                 self.assertIn(role, order)
@@ -1001,7 +1001,7 @@ class RepositoryContractTest(unittest.TestCase):
         for group, owner in (("control_plane", "prometheus"), ("compute_nodes", "serving_probe")):
             with self.subTest(group=group):
                 before, after = host_roles.group_hashes(original, group), host_roles.group_hashes(changed, group)
-                selection = host_roles.changed(before, after, host_roles.notify_targets(changed, after["order"]))
+                selection = host_roles.changed(before, after, host_roles.dependencies(changed, group))
                 self.assertIn(owner, selection["roles"])
 
     def test_inert_paths_are_not_released(self):

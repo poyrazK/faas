@@ -138,6 +138,8 @@ within a range changes nothing.
     checked this with ansible-core 2.21.2. So a role converged alone must
     bring the role that owns a handler it notifies. Today that is
     `s3_gateway_service` → `gatewayd_public_service`.
+    (Amended by ADR-20261115120000, Amendment 1: it also brings the role
+    that sets a fact it reads.)
   - With no record, a record in another format, or other globals, every
     role converges.
   - A record from a commit that is not an ancestor of the release commit
