@@ -8,6 +8,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.hosted_agent_approval_reason import HostedAgentApprovalReason, check_hosted_agent_approval_reason
 from ..models.hosted_agent_approval_state import HostedAgentApprovalState, check_hosted_agent_approval_state
 from ..types import UNSET, Unset
 
@@ -27,6 +28,9 @@ class HostedAgentApproval:
     state: HostedAgentApprovalState
     created_at: datetime.datetime
     expires_at: datetime.datetime
+    reason: HostedAgentApprovalReason | Unset = UNSET
+    """Why the request waits: the agent version asks for approval (policy), or the run has read outside content
+    (taint)."""
     note: str | Unset = UNSET
     decided_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -48,6 +52,10 @@ class HostedAgentApproval:
 
         expires_at = self.expires_at.isoformat()
 
+        reason: str | Unset = UNSET
+        if not isinstance(self.reason, Unset):
+            reason = self.reason
+
         note = self.note
 
         decided_at: str | Unset = UNSET
@@ -68,6 +76,8 @@ class HostedAgentApproval:
                 "expires_at": expires_at,
             }
         )
+        if reason is not UNSET:
+            field_dict["reason"] = reason
         if note is not UNSET:
             field_dict["note"] = note
         if decided_at is not UNSET:
@@ -94,6 +104,13 @@ class HostedAgentApproval:
 
         expires_at = datetime.datetime.fromisoformat(d.pop("expires_at"))
 
+        _reason = d.pop("reason", UNSET)
+        reason: HostedAgentApprovalReason | Unset
+        if isinstance(_reason, Unset):
+            reason = UNSET
+        else:
+            reason = check_hosted_agent_approval_reason(_reason)
+
         note = d.pop("note", UNSET)
 
         _decided_at = d.pop("decided_at", UNSET)
@@ -112,6 +129,7 @@ class HostedAgentApproval:
             state=state,
             created_at=created_at,
             expires_at=expires_at,
+            reason=reason,
             note=note,
             decided_at=decided_at,
         )

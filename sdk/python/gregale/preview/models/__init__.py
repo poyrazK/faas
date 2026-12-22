@@ -3236,6 +3236,7 @@ from .held_links_response import HeldLinksResponse
 from .host_entry import HostEntry
 from .hosted_agent_approval import HostedAgentApproval
 from .hosted_agent_approval_list import HostedAgentApprovalList
+from .hosted_agent_approval_reason import HostedAgentApprovalReason
 from .hosted_agent_approval_state import HostedAgentApprovalState
 from .hosted_agent_decision import HostedAgentDecision
 from .hosted_agent_decision_decision import HostedAgentDecisionDecision
@@ -12628,6 +12629,7 @@ __all__ = (
     "HeldLinksResponse",
     "HostedAgentApproval",
     "HostedAgentApprovalList",
+    "HostedAgentApprovalReason",
     "HostedAgentApprovalState",
     "HostedAgentDecision",
     "HostedAgentDecisionDecision",
