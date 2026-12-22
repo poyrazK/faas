@@ -184,9 +184,14 @@ func (w *Worker) fence(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 	if preview.Overflow {
 		return w.beginAbort(sw, codeDrainBlocked, "The app has more instances than one drain can capture. The app keeps serving its current database.")
 	}
+	if preview.NodeGone > 0 {
+		return w.beginAbort(sw, codeDrainBlocked, fmt.Sprintf(
+			"%d old instances ran on a compute node that has been removed, so the switch cannot prove that they stopped. The app keeps serving its current database. Trying again does not help until their records expire, up to %d days after they stopped; contact support.",
+			preview.NodeGone, int(api.DefaultInstanceRetention.Hours()/24)))
+	}
 	if preview.Unreachable > 0 {
 		return w.beginAbort(sw, codeDrainBlocked, fmt.Sprintf(
-			"%d instances are on a compute node that is not responding, so the switch could not stop them. The app keeps serving its current database; try again later.", preview.Unreachable))
+			"%d instances are on a compute node that is down or under maintenance, so the switch could not stop them. The app keeps serving its current database; try again later.", preview.Unreachable))
 	}
 	f, err := w.Cutovers.Fence(ctx, sw.AccountID, sw.CutoverID)
 	if errors.Is(err, managedpostgres.ErrRestoreSwitchPlanChanged) {

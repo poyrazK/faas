@@ -492,6 +492,7 @@ func TestDatabaseSwitchAbortsOnABlockedDrainOrATimeout(t *testing.T) {
 	})
 	for name, preview := range map[string]state.DrainPreview{
 		"a node that is not responding":         {Supported: 2, Unreachable: 1},
+		"a node that was removed":               {Supported: 2, NodeGone: 1},
 		"more instances than one plan captures": {Supported: 512, Overflow: true},
 	} {
 		t.Run(name+" is refused before the fence", func(t *testing.T) {

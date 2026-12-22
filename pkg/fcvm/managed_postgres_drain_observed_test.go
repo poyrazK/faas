@@ -10,10 +10,12 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-const observedTestSlice = "faas-tenant.slice/faas-tenant-pro.slice"
+// observedTestSlice is where production puts a Pro app's VMs.
+var observedTestSlice = ParentCgroupFor(api.PlanPro)
 
 // observedDrainFixture is a Manager without the native journal over a fake host
 // that runs one unrelated VM.

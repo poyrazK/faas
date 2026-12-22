@@ -14,11 +14,12 @@ import (
 // treat them (ADR-20261023181931): Supported members retire with a native
 // receipt, Parked ones have no process, and Blocking ones would stop the
 // plan. Overflow means the app has more instances than one plan captures.
-// Unreachable counts the Supported members on a compute node that is inactive
-// or has stopped reporting, so cannot retire them now.
+// Unreachable counts the Supported members on a compute node that cannot
+// retire them now, and NodeGone those on a node that never will: it was
+// retired, but the instances' rows are still kept.
 type DrainPreview struct {
-	Supported, Parked, Blocking, Unreachable int
-	Overflow                                 bool
+	Supported, Parked, Blocking, Unreachable, NodeGone int
+	Overflow                                           bool
 }
 
 // Settled reports whether a drain plan captured now could complete.
@@ -44,13 +45,13 @@ func (s *PgStore) PreviewDrainBlockers(ctx context.Context, appID string) (Drain
 	if err != nil {
 		return DrainPreview{}, mapErr(err)
 	}
-	nodes, err := s.ListComputeNodes(ctx, false)
+	list, err := s.ListComputeNodes(ctx, true)
 	if err != nil {
 		return DrainPreview{}, err
 	}
-	reachable := make(map[string]bool, len(nodes))
-	for _, node := range nodes {
-		reachable[node.ID] = node.Active && time.Since(node.LastHeartbeatAt) <= DefaultHeartbeatStaleness
+	nodes, now := make(map[string]ComputeNode, len(list)), time.Now()
+	for _, node := range list {
+		nodes[node.ID] = node
 	}
 	var p DrainPreview
 	if len(rows) > api.ManagedPostgresCutoverDrainPlanMembersMax {
@@ -60,7 +61,10 @@ func (s *PgStore) PreviewDrainBlockers(ctx context.Context, appID string) (Drain
 		switch drainPlanInventoryBlocker(sqlc.ListManagedPostgresDrainPlanInventoryRow(row)) {
 		case "":
 			p.Supported++
-			if !reachable[pgUUIDString(row.NodeID)] {
+			switch node, ok := nodes[pgUUIDString(row.NodeID)]; {
+			case !ok || node.Lifecycle == NodeLifecycleRetired:
+				p.NodeGone++
+			case !drainNodeReachable(node, now):
 				p.Unreachable++
 			}
 		case "parked_instance_unproven":
@@ -70,6 +74,15 @@ func (s *PgStore) PreviewDrainBlockers(ctx context.Context, appID string) (Drain
 		}
 	}
 	return p, nil
+}
+
+// drainNodeReachable reports whether a node can retire instances. schedd marks
+// a silent active node unavailable by its own configured staleness, so the
+// lifecycle decides, not a second threshold here. Nobody but its own schedd
+// watches a draining node, so that one must also have reported recently.
+func drainNodeReachable(node ComputeNode, now time.Time) bool {
+	return node.Lifecycle.IsAdmitting() || node.Lifecycle == NodeLifecycleDraining &&
+		now.Sub(node.LastHeartbeatAt) <= api.DatabaseSwitchDrainTimeout
 }
 
 func (s *PgStore) DrainPlanForCutover(ctx context.Context, cutoverID, appID string, fencedAt time.Time) (ManagedPostgresDrainPlan, bool, error) {

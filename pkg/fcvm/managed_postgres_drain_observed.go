@@ -21,9 +21,9 @@ import (
 // version 5 UUID tells it apart from the native journal's random generations.
 var observedDrainGeneration = uuid.MustParse("6f1d3a54-6a0e-5c1b-9d52-0b7f4c2e8a11")
 
-// observedCgroupDepth covers <slice>/<scope> and <slice>/<plan-slice>/<scope>,
-// with one level to spare.
-const observedCgroupDepth = 3
+// observedCgroupDepth covers faas.slice/faas-tenant.slice/<plan-slice>/<scope>
+// (ParentCgroupFor) and the flat layout above it, with one level to spare.
+const observedCgroupDepth = 5
 
 // hostAbsence proves from the host itself that nothing of an instance is left.
 // Anything it cannot read is an error, never absence.

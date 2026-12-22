@@ -554,3 +554,32 @@ func TestPostgresCutoverDrainPlanMalformedReceiptRemainsVisibleBlocker(t *testin
 		t.Fatal("malformed receipt concealed or accepted", current, err)
 	}
 }
+
+// ADR-20261222135238: what a switch learns about an instance's node before it
+// takes the app offline.
+func TestPostgresDrainPreviewJudgesTheInstancesNode(t *testing.T) {
+	s, ps, c, node, _ := cutoverDrainPlanFixture(t, drainPlanInstanceSpec{"default", "normal", "running"})
+	for _, tc := range []struct {
+		name, lifecycle, silent string
+		unreachable, gone       int
+	}{
+		{"active", "active", "0 seconds", 0, 0},
+		{"active between slow heartbeats", "active", "4 minutes", 0, 0},
+		{"draining and reporting", "draining", "0 seconds", 0, 0},
+		{"draining and silent", "draining", "10 minutes", 1, 0},
+		{"unavailable", "unavailable", "0 seconds", 1, 0},
+		{"maintenance", "maintenance", "0 seconds", 1, 0},
+		{"retired", "retired", "0 seconds", 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := s.pool.Exec(t.Context(), `UPDATE compute_nodes SET lifecycle=$2::compute_node_lifecycle,
+ last_heartbeat_at=now()-$3::interval WHERE id=$1`, node.ID, tc.lifecycle, tc.silent); err != nil {
+				t.Fatal(err)
+			}
+			p, err := ps.PreviewDrainBlockers(t.Context(), c.AppID)
+			if err != nil || p.Supported != 1 || p.Unreachable != tc.unreachable || p.NodeGone != tc.gone {
+				t.Fatalf("preview %+v %v", p, err)
+			}
+		})
+	}
+}

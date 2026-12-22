@@ -45,8 +45,10 @@ database. Nothing recorded why vmmd refused.
    retry, so a lost reply does not conflict.
 5. **A switch that cannot drain is refused before the fence.** It fails with
    `drain_blocked`, and the app keeps serving, when an instance to retire is on a
-   compute node that is inactive or has not reported for 90 seconds, or when the
-   app has more instances than one plan captures.
+   compute node that cannot retire it, or when the app has more instances than one
+   plan captures. The node's lifecycle decides, because schedd marks a silent node
+   unavailable by its own configured staleness. A `draining` node still counts as
+   reachable while it reports, and schedd's router loads draining nodes at startup.
 6. **The drain timeout is 3 minutes, was 10.** With the 2-minute settle limit, a
    failed switch reaches its abort within the 5-minute unavailability target.
 7. **vmmd logs why it refused.**
@@ -60,6 +62,10 @@ database. Nothing recorded why vmmd refused.
   this release still refuses, so during a mixed release a switch can fail after
   the fence, within 3 minutes. Release every compute node before enabling
   `database-rollbacks`.
+- An old `stopped` or `failed` row on a retired node blocks the app's switches
+  until retention deletes it, up to 30 days. The error says so. Accepting such
+  rows needs a new plan member code (a migration) and weaker evidence, so it is
+  left as a separate decision.
 - `database-rollbacks` stays off on production until the switch journeys pass.
 
 ## Rejected alternatives
