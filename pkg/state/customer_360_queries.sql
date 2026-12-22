@@ -164,11 +164,14 @@ SELECT r.agent_id, a.name AS agent_name, count(*)::bigint AS runs,
        COALESCE(sum(s.calls), 0)::bigint AS model_calls,
        COALESCE(sum(s.spent_millicents), 0)::bigint AS ai_cost_millicents,
        COALESCE(sum(s.spent_millicents) FILTER (WHERE r.state <> 'succeeded'), 0)::bigint AS unsuccessful_ai_cost_millicents,
-       COALESCE(sum(u.billable_mb_ms), 0)::bigint AS billable_mb_ms
+       COALESCE(sum(u.billable_mb_ms), 0)::bigint AS billable_mb_ms,
+       COALESCE(sum(c.amount_millicents) FILTER (WHERE w.run_id IS NULL), 0)::bigint AS charged_millicents
 FROM agent_runs r
 JOIN agents a ON a.id = r.agent_id AND a.account_id = r.account_id
 LEFT JOIN agent_run_ai_spend s ON s.run_id = r.id
 LEFT JOIN agent_run_usage u ON u.run_id = r.id
+LEFT JOIN agent_run_charges c ON c.run_id = r.id
+LEFT JOIN agent_run_charge_waivers w ON w.run_id = r.id
 WHERE r.account_id = sqlc.arg(account_id) AND r.tenant_id = sqlc.arg(tenant_id)::uuid
   AND r.finished_at >= sqlc.arg(since)::timestamptz AND r.finished_at < sqlc.arg(until)::timestamptz
 GROUP BY r.agent_id, a.name

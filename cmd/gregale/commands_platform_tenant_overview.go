@@ -184,10 +184,11 @@ func printCustomer360Agents(a *api.Customer360Agents) {
 	}
 	_, _ = fmt.Fprintf(osStdout, "\nAgent runs: %d finished, %d succeeded, %s\n", a.Runs, a.Succeeded, formatMillicents(a.Currency, a.AICostMillicents))
 	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "AGENT\tRUNS\tSUCCEEDED\tFAILED\tCANCELLED\tMODEL COST\tNOT SUCCEEDED")
+	_, _ = fmt.Fprintln(tw, "AGENT\tRUNS\tSUCCEEDED\tFAILED\tCANCELLED\tMODEL COST\tNOT SUCCEEDED\tCHARGED")
 	for _, u := range a.Usage {
-		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%s\t%s\n", firstNonEmpty(u.AgentName, u.AgentID), u.Runs, u.Succeeded, u.Failed,
-			u.Cancelled, formatMillicents(a.Currency, u.AICostMillicents), formatMillicents(a.Currency, u.UnsuccessfulAICostMillicents))
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n", firstNonEmpty(u.AgentName, u.AgentID), u.Runs, u.Succeeded, u.Failed,
+			u.Cancelled, formatMillicents(a.Currency, u.AICostMillicents), formatMillicents(a.Currency, u.UnsuccessfulAICostMillicents),
+			formatMillicents(a.Currency, u.RevenueMillicents))
 	}
 	_ = tw.Flush()
 }

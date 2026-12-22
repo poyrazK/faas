@@ -308,6 +308,9 @@ type Customer360Agents struct {
 	Failed           int64  `json:"failed"`
 	Cancelled        int64  `json:"cancelled"`
 	AICostMillicents int64  `json:"ai_cost_millicents"`
+	// RevenueMillicents is what the runs charged the customer, waived
+	// charges left out. Billing counts it once a statement bills it.
+	RevenueMillicents int64 `json:"revenue_millicents"`
 	// Usage is per agent, highest model spend first.
 	Usage []Customer360AgentUsage `json:"usage"`
 }
@@ -326,6 +329,7 @@ type Customer360AgentUsage struct {
 	// UnsuccessfulAICostMillicents is the part of AICostMillicents spent by
 	// runs that did not succeed.
 	UnsuccessfulAICostMillicents int64 `json:"unsuccessful_ai_cost_millicents"`
+	RevenueMillicents            int64 `json:"revenue_millicents"`
 	// ComputeMBMS is measured memory-time in MB × ms. It has no price yet
 	// and is not part of any cost here.
 	ComputeMBMS int64 `json:"compute_mb_ms"`

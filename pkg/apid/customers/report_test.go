@@ -276,11 +276,11 @@ func TestBuildAgentRuns(t *testing.T) {
 	}
 	in.Agents = []state.Customer360AgentRuns{
 		{AgentID: "g1", AgentName: "triage", Runs: 5, Succeeded: 3, Cancelled: 1, ModelCalls: 9, AICostMillicents: 7_000,
-			UnsuccessfulAICostMillicents: 2_000, BillableMBMS: 600},
+			UnsuccessfulAICostMillicents: 2_000, BillableMBMS: 600, ChargedMillicents: 30_000},
 		{AgentID: "g2", AgentName: "report", Runs: 1, Succeeded: 1, AICostMillicents: 1_000},
 	}
 	out := customers.Build(in)
-	if a := out.Agents; a == nil || a.Runs != 6 || a.Succeeded != 4 || a.Failed != 1 || a.Cancelled != 1 || a.AICostMillicents != 8_000 ||
+	if a := out.Agents; a == nil || a.Runs != 6 || a.Succeeded != 4 || a.Failed != 1 || a.Cancelled != 1 || a.AICostMillicents != 8_000 || a.RevenueMillicents != 30_000 ||
 		len(a.Usage) != 2 || a.Usage[0].Failed != 1 || a.Usage[0].UnsuccessfulAICostMillicents != 2_000 || a.Usage[0].ComputeMBMS != 600 {
 		t.Fatalf("agents = %+v", out.Agents)
 	}

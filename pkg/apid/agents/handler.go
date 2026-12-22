@@ -510,6 +510,12 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.NewProblem(http.StatusConflict, api.CodeAgentBusy, "Agent has unfinished runs", "cancel or wait for the agent's runs before deleting it")
 	case errors.Is(err, agentstore.ErrTenantNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentTenantNotFound, "Tenant not found", "the account has no such platform tenant")
+	case errors.Is(err, agentstore.ErrPresetNotOfferable):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentPresetNotOfferable, "Preset cannot be offered",
+			"the agent is offered to platform tenants, but this version uses the claude-code preset, which cannot be sold on your model key")
+	case errors.Is(err, agentstore.ErrTenantCurrency):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentTenantCurrency, "Tenant not billed in USD",
+			"the agent's offer is priced in USD, but the tenant's rate card is in another currency, so the run could not be billed")
 	case errors.Is(err, agentstore.ErrTenantInactive):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentTenantInactive, "Tenant not active", "the tenant is suspended")
 	case errors.Is(err, agentstore.ErrCheckoutUnavailable):

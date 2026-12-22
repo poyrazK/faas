@@ -34,6 +34,9 @@ type Customer360AgentRuns struct {
 	UnsuccessfulAICostMillicents int64
 	// BillableMBMS is measured memory-time (ADR-20261027090011).
 	BillableMBMS int64
+	// ChargedMillicents is what the runs charged the tenant under the
+	// agent's offer, waived charges left out.
+	ChargedMillicents int64
 }
 
 // Customer360AgentTotals is one tenant's finished runs and model spend.
@@ -57,7 +60,8 @@ func (s *PgStore) Customer360TenantAgentRuns(ctx context.Context, accountID, ten
 	for _, r := range rows {
 		out = append(out, Customer360AgentRuns{AgentID: issueID(r.AgentID), AgentName: r.AgentName, Runs: r.Runs,
 			Succeeded: r.Succeeded, Cancelled: r.Cancelled, ModelCalls: r.ModelCalls, AICostMillicents: r.AiCostMillicents,
-			UnsuccessfulAICostMillicents: r.UnsuccessfulAiCostMillicents, BillableMBMS: r.BillableMbMs})
+			UnsuccessfulAICostMillicents: r.UnsuccessfulAiCostMillicents, BillableMBMS: r.BillableMbMs,
+			ChargedMillicents: r.ChargedMillicents})
 	}
 	return out, nil
 }

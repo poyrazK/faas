@@ -1,0 +1,101 @@
+-- filename: 20261223090000100_agent_offers.sql
+-- migration-compat: expand
+
+-- +goose Up
+-- The foreign keys lock agent_runs, agents, platform_tenants and
+-- platform_tenant_statements briefly.
+SET LOCAL lock_timeout = '5s';
+-- +goose StatementBegin
+-- ADR-20261222164500 slice 2: a seller offers an agent to its platform
+-- tenants at a price per successful run. Every change is a new immutable
+-- revision; a run records the revision it was admitted under.
+CREATE TABLE IF NOT EXISTS agent_offers (
+    agent_id        uuid PRIMARY KEY,
+    account_id      uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    state           text NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'withdrawn')),
+    latest_revision integer NOT NULL DEFAULT 1 CHECK (latest_revision >= 1),
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT agent_offers_agent_fkey FOREIGN KEY (account_id, agent_id) REFERENCES agents(account_id, id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS agent_offers_account_idx ON agent_offers (account_id);
+
+CREATE TABLE IF NOT EXISTS agent_offer_revisions (
+    agent_id         uuid NOT NULL REFERENCES agent_offers(agent_id) ON DELETE CASCADE,
+    revision         integer NOT NULL CHECK (revision >= 1),
+    title            text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 120),
+    description      text NOT NULL DEFAULT '' CHECK (char_length(description) <= 2000),
+    agent_version    integer,
+    pricing_model    text NOT NULL CHECK (pricing_model IN ('per_run')),
+    price_millicents bigint NOT NULL CHECK (price_millicents BETWEEN 0 AND 1000000000),
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (agent_id, revision),
+    CONSTRAINT agent_offer_revisions_version_fkey FOREIGN KEY (agent_id, agent_version) REFERENCES agent_versions(agent_id, version) ON DELETE CASCADE
+);
+
+ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS offer_revision integer;
+
+-- Runs admitted under an offer that have no charge yet. The admitting
+-- transaction adds the row and the charging one removes it, so meterd never
+-- searches finished runs.
+CREATE TABLE IF NOT EXISTS agent_run_charge_queue (
+    run_id uuid PRIMARY KEY REFERENCES agent_runs(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS agent_run_charges (
+    run_id            uuid PRIMARY KEY REFERENCES agent_runs(id) ON DELETE CASCADE,
+    account_id        uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    tenant_id         uuid NOT NULL,
+    agent_id          uuid NOT NULL,
+    offer_revision    integer NOT NULL,
+    pricing_model     text NOT NULL CHECK (pricing_model IN ('per_run')),
+    amount_millicents bigint NOT NULL CHECK (amount_millicents >= 0),
+    reason            text NOT NULL CHECK (reason IN ('succeeded', 'included', 'not_succeeded')),
+    finished_at       timestamptz NOT NULL,
+    created_at        timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT agent_run_charges_free_check CHECK (reason = 'succeeded' OR amount_millicents = 0),
+    CONSTRAINT agent_run_charges_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES platform_tenants(account_id, id) ON DELETE CASCADE,
+    CONSTRAINT agent_run_charges_offer_fkey FOREIGN KEY (agent_id, offer_revision) REFERENCES agent_offer_revisions(agent_id, revision) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS agent_run_charges_tenant_idx ON agent_run_charges (tenant_id, finished_at, run_id);
+
+CREATE TABLE IF NOT EXISTS agent_run_charge_waivers (
+    run_id          uuid PRIMARY KEY REFERENCES agent_run_charges(run_id) ON DELETE CASCADE,
+    account_id      uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    reason          text NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 500),
+    credit_grant_id uuid REFERENCES platform_tenant_credit_grants(id) ON DELETE SET NULL,
+    created_at      timestamptz NOT NULL DEFAULT now()
+);
+
+-- The runs a statement revision bills. A draft lists them so that
+-- finalizing checks exactly those runs; a superseded draft lists none.
+CREATE TABLE IF NOT EXISTS platform_tenant_statement_agent_runs (
+    statement_id uuid NOT NULL REFERENCES platform_tenant_statements(id) ON DELETE CASCADE,
+    run_id       uuid NOT NULL REFERENCES agent_run_charges(run_id) ON DELETE CASCADE,
+    PRIMARY KEY (statement_id, run_id)
+);
+CREATE INDEX IF NOT EXISTS platform_tenant_statement_agent_runs_run_idx ON platform_tenant_statement_agent_runs (run_id);
+
+-- Agents a tenant plan includes runs of.
+CREATE TABLE IF NOT EXISTS platform_tenant_plan_agents (
+    plan_id                 uuid NOT NULL REFERENCES platform_tenant_plans(id) ON DELETE CASCADE,
+    agent_id                uuid NOT NULL,
+    account_id              uuid NOT NULL,
+    included_runs_per_month bigint NOT NULL DEFAULT 0 CHECK (included_runs_per_month BETWEEN 0 AND 1000000),
+    updated_at              timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (plan_id, agent_id),
+    CONSTRAINT platform_tenant_plan_agents_agent_fkey FOREIGN KEY (account_id, agent_id) REFERENCES agents(account_id, id) ON DELETE CASCADE
+);
+-- +goose StatementEnd
+
+-- +goose Down
+-- +goose StatementBegin
+DROP TABLE IF EXISTS platform_tenant_plan_agents;
+DROP TABLE IF EXISTS platform_tenant_statement_agent_runs;
+DROP TABLE IF EXISTS agent_run_charge_waivers;
+DROP TABLE IF EXISTS agent_run_charges;
+DROP TABLE IF EXISTS agent_run_charge_queue;
+ALTER TABLE agent_runs DROP COLUMN IF EXISTS offer_revision;
+DROP TABLE IF EXISTS agent_offer_revisions;
+DROP TABLE IF EXISTS agent_offers;
+-- +goose StatementEnd

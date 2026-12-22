@@ -547,11 +547,16 @@ type PlatformTenantActivityOptions struct {
 // Tenant statement revisions are additive. Revision 1 is the initial period
 // snapshot; later revisions contain only usage delivered after prior ones.
 type PlatformTenantStatementLineResponse struct {
-	// AppID is empty only on an AI line for a caller outside Gregale.
+	// AppID is empty only on an agent line and on an AI line for a caller
+	// outside Gregale.
 	AppID                  string `json:"app_id,omitempty"`
 	ConsumerID             string `json:"consumer_id,omitempty"`
 	SurfaceID              string `json:"surface_id,omitempty"`
 	JWTAuthorizationRuleID string `json:"jwt_authorization_rule_id,omitempty"`
+	// AgentID marks hosted agent runs billed at the price of one offer
+	// revision (ADR-20261222164500): billable_units are runs.
+	AgentID            string `json:"agent_id,omitempty"`
+	AgentOfferRevision int    `json:"agent_offer_revision,omitempty"`
 	// AIIntegrationID marks AI gateway tokens billed at provider cost plus
 	// the tenant card's markup (ADR-20261212122309): billable_units are
 	// tokens and the amount is not units × price.

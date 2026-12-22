@@ -619,11 +619,14 @@ SELECT r.agent_id, a.name AS agent_name, count(*)::bigint AS runs,
        COALESCE(sum(s.calls), 0)::bigint AS model_calls,
        COALESCE(sum(s.spent_millicents), 0)::bigint AS ai_cost_millicents,
        COALESCE(sum(s.spent_millicents) FILTER (WHERE r.state <> 'succeeded'), 0)::bigint AS unsuccessful_ai_cost_millicents,
-       COALESCE(sum(u.billable_mb_ms), 0)::bigint AS billable_mb_ms
+       COALESCE(sum(u.billable_mb_ms), 0)::bigint AS billable_mb_ms,
+       COALESCE(sum(c.amount_millicents) FILTER (WHERE w.run_id IS NULL), 0)::bigint AS charged_millicents
 FROM agent_runs r
 JOIN agents a ON a.id = r.agent_id AND a.account_id = r.account_id
 LEFT JOIN agent_run_ai_spend s ON s.run_id = r.id
 LEFT JOIN agent_run_usage u ON u.run_id = r.id
+LEFT JOIN agent_run_charges c ON c.run_id = r.id
+LEFT JOIN agent_run_charge_waivers w ON w.run_id = r.id
 WHERE r.account_id = $1 AND r.tenant_id = $2::uuid
   AND r.finished_at >= $3::timestamptz AND r.finished_at < $4::timestamptz
 GROUP BY r.agent_id, a.name
@@ -647,6 +650,7 @@ type Customer360TenantAgentRunsRow struct {
 	AiCostMillicents             int64
 	UnsuccessfulAiCostMillicents int64
 	BillableMbMs                 int64
+	ChargedMillicents            int64
 }
 
 // The tenant's hosted agent runs that finished in the window, per agent
@@ -676,6 +680,7 @@ func (q *Queries) Customer360TenantAgentRuns(ctx context.Context, db DBTX, arg C
 			&i.AiCostMillicents,
 			&i.UnsuccessfulAiCostMillicents,
 			&i.BillableMbMs,
+			&i.ChargedMillicents,
 		); err != nil {
 			return nil, err
 		}

@@ -1236,6 +1236,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR 20261022111812: apid relays the test sends it cannot open here;
 	// meterd holds the alerting key.
 	go runAlertTestSends(ctx, evaluator, log)
+	if charges, ok := store.(state.AgentChargeStore); ok {
+		go agentRunChargeLoop(ctx, charges, log)
+	}
 	startAgentApprovalNotifications(ctx, store, mailer, evaluator, ops.Registry(), log)
 	startAgentPauseNotifications(ctx, store, mailer, ops.Registry(), log)
 	if pool != nil {

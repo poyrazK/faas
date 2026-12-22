@@ -189,12 +189,13 @@ func agentRuns(in Inputs) *api.Customer360Agents {
 		out.Usage = append(out.Usage, api.Customer360AgentUsage{AgentID: a.AgentID, AgentName: a.AgentName, Runs: a.Runs,
 			Succeeded: a.Succeeded, Failed: failed, Cancelled: a.Cancelled, ModelCalls: a.ModelCalls,
 			AICostMillicents: a.AICostMillicents, UnsuccessfulAICostMillicents: a.UnsuccessfulAICostMillicents,
-			ComputeMBMS: a.BillableMBMS})
+			RevenueMillicents: a.ChargedMillicents, ComputeMBMS: a.BillableMBMS})
 		out.Runs += a.Runs
 		out.Succeeded += a.Succeeded
 		out.Failed += failed
 		out.Cancelled += a.Cancelled
 		out.AICostMillicents += a.AICostMillicents
+		out.RevenueMillicents += a.ChargedMillicents
 	}
 	return out
 }
