@@ -16,7 +16,7 @@ export type InsightFunnelRequest = {
   window?: string;
   unit?: 'customer' | 'subject';
   /**
-   * flag:KEY or property:KEY.
+   * flag:KEY or property:KEY, or with unit subject profile:KEY.
    */
   by?: string;
   /**
