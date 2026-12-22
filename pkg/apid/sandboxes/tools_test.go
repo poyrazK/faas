@@ -44,6 +44,8 @@ type toolStore struct {
 	// which never records a disk-only boot.
 	memoryBoot bool
 	renewals   int
+	// history is the last call-history query.
+	history agentstore.SandboxToolCallQuery
 	// startErr refuses the next checkpoint start; saveErr the version saves
 	// that end a step.
 	startErr, saveErr error
