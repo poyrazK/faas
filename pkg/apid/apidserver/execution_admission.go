@@ -151,10 +151,13 @@ func (s *server) prepareExecutionAdmission(ctx context.Context, reader state.Exe
 
 func (s *server) requireExecutionRequestFeatures(request api.CreateExecutionRequest) error {
 	if request.Limits != nil && request.Limits.Class == api.ExecutionClassExtended && !s.executionExtendedEnabled {
-		return api.ErrCapacity("extended Run admissions are disabled")
+		return api.NewProblem(http.StatusNotImplemented, api.CodeNotImplemented, "Extended Runs unavailable", "the extended execution class is not enabled; use the standard class")
 	}
 	if request.EnvironmentID != "" && !s.executionEnvironmentsEnabled {
-		return api.ErrCapacity("custom Run environments are disabled")
+		return api.NewProblem(http.StatusNotImplemented, api.CodeNotImplemented, "Run environments unavailable", "custom Run environments are not enabled")
+	}
+	if request.Profile.Normalized() == api.ExecutionProfilePythonDataV1 && !s.executionPythonDataEnabled {
+		return api.NewProblem(http.StatusNotImplemented, api.CodeNotImplemented, "Run profile unavailable", "the python-data-v1 profile is not enabled; use the standard profile")
 	}
 	if request.UsesExtendedExecution() && !s.executionV2Enabled {
 		return api.NewProblem(http.StatusNotImplemented, api.CodeNotImplemented, "Extended Runs unavailable", "new file and contract admissions are not enabled")
