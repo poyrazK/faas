@@ -42,10 +42,11 @@ func TestCustomerOperations(t *testing.T) {
 	if os.Getenv("GREGALE_JOURNEY_REQUIRE_OPERATIONS") != "1" {
 		requireCapabilities(t, tg, "operations")
 	}
-	// One open probe app receives every kind's completion webhook. The
-	// Operations apps require a verified platform tenant, so the gateway
-	// answers a delivery to them with 403 and the delivery goes dead.
-	_, hookBase := tg.deployProbe(t, "ops-hook")
+	// The run's shared probe receives every kind's completion webhook, so the
+	// journey holds no app slot of its own for it. The Operations apps require
+	// a verified platform tenant: the gateway answers a delivery to them with
+	// 403 and the delivery goes dead.
+	_, hookBase := tg.sharedProbe(t)
 	hook := hookBase + customerOperationHookPath
 	for _, kind := range []customerOperationKind{
 		{name: "http", template: "customer-operation-export"},
@@ -106,9 +107,9 @@ func testCustomerOperationKind(t *testing.T, tg *target, kind customerOperationK
 	s.check("deadline_recovery_decision", r.deadlineRecovery)
 }
 
-// customerOperationHookPath is the probe route that answers a completion
-// webhook with 200.
-const customerOperationHookPath = "/cron"
+// customerOperationHookPath is a probe route that answers any method with
+// 200 and keeps no state another journey reads.
+const customerOperationHookPath = "/outbound-echo/operations-completion"
 
 // customerOperationJobSource is the journey's Job: the starter's export over
 // the published SDK runtime, with the hold the other kinds get by patching.

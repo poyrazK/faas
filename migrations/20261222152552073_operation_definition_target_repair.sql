@@ -31,7 +31,20 @@ BEGIN
 END $$;
 -- +goose StatementEnd
 
-ALTER TABLE customer_operation_definitions VALIDATE CONSTRAINT customer_operation_definition_target_v2;
+-- A definition stored under the first rule has spec.workflow as an object
+-- and cannot pass v2. Such a row is kept and v2 stays NOT VALID (new writes
+-- are still checked), so the old check below is always dropped and this
+-- migration cannot stop half applied.
+-- +goose StatementBegin
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM customer_operation_definitions WHERE jsonb_typeof(spec->'workflow') = 'object') THEN
+    RAISE WARNING 'customer_operation_definition_target_v2 left NOT VALID: definitions with the first workflow shape remain';
+  ELSE
+    ALTER TABLE customer_operation_definitions VALIDATE CONSTRAINT customer_operation_definition_target_v2;
+  END IF;
+END $$;
+-- +goose StatementEnd
 
 ALTER TABLE customer_operation_definitions DROP CONSTRAINT IF EXISTS customer_operation_definition_target;
 
