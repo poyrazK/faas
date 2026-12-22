@@ -41,7 +41,7 @@ func TestPgProtectedBackupsCoverPendingMembers(t *testing.T) {
 		var found bool
 		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 			var err error
-			found, err = state.HasUnreviewedProtectedBackupConsumers(ctx, tx, database, nil)
+			found, err = state.HasUnreviewedProtectedBackupConsumers(ctx, tx, database, []string{})
 			return err
 		}); err != nil {
 			t.Fatal(err)
