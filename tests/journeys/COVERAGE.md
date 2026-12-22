@@ -290,6 +290,23 @@ channel and reads it back, creates a flag that expired yesterday, waits up to
 records the refused send), and clears the setting. Experiment decisions,
 rollback alerts, the weekly digest's text and retries stay with the
 apidserver and `pkg/flagnotify` tests.
+`TestFlagsCustomerTargeting` (ADR-20261217171317, ADR-20261218100941, ADR
+20261117084505) targets a flag by what is known of four verified customers. A
+`tenant_plan` rule follows two customers as they swap plans, `flag inspect`
+explains it without being told the plan, and the plan it names cannot be renamed; an unknown plan or
+external reference is refused; a `ref:` rule matches only its customer. Two
+cohorts with events on (bought, did not buy) publish to a subscribed function:
+one purchase is `cohort.entered` in one and `cohort.left` in the other,
+customers who stayed put have no event, and a cohort with events off is
+silent. A release review of a saved funnel counts customers and requests per
+flag value, from the publication's own minute on, and is read back; a stale
+flag version is refused; the event and funnel comparisons around a published
+release set say when they are ready; and
+the funnel release monitor is set and removed. Not covered: a finished
+before/after comparison or a monitor alert (both need 24 hours on each side
+of a release), recoveries and dashboards. Its two free tenant plans
+(`e2ej-flags-paid`, `e2ej-flags-basic`) and four tenants stay on the account
+between runs.
 
 `TestFlagsAnalyticsLoad` (ADR-20261210122852) is opt-in
 (`GREGALE_E2E_FLAGS_LOAD=1`) and is the beta's production load run, approved
@@ -442,8 +459,8 @@ miss and `outputs.read` is `true`), `cache_hit` (a new sandbox restores the
 marker from the cache) and `fifo_queue_and_cancel_waiting` (three jobs in one
 `queue` group: the second waits at position 1 and ends `released` after the
 first, the third is cancelled while waiting with reason `cancelled`) and
-`secret_reference` (`gregale sandbox job secret set` in an existing
-unprotected non-production environment of a project no journey made; a job checks the value by its digest
+`secret_reference` (`gregale sandbox job secret set` in a non-production
+environment of a project the step deploys; a job checks the value by its digest
 and its receipt names the reference at version 1; a key without
 `secrets:read` gets `insufficient_scope`; after `revoke` a new job gets
 `sandbox_job_secret_unavailable`) and `pipeline` (two saved definitions
@@ -456,8 +473,9 @@ deleted both definitions delete and read 404) and `template` (publishes a
 one-layer sandbox template, runs a job with `template`, reads the template's
 file through `outputs.marker` and checks `template` and `template_build_id`,
 then deletes the template). It skips where jobs, steps, queueing, job secrets,
-pipelines or job templates are not offered (`sandbox_unsupported`),
-and the secret step also where the account has no such environment.
+pipelines or job templates are not offered (`sandbox_unsupported`).
+`free-plan-journeys` runs it daily on the Hobby fixture and requires every step
+to pass.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not

@@ -1043,11 +1043,15 @@
     that:
       - faas_schedd_agent_run_nodes | select('match', '^[a-z0-9][a-z0-9.-]*$') | list | length == faas_schedd_agent_run_nodes | length
       - faas_schedd_agent_runs | bool or not (faas_schedd_sandboxes | bool)
-      - faas_schedd_sandboxes | bool or not (faas_schedd_sandbox_measured_charge | bool or faas_schedd_sandbox_ephemeral_detach | bool)
+      - faas_schedd_sandboxes | bool or not (faas_schedd_sandbox_measured_charge | bool or faas_schedd_sandbox_ephemeral_detach | bool or faas_schedd_sandbox_snapshots | bool)
+      - faas_schedd_sandbox_snapshots | bool or faas_schedd_sandbox_prewarm | length == 0
+      - faas_schedd_sandbox_prewarm | select('match', '^[a-z0-9-]+:[0-9]+:[0-9]+:(none|registries|web)$') | list | length == faas_schedd_sandbox_prewarm | length
     fail_msg: >-
       faas_schedd_agent_run_nodes must hold schedd node names;
       faas_schedd_sandboxes needs agent runs; measured
-      charge and ephemeral detach need faas_schedd_sandboxes
+      charge, ephemeral detach and warm snapshots need faas_schedd_sandboxes;
+      faas_schedd_sandbox_prewarm needs faas_schedd_sandbox_snapshots and
+      holds base:ram_mb:vcpu:network shapes
 
 # The hand drop-in may carry settings the managed one does not render (the
 # agents dogfood runbook adds FAAS_SCHEDD_AGENT_STEPS and others there).
@@ -1070,6 +1074,8 @@
       - FAAS_SCHEDD_SANDBOXES
       - FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE
       - FAAS_SANDBOX_EPHEMERAL_DETACH
+      - FAAS_SCHEDD_SANDBOX_SNAPSHOTS
+      - FAAS_SCHEDD_SANDBOX_PREWARM
       - FAAS_SCHEDD_SANDBOX_BASES
       - FAAS_SCHEDD_SANDBOX_BASE_NODES
   ansible.builtin.assert:
