@@ -184,9 +184,16 @@ touch them. The tables below map each earlier name.
 | `gregale account dpa` | `gregale account dpa get` |
 | `gregale account health` | `gregale account health get` |
 | `gregale account slo` | `gregale alert slo list --account` |
+| `gregale agents connections get` | `gregale agent connection get` |
+| `gregale agents connections list` | `gregale agent connection list` |
+| `gregale agents connections revoke` | `gregale agent connection revoke` |
+| `gregale agents connections start` | `gregale agent connection start` |
 | `gregale agents inputs list` | `gregale agent input list` |
 | `gregale agents inputs respond` | `gregale agent input respond` |
 | `gregale agents mcp-generate` | `gregale agent mcp generate` |
+| `gregale agents oauth-clients create` | `gregale agent oauth client create` |
+| `gregale agents oauth-clients delete` | `gregale agent oauth client delete` |
+| `gregale agents oauth-clients list` | `gregale agent oauth client list` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |

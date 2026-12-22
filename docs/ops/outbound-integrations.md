@@ -2369,6 +2369,14 @@ so far. **Runs cannot use these connections yet**: a policy that names a
    `connection_state`. The seller reads
    `GET /v1/tenant-connections/{id}` for the outcome: a query can be forged.
 
+The CLI does the same: `gregale agent oauth client list|create|delete` and
+`gregale agent connection list|get|start|revoke`. The client secret is read
+from stdin or a variable, never from an argument.
+
+- **Webhooks.** An account receiver can subscribe to
+  `tenant_connection.connected` and `tenant_connection.reconnect_required`
+  (with the reason). A trigger queues them in the transaction that changes the
+  connection. A link nobody used, a refresh and a revocation send nothing.
 - **Who holds what.** apid seals the client secret and the code to outboundd
   and cannot open either. outboundd exchanges the code and seals the tokens.
   Without a sealing identity outboundd logs a warning and exchanges nothing.

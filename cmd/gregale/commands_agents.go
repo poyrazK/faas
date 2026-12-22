@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	agentsUsage            = "usage: gregale agent <run approval list|run approve|run deny|input list|input respond|mcp generate> [args]"
+	agentsUsage            = "usage: gregale agent <run approval list|run approve|run deny|input list|input respond|oauth client list|oauth client create|oauth client delete|connection list|connection get|connection start|connection revoke|mcp generate> [args]"
 	agentRunApprovalsUsage = "usage: gregale agent run approval list <run-id> [--json]"
 	// agentRunArgumentsWidth caps the untrusted arguments summary in the
 	// approvals table so one row stays on one terminal line.
@@ -37,6 +37,12 @@ func cmdAgents(args []string) int {
 	}
 	if args[0] == "inputs" {
 		return cmdAgentInputs(args[1:])
+	}
+	if args[0] == "oauth-clients" {
+		return cmdAgentOAuthClients(args[1:])
+	}
+	if args[0] == "connections" {
+		return cmdAgentConnections(args[1:])
 	}
 	if args[0] == "mcp-generate" {
 		return cmdAgentMCPGenerate(args[1:])

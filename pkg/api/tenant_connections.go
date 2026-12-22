@@ -86,6 +86,19 @@ type TenantConnectionList struct {
 	NextAfter string             `json:"next_after,omitempty"`
 }
 
+// TenantConnectionWebhookPayload is tenant_connection.connected and
+// tenant_connection.reconnect_required. The database builds it, in the
+// transaction that changed the connection.
+type TenantConnectionWebhookPayload struct {
+	ConnectionID string   `json:"connection_id"`
+	Tenant       string   `json:"tenant"`
+	Provider     string   `json:"provider"`
+	Scopes       []string `json:"scopes"`
+	State        string   `json:"state"`
+	// Reason says why the customer has to connect again.
+	Reason string `json:"reason,omitempty"`
+}
+
 // ErrTenantConnectionLimit refuses a client or connection past the plan.
 func ErrTenantConnectionLimit(plan Plan, limit string, max, observed int) *Problem {
 	return NewProblem(http.StatusForbidden, CodeTenantConnectionLimit, "Connection limit reached",

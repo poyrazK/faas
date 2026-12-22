@@ -239,8 +239,16 @@ const AgentRunFinishedWebhookEvent = "agent_run.finished"
 // public spec until launch.
 const AgentRunApprovalRequestedWebhookEvent = "agent_run.approval_requested"
 
-// AllowedAccountAgentWebhookEvents are the account events agent runs add.
-var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, AgentRunApprovalRequestedWebhookEvent}
+// Tenant connection events (ADR-20261027090017 amendment 1): a customer
+// connected an account, or has to connect it again.
+const (
+	TenantConnectionConnectedWebhookEvent         = "tenant_connection.connected"
+	TenantConnectionReconnectRequiredWebhookEvent = "tenant_connection.reconnect_required"
+)
+
+// AllowedAccountAgentWebhookEvents are the account events hosted agents add.
+var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, AgentRunApprovalRequestedWebhookEvent,
+	TenantConnectionConnectedWebhookEvent, TenantConnectionReconnectRequiredWebhookEvent}
 
 // AllowedAccountSandboxWebhookEvents are the sandbox lifecycle, pipeline, job, action
 // and recording events account receivers may name (ADR-20261210083328). The

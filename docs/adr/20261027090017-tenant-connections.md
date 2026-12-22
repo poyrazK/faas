@@ -220,7 +220,7 @@ The release is one; the pull requests are not. Everything stays behind the inter
 
 1. **Own MCP servers** (built 2026-12-22, switched off). The policy, the MCP client, modes, taint and approvals, using an integration's sealed credential.
 2. **OAuth clients and sign-in** (built 2026-12-22, switched off; not yet tried against Linear). Tables, sealing, the connect page and callback, the exchange in outboundd. Linear first, as the least restricted.
-3. **Lifecycle.** Refresh, revocation, tenant suspension and offboarding (built 2026-12-22, switched off); webhooks and CLI are still to come.
+3. **Lifecycle** (built 2026-12-22, switched off). Refresh, revocation, tenant suspension and offboarding, the CLI, and account webhooks. The events are `tenant_connection.connected` and `tenant_connection.reconnect_required`; they replace the `connection.created` and `connection.expired` named above.
 4. **Providers.** GitHub, Notion, Google, then Slack, each with a live check before its preset is enabled.
 5. **Release evidence.** A journey with a fixture MCP server and a fixture OAuth provider, metal acceptance, documentation.
 

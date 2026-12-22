@@ -15,6 +15,7 @@ func validAccountReleaseWebhookFilter(events []string) bool {
 		case AppWebhookEvent(api.ExecutionPipelineFinishedWebhookEvent), AppWebhookEvent(api.RunBudgetThresholdWebhookEvent), AppWebhookEventExecutionFinished, AppWebhookEventDeploymentLive, AppWebhookEventDeploymentFailed,
 			AppWebhookEventRolloutCompleted, AppWebhookEventRolloutAborted, AppWebhookEventEnvironmentGitOpsChanged,
 			AppWebhookEvent(api.AgentRunFinishedWebhookEvent), AppWebhookEvent(api.AgentRunApprovalRequestedWebhookEvent),
+			AppWebhookEvent(api.TenantConnectionConnectedWebhookEvent), AppWebhookEvent(api.TenantConnectionReconnectRequiredWebhookEvent),
 			AppWebhookEvent(api.AgentApprovalRequestedWebhookEvent), AppWebhookEvent(api.AgentApprovalApprovedWebhookEvent),
 			AppWebhookEvent(api.AgentApprovalDeniedWebhookEvent), AppWebhookEvent(api.AgentConnectionPausedWebhookEvent),
 			AppWebhookEvent(api.SandboxEventReady), AppWebhookEvent(api.SandboxEventPaused),
