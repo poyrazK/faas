@@ -95,7 +95,7 @@ func (e *Executor) HandleWithBroker(ctx context.Context, req executionproto.Requ
 	return e.handle(ctx, req, stdout, stderr, broker)
 }
 
-func (e *Executor) handle(ctx context.Context, req executionproto.Request, stdout, stderr *executionproto.OutputWriter, broker executionproto.OutboundBroker) (executionproto.Result, error) {
+func (e *Executor) handle(ctx context.Context, req executionproto.Request, stdout, stderr *executionproto.OutputWriter, broker executionproto.OutboundBroker) (out executionproto.Result, retErr error) {
 	if e == nil || e.build == nil {
 		return executionproto.Result{}, errors.New("execution executor is not configured")
 	}
@@ -239,6 +239,13 @@ func (e *Executor) handle(ctx context.Context, req executionproto.Request, stdou
 	terminateProcess(cmd) // stop remaining process-group descendants before collection
 	close(processDone)
 	<-processStopped
+	// Every outcome the guest reports from here on, including failures, carries
+	// what the interpreter used. A deadline or cancellation has no result.
+	defer func() {
+		if retErr == nil {
+			out.Usage.CPUTimeMS, out.Usage.PeakMemoryMB = processUsage(cmd.ProcessState)
+		}
+	}()
 
 	if writerErr := budget.Err(); writerErr != nil {
 		if errors.Is(writerErr, executionproto.ErrOutputLimitExceeded) {
@@ -431,6 +438,17 @@ func elapsedMS(start, end time.Time) int64 {
 		return 0
 	}
 	return end.Sub(start).Milliseconds()
+}
+
+// processUsage reports the interpreter's CPU time and peak resident memory,
+// both rounded up. The kernel folds in the subprocesses the interpreter waited
+// for: their CPU time is added, and the peak is the largest single process.
+func processUsage(state *os.ProcessState) (cpuTimeMS int64, peakMemoryMB int) {
+	if state == nil {
+		return 0, 0
+	}
+	cpu := max(state.UserTime()+state.SystemTime(), 0)
+	return int64((cpu + time.Millisecond - 1) / time.Millisecond), peakMemoryMBOf(state)
 }
 
 func failedResult(start, end time.Time, code string) executionproto.Result {

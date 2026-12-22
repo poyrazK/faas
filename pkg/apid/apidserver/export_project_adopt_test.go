@@ -7,6 +7,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+const RuntimeConfigProjectAddAppManaged = runtimeConfigProjectAddAppManaged
+
 // ResolveProjectAdoptions runs a project scan's adoption step.
 // sent is whether the client sent the adopt field; repo links the project to
 // a repository.

@@ -554,6 +554,14 @@ billed. Run usage counts toward your plan's included
 GB-hours and is charged at the same $0.05/GB-hour overage as other workloads;
 there is no separate price.
 
+**CPU time and peak memory.** A run's `usage` also has `cpu_time_ms` and
+`peak_memory_mb`, both rounded up. They cover your program and the subprocesses
+it waited for: CPU time is their total, and peak memory is the largest single
+process, including the language runtime. A small program can show the platform
+launcher's own memory instead, if that is larger. Both are information only and
+never change what a run costs. They are 0 for a run that timed out or was
+cancelled, because it is stopped before it can report them.
+
 **Output retention.** Source and input are erased as soon as a run finishes.
 The result, stdout, stderr and inline artifacts are kept for your plan's log
 window (the table above, the same window as job logs) and then cleared. After

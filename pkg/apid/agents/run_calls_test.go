@@ -44,6 +44,11 @@ type fakeRunCalls struct {
 	// approved are the approval IDs the seller approved, each with the
 	// tool and the arguments' sum it was asked for.
 	approved map[string][2]string
+	tainted  bool
+}
+
+func (f *fakeRunCalls) RunTainted(context.Context, string, string) (bool, error) {
+	return f.tainted, nil
 }
 
 func (f *fakeRunCalls) RunToolCallApproved(_ context.Context, accountID, runID, approvalID, tool string, sums []string) (bool, error) {

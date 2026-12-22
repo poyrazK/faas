@@ -282,15 +282,15 @@ func TestLocalOCIIntegrityBoundsUncompressedWorkAndCancellation(t *testing.T) {
 	}
 	diffID := digestFor(t, payload)
 	gz := oci.Descriptor{MediaType: "application/vnd.oci.image.layer.v1.tar+gzip"}
-	if err := verifyLocalOCIDiffIDs(context.Background(), []oci.Descriptor{gz}, []*os.File{file}, []string{diffID}, 128); err == nil || !strings.Contains(err.Error(), "uncompressed size limit") {
+	if err := verifyLocalOCIDiffIDs(context.Background(), []oci.Descriptor{gz}, []*os.File{file}, []string{diffID}, runnerBaseLayers{}, 128); err == nil || !strings.Contains(err.Error(), "uncompressed size limit") {
 		t.Fatalf("gzip expansion accepted: %v", err)
 	}
-	if err := verifyLocalOCIDiffIDs(context.Background(), []oci.Descriptor{gz, gz}, []*os.File{file, file}, []string{diffID, diffID}, int64(len(payload))); err == nil || !strings.Contains(err.Error(), "uncompressed size limit") {
+	if err := verifyLocalOCIDiffIDs(context.Background(), []oci.Descriptor{gz, gz}, []*os.File{file, file}, []string{diffID, diffID}, runnerBaseLayers{}, int64(len(payload))); err == nil || !strings.Contains(err.Error(), "uncompressed size limit") {
 		t.Fatalf("aggregate expansion accepted: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := verifyLocalOCIDiffIDs(ctx, []oci.Descriptor{gz}, []*os.File{file}, []string{diffID}, int64(len(payload))); !errors.Is(err, context.Canceled) {
+	if err := verifyLocalOCIDiffIDs(ctx, []oci.Descriptor{gz}, []*os.File{file}, []string{diffID}, runnerBaseLayers{}, int64(len(payload))); !errors.Is(err, context.Canceled) {
 		t.Fatalf("decompression ignored cancellation: %v", err)
 	}
 	f := newLocalOCIIntegrityFixture(t)
@@ -342,4 +342,92 @@ func TestLocalOCIIntegrityRejectsOversizeArchiveBeforeRead(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "archive exceeds size limit") {
 		t.Fatalf("oversize archive accepted: %v", err)
 	}
+}
+
+// Only a layer whose blob digest and DiffID are both the runner base's own at
+// that index skips decompression; its digest is still checked at extraction.
+// The skipped layer here claims a DiffID its content does not have, so an
+// error shows the layer was read.
+func TestLocalOCIDiffIDsSkipOnlyTheRunnerBasesOwnLayers(t *testing.T) {
+	payload := []byte("layer content")
+	file, err := os.CreateTemp(t.TempDir(), "layer-*.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	if _, err := file.Write(gzipBytes(t, payload)); err != nil {
+		t.Fatal(err)
+	}
+	blob, other := digestFor(t, []byte("blob")), digestFor(t, []byte("other"))
+	good, wrong := digestFor(t, payload), digestFor(t, []byte("not the content"))
+	layer := oci.Descriptor{MediaType: "application/vnd.oci.image.layer.v1.tar+gzip", Digest: blob}
+	for _, tt := range []struct {
+		name    string
+		diffIDs []string
+		base    runnerBaseLayers
+		wantErr bool
+	}{
+		{"base layer", []string{wrong}, runnerBaseLayers{Digests: []string{blob}, DiffIDs: []string{wrong}}, false},
+		{"no base", []string{wrong}, runnerBaseLayers{}, true},
+		{"another blob under the base's DiffID", []string{wrong}, runnerBaseLayers{Digests: []string{other}, DiffIDs: []string{wrong}}, true},
+		{"the base's blob under another DiffID", []string{wrong}, runnerBaseLayers{Digests: []string{blob}, DiffIDs: []string{good}}, true},
+		{"base without blob digests", []string{wrong}, runnerBaseLayers{DiffIDs: []string{wrong}}, true},
+		{"layer above the base", []string{wrong, wrong}, runnerBaseLayers{Digests: []string{blob}, DiffIDs: []string{wrong}}, true},
+		{"good layer above the base", []string{wrong, good}, runnerBaseLayers{Digests: []string{blob}, DiffIDs: []string{wrong}}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			layers, files := []oci.Descriptor{}, []*os.File{}
+			for range tt.diffIDs {
+				layers, files = append(layers, layer), append(files, file)
+			}
+			err := verifyLocalOCIDiffIDs(t.Context(), layers, files, tt.diffIDs, tt.base, 1<<20)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, want error %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// A tampered base blob is refused even though its layer skips decompression.
+func TestLocalOCIArchiveChecksSkippedBaseLayersByDigest(t *testing.T) {
+	f := newLocalOCIIntegrityFixture(t)
+	archive := buildLocalOCIArchive(t, f.entries)
+	config, _, cleanup, err := loadLocalOCIArchiveContext(t.Context(), archive)
+	cleanup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := readManifestForTest(t, archive)
+	base := runnerBaseLayers{Digests: []string{manifest.Layers[0].Digest}, DiffIDs: config.DiffIDs[:1]}
+	_, _, cleanup, err = loadLocalOCIArchiveWithProvenance(t.Context(), archive, nil, base)
+	cleanup()
+	if err != nil {
+		t.Fatalf("untouched base layer refused: %v", err)
+	}
+	name, err := localOCIBlobName(base.Digests[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := bytes.Clone(f.entries[name])
+	blob[len(blob)-1] ^= 1
+	f.entries[name] = blob
+	_, _, cleanup, err = loadLocalOCIArchiveWithProvenance(t.Context(), buildLocalOCIArchive(t, f.entries), nil, base)
+	cleanup()
+	if err == nil || !strings.Contains(err.Error(), "digest does not match") {
+		t.Fatalf("tampered base layer: err = %v", err)
+	}
+}
+
+func readManifestForTest(t *testing.T, archive string) oci.Manifest {
+	t.Helper()
+	f, err := openLocalOCIArchive(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	m, err := readVerifiedLocalOCIManifest(t.Context(), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.Manifest
 }

@@ -315,3 +315,24 @@ the journeys did not cover:
    `FAAS_EXECUTION_PYTHON_DATA_V1_ENABLED=1` on apid. Requests for it, for the
    extended class and for custom environments answer 501 `not_implemented`
    while each is off, instead of failing later or reporting full capacity.
+
+## Amendment 9 (2026-12-22): runs report CPU time and peak memory
+
+Every production run recorded `cpu_time_ms` and `peak_memory_mb` as 0. The
+fields existed from the guest protocol to the ledger, but the guest executor
+filled only the wall time.
+
+**Decision.** The guest executor reports both from the interpreter's `wait4`
+resource usage, for every outcome the guest reports: success, program failure,
+output limit and out of memory. CPU time sums the interpreter and the
+subprocesses it waited for; peak memory is the largest single process.
+
+- They are measurements, not billing inputs. Runs still bill plan memory plus
+  overhead for each running second (amendment 1). `usage_minutes.cpu_usec` for
+  runs, a measurement on every workload, becomes nonzero.
+- A run ended by its deadline or a cancellation has no guest result, so both
+  stay 0.
+- Linux carries the launching process's peak over `exec`, so guest-init's own
+  peak is the least a run can report. A cgroup per run would remove that floor
+  and also count subprocesses left running, but `memory.peak` includes page
+  cache and the setup would add to every start.
