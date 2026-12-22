@@ -358,6 +358,18 @@ func (s *server) secretSyncedKeys(ctx context.Context, app state.App, scope stri
 	return s.secretSyncedTargetKeys(ctx, state.SecretSyncAppTarget(app.ID, scope))
 }
 
+// secretSyncedKeysByScope is secretSyncedKeys for every scope in rows, by
+// scope, for the all-scopes env list.
+func (s *server) secretSyncedKeysByScope(ctx context.Context, app state.App, rows []state.AppSecret) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, row := range rows {
+		if _, seen := out[row.Scope]; !seen {
+			out[row.Scope] = s.secretSyncedKeys(ctx, app, row.Scope)
+		}
+	}
+	return out
+}
+
 // secretSyncedTargetKeys maps a sync target's keys to their sync's source;
 // nil when none or unreadable.
 func (s *server) secretSyncedTargetKeys(ctx context.Context, target string) map[string]string {

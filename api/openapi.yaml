@@ -163048,6 +163048,7 @@ components:
       required: [scope, key, secret_class, created_at, updated_at, delivery_version, delivery_status]
       properties:
         value_changed_at: { type: string, format: date-time }
+        synced_by: { type: string, description: "Source of the provider sync that owns this key in this scope, such as doppler:shop/prd. Absent for a key set by hand." }
         scope:
           type: string
           pattern: '^([a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?|__all__)$'
