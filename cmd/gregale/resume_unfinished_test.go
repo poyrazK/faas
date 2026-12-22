@@ -26,6 +26,15 @@ func TestResumeListsUnfinishedWork(t *testing.T) {
 		{Kind: api.UnfinishedKindRelease, DeploymentID: "dep-staged", App: "web", Status: "staged", UpdatedAt: now.Add(-2 * time.Minute),
 			Summary: "Release dep-stag of web is staged at 0% traffic", Next: api.UnfinishedNext{Action: api.UnfinishedActionPromote, Label: "Promote the staged release"}},
 		{Kind: "future_kind", Status: "x", UpdatedAt: now.Add(-time.Hour), Summary: "Something new", Next: api.UnfinishedNext{Action: "later"}},
+		{Kind: api.UnfinishedKindReleaseApproval, DeploymentID: "dep-held", App: "web", Status: "waiting", UpdatedAt: now.Add(-3 * time.Hour),
+			Summary: "Release dep-held of web is waiting for 1 more approval",
+			Next:    api.UnfinishedNext{Action: api.UnfinishedActionApprove, Label: "Approve or reject the release", URL: "https://gregale.dev/dashboard/releases/dep-held/approval"}},
+		{Kind: api.UnfinishedKindEnvironmentPromotion, ID: "promo-1", Project: "shop", Environment: "production", Status: "failed", UpdatedAt: now.Add(-4 * time.Hour),
+			Summary: "Promotion staging → production of shop failed", Next: api.UnfinishedNext{Action: api.UnfinishedActionInspect}},
+		{Kind: api.UnfinishedKindAgentApproval, ID: "req-1", Status: "pending", UpdatedAt: now.Add(-5 * time.Hour),
+			Summary: "Claude asks to POST /v1/apps", Next: api.UnfinishedNext{Action: api.UnfinishedActionApprove, URL: "https://gregale.dev/approve/req-1"}},
+		{Kind: api.UnfinishedKindScheduledRelease, ID: "sched-1", DeploymentID: "dep-later", App: "web", Status: "scheduled", UpdatedAt: now.Add(-6 * time.Hour),
+			Summary: "Release dep-late of web is scheduled", Next: api.UnfinishedNext{Action: api.UnfinishedActionWait}},
 	}}
 	for _, test := range []struct {
 		name, stdin string
@@ -39,6 +48,12 @@ func TestResumeListsUnfinishedWork(t *testing.T) {
 			"gregale start --resume " + runID,
 			"First deploy of /src/app as my-app",
 			"gregale resume --json",
+			"gregale release approval status dep-held --app web",
+			"https://gregale.dev/dashboard/releases/dep-held/approval",
+			"gregale environment status shop promo-1 --to production",
+			"gregale mcp connection status",
+			"https://gregale.dev/approve/req-1",
+			"gregale release schedule list",
 		}},
 		{name: "json", args: []string{"--json", "resume"}, stdout: []string{`"run_id": "` + runID + `"`, `"local": true`, `"kind": "release"`, `"command": "gregale release traffic promote --app web --deployment dep-staged"`}},
 		{name: "a promotion is printed, never run", stdin: "2\n", args: []string{"resume"}, stdout: []string{"Unfinished deploy work", "Next: gregale release traffic promote --app web --deployment dep-staged"}},
