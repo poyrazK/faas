@@ -51,6 +51,17 @@ preset's own command; `gregale_browser`, `gregale_sandbox`, `gregale_desktop`,
 approval expiry and deadline credit; a run on a GitHub issue; the presets'
 default policy.
 
+Agent connections (internal `agents` capability, ADR-20261027090017) have
+`TestAgentConnections` (full tier; skips while `agents` is hidden for the
+account or `FAAS_OUTBOUND_AGENT_CONNECTIONS` is off). The seller's own MCP
+server is an app of the suite: `run_calls_the_server` (only listed tools are
+offered, the server learns the tenant and run, the run never sees the
+credential), `write_waits_for_approval` (approved once, denied once, one
+refund at the server), `sign_in_page` (the CLI makes a link, the page names
+seller and customer, revoking ends the link) and `run_without_a_connection`.
+Not covered: a sign-in at a real provider, and so its tokens, refresh and
+revocation; the connection webhooks.
+
 Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),
 `preflight` (capability and developer-slot checks; fails when the account has

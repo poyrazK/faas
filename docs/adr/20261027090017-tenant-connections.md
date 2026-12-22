@@ -224,7 +224,7 @@ The release is one; the pull requests are not. Everything stays behind the inter
 2. **OAuth clients and sign-in** (built 2026-12-22, switched off; not yet tried against Linear). Tables, sealing, the connect page and callback, the exchange in outboundd. Linear first, as the least restricted.
 3. **Lifecycle** (built 2026-12-22, switched off). Refresh, revocation, tenant suspension and offboarding, the CLI, and account webhooks. The events are `tenant_connection.connected` and `tenant_connection.reconnect_required`; they replace the `connection.created` and `connection.expired` named above.
 4. **Providers** (built 2026-12-23, switched off). Runs use their tenant's grant, with one renewal after a 401. Presets for GitHub, Slack, Google Drive, Gmail and Notion join Linear. **The live check of each is still to come**; a preset that has not passed one is removed before the switch is turned on.
-5. **Release evidence.** A journey with a fixture MCP server and a fixture OAuth provider, metal acceptance, documentation.
+5. **Release evidence.** The journey `TestAgentConnections` is written and has not run yet. It uses a fixture MCP server and stops at the connect page: a preset cannot point at a fixture provider, so the live checks of slice 4 cover sign-in. Metal acceptance is still to come.
 
 ### Limitations
 
