@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -42,6 +43,18 @@ func (s *Store) pipelineCapacity(ctx context.Context, db sqlc.DBTX, account stri
 		c.Pressure = "available"
 	}
 	return c, nil
+}
+
+// SandboxConcurrencyFull reports whether the account's live runs and
+// sessions are at its plan's concurrency, so agentd leaves its queued
+// sessions waiting.
+func (s *Store) SandboxConcurrencyFull(ctx context.Context, account string) (bool, error) {
+	load, err := s.q.AccountAgentLoad(ctx, s.pool, account)
+	if err != nil {
+		return false, fmt.Errorf("read account load: %w", err)
+	}
+	plan := api.Plan(load.Plan)
+	return plan.Valid() && int(load.Live) >= api.AgentRunConcurrentPerAccount[plan.PlanIndex()], nil
 }
 
 // SandboxPipelineCapacity reads a bounded recent sample only when a caller

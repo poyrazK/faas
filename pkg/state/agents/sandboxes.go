@@ -124,6 +124,9 @@ type Sandbox struct {
 	// CaptureBodies says the browser session keeps bodies in its network
 	// capture (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// PaymentFrames says the browser session's agents may type into
+	// payment providers' frames (ADR-20261128180713 §4).
+	PaymentFrames bool
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string
@@ -185,6 +188,9 @@ type SandboxAdmission struct {
 	// CaptureBodies keeps bodies in a browser session's network capture
 	// (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// PaymentFrames lets a browser session's agents type into payment
+	// providers' frames (ADR-20261128180713 §4).
+	PaymentFrames bool
 	// Dialogs is a browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string
@@ -405,7 +411,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		ImageRef: optText(a.ImageRef), ImageJobID: optText(a.ImageJobID), TemplateID: optText(a.TemplateID), Browser: a.Browser,
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
 		EgressProxyID: optText(a.EgressProxyID), StaticEgress: optText(a.StaticEgress), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
-		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
+		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, BrowserPaymentFrames: a.PaymentFrames, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
 		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID),
 		CreatedByRunTokenID: optText(a.Caps.RunTokenID)}
 	if !a.RequestRules.Empty() {
@@ -760,7 +766,7 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, CheckpointID: row.CheckpointID, StoredBytes: row.StoredBytes,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
-		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker,
+		CaptureBodies: row.BrowserCaptureBodies, PaymentFrames: row.BrowserPaymentFrames, Dialogs: row.BrowserDialogs, Docker: row.Docker,
 		RequestRulesRevision: row.BrowserRequestRulesRevision, RequestRulesAppliedRevision: row.BrowserRequestRulesApplied, StaticEgress: row.StaticEgress,
 		Record: row.Record, MaxActions: int(row.MaxActions), EgressProxy: row.EgressProxy}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {

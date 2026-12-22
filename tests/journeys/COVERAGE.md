@@ -44,6 +44,24 @@ scenario tests turned off), `passing_run` (a warm real-VM run of the probe repor
 restored profiles, services, chaos, managed PostgreSQL and buckets, suites
 and the contained rehearsal features.
 
+Secret sync (ADR-20261218082208, preview behind `secret-sync`) has
+`TestSecretSync` (full tier; skips without a Doppler test config and its two
+service tokens): `wide_token_refused`, `other_config_refused`,
+`dry_run_writes_nothing`, `create`, `values_delivered`,
+`reads_name_source_and_hide_secrets`, `hand_edits_refused`
+(`secret_key_synced`), `manual_run_applies_change`, `forged_webhook_refused`,
+`webhook_applies_change` (before the next scheduled run),
+`rotated_webhook_secret_replaces_old`, `scheduled_run_applies_change`,
+`key_removed_at_source_goes`, `detached_key_is_ordinary`,
+`removing_every_key_is_held` (and clears when the key returns) and
+`delete_keeps_values`. `TestSecretSyncOnePassword` (skips without a 1Password
+item and service account token) covers `dry_run`, `create`,
+`group_names_source`, `no_webhook` and `delete_keeps_values` on a secret
+group. Not covered: a webhook sent by Doppler itself (the journey signs the
+call), project environment targets, organization syncs, `--adopt`,
+`--confirm-removals`, `set-token` and the 24-hour failure email; unit and
+store tests cover them.
+
 The customer health score (ADR-20261220191127, internal behind
 `customer-health`) has `TestCustomerHealth` (full tier; skips while
 `customer-360` or `customer-health` is hidden): `customer_exists` (a stable
@@ -375,8 +393,12 @@ iframe's button is in the snapshot and its ref clicks; `tab_open` lists the
 new tab with its url; a 100-entry network read past 64 KiB comes back whole; a
 viewport screenshot is the whole 393x852 CSS viewport; `gregale sandbox
 browser action run ... wait` exits 1 when its text never appears; and
-navigating to a closed port fails with `page_load_failed`. The guest fixes
-ship with the agent-base image, so an older image fails these checks.
+navigating to a closed port fails with `page_load_failed`. Its
+`cross_origin_frame` check (ADR-20261128180713 §4) loads a cross-site iframe
+(`localhost` inside a `127.0.0.1` page, out of process): its elements are in
+the snapshot with `frame` set to its origin, and their refs click and type.
+The guest fixes ship with the agent-base image, so an older image fails these
+checks.
 
 `TestSandboxBrowserRecording` (full tier) starts a browser session with
 `record: true` (ADR-20261201081510), loads a few pages it serves on the
@@ -396,6 +418,22 @@ labelled session, and checks the function's log for `sandbox.ready` and
 carrying the session's label, and that the webhook payload's `event_id`
 equals the bus event's `id` (ADR-20261210083328 amendment 1). It skips where
 events, account webhooks or sessions are not offered.
+
+`TestSandboxTools` (full tier, ADR-20261218142233) checks that `gregale sandbox
+tool list` follows the account's capability view, then writes a small program
+into a session, publishes the session (`gregale sandbox tool publish`, one
+example) and closes it. It calls the version over the CLI: the result is right
+and lacks the session's `/tmp` (disk only), the same `--key` answers with the
+first call, a failing command is `tool_error` with its exit code, an input the
+schema refuses is `sandbox_tool_input_invalid`, and a file the command leaves
+downloads as an archive. An agent key lists the tool under its own name on
+`/mcp` (toolset `sandbox-tools`) and calls it. With a second account
+(`GREGALE_E2E_OTHER_TOKEN`) it grants the tool, calls it there as `OWNER.NAME`
+for the version's price, sees one charge on the owner's open statement and none
+for a failed call, and a call after the revoke is refused. Then it deletes the
+tool. It skips where the capability is hidden or the plan has none
+(`SandboxToolsMax`); it has not run against production yet, where the switch is
+off.
 
 `TestSandboxJobs` (full tier, ADR-20261206154100) runs multi-step sandbox
 jobs from a version 1 definition (`gregale sandbox job run --file`):

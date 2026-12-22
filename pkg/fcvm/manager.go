@@ -1013,7 +1013,10 @@ type Manager struct {
 	nativeRecovered           map[string][]Lease
 	nativeQualificationNodeID string // startup-only local identity; empty disables attempt-aware admission
 	preparedNetworks          *preparedNetworkPool
-	run                       Runner
+	// preparedSandboxNetworks admits sandbox sessions to that pool
+	// (ADR-149 amendment 2026-12-21).
+	preparedSandboxNetworks bool
+	run                     Runner
 	// captureRunner (tier-2 PR-B) is the optional stdout-aware
 	// handle used by captureAllowlistHandles to read `nft -a list
 	// chain` output and resolve the freshly-added allowlist
@@ -5423,7 +5426,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		}
 	}()
 
-	lease, preparedNetwork, err := m.acquireWakeNetwork(req, computeLease.egressFunded()) //nolint:contextcheck // Failed cache claims use bounded daemon-owned cleanup, independent of a canceled Wake RPC.
+	lease, preparedNetwork, err := m.acquireWakeNetwork(ctx, req, computeLease.egressFunded()) //nolint:contextcheck // Failed cache claims use bounded daemon-owned cleanup, independent of a canceled Wake RPC.
 	if err != nil {
 		return nil, wakeNotStarted(fmt.Errorf("wake %s: acquire lease: %w", req.Instance, err))
 	}
@@ -5830,7 +5833,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 			m.log.Info("wake network cache", "instance", req.Instance, "hit", network.hit)
 			defer func() {
 				if err == nil {
-					if policy, ok := m.preparedPolicy(req); ok {
+					if policy, ok := m.preparedPolicy(ctx, req); ok {
 						m.preparedNetworks.observe(policy)
 					}
 				}
@@ -5876,11 +5879,11 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		if networkReady != nil && !req.ExecutionOnly {
 			networkReady(WakeNetworkReady{Instance: req.Instance, Netns: nc.Netns, PublicTarget: publicTarget, JailUID: lease.UID})
 		}
-		if m.preparedNetworks != nil && !req.ExecutionOnly {
+		if m.preparedNetworks != nil && !req.networkless() {
 			m.log.Info("wake network cache", "instance", req.Instance, "hit", preparedHit)
 			defer func() {
 				if err == nil {
-					if policy, ok := m.preparedPolicy(req); ok {
+					if policy, ok := m.preparedPolicy(ctx, req); ok {
 						m.preparedNetworks.observe(policy)
 					}
 				}

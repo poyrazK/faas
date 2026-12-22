@@ -467,6 +467,10 @@ type CreateSandboxRequest struct {
 	// CaptureBodies keeps response and request bodies in the browser
 	// session's network capture (ADR-20261206083500 §3).
 	CaptureBodies bool `json:"capture_bodies,omitempty"`
+	// AllowPaymentFrames lets the browser session's agents type into
+	// payment providers' frames (ADR-20261128180713 §4); without it they
+	// read them, and type and select there are refused.
+	AllowPaymentFrames bool `json:"allow_payment_frames,omitempty"`
 	// Dialogs is how the browser session answers its pages' JavaScript
 	// dialogs (ADR-20261206152828 §2): one of SandboxBrowserDialogPolicies,
 	// "" for auto.
@@ -1179,6 +1183,9 @@ type Sandbox struct {
 	// CaptureBodies says the browser session keeps bodies in its network
 	// capture (ADR-20261206083500 §3).
 	CaptureBodies bool `json:"capture_bodies,omitempty"`
+	// AllowPaymentFrames says the browser session's agents may type into
+	// payment providers' frames (ADR-20261128180713 §4).
+	AllowPaymentFrames bool `json:"allow_payment_frames,omitempty"`
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string `json:"dialogs,omitempty"`

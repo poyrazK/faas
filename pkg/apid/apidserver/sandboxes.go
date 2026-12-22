@@ -29,6 +29,17 @@ var _ sandboxes.ToolGrantStore = (*agentstore.Store)(nil)
 
 var _ sandboxes.ToolStatementStore = (*agentstore.Store)(nil)
 
+// startSandboxToolWorkers runs the sandbox tool publish pipeline and calls
+// (ADR-20261218142233 §4, §6) with their metrics; both return at once while
+// FAAS_SANDBOX_TOOLS is off.
+func (s *server) startSandboxToolWorkers(ctx context.Context) {
+	if s.ops != nil {
+		s.sandboxAPI.ToolMetrics = sandboxes.NewToolMetrics(s.ops.Registry())
+	}
+	go s.sandboxAPI.RunTools(ctx)
+	go s.sandboxAPI.RunToolCalls(ctx)
+}
+
 // configureSandboxes wires ADR-20261027090013's sandbox session intents.
 // Their routes belong to the agents capability, like the agent API. The
 // token key derives from the session key, which every apid replica shares;
