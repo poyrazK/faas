@@ -64,7 +64,7 @@ func newPendingCloneFixture(t *testing.T, s contractTestStore) pendingCloneFixtu
 		name, scope      string
 		pending, twoLive bool
 	}{{"api", "production", false, false}, {"web", "production", true, true}, {"legacy", "default", true, false}, {"worker", "production", true, true}} {
-		app := state.App{AccountID: account.ID, Slug: "pc-" + spec.name, Type: state.AppTypeApp, RAMMB: 256, MaxConcurrency: 1, Manifest: state.AppManifest{RevisionPinTTLSeconds: 1800}}
+		app := state.App{AccountID: account.ID, OrgID: project.OrgID, Slug: "pc-" + spec.name, Type: state.AppTypeApp, RAMMB: 256, MaxConcurrency: 1, Manifest: state.AppManifest{RevisionPinTTLSeconds: 1800}}
 		if !spec.pending {
 			app.ProjectID, app.WorkloadName = project.ID, app.Slug
 		}
@@ -88,7 +88,7 @@ func newPendingCloneFixture(t *testing.T, s contractTestStore) pendingCloneFixtu
 		t.Fatal(err)
 	}
 	for _, name := range []string{"web", "legacy", "worker"} {
-		moved, err := s.(state.ProjectAppAdder).AddAppToProject(state.WithManagedProjectAdditions(ctx), state.ProjectAppAddition{AccountID: account.ID, ProjectID: project.ID, AppID: f.apps[name].ID})
+		moved, err := s.(state.ProjectAppAdder).AddAppToProject(state.WithManagedProjectAdditions(ctx), state.ProjectAppAddition{AccountID: account.ID, OrgID: project.OrgID, ProjectID: project.ID, AppID: f.apps[name].ID})
 		if err != nil {
 			t.Fatalf("add %s: %v", name, err)
 		}

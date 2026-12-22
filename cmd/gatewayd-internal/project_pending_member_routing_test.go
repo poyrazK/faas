@@ -21,9 +21,14 @@ func TestPendingProjectMemberRoutingPostgres(t *testing.T) {
 
 			// The same fixture helpers act on the added app.
 			added := f
-			added.app = f.sourceApp(t, "added-app", f.app.AccountID)
+			app, err := f.store.CreateApp(t.Context(), state.App{AccountID: f.app.AccountID, OrgID: f.project.OrgID, Slug: "added-app",
+				Type: state.AppTypeApp, RAMMB: 128, Manifest: state.AppManifest{RevisionPinTTLSeconds: 3600}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			added.app = app
 			own := added.deployment(t, scope, "sha256:own")
-			moved, err := f.store.AddAppToProject(state.WithManagedProjectAdditions(t.Context()), state.ProjectAppAddition{AccountID: f.app.AccountID, ProjectID: f.project.ID, AppID: added.app.ID})
+			moved, err := f.store.AddAppToProject(state.WithManagedProjectAdditions(t.Context()), state.ProjectAppAddition{AccountID: f.app.AccountID, OrgID: f.project.OrgID, ProjectID: f.project.ID, AppID: added.app.ID})
 			if err != nil {
 				t.Fatal(err)
 			}
