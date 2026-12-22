@@ -99,6 +99,8 @@ var toolCapability = map[string]string{
 	getPostgresBackupRefreshTool:             "native-postgres-operations",
 	"gregale_search_logs":                    "log-search",
 	"gregale_get_log_facets":                 "log-search",
+	listIssuesTool:                           "issues",
+	getIssueTool:                             "issues",
 	"gregale_list_incidents":                 "incidents",
 	"gregale_get_incident":                   "incidents",
 	"gregale_acknowledge_incident":           "incidents",

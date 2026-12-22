@@ -1,0 +1,146 @@
+package outbound
+
+// adr: 20261222121500 — the gateway records a run's calls as metadata, in
+// order, and a timeline that cannot be written changes no answer.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+type timelineStore struct {
+	fakeApprovalStore
+	tmu    sync.Mutex
+	events []string
+	raw    []string
+	fail   error
+}
+
+func (s *timelineStore) AppendRunEvent(_ context.Context, _, _, eventType string, data []byte) error {
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	var e runEvent
+	if err := json.Unmarshal(data, &e); err != nil {
+		return err
+	}
+	s.events = append(s.events, strings.TrimRight(eventType+":"+e.Status+e.Reason+e.Outcome, ":"))
+	s.raw = append(s.raw, string(data))
+	return s.fail
+}
+
+func TestCapabilityGatewayTimeline(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		policy *api.AgentCapabilityPolicy
+		decide string
+		tool   fakeTool
+		fail   error
+		want   []string
+	}{
+		{"allowed", allow("web_fetch"), "", fakeTool{}, nil, []string{"tool_started", "tainted", "tool_finished:ok"}},
+		{"failed", allow("web_fetch"), "", fakeTool{err: errors.New("down")}, nil, []string{"tool_started", "tool_finished:failed"}},
+		{"denied by policy", allow("other"), "", fakeTool{}, nil, []string{"tool_refused:denied"}},
+		{"approved", approve("web_fetch"), api.AgentRunApprovalDecisionApprove, fakeTool{}, nil,
+			[]string{"approval_requested:policy", "approval_closed:approved", "tool_started", "tainted", "tool_finished:ok"}},
+		{"denied by the seller", approve("web_fetch"), api.AgentRunApprovalDecisionDeny, fakeTool{}, nil,
+			[]string{"approval_requested:policy", "approval_closed:denied"}},
+		{"timeline down", allow("web_fetch"), "", fakeTool{}, errors.New("no database"),
+			[]string{"tool_started", "tainted", "tool_finished:ok"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &timelineStore{fail: tc.fail, fakeApprovalStore: fakeApprovalStore{expires: time.Now().Add(time.Hour),
+				decide:              func(int) string { return tc.decide },
+				fakeCapabilityStore: fakeCapabilityStore{running: true, caps: AgentRunCapabilities{Policy: tc.policy, Plan: api.PlanPro}}}}
+			tool := tc.tool
+			tool.name, tool.enabled = "web_fetch", true
+			text, isErr := callText(t, connect(t, serveCapabilities(t, store, &tool)), "web_fetch")
+			if wantOK := slices.Contains(tc.want, "tool_finished:ok"); isErr == wantOK {
+				t.Errorf("call answered %q, error=%v", text, isErr)
+			}
+			store.tmu.Lock()
+			defer store.tmu.Unlock()
+			if !slices.Equal(store.events, tc.want) {
+				t.Fatalf("events %v, want %v", store.events, tc.want)
+			}
+			for _, raw := range store.raw {
+				if strings.Contains(raw, "ran for") {
+					t.Errorf("event holds the tool's result: %s", raw)
+				}
+			}
+		})
+	}
+}
+
+// An approval whose decision cannot be read stops waiting, so its timeline
+// must not show it as open.
+func TestCapabilityGatewayTimelineClosesUnreadableApproval(t *testing.T) {
+	store := &timelineStore{fakeApprovalStore: fakeApprovalStore{expires: time.Now().Add(time.Hour), readErr: errors.New("no database"),
+		decide:              func(int) string { return "" },
+		fakeCapabilityStore: fakeCapabilityStore{running: true, caps: AgentRunCapabilities{Policy: approve("web_fetch"), Plan: api.PlanPro}}}}
+	cs := connect(t, serveCapabilities(t, store, &fakeTool{name: "web_fetch", enabled: true}))
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "web_fetch", Arguments: map[string]any{}})
+	if err == nil && !res.IsError {
+		t.Fatal("the call ran without a decision")
+	}
+	store.tmu.Lock()
+	defer store.tmu.Unlock()
+	if want := []string{"approval_requested:policy", "approval_closed:abandoned"}; !slices.Equal(store.events, want) {
+		t.Fatalf("events %v, want %v", store.events, want)
+	}
+}
+
+func TestPostgresAppendRunEvent(t *testing.T) {
+	pool := agentRunsPool(t)
+	ctx := context.Background()
+	account := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id) VALUES ($1)`, account); err != nil {
+		t.Fatal(err)
+	}
+	store := agents.New(pool)
+	if _, _, err := store.CreateAgent(ctx, account, "triage", "", agents.VersionSpec{Harness: agents.Harness{Preset: "codex"},
+		PromptTemplate: "go", TimeoutSec: 300}, 10); err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := store.AdmitRun(ctx, agents.Admission{AccountID: account, Agent: "triage", Trigger: "api",
+		Limits: agents.AdmitLimits{RunsPerDay: 10, QueuedMax: 10, TimeoutMaxSec: 3600, RAMMBMax: 4096}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := NewPostgresAgentRuns(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every type the gateway writes passes the table's CHECK.
+	h := &Handler{AgentRunSpend: a}
+	identity := AgentRunIdentity{AccountID: account, RunID: run.ID}
+	h.noteModelCall(withRelayPrincipal(ctx, relayPrincipal{agentRun: &identity}), Integration{AIProvider: "openai"},
+		AIUsage{Model: "gpt\x00-5" + strings.Repeat("x", 500), InputTokens: 7, OutputTokens: 3}, AIUsageOutcomeKnown, 12)
+	types := []string{api.AgentRunEventToolStarted, api.AgentRunEventToolFinished, api.AgentRunEventToolRefused,
+		api.AgentRunEventApprovalRequested, api.AgentRunEventApprovalClosed, api.AgentRunEventTainted}
+	for _, eventType := range types {
+		if err := a.AppendRunEvent(ctx, account, run.ID, eventType, []byte(`{}`)); err != nil {
+			t.Errorf("%s: %v", eventType, err)
+		}
+	}
+	page, err := store.RunEvents(ctx, account, run.ID, 0, 100)
+	if err != nil || len(page.Items) != 2+len(types) {
+		t.Fatalf("%d events, %v", len(page.Items), err)
+	}
+	var call modelCallEvent
+	if err := json.Unmarshal(page.Items[1].Data, &call); err != nil || page.Items[1].Type != api.AgentRunEventModelCall ||
+		call.CostMillicents != 12 || call.InputTokens != 7 || !strings.HasPrefix(call.Model, "gpt-5") || len(call.Model) > runEventModelMax {
+		t.Fatalf("model call %s %v", page.Items[1].Data, err)
+	}
+}

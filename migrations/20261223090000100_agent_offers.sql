@@ -1,11 +1,12 @@
 -- filename: 20261223090000100_agent_offers.sql
 -- migration-compat: expand
+-- +goose NO TRANSACTION
 
 -- +goose Up
--- The foreign keys lock agent_runs, agents, platform_tenants and
--- platform_tenant_statements briefly.
-SET LOCAL lock_timeout = '5s';
--- +goose StatementBegin
+-- Each foreign key locks the table it references, so every statement commits
+-- on its own and never holds more than three at once.
+SET lock_timeout = '5s';
+
 -- ADR-20261222164500 slice 2: a seller offers an agent to its platform
 -- tenants at a price per successful run. Every change is a new immutable
 -- revision; a run records the revision it was admitted under.
@@ -86,10 +87,11 @@ CREATE TABLE IF NOT EXISTS platform_tenant_plan_agents (
     PRIMARY KEY (plan_id, agent_id),
     CONSTRAINT platform_tenant_plan_agents_agent_fkey FOREIGN KEY (account_id, agent_id) REFERENCES agents(account_id, id) ON DELETE CASCADE
 );
--- +goose StatementEnd
+
+RESET lock_timeout;
 
 -- +goose Down
--- +goose StatementBegin
+SET lock_timeout = '5s';
 DROP TABLE IF EXISTS platform_tenant_plan_agents;
 DROP TABLE IF EXISTS platform_tenant_statement_agent_runs;
 DROP TABLE IF EXISTS agent_run_charge_waivers;
@@ -98,4 +100,4 @@ DROP TABLE IF EXISTS agent_run_charge_queue;
 ALTER TABLE agent_runs DROP COLUMN IF EXISTS offer_revision;
 DROP TABLE IF EXISTS agent_offer_revisions;
 DROP TABLE IF EXISTS agent_offers;
--- +goose StatementEnd
+RESET lock_timeout;

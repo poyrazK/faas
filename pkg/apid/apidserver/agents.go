@@ -35,7 +35,8 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		Audit: func(ctx context.Context, action, accountID string, fields map[string]any) {
 			s.audit.Emit(ctx, action, &accountID, fields)
 		},
-		Log: s.log,
+		Log:         s.log,
+		StartStream: startSSEStream,
 	}
 	if pool != nil {
 		keys := agentpayload.Keys{
@@ -280,6 +281,12 @@ func (s *server) getAgentRun(w http.ResponseWriter, r *http.Request, acct state.
 func (s *server) getAgentRunOutputs(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.GetRunOutputs(w, r, acct)
+	}
+}
+
+func (s *server) listAgentRunEvents(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListRunEvents(w, r, acct)
 	}
 }
 
