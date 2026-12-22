@@ -18,6 +18,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -71,7 +72,11 @@ func (h *Handler) GrantTool(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "SandboxToolGrantsMax", 0, 1))
 		return
 	}
-	if prob := grantRequestProblem(body); prob != nil {
+	prob := grantRequestProblem(body)
+	if prob == nil {
+		prob = grantTermsProblem(r, body)
+	}
+	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -103,6 +108,22 @@ func (h *Handler) GrantTool(w http.ResponseWriter, r *http.Request, acct state.A
 	}
 	h.auditGrant(r.Context(), "sandbox.tool.granted", acct.ID, name, out)
 	httpkit.WriteJSON(w, http.StatusCreated, grantView(out))
+}
+
+// grantTermsProblem refuses a grant whose URL names other terms than its
+// body, or an agent's that names none: the person who approves an agent's
+// grant sees only the URL.
+func grantTermsProblem(r *http.Request, body api.GrantSandboxToolRequest) *api.Problem {
+	_, key, _ := middleware.AccountFromContext(r)
+	agent := key != nil && middleware.ProjectLimitable(*key)
+	if r.URL.RawQuery == "" && !agent {
+		return nil
+	}
+	if r.URL.Query().Encode() == body.Terms().Encode() {
+		return nil
+	}
+	return api.ErrValidation("repeat the grant's terms as query parameters, equal to the body, so the person who approves an agent's grant sees them: ?" +
+		body.Terms().Encode())
 }
 
 func grantRequestProblem(body api.GrantSandboxToolRequest) *api.Problem {

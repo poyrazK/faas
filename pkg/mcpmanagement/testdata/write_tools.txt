@@ -67,6 +67,7 @@ gregale_edit_sandbox_files
 gregale_expose_sandbox_port
 gregale_fork_sandbox
 gregale_get_sandbox_job_artifact
+gregale_grant_sandbox_tool
 gregale_insert_data
 gregale_inspect_preview
 gregale_invoke_tool
@@ -102,6 +103,7 @@ gregale_retry_preview_configuration
 gregale_retry_sandbox_stack
 gregale_revalidate_repair_patch
 gregale_review_repair_patch
+gregale_revoke_sandbox_tool_grant
 gregale_rollback_sandbox_job_definition
 gregale_run_sandbox_code
 gregale_run_sandbox_command
