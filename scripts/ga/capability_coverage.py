@@ -358,7 +358,8 @@ RULES = [
     (r"crash-snapshot|crashsnapshot", "Crash snapshots"),
     (r"fork", "Production forks"),
     (r"mcp", "MCP hosting"),
-    (r"execution|disposable|image-run|interactive-run|run-artifact-deliver|run-(tasks|controls|history)|gregale-run-roadmap|^run(env|file|filestore|task)$", "Disposable isolated runs"),
+    (r"run-extensions|execution-(environment|file|pipeline)|run-artifact-deliver|run-(tasks|controls|history)|^run(env|file|filestore|task)$", "Run extensions"),
+    (r"execution|disposable|image-run|interactive-run|gregale-run-roadmap", "Disposable isolated runs"),
     (r"companion|sidecar|extension", "Application companions"),
     # Requests per function worker is a runtime setting, not autoscaling.
     (r"^functions-concurrency$", "Function runtimes"),

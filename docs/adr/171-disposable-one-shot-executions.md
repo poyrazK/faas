@@ -336,3 +336,24 @@ subprocesses it waited for; peak memory is the largest single process.
   peak is the least a run can report. A cgroup per run would remove that floor
   and also count subprocesses left running, but `memory.peak` includes page
   cache and the setup would add to every start.
+
+## Amendment 10 (2026-12-22): code runs reach beta; extensions stay preview
+
+**Decision.** `disposable-runs` becomes beta on Hobby, Pro and Scale and covers
+only what production serves: `/v1/executions`, artifact grants, `gregale run`
+and `gregale sandbox`. A new child capability, `run-extensions`, stays preview
+and owns what production keeps off: v2 admission (stored files, JSON Schema
+contracts, the five-minute class), dependency environments, versioned tasks,
+pipelines, run controls and history, and durable output delivery. Beta releases
+every route a capability owns to every entitled account, so without the split
+it would have advertised features that only answer errors.
+
+`docs/executions.md` is published. The extensions move to the unpublished
+`docs/run-extensions.md` and operator notes to `docs/ops/executions-operator-notes.md`.
+
+**Conditions before this merges** (amendment 1 requires bare metal for beta):
+
+1. The release-mode `template-clones` cohort passes on bare metal
+   (`bare_metal_host=true`) with the files of a release that contains #9101,
+   #9122 and #9138.
+2. `TestDisposableCodeRuns` passes 15/15 on production on that release.

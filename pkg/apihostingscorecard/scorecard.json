@@ -417,9 +417,9 @@
       "name": "Disposable isolated execution",
       "category": "security",
       "description": "Untrusted source is admitted only through authenticated, bounded, networkless disposable execution and its payload is not returned in customer reads.",
-      "capabilities": ["disposable-runs"],
+      "capabilities": ["disposable-runs", "run-extensions"],
       "targets": [{"metric": "ratio", "operator": "gte", "value": 100, "unit": "percent"}],
-      "evidence": [{"kind": "test", "locator": "pkg/apid/apidserver/handlers_executions_test.go::TestCreateExecutionSealsPayloadAndReturnsQueuedProjection"}]
+      "evidence": [{"kind": "test", "locator": "pkg/apid/apidserver/handlers_executions_test.go::TestCreateExecutionSealsPayloadAndReturnsQueuedProjection"}, {"kind": "test", "locator": "pkg/apid/apidserver/agent_pipeline_files_test.go::TestAgentPipelineFileInputs"}]
     },
     {
       "id": "durable-inbound-webhook-reliability",
