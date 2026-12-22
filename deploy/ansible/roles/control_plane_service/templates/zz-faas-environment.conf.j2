@@ -105,6 +105,9 @@ Environment=FAAS_SANDBOX_REPAIR=1
 # (group_vars/control_plane/sandbox_sessions.yml).
 Environment=FAAS_SANDBOX_PREVIEW_DOMAIN={{ faas_sandbox_preview_domain | default('', true) or gatewayd_apps_domain }}
 {% endif %}
+# ADR-20261027090016 amendment 4: a preset agent's default run tools
+# (group_vars/control_plane/agent_runs.yml); empty means no default.
+Environment=FAAS_AGENT_PRESET_DEFAULT_TOOLS={{ faas_agent_preset_default_tools | default('') }}
 {% if faas_environment == 'production' and (faas_sandbox_desktop | default(false) | bool) and (faas_sandbox_previews | default(false) | bool) %}
 # ADR-20261124075005 amendment 2: admit preset desktop on the shared desktop
 # base; its live view needs the preview domain.

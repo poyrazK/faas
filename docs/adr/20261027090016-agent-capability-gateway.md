@@ -1,6 +1,6 @@
 # ADR-20261027090016 · The agent capability gateway: one policy, budget and audit for models, tools, web and data
 
-- **Status:** proposed (owner decision D19, 2026-10-19). §6 amended the same day: where audit records and counters are stored. Amendment 1 (2026-11-19): what is already built, and the first slice. Amendment 2 (2026-11-19): run approvals without a freeze state. Amendment 4 (2026-12-16, proposed): one tool catalog behind the gateway, the RAP toolset and the hosted MCP server.
+- **Status:** proposed (owner decision D19, 2026-10-19). §6 amended the same day: where audit records and counters are stored. Amendment 1 (2026-11-19): what is already built, and the first slice. Amendment 2 (2026-11-19): run approvals without a freeze state. Amendment 4 (2026-12-16, proposed): one tool catalog behind the gateway, the RAP toolset and the hosted MCP server. Amendment 5 (2026-12-22): taint.
 - **Date:** 2026-10-19
 - **Amends (when accepted):**
   - ADR-20261027090010 §7: model calls join one per-run capability policy and budget;
@@ -703,8 +703,9 @@ gateway's handler applies them before step 1, as it does for `web_fetch`.
   does not see it.
 - **Sensitivity.** The catalog marks `gregale_browser`, `gregale_desktop`
   and `gregale_sandbox` sensitive: each can send or submit. `web_fetch` and
-  `gregale_browse` only read. Until taint ships (rollout step 6), a seller
-  who wants a person to decide sets the tool's mode to `approve`.
+  `gregale_browse` only read. Amendment 5 says what taint
+  does to them; a seller who wants a person to decide every call sets the
+  tool's mode to `approve`.
 - **Page text is untrusted content.** It is what taint will key on.
 
 ### Limits (`pkg/api/limits.go`, proposed)
@@ -863,3 +864,75 @@ against the run's budget; cancelling the run closes the browser session.
    hosted MCP server with an agent key.
 4. **PR #8828 lands by family.** Each of its tool families declares its
    class in the catalog and lands as its own PR, after rollout step 2.
+
+## Amendment 5 (2026-12-22) · Taint
+
+This builds §4, main rollout step 6. Until now a run that read an injected
+page could use any sensitive tool its policy allowed.
+
+### What taints a run
+
+- A result of `web_fetch`, `web_search` or `gregale_browse`.
+- Any `gregale_browser` result but close's, and any `gregale_desktop` result
+  but open's and close's.
+- Opening a `gregale_sandbox` with `network: web`: its later output may hold
+  anything it fetched. The `registries` and `none` networks do not taint.
+- A run with a GitHub issue or pull request as its target. §4 names public
+  repositories only; Gregale does not know a repository's visibility here,
+  so every target counts.
+- A run created with `input_untrusted: true`.
+
+Taint never clears. The first source is kept in
+`agent_run_capability_summaries.taint_source`.
+
+### What taint changes
+
+A sensitive tool's calls are told apart by action, because §4 lets a tainted
+run read and think but not act:
+
+| Tool | Still runs on its own | Follows `taint_mode` |
+|---|---|---|
+| `gregale_browser` | open, scroll, wait, snapshot, tab_switch, tab_close, network, console, network_body, close | every other action, and any call that answers a dialog |
+| `gregale_desktop` | open, screenshot, scroll, windows, tree, find_text, zoom, close | every other action |
+| `gregale_sandbox` | open, read_file, list_files, close | every other action |
+
+- An action missing from the middle column is treated as acting, so a new
+  action is held until someone classifies it.
+- open starts a fresh session with no sign-in. It can do no more than
+  `gregale_browse`, which stays available.
+- `taint_mode: approve`, the default, holds the call as amendment 2 does,
+  with `reason: taint` on the approval and its webhook. `deny` refuses it,
+  also when the tool's own mode is `approve`.
+- `sensitive` names more tools. A tool named there follows `taint_mode` for
+  every call but a session's close, `web_fetch` included.
+- The default applies to versions written before this amendment.
+
+### Enforcement
+
+The rule is `agenttools.CallMode`, read by two components:
+
+1. outboundd applies it to each call. After a tainting tool has run and
+   before its result is returned, outboundd commits the mark. If the write
+   fails, the result is withheld, so the run never sees outside content that
+   was not recorded.
+2. apid applies it again before it admits a call.
+
+A run whose sensitive calls taint can hold earns amendment 3's deadline
+credit. `agent_run_tainted_total` counts runs tainted by a tool result.
+
+### Limits of the guardrail
+
+- A tainted run can still put data in a URL it fetches or opens. A seller
+  who must prevent that names those tools in `sensitive`.
+- The run's own microVM is outside the gateway. What a harness downloads
+  there does not taint the run.
+- Workflow and `gregale_run` runs are tainted by their GitHub target or
+  their tools, not by the input their caller passed.
+- Connections and customer MCP servers (§4) are not tools of the gateway
+  yet. They must taint when they become ones.
+
+### Release order
+
+The migration goes first. apid and outboundd may follow in either order:
+`gregale_browser`, `gregale_sandbox` and `gregale_desktop` stay switched off
+at outboundd until both run this release.

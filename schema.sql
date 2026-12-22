@@ -41264,6 +41264,7 @@ CREATE TABLE public.agent_run_approvals (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     released_at timestamp with time zone,
+    reason text DEFAULT 'policy'::text NOT NULL,
     CONSTRAINT agent_run_approvals_arguments_sha256_check CHECK ((arguments_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT agent_run_approvals_arguments_summary_check CHECK ((octet_length(arguments_summary) <= 2048)),
     CONSTRAINT agent_run_approvals_check CHECK ((expires_at > created_at)),
@@ -41283,6 +41284,13 @@ COMMENT ON TABLE public.agent_run_approvals IS 'ADR-20261027090016 amendment 2: 
 --
 
 COMMENT ON COLUMN public.agent_run_approvals.released_at IS 'ADR-20261027090016 amendment 3: when outboundd stopped holding the call; null while held or from an older outboundd.';
+
+
+--
+-- Name: COLUMN agent_run_approvals.reason; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_approvals.reason IS 'ADR-20261027090016 amendment 5: why the call waits: the tool is in approve mode (policy), or the run is tainted (taint).';
 
 
 --
@@ -41319,6 +41327,8 @@ CREATE TABLE public.agent_run_capability_summaries (
     refused_calls integer DEFAULT 0 NOT NULL,
     first_call_at timestamp with time zone DEFAULT now() NOT NULL,
     last_call_at timestamp with time zone DEFAULT now() NOT NULL,
+    tainted_at timestamp with time zone,
+    taint_source text,
     CONSTRAINT agent_run_capability_summaries_refused_calls_check CHECK ((refused_calls >= 0)),
     CONSTRAINT agent_run_capability_summaries_tool_calls_check CHECK ((tool_calls >= 0))
 );
@@ -41329,6 +41339,13 @@ CREATE TABLE public.agent_run_capability_summaries (
 --
 
 COMMENT ON TABLE public.agent_run_capability_summaries IS 'ADR-20261027090016 amendment 1: per-run capability counts written by outboundd. tool_calls are the calls admitted against the run''s tool-call budget.';
+
+
+--
+-- Name: COLUMN agent_run_capability_summaries.taint_source; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_capability_summaries.taint_source IS 'ADR-20261027090016 amendment 5: the tool whose result first tainted the run; null while no result has.';
 
 
 --
@@ -41484,6 +41501,7 @@ CREATE TABLE public.agent_runs (
     workflow_step text,
     workflow_event text,
     deadline_credit_max_sec integer DEFAULT 0 NOT NULL,
+    input_untrusted boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_runs_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_runs_attempt_check CHECK ((attempt >= 1)),
     CONSTRAINT agent_runs_boot_ms_check CHECK (((boot_ms IS NULL) OR (boot_ms >= 0))),
@@ -41536,6 +41554,13 @@ COMMENT ON COLUMN public.agent_runs.lease_owner IS 'ADR-20261027090014 agentd re
 --
 
 COMMENT ON COLUMN public.agent_runs.deadline_credit_max_sec IS 'ADR-20261027090016 amendment 3: approval-wait credit this run may add to its deadline, written by agentd at running.';
+
+
+--
+-- Name: COLUMN agent_runs.input_untrusted; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_runs.input_untrusted IS 'ADR-20261027090016 amendment 5: the seller marked the run''s input untrusted, so the run starts tainted.';
 
 
 --
@@ -83360,6 +83385,14 @@ ALTER TABLE ONLY public.agent_run_approvals
 
 
 --
+-- Name: agent_run_approvals agent_run_approvals_reason_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.agent_run_approvals
+    ADD CONSTRAINT agent_run_approvals_reason_check CHECK ((reason = ANY (ARRAY['policy'::text, 'taint'::text]))) NOT VALID;
+
+
+--
 -- Name: agent_run_callbacks agent_run_callbacks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -83381,6 +83414,14 @@ ALTER TABLE ONLY public.agent_run_capability_decisions
 
 ALTER TABLE ONLY public.agent_run_capability_summaries
     ADD CONSTRAINT agent_run_capability_summaries_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_capability_summaries agent_run_capability_summaries_taint_source_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.agent_run_capability_summaries
+    ADD CONSTRAINT agent_run_capability_summaries_taint_source_check CHECK (((char_length(taint_source) >= 1) AND (char_length(taint_source) <= 64))) NOT VALID;
 
 
 --
