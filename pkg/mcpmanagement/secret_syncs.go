@@ -17,6 +17,9 @@ import (
 // The syncs are those of the connection's owner: the organization it acts
 // in, or the personal account. An app in an organization is synced by the
 // organization, so its syncs are not on the personal routes.
+//
+// Running one needs secrets:write, which hosted and OAuth connections are
+// never given, so only a local bridge (`gregale mcp serve`) lists the run tool.
 
 type secretSyncListArgs struct {
 	App string `json:"app" jsonschema:"app slug whose syncs to list"`
@@ -39,7 +42,11 @@ func (m *management) listSecretSyncs(ctx context.Context, a secretSyncListArgs) 
 	if a.App == "" {
 		return nil, invalid("invalid_argument", "app is required")
 	}
-	out, err := m.client.ListSecretSyncs(ctx, m.opts.Org)
+	org, err := m.secretSyncOrg(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := m.client.ListSecretSyncs(ctx, org)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +60,7 @@ func (m *management) listSecretSyncs(ctx context.Context, a secretSyncListArgs) 
 }
 
 func (m *management) getSecretSync(ctx context.Context, a secretSyncArgs) (any, error) {
-	out, err := m.secretSyncOfApp(ctx, a)
+	out, _, err := m.secretSyncOfApp(ctx, a)
 	if err != nil {
 		return nil, err
 	}
@@ -61,24 +68,47 @@ func (m *management) getSecretSync(ctx context.Context, a secretSyncArgs) (any, 
 }
 
 func (m *management) runSecretSync(ctx context.Context, a secretSyncArgs) (any, error) {
-	if _, err := m.secretSyncOfApp(ctx, a); err != nil {
+	_, org, err := m.secretSyncOfApp(ctx, a)
+	if err != nil {
 		return nil, err
 	}
-	return m.client.RunSecretSync(ctx, m.opts.Org, a.SyncID, api.RunSecretSyncRequest{})
+	return m.client.RunSecretSync(ctx, org, a.SyncID, api.RunSecretSyncRequest{})
 }
 
-// secretSyncOfApp reads a sync and refuses one that writes to another app,
-// so app consent covers it.
-func (m *management) secretSyncOfApp(ctx context.Context, a secretSyncArgs) (api.SecretSyncResponse, error) {
-	if a.App == "" || a.SyncID == "" {
-		return api.SecretSyncResponse{}, invalid("invalid_argument", "app and sync_id are required")
+// secretSyncOrg is the organization whose syncs this connection reaches, or
+// "" for the personal account. An OAuth grant names it; an API key (a hosted
+// agent key or a local bridge's own key) is asked, since only whoami tells.
+func (m *management) secretSyncOrg(ctx context.Context) (string, error) {
+	if m.opts.Org != "" {
+		return m.opts.Org, nil
 	}
-	out, err := m.client.GetSecretSync(ctx, m.opts.Org, a.SyncID)
+	account, err := m.client.Whoami(ctx)
 	if err != nil {
-		return api.SecretSyncResponse{}, err
+		return "", err
+	}
+	if account.KeyOrg == nil {
+		return "", nil
+	}
+	return account.KeyOrg.Slug, nil
+}
+
+// secretSyncOfApp reads a sync and the organization that owns it, and refuses
+// one that writes to another app, so app consent covers it.
+func (m *management) secretSyncOfApp(ctx context.Context, a secretSyncArgs) (api.SecretSyncResponse, string, error) {
+	var none api.SecretSyncResponse
+	if a.App == "" || a.SyncID == "" {
+		return none, "", invalid("invalid_argument", "app and sync_id are required")
+	}
+	org, err := m.secretSyncOrg(ctx)
+	if err != nil {
+		return none, "", err
+	}
+	out, err := m.client.GetSecretSync(ctx, org, a.SyncID)
+	if err != nil {
+		return none, "", err
 	}
 	if out.Sync == nil || out.Sync.Target.Kind != "app" || out.Sync.Target.App != a.App {
-		return api.SecretSyncResponse{}, invalid("app_access_denied", "the sync does not write to "+a.App)
+		return none, "", invalid("app_access_denied", "the sync does not write to "+a.App)
 	}
-	return out, nil
+	return out, org, nil
 }

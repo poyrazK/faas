@@ -245,7 +245,12 @@ apid's outbound client" holds for Doppler only. For 1Password:
 
 `gregale_list_secret_syncs`, `gregale_get_secret_sync` and
 `gregale_run_secret_sync` call the organization routes when the connection
-acts in an organization, and the personal routes otherwise. They take no
-organization argument: a connection reaches only the owner it was approved
-for, and the tools stay limited to syncs of the app they name. Creating a
-sync, setting its token and confirming a large removal stay out of MCP.
+acts in an organization (an OAuth grant for one, or an API key bound to one),
+and the personal routes otherwise. They take no organization argument: a
+connection reaches only the owner it was approved for, and the tools stay
+limited to syncs of the app they name.
+
+Running a sync needs `secrets:write`, which hosted agent keys and OAuth
+connections are never given. They can read syncs; `gregale_run_secret_sync` is
+listed only by a local `gregale mcp serve --allow-writes`. Creating a sync,
+setting its token and confirming a large removal stay out of MCP.

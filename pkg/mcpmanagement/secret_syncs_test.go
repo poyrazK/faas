@@ -18,9 +18,14 @@ import (
 // or the personal ones. apid refuses the other family, so the fake serves
 // only the expected one.
 func TestSecretSyncToolsUseTheConnectionsOwner(t *testing.T) {
-	for _, tc := range []struct{ name, org, base string }{
-		{"personal", "", "/v1/secret-syncs"},
-		{"organization", "acme", "/v1/orgs/acme/secret-syncs"},
+	for _, tc := range []struct {
+		name, org string
+		keyOrg    *api.KeyOrg
+		base      string
+	}{
+		{"personal", "", nil, "/v1/secret-syncs"},
+		{"organization grant", "acme", nil, "/v1/orgs/acme/secret-syncs"},
+		{"organization key", "", &api.KeyOrg{Slug: "acme"}, "/v1/orgs/acme/secret-syncs"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sync := func(id, app string) api.SecretSync {
@@ -32,6 +37,8 @@ func TestSecretSyncToolsUseTheConnectionsOwner(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				write := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 				switch r.Method + " " + r.URL.Path {
+				case "GET /v1/account":
+					write(api.AccountResponse{ID: "acct", KeyOrg: tc.keyOrg})
 				case "GET " + tc.base:
 					write(api.SecretSyncsResponse{Syncs: []api.SecretSync{sync("s-alpha", "alpha"), sync("s-beta", "beta"), group}})
 				case "GET " + tc.base + "/s-alpha":
@@ -84,4 +91,42 @@ func TestSecretSyncToolsUseTheConnectionsOwner(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Hosted and OAuth connections are never given secrets:write, so they read
+// syncs but cannot run one; a local bridge with writes on can.
+func TestRunSecretSyncToolIsLocalOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts Options
+		runs bool
+	}{
+		{"local", Options{AllowWrites: true}, true},
+		{"local read-only", Options{}, false},
+		{"OAuth, every offered capability", Options{AllowWrites: true, Org: "acme", Environments: &EnvironmentConsent{}, Capabilities: offeredCapabilities()}, false},
+		{"agent key", (&remoteServer{opts: HTTPOptions{AllowWrites: true}}).keyOptions(&keyConnection{client: api.NewClient("http://127.0.0.1:1", "token"),
+			scopes: []string{api.ScopeAgent, api.ScopeAppsRead, api.ScopeDeployWrite, api.ScopeSecretsWrite}}), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.opts.Toolsets, tc.opts.APIBase = []string{ToolsetAll}, "http://127.0.0.1:1"
+			_, m, err := newManagementServer(api.NewClient("http://127.0.0.1:1", "token"), tc.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !m.toolNames["gregale_list_secret_syncs"] || !m.toolNames["gregale_get_secret_sync"] {
+				t.Error("the read tools are missing")
+			}
+			if got := m.toolNames["gregale_run_secret_sync"]; got != tc.runs {
+				t.Errorf("run tool listed = %v; want %v", got, tc.runs)
+			}
+		})
+	}
+}
+
+func offeredCapabilities() []string {
+	var out []string
+	for _, c := range consentCapabilities {
+		out = append(out, c.scope)
+	}
+	return out
 }
