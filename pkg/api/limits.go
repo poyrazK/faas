@@ -6438,6 +6438,10 @@ type Limits struct {
 	// databases and overlay its buckets. Without it a parent that binds
 	// either cannot be branched.
 	EnvironmentBranchDataAllowed bool
+	// EnvironmentBranchCronsAllowed copies the parent's crons, paused, into a
+	// branch. The copies count against the plan's cron limits, so on Free,
+	// with one cron, a project that has one could never be branched.
+	EnvironmentBranchCronsAllowed bool
 	// EnvironmentBranchPRPreviewsAllowed previews pull requests as branches.
 	// Without it they stay app previews, so a pull request never takes the
 	// plan's only branch.
@@ -8673,6 +8677,7 @@ var planLimits = map[Plan]Limits{
 		EnvironmentBranches:                2,
 		EnvironmentBranchMaxHours:          720,
 		EnvironmentBranchDataAllowed:       true,
+		EnvironmentBranchCronsAllowed:      true,
 		EnvironmentBranchPRPreviewsAllowed: true,
 		ProjectEnvironmentsAllowed:         true,
 		OutboundRequestsPerDayMax:          1_000_000,
@@ -9137,6 +9142,7 @@ var planLimits = map[Plan]Limits{
 		EnvironmentBranches:                5,
 		EnvironmentBranchMaxHours:          720,
 		EnvironmentBranchDataAllowed:       true,
+		EnvironmentBranchCronsAllowed:      true,
 		EnvironmentBranchPRPreviewsAllowed: true,
 		ProjectEnvironmentsAllowed:         true,
 		OutboundRequestsPerDayMax:          10_000_000,
@@ -9567,6 +9573,7 @@ var planLimits = map[Plan]Limits{
 		EnvironmentBranches:                20,
 		EnvironmentBranchMaxHours:          720,
 		EnvironmentBranchDataAllowed:       true,
+		EnvironmentBranchCronsAllowed:      true,
 		EnvironmentBranchPRPreviewsAllowed: true,
 		ProjectEnvironmentsAllowed:         true,
 		OutboundRequestsPerDayMax:          MaxOutboundRequestsPerDay,

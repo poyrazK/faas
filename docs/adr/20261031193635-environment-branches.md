@@ -678,6 +678,8 @@ or `production` (refused for branches).
     or object storage is refused with `environment_branch_managed_data_unsupported`, in the creating
     transaction. A reset checks first, before it deletes the branch, so an account that
     moved to Free keeps a branch it can no longer make;
+  - no crons (`EnvironmentBranchCronsAllowed` false). A paused copy counts against the
+    cron limit, which is one on Free, so a project with a cron could never be branched;
   - pull requests keep app previews (`EnvironmentBranchPRPreviewsAllowed` false), with no
     reason on the check run, so a pull request never takes the only branch;
   - no other environments (`ProjectEnvironmentsAllowed` false). Showing branches needs the
@@ -685,6 +687,10 @@ or `production` (refused for branches).
     counts `max_concurrency` per environment and environments have no count limit, so
     without this a Free account could multiply its one instance. Creating or full-cloning
     one answers `plan_feature_gated`.
+  On every plan a reset also counts the account's branches before it deletes one, a move
+  that shortens a branch is never refused by a smaller plan's lifetime, and a branch cannot
+  be protected: a protected environment is never deleted, so protection would have kept a
+  branch past its expiry. The delete ignores the flag on a branch that already has it.
   A Free app and its branch can each run one instance; both are metered against the plan's
   included GB-hours. This replaces the 2026-12-15 rule that Free has no branches. After the
   release that carries it, an operator adds `free` to the plan rules of both flags.

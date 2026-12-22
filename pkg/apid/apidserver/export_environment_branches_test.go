@@ -101,3 +101,8 @@ func DatabaseCopyRestoreError(cloned, source managedpostgres.Database, point tim
 func (s *server) ResetProjectEnvironmentBranch(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	s.resetProjectEnvironmentBranch(w, r, acct)
 }
+
+// EnvironmentBranchLifetimeEnd clamps an expiry to a branch's lifetime.
+func EnvironmentBranchLifetimeEnd(plan api.Plan, branch state.ProjectEnvironmentBranch, hasCopies bool, expiresAt time.Time) time.Time {
+	return environmentBranchLifetimeEnd(api.MustLimitsFor(plan), branch, hasCopies, expiresAt)
+}

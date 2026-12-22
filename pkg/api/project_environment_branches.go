@@ -203,7 +203,7 @@ type ProjectEnvironmentBranchDatabase struct {
 // /v1/projects/{slug}/environments/{environment}/branch/extend.
 type ExtendProjectEnvironmentBranchRequest struct {
 	// TTL is the time from now the branch lives, such as "48h". Empty
-	// takes the default.
+	// takes the default, or the rest of the branch's lifetime if shorter.
 	TTL string `json:"ttl,omitempty"`
 }
 
@@ -301,6 +301,13 @@ func (l Limits) EnvironmentBranchTTL(raw string) (time.Duration, *Problem) {
 			WithDocs("https://gregale.dev/docs/environment-branches#plans-and-limits")
 	}
 	return ttl, nil
+}
+
+// ErrPlanEnvironmentBranches refuses a branch past the plan's limit.
+func ErrPlanEnvironmentBranches(l Limits, observed int) *Problem {
+	return NewProblem(http.StatusForbidden, CodePlanLimitApps, "Environment branch limit reached",
+		fmt.Sprintf("%s plan allows %d live environment branch(es). Delete one with `gregale environment delete`.", l.Plan, l.EnvironmentBranches)).
+		WithLimit(int64(l.EnvironmentBranches), int64(observed))
 }
 
 // ErrPlanEnvironmentBranchData refuses a branch of an environment that binds

@@ -740,6 +740,9 @@ func (s *server) updateEnvironmentProtection(ctx context.Context, acct state.Acc
 			"protect the environment before enabling the backup policy, or disable the backup policy before removing protection")
 	case errors.Is(err, state.ErrProjectEnvironmentBackupWarning):
 		return environment, api.ErrValidation(err.Error())
+	case errors.Is(err, state.ErrProjectEnvironmentBranchProtected):
+		return environment, api.NewProblem(http.StatusConflict, api.CodeConflict, "Environment branch cannot be protected",
+			"a branch is deleted at its expiry, so it cannot be protected")
 	case errors.Is(err, state.ErrProjectEnvironmentCloneUnfinished):
 		return environment, api.NewProblem(http.StatusConflict, api.CodeConflict, "Environment clone unfinished",
 			"the environment is still being cloned; protect it once its clone is ready")

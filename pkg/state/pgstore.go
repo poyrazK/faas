@@ -6174,6 +6174,8 @@ func (s *PgStore) UpdateProjectEnvironmentProtectionSettings(ctx context.Context
 		        select 1 from project_environment_clone_operations o
 		         where o.account_id = $1 and o.project_id = $2 and o.target_environment = $3
 		           and o.status not in ('ready', 'compensated')))
+		   and (not coalesce($4::boolean, false) or not exists (
+		        select 1 from project_environment_branches b where b.environment_id = e.id))
 		returning e.id, e.account_id, e.project_id, e.slug, e.protected, e.created_at, e.updated_at,
 		          e.promotion_backup_max_age_seconds, e.promotion_backup_policy_revision, e.promotion_backup_warn_before_seconds
 		), scheduled as (
@@ -6194,6 +6196,9 @@ func (s *PgStore) UpdateProjectEnvironmentProtectionSettings(ctx context.Context
 			}
 			if _, ok := update.backupWarningSettings(current); !ok {
 				return ProjectEnvironment{}, ErrProjectEnvironmentBackupWarning
+			}
+			if _, branchErr := s.ProjectEnvironmentBranchBySlug(ctx, accountID, projectID, slug); branchErr == nil {
+				return ProjectEnvironment{}, ErrProjectEnvironmentBranchProtected
 			}
 			return ProjectEnvironment{}, ErrProjectEnvironmentCloneUnfinished
 		}
@@ -6270,7 +6275,8 @@ func (s *PgStore) deleteProjectEnvironmentOnce(
 			return ProjectEnvironmentCleanupJob{}, err
 		}
 	}
-	if slug == "production" || slug == DefaultEnvScope || protected {
+	// Protection never holds a branch past its expiry.
+	if slug == "production" || slug == DefaultEnvScope || protected && !retireBranch {
 		return ProjectEnvironmentCleanupJob{}, ErrConflict
 	}
 	var hasBranches bool

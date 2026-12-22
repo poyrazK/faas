@@ -134,6 +134,21 @@ func projectEnvironmentBranchLifecycle(t *testing.T, s contractTestStore) {
 		t.Fatalf("refused branch left an environment: %v", err)
 	}
 
+	counter, ok := any(s).(state.ProjectEnvironmentBranchCounter)
+	if !ok {
+		t.Fatal("the store does not count an account's branches")
+	}
+	if count, err := counter.CountProjectEnvironmentBranches(ctx, acct.ID); err != nil || count != 2 {
+		t.Fatalf("account branches = %d, %v; want 2", count, err)
+	}
+	// Protection would keep a branch past its expiry.
+	if _, err := s.UpdateProjectEnvironmentProtection(ctx, acct.ID, project.ID, "pr-1-a", true); !errors.Is(err, state.ErrProjectEnvironmentBranchProtected) {
+		t.Fatalf("protect a branch: %v", err)
+	}
+	if env, err := s.ProjectEnvironmentBySlug(ctx, acct.ID, project.ID, "pr-1-a"); err != nil || env.Protected {
+		t.Fatalf("branch after the refused protect = %+v, %v", env, err)
+	}
+
 	if err := s.DeleteProjectEnvironmentBranch(ctx, acct.ID, project.ID, "pr-1"); !errors.Is(err, state.ErrProjectEnvironmentBranchChildren) {
 		t.Fatalf("delete parent branch: %v", err)
 	}

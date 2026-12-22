@@ -108,6 +108,7 @@ func (s *server) branchProjectEnvironment(ctx context.Context, store state.Proje
 		PullRequestNumber: spec.pullRequest,
 		MaxDepth:          api.EnvironmentBranchMaxDepth, MaxBranches: limits.EnvironmentBranches,
 		ContainedObjects: s.environmentBranchContainedObjectsEnabled, RefuseManagedData: !limits.EnvironmentBranchDataAllowed,
+		OmitCrons: !limits.EnvironmentBranchCronsAllowed,
 	}, limits)
 	if err != nil {
 		return api.ProjectEnvironmentResponse{}, s.environmentBranchCreateProblem(ctx, acct, project, spec.parent, spec.slug, limits, err)
@@ -211,6 +212,7 @@ func environmentBranchWorkloadURLs(branch state.ProjectEnvironmentBranch, appID 
 func (s *server) environmentBranchCreateProblem(ctx context.Context, acct state.Account, project state.Project, parent, slug string, limits api.Limits, err error) *api.Problem {
 	var managed *state.ProjectEnvironmentCloneManagedBindingsError
 	var quota *state.ProjectEnvironmentCloneQuotaError
+	var crons *state.CronQuotaError
 	switch {
 	case errors.Is(err, state.ErrProjectEnvironmentBranchContainedObjects):
 		return api.NewProblem(http.StatusConflict, api.CodeEnvironmentBranchContainedObjects,
@@ -225,6 +227,10 @@ func (s *server) environmentBranchCreateProblem(ctx context.Context, acct state.
 	case errors.As(err, &quota):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Environment branch exceeds a configuration quota",
 			fmt.Sprintf("workload %s would hold %d %s; the plan allows %d", quota.WorkloadSlug, quota.Observed, quota.Resource, quota.Limit))
+	case errors.As(err, &crons):
+		return api.NewProblem(http.StatusForbidden, api.CodePlanCronQuota, "Environment branch exceeds the cron limit",
+			fmt.Sprintf("a branch copies its parent's crons, which would make %d in the %s; the %s plan allows %d", crons.Observed, crons.Scope, limits.Plan, crons.Limit)).
+			WithLimit(int64(crons.Limit), int64(crons.Observed))
 	case errors.Is(err, state.ErrProjectEnvironmentBranchLimit):
 		observed := limits.EnvironmentBranches
 		if store, ok := s.store.(state.ProjectEnvironmentBranchStore); ok {
@@ -232,9 +238,7 @@ func (s *server) environmentBranchCreateProblem(ctx context.Context, acct state.
 				observed = len(listed)
 			}
 		}
-		return api.NewProblem(http.StatusForbidden, api.CodePlanLimitApps, "Environment branch limit reached",
-			fmt.Sprintf("%s plan allows %d live environment branch(es). Delete one with `gregale environment delete`.", limits.Plan, limits.EnvironmentBranches)).
-			WithLimit(int64(limits.EnvironmentBranches), int64(observed))
+		return api.ErrPlanEnvironmentBranches(limits, observed)
 	case errors.Is(err, state.ErrProjectEnvironmentBranchDepth):
 		return api.NewProblem(http.StatusConflict, api.CodeEnvironmentBranchDepth, "Environment branch is too deep",
 			fmt.Sprintf("a branch of a branch may go %d levels deep", api.EnvironmentBranchMaxDepth))

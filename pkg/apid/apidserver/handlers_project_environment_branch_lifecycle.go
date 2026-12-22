@@ -184,7 +184,7 @@ func (s *server) extendProjectEnvironmentBranch(w http.ResponseWriter, r *http.R
 		return
 	}
 	ctx := r.Context()
-	extended, problem := s.moveEnvironmentBranchExpiry(ctx, extender, acct, project, branch, time.Now().UTC().Add(ttl).Truncate(time.Second), false)
+	extended, problem := s.moveEnvironmentBranchExpiry(ctx, extender, acct, project, branch, time.Now().UTC().Add(ttl).Truncate(time.Second), req.TTL == "")
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -238,9 +238,15 @@ func (s *server) moveEnvironmentBranchExpiry(ctx context.Context, extender state
 }
 
 // environmentBranchLifetimeEnd is expiresAt, or the end of the branch's
-// longest lifetime when expiresAt is past it.
+// longest lifetime when expiresAt is past it. A branch made on a larger plan
+// may already expire later than that; its own expiry is then the end, so a
+// move that shortens it is never clamped into the past.
 func environmentBranchLifetimeEnd(limits api.Limits, branch state.ProjectEnvironmentBranch, hasCopies bool, expiresAt time.Time) time.Time {
-	if end := branch.CreatedAt.Add(limits.EnvironmentBranchLifetime(hasCopies)).Truncate(time.Second); expiresAt.After(end) {
+	end := branch.CreatedAt.Add(limits.EnvironmentBranchLifetime(hasCopies)).Truncate(time.Second)
+	if branch.ExpiresAt.After(end) {
+		end = branch.ExpiresAt
+	}
+	if expiresAt.After(end) {
 		return end
 	}
 	return expiresAt
@@ -254,7 +260,8 @@ func environmentBranchDataPending(slug string) *api.Problem {
 // environmentBranchLifetimeProblem refuses an expiry past the branch's
 // longest lifetime: the plan's maximum after its creation, or, with
 // database copies, EnvironmentBranchWithDatabasesMaxLifetime, which keeps
-// the copies in the plan's PostgreSQL branch allowance.
+// the copies in the plan's PostgreSQL branch allowance. A move that does not
+// lengthen the branch is never refused.
 func environmentBranchLifetimeProblem(limits api.Limits, branch state.ProjectEnvironmentBranch, hasCopies bool, expiresAt time.Time) *api.Problem {
 	lifetime := limits.EnvironmentBranchLifetime(hasCopies)
 	why := ""
@@ -262,7 +269,7 @@ func environmentBranchLifetimeProblem(limits api.Limits, branch state.ProjectEnv
 		why = " A branch with database copies lives at most 7 days, so its copies stay in the plan's PostgreSQL branch allowance."
 	}
 	limit := branch.CreatedAt.Add(lifetime)
-	if !expiresAt.After(limit) {
+	if !expiresAt.After(limit) || !expiresAt.After(branch.ExpiresAt) {
 		return nil
 	}
 	return api.NewProblem(http.StatusConflict, api.CodeEnvironmentBranchLifetime, "Environment branch lifetime exceeded",
@@ -291,7 +298,10 @@ func (s *server) moveEnvironmentBranchCopyExpiry(ctx context.Context, acct state
 		// carried a TTL): the branch's delete removes it either way.
 		return nil
 	case errors.Is(err, managedpostgres.ErrQuotaExceeded):
-		return environmentBranchLifetimeProblem(api.MustLimitsFor(acct.Plan), branch, true, expiresAt)
+		if problem := environmentBranchLifetimeProblem(api.MustLimitsFor(acct.Plan), branch, true, expiresAt); problem != nil {
+			return problem
+		}
+		return api.ErrCapacity("could not extend the branch's database copies; the branch was not extended")
 	default:
 		if s.log != nil {
 			s.log.Error("environment branch copy expiry could not move", "environment_id", branch.EnvironmentID, "database_id", copy.CopyDatabaseID, "err", err)
@@ -326,9 +336,9 @@ func (s *server) resetProjectEnvironmentBranch(w http.ResponseWriter, r *http.Re
 		api.WriteProblem(w, problem)
 		return
 	}
-	// The reset deletes the branch before it makes it again, so a parent the
-	// plan cannot branch is refused while the old branch still exists.
-	if problem := s.environmentBranchResetDataProblem(r.Context(), acct, project, branch.ParentSlug); problem != nil {
+	// The reset deletes the branch before it makes it again, so what the plan
+	// cannot make again is refused while the old branch still exists.
+	if problem := s.environmentBranchResetProblem(r.Context(), acct, project, branch.ParentSlug); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
@@ -378,26 +388,54 @@ func (s *server) resetProjectEnvironmentBranch(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, response)
 }
 
-// environmentBranchResetDataProblem refuses a reset whose parent binds
-// managed data on a plan whose branches carry none: the create would refuse
-// it after the old branch was gone.
-func (s *server) environmentBranchResetDataProblem(ctx context.Context, acct state.Account, project state.Project, parent string) *api.Problem {
+// environmentBranchResetProblem refuses a reset whose create would be refused
+// once the old branch was gone: an account that moved to a smaller plan may
+// hold more branches than it allows, or a parent whose data its branches
+// cannot carry.
+func (s *server) environmentBranchResetProblem(ctx context.Context, acct state.Account, project state.Project, parent string) *api.Problem {
 	limits := api.MustLimitsFor(acct.Plan)
+	if counter, ok := s.store.(state.ProjectEnvironmentBranchCounter); ok {
+		count, err := counter.CountProjectEnvironmentBranches(ctx, acct.ID)
+		if err != nil {
+			return api.ErrCapacity("could not count the account's environment branches; the branch was not reset")
+		}
+		if count > limits.EnvironmentBranches {
+			return api.ErrPlanEnvironmentBranches(limits, count)
+		}
+	}
 	if limits.EnvironmentBranchDataAllowed {
 		return nil
 	}
-	apps, snapshot, err := s.captureProjectEnvironmentValues(ctx, acct, project, parent)
+	managed, err := s.environmentBindsManagedData(ctx, acct, project, parent)
 	if err != nil {
 		return api.ErrCapacity("could not read the parent environment; the branch was not reset")
 	}
-	plans, err := s.planProjectEnvironmentBindingClonesFor(ctx, acct, apps, snapshot.ValueScopes, false, true)
-	if err != nil {
-		return api.ErrCapacity("could not read the parent environment's data; the branch was not reset")
-	}
-	if len(plans) > 0 {
+	if managed {
 		return api.ErrPlanEnvironmentBranchData(limits, parent)
 	}
 	return nil
+}
+
+// environmentBindsManagedData reports whether a workload of the environment
+// binds managed PostgreSQL or object storage, by the secrets the branch
+// create counts. It does not need the bindings to be ready.
+func (s *server) environmentBindsManagedData(ctx context.Context, acct state.Account, project state.Project, environment string) (bool, error) {
+	apps, snapshot, err := s.captureProjectEnvironmentValues(ctx, acct, project, environment)
+	if err != nil {
+		return false, err
+	}
+	for _, app := range apps {
+		secrets, err := s.store.ListAppSecretsInScope(ctx, acct.ID, app.ID, snapshot.ValueScopes[app.ID])
+		if err != nil {
+			return false, err
+		}
+		for _, secret := range secrets {
+			if secret.ManagedPostgresBindingID != "" || secret.ManagedObjectStorageCredentialID != "" {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // environmentBranchResetTTL is the lifetime a reset branch gets: the one it

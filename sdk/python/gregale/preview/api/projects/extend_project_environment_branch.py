@@ -96,7 +96,7 @@ def sync_detailed(
     """Move an environment branch's expiry.
 
      Sets the branch's expiry to now plus `ttl`, earlier or later. A branch
-    lives at most 30 days after its creation; a branch with managed
+    lives at most 30 days after its creation, 24 hours on the Free plan; a branch with managed
     PostgreSQL copies at most 7 days, so its copies stay in the plan's
     PostgreSQL branch allowance. The copies' expiry moves with the
     branch. A branch whose data is still being copied cannot be extended
@@ -138,7 +138,7 @@ def sync(
     """Move an environment branch's expiry.
 
      Sets the branch's expiry to now plus `ttl`, earlier or later. A branch
-    lives at most 30 days after its creation; a branch with managed
+    lives at most 30 days after its creation, 24 hours on the Free plan; a branch with managed
     PostgreSQL copies at most 7 days, so its copies stay in the plan's
     PostgreSQL branch allowance. The copies' expiry moves with the
     branch. A branch whose data is still being copied cannot be extended
@@ -175,7 +175,7 @@ async def asyncio_detailed(
     """Move an environment branch's expiry.
 
      Sets the branch's expiry to now plus `ttl`, earlier or later. A branch
-    lives at most 30 days after its creation; a branch with managed
+    lives at most 30 days after its creation, 24 hours on the Free plan; a branch with managed
     PostgreSQL copies at most 7 days, so its copies stay in the plan's
     PostgreSQL branch allowance. The copies' expiry moves with the
     branch. A branch whose data is still being copied cannot be extended
@@ -215,7 +215,7 @@ async def asyncio(
     """Move an environment branch's expiry.
 
      Sets the branch's expiry to now plus `ttl`, earlier or later. A branch
-    lives at most 30 days after its creation; a branch with managed
+    lives at most 30 days after its creation, 24 hours on the Free plan; a branch with managed
     PostgreSQL copies at most 7 days, so its copies stay in the plan's
     PostgreSQL branch allowance. The copies' expiry moves with the
     branch. A branch whose data is still being copied cannot be extended

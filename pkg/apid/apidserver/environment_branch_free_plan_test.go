@@ -45,6 +45,10 @@ func TestEnvironmentBranchFreePlan(t *testing.T) {
 	if err := store.MarkDeploymentLive(ctx, parent.ID); err != nil {
 		t.Fatal(err)
 	}
+	// The plan's one cron would be over its limit with a copy in the branch.
+	if _, err := store.CreateCron(ctx, app.ID, "0 4 * * *", "/nightly", true); err != nil {
+		t.Fatal(err)
+	}
 	const base = "/v1/projects/shop/environments"
 	refused := func(t *testing.T, path string, body any, status int, code string) api.Problem {
 		t.Helper()
@@ -84,6 +88,15 @@ func TestEnvironmentBranchFreePlan(t *testing.T) {
 	}
 	refused(t, "/try/branch/extend", api.ExtendProjectEnvironmentBranchRequest{TTL: "48h"}, http.StatusConflict, api.CodeEnvironmentBranchLifetime)
 
+	// An extend with no TTL takes what is left of the branch's lifetime.
+	if rec := e.Do(t, http.MethodPost, base+"/try/branch/extend", api.ExtendProjectEnvironmentBranchRequest{}, nil); rec.Code != http.StatusOK {
+		t.Fatalf("extend by the default = %d %s", rec.Code, rec.Body)
+	}
+	protect := true
+	if rec := e.Do(t, http.MethodPatch, base+"/try", api.UpdateProjectEnvironmentRequest{Protected: &protect}, nil); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "deleted at its expiry") {
+		t.Fatalf("protect the branch = %d %s; want 409", rec.Code, rec.Body)
+	}
+
 	if rec := e.Do(t, http.MethodPost, base+"/try/branch/reset", nil, nil); rec.Code != http.StatusOK {
 		t.Fatalf("reset without data = %d %s", rec.Code, rec.Body)
 	}
@@ -98,9 +111,9 @@ func TestEnvironmentBranchFreePlan(t *testing.T) {
 		Key: "FILES_BUCKET", Ciphertext: []byte("sealed"), ManagedObjectStorageCredentialID: uuid.NewString()}); err != nil {
 		t.Fatal(err)
 	}
-	if rec := e.Do(t, http.MethodPost, base+"/try/branch/reset", nil, nil); rec.Code < 400 {
-		t.Fatalf("reset with data = %d %s; want a refusal", rec.Code, rec.Body)
-	}
+	// No binding or bucket stands behind the secret: a resource that is not
+	// ready must not turn the refusal into a retryable error.
+	refused(t, "/try/branch/reset", nil, http.StatusConflict, api.CodeEnvironmentBranchManagedData)
 	after, err := store.ProjectEnvironmentBranchBySlug(ctx, acct.ID, project.ID, "try")
 	if err != nil || after.EnvironmentID != before.EnvironmentID {
 		t.Fatalf("branch after the refused reset = %+v, %v; want %s untouched", after, err, before.EnvironmentID)
@@ -134,5 +147,63 @@ func TestEnvironmentBranchFreePlanResetKeepsBranchWithData(t *testing.T) {
 	}
 	if _, err := f.store.ProjectEnvironmentBranchBySlug(t.Context(), f.acct.ID, f.project.ID, "pr-9"); err != nil {
 		t.Fatalf("branch after the refused reset: %v", err)
+	}
+}
+
+// An account that moved to a smaller plan may hold more branches than it
+// allows. A reset is refused before it deletes one, since it could not make
+// it again.
+func TestEnvironmentBranchResetOverPlanLimitKeepsBranch(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	srv, store, acct := *e.S(), *e.Store(), *e.Acct()
+	ctx := t.Context()
+	if err := (*srv.RuntimeConfig()).Apply(apidserver.RuntimeConfigEnvironmentBranches, json.RawMessage("true")); err != nil {
+		t.Fatal(err)
+	}
+	project, err := store.CreateProject(ctx, state.Project{AccountID: acct.ID, Slug: "shop", ProductionBranch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slug := range []string{"pr-1", "pr-2"} {
+		if rec := e.Do(t, http.MethodPost, "/v1/projects/shop/environments/production/branches", api.CreateProjectEnvironmentBranchRequest{Slug: slug}, nil); rec.Code != http.StatusCreated {
+			t.Fatalf("branch %s = %d %s", slug, rec.Code, rec.Body)
+		}
+	}
+	before, err := store.ProjectEnvironmentBranchBySlug(ctx, acct.ID, project.ID, "pr-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acct.Plan = api.PlanFree
+	req, rec := apidserver.ProjectRequest(http.MethodPost, "/v1/projects/shop/environments/pr-1/branch/reset", "shop", nil)
+	req.SetPathValue("environment", "pr-1")
+	srv.ResetProjectEnvironmentBranch(rec, req, acct)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), api.CodePlanLimitApps) {
+		t.Fatalf("reset = %d %s; want 403 %s", rec.Code, rec.Body, api.CodePlanLimitApps)
+	}
+	if after, err := store.ProjectEnvironmentBranchBySlug(ctx, acct.ID, project.ID, "pr-1"); err != nil || after.EnvironmentID != before.EnvironmentID {
+		t.Fatalf("branch after the refused reset = %+v, %v; want it untouched", after, err)
+	}
+}
+
+// A branch made on a larger plan may outlive a smaller plan's lifetime. A
+// closed pull request still shortens it to its grace; it cannot grow.
+func TestEnvironmentBranchShortensPastPlanLifetime(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	branch := state.ProjectEnvironmentBranch{Slug: "pr-7", CreatedAt: now.Add(-72 * time.Hour), ExpiresAt: now.Add(96 * time.Hour)}
+	grace := now.Add(time.Hour)
+	for _, hasCopies := range []bool{false, true} {
+		if got := apidserver.EnvironmentBranchLifetimeEnd(api.PlanFree, branch, hasCopies, grace); !got.Equal(grace) {
+			t.Fatalf("clamped grace = %s; want %s", got, grace)
+		}
+		if problem := apidserver.EnvironmentBranchLifetimeProblem(api.PlanFree, branch, hasCopies, grace); problem != nil {
+			t.Fatalf("shortening refused: %+v", problem)
+		}
+		later := branch.ExpiresAt.Add(time.Hour)
+		if got := apidserver.EnvironmentBranchLifetimeEnd(api.PlanFree, branch, hasCopies, later); !got.Equal(branch.ExpiresAt) {
+			t.Fatalf("clamped extension = %s; want the current expiry %s", got, branch.ExpiresAt)
+		}
+		if problem := apidserver.EnvironmentBranchLifetimeProblem(api.PlanFree, branch, hasCopies, later); problem == nil {
+			t.Fatal("an extension past the plan's lifetime was allowed")
+		}
 	}
 }

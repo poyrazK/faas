@@ -221,6 +221,9 @@ request.
 - On the Free plan an environment that binds a managed database or a bucket
   cannot be branched or reset (`409 environment_branch_managed_data_unsupported`). A
   refused reset leaves the branch as it was.
+- On the Free plan a branch leaves the parent's crons out. On other plans it
+  copies them paused, and they count against the plan's cron limit.
+- A branch cannot be protected, because it is always deleted at its expiry.
 - The Free plan adds environments only as branches: creating a permanent one
   with `gregale environment create` is refused (`403 plan_feature_gated`).
 
