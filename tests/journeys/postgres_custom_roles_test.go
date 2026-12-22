@@ -71,7 +71,13 @@ func TestPostgresCustomRoles(t *testing.T) {
 		j.waitRolesOn(t, j.restored, "journey_admin", "journey_user")
 		j.purgeNow(t, j.restored)
 	})
-	s.step("switch_keeps_roles", func(t *testing.T) { j.switchKeepsRoles(t, switched) })
+	s.step("switch_keeps_roles", func(t *testing.T) {
+		skipHidden(t, hidden, "database-rollbacks")
+		if j.databaseLimit < 2 {
+			t.Skipf("a switch's copy counts toward the plan's database limit, and this plan allows %d", j.databaseLimit)
+		}
+		j.switchKeepsRoles(t, switched)
+	})
 	s.step("delete_roles", func(t *testing.T) {
 		j.detach(t, j.db)
 		tg.ok(t, time.Minute, "postgres", "roles", "delete", j.db, "journey_admin", "--yes")
@@ -81,6 +87,10 @@ func TestPostgresCustomRoles(t *testing.T) {
 	s.step("purge", func(t *testing.T) { j.purgeNow(t, j.db) })
 }
 
+// pgSwitchRoomWait is how long a switch waits for the account to have room
+// for its copy.
+const pgSwitchRoomWait = 10 * time.Minute
+
 // switchKeepsRoles moves the app to a restored copy with `restore --switch`
 // and reads through it as both roles. Before activating, the switch verifies
 // the copy's staged logins: here a read_write login that starts as the
@@ -89,10 +99,26 @@ func TestPostgresCustomRoles(t *testing.T) {
 // copy is purged again, because its source cannot be deleted before it.
 func (j *postgresJourney) switchKeepsRoles(t *testing.T, copyName string) {
 	t.Helper()
-	j.bind(t, j.db, "MIGRATION_DATABASE_URL", "--access", "migration")
+	migration := j.bind(t, j.db, "MIGRATION_DATABASE_URL", "--access", "migration")
 	point := time.Now().Add(-10 * time.Second).UTC().Format(time.RFC3339Nano)
-	sw := object(t, j.tg.ok(t, pgSwitchWait+5*time.Minute, "postgres", "restore", j.db, "--name", copyName,
-		"--point-in-time", point, "--switch", j.app, "--yes", "--timeout", pgSwitchWait.String()).stdout)
+	args := []string{"postgres", "restore", j.db, "--name", copyName, "--point-in-time", point,
+		"--switch", j.app, "--yes", "--timeout", pgSwitchWait.String()}
+	res := j.tg.run(t, pgSwitchWait+5*time.Minute, args...)
+	// The copy cannot use the restore slot, and a full run's journeys may hold
+	// every database the plan allows. The refusal creates nothing, so wait for
+	// one of them to finish.
+	for deadline := time.Now().Add(pgSwitchRoomWait); res.problemCode() == "managed_postgres_quota_exceeded"; {
+		if time.Now().After(deadline) {
+			j.unbind(t, j.db, migration)
+			t.Skipf("no free database for the switch's copy after %s: %s", pgSwitchRoomWait, res.problem())
+		}
+		time.Sleep(30 * time.Second)
+		res = j.tg.run(t, pgSwitchWait+5*time.Minute, args...)
+	}
+	if res.exit != 0 {
+		t.Fatalf("restore --switch exited %d: %s", res.exit, res.problem())
+	}
+	sw := object(t, res.stdout)
 	if str(sw, "phase") != "completed" || str(sw, "target_name") != copyName {
 		t.Fatalf("the switch did not complete onto %s: %s", copyName, compact(sw))
 	}
