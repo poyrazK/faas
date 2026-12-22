@@ -284,6 +284,12 @@ members, so in a released project a clone with a pending app failed with a
 conflict. A pending app's scope now comes from its serving deployment. The key
 was still off.
 
+The backup checks of a protected production had the same gap: with an active
+release they looked only at the `production` scope, so the database of a
+pending app that still serves from `default` was not checked, and its backup
+schedule could change without the review. They now cover both scopes for such
+an app.
+
 **Pending means outside the active release.** An app is pending while the
 active production release does not include it, not only until its first
 release. After a rollback to a release from before it joined, it is pending

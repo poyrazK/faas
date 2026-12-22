@@ -296,3 +296,66 @@ func (q *Queries) ProductCustomerKeyUsage(ctx context.Context, db DBTX, arg Prod
 	err := row.Scan(&i.Starts, &i.UnitsInUse)
 	return i, err
 }
+
+const productCustomerKeyUsageTotals = `-- name: ProductCustomerKeyUsageTotals :many
+SELECT r.customer_key_id, count(*)::bigint AS starts,
+ count(*) FILTER (WHERE r.resolved_state='succeeded' AND w.operation_id IS NULL)::bigint AS succeeded,
+ coalesce(sum(CASE WHEN r.resolved_state='succeeded' AND w.operation_id IS NULL THEN r.units ELSE 0 END),0)::bigint AS units,
+ coalesce(sum(CASE WHEN r.resolved_state='succeeded' AND w.operation_id IS NULL THEN r.unit_price_millicents+r.usage_amount_millicents ELSE 0 END),0)::bigint AS amount_millicents
+FROM product_control_receipts r LEFT JOIN product_control_waivers w USING(operation_id)
+WHERE r.customer_key_id = ANY($1::uuid[]) AND r.period=$2
+ AND r.account_id=$3 AND r.app_id=$4 AND r.tenant_id=$5
+GROUP BY r.customer_key_id
+`
+
+type ProductCustomerKeyUsageTotalsParams struct {
+	KeyIds    []pgtype.UUID
+	Period    string
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	TenantID  pgtype.UUID
+}
+
+type ProductCustomerKeyUsageTotalsRow struct {
+	CustomerKeyID    pgtype.UUID
+	Starts           int64
+	Succeeded        int64
+	Units            int64
+	AmountMillicents int64
+}
+
+// What each listed key of a customer started in a month, with the charge and
+// units the month's billing review counts (ProductBillingLines). It reads
+// only those keys' receipts (product_control_receipts_customer_key), never
+// the customer's whole month.
+func (q *Queries) ProductCustomerKeyUsageTotals(ctx context.Context, db DBTX, arg ProductCustomerKeyUsageTotalsParams) ([]ProductCustomerKeyUsageTotalsRow, error) {
+	rows, err := db.Query(ctx, productCustomerKeyUsageTotals,
+		arg.KeyIds,
+		arg.Period,
+		arg.AccountID,
+		arg.AppID,
+		arg.TenantID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProductCustomerKeyUsageTotalsRow{}
+	for rows.Next() {
+		var i ProductCustomerKeyUsageTotalsRow
+		if err := rows.Scan(
+			&i.CustomerKeyID,
+			&i.Starts,
+			&i.Succeeded,
+			&i.Units,
+			&i.AmountMillicents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
