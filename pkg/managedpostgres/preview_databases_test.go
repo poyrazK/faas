@@ -375,3 +375,50 @@ func TestDeletePreviewDatabasePurgesIt(t *testing.T) {
 		t.Fatalf("preview database pages = %v, want %v", paged, want)
 	}
 }
+
+// adr: 20261222125255 — a developer session's database copies its source
+// under the session app's name when the source allows it.
+func TestDeveloperCopies(t *testing.T) {
+	f := newPreviewFixture(t)
+	ctx := context.Background()
+	source := f.source(t, "orders")
+	*f.clock = f.clock.Add(time.Minute)
+	request := func(app string) PreviewDatabaseRequest {
+		r := previewRequest(source, app, 0)
+		r.DeveloperName, r.Limit = "dev-"+app, 1
+		return r
+	}
+	for _, mode := range []PreviewMode{PreviewsOff, PreviewsEmpty} {
+		if _, err := f.service.SetPreviews(ctx, "account-a", source.ID, mode); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.service.EnsurePreviewDatabase(ctx, request("a")); !errors.Is(err, ErrDeveloperCopyNotAllowed) {
+			t.Fatalf("developer copy with previews %s = %v, want ErrDeveloperCopyNotAllowed", mode, err)
+		}
+	}
+	if _, err := f.service.SetPreviews(ctx, "account-a", source.ID, PreviewsCopy); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := f.service.EnsurePreviewDatabase(ctx, request("a"))
+	if err != nil || copied.State != StateReady || copied.Name != "dev-a" || copied.RestoreSourceDatabaseID != source.ID || !copied.Preview.Developer() {
+		t.Fatalf("EnsurePreviewDatabase = %+v, %v", copied, err)
+	}
+	if again, err := f.service.EnsurePreviewDatabase(ctx, request("a")); err != nil || again.ID != copied.ID || f.provider.restoreCalls != 1 {
+		t.Fatalf("a later sync = %+v, %v (%d restores), want the same copy", again, err, f.provider.restoreCalls)
+	}
+	if _, err := f.service.EnsurePreviewDatabase(ctx, previewRequest(source, "project-a", 7)); err != nil {
+		t.Fatalf("a PR preview beside a developer copy = %v, want them counted apart", err)
+	}
+	if _, err := f.service.EnsurePreviewDatabase(ctx, request("b")); !errors.Is(err, ErrPreviewDatabaseLimit) {
+		t.Fatalf("past the developer allowance = %v, want ErrPreviewDatabaseLimit", err)
+	}
+	// A name on a PR preview, or none on a developer copy, is a caller bug: a
+	// pull request with no number must not become a developer copy.
+	unnamed, named := request("c"), previewRequest(source, "project-a", 8)
+	unnamed.DeveloperName, named.DeveloperName = "", "dev-c"
+	for _, bad := range []PreviewDatabaseRequest{unnamed, named} {
+		if _, err := f.service.EnsurePreviewDatabase(ctx, bad); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("EnsurePreviewDatabase(%+v) = %v, want ErrInvalid", bad, err)
+		}
+	}
+}

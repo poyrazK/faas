@@ -135034,7 +135034,11 @@ components:
         region:
           type: string
           pattern: '^[a-z][a-z0-9-]{0,62}$'
-          description: Optional placement region; omitted uses the platform default.
+          description: Optional placement region; omitted uses the platform default. Refused with source_database_id, because a copy lives in its source's region.
+        source_database_id:
+          type: string
+          format: uuid
+          description: Starts the developer database as a copy of this managed PostgreSQL database, whose previews setting must be copy or masked. The copy is taken once and is purged with the environment.
 
     DevPatchPreview:
       description: Set only on the response to a developer source upload (`gregale dev`). Reports whether the sync can be applied as a live source patch to the deployment that was live at upload time and, when it was published as one, whether its build waits for the developer to stop saving.
@@ -135126,6 +135130,8 @@ components:
         binding_state: { type: string, enum: [provisioning, ready, deleting, failed, deleted] }
         environment_key: { type: string, example: DATABASE_URL }
         migration_environment_key: { type: string, example: MIGRATION_DATABASE_URL, description: "The release-only migration credential the database is also bound to. Absent from a control plane that binds none." }
+        source_database_id: { type: string, description: "The managed database this one is a copy of. Absent when it is not a copy." }
+        copied_at: { type: string, format: date-time, description: "The point in time the copy holds. Absent when it is not a copy." }
 
     DevSessionResponse:
       description: Stable remote developer workspace and its renewable lease.

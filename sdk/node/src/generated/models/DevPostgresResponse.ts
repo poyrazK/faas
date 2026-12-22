@@ -16,5 +16,13 @@ export type DevPostgresResponse = {
    * The release-only migration credential the database is also bound to. Absent from a control plane that binds none.
    */
   migration_environment_key?: string;
+  /**
+   * The managed database this one is a copy of. Absent when it is not a copy.
+   */
+  source_database_id?: string;
+  /**
+   * The point in time the copy holds. Absent when it is not a copy.
+   */
+  copied_at?: string;
 };
 

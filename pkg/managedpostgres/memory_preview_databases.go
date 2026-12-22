@@ -55,7 +55,7 @@ func (s *MemoryStore) previewDatabase(owner PreviewOwner) (Database, error) {
 }
 
 // ReservePreview implements PreviewDatabaseStore.
-func (s *MemoryStore) ReservePreview(ctx context.Context, database Database, limit int) (Database, bool, error) {
+func (s *MemoryStore) ReservePreview(ctx context.Context, database Database, limit PreviewLimit) (Database, bool, error) {
 	if database.IsMaskedBranch() {
 		return Database{}, false, ErrMaskedPreviewUnsupported
 	}
@@ -63,7 +63,7 @@ func (s *MemoryStore) ReservePreview(ctx context.Context, database Database, lim
 	// own source.
 	plain := database
 	plain.Preview, plain.RestoreSourceDatabaseID, plain.RestoreSourceResourceID, plain.RestorePointInTime = PreviewOwner{}, "", "", time.Time{}
-	if validateReservation(plain, 1) != nil || limit < 0 || !previewRestoreValid(database) || !database.Preview.valid() {
+	if validateReservation(plain, 1) != nil || !limit.valid() || !previewRestoreValid(database) || !database.Preview.valid() {
 		return Database{}, false, ErrInvalid
 	}
 	s.mu.Lock()
@@ -90,13 +90,16 @@ func (s *MemoryStore) ReservePreview(ctx context.Context, database Database, lim
 	if err := previewSourceAllows(source, database); err != nil {
 		return Database{}, false, err
 	}
-	held := 0
+	var kind, total int64
 	for _, existing := range s.databases {
 		if !existing.Preview.IsZero() && existing.State != StateDeleted && s.sameQuotaOwner(ctx, existing, database) {
-			held++
+			total++
+			if existing.Preview.Developer() == database.Preview.Developer() {
+				kind++
+			}
 		}
 	}
-	if held >= limit {
+	if limit.reached(kind, total) {
 		return Database{}, false, ErrPreviewDatabaseLimit
 	}
 	if database.RetryAt.IsZero() {

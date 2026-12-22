@@ -34,6 +34,10 @@ Over the API: `PUT /v1/postgres/databases/{id}/previews` with
 - **`off`**: previews get no database. Preview databases that already exist
   are removed with their pull requests.
 
+`copy` and `masked` also let the database's owner start a developer environment
+from a copy: `gregale dev --postgres-from orders`. See
+[Start from a copy of a real database](gregale-dev.md#start-from-a-copy-of-a-real-database).
+
 ### Configure masked previews
 
 Save the policy from a database administrator's session. Gregale stores it

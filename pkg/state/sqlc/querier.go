@@ -1307,10 +1307,11 @@ type Querier interface {
 	CountManagedPostgresLifecycleDatabases(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	// Counts as CountManagedPostgresLifecycleDatabases does.
 	CountManagedPostgresOrgDatabases(ctx context.Context, db DBTX, orgID pgtype.UUID) (int64, error)
-	// The reservation owner's undeleted PR preview databases, read under its
-	// reservation lock. The owner is the organization for an organization
+	// The reservation owner's undeleted preview databases, read under its
+	// reservation lock: all of them, and those a developer session owns
+	// (ADR-20261222125255). The owner is the organization for an organization
 	// owner, otherwise the account's usage subject, as in the reservation counts.
-	CountManagedPostgresPreviewDatabases(ctx context.Context, db DBTX, arg CountManagedPostgresPreviewDatabasesParams) (int64, error)
+	CountManagedPostgresPreviewDatabases(ctx context.Context, db DBTX, arg CountManagedPostgresPreviewDatabasesParams) (CountManagedPostgresPreviewDatabasesRow, error)
 	CountMigrationCutovers(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	CountNativePostgresRetainedExports(ctx context.Context, db DBTX, arg CountNativePostgresRetainedExportsParams) (int64, error)
 	// ADR-20261126175800: a sold MCP server's public listing.

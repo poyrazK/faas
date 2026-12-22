@@ -946,6 +946,14 @@ HTTP 409 Conflict · Debugging unavailable
 
 HTTP 429 Too Many Requests · Too many debugger sessions
 
+### `dev_postgres_copy_not_allowed`
+
+HTTP 409 Conflict · This database does not allow copies
+
+Allow it with `gregale postgres previews set DATABASE copy`, or run gregale dev --postgres for an empty database.
+
+See [`gregale dev`](gregale-dev.md).
+
 ### `dev_postgres_database_url_secret`
 
 HTTP 409 Conflict · A database variable is already set in this developer environment
@@ -963,6 +971,14 @@ See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
 HTTP 404 Not Found · No developer database
 
 See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
+
+### `dev_postgres_source_conflict`
+
+HTTP 409 Conflict · This developer environment already has another database
+
+Run `gregale dev --stop` to remove the environment and its database, then start again with --postgres-from.
+
+See [`gregale dev`](gregale-dev.md).
 
 ### `dev_session_lease_ended`
 

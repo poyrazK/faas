@@ -20,6 +20,16 @@ func (s *server) writeDevSession(w http.ResponseWriter, r *http.Request, acct st
 			api.WriteProblem(w, api.ErrDevPostgresDatabaseURLSecret(app.Slug, conflict.key))
 			return
 		}
+		if prob := devPostgresCopyProblem(err); prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+		// A copy is outside the plan's database limit, so the advice about
+		// that limit does not apply to it.
+		if errors.Is(err, managedpostgres.ErrPreviewDatabaseLimit) {
+			managedPostgresProblem(w, err)
+			return
+		}
 		if errors.Is(err, managedpostgres.ErrQuotaExceeded) && !errors.Is(err, managedpostgres.ErrNotInPlan) {
 			writeDevPostgresQuotaProblem(w, err)
 			return

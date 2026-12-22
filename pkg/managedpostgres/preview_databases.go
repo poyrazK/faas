@@ -26,9 +26,10 @@ const (
 	PreviewsMasked PreviewMode = "masked"
 )
 
-// PreviewOwner names the PR preview environment that owns a database: its
-// source database, the environment (a project, or a legacy preview's
-// production app) and its pull request.
+// PreviewOwner names the environment that owns a database: its source
+// database, the environment (a project, or a legacy preview's own app) and
+// its pull request. A developer session's copy (ADR-20261222125255) is owned
+// by the session app, with PRNumber 0.
 type PreviewOwner struct {
 	SourceDatabaseID string
 	EnvironmentID    string
@@ -41,8 +42,11 @@ func (o PreviewOwner) IsZero() bool { return o == PreviewOwner{} }
 var previewEnvironmentID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
 func (o PreviewOwner) valid() bool {
-	return o.SourceDatabaseID != "" && previewEnvironmentID.MatchString(o.EnvironmentID) && o.PRNumber > 0
+	return o.SourceDatabaseID != "" && previewEnvironmentID.MatchString(o.EnvironmentID) && o.PRNumber >= 0
 }
+
+// Developer reports whether a developer session owns the database.
+func (o PreviewOwner) Developer() bool { return !o.IsZero() && o.PRNumber == 0 }
 
 // ErrPreviewDatabase refuses a change a PR preview environment's database
 // cannot take: previews of its own, a restore from it, or a binding apid did
@@ -52,6 +56,10 @@ var ErrPreviewDatabase = fmt.Errorf("%w: a PR preview environment owns this data
 // ErrPreviewsOff refuses a preview database for a source whose previews
 // setting is off. It is an ErrConflict.
 var ErrPreviewsOff = fmt.Errorf("%w: the database's previews setting is off", ErrConflict)
+
+// ErrDeveloperCopyNotAllowed refuses a developer session's copy of a source
+// whose previews setting is neither copy nor masked. It is an ErrConflict.
+var ErrDeveloperCopyNotAllowed = fmt.Errorf("%w: the database's previews setting does not allow developer copies", ErrConflict)
 
 // ErrPreviewDatabaseLimit refuses a preview database past the owner's
 // allowance. It unwraps to ErrQuotaExceeded.
@@ -73,17 +81,32 @@ var ErrPreviewCopyUnsupported = fmt.Errorf("%w: copy previews need the database'
 // PreviewDatabaseStore is an optional Store capability. ReservePreview
 // reserves the database database.Preview names, or returns the undeleted one
 // that environment already owns, under the owner's reservation lock; it
-// refuses ErrPreviewDatabaseLimit when the owner holds limit preview
-// databases, and ErrConflict when a database of another owner has the name.
+// refuses ErrPreviewDatabaseLimit when the owner is at limit, and ErrConflict
+// when a database of another owner has the name.
 type PreviewDatabaseStore interface {
 	SetPreviews(ctx context.Context, accountID, databaseID string, mode PreviewMode, at time.Time) (Database, error)
 	FindPreviewDatabase(ctx context.Context, owner PreviewOwner) (Database, error)
-	ReservePreview(ctx context.Context, database Database, limit int) (Database, bool, error)
+	ReservePreview(ctx context.Context, database Database, limit PreviewLimit) (Database, bool, error)
 	ListPreviewDatabases(ctx context.Context, accountID, environmentID string, prNumber int) ([]Database, error)
 	// ListPreviewDatabasePage returns up to limit undeleted preview
 	// databases across accounts, in ID order after afterID ("" for the
 	// first page).
 	ListPreviewDatabasePage(ctx context.Context, afterID string, limit int) ([]Database, error)
+}
+
+// PreviewLimit bounds the preview databases one reservation owner may hold.
+type PreviewLimit struct {
+	// Kind caps the databases of the reserved one's kind: PR previews, or
+	// developer copies.
+	Kind int
+	// FleetShare caps both kinds together; 0 is no cap.
+	FleetShare int
+}
+
+func (l PreviewLimit) valid() bool { return l.Kind >= 0 && l.FleetShare >= 0 }
+
+func (l PreviewLimit) reached(kind, total int64) bool {
+	return kind >= int64(l.Kind) || l.FleetShare > 0 && total >= int64(l.FleetShare)
 }
 
 // PreviewDatabaseName is pr-<N>-<source name>-<6 hex characters of the
@@ -108,6 +131,9 @@ type PreviewDatabaseRequest struct {
 	StorageLimitBytes int64
 	Limit             int
 	AllowMasked       bool // Allows a new masked copy for this preview.
+	// DeveloperName names a developer session's copy after its app, as the
+	// session's empty database is. It is set exactly when Owner.Developer().
+	DeveloperName string
 }
 
 // SetPreviews changes what a database gives PR preview environments. It
@@ -152,7 +178,8 @@ func (s *Service) EnsurePreviewDatabase(ctx context.Context, request PreviewData
 	if !ok {
 		return Database{}, ErrUnavailable
 	}
-	if request.AccountID == "" || !request.Owner.valid() || request.StorageLimitBytes <= 0 || request.Limit < 0 {
+	if request.AccountID == "" || !request.Owner.valid() || request.StorageLimitBytes <= 0 || request.Limit < 0 ||
+		request.Owner.Developer() != (request.DeveloperName != "") {
 		return Database{}, ErrInvalid
 	}
 	source, err := customerDatabase(ctx, s.store, request.AccountID, request.Owner.SourceDatabaseID)
@@ -168,6 +195,9 @@ func (s *Service) EnsurePreviewDatabase(ctx context.Context, request PreviewData
 	}
 	if !errors.Is(err, ErrNotFound) {
 		return Database{}, err
+	}
+	if request.Owner.Developer() && !developerCopyAllowed(source.Previews) {
+		return Database{}, ErrDeveloperCopyNotAllowed
 	}
 	if source.Previews == PreviewsMasked && !request.AllowMasked {
 		return Database{}, ErrPreviewsOff
@@ -202,13 +232,23 @@ func (s *Service) EnsurePreviewDatabase(ctx context.Context, request PreviewData
 		return Database{}, err
 	}
 	reservation.ID, reservation.AccountID, reservation.OrgID = s.newID(), request.AccountID, Organization(ctx)
-	reservation.Name, reservation.Preview = PreviewDatabaseName(source.Name, request.Owner), request.Owner
+	reservation.Name, reservation.Preview = request.DeveloperName, request.Owner
+	if !request.Owner.Developer() {
+		reservation.Name = PreviewDatabaseName(source.Name, request.Owner)
+	}
 	reservation.State, reservation.DesiredGeneration, reservation.CreatedAt, reservation.UpdatedAt = StateProvisioning, 1, now, now
 	database, _, err := store.ReservePreview(ctx, reservation, s.previewLimit(request.Limit))
 	if err != nil {
 		return Database{}, err
 	}
 	return s.previewDatabaseForMode(ctx, source, database)
+}
+
+// developerCopyAllowed reports whether a source with this previews setting may
+// be copied into a developer session. An empty preview is not a copy, and the
+// session asked for one.
+func developerCopyAllowed(mode PreviewMode) bool {
+	return mode == PreviewsCopy || mode == PreviewsMasked
 }
 
 func (s *Service) previewDatabaseForMode(ctx context.Context, source, database Database) (Database, error) {
@@ -323,13 +363,13 @@ func (s *Service) previewDatabaseProgress(ctx context.Context, database Database
 }
 
 // PreviewDatabases returns the undeleted databases one PR preview environment
-// owns.
+// owns, or with prNumber 0 one developer session.
 func (s *Service) PreviewDatabases(ctx context.Context, accountID, environmentID string, prNumber int) ([]Database, error) {
 	store, ok := s.store.(PreviewDatabaseStore)
 	if !ok {
 		return nil, nil
 	}
-	if accountID == "" || !previewEnvironmentID.MatchString(environmentID) || prNumber <= 0 {
+	if accountID == "" || !previewEnvironmentID.MatchString(environmentID) || prNumber < 0 {
 		return nil, ErrInvalid
 	}
 	return store.ListPreviewDatabases(ctx, accountID, environmentID, prNumber)

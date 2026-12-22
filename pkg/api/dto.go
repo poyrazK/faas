@@ -945,6 +945,10 @@ type DevPatchStatusResponse struct {
 // secret environment; it is never returned over this API.
 type DevPostgresRequest struct {
 	Region string `json:"region,omitempty"`
+	// SourceDatabaseID starts the session's database as a copy of this
+	// managed database (ADR-20261222125255). Its previews setting must be
+	// copy or masked. The copy is taken once.
+	SourceDatabaseID string `json:"source_database_id,omitempty"`
 }
 
 // DevPostgresResponse is the non-sensitive receipt for an automatically
@@ -960,6 +964,10 @@ type DevPostgresResponse struct {
 	// database is also bound to (MIGRATION_DATABASE_URL). Empty from a control
 	// plane that binds none.
 	MigrationEnvironmentKey string `json:"migration_environment_key,omitempty"`
+	// SourceDatabaseID and CopiedAt are set when the database is a copy: the
+	// managed database it came from, and the point in time it holds.
+	SourceDatabaseID string     `json:"source_database_id,omitempty"`
+	CopiedAt         *time.Time `json:"copied_at,omitempty"`
 }
 
 // DevPostgresLocalLoginRequest asks for a local login on the developer

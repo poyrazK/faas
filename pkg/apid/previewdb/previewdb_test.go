@@ -527,3 +527,41 @@ func TestPrepareCopiesASourceWithCopyPreviews(t *testing.T) {
 		t.Fatalf("after PurgeCopies: %+v", left)
 	}
 }
+
+// adr: 20261222125255 — the sweep keeps an open developer session's copy and
+// purges one whose session is gone.
+func TestSweepFollowsDeveloperSessions(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	source, err := f.service.Create(ctx, managedpostgres.CreateRequest{AccountID: account, Name: "orders", Spec: managedpostgres.Spec{
+		Region: "eu", PostgresMajor: 17, Class: managedpostgres.ClassDevelopment, Availability: managedpostgres.AvailabilitySingleZone,
+		ScaleToZero: true, StorageLimitBytes: 5 << 30, RestoreWindowSeconds: 24 * 60 * 60}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.clock.advance(time.Hour)
+	if source, err = f.service.SetPreviews(ctx, account, source.ID, managedpostgres.PreviewsCopy); err != nil {
+		t.Fatal(err)
+	}
+	open, closed := state.App{ID: "dev-open", AccountID: account, PreviewOfSlug: "shop"}, state.App{ID: "dev-closed", AccountID: account, PreviewOfSlug: "shop"}
+	for _, app := range []state.App{open, closed} {
+		if _, err := f.service.EnsurePreviewDatabase(ctx, managedpostgres.PreviewDatabaseRequest{AccountID: account,
+			Owner:         managedpostgres.PreviewOwner{SourceDatabaseID: source.ID, EnvironmentID: app.ID},
+			DeveloperName: app.ID, StorageLimitBytes: 1 << 30, Limit: 2}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := f.service.PreviewDatabasePage(ctx, "", 100)
+	if err != nil || len(page) != 2 {
+		t.Fatalf("preview database page = %+v, %v", page, err)
+	}
+	purged, err := f.manager.Sweep(ctx, previewsAndBranches{previewList: previewList{apps: []state.App{open}}}, page, f.clock.Now().Add(time.Minute))
+	if err != nil || purged != 1 {
+		t.Fatalf("Sweep = %d, %v; want the closed session's copy purged", purged, err)
+	}
+	for app, want := range map[string]int{open.ID: 1, closed.ID: 0} {
+		if left, _ := f.service.PreviewDatabases(ctx, account, app, 0); len(left) != want {
+			t.Fatalf("%s's copies after the sweep = %+v, want %d", app, left, want)
+		}
+	}
+}

@@ -216,6 +216,9 @@ func managedPostgresView(database managedpostgres.Database) api.ManagedPostgresD
 	}
 	if !database.Preview.IsZero() {
 		out.Preview = &api.ManagedPostgresPreviewOwner{SourceDatabaseID: database.Preview.SourceDatabaseID, PRNumber: database.Preview.PRNumber}
+		if database.Preview.Developer() {
+			out.Preview.DeveloperAppID = database.Preview.EnvironmentID
+		}
 	}
 	return out
 }

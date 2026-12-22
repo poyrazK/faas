@@ -1701,6 +1701,11 @@ type DevConfig struct {
 	ServiceOverrideFile string                 `yaml:"service_override_file,omitempty"`
 	Postgres            *bool                  `yaml:"postgres,omitempty"`
 	PostgresRegion      string                 `yaml:"postgres_region,omitempty"`
+	// PostgresFrom names the managed database the developer database starts
+	// as a copy of (`--postgres-from`, ADR-20261222125255). It implies
+	// postgres: true. The database's own previews setting decides whether it
+	// may be copied.
+	PostgresFrom string `yaml:"postgres_from,omitempty"`
 	// TTL is the environment lease as a Go duration (for example "72h").
 	// The plan ceiling is enforced by the API, not here.
 	TTL string `yaml:"ttl,omitempty"`
@@ -1735,6 +1740,11 @@ func ParseDevTTL(raw string) (time.Duration, error) {
 	return ttl, nil
 }
 
+// WantsPostgres reports whether the block asks for a developer database.
+func (c *DevConfig) WantsPostgres() bool {
+	return c != nil && (c.PostgresFrom != "" || c.Postgres != nil && *c.Postgres)
+}
+
 func (c *DevConfig) Validate() error {
 	if c == nil {
 		return nil
@@ -1751,7 +1761,13 @@ func (c *DevConfig) Validate() error {
 	if c.EnvFile != "" && c.EnvFile == c.ServiceOverrideFile {
 		return fmt.Errorf("dev: env_file and service_override_file must point to different files")
 	}
-	if c.PostgresRegion != "" && (c.Postgres == nil || !*c.Postgres) {
+	if c.PostgresFrom != "" && c.Postgres != nil && !*c.Postgres {
+		return fmt.Errorf("dev: postgres_from cannot be combined with postgres: false")
+	}
+	if c.PostgresFrom != "" && c.PostgresRegion != "" {
+		return fmt.Errorf("dev: postgres_region cannot be combined with postgres_from: a copy lives in its source's region")
+	}
+	if c.PostgresRegion != "" && !c.WantsPostgres() {
 		return fmt.Errorf("dev: postgres_region requires postgres: true")
 	}
 	if c.TTL != "" {
@@ -1760,7 +1776,7 @@ func (c *DevConfig) Validate() error {
 		}
 	}
 	if c.PostgresSeed != "" {
-		if c.Postgres == nil || !*c.Postgres {
+		if !c.WantsPostgres() {
 			return fmt.Errorf("dev: postgres_seed requires postgres: true")
 		}
 		if _, problem := (api.CreateAppTaskRequest{

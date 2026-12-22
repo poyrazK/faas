@@ -147,10 +147,7 @@ func (s *Service) admitPreviewFleet(ctx context.Context, subjectID string) error
 }
 
 // previewLimit is the preview databases an account may hold: its plan's
-// allowance, capped at its fleet share.
-func (s *Service) previewLimit(planLimit int) int {
-	if share := s.registry.Fleet().PreviewShare(); share > 0 && share < planLimit {
-		return share
-	}
-	return planLimit
+// allowance for the kind, and its fleet share across both kinds.
+func (s *Service) previewLimit(planLimit int) PreviewLimit {
+	return PreviewLimit{Kind: planLimit, FleetShare: s.registry.Fleet().PreviewShare()}
 }

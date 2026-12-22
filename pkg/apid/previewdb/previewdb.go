@@ -70,6 +70,12 @@ func Environment(preview state.App) (id string, prNumber int, ok bool) {
 	return preview.ID, preview.PreviewPrNumber, true
 }
 
+// DeveloperEnvironment names the developer session that owns app's database
+// copy (ADR-20261222125255): the session app itself, with PR number 0.
+func DeveloperEnvironment(app state.App) (id string, ok bool) {
+	return app.ID, state.IsDeveloperApp(app)
+}
+
 // Prepare sets up preview's databases from parent's bindings. It returns
 // ErrPending while one is provisioning, a *RefusedError when setup is
 // refused, and any other error when a retry may succeed.
@@ -196,7 +202,7 @@ type environment struct {
 }
 
 // Sweep purges the databases among page whose PR environment has no
-// undeleted preview left: a teardown that stopped midway, or one an older
+// undeleted preview left, or whose developer session is gone: a teardown that stopped midway, or one an older
 // apid ran. A database set up at or after setupBefore is left for a later
 // sweep, so one the preview listing may not show yet keeps its database. It
 // returns how many it purged.
@@ -248,7 +254,7 @@ func (m Manager) Sweep(ctx context.Context, previews Previews, page []managedpos
 // pull request numbers, keyed by account and project.
 func pullRequestBranched(ctx context.Context, previews Previews, branches map[environment]map[int]bool, database managedpostgres.Database) (bool, error) {
 	lister, ok := previews.(PullRequestBranches)
-	if !ok {
+	if !ok || database.Preview.Developer() {
 		return false, nil
 	}
 	key := environment{id: database.AccountID + "/" + database.Preview.EnvironmentID}
@@ -336,6 +342,8 @@ func openEnvironments(ctx context.Context, previews Previews, accountID string) 
 	for _, app := range apps {
 		if id, prNumber, ok := Environment(app); ok {
 			environments[environment{id, prNumber}] = true
+		} else if id, ok := DeveloperEnvironment(app); ok {
+			environments[environment{id: id}] = true
 		}
 	}
 	return environments, nil

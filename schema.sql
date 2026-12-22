@@ -60305,7 +60305,7 @@ CREATE TABLE public.managed_postgres_databases (
     CONSTRAINT managed_postgres_databases_service_class_check CHECK ((service_class = ANY (ARRAY['development'::text, 'burstable'::text, 'production'::text]))),
     CONSTRAINT managed_postgres_databases_state_check CHECK ((state = ANY (ARRAY['provisioning'::text, 'ready'::text, 'updating'::text, 'deleting'::text, 'failed'::text, 'deleted'::text]))),
     CONSTRAINT managed_postgres_databases_storage_limit_bytes_check CHECK ((storage_limit_bytes >= 0)),
-    CONSTRAINT managed_postgres_preview_fields_chk CHECK ((((preview_source_database_id IS NULL) AND (preview_environment_id IS NULL) AND (preview_pr_number IS NULL)) OR ((preview_source_database_id IS NOT NULL) AND (preview_source_database_id <> id) AND (preview_environment_id ~ '^[A-Za-z0-9-]{1,64}$'::text) AND (preview_pr_number > 0) AND (previews = 'off'::text)))),
+    CONSTRAINT managed_postgres_preview_owner_chk CHECK ((((preview_source_database_id IS NULL) AND (preview_environment_id IS NULL) AND (preview_pr_number IS NULL)) OR ((preview_source_database_id IS NOT NULL) AND (preview_source_database_id <> id) AND (preview_environment_id ~ '^[A-Za-z0-9-]{1,64}$'::text) AND (preview_pr_number >= 0) AND (previews = 'off'::text)))),
     CONSTRAINT managed_postgres_previews_mode_ck CHECK ((previews = ANY (ARRAY['off'::text, 'empty'::text, 'copy'::text, 'masked'::text]))),
     CONSTRAINT managed_postgres_recovery_region_check CHECK (((recovery_region = ''::text) OR ((recovery_region <> region) AND (recovery_region ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text)))),
     CONSTRAINT managed_postgres_restore_from_recovery_check CHECK (((NOT restore_from_recovery) OR ((restore_source_resource_id IS NOT NULL) AND (restore_point_in_time IS NOT NULL))))

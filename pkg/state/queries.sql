@@ -18253,10 +18253,11 @@ UPDATE managed_postgres_databases SET preview_source_database_id=sqlc.arg(source
 WHERE id=sqlc.arg(id)::uuid RETURNING *;
 
 -- name: CountManagedPostgresPreviewDatabases :one
--- The reservation owner's undeleted PR preview databases, read under its
--- reservation lock. The owner is the organization for an organization
+-- The reservation owner's undeleted preview databases, read under its
+-- reservation lock: all of them, and those a developer session owns
+-- (ADR-20261222125255). The owner is the organization for an organization
 -- owner, otherwise the account's usage subject, as in the reservation counts.
-SELECT count(*)::bigint AS count FROM managed_postgres_databases d
+SELECT count(*)::bigint AS total, count(*) FILTER (WHERE d.preview_pr_number=0)::bigint AS developer FROM managed_postgres_databases d
 WHERE d.preview_source_database_id IS NOT NULL AND d.state<>'deleted'
  AND CASE WHEN sqlc.narg(org_id)::uuid IS NOT NULL THEN d.org_id=sqlc.narg(org_id)::uuid
      ELSE managed_postgres_usage_subject(d.org_id,d.account_id)=sqlc.arg(account_id)::uuid END;

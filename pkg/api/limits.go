@@ -1731,6 +1731,20 @@ func ManagedPostgresPreviewDatabasesMax(p Plan) int {
 	return limits.PreviewApps * databases.DatabasesMax
 }
 
+// ManagedPostgresDeveloperCopiesMax is how many developer sessions of an
+// account may hold a copy of a managed database at once
+// (ADR-20261222125255): one per developer environment. They are outside
+// DatabasesMax and counted apart from PR preview databases. Unknown plans fail
+// closed.
+func ManagedPostgresDeveloperCopiesMax(p Plan) int {
+	limits, ok := LimitsFor(p)
+	databases, managed := ManagedPostgresLimitsFor(p)
+	if !ok || !managed || !databases.DevelopmentAllowed || databases.DatabasesMax == 0 {
+		return 0
+	}
+	return limits.DeveloperApps
+}
+
 // ManagedPostgresCustomRolesMax is how many custom group roles one managed
 // database may declare (ADR-20261116213000): none on Free, 16 on Hobby and
 // above. Unknown plans fail closed.

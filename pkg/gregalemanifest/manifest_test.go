@@ -333,6 +333,21 @@ func TestLoad_DevProfile(t *testing.T) {
 	}
 }
 
+// postgres_from implies postgres, so a seed may follow it alone.
+func TestLoad_DevProfilePostgresFrom(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "gregale.yaml"), []byte("dev:\n  postgres_from: orders\n  postgres_seed: npm run seed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Validate(); err != nil || m.Dev.PostgresFrom != "orders" || !m.Dev.WantsPostgres() {
+		t.Fatalf("dev = %+v, Validate %v", m.Dev, err)
+	}
+}
+
 func TestLoad_DevProfileRejectsUnsafePathsAndOrphanedRegion(t *testing.T) {
 	cases := []struct {
 		name string
@@ -342,6 +357,8 @@ func TestLoad_DevProfileRejectsUnsafePathsAndOrphanedRegion(t *testing.T) {
 		{name: "absolute path", body: "dev:\n  env_file: /tmp/.env\n", want: "relative"},
 		{name: "escape path", body: "dev:\n  env_file: ../.env\n", want: "inside"},
 		{name: "orphaned region", body: "dev:\n  postgres_region: eu-central-1\n", want: "requires postgres"},
+		{name: "copy without postgres", body: "dev:\n  postgres: false\n  postgres_from: orders\n", want: "postgres: false"},
+		{name: "copy with region", body: "dev:\n  postgres_from: orders\n  postgres_region: eu-central-1\n", want: "postgres_from"},
 		{name: "unparseable ttl", body: "dev:\n  ttl: three days\n", want: "dev.ttl"},
 		{name: "ttl below minimum", body: "dev:\n  ttl: 30m\n", want: "at least 1h0m0s"},
 		{name: "fractional-second ttl", body: "dev:\n  ttl: 1h0.5s\n", want: "whole number of seconds"},

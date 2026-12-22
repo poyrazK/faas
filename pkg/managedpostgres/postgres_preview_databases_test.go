@@ -24,7 +24,7 @@ func TestPostgresStorePreviewDatabases(t *testing.T) {
 		return input
 	}
 
-	if _, _, err := store.ReservePreview(ctx, previewOf(7), 10); !errors.Is(err, ErrPreviewsOff) {
+	if _, _, err := store.ReservePreview(ctx, previewOf(7), PreviewLimit{Kind: 10}); !errors.Is(err, ErrPreviewsOff) {
 		t.Fatalf("ReservePreview with previews off = %v, want ErrPreviewsOff", err)
 	}
 	updated, err := store.SetPreviews(ctx, accountID, source.ID, PreviewsEmpty, at)
@@ -32,21 +32,21 @@ func TestPostgresStorePreviewDatabases(t *testing.T) {
 		t.Fatalf("SetPreviews = %+v, %v", updated, err)
 	}
 
-	first, created, err := store.ReservePreview(ctx, previewOf(7), 2)
+	first, created, err := store.ReservePreview(ctx, previewOf(7), PreviewLimit{Kind: 2})
 	if err != nil || !created || first.Preview != previewOf(7).Preview || first.Previews != "" || first.State != StateProvisioning {
 		t.Fatalf("ReservePreview = %+v, created %v, %v", first, created, err)
 	}
-	again, created, err := store.ReservePreview(ctx, previewOf(7), 2)
+	again, created, err := store.ReservePreview(ctx, previewOf(7), PreviewLimit{Kind: 2})
 	if err != nil || created || again.ID != first.ID {
 		t.Fatalf("second ReservePreview = %+v, created %v, %v; want the first", again, created, err)
 	}
 	if found, err := store.FindPreviewDatabase(ctx, first.Preview); err != nil || found.ID != first.ID {
 		t.Fatalf("FindPreviewDatabase = %+v, %v", found, err)
 	}
-	if _, _, err := store.ReservePreview(ctx, previewOf(8), 2); err != nil {
+	if _, _, err := store.ReservePreview(ctx, previewOf(8), PreviewLimit{Kind: 2}); err != nil {
 		t.Fatalf("second pull request = %v", err)
 	}
-	if _, _, err := store.ReservePreview(ctx, previewOf(9), 2); !errors.Is(err, ErrPreviewDatabaseLimit) {
+	if _, _, err := store.ReservePreview(ctx, previewOf(9), PreviewLimit{Kind: 2}); !errors.Is(err, ErrPreviewDatabaseLimit) {
 		t.Fatalf("past the preview limit = %v, want ErrPreviewDatabaseLimit", err)
 	}
 
@@ -63,7 +63,7 @@ func TestPostgresStorePreviewDatabases(t *testing.T) {
 	}
 	taken := previewOf(10)
 	taken.Name = "preview-second"
-	if _, _, err := store.ReservePreview(ctx, taken, 10); !errors.Is(err, ErrConflict) {
+	if _, _, err := store.ReservePreview(ctx, taken, PreviewLimit{Kind: 10}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("ReservePreview with a customer database's name = %v, want ErrConflict", err)
 	}
 
@@ -95,35 +95,84 @@ func TestPostgresStorePreviewDatabases(t *testing.T) {
 	if err != nil || off.Previews != "" {
 		t.Fatalf("SetPreviews(off) = %+v, %v", off, err)
 	}
-	if _, _, err := store.ReservePreview(ctx, previewOf(11), 10); !errors.Is(err, ErrPreviewsOff) {
+	if _, _, err := store.ReservePreview(ctx, previewOf(11), PreviewLimit{Kind: 10}); !errors.Is(err, ErrPreviewsOff) {
 		t.Fatalf("ReservePreview after previews off = %v, want ErrPreviewsOff", err)
 	}
-	if again, created, err := store.ReservePreview(ctx, previewOf(7), 10); err != nil || created || again.ID != first.ID {
+	if again, created, err := store.ReservePreview(ctx, previewOf(7), PreviewLimit{Kind: 10}); err != nil || created || again.ID != first.ID {
 		t.Fatalf("an existing preview database outlives previews off: %+v, created %v, %v", again, created, err)
 	}
 
 	// A copy restores its own source, and only while its previews are copy.
 	copyOf := previewOf(12)
 	copyOf.RestoreSourceDatabaseID, copyOf.RestoreSourceResourceID, copyOf.RestorePointInTime = source.ID, "source-resource", at
-	if _, _, err := store.ReservePreview(ctx, copyOf, 10); !errors.Is(err, ErrPreviewsOff) {
+	if _, _, err := store.ReservePreview(ctx, copyOf, PreviewLimit{Kind: 10}); !errors.Is(err, ErrPreviewsOff) {
 		t.Fatalf("copy with previews off = %v, want ErrPreviewsOff", err)
 	}
 	if _, err := store.SetPreviews(ctx, accountID, source.ID, PreviewsEmpty, at); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.ReservePreview(ctx, copyOf, 10); !errors.Is(err, ErrConflict) || errors.Is(err, ErrPreviewsOff) {
+	if _, _, err := store.ReservePreview(ctx, copyOf, PreviewLimit{Kind: 10}); !errors.Is(err, ErrConflict) || errors.Is(err, ErrPreviewsOff) {
 		t.Fatalf("copy with empty previews = %v, want ErrConflict", err)
 	}
 	if _, err := store.SetPreviews(ctx, accountID, source.ID, PreviewsCopy, at); err != nil {
 		t.Fatal(err)
 	}
-	copied, created, err := store.ReservePreview(ctx, copyOf, 10)
+	copied, created, err := store.ReservePreview(ctx, copyOf, PreviewLimit{Kind: 10})
 	if err != nil || !created || copied.RestoreSourceDatabaseID != source.ID || !copied.RestorePointInTime.Equal(at) || copied.Preview != copyOf.Preview {
 		t.Fatalf("copy reservation = %+v, created %v, %v", copied, created, err)
 	}
 	stranger := previewOf(13)
 	stranger.RestoreSourceDatabaseID, stranger.RestoreSourceResourceID, stranger.RestorePointInTime = first.ID, "other-resource", at
-	if _, _, err := store.ReservePreview(ctx, stranger, 10); !errors.Is(err, ErrInvalid) {
+	if _, _, err := store.ReservePreview(ctx, stranger, PreviewLimit{Kind: 10}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a copy of another database = %v, want ErrInvalid", err)
+	}
+}
+
+// adr: 20261222125255 — a developer session's copy is its own preview
+// environment (PR number 0): it needs a source that allows copies, counts
+// apart from PR previews, and shares only the fleet share with them.
+func TestPostgresStoreDeveloperCopies(t *testing.T) {
+	store, _, ctx, accountID := postgresStoreFixture(t)
+	at := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	source := postgresReadyDatabase(t, store, accountID, "copy-source", at)
+	reserve := func(name string, owner PreviewOwner) Database {
+		input := postgresTestDatabase(accountID, name, at.Add(time.Minute))
+		input.Preview = owner
+		input.RestoreSourceDatabaseID, input.RestoreSourceResourceID, input.RestorePointInTime = source.ID, "source-resource", at
+		return input
+	}
+	developer := func(name string) Database {
+		return reserve(name, PreviewOwner{SourceDatabaseID: source.ID, EnvironmentID: uuid.NewString()})
+	}
+	if _, err := store.SetPreviews(ctx, accountID, source.ID, PreviewsEmpty, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.ReservePreview(ctx, developer("dev-a"), PreviewLimit{Kind: 1}); !errors.Is(err, ErrDeveloperCopyNotAllowed) {
+		t.Fatalf("copy of a source with empty previews = %v, want ErrDeveloperCopyNotAllowed", err)
+	}
+	if _, err := store.SetPreviews(ctx, accountID, source.ID, PreviewsCopy, at); err != nil {
+		t.Fatal(err)
+	}
+	first := developer("dev-a")
+	got, created, err := store.ReservePreview(ctx, first, PreviewLimit{Kind: 1})
+	if err != nil || !created || got.Preview != first.Preview || !got.Preview.Developer() || got.Name != "dev-a" {
+		t.Fatalf("ReservePreview = %+v, created %v, %v", got, created, err)
+	}
+	pull := reserve("pr-7-copy-source", PreviewOwner{SourceDatabaseID: source.ID, EnvironmentID: uuid.NewString(), PRNumber: 7})
+	if _, _, err := store.ReservePreview(ctx, pull, PreviewLimit{Kind: 1}); err != nil {
+		t.Fatalf("a PR preview beside a developer copy = %v, want them counted apart", err)
+	}
+	if _, _, err := store.ReservePreview(ctx, developer("dev-b"), PreviewLimit{Kind: 1}); !errors.Is(err, ErrPreviewDatabaseLimit) {
+		t.Fatalf("past the developer allowance = %v, want ErrPreviewDatabaseLimit", err)
+	}
+	if _, _, err := store.ReservePreview(ctx, developer("dev-b"), PreviewLimit{Kind: 5, FleetShare: 2}); !errors.Is(err, ErrPreviewDatabaseLimit) {
+		t.Fatalf("past the fleet share across both kinds = %v, want ErrPreviewDatabaseLimit", err)
+	}
+	if count, err := store.CountSubjectDatabases(ctx, accountID); err != nil || count != 1 {
+		t.Fatalf("CountSubjectDatabases = %d, %v, want the source alone", count, err)
+	}
+	listed, err := store.ListPreviewDatabases(ctx, accountID, first.Preview.EnvironmentID, 0)
+	if err != nil || len(listed) != 1 || listed[0].ID != got.ID {
+		t.Fatalf("ListPreviewDatabases = %+v, %v", listed, err)
 	}
 }

@@ -12354,7 +12354,7 @@ func (q *Queries) CountManagedPostgresOrgDatabases(ctx context.Context, db DBTX,
 }
 
 const countManagedPostgresPreviewDatabases = `-- name: CountManagedPostgresPreviewDatabases :one
-SELECT count(*)::bigint AS count FROM managed_postgres_databases d
+SELECT count(*)::bigint AS total, count(*) FILTER (WHERE d.preview_pr_number=0)::bigint AS developer FROM managed_postgres_databases d
 WHERE d.preview_source_database_id IS NOT NULL AND d.state<>'deleted'
  AND CASE WHEN $1::uuid IS NOT NULL THEN d.org_id=$1::uuid
      ELSE managed_postgres_usage_subject(d.org_id,d.account_id)=$2::uuid END
@@ -12365,14 +12365,20 @@ type CountManagedPostgresPreviewDatabasesParams struct {
 	AccountID pgtype.UUID
 }
 
-// The reservation owner's undeleted PR preview databases, read under its
-// reservation lock. The owner is the organization for an organization
+type CountManagedPostgresPreviewDatabasesRow struct {
+	Total     int64
+	Developer int64
+}
+
+// The reservation owner's undeleted preview databases, read under its
+// reservation lock: all of them, and those a developer session owns
+// (ADR-20261222125255). The owner is the organization for an organization
 // owner, otherwise the account's usage subject, as in the reservation counts.
-func (q *Queries) CountManagedPostgresPreviewDatabases(ctx context.Context, db DBTX, arg CountManagedPostgresPreviewDatabasesParams) (int64, error) {
+func (q *Queries) CountManagedPostgresPreviewDatabases(ctx context.Context, db DBTX, arg CountManagedPostgresPreviewDatabasesParams) (CountManagedPostgresPreviewDatabasesRow, error) {
 	row := db.QueryRow(ctx, countManagedPostgresPreviewDatabases, arg.OrgID, arg.AccountID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+	var i CountManagedPostgresPreviewDatabasesRow
+	err := row.Scan(&i.Total, &i.Developer)
+	return i, err
 }
 
 const countOpenUploadSessionsByAccountApp = `-- name: CountOpenUploadSessionsByAccountApp :one
