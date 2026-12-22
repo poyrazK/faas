@@ -34,13 +34,17 @@ func envSyncServer(t *testing.T) *[]envSyncCall {
 		switch {
 		case r.Method == http.MethodDelete:
 			w.WriteHeader(http.StatusNoContent)
-		case r.URL.Path == "/v1/secret-syncs" && r.Method == http.MethodGet:
+		case (r.URL.Path == "/v1/secret-syncs" || r.URL.Path == "/v1/orgs/acme/secret-syncs") && r.Method == http.MethodGet:
 			paused := item
 			paused.ID, paused.Status = "s-2", "paused_large_removal"
 			_ = json.NewEncoder(w).Encode(api.SecretSyncsResponse{Syncs: []api.SecretSync{item, paused}})
-		case r.URL.Path == "/v1/secret-syncs":
+		case r.URL.Path == "/v1/secret-syncs/s-1/webhook-secret":
+			_ = json.NewEncoder(w).Encode(api.SecretSyncResponse{Sync: &item,
+				Webhook: &api.SecretSyncWebhook{URL: "https://api.example.test/v1/secret-syncs/s-1/webhook", Secret: "whsec-rotated"}})
+		case r.URL.Path == "/v1/secret-syncs" || r.URL.Path == "/v1/orgs/acme/secret-syncs":
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(api.SecretSyncResponse{Sync: &item, Plan: &api.SecretSyncPlan{Create: []string{"A", "B"}, SkippedExisting: []string{"C"}}})
+			_ = json.NewEncoder(w).Encode(api.SecretSyncResponse{Sync: &item, Plan: &api.SecretSyncPlan{Create: []string{"A", "B"}, SkippedExisting: []string{"C"}},
+				Webhook: &api.SecretSyncWebhook{URL: "https://api.example.test/v1/secret-syncs/s-1/webhook", Secret: "whsec-new"}})
 		default:
 			_ = json.NewEncoder(w).Encode(api.SecretSyncResponse{Sync: &item})
 		}
@@ -80,7 +84,8 @@ func TestEnvSyncCreateReadsTheTokenFromStdin(t *testing.T) {
 		strings.Join(req.Only, ",") != "A,B" {
 		t.Fatalf("request = %+v", req)
 	}
-	for _, s := range []string{"Sync s-1: doppler:shop/prd → api/production", "Create: A, B", "Skipped (already set; --adopt takes them): C"} {
+	for _, s := range []string{"Sync s-1: doppler:shop/prd → api/production", "Create: A, B", "Skipped (already set; --adopt takes them): C",
+		"URL:    https://api.example.test/v1/secret-syncs/s-1/webhook", "Secret: whsec-new"} {
 		if !strings.Contains(out, s) {
 			t.Fatalf("output lacks %q:\n%s", s, out)
 		}
@@ -175,5 +180,71 @@ func TestEnvSyncListAndVerbs(t *testing.T) {
 	}
 	if code, _ := runEnvSync(t, "", "detach", "s-1"); code == 0 {
 		t.Fatal("detach without --key succeeded")
+	}
+}
+
+// webhook makes a new signing secret and prints it with the URL, once.
+func TestEnvSyncWebhookRotatesTheSecret(t *testing.T) {
+	calls := envSyncServer(t)
+	code, out := runEnvSync(t, "", "webhook", "s-1")
+	if code != 0 || len(*calls) != 1 || (*calls)[0].method+" "+(*calls)[0].path != "POST /v1/secret-syncs/s-1/webhook-secret" {
+		t.Fatalf("code = %d, calls = %+v, out = %s", code, *calls, out)
+	}
+	if !strings.Contains(out, "Secret: whsec-rotated") || !strings.Contains(out, "/v1/secret-syncs/s-1/webhook") {
+		t.Fatalf("output lacks the new webhook:\n%s", out)
+	}
+	if code, _ := runEnvSync(t, "", "webhook"); code == 0 {
+		t.Fatal("webhook without an id succeeded")
+	}
+}
+
+// A 1Password source is sent as written, with the token from stdin.
+func TestEnvSyncCreateOnePassword(t *testing.T) {
+	calls := envSyncServer(t)
+	code, out := runEnvSync(t, "ops_secret\n", "create", "op://Production/stripe", "--secret-group", "stripe-live")
+	if code != 0 || len(*calls) != 1 {
+		t.Fatalf("code = %d, calls = %+v, out = %s", code, *calls, out)
+	}
+	var req api.CreateSecretSyncRequest
+	if err := json.Unmarshal([]byte((*calls)[0].body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.Source != "op://Production/stripe" || req.Token != "ops_secret" || req.Target.Group != "stripe-live" {
+		t.Fatalf("request = %+v", req)
+	}
+	if strings.Contains(out, "ops_secret") {
+		t.Fatalf("output echoes the token:\n%s", out)
+	}
+}
+
+// --org sends every verb to the organization's routes.
+func TestEnvSyncOrgRoutes(t *testing.T) {
+	calls := envSyncServer(t)
+	for _, args := range [][]string{
+		{"create", "op://Production/stripe", "--secret-group", "payments", "--org", "acme"},
+		{"list", "--org", "acme"},
+		{"get", "s-1", "--org", "acme"},
+		{"run", "s-1", "--org", "acme"},
+		{"detach", "s-1", "--key", "A", "--org", "acme"},
+		{"delete", "s-1", "--org", "acme"},
+	} {
+		if code, out := runEnvSync(t, "ops_secret\n", args...); code != 0 {
+			t.Fatalf("%v = %d:\n%s", args, code, out)
+		}
+	}
+	got := []string{}
+	for _, c := range *calls {
+		got = append(got, c.method+" "+c.path)
+	}
+	want := []string{
+		"POST /v1/orgs/acme/secret-syncs",
+		"GET /v1/orgs/acme/secret-syncs",
+		"GET /v1/orgs/acme/secret-syncs/s-1",
+		"POST /v1/orgs/acme/secret-syncs/s-1/run",
+		"POST /v1/orgs/acme/secret-syncs/s-1/detach",
+		"DELETE /v1/orgs/acme/secret-syncs/s-1",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

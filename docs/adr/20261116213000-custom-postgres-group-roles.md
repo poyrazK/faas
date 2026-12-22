@@ -234,6 +234,9 @@ switch and by the credential observer) checks a migration login's `TEMPORARY`
 on the login itself, not on the schema owner its sessions become. Until
 2026-12-20 it checked the owner, so no Neon migration credential could pass
 and every switch of an app with a migration binding stayed in `verifying`.
+Until ADR-465's amendment of 2026-12-21 it also refused a login holding these
+custom roles, or starting as its default custom role, so a switch of an app
+with custom roles stayed in `verifying` too.
 
 ## Amendment 2 (2026-11-19): default custom roles
 

@@ -62,6 +62,9 @@ type toolCatalog struct {
 	hidden       map[string]bool
 	capsReadAt   time.Time
 	refreshEvery time.Duration
+	// extra are the sandbox tools listed under their own names
+	// (sandbox_session_tools.go): always listed, never deferred.
+	extra map[string]bool
 }
 
 func (m *management) queueTool(name, description string, add func()) {
@@ -280,7 +283,7 @@ func (m *management) catalogMiddleware(s *mcp.Server) mcp.Middleware {
 }
 
 func (c *toolCatalog) visibleLocked(name string, found []string) bool {
-	return !c.hidden[name] && (!c.deferring || name == findToolsName || c.pinned[name] || slices.Contains(found, name))
+	return c.extra[name] || !c.hidden[name] && (!c.deferring || name == findToolsName || c.pinned[name] || slices.Contains(found, name))
 }
 
 // Match tools/list without changing discovery state. Agent keys select a

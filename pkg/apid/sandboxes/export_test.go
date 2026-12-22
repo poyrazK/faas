@@ -29,3 +29,9 @@ func CreatorKeyID(ctx context.Context) string { return creatorKeyID(ctx) }
 func (h *Handler) CreateRunProblem(acct state.Account, err error) *api.Problem {
 	return h.createRunProblem(acct, err)
 }
+
+// ToolCallOverdue exposes toolCallOverdue to sandboxes_test.
+var ToolCallOverdue = toolCallOverdue
+
+// AppendRunOutput exposes appendRunOutput to sandboxes_test.
+var AppendRunOutput = appendRunOutput

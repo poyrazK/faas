@@ -45,7 +45,9 @@ func TestCapabilityGateReleasesByTier(t *testing.T) {
 	if r := do(http.MethodGet, "/v1/apps"); r.Code != http.StatusOK {
 		t.Fatalf("GA route GET /v1/apps = %d %s, want 200", r.Code, r.Body)
 	}
-	for _, path := range []string{"/v1/realtime/usage", "/v1/account/platform-tenants", "/v1/service-map"} {
+	// /v1/account/platform-tenants itself is flag-customers, beta since
+	// ADR-20261210122852; a tenant's activity stays in internal platform-tenants.
+	for _, path := range []string{"/v1/realtime/usage", "/v1/account/platform-tenants/t1/activity", "/v1/service-map"} {
 		if r := do(http.MethodGet, path); !missingRoute(r) {
 			t.Errorf("preview/internal route %s = %d %s, want the missing-route answer", path, r.Code, r.Body)
 		}
@@ -114,6 +116,8 @@ func TestCapabilityGateAccountRuleRevealsPreview(t *testing.T) {
 // (ADR-20261210122852 amendment 2).
 func TestFlagCustomersFollowFeatureFlags(t *testing.T) {
 	srv, do, _ := gatedServer(t)
+	// Feature flags are beta and on by default; switch them off for everyone.
+	srv.SeedPlatformFlag(capabilityFlag(t, "feature-flags"), platformflags.Definition{Enabled: true})
 	basics := []string{"/v1/account/platform-tenants", "/v1/apps/shop/consumers", "/v1/apps/shop/consumers/c1/keys"}
 	// Not API monetization paths, so only the capability gate hides them.
 	stillInternal := []string{"/v1/account/platform-tenants/t1/activity", "/v1/account/platform-tenants/t1/offboardings", "/v1/apps/shop/consumers/c1/usage"}
@@ -303,6 +307,16 @@ func TestServedOpenAPIFollowsTheDefaultRelease(t *testing.T) {
 	for _, path := range []string{"/v1/apps/{slug}/tasks", "/v1/admin/config"} {
 		if _, ok := got[path]; ok {
 			t.Errorf("%s is served while it is preview or operator", path)
+		}
+	}
+	// ADR-20261210122852 amendment 4: the beta analytics capabilities are on
+	// for every plan by default, so the reference documents them.
+	for _, path := range []string{
+		"/v1/projects/{slug}/environments/{environment}/insights/events",
+		"/v1/projects/{slug}/environments/{environment}/insights/saved",
+	} {
+		if _, ok := got[path]; !ok {
+			t.Errorf("%s left the served spec while product analytics is beta", path)
 		}
 	}
 	srv.SeedPlatformFlag(capabilityFlag(t, "app-tasks"), platformflags.Definition{Enabled: true, Default: true})

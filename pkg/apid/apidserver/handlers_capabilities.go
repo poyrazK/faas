@@ -156,6 +156,7 @@ const (
 	sandboxCheckpointsCapability  = "sandbox-checkpoints"
 	sandboxNamedVolumesCapability = "sandbox-named-volumes"
 	desktopRunsCapability         = "desktop-runs"
+	sandboxToolsCapability        = "sandbox-tools"
 )
 
 func (s *server) sandboxSwitchesHidden() []string {
@@ -169,6 +170,10 @@ func (s *server) sandboxSwitchesHidden() []string {
 	}
 	if h == nil || !h.DesktopRuns {
 		hidden = append(hidden, desktopRunsCapability)
+	}
+	// ADR-20261218142233: tools ride on checkpoints.
+	if h == nil || !h.Persistent || !h.Checkpoints || !h.Tools {
+		hidden = append(hidden, sandboxToolsCapability)
 	}
 	return hidden
 }

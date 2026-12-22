@@ -180,7 +180,10 @@ type AgentVersionSpec struct {
 	Deliveries            []AgentDelivery   `json:"deliveries,omitempty"`
 	PauseDuringModelCalls *bool             `json:"pause_during_model_calls,omitempty"`
 	// CapabilityPolicy is what a run may do over the capability gateway
-	// beyond its models (ADR-20261027090016 amendment 1). Without one, a run
+	// beyond its models (ADR-20261027090016 amendment 1). A preset version
+	// created without one gets the presets' reviewed default, read-only web
+	// (amendment 4 rollout step 7), stored in the version; an image version
+	// without one, or any version created with an empty policy ({}),
 	// reaches nothing but its models.
 	CapabilityPolicy *AgentCapabilityPolicy `json:"capability_policy,omitempty"`
 }
