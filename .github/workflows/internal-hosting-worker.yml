@@ -1,20 +1,9 @@
 name: internal-hosting-worker
+
+# Runs on merges to main that change its inputs, nightly (ci.yml calls it) and
+# on dispatch. Not on pull requests: 478 passes and no failure there in the
+# week to 2026-12-22 (ADR-20261029121500, amendment 1).
 on:
-  pull_request:
-    paths:
-      - deploy/cloudflare/hosting-worker/**
-      - scripts/ops/internal-frontend-hosting-qualification.py
-      - scripts/ops/internal_frontend_hosting_*.py
-      - scripts/ci/test_internal_frontend_hosting_*.py
-      - pkg/hosting/pilot*.go
-      - pkg/hosting/config.go
-      - pkg/hosting/release_config*.go
-      - pkg/hosting/manifest.go
-      - pkg/api/hosting.go
-      - pkg/api/limits.go
-      - .github/actions/frontend-hosting/**
-      - scripts/ci/test_frontend_hosting_action.py
-      - .github/workflows/internal-hosting-worker.yml
   push:
     branches: [main]
     paths:
@@ -30,6 +19,9 @@ on:
       - .github/actions/frontend-hosting/**
       - scripts/ci/test_frontend_hosting_action.py
       - .github/workflows/internal-hosting-worker.yml
+  # Nightly: ci.yml calls this workflow.
+  workflow_call:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
