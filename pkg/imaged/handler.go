@@ -5088,6 +5088,13 @@ func (h *Handler) markDeployFailed(ctx context.Context, depID string, err error,
 	}
 	if code == "" {
 		code = api.CodeDeployFailed
+		if storage.IsBackendError(err) {
+			if h.log != nil {
+				h.log.Error("imaged: artifact storage failed a deployment", "deployment", depID, "step", prefix, "err", err)
+			}
+			detail = whycopy.ArtifactStorageFailedDetail
+			hint, why, fix = whycopy.ArtifactStorageFailure()
+		}
 	}
 	var row state.Deployment
 	if hint != "" || why != "" || fix != "" {

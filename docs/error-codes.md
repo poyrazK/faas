@@ -552,6 +552,8 @@ See [Builds and framework detection](build.md).
 
 HTTP 503 Service Unavailable
 
+The build did not finish within its time limit and was stopped
+
 See [Troubleshooting](troubleshooting.md).
 
 ### `build_undetected`
@@ -801,6 +803,8 @@ See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 ### `deploy_failed`
 
 HTTP 422 Unprocessable Entity or 503 Service Unavailable · Deploy failed; Deployment artifact unavailable
+
+Gregale could not finish preparing this deployment
 
 See [Deploys](deploys.md).
 

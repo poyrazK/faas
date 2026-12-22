@@ -43,6 +43,7 @@ import (
 	ownersql "github.com/onebox-faas/faas/pkg/state/resourceownership/sqlc"
 	publishdb "github.com/onebox-faas/faas/pkg/state/responsecachepublicationdb"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
+	"github.com/onebox-faas/faas/pkg/whycopy"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
 	"golang.org/x/sync/semaphore"
 )
@@ -14525,6 +14526,10 @@ func setDeploymentFailedTx(ctx context.Context, tx pgx.Tx, id, code, message str
 	if err != nil {
 		return Deployment{}, err
 	}
+	hint, why, fix, err := explainDeploymentFailureTx(ctx, tx, id, code, message, "", "", "")
+	if err != nil {
+		return Deployment{}, err
+	}
 	row := tx.QueryRow(ctx,
 		`update deployments
 		    set status = 'failed', error = $2, error_code = $3,
@@ -14532,10 +14537,13 @@ func setDeploymentFailedTx(ctx context.Context, tx pgx.Tx, id, code, message str
 		        rollout_completed_at = null,
 		        rollout_aborted_at = coalesce(rollout_aborted_at, now()),
 		        rollout_aborted_reason = coalesce(nullif($2, ''), 'deployment failed'),
-		        stage_state = $4
+		        stage_state = $4,
+		        error_hint = $5, error_why = $6, error_fix = $7,
+		        error_relevant_logs = null
 		  where id = $1 and status <> 'cancelled'
 		  returning `+deploymentSelectColumnsWithRootfs,
-		id, nullString(message), nullString(code), stageState)
+		id, nullString(message), nullString(code), stageState,
+		nullString(hint), nullString(why), nullString(fix))
 	failed, err := scanDeploymentWithRootfs(row)
 	if err != nil {
 		return Deployment{}, err
@@ -14621,6 +14629,10 @@ func (s *PgStore) SetDeploymentFailedEx(
 		return Deployment{}, err
 	}
 	stageState, err := failedDeploymentStageStateTx(ctx, tx, id, message)
+	if err != nil {
+		return Deployment{}, err
+	}
+	hint, why, fix, err = explainDeploymentFailureTx(ctx, tx, id, code, message, hint, why, fix)
 	if err != nil {
 		return Deployment{}, err
 	}
@@ -14828,11 +14840,17 @@ func (s *PgStore) FailSourceDeployment(ctx context.Context, id, message string) 
 	if status != DeployPending && status != DeployBuilding {
 		return nil
 	}
+	hint, why, fix, err := explainDeploymentFailureTx(ctx, tx, id, api.CodeDeployFailed, message, "", "", "")
+	if err != nil {
+		return err
+	}
 	tag, err := tx.Exec(ctx, `update deployments set status='failed',error=$2,
+	error_code=$3,error_hint=$4,error_why=$5,error_fix=$6,
 	traffic_percent=0,rollout_state='aborted',rollout_completed_at=null,
 	rollout_aborted_at=coalesce(rollout_aborted_at,now()),
 	rollout_aborted_reason=coalesce(nullif($2,''),'deployment failed') where id=$1
-	and not exists(select 1 from builds where deployment_id=$1)`, id, message)
+	and not exists(select 1 from builds where deployment_id=$1)`, id, message, api.CodeDeployFailed,
+		nullString(hint), nullString(why), nullString(fix))
 	if err != nil {
 		return err
 	}
@@ -14840,7 +14858,7 @@ func (s *PgStore) FailSourceDeployment(ctx context.Context, id, message string) 
 		if err := rebalanceTrafficAfterFailure(ctx, tx, appID, id); err != nil {
 			return err
 		}
-		if err := enqueueDeploymentOutcomeActivityTx(ctx, tx, id, "failed", ""); err != nil {
+		if err := enqueueDeploymentOutcomeActivityTx(ctx, tx, id, "failed", api.CodeDeployFailed); err != nil {
 			return err
 		}
 	}
@@ -15093,6 +15111,7 @@ func (s *PgStore) SweepStuckRunningBuildsWithIDs(ctx context.Context, threshold 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	hint, why, fix := whycopy.Explain(api.CodeBuildTimeout, "", "", "", "", whycopy.Values{})
 	rows, err := tx.Query(ctx, `
 		with stuck as (
 			select id, deployment_id
@@ -15113,7 +15132,8 @@ func (s *PgStore) SweepStuckRunningBuildsWithIDs(ctx context.Context, threshold 
 			update deployments d
 			   set status = 'failed',
 			       error = 'build timed out',
-			       error_code = $2
+			       error_code = $2,
+			       error_hint = $3, error_why = $4, error_fix = $5
 			  from flipped f
 			 where d.id = f.deployment_id
 			   and d.status in ('pending', 'building', 'imaging', 'snapshotting')
@@ -15131,7 +15151,7 @@ func (s *PgStore) SweepStuckRunningBuildsWithIDs(ctx context.Context, threshold 
 			  left join cleanup c on c.build_id = f.id
 		 cross join (select count(*) from failed_deployments) _deployment_failure_count
 		 order by f.id
-	`, threshold, api.CodeBuildTimeout)
+	`, threshold, api.CodeBuildTimeout, hint, why, fix)
 	if err != nil {
 		return nil, err
 	}
