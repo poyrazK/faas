@@ -17,6 +17,10 @@ can reuse them after the earlier attempt finishes. Removal, dependencies, declar
 environment keys, schedules, workers, images, migration commands, configuration
 snapshots and progressive rollout are unsupported in this first version.
 
+To move an app you already run into an atomic project instead of creating a
+new one, see
+[Add an app to a project that already has releases](compose-services.md#add-an-app-to-a-project-that-already-has-releases).
+
 ## Release Compose images and source together
 
 An atomic release can include any mix of `build:` services, registry `image:`

@@ -57,10 +57,42 @@ custom domains, secrets, variables, crons and deployment history, and this
 deploy builds it from the Compose service. A moved app cannot leave the
 project yet. An app with deployments in other environments (`--env staging`)
 must stop them first with `gregale release stop APP --env staging`.
-`--adopt` works on a production deploy without `--atomic` or a repository
-link; to move one app without deploying, run
-`gregale project add-app PROJECT APP`. In a company project it needs the role
-that configures the project.
+`--adopt` works on a production deploy, not with `--env staging`. To move one
+app without deploying, run `gregale project add-app PROJECT APP`. In a company
+project it needs the role that configures the project.
+
+### Add an app to a project that already has releases
+
+You can also add an app to a project that is linked to a repository or has
+published a release, with `--adopt`, `gregale project add-app` or by creating
+the app with `--project`. The app is part of the project at once, but it is
+**pending** until a production release includes it:
+
+- It keeps serving its own deployment, and you can still deploy it and roll it
+  back by itself.
+- Releases that do not name it go ahead without it.
+- It joins with the first production release whose Compose file names it.
+  From then on it ships and rolls back with the project.
+- If you roll the project back to a release from before it joined, it is
+  pending again and serves its own deployment.
+- A full clone of production copies it in both states.
+
+A deploy never removes an app you added this way while your Compose file has
+not named it. Once it has, removing the service from the file removes the app,
+as for any other service. To delete an app yourself, run
+`gregale app delete APP`.
+
+With `--atomic --adopt`, the app is built with the other services and starts
+serving the new version only when the whole release does. If the release fails,
+the app stays in the project, pending, on its old deployment; run the deploy
+again to retry. The app must be an HTTP service built from source, without a
+schedule or a release command. `--add-services`, `--migrate`, `--workers`,
+paired configuration and progressive releases cannot take in a pending app:
+deploy it once without them first.
+
+In a project linked to a repository, `--adopt` works when you run
+`gregale deploy --project --adopt` yourself. A push to the repository never
+moves your standalone apps.
 
 ## Which files a change redeploys
 
