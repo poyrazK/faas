@@ -75,6 +75,20 @@ func NewTenantFeatures(src TenantFeatureSource, log *slog.Logger) *TenantFeature
 	}
 }
 
+// routesFor returns the feature routes that apply to app: its own and, for a
+// PR preview, its production app's, whose customers the preview accepts.
+func (f *TenantFeatures) routesFor(ctx context.Context, app App) ([]TenantFeatureRoute, error) {
+	routes, err := f.routes.get(ctx, app.ID, api.PlatformTenantFeatureCacheTTL)
+	if err != nil || app.ProductionAppID == "" || app.ProductionAppID == app.ID {
+		return routes, err
+	}
+	production, err := f.routes.get(ctx, app.ProductionAppID, api.PlatformTenantFeatureCacheTTL)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat(routes, production), nil
+}
+
 // Header returns the tenant's X-Faas-Platform-Tenant-Features value, or ""
 // when its features cannot be read.
 func (f *TenantFeatures) Header(ctx context.Context, tenantID string) string {
@@ -92,7 +106,9 @@ func (f *TenantFeatures) Header(ctx context.Context, tenantID string) string {
 // While the source fails it answers a kept value for up to
 // PlatformTenantFeatureStaleMax, and asks again after
 // PlatformTenantFeatureRetryAfter, so an outage costs a key one read
-// timeout now and then instead of one per request.
+// timeout now and then instead of one per request. Without a kept value,
+// which can mean refusing, it asks again after
+// PlatformTenantFeatureFirstRetryAfter.
 type staleCache[T any] struct {
 	load func(context.Context, string) (T, error)
 	now  func() time.Time
@@ -154,7 +170,11 @@ func (c *staleCache[T]) read(ctx context.Context, key string) staleEntry[T] {
 	defer c.mu.Unlock()
 	e := c.entries[key]
 	if err != nil {
-		e.err, e.retryAt = err, c.now().Add(api.PlatformTenantFeatureRetryAfter)
+		now := c.now()
+		e.err, e.retryAt = err, now.Add(api.PlatformTenantFeatureRetryAfter)
+		if !e.usable(now) {
+			e.retryAt = now.Add(api.PlatformTenantFeatureFirstRetryAfter)
+		}
 		if c.log != nil {
 			c.log.Error(c.what+" unavailable", "err", err, "key", key)
 		}
@@ -197,9 +217,10 @@ func (h *Handler) enforceTenantFeatures(w http.ResponseWriter, r *http.Request, 
 	if h.tenantFeatures == nil || tenantID == "" || !h.APIMonetizationEnabledFor(app.AccountID) {
 		return true
 	}
-	routes, err := h.tenantFeatures.routes.get(r.Context(), app.ID, api.PlatformTenantFeatureCacheTTL)
+	routes, err := h.tenantFeatures.routesFor(r.Context(), app)
 	if err != nil {
-		// Unknown whether this route needs a feature.
+		// No route list was ever read here, so any path may need a feature.
+		// Serving would unlock paid routes for whoever can slow the store.
 		h.denyTenantFeaturesUnavailable(w, r, rec, app)
 		return false
 	}
@@ -227,10 +248,11 @@ func (h *Handler) enforceTenantFeatures(w http.ResponseWriter, r *http.Request, 
 // neededTenantFeatures returns the features of every route covering the
 // request, sorted. Like the access gates it matches the path the client
 // sent and the rewritten one, and the method the app runs after an
-// override. A CORS preflight needs none, so a browser can read the refusal
-// of the request itself.
+// override. A CORS preflight is no exception: browsers send it without a
+// key, so it has a customer only on a customer's own hostname, and anyone
+// can shape a request like one.
 func neededTenantFeatures(r *http.Request, routes []TenantFeatureRoute) []string {
-	if len(routes) == 0 || isCORSPreflight(r) {
+	if len(routes) == 0 {
 		return nil
 	}
 	methods := []string{r.Method}
@@ -295,7 +317,7 @@ func (h *Handler) denyTenantFeature(w http.ResponseWriter, r *http.Request, rec 
 func (h *Handler) denyTenantFeaturesUnavailable(w http.ResponseWriter, r *http.Request, rec *statusRecorder, app App) {
 	recordTrafficRefusal(r.Context(), "security_unavailable")
 	suppressFinancialUsage(r)
-	w.Header().Set("Retry-After", "5")
+	w.Header().Set("Retry-After", "1")
 	w.Header().Set("Cache-Control", "no-store")
 	api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeTenantFeaturesUnavailable,
 		"Customer features unavailable", "the customer's features could not be checked"))

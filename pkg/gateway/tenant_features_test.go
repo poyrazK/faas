@@ -19,7 +19,9 @@ import (
 )
 
 type fakeTenantFeatures struct {
-	mu          sync.Mutex
+	mu sync.Mutex
+	// routesApp, when set, is the only app with routes.
+	routesApp   string
 	routes      []TenantFeatureRoute
 	set         TenantFeatureSet
 	err         error
@@ -27,10 +29,13 @@ type fakeTenantFeatures struct {
 	tenantReads int
 }
 
-func (f *fakeTenantFeatures) TenantFeatureRoutes(context.Context, string) ([]TenantFeatureRoute, error) {
+func (f *fakeTenantFeatures) TenantFeatureRoutes(_ context.Context, appID string) ([]TenantFeatureRoute, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.routeReads++
+	if f.routesApp != "" && appID != f.routesApp {
+		return nil, f.err
+	}
 	return f.routes, f.err
 }
 
@@ -289,7 +294,7 @@ func TestNeededTenantFeatures(t *testing.T) {
 		{name: "method override", method: "POST", path: "/items/1", header: http.Header{"X-Http-Method-Override": {"DELETE"}}, want: "delete"},
 		{name: "rewritten into", method: "GET", path: "/pretty", rewritten: "/exports/a", want: "exports"},
 		{name: "rewritten away", method: "GET", path: "/exports/a", rewritten: "/internal", want: "exports"},
-		{name: "preflight", method: "OPTIONS", path: "/exports/a", header: http.Header{"Origin": {"https://x.example"}, "Access-Control-Request-Method": {"GET"}}},
+		{name: "shaped like a preflight", method: "OPTIONS", path: "/exports/a", header: http.Header{"Origin": {"https://x.example"}, "Access-Control-Request-Method": {"GET"}}, want: "exports"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -307,5 +312,32 @@ func TestNeededTenantFeatures(t *testing.T) {
 				t.Errorf("needed = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// adr: 20261221215854 — a PR preview accepts its production app's customers,
+// so that app's feature routes apply to it too.
+func TestTenantFeatureRoutesApplyToPreviews(t *testing.T) {
+	production := uuid.NewString()
+	src := &fakeTenantFeatures{routesApp: production, routes: exportsRoute(), set: TenantFeatureSet{Restricted: true}}
+	g := newFeatureGateway(t, uuid.NewString(), src)
+	app := &g.h.backend.(*fakeBackend).app
+	app.IsPreview, app.ProductionAppID = true, production
+	featureProblem(t, g.do(http.MethodGet, "/exports/1", nil), http.StatusForbidden, api.CodeTenantFeatureNotIncluded)
+	if w := g.do(http.MethodGet, "/other", nil); w.Code != http.StatusOK {
+		t.Errorf("other route = %d", w.Code)
+	}
+}
+
+// adr: 20261221215854 — one failed first read of an app's routes refuses only
+// for a moment.
+func TestTenantFeatureRoutesFirstReadRetriesSoon(t *testing.T) {
+	src := &fakeTenantFeatures{err: errors.New("slow read")}
+	g := newFeatureGateway(t, uuid.NewString(), src)
+	featureProblem(t, g.do(http.MethodGet, "/", nil), http.StatusServiceUnavailable, api.CodeTenantFeaturesUnavailable)
+	src.change(func(f *fakeTenantFeatures) { f.err = nil })
+	g.now = g.now.Add(api.PlatformTenantFeatureFirstRetryAfter)
+	if w := g.do(http.MethodGet, "/", nil); w.Code != http.StatusOK {
+		t.Errorf("after the retry wait = %d %s", w.Code, w.Body)
 	}
 }

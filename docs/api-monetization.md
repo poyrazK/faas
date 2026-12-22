@@ -1595,7 +1595,11 @@ that includes the feature.
   refused. Turn on `platform_tenant_required` if every request needs one.
 - **Matching.** Every route that covers a request must be satisfied. Paths
   match like edge rule gates: before and after a rewrite, normalized, and
-  without regard to case. `GET` also covers `HEAD`.
+  without regard to case. `GET` also covers `HEAD`. A pull request preview
+  also follows its production app's routes.
+- **Browsers on another origin.** On a customer's own hostname, a CORS
+  preflight to a refused route is refused too, so the page sees a CORS error.
+  Add a CORS edge rule for the path to let the page read the refusal.
 - **What your app sees.** Requests of a verified customer carry
   `X-Faas-Platform-Tenant-Features`: `exports,sso`, `*` for every feature, or
   `-` for none. Clients cannot set it. It is absent when the features could
@@ -1608,7 +1612,9 @@ that includes the feature.
   to reach every gateway. An upgrade unlocks within 5 seconds of taking effect.
 - **Outages.** If features cannot be read, the gateway uses the last answer
   for up to 10 minutes, then answers `503 tenant_features_unavailable` on
-  routes that need a feature.
+  routes that need a feature. A gateway that has no list of an app's feature
+  routes, for example just after a restart, answers it on every route of that
+  app for verified customers until a read succeeds.
 - **Before you rely on it.** Keep your own checks until you have seen a
   refusal: enforcement starts once every gateway runs a version that has it.
 

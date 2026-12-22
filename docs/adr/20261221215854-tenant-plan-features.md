@@ -107,13 +107,20 @@ Owners who need a customer on every request set `platform_tenant_required`,
 and setting a feature route on an app without it returns a
 warning.
 
-Feature routes load with the app's other routing data. Each customer's
+Feature routes are cached per app for up to 30 seconds. Each customer's
 features are cached for up to 30 seconds. Before refusing, the gateway
 re-reads an entry older than 5 seconds, so an upgrade works within seconds
 of taking effect. When the store cannot be read, an entry is used for up to
 10 minutes; without one, a feature route answers
 `503 tenant_features_unavailable`, as the tenant budget does. Other routes
-are not affected.
+are not affected while the gateway has the app's route list. A gateway that
+never read it cannot tell which routes need a feature, so it answers `503` to
+the app's verified customers on every route, and asks again within a second.
+
+A pull request preview accepts its production app's customers, so that app's
+feature routes apply to it too. A CORS preflight is checked like any request:
+browsers send it without a key, so it has a customer only on a customer's own
+hostname, and a client could otherwise shape any request like one.
 
 Upgraded connections and streams are checked when they open. Asynchronous
 requests are checked when they are accepted, not when they run. App-to-app

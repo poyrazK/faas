@@ -2501,6 +2501,9 @@ const (
 	// PlatformTenantFeatureRetryAfter is the wait after a failed one.
 	PlatformTenantFeatureReadTimeout = time.Second
 	PlatformTenantFeatureRetryAfter  = 5 * time.Second
+	// PlatformTenantFeatureFirstRetryAfter is that wait when there is no
+	// earlier answer to use, so one slow read refuses for a moment only.
+	PlatformTenantFeatureFirstRetryAfter = 250 * time.Millisecond
 )
 
 // Self-serve tenant plan changes (ADR-20261219084814).
