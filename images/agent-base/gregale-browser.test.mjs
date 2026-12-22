@@ -701,10 +701,9 @@ test('device settings become the window and default-context overrides', async ()
 });
 
 // A device user agent comes with matching client hints, never with a hole
-// where the version goes; a high-density screenshot is one pixel per CSS
-// pixel.
+// where the version goes; a viewport screenshot is captured with no clip.
 test('device user agents, client hints and screenshots', async () => {
-  const { deviceUserAgent, localePageCommands, userAgentMetadata } = await import('./gregale-browser.mjs');
+  const { deviceUserAgent, localePageCommands, VIEWPORT_SCREENSHOT, userAgentMetadata } = await import('./gregale-browser.mjs');
   const desktop = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.85 Safari/537.36';
   // An unknown version leaves the override out rather than send "Chrome/ ".
   assert.equal(deviceUserAgent('Agent Chrome/{chrome} Mobile', ''), '');
@@ -723,6 +722,9 @@ test('device user agents, client hints and screenshots', async () => {
   assert.deepEqual(localePageCommands({ userAgent: android, userAgentMetadata: meta }), [
     ['Emulation.setUserAgentOverride', { userAgent: android, platform: 'Linux armv8l', userAgentMetadata: meta }],
   ]);
+  // No clip, whatever the device: a clip from the action's DevTools session
+  // drops the page's device metrics.
+  assert.deepEqual(VIEWPORT_SCREENSHOT, { format: 'jpeg', quality: 70 });
 });
 
 // --- Network and console capture (ADR-20261206083500) ----------------------
@@ -1407,14 +1409,14 @@ test('act takes --full-page with a screenshot, not on mcp', () => {
 test('a full-page screenshot captures the content size, one pixel per CSS pixel, within the cap', () => {
   const p = capture.fullPageParams({ width: 1280, height: 5000.4 }, 2, 55);
   assert.deepEqual(p.params, { format: 'jpeg', quality: 55, captureBeyondViewport: true,
-    clip: { x: 0, y: 0, width: 1280, height: 5001, scale: 1 } });
+    clip: { x: 0, y: 0, width: 1280, height: 5001, scale: 0.5 } });
   assert.equal(p.clipped, false);
   const tall = capture.fullPageParams({ width: 1280, height: 40_000 }, 1, 70);
   assert.equal(tall.params.clip.height, capture.FULL_PAGE_MAX_PX);
   assert.equal(tall.params.clip.scale, 1);
   assert.equal(tall.clipped, true);
-  // The cap is in device pixels: at dpr 3 a side is at most a third of it
-  // in CSS pixels.
+  // Chromium renders at device pixels: at dpr 3 a side is at most a third
+  // of the cap in CSS pixels.
   const phone = capture.fullPageParams({ width: 390, height: 10_000 }, 3, 70);
   assert.equal(phone.params.clip.height, Math.floor(capture.FULL_PAGE_MAX_PX / 3));
   assert.equal(phone.params.clip.width, 390);
@@ -1423,9 +1425,9 @@ test('a full-page screenshot captures the content size, one pixel per CSS pixel,
   assert.deepEqual(capture.FULL_PAGE_QUALITIES, [70, 55, 40]);
 });
 
-// A real Chromium with the device's metrics on one DevTools session and the
-// capture on another, as watchLocale and act: on a single session the
-// capture has another scale. Skipped where there is no Chromium.
+// watchLocale and act against a real Chromium, each on its own DevTools
+// session as in a sandbox: on a single one captures have another scale.
+// Skipped where there is no Chromium.
 const CHROME = [process.env.GREGALE_BROWSER_CHROMIUM, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => p && existsSync(p));
 
@@ -1438,16 +1440,25 @@ function jpegSize(b) {
   return 'no frame';
 }
 
-test('a phone screenshot is one pixel per CSS pixel in a real Chromium', { skip: !CHROME && 'no Chromium here', timeout: 60_000 }, async (t) => {
+test('phone screenshots are one pixel per CSS pixel and keep the device', { skip: !CHROME && 'no Chromium here', timeout: 60_000 }, async (t) => {
   const profile = mkdtempSync(join(tmpdir(), 'gb-shot-'));
-  const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--remote-debugging-port=0',
-    `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
-  const exited = new Promise((r) => chrome.once('exit', r));
-  const sockets = [];
+  const meta = '<meta name=viewport content="width=device-width,initial-scale=1">';
+  const web = http.createServer((req, res) => {
+    res.setHeader('content-type', 'text/html');
+    res.end(`<!doctype html><title>t</title>${req.url === '/phone' ? meta : ''}<body style="margin:0"><div style="height:3000px">x</div>`);
+  });
+  await new Promise((r) => web.listen(0, '127.0.0.1', r));
+  const children = [];
+  const run = (cmd, args, opts) => {
+    const child = spawn(cmd, args, opts);
+    children.push({ child, exited: new Promise((r) => child.once('exit', r)) });
+  };
   t.after(async () => {
-    sockets.forEach((ws) => ws.close());
-    chrome.kill('SIGKILL');
-    await exited;
+    for (const { child, exited } of children) {
+      child.kill('SIGKILL');
+      await exited;
+    }
+    web.close();
     rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
   const until = async (f) => {
@@ -1459,42 +1470,41 @@ test('a phone screenshot is one pixel per CSS pixel in a real Chromium', { skip:
       await new Promise((r) => setTimeout(r, 100));
     }
   };
+  run(CHROME, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'],
+    { stdio: 'ignore' });
   const portFile = join(profile, 'DevToolsActivePort');
   const port = await until(() => existsSync(portFile) && Number(readFileSync(portFile, 'utf8').split('\n')[0]));
+  // start's side, in its own process: the watcher never ends.
+  run(process.execPath, ['--input-type=module', '-e', `
+    const gb = await import(${JSON.stringify(new URL('./gregale-browser.mjs', import.meta.url).href)});
+    const shots = gb.deviceShots();
+    gb.captureServer(gb.captureStore(), gb.captureSocket(), undefined, null, null, undefined, shots);
+    await gb.watchLocale(${port}, { viewport: { width: 393, height: 852, scale: 3, mobile: true } }, undefined, undefined, undefined, shots);`],
+  { stdio: ['ignore', 'ignore', 'inherit'] });
   const target = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'));
-  const session = async () => {
-    const ws = new WebSocket(target.webSocketDebuggerUrl);
-    sockets.push(ws);
-    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-    const waiting = new Map();
-    ws.onmessage = (e) => {
-      const m = JSON.parse(e.data);
-      waiting.get(m.id)?.(m);
-    };
-    let id = 0;
-    return (method, params = {}) => new Promise((resolve, reject) => {
-      waiting.set(++id, (m) => (m.error ? reject(new Error(m.error.message)) : resolve(m.result)));
-      ws.send(JSON.stringify({ id, method, params }));
-    });
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  t.after(() => ws.close());
+  const cdp = capture.cdpSession(ws);
+  const page = async () => (await cdp.send('Runtime.evaluate', { expression: '`${innerWidth}@${devicePixelRatio}`', returnByValue: true })).result.value;
+  await until(async () => (await page()).endsWith('@3'));
+  const file = join(profile, 'shot.jpg');
+  const shot = async (...flags) => {
+    const args = actArgs(['snapshot', '--screenshot', '/workspace/.gregale-screenshot-11111111-2222-3333-4444-555555555555.jpg', ...flags]);
+    rmSync(file, { force: true });
+    await capture.actOn(port, { ...args, screenshot: file });
+    return jpegSize(readFileSync(file));
   };
-  const device = await session();
-  const act = await session();
-  const { localePageCommands } = await import('./gregale-browser.mjs');
-  for (const [method, params] of localePageCommands({ viewport: { width: 393, height: 852, scale: 3, mobile: true } })) {
-    await device(method, params);
-  }
-  const shot = async (params) => jpegSize(Buffer.from((await act('Page.captureScreenshot', params)).data, 'base64'));
-  for (const [title, head, width, full] of [
-    ['mobile', '<meta name=viewport content="width=device-width,initial-scale=1">', 393, '393x2000'],
-    ['wide', '', 980, '980x2125'],
-  ]) {
-    const html = `<!doctype html><title>${title}</title>${head}<body style="margin:0"><div style="height:2000px">x</div>`;
-    await act('Page.navigate', { url: `data:text/html,${encodeURIComponent(html)}` });
-    await until(async () => (await act('Runtime.evaluate', { returnByValue: true,
-      expression: `document.title === '${title}' && document.readyState === 'complete' && innerWidth === ${width}` })).result.value);
-    assert.equal(await shot(capture.VIEWPORT_SCREENSHOT), '393x852', title);
-    const { cssContentSize } = await act('Page.getLayoutMetrics');
-    assert.equal(await shot(capture.fullPageParams(cssContentSize, 3, 70).params), full, title);
+  for (const [path, width, full] of [['/phone', 393, '393x3000'], ['/wide', 980, '980x3000']]) {
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${web.address().port}${path}` });
+    await until(async () => (await page()) === `${width}@3`);
+    // Twice: a capture that dropped the device's metrics gives another size
+    // the second time.
+    for (const round of [1, 2]) {
+      assert.equal(await shot(), '393x852', `${path} viewport ${round}`);
+      assert.equal(await shot('--full-page'), full, `${path} full page ${round}`);
+      assert.equal(await page(), `${width}@3`, `${path} device after ${round}`);
+    }
   }
 });
 
