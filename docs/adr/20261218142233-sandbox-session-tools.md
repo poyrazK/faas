@@ -1,0 +1,230 @@
+# ADR-20261218142233 · Publish a sandbox session as a versioned tool
+
+- **Status:** proposed (owner decisions, 2026-12-18)
+- **Date:** 2026-12-18
+- **Builds on:** ADR-20261209094558 (sandbox checkpoints; cold fallback keeps the captured drive1), ADR-20261206154100 (disposable sandbox jobs), ADR-20261122132055 (forks: a restore gets a new identity), ADR-20261127191645 (MCP tool contract gate), ADR-20261128135329 (MCP tool safety scan), ADR-20261113100001 (scoped tool grants), ADR-20261208174206 (credential brokering).
+- **Amends (when accepted):** ADR-20261209094558 §1.1 (a checkpoint may be owned by a tool version: hidden from the account's checkpoint list, count and names) and §1.4 (a start may ask for the disk only).
+
+## Context
+
+An agent writes a script in a sandbox session, installs what it needs and gets it working. Today the work ends with the session. To reuse it, the agent must build an MCP server project, deploy it and publish it through the tool registry (ADR-20261112210001). That is a different program, a build, and an app that scales to zero but still exists between calls.
+
+The session already holds everything a call needs: the interpreter, the packages and the script. Main also has the pieces to run it again on demand: checkpoints keep a session's disk until deleted, a checkpoint whose memory cannot restore cold-boots its captured drive1, sessions start from a checkpoint in a few hundred milliseconds, and the guest runs commands with bounded output.
+
+## Decision
+
+Owner's choices, 2026-12-18:
+
+1. **Freeze the disk only.** A version keeps the session's root filesystem and workspace, never its memory. A clean session is cold-booted from that disk, and its idle state is checkpointed as the version's **ready checkpoint**. Calls restore the ready checkpoint.
+2. **The publisher sets the price** through the existing MCP seller billing (slice 5).
+3. **Private by default.** Only the publishing account can call a tool; others need an owner grant (slice 3; amended in §7 as built: a grant to an account or org, owner pays, capped per day).
+4. **JSON in, JSON out.** The input is the script's stdin and `/workspace/.gregale/input.json`. The result is the JSON object on stdout, or `/workspace/.gregale/output.json` when the script writes it. Files under `/workspace/.gregale/out/` come back as signed links (slice 2).
+
+Nothing runs between calls: a call is one session started from the ready checkpoint and closed when the command ends.
+
+### 1. Model
+
+- A **sandbox tool** is an account-owned name (`^[a-z][a-z0-9_-]{0,62}$`, unique per account among live tools).
+- A **version** is immutable once ready: `n` (1, 2, …), `state` (`publishing`, `ready`, `failed`), the frozen disk (its ready checkpoint), `command` (argv), `description`, `input_schema`, optional `output_schema`, `examples`, `timeout_sec`, the source session's shape (preset, RAM, vCPU, network mode, egress), and `error {code, message}` when failed.
+- A tool's newest ready version is `latest`. A call may pin `name@n`.
+- Secrets are never part of a version. A tool that needs one names secret groups or brokered credentials at publish (slice 2); the checkpoint refuses session env as ADR-20261209094558 §1.2 already does. A checkpoint start keeps its source's brokered credentials, so publish refuses a session that has any (`sandbox_tool_invalid`, 409): every call, a grantee's too, would otherwise use them. A start from a tool version's checkpoint never copies credentials either, so ones added to the source after the publish was checked never reach a version.
+
+### 2. API (slice 1)
+
+- `POST /v1/sandbox-tools {sandbox_id, name, command | entrypoint, description, input_schema, output_schema?, examples[{name, input}], timeout_sec?}` answers `202` with the tool and the new version, `state: "publishing"`. A tool of that name gets its next version; otherwise the tool is created.
+  - `entrypoint` is a path relative to `/workspace`. Its interpreter comes from its extension: `.py` → `python3`, `.js`/`.mjs` → `node`, `.ts` → `bun`, `.sh` → `sh`. Any other file needs an explicit `command`.
+  - Refusals: `sandbox_tool_invalid` (422, the field and why), `sandbox_not_checkpointable` (409), `sandbox_tool_publishing` (409: the tool's previous version is still publishing), `sandbox_tool_unsafe` (422: the safety scan's finding), `agent_limit_exceeded` (`SandboxToolsMax`, `SandboxToolVersionsMax`), `sandbox_unsupported` (`FAAS_SANDBOX_TOOLS` or `FAAS_SANDBOX_CHECKPOINTS` off).
+- `GET /v1/sandbox-tools` lists the account's tools with their latest ready version.
+- `GET /v1/sandbox-tools/{name}` returns the tool and its versions, newest first.
+- `GET /v1/sandbox-tools/{name}/versions/{n}` returns one version, with each example's outcome.
+- `DELETE /v1/sandbox-tools/{name}` deletes the tool and all its versions. Their checkpoints are deleted and swept as any checkpoint is.
+- `DELETE /v1/sandbox-tools/{name}/versions/{n}` (`gregale sandbox tool delete NAME@N`) deletes one version the same way and frees its place under `SandboxToolVersionsMax`; the tool, its grants and its other versions stay.
+
+### 3. Checks at publish (apid, before anything is recorded)
+
+- `input_schema` and `output_schema` compile as JSON Schema 2020-12 (`santhosh-tekuri/jsonschema/v6`). The input schema's root is `type: object`, as MCP requires. Each is at most `SandboxToolSchemaMaxBytes`.
+- One to `SandboxToolExamplesMax` examples. Each input validates against the input schema and is at most `SandboxToolInputMaxBytes`.
+- The name, description and both schemas pass the MCP tool safety scan (`pkg/mcptoolscan`) as a listing does.
+- `timeout_sec` is 1 to the plan's `SandboxExecTimeoutMaxSec`; it defaults to `SandboxToolTimeoutDefaultSec`.
+
+### 4. Publish pipeline (apid worker, one leased step at a time)
+
+Each step is recorded on the version before the next starts, so a worker that restarts resumes it.
+
+1. **source_checkpoint:** a checkpoint of the source session (ADR-20261209094558 §1.3), owned by the version.
+2. **clean_boot:** once that checkpoint is ready, a session from it with **disk only** (§5). It boots the captured drive1 with no memory: no process, no shell history in memory, no variable of the agent's survives. The source checkpoint is deleted once this session is ready.
+3. **ready_checkpoint:** a checkpoint of the clean session while idle, owned by the version. The clean session closes once the checkpoint is ready.
+4. **examples:** for each example, a session from the ready checkpoint (a normal memory restore, exactly as a call starts), the input written to `/workspace/.gregale/input.json`, the command run with that file as stdin and the version's timeout. It passes when the command exits 0 and its result (§6) is a JSON object that matches `output_schema` when one is given. The session closes after each example.
+5. **ready:** every example passed. The version is `ready` and becomes `latest`.
+
+Any failure fails the version with a stable `error.code` (`source_checkpoint_failed`, `clean_boot_failed`, `ready_checkpoint_failed`, `example_failed`, `publish_timeout`) and the failing example's exit code and up to `SandboxToolExampleLogMaxBytes` of its stderr. Every session the pipeline started is closed and every checkpoint it owns is deleted. A version that is not ready within `SandboxToolPublishSec` fails with `publish_timeout`.
+
+The pipeline's sessions and checkpoints are the account's, billed as sandbox time and storage as any other, and counted against the account's queued-session limit. They are labelled `gregale.tool=<name>` and `gregale.tool_version=<n>`.
+
+### 5. Disk-only starts
+
+A session from a checkpoint may ask for its disk only (`sandbox_sessions.checkpoint_disk_only`, set only by the publish pipeline in this slice):
+
+- agentd sends `SandboxRunResume{fork: true, disk_only: true}` (new field 9).
+- vmmd and fcvm skip the memory restore and cold-boot the capture's drive1 (`sandboxColdLayerKey`), the path ADR-20261209094558 §1.4 already takes when a restore fails.
+- **Old nodes.** A node from before this change ignores the field and restores the memory. agentd checks the start: a disk-only session that reports `WAKE_RESTORE` is closed at once with outcome `unsupported_node`, which fails the version with `clean_boot_failed`. An agentd with that check also records the disk-only boot when it marks the session ready (`sandbox_sessions.checkpoint_disk_only_booted`), and the publish worker checkpoints a clean session only when it is set: an agentd from before this change never sets it, so a clean session it started, with the source's memory, fails the version with `clean_boot_failed`. Memory therefore never reaches a version, whatever the release mix. The check covers only the first start, from the checkpoint's capture: a later resume of the session restores its own pause capture, as any resume does.
+- **Dirty pages.** The source checkpoint is captured without the session's memory being kept, so a write still only in the guest's page cache would be lost. Publish therefore runs `sync` in the session before it records the version, and refuses a session that is not running or that cannot be synced (`sandbox_tool_invalid`, 409).
+
+### 6. Calls (slice 2)
+
+`POST /v1/sandbox-tools/{name}[@n]/calls {input}`, the `gregale sandbox tool call` command and the MCP tool:
+
+1. The input is validated against the version's schema (`sandbox_tool_input_invalid`, 422, with the schema error's path).
+2. A session starts from the ready checkpoint (a fork restore: new identity and reseeded entropy, invariant 5).
+3. The input is written and the command is run as in §4.4.
+4. The result is `/workspace/.gregale/output.json` if the script wrote it, else stdout parsed as one JSON object. A non-zero exit, a timeout, output that is not a JSON object, or output that fails `output_schema` is an MCP tool error (`isError: true`) with the exit code and the stderr tail; the platform's own failures are JSON-RPC errors.
+5. The session closes. Each call records a receipt (`pkg/toolinvocation`), so a lost reply is not run twice.
+
+### 7. Discovery and access (slice 3)
+
+- A `tools` toolset in the Gregale MCP: `sandbox_tool_publish`, `sandbox_tool_search`, `sandbox_tool_describe`, `sandbox_tool_call`.
+- Every sandbox tool the caller may call is also listed in `tools/list` under its own name (`<name>` for the caller's own, `<owner-slug>.<name>` for granted ones), with `notifications/tools/list_changed` when versions or grants change.
+- Other accounts and API keys call a tool only with an exact owner grant (`pkg/toolgrant`): tool, version range, expiry.
+
+### 8. Fast starts (slice 4)
+
+A call already restores memory: the ready checkpoint is a booted, idle guest. Slice 4 keeps that checkpoint cached on the nodes most likely to serve it, and measures `sandbox_tool_call_start_seconds` against the checkpoint start's p95.
+
+### 9. Price (slice 5)
+
+The publisher sets a per-call price through the MCP seller billing (listing, consumers, per-tool price, seller stats). The publisher's account pays the sandbox time of calls, as a seller pays for the app that serves its MCP server. A call from the publisher's own account is not charged a price.
+
+### 10. Limits (`pkg/api/limits.go`)
+
+| | Free | Hobby | Pro | Scale |
+|---|---|---|---|---|
+| `SandboxToolsMax` | 0 | 5 | 50 | 200 |
+| `SandboxToolVersionsMax` (live, per tool) | 0 | 5 | 20 | 50 |
+
+`SandboxToolExamplesMax` 5, `SandboxToolSchemaMaxBytes` 64 KiB, `SandboxToolInputMaxBytes` 256 KiB, `SandboxToolOutputMaxBytes` 1 MiB, `SandboxToolTimeoutDefaultSec` 60, `SandboxToolPublishSec` 1800, `SandboxToolExampleLogMaxBytes` 4 KiB. Every example must fit in the publish window, so a version with examples has `timeout_sec` at most (`SandboxToolPublishSec` − `SandboxToolPublishSetupSec` 600) / examples − `SandboxToolExampleStartSec` 60 (`api.SandboxToolTimeoutMaxSec`; 1,140 s with one example, 180 s with five), and never more than the plan's command timeout. A longer timeout is refused at publish (`sandbox_tool_invalid`) instead of failing later with `publish_timeout`.
+
+A version's ready checkpoint does not count toward `SandboxCheckpointsMax`; it is billed as checkpoint storage (GB-month).
+
+### 11. Schema (expand only)
+
+- `sandbox_tools (id, account_id, name, created_at, deleted_at)`, unique `(account_id, name)` among live rows.
+- `sandbox_tool_versions (id, tool_id, account_id, n, state, step, source_session_id, source_checkpoint_id, clean_session_id, ready_checkpoint_id, example_session_id, example_index, command, description, input_schema, output_schema, examples, example_results, timeout_sec, error_code, error_message, lease_token, lease_expires_at, next_step_at, created_at, ready_at)`, CHECKs on `state` and `step`.
+- `sandbox_checkpoints.tool_version_id` (nullable): set for checkpoints a version owns. The account's checkpoint list, count and name uniqueness skip them.
+- `sandbox_sessions.checkpoint_disk_only boolean NOT NULL DEFAULT false`.
+
+The previous release never writes the new columns, so it runs beside this one.
+
+### Metrics
+
+`sandbox_tool_publishes_total{outcome}` (`ready`, or the failure code), `sandbox_tool_publish_seconds`.
+
+## Slices
+
+1. Publish: checks, pipeline, disk-only starts, `GET`/`DELETE`, CLI `gregale sandbox tool publish|list|get|delete`. Dark behind `FAAS_SANDBOX_TOOLS`.
+2. Calls: API, CLI, receipts, output files (built, see below).
+3. Grants (3a) and the MCP toolset with tools listed by their own names (3b), built, see below.
+4. Warm placement and the start measures (built, see below).
+5. Prices (5a) and monthly statements exported to the owner's billing provider (5b), built, see below.
+
+## Consequences
+
+- An agent's working script becomes a tool without a server project, a build or a deployment, and nothing runs between calls.
+- A version costs one checkpoint's storage, and each call costs one short session's time.
+- Freezing the disk alone keeps the agent's memory out of every call. What the agent wrote to the disk ships: the docs say to keep secrets out of files and to use credential brokering.
+- A call starts no faster than a checkpoint start (a few hundred milliseconds), not the tens of milliseconds of a warm app.
+- The publish pipeline takes a capture, a cold boot, a second capture and one session per example: tens of seconds, reported per step.
+
+## Alternatives considered
+
+- **Restore the agent's session memory** (the source checkpoint as is): fastest to build and start, but every call would carry the agent's processes and anything held in memory.
+- **Add a `sandbox` kind to the tool registry's publications:** that registry's records are built around a deployment, its runtime catalog and protocol checks. A sandbox version has none of them; it reuses the registry's grants and receipts instead (slices 2–3).
+- **Workspace snapshot plus a template** (what jobs start from): it keeps `/workspace` only, so packages installed elsewhere in the root filesystem would be lost.
+
+## As built (slice 1, branch `feat/sandbox-session-tools`)
+
+- **Migration** `20261221232534100_sandbox_tools` (expand). It waives `index-build` on `sandbox_checkpoints`, which holds no rows on production while checkpoints are dark.
+- **Store** (`pkg/state/agents/sandbox_tools.go`): `PublishSandboxTool` inserts the version and its source checkpoint (named `t-<version id>-s`, with `tool_version_id` set) in one transaction under the account's agent lock, so the version holds the session as it was at publish. Checkpoint reads, deletes and starts take a `tool_version_id`; the empty value selects the account's own.
+- **Pure rules** (`pkg/sandboxtool`): publish checks, the guest wrapper, and result parsing. A schema's `$ref` may name nothing outside the schema (no file or URL loads).
+- **Input** reaches the command through `exec_input` (stdin, then EOF), not a file write. The wrapper saves it to `input.json` and runs the command with it as stdin.
+- **apid** (`pkg/apid/sandboxes/tools.go`, `tools_worker.go`): the routes, and `RunTools`, one worker that leases one version step at a time. Before dispatching an example's command the worker records a fence (`example_dispatching`) under its lease. A worker that finds the fence set fails the example rather than run it twice.
+- **Capability** `sandbox-tools` (internal; hidden unless `FAAS_SANDBOX_PERSISTENT`, `FAAS_SANDBOX_CHECKPOINTS` and `FAAS_SANDBOX_TOOLS` are all on).
+- **Disk-only starts:** `SandboxRunResume.disk_only = 9` and `RunSandboxStart.disk_only = 49` (48 is `dedicated_egress_ip`). fcvm skips the memory restore, boots the capture's drive1 (or the restored volume) cold, and does not mark the guest forked. agentd fails a disk-only session whose node reports `WAKE_RESTORE` with `unsupported_node`.
+- **CLI:** `gregale sandbox tool publish|list|get|delete`.
+
+Known gaps in slice 1:
+
+- **Orphaned pipeline session.** A worker that dies between starting a pipeline session and saving its id leaves that session running until its expiry: the publish window plus a minute.
+- **Metrics.** The ADR's metrics are not emitted yet.
+- **Metal run.** The disk-only cold boot fetches the capture's drive1 from the snapshot store when no restore ran first; only a metal run proves it. Done 2026-12-20 on the nested-KVM test box: `TestMetalSandboxDiskOnlyStart` passes (a fork capture of a session without a volume, published to the shared store, starts disk-only by cold boot in 643 ms; its workspace file is there, its /tmp, its background process and the fork marker are not; the source runs on), `TestMetalSandboxFork` still passes, and leakcheck is clean before and after.
+
+## As built (slice 2, calls)
+
+- **API.** `POST /v1/sandbox-tools/{name}/calls {input, version?}` checks the input against the version's input schema (`sandbox_tool_input_invalid`, 422) and answers `202` with the queued call, or `409 sandbox_tool_not_ready` when the tool has no ready version (or the one named is not ready). `GET /v1/sandbox-tools/{name}/calls/{id}` reads a call. Both take `?wait=N` (at most `SandboxToolCallWaitMaxSec`, 60): the answer comes once the call is done or after N seconds. A call is `queued`, `running`, `succeeded` (with `output`) or `failed` (with `error.code`, and the exit code and stderr tail when its command ran).
+- **Failure codes.** `tool_error` is the command's own failure: a non-zero exit, a kill, or a result that is not one JSON object or fails `output_schema`. The MCP tool of slice 3 maps it to `isError: true`. The platform's failures are `start_failed`, `dispatch_failed`, `call_timeout` and `deleted`.
+- **Receipts (amends §6.5).** A call is recorded in its own table, `sandbox_tool_calls`, not in `pkg/toolinvocation`. That journal is shaped for app-hosted MCP servers (deployment, catalog and endpoint digests), none of which a sandbox tool has. A repeated `Idempotency-Key` answers with the call the first request made, as it is now (unique per caller), so a lost reply is not run twice. The key is looked up before the version is resolved again, so a retry still finds its call after the version stopped being ready or the grant ended; a key the caller used on another tool, `OWNER.TOOL` included (the owner the handle names must own the call's tool), is `idempotency_key_reused` (409). The route does not use apid's response-replay middleware, which would answer a stale `queued` snapshot. The worker fences the command's dispatch as publish does, so a reclaimed call fails rather than run its command twice.
+- **One run loop.** `pkg/apid/sandboxes/tools_run.go` runs a version's command once: start a session from the ready checkpoint (a normal fork restore, never disk only), send the command with the input on stdin, poll, judge, close. Publish runs each example through it and every call is one run, so an example passes exactly when the same call would succeed.
+- **Worker.** `RunToolCalls` runs four workers, each leasing one call step at a time, so one slow step does not hold up the polls of the others. A call whose command was not sent within `SandboxToolCallStartSec` (300) fails with `call_timeout`, so a command that starts always has its whole timeout; one not yet seen to exit 30 seconds after `SandboxToolCallStartSec` plus its timeout fails the same way (the command's own timeout ends it at the budget; the 30 seconds let a busy worker poll it, inside the session's minute past the budget). These checks run before the account is read, so a call ends on time even when its account cannot be read. A command seen to end is judged on its output even when reading the rest of it and archiving its files runs past that: the archive step has `SandboxToolCallFilesSec` (600), during which the worker renews the call's lease, and a call fails `call_timeout` only two minutes after that. The call's session lives as long. A session that ends while a command's output is still being read fails the call (`tool_error`); one whose command already exited and was read is judged even if its token can no longer be minted. Each call empties `/workspace/.gregale/out` before its command runs, so files the publisher left there never come back as a call's. An input or result holding a NUL (`\u0000`) or invalid UTF-8 is refused (`sandbox_tool_input_invalid`, or a `tool_error` result), because Postgres jsonb cannot store it; a long error message is cut to its column's 4,096 characters. An `Idempotency-Key` is at most 255 bytes. A call of a deleted tool that has not sent its command fails with `deleted`; one already running finishes. Finished calls are kept `SandboxToolCallRetentionDays` (7), then pruned hourly.
+- **Limits.** `SandboxToolCallsActiveMax` 0/5/20/100 bounds an account's queued and running calls, checked under its agent lock.
+- **Reading the result.** A poll reads at most `SandboxMCPStreamMaxBytes` of each stream, so after the command exits the worker reads on until no stream fills its read, then judges: a result up to `SandboxToolOutputMaxBytes` is read whole. Only stdout that the guest's buffer dropped marks a result as overflowed; dropped stderr is only a shorter log tail. Each running call is also one ephemeral session, under the account's session limits.
+- **CLI.** `gregale sandbox tool call <name>[@N] (--input FILE | --input-json JSON | --input -) [--key KEY] [--no-wait]` prints the output object; a tool error exits 1 with the exit code and the stderr tail.
+
+- **Files (2b).** After a call's command ends, a foreground check looks for entries under `/workspace/.gregale/out`. When there are any, the directory is archived as a workspace snapshot through the sandbox jobs' archive path (`workspace:persist`), and the call records the archive (`sandbox_tool_calls.files`). Reading the call returns it with a download link signed for that read, as `archive-link` signs one; the link is empty once the archive expires. The archive's attempt id is recorded under the lease before it is requested; a reclaimed call looks up the snapshot that attempt made (`JobArchiveSnapshotID`) and fails with `files_failed` when there is none, so files are never archived twice. Examples at publish do not archive files.
+- **CLI.** `call` prints the result on stdout and the archive's size, expiry and link on stderr.
+
+Known gaps in slice 2:
+
+- **Large archives.** The archive is written within one step (45 s under a 60 s lease, without renewal); a slower archive fails the call with `files_failed` unless the snapshot is committed by the time of the lookup.
+- **Stale run state on a reclaim before dispatch.** A worker that dies between starting a call's session and saving its id leaves that session until it expires (the call's budget plus a minute). A save that fails right after the start closes the session at once.
+
+Not in this slice: the MCP toolset and grants (slice 3).
+
+## As built (slice 3a, grants)
+
+Owner's choice, 2026-12-19: **accounts, owner pays, capped.** This amends §7's "exact owner grant (`pkg/toolgrant`)": that package grants an API key a delegated app tool, and a sandbox tool needs neither an app nor a key.
+
+- **Grant.** `POST /v1/sandbox-tools/{name}/grants {grantee, min_version?, max_version?, calls_per_day, expires_in_days?}`. `grantee` is an account's email or an org's slug (an unknown slug is `sandbox_tool_grantee_not_found`, 404; slugs are public handles). A grant to an email answers the same whether an account has it or not, so the owner cannot learn who has an account: an email no account has proved (none has it, or its account has not verified it) is recorded as a pending account grant under a name-based UUID of the email, and the account that proves the email binds it on its first list or call of granted tools, so its calls and charges name that account. Granting the account replaces its email's pending grant. `calls_per_day` is 1 to `SandboxToolGrantCallsPerDayMax` (10,000) and required, because the owner pays for every call. A grant lasts `SandboxToolGrantDaysDefault` (30) days unless the owner says, at most `SandboxToolGrantDaysMax` (365). Granting the same account or org again replaces its grant. A tool has at most `SandboxToolGrantsMax` 0/10/50/200 live grants. `GET .../grants` lists them; `DELETE .../grants/{id}` revokes one (calls it already queued still run). Granting and revoking are audited in the owner's log.
+- **Names.** A grantee calls the tool as `OWNER.NAME`, `OWNER` the owner's handle: the slug of the owner's personal org. Tool names cannot contain a dot, so the two never collide. `GET /v1/sandbox-tools-granted` lists the tools granted to the caller or to an org it belongs to, with the newest ready version each grant covers and its schemas. When both the caller and its org hold a grant of one tool, the caller's own grant applies.
+- **Calls.** A granted call runs in, and is billed to, the owner's account: `sandbox_tool_calls.account_id` is the owner, `caller_account_id` the grantee, `grant_id` the grant. It counts against the owner's `SandboxToolCallsActiveMax`, against `SandboxToolGrantCallsActiveMax` 0/4/15/80 (the calls all grantees hold on the owner's account together, always below the owner's cap, so grantees can never lock the owner out of its own tools) and, under the owner's agent lock, against the grant's daily cap (calls of the last 24 hours, `SandboxToolGrantCallsPerDay`). A version outside the grant's range is `sandbox_tool_not_ready`; a tool with no live grant for the caller is `sandbox_tool_not_found`, the same answer as no tool at all. An `Idempotency-Key` is unique per caller. The grantee reads only its own calls (`GET /v1/sandbox-tools/OWNER.NAME/calls/{id}`); the owner reads every call of its tool. The call is audited in the owner's log and, as `sandbox.tool.called.granted`, in the grantee's.
+- **Schema.** `sandbox_tool_grants (id, tool_id, account_id, grantee_kind, grantee_id, grantee_label, min_version, max_version, calls_per_day, expires_at, created_at, revoked_at)` with one live grant per tool and grantee; `sandbox_tool_calls.caller_account_id`, `grant_id`. The migration is still unreleased and carries these in place.
+- **CLI.** `gregale sandbox tool grant <name> --to EMAIL|ORG --calls-per-day N [--min-version N] [--max-version N] [--expires-in-days N]`, `grants <name>`, `revoke <name> <grant-id>`, `granted`; `call OWNER.NAME` calls a granted tool.
+
+Known gaps in slice 3a:
+
+- **Existence of an email.** A grant to an unknown email answers 404, so an owner on a paid plan can tell whether an email has an account. A pending grant by email, matched when the account signs up, would close it.
+- **Grantee-side caps.** A grantee's calls count only against the owner's caps and the grant's daily cap, not against any cap of the grantee's own.
+
+
+## As built (slice 3b, MCP)
+
+- **Toolset.** The management MCP gains the opt-in toolset `sandbox-tools` (`--tools sandbox-tools`), gated on the `sandbox-tools` capability under `agents`: `gregale_list_sandbox_tools` (own tools and granted ones), `gregale_describe_sandbox_tool`, `gregale_get_sandbox_tool_call`, and, on a connection that may write to sandboxes, `gregale_publish_sandbox_tool` and `gregale_call_sandbox_tool`. This renames §7's `sandbox_tool_*` to the server's `gregale_<verb>_<noun>` convention; search is the list, since an account's tools are few. Inputs, schemas and example inputs go to apid as the client sent them, so integers past float64's precision are not rounded.
+- **Own names.** On a connection that names the `sandbox-tools` toolset (not through `all`, so other connections make no extra API call on `tools/list`) and may call tools, every tool the account may call with a ready version is also listed under its own name (`NAME`, or `OWNER.NAME` for a granted tool), its description and input schema those of the newest ready version (for a granted tool, the newest its grant covers). Calling that name is a call of `gregale_call_sandbox_tool` with the arguments as the input, with the same authorization, audit and error results. `tools/list` re-reads the set at most once a minute (and at once after a publish through MCP); adding or removing a tool sends `notifications/tools/list_changed`. At most `SandboxToolMCPListedMax` (50) are listed, own tools first; a name a Gregale tool already has is not listed. These tools are never deferred by the 128-tool catalog cap.
+- **Results.** A call waits up to 20 s, below the API client's 30 s request timeout. A succeeded call answers its output object, a failed one an error result whose code is `sandbox_<error code>` (`sandbox_tool_error` for the command's own failure) with the exit code and stderr tail, and a longer call `done: false` with the call ID to read with `gregale_get_sandbox_tool_call`.
+
+Known gaps in slice 3b: the own-name listing is per connection and refreshed on `tools/list`, so a client that never lists again does not see a tool published elsewhere until it reconnects or lists; grants and revocations are CLI and API only.
+
+## As built (slice 4, warm starts)
+
+Owner's choice, 2026-12-19: **prefer warm nodes**, no prefetch. This amends §8's "keeps that checkpoint cached on the nodes most likely to serve it": nothing pushes a capture to a node ahead of a call; placement follows the copies nodes already hold.
+
+- **Where the copies are.** A node restores a checkpoint from its own cache or reads it through the shared store; the node's read-through disk cache (`pkg/storage` `LocalCacheBackend`, LRU) keeps what it read. So the nodes that lately started a checkpoint likely still hold it.
+- **Placement.** When agentd claims a session from a checkpoint, it reads the nodes that started other sessions from that checkpoint within `SandboxCheckpointWarmWindowSec` (3600), newest first, at most `SandboxCheckpointWarmNodesMax` (3) besides the capture's node, and sends them as `SandboxRunResume.warm_node_ids` (new field 10). schedd adds them to the request's preferred nodes after the capture's node; a resume pinned to its capture's node ignores them. This holds for every checkpoint start, a tool call's included. A failed read prefers the capture's node alone, as before. An older schedd ignores the field. The lookup uses a new partial index, `sandbox_sessions_checkpoint_recent (checkpoint_id, created_at DESC)`, built concurrently in its own migration.
+- **Measures (amends §8's metric name).** Rather than a new `sandbox_tool_call_start_seconds`, a session from a tool version's checkpoint counts in `sandbox_session_start_seconds` with source `tool`, beside the `checkpoint` source of the account's own checkpoint starts, so the two p95s compare on one metric. `sandbox_checkpoint_starts_total{outcome}` counts how each checkpoint start found its capture: `node` (the capture's node), `warm` (a warm node), `remote` (another node, from the shared store) or `cold`.
+- **Not touched.** vmmd and the VM lifecycle are unchanged, so this slice needs no metal run of its own.
+
+Known gap in slice 4: placement treats the capture's node and the warm nodes alike (any preferred node with room), and a node's cache may have evicted the capture since; `warm` versus `remote` in the counter shows how often that pays.
+
+## As built (slice 5, prices and statements)
+
+Owner's choices, 2026-12-19: **the owner's own provider** (Gregale never holds the money), **a version price with a per-grant override**, and **only succeeded calls are charged**. This amends §9: the per-call price and its statements reuse the statement invoice export (ADR-1502, ADR-1507), its handoff reservation and its payment status (ADR-1504), not the MCP plan and rate-card machinery. That machinery prices an app's API consumers; grantees are Gregale accounts holding grants, not consumers of an app.
+
+- **Prices (5a).** A version has `price_millicents` (USD millicents per succeeded call, 0 free, at most `SandboxToolPriceMaxMillicents`, US$100), set at publish (`--price USD`) or later (`PUT /v1/sandbox-tools/{name}/price`, CLI `gregale sandbox tool price NAME[@N] USD`). A grant may carry its own `price_millicents`, which wins over the version's, a free one included. A grantee's call records the price agreed when it is made (`sandbox_tool_calls.price_millicents`), so a later price change leaves it alone; the owner's own calls record 0. A call reports `price_millicents` and `charged`, true once a priced grantee call succeeded. The granted list and the MCP tool listed as `OWNER.NAME` show the price; an MCP call result carries `charged_usd_millicents`. The owner still pays the calls' sandbox time, as before.
+- **Charges.** Calls are kept 7 days, too short for a month's bill, so the call worker adds the charge to `sandbox_tool_charges` (owner, grantee, UTC month of the call's creation, tool, version, price → calls) in the transaction that records the call succeeded. The row lock on the call makes it exactly once: a repeated save of the final state adds nothing.
+- **Statements (5b).** `GET /v1/sandbox-tool-statements?period=YYYY-MM` shows each grantee's month: open (the charges so far) until finalized. `POST /v1/sandbox-tool-statements/finalize {period}` freezes one `sandbox_tool_statements` row per grantee for a month that has ended, refusing while a priced grantee call of that month still runs (`sandbox_tool_period_open`, 409); finalizing again keeps the rows. `POST /v1/sandbox-tool-statements/{id}/invoice {provider, customer}` exports a finalized statement through the statement invoice export as source `sandbox_tool` (new value of `usage_statement_invoice_exports_source_chk`, replaced online in its own migration): one invoice item per tool version and price, labeled "Succeeded calls of TOOL version N", in USD. The provider invoice becomes the statement's `handoff_invoice_id`, once. CLI: `gregale sandbox tool statements|finalize|invoice`.
+- **Where the code sits.** `statementinvoices.Service.ExportExternalStatement` takes a statement another apid package owns (kind, period, invoice items, handoff callback), so the sandboxes package keeps its tables while the export, review rules, reservation and payment-status polling stay in one place. `billing.LabeledStatementInvoice` builds the items.
+
+Known gaps in slice 5:
+
+- **No billing runs.** A month's statements are finalized and invoiced by hand (or from a script); ADR-1503's billing runs and ADR-1315's overdue blocking do not cover source `sandbox_tool` yet.
+- **USD only.** Prices are in USD; an owner whose provider bills in another currency converts there.
+- **The grantee's view.** A grantee sees what each call charged, not a monthly total; the owner's statement is the record.
+- **A revoked grant's calls stay billable.** Charges belong to the month they were made in, whatever happens to the grant later.

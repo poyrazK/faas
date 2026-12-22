@@ -22,6 +22,13 @@ import (
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
+// The sandbox handler finds sandbox tools (ADR-20261218142233) by asserting
+// its store; this keeps the Postgres store from silently losing them.
+var _ sandboxes.ToolStore = (*agentstore.Store)(nil)
+var _ sandboxes.ToolGrantStore = (*agentstore.Store)(nil)
+
+var _ sandboxes.ToolStatementStore = (*agentstore.Store)(nil)
+
 // configureSandboxes wires ADR-20261027090013's sandbox session intents.
 // Their routes belong to the agents capability, like the agent API. The
 // token key derives from the session key, which every apid replica shares;
@@ -71,6 +78,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		Checkpoints: strings.TrimSpace(getenv("FAAS_SANDBOX_CHECKPOINTS")) == "1",
 		// ADR-20261209094558 §2: named volumes, once agentd and vmmd mount them.
 		NamedVolumes: strings.TrimSpace(getenv("FAAS_SANDBOX_NAMED_VOLUMES")) == "1",
+		// ADR-20261218142233: sandbox tools, once agentd, schedd and vmmd
+		// boot a checkpoint's disk only.
+		Tools: strings.TrimSpace(getenv("FAAS_SANDBOX_TOOLS")) == "1",
 		// ADR-20261209094558: each also has an account flag of its own
 		// (pkg/productcap sandbox-checkpoints, sandbox-named-volumes).
 		CapabilityOn: func(acct state.Account, capability string) bool {
@@ -201,6 +211,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		if strings.TrimSpace(getenv("FAAS_SANDBOX_STATIC_EGRESS")) == "1" {
 			h.StaticEgress, _ = s.store.(state.SandboxStaticEgressStore)
 		}
+		h.ToolAccounts = s.store
+		h.ToolStatementExports = &s.statementInvoices
 		h.WorkspaceCaptures, _ = s.store.(sandboxes.WorkspaceCaptureStore)
 		// ADR-20261220090000 §6: dedicated addresses are charged per day
 		// they are assigned; while the option is dark the months are only
