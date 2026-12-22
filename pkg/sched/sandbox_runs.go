@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -226,6 +227,27 @@ type SandboxResume struct {
 	Fork bool
 	// ForkedFrom is the fork's source session, which its guest learns.
 	ForkedFrom string
+	// DiskOnly boots the capture's disk without its memory
+	// (ADR-20261218142233 §5).
+	DiskOnly bool
+	// WarmNodeIDs recently started sessions from the same checkpoint: their
+	// node caches likely hold the capture, so placement prefers them too
+	// (ADR-20261218142233 §8). Ignored with RequireNode.
+	WarmNodeIDs []string
+}
+
+// preferredNodes are the nodes whose cache likely holds the capture: its
+// own node and, unless the resume must run there, the warm nodes.
+func (r *SandboxResume) preferredNodes() []string {
+	nodes := []string{r.NodeID}
+	if !r.RequireNode {
+		for _, n := range r.WarmNodeIDs {
+			if n != "" && !slices.Contains(nodes, n) {
+				nodes = append(nodes, n)
+			}
+		}
+	}
+	return nodes
 }
 
 // SandboxForked is vmmd's answer to a fork: the published fork capture of
@@ -490,6 +512,8 @@ type SandboxSpec struct {
 	SessionCapture bool
 	// ForkedFrom is the source of a fork restored from its fork capture.
 	ForkedFrom string
+	// DiskOnly boots that capture's disk without its memory.
+	DiskOnly bool
 	// Volume is the session's workspace volume.
 	Volume SandboxVolume
 	// NamedVolumes are the session's named volumes.
@@ -790,7 +814,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		// the shared store (ADR-20261122132055 §2). A draining node still
 		// holds a node-only capture while it uploads: the resume waits for
 		// the upload rather than cold-booting (§7).
-		req.PreferredNodeIDs = []string{a.Resume.NodeID}
+		req.PreferredNodeIDs = a.Resume.preferredNodes()
 		if a.Resume.RequireNode && a.Resume.Fork {
 			if _, active := r.poolNodeState(ctx, a.Resume.NodeID); !active {
 				// A fork pinned to its capture's node has no capture
@@ -861,7 +885,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		snap := a.Resume.Snapshot
 		spec.Snapshot, spec.SessionCapture = &snap, true
 		if a.Resume.Fork {
-			spec.ForkedFrom = a.Resume.ForkedFrom
+			spec.ForkedFrom, spec.DiskOnly = a.Resume.ForkedFrom, a.Resume.DiskOnly
 		}
 		// A resumed session is never a warm capture's proof, and its capture
 		// is not the warm cache's to drop.
@@ -1067,7 +1091,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		Docker:               spec.Docker,
 		Task:                 sandboxTaskToProto(spec.Task),
 		EgressAllow:          spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
-		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom,
+		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom, DiskOnly: spec.DiskOnly,
 		VolumeGb:       int32(spec.Volume.GB), //nolint:gosec // G115: bounded by the plan's volume cap.
 		VolumeBackupId: spec.Volume.BackupID, VolumeBackupIntervalMs: spec.Volume.BackupEvery.Milliseconds(),
 		VolumeSourceSandboxId: spec.Volume.SourceSandboxID,

@@ -62,6 +62,12 @@ type SyncedKeyGuard interface {
 	SyncedKeyProblem(ctx context.Context, ownerID, group, key string) *api.Problem
 }
 
+// SyncedKeyLister is the optional Host seam that names the keys secret
+// syncs own in a group, each with its sync's source, for synced_by.
+type SyncedKeyLister interface {
+	SyncedKeys(ctx context.Context, groupID string) map[string]string
+}
+
 // syncedKeyProblem asks the SyncedKeyGuard, if the Host has one.
 func (s Service) syncedKeyProblem(ctx context.Context, owner Owner, group, key string) *api.Problem {
 	if guard, ok := s.Host.(SyncedKeyGuard); ok {
@@ -146,9 +152,15 @@ func (s Service) Get(w http.ResponseWriter, r *http.Request, acct state.Account)
 		writeStoreProblem(w, err, name, "")
 		return
 	}
+	var synced map[string]string
+	if lister, ok := s.Host.(SyncedKeyLister); ok {
+		synced = lister.SyncedKeys(r.Context(), group.ID)
+	}
 	out := make([]api.SecretGroupValue, 0, len(values))
 	for _, value := range values {
-		out = append(out, s.valueToAPI(owner, value))
+		item := s.valueToAPI(owner, value)
+		item.SyncedBy = synced[value.Key]
+		out = append(out, item)
 	}
 	httpkit.WriteJSON(w, http.StatusOK, api.SecretGroupResponse{
 		Group: groupToAPI(group), Values: out, KeyLimit: owner.Limits.SecretGroupKeyCountMax,

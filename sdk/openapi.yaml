@@ -6619,6 +6619,26 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+  /v1/executions/capabilities:
+    get:
+      tags: [runs]
+      operationId: getExecutionCapabilities
+      summary: Get Runs capabilities and account limits.
+      description: |
+        Returns the authenticated account's Runs admission state, accepted
+        runtimes and profiles, and plan-specific request limits. This describes
+        the control-plane admission contract only; it does not guarantee that
+        a scheduler dispatcher or a profile image is currently available.
+        Requires `apps:read`, `runs:read`, `runs:write`, or `admin`.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Runs admission contract and limits for the authenticated account.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExecutionCapabilitiesResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /v1/execution-workflows:
     post:
       tags: [runs]
@@ -31281,6 +31301,203 @@ paths:
         '400': {$ref: '#/components/responses/ValidationFailed'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-syncs:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+    get:
+      tags: [secrets]
+      operationId: listOrgSecretSyncs
+      summary: List an organization's secret syncs.
+      description: |
+        Ongoing syncs from a provider (Doppler) into an app's secrets.
+        Tokens and values are never returned.
+        On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
+      responses:
+        '200':
+          description: "The syncs, on the organization's routes."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretSyncsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [secrets]
+      operationId: createOrgSecretSync
+      summary: Sync an app's secrets from a Doppler config (organization).
+      description: |
+        Checks the token with one read, saves the sync and applies its first
+        run. With dry_run the plan is returned and nothing is saved. An
+        existing key is skipped and named unless adopt is set.
+        On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateSecretSyncRequest'}
+      responses:
+        '200':
+          description: "The dry run's plan, on the organization's routes."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretSyncResponse'}
+        '201':
+          description: "The new sync and its first run's plan, on the organization's routes."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretSyncResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PlanLimitSecretSyncs'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-syncs/{id}:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: id
+        in: path
+        required: true
+        description: "ID of the sync to read or delete, on the organization's routes."
+        schema: {type: string, format: uuid}
+    get:
+      tags: [secrets]
+      operationId: getOrgSecretSync
+      summary: Read a secret sync (organization).
+      description: "The sync's status, last run and the keys it manages, on the organization's routes."
+      responses:
+        '200':
+          description: "The sync, its status and the keys it manages, on the organization's routes."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretSyncResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: deleteOrgSecretSync
+      summary: Delete a secret sync (organization).
+      description: "Stops the organization's sync. The keys it managed stay as ordinary secrets."
+      responses:
+        '204': {description: The organization's sync was deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-syncs/{id}/run:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: id
+        in: path
+        required: true
+        description: "ID of the sync to run, on the organization's routes."
+        schema: {type: string, format: uuid}
+    post:
+      tags: [secrets]
+      operationId: runOrgSecretSync
+      summary: Run a secret sync now (organization).
+      description: |
+        Reads the source and applies changes now. confirm_removals applies a
+        run held as paused_large_removal once.
+        On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RunSecretSyncRequest'}
+      responses:
+        '200':
+          description: "The sync and the run's plan, on the organization's routes."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretSyncResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-syncs/{id}/token:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: id
+        in: path
+        required: true
+        description: "ID of the sync whose token to replace, on the organization's routes."
+        schema: {type: string, format: uuid}
+    put:
+      tags: [secrets]
+      operationId: setOrgSecretSyncToken
+      summary: Replace a secret sync's provider token (organization).
+      description: "Checks the token with one read, saves it and re-enables a disabled sync, on the organization's routes."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetSecretSyncTokenRequest'}
+      responses:
+        '200':
+          description: "The sync with its new token saved, on the organization's routes."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretSyncResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-syncs/{id}/detach:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: id
+        in: path
+        required: true
+        description: "ID of the sync to detach a key from, on the organization's routes."
+        schema: {type: string, format: uuid}
+    post:
+      tags: [secrets]
+      operationId: detachOrgSecretSyncKey
+      summary: Stop a secret sync from managing one key (organization).
+      description: "The key keeps its value as an ordinary secret, on the organization's routes."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DetachSecretSyncKeyRequest'}
+      responses:
+        '200':
+          description: "The sync without the detached key, on the organization's routes."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretSyncResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secret-syncs/{id}/webhook-secret:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: id
+        in: path
+        required: true
+        description: "ID of the Doppler sync whose webhook secret to replace, on the organization's routes."
+        schema: {type: string, format: uuid}
+    post:
+      tags: [secrets]
+      operationId: rotateOrgSecretSyncWebhook
+      summary: Replace a Doppler sync's webhook signing secret (organization).
+      description: |
+        Makes a new signing secret and returns the webhook to configure in
+        Doppler. The old secret stops verifying at once. The secret is shown
+        only in this response and the create response.
+        On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
+      responses:
+        '200':
+          description: "The sync and its webhook, on the organization's routes."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretSyncResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/secrets:
     get:
       tags: [secrets]
@@ -45224,6 +45441,29 @@ components:
       enum:
         - customer
         - task
+    RunControlCapabilities:
+      description: "Available budget, attribution and history controls for this account."
+      type: object
+      required:
+        - configuration_available
+        - max_customers
+        - max_bindings
+        - history_page_size
+      properties:
+        configuration_available:
+          type: boolean
+        max_customers:
+          type: integer
+          format: int64
+          minimum: 0
+        max_bindings:
+          type: integer
+          format: int64
+          minimum: 0
+        history_page_size:
+          type: integer
+          format: int64
+          minimum: 0
     EventAcknowledgmentHistoryQuery:
       type: object
       description: Scope-bound page options selecting coalesced groups by first occurrence.
@@ -70306,6 +70546,7 @@ components:
         value_hash: {type: string, description: "HMAC fingerprint of the value, for comparing values without revealing them."}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+        synced_by: {type: string, description: "Source of the secret sync that owns this key, such as doppler:shop/prd or op://Production/stripe. Absent for a key set by hand; a synced key can only be changed at the provider or after it is detached."}
     ProjectEnvironmentSharedSecretsResponse:
       description: The secrets a project environment shares with its services.
       type: object
@@ -70331,6 +70572,108 @@ components:
         project_slug: {type: string}
         environment: {type: string}
         secret: {$ref: '#/components/schemas/ProjectEnvironmentSharedSecret'}
+    SecretSyncTarget:
+      type: object
+      description: Where a sync writes. An app scope (app, scope), a project environment (project, environment) or a personal secret group (group).
+      required: [kind]
+      properties:
+        kind: {type: string, enum: [app, project_environment, secret_group]}
+        app: {type: string, description: Slug of the app the sync writes to.}
+        scope: {type: string, description: The secret scope; default when omitted.}
+        project: {type: string, description: Slug of the project whose environment the sync writes to.}
+        environment: {type: string, description: The project environment the sync writes to.}
+        group: {type: string, description: Name of the secret group the sync writes to.}
+    CreateSecretSyncRequest:
+      type: object
+      description: Creates a sync from a provider source into an app scope, a project environment or a secret group.
+      required: [source, target, token]
+      properties:
+        source: {type: string, description: 'doppler:<project>/<config> or op://<vault>/<item>', example: 'doppler:shop/prd'}
+        target: {$ref: '#/components/schemas/SecretSyncTarget'}
+        token: {type: string, description: 'A Doppler service token for that config, or a 1Password service account token that reads only that vault. Sealed at once and never returned.'}
+        only: {type: array, items: {type: string}, maxItems: 200, description: Sync only these keys (after the prefix).}
+        prefix: {type: string, description: Prefix added to every key.}
+        adopt: {type: boolean, description: Take over existing keys of the same name instead of skipping them.}
+        restart_on_change: {type: boolean, description: Request a scoped fresh restart when a run changes a value (a group restarts its linked apps). Refused for a project environment.}
+        dry_run: {type: boolean, description: Return the plan and save nothing.}
+    SetSecretSyncTokenRequest:
+      type: object
+      description: Replaces a sync's provider token.
+      required: [token]
+      properties:
+        token: {type: string}
+    RunSecretSyncRequest:
+      type: object
+      description: Options for running a sync now.
+      properties:
+        confirm_removals: {type: boolean, description: Apply a run held as paused_large_removal once.}
+    DetachSecretSyncKeyRequest:
+      type: object
+      description: Names the key a sync stops managing.
+      required: [key]
+      properties:
+        key: {type: string}
+    SecretSyncPlan:
+      type: object
+      description: A run's plan, key names only.
+      required: [create, update, adopt, remove, skipped_existing, skipped_invalid, skipped_empty, duplicates, too_large, large_removal]
+      properties:
+        create: {type: array, items: {type: string}}
+        update: {type: array, items: {type: string}}
+        adopt: {type: array, items: {type: string}}
+        remove: {type: array, items: {type: string}}
+        skipped_existing: {type: array, items: {type: string}}
+        skipped_invalid: {type: array, items: {type: string}}
+        skipped_empty: {type: array, items: {type: string}}
+        duplicates: {type: array, items: {type: string}}
+        too_large: {type: array, items: {type: string}}
+        large_removal: {type: boolean}
+    SecretSync:
+      type: object
+      description: An ongoing secret sync. Never carries the token or a value.
+      required: [id, provider, source, target, only, restart_on_change, interval_seconds, status, last_changed_keys, next_run_at, keys, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        provider: {type: string, enum: [doppler, 1password]}
+        source: {type: string}
+        target: {$ref: '#/components/schemas/SecretSyncTarget'}
+        prefix: {type: string}
+        only: {type: array, items: {type: string}}
+        restart_on_change: {type: boolean}
+        interval_seconds: {type: integer}
+        status: {type: string, enum: [active, failing, paused_large_removal, disabled]}
+        last_error_code:
+          type: string
+          enum: [provider_auth_failed, provider_not_found, provider_rate_limited, provider_unavailable, source_invalid, target_limit]
+        last_changed_keys: {type: array, items: {type: string}}
+        last_run_at: {type: string, format: date-time}
+        last_success_at: {type: string, format: date-time}
+        failing_since: {type: string, format: date-time}
+        next_run_at: {type: string, format: date-time}
+        keys: {type: array, items: {type: string}, description: The keys this sync manages.}
+        created_at: {type: string, format: date-time}
+        webhook_configured: {type: boolean, description: Whether the sync has a Doppler webhook signing secret.}
+    SecretSyncResponse:
+      type: object
+      description: One sync, and the plan of the run a create, dry run or run made.
+      properties:
+        sync: {$ref: '#/components/schemas/SecretSync'}
+        plan: {$ref: '#/components/schemas/SecretSyncPlan'}
+        dry_run: {type: boolean}
+        webhook: {$ref: '#/components/schemas/SecretSyncWebhook'}
+    SecretSyncWebhook:
+      type: object
+      description: Where Doppler calls when the config changes, and the secret it signs the call with. Returned only by a create of a Doppler sync and by a webhook rotate.
+      required: [url, secret]
+      properties:
+        url: {type: string, format: uri}
+        secret: {type: string, description: The webhook signing secret. Paste it into Doppler; it is not shown again.}
+    SecretSyncsResponse:
+      type: object
+      description: The account's secret syncs.
+      required: [syncs]
+      properties:
+        syncs: {type: array, items: {$ref: '#/components/schemas/SecretSync'}}
     SecretGroup:
       description: A secret group shared across projects and apps. Values are never returned.
       type: object
@@ -70352,6 +70695,7 @@ components:
         value_hash: {type: string, description: "Per-owner HMAC fingerprint of this group value."}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+        synced_by: {type: string, description: "Source of the secret sync that owns this group key, such as doppler:shop/prd or op://Production/stripe. Absent for a group key set by hand; a synced key can only be changed at the provider or after it is detached."}
     SecretRotationItem:
       description: One sealed key with a rotation policy; the target fields are those of SecretRotationTarget. Never a value.
       type: object
@@ -80872,6 +81216,92 @@ components:
           type: array
           items: {$ref: '#/components/schemas/DelayedTaskResponse'}
         next_before: {type: string, pattern: '^[a-f0-9]{32}$'}
+    ExecutionCapabilitiesResponse:
+      description: |
+        Supported Runs admission contract for the authenticated account.
+        admission_available reports plan entitlement and the control-plane
+        API gate only. It does not report scheduler dispatcher or profile image
+        readiness.
+      type: object
+      required: [plan, admission_available, plan_entitled, control_plane_enabled, runtimes, profiles, network_modes]
+      properties:
+        artifact_deliveries: {type: boolean, description: New Run artifact deliveries are currently admitted into configured app upload routes.}
+        task_pipelines: {type: boolean, description: Whether new version-pinned task pipelines and batches are enabled.}
+        run_controls:
+          $ref: '#/components/schemas/RunControlCapabilities'
+        custom_environments: {type: boolean}
+        environment_runtimes:
+          type: array
+          items: {type: string, enum: [node22, node24, python312, python313]}
+        environment_limits: {$ref: '#/components/schemas/ExecutionEnvironmentLimits'}
+        execution_classes:
+          type: array
+          items: {$ref: '#/components/schemas/ExecutionClassCapability'}
+        extended_admissions: {type: boolean, description: New standalone contract and stored-file admissions are enabled.}
+        file_limits: {$ref: '#/components/schemas/ExecutionFileLimits'}
+        max_contract_schema_bytes: {type: integer, minimum: 0}
+        plan: {type: string, description: Account plan identifier.}
+        admission_available: {type: boolean, description: True when the account is entitled and the control-plane admission gate is enabled.}
+        plan_entitled: {type: boolean, description: Whether the account plan allows Runs.}
+        control_plane_enabled: {type: boolean, description: Whether the API Runs admission gate is enabled.}
+        unavailable_reasons:
+          type: array
+          items: {type: string, enum: [plan_not_entitled, control_plane_disabled]}
+        runtimes:
+          type: array
+          items: {type: string, enum: [node22, node24, python312, python313]}
+        profiles:
+          type: array
+          items: {$ref: '#/components/schemas/ExecutionProfileCapability'}
+        network_modes:
+          type: array
+          items: {type: string, enum: [none]}
+        limits: {$ref: '#/components/schemas/ExecutionCapabilityLimits'}
+    ExecutionProfileCapability:
+      description: One dependency profile and its accepted runtime versions.
+      type: object
+      required: [profile, runtimes]
+      properties:
+        profile: {type: string, enum: [standard, python-data-v1]}
+        runtimes:
+          type: array
+          items: {type: string, enum: [node22, node24, python312, python313]}
+        packages:
+          type: object
+          additionalProperties: {type: string}
+          description: Immutable preinstalled package versions, when the profile includes packages.
+    ExecutionCapabilityLimits:
+      description: Plan limits and fixed request-shape caps for Runs.
+      type: object
+      required: [max_concurrent_runs, max_source_bytes, max_input_bytes, default_output_bytes, max_output_bytes, default_timeout_ms, max_timeout_ms, default_memory_mb, max_memory_mb, default_cpu_millicores, max_cpu_millicores, default_ephemeral_disk_mb, max_ephemeral_disk_mb, pids_max, max_bundle_files, max_artifact_inputs, max_output_files, max_artifact_path_bytes]
+      properties:
+        max_concurrent_runs: {type: integer, minimum: 0}
+        max_source_bytes: {type: integer, minimum: 0}
+        max_input_bytes: {type: integer, minimum: 0}
+        default_output_bytes: {type: integer, minimum: 0}
+        max_output_bytes: {type: integer, minimum: 0}
+        default_timeout_ms: {type: integer, minimum: 0}
+        max_timeout_ms: {type: integer, minimum: 0}
+        default_memory_mb: {type: integer, minimum: 0}
+        max_memory_mb: {type: integer, minimum: 0}
+        default_cpu_millicores: {type: integer, minimum: 0}
+        max_cpu_millicores: {type: integer, minimum: 0}
+        default_ephemeral_disk_mb: {type: integer, minimum: 0}
+        max_ephemeral_disk_mb: {type: integer, minimum: 0}
+        pids_max: {type: integer, minimum: 0}
+        max_bundle_files: {type: integer, minimum: 0}
+        max_artifact_inputs: {type: integer, minimum: 0}
+        max_output_files: {type: integer, minimum: 0}
+        max_artifact_path_bytes: {type: integer, minimum: 0}
+    ExecutionEnvironmentLimits:
+      description: "Dependency recipe and image limits for the current account."
+      type: object
+      required: [max_environments, max_artifact_bytes, max_recipe_bytes, max_packages]
+      properties:
+        max_environments: {type: integer}
+        max_artifact_bytes: {type: integer, format: int64}
+        max_recipe_bytes: {type: integer}
+        max_packages: {type: integer}
     ExecutionFinishedWebhookPayload:
       description: "Account webhook payload emitted when a disposable Run reaches a terminal status."
       type: object
@@ -80886,6 +81316,16 @@ components:
         environment_id: {type: string}
         workflow_id: {type: string}
         result_validation_status: {type: string}
+    ExecutionClassCapability:
+      description: "Availability and admission limits for one execution class."
+      type: object
+      required: [execution_class, default_timeout_ms, max_timeout_ms, max_concurrent_runs, admission_available]
+      properties:
+        execution_class: {type: string, enum: [standard, extended]}
+        default_timeout_ms: {type: integer}
+        max_timeout_ms: {type: integer}
+        max_concurrent_runs: {type: integer}
+        admission_available: {type: boolean}
     CreateExecutionRequest:
       description: |
         Source and JSON input for one disposable execution. Send either the
@@ -93431,6 +93871,16 @@ components:
         file_id: {type: string, format: uuid}
         grant_token: {type: string, writeOnly: true}
         path: {type: string, minLength: 1, maxLength: 256}
+    ExecutionFileLimits:
+      description: "Per-file and account storage limits for Run inputs and retained outputs."
+      type: object
+      required: [max_file_bytes, max_input_bytes, max_output_bytes, max_stored_bytes, max_files]
+      properties:
+        max_file_bytes: {type: integer, format: int64, minimum: 0}
+        max_input_bytes: {type: integer, format: int64, minimum: 0}
+        max_output_bytes: {type: integer, format: int64, minimum: 0}
+        max_stored_bytes: {type: integer, format: int64, minimum: 0}
+        max_files: {type: integer, minimum: 0}
     InsightEventPathsRequest:
       description: "Insight event paths request."
       type: object
@@ -94990,6 +95440,11 @@ components:
           schema: {$ref: '#/components/schemas/Problem'}
     PlanLimitSecretGroups:
       description: 'code: plan_limit_secret_groups'
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    PlanLimitSecretSyncs:
+      description: 'code: plan_limit_secret_syncs'
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}

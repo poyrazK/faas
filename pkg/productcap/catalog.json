@@ -4374,6 +4374,7 @@
       "core": true,
       "routes": [
         "/v1/capabilities",
+        "=/v1/executions/capabilities",
         "/v1/openapi.json",
         "/v1/openapi.yaml"
       ]
@@ -6216,6 +6217,23 @@
       ],
       "cli": [
         "sandbox-volumes"
+      ]
+    },
+    {
+      "id": "sandbox-tools",
+      "name": "Sandbox tools",
+      "category": "runtime",
+      "description": "Publish a sandbox session's disk as a versioned tool other agents call, with JSON in and out and nothing running between calls. Needs apid's FAAS_SANDBOX_TOOLS and FAAS_SANDBOX_CHECKPOINTS switches as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261218142233-sandbox-session-tools",
+      "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestSandboxCheckpointsAndVolumesFollowTheirSwitches",
+      "parent": "agents",
+      "routes": [
+        "/v1/sandbox-tools"
+      ],
+      "cli": [
+        "sandbox-tools"
       ]
     },
     {

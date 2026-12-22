@@ -125,6 +125,15 @@ export function engineBatchingSupported(connection) {
   return Boolean(url.hostname) && !url.searchParams.has('host') && !url.searchParams.has('sslcert') && (mode === null || mode === 'disable' || mode === 'verify-full')
 }
 
+// engineBatchingReport is the readiness view of the proxy's counts since the
+// runtime started: transactions batched, read commits and rollbacks sent
+// without waiting and how many of them the database refused, and statements
+// that passed through unbatched.
+export function engineBatchingReport(counts) {
+  return { state: 'on', transactions: counts.transactions, background_ends: counts.backgroundEnds,
+    background_end_errors: counts.backgroundEndErrors, passed_through: counts.passedThrough }
+}
+
 // trustedRoots is the store the runtime verifies the database with: Node's
 // bundled roots plus NODE_EXTRA_CA_CERTS, or the connection's own sslrootcert.
 export function trustedRoots(target, env) {

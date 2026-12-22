@@ -213,6 +213,13 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox checkpoint", "sandbox-checkpoints"},
 	{"sandbox volume version list", "sandbox-volumes versions"},
 	{"sandbox volume", "sandbox-volumes"},
+	// ADR-20261218142233: sandbox tools. Tree names for verbs outside the
+	// rules; the old spellings keep working.
+	{"sandbox tool grantee list", "sandbox-tools grants"},
+	{"sandbox tool granted list", "sandbox-tools granted"},
+	{"sandbox tool price set", "sandbox-tools price"},
+	{"sandbox tool statement export", "sandbox-tools invoice"},
+	{"sandbox tool", "sandbox-tools"},
 	{"sandbox job artifact get", "sandbox-jobs artifact"},
 	{"sandbox job debug open", "sandbox-jobs debug"},
 	{"sandbox job patch export", "sandbox-jobs patch"},

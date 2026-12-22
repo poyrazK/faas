@@ -16,9 +16,9 @@ import (
 	"golang.org/x/term"
 )
 
-const envSyncUsage = "usage: gregale env sync <create|list|get|run|set-token|detach|delete>"
+const envSyncUsage = "usage: gregale env sync <create|list|get|run|set-token|webhook|detach|delete>"
 
-const envSyncCreateUsage = "usage: gregale env sync create doppler:<project>/<config> [--app <slug> [--scope <scope>] | --project-env <project>/<environment> | --secret-group <name>] [--only KEY,...] [--prefix P] [--adopt] [--restart-on-change] [--dry-run]   # token on stdin"
+const envSyncCreateUsage = "usage: gregale env sync create doppler:<project>/<config>|op://<vault>/<item> [--app <slug> [--env <scope>] | --project-env <project>/<environment> | --secret-group <name>] [--only KEY,...] [--prefix P] [--org ORG] [--adopt] [--restart-on-change] [--dry-run]   # token on stdin"
 
 // envSyncTimeout bounds one call; a create or run reads the provider once.
 const envSyncTimeout = 90 * time.Second
@@ -35,13 +35,17 @@ func envSync(args []string) int {
 	case "list":
 		return envSyncList(args[1:])
 	case "get":
-		return envSyncByID("get", args[1:], func(ctx context.Context, c *Client, id string) (api.SecretSyncResponse, error) {
-			return c.GetSecretSync(ctx, id)
+		return envSyncByID("get", args[1:], func(ctx context.Context, c *Client, org, id string) (api.SecretSyncResponse, error) {
+			return c.GetSecretSync(ctx, org, id)
 		})
 	case "run":
 		return envSyncRun(args[1:])
 	case "set-token":
 		return envSyncSetToken(args[1:])
+	case "webhook":
+		return envSyncByID("webhook", args[1:], func(ctx context.Context, c *Client, org, id string) (api.SecretSyncResponse, error) {
+			return c.RotateSecretSyncWebhook(ctx, org, id)
+		})
 	case "detach":
 		return envSyncDetach(args[1:])
 	case "delete":
@@ -56,6 +60,7 @@ type envSyncCreateOptions struct {
 	req               api.CreateSecretSyncRequest
 	app, scope        string
 	projectEnv, group string
+	org               string
 }
 
 func parseEnvSyncCreate(args []string) (envSyncCreateOptions, bool) {
@@ -65,7 +70,8 @@ func parseEnvSyncCreate(args []string) (envSyncCreateOptions, bool) {
 	fs.StringVar(&opts.app, "app", "", "app slug (defaults to linked context)")
 	fs.StringVar(&opts.scope, "scope", "", "env scope (defaults to linked project environment)")
 	fs.StringVar(&opts.projectEnv, "project-env", "", "sync into a project environment: <project>/<environment>")
-	fs.StringVar(&opts.group, "secret-group", "", "sync into a personal secret group")
+	fs.StringVar(&opts.group, "secret-group", "", "sync into a secret group")
+	fs.StringVar(&opts.org, "org", "", envSyncOrgFlagUsage)
 	fs.StringVar(&only, "only", "", "sync just these comma-separated keys (after --prefix)")
 	fs.StringVar(&opts.req.Prefix, "prefix", "", "prepend this to every synced key")
 	fs.BoolVar(&opts.req.Adopt, "adopt", false, "take over keys the app already has (old values stay in history)")
@@ -154,14 +160,15 @@ func envSyncCreate(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	token, err := readSyncToken()
+	provider, _ := api.ParseSecretSyncSource(opts.req.Source)
+	token, err := readSyncToken(provider)
 	if err != nil {
 		return printErr("Provider token required", err)
 	}
 	opts.req.Token = token
 	ctx, cancel := context.WithTimeout(context.Background(), envSyncTimeout)
 	defer cancel()
-	resp, err := client.CreateSecretSync(ctx, opts.req)
+	resp, err := client.CreateSecretSync(ctx, opts.org, opts.req)
 	if err != nil {
 		return printErr("Could not create the sync", err)
 	}
@@ -175,18 +182,40 @@ func envSyncCreate(args []string) int {
 	}
 	renderEnvSync(osStdout, resp.Sync)
 	renderEnvSyncPlan(osStdout, resp.Plan)
+	renderEnvSyncWebhook(osStdout, resp.Webhook)
 	return 0
+}
+
+// renderEnvSyncWebhook prints a Doppler sync's webhook, which the API shows
+// only at create and rotate.
+func renderEnvSyncWebhook(w io.Writer, webhook *api.SecretSyncWebhook) {
+	if webhook == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "\nDoppler webhook (shown once). In Doppler, open the project's Webhooks, add this URL and paste the secret as the signing secret, so changes sync at once instead of on the next scheduled run:\n  URL:    %s\n  Secret: %s\nLost it? `gregale env sync webhook <id>` makes a new secret.\n", webhook.URL, webhook.Secret)
+}
+
+// syncTokenWords names the token a provider wants and how to pipe one.
+func syncTokenWords(provider string) (noun, example string) {
+	switch provider {
+	case "doppler":
+		return "Doppler service token (dp.st.…)", ", e.g. `doppler configs tokens create gregale --plain | gregale env sync create …`"
+	case "1password":
+		return "1Password service account token (ops_…)", ", e.g. `printf %s \"$OP_SERVICE_ACCOUNT_TOKEN\" | gregale env sync create op://… …`"
+	}
+	return "provider token", ""
 }
 
 // readSyncToken reads the provider token without echo on a terminal, else
 // the first line of stdin. Never from an argument, so it stays out of shell
 // history, process lists and agent transcripts.
-func readSyncToken() (string, error) {
+func readSyncToken(provider string) (string, error) {
+	noun, example := syncTokenWords(provider)
 	if f, ok := osStdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		if nonInteractive {
-			return "", errors.New("pipe the Doppler service token on stdin")
+			return "", errors.New("pipe the " + noun + " on stdin")
 		}
-		_, _ = fmt.Fprint(osStderr, "Doppler service token (dp.st.…): ")
+		_, _ = fmt.Fprint(osStderr, strings.ToUpper(noun[:1])+noun[1:]+": ")
 		raw, err := term.ReadPassword(int(f.Fd()))
 		_, _ = fmt.Fprintln(osStderr)
 		if err != nil {
@@ -200,13 +229,14 @@ func readSyncToken() (string, error) {
 	}
 	token := strings.TrimSpace(string(raw))
 	if token == "" {
-		return "", errors.New("no token on stdin; pipe a Doppler service token, e.g. `doppler configs tokens create gregale --plain | gregale env sync create …`")
+		return "", errors.New("no token on stdin; pipe the " + noun + example)
 	}
 	return token, nil
 }
 
 func envSyncList(args []string) int {
 	fs := newFlagSet("env sync list", flag.ContinueOnError)
+	org := fs.String("org", "", envSyncOrgFlagUsage)
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
@@ -216,7 +246,7 @@ func envSyncList(args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), envSyncTimeout)
 	defer cancel()
-	resp, err := client.ListSecretSyncs(ctx)
+	resp, err := client.ListSecretSyncs(ctx, *org)
 	if err != nil {
 		return printErr("Could not list syncs", err)
 	}
@@ -235,26 +265,33 @@ func envSyncList(args []string) int {
 }
 
 // envSyncByID runs one call on a sync named by its ID and renders the sync.
-func envSyncByID(verb string, args []string, call func(context.Context, *Client, string) (api.SecretSyncResponse, error)) int {
+func envSyncByID(verb string, args []string, call envSyncCallFunc) int {
 	fs := newFlagSet("env sync "+verb, flag.ContinueOnError)
+	org := fs.String("org", "", envSyncOrgFlagUsage)
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
 	if fs.NArg() != 1 {
-		PrintUsage(osStderr, "usage: gregale env sync "+verb+" <id>", "env")
+		PrintUsage(osStderr, "usage: gregale env sync "+verb+" <id> [--org ORG]", "env")
 		return 1
 	}
-	return envSyncCall(fs.Arg(0), call)
+	return envSyncCall(*org, fs.Arg(0), call)
 }
 
-func envSyncCall(id string, call func(context.Context, *Client, string) (api.SecretSyncResponse, error)) int {
+// envSyncOrgFlagUsage is every verb's --org flag.
+const envSyncOrgFlagUsage = "organization that owns the sync (default: your personal account)"
+
+// envSyncCallFunc is one call on a sync, by owner and ID.
+type envSyncCallFunc func(ctx context.Context, c *Client, org, id string) (api.SecretSyncResponse, error)
+
+func envSyncCall(org, id string, call envSyncCallFunc) int {
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), envSyncTimeout)
 	defer cancel()
-	resp, err := call(ctx, client, id)
+	resp, err := call(ctx, client, org, id)
 	if err != nil {
 		return printErr("Secret sync "+id, err)
 	}
@@ -263,12 +300,14 @@ func envSyncCall(id string, call func(context.Context, *Client, string) (api.Sec
 	}
 	renderEnvSync(osStdout, resp.Sync)
 	renderEnvSyncPlan(osStdout, resp.Plan)
+	renderEnvSyncWebhook(osStdout, resp.Webhook)
 	return 0
 }
 
 func envSyncRun(args []string) int {
 	fs := newFlagSet("env sync run", flag.ContinueOnError)
 	confirm := fs.Bool("confirm-removals", false, "apply a run held because it removes most of the sync's keys")
+	org := fs.String("org", "", envSyncOrgFlagUsage)
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
@@ -276,13 +315,14 @@ func envSyncRun(args []string) int {
 		PrintUsage(osStderr, "usage: gregale env sync run <id> [--confirm-removals]", "env")
 		return 1
 	}
-	return envSyncCall(fs.Arg(0), func(ctx context.Context, c *Client, id string) (api.SecretSyncResponse, error) {
-		return c.RunSecretSync(ctx, id, api.RunSecretSyncRequest{ConfirmRemovals: *confirm})
+	return envSyncCall(*org, fs.Arg(0), func(ctx context.Context, c *Client, org, id string) (api.SecretSyncResponse, error) {
+		return c.RunSecretSync(ctx, org, id, api.RunSecretSyncRequest{ConfirmRemovals: *confirm})
 	})
 }
 
 func envSyncSetToken(args []string) int {
 	fs := newFlagSet("env sync set-token", flag.ContinueOnError)
+	org := fs.String("org", "", envSyncOrgFlagUsage)
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
@@ -290,18 +330,19 @@ func envSyncSetToken(args []string) int {
 		PrintUsage(osStderr, "usage: gregale env sync set-token <id>   # token on stdin", "env")
 		return 1
 	}
-	token, err := readSyncToken()
+	token, err := readSyncToken("")
 	if err != nil {
 		return printErr("Provider token required", err)
 	}
-	return envSyncCall(fs.Arg(0), func(ctx context.Context, c *Client, id string) (api.SecretSyncResponse, error) {
-		return c.SetSecretSyncToken(ctx, id, token)
+	return envSyncCall(*org, fs.Arg(0), func(ctx context.Context, c *Client, org, id string) (api.SecretSyncResponse, error) {
+		return c.SetSecretSyncToken(ctx, org, id, token)
 	})
 }
 
 func envSyncDetach(args []string) int {
 	fs := newFlagSet("env sync detach", flag.ContinueOnError)
 	key := fs.String("key", "", "key to stop syncing; its value stays as an ordinary secret")
+	org := fs.String("org", "", envSyncOrgFlagUsage)
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
@@ -309,13 +350,14 @@ func envSyncDetach(args []string) int {
 		PrintUsage(osStderr, "usage: gregale env sync detach <id> --key KEY", "env")
 		return 1
 	}
-	return envSyncCall(fs.Arg(0), func(ctx context.Context, c *Client, id string) (api.SecretSyncResponse, error) {
-		return c.DetachSecretSyncKey(ctx, id, *key)
+	return envSyncCall(*org, fs.Arg(0), func(ctx context.Context, c *Client, org, id string) (api.SecretSyncResponse, error) {
+		return c.DetachSecretSyncKey(ctx, org, id, *key)
 	})
 }
 
 func envSyncDelete(args []string) int {
 	fs := newFlagSet("env sync delete", flag.ContinueOnError)
+	org := fs.String("org", "", envSyncOrgFlagUsage)
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
@@ -329,7 +371,7 @@ func envSyncDelete(args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), envSyncTimeout)
 	defer cancel()
-	if err := client.DeleteSecretSync(ctx, fs.Arg(0)); err != nil {
+	if err := client.DeleteSecretSync(ctx, *org, fs.Arg(0)); err != nil {
 		return printErr("Could not delete the sync", err)
 	}
 	if jsonOutput {

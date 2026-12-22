@@ -77,6 +77,9 @@ func (s *sandboxServer) egressTrust(req sandboxproto.Request) (any, error) {
 			changed = append(changed, b)
 		}
 	}
+	if err := s.installDockerAuths(req.DockerAuths, caPEM); err != nil {
+		return nil, sandboxError(sandboxproto.CodeInternal, "egress trust: docker registry logins: %v", err)
+	}
 	env := maps.Clone(req.Env)
 	if env == nil {
 		env = map[string]string{}
@@ -90,7 +93,7 @@ func (s *sandboxServer) egressTrust(req sandboxproto.Request) (any, error) {
 	s.envMu.Lock()
 	s.platformEnv = env
 	s.envMu.Unlock()
-	s.log.Info("sandbox: egress trust installed", "bundles", changed, "placeholders", len(req.Env))
+	s.log.Info("sandbox: egress trust installed", "bundles", changed, "placeholders", len(req.Env), "registry_logins", len(req.DockerAuths))
 	if changed == nil {
 		changed = []string{}
 	}

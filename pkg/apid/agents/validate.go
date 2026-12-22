@@ -58,8 +58,10 @@ func validDescription(d string) *api.Problem {
 	return nil
 }
 
-// versionSpec validates a version against the account's plan.
-func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan) (agentstore.VersionSpec, *api.Problem) {
+// versionSpec validates a version against the account's plan. first is the
+// agent's first version: only it takes the presets' default policy, so a
+// later version never gains tools its seller did not name.
+func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool) (agentstore.VersionSpec, *api.Problem) {
 	harness, prob := validHarness(in.Harness)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
@@ -102,6 +104,9 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan) (agentstor
 	policy, prob := validCapabilityPolicy(in.CapabilityPolicy, plan, h.WebSearchEnabled)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
+	}
+	if first && in.CapabilityPolicy == nil && harness.Preset != "" {
+		policy = PresetDefaultPolicy(h.PresetDefaultTools)
 	}
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,

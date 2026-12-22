@@ -8,7 +8,7 @@ import type { SecretSyncTarget } from './SecretSyncTarget.js';
  */
 export type SecretSync = {
   id: string;
-  provider: 'doppler';
+  provider: 'doppler' | '1password';
   source: string;
   target: SecretSyncTarget;
   prefix?: string;
@@ -27,5 +27,9 @@ export type SecretSync = {
    */
   keys: Array<string>;
   created_at: string;
+  /**
+   * Whether the sync has a Doppler webhook signing secret.
+   */
+  webhook_configured?: boolean;
 };
 

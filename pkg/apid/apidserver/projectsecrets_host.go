@@ -57,6 +57,13 @@ func (h projectSecretsHost) SyncedKeyProblem(ctx context.Context, environmentID,
 
 var _ projectsecrets.SyncedKeyGuard = projectSecretsHost{}
 
+// SyncedKeys names the environment's synced keys for list's synced_by.
+func (h projectSecretsHost) SyncedKeys(ctx context.Context, environmentID string) map[string]string {
+	return h.s.secretSyncedTargetKeys(ctx, state.SecretSyncProjectEnvironmentTarget(environmentID))
+}
+
+var _ projectsecrets.SyncedKeyLister = projectSecretsHost{}
+
 func (s *server) projectSecrets() projectsecrets.Service {
 	return projectsecrets.Service{Host: projectSecretsHost{s}}
 }

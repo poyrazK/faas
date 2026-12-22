@@ -16076,8 +16076,12 @@ type RunSandboxStart struct {
 	// dedicated sessions only once FAAS_SANDBOX_DEDICATED_EGRESS is on, after
 	// the runtime release).
 	DedicatedEgressIp string `protobuf:"bytes,48,opt,name=dedicated_egress_ip,json=dedicatedEgressIp,proto3" json:"dedicated_egress_ip,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// disk_only: with session_capture and forked_from, boot the capture's
+	// drive1 cold without restoring its memory (ADR-20261218142233 §5). A
+	// vmmd from before it restores the memory; the booted method tells.
+	DiskOnly      bool `protobuf:"varint,49,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunSandboxStart) Reset() {
@@ -16416,6 +16420,13 @@ func (x *RunSandboxStart) GetDedicatedEgressIp() string {
 		return x.DedicatedEgressIp
 	}
 	return ""
+}
+
+func (x *RunSandboxStart) GetDiskOnly() bool {
+	if x != nil {
+		return x.DiskOnly
+	}
+	return false
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -29774,7 +29785,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xd4\x0e\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xf1\x0e\n" +
 	"\x0fRunSandboxStart\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -29828,7 +29839,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x06docker\x18' \x01(\bR\x06docker\x12O\n" +
 	"\rnamed_volumes\x18( \x03(\v2*.onebox.faas.vmmd.v1.RunSandboxNamedVolumeR\fnamedVolumes\x122\n" +
 	"\x15browser_request_rules\x18/ \x01(\fR\x13browserRequestRules\x12.\n" +
-	"\x13dedicated_egress_ip\x180 \x01(\tR\x11dedicatedEgressIp\"\xcb\x01\n" +
+	"\x13dedicated_egress_ip\x180 \x01(\tR\x11dedicatedEgressIp\x12\x1b\n" +
+	"\tdisk_only\x181 \x01(\bR\bdiskOnly\"\xcb\x01\n" +
 	"\x15RunSandboxNamedVolume\x12\x1b\n" +
 	"\tvolume_id\x18\x01 \x01(\tR\bvolumeId\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1d\n" +

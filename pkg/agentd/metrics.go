@@ -65,6 +65,8 @@ type Metrics struct {
 	// waiting for their owner to accept an older named volume version.
 	resumeRefusals *prometheus.CounterVec
 	sessionsBehind prometheus.Gauge
+	// ADR-20261218142233 §8: how checkpoint starts found their capture.
+	checkpointStarts *prometheus.CounterVec
 }
 
 // Outcomes of sandbox_forks_total: a fork restored on its capture's node, or
@@ -77,6 +79,9 @@ const (
 	forkCold     = "cold"
 	forkRefused  = "refused_node"
 	forkOrphaned = "orphaned"
+	// checkpointStartWarm: a checkpoint start restored on a node that
+	// lately started the same checkpoint, not the capture's (§8).
+	checkpointStartWarm = "warm"
 )
 
 // forkCountBucket bounds sandbox_fork_seconds' label: how many forks one
@@ -254,6 +259,13 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, o := range []string{checkpointCaptured, checkpointRefusedOutcome, checkpointOrphaned} {
 		m.checkpoints.WithLabelValues(o)
 	}
+	m.checkpointStarts = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_checkpoint_starts_total",
+		Help: "Sessions started from a sandbox checkpoint by outcome: node (restored on the capture's node), warm (on a node that lately started the same checkpoint), remote (on another node, from the shared store) or cold (cold-booted) (ADR-20261218142233 §8).",
+	}, []string{"outcome"})
+	for _, o := range []string{forkNode, checkpointStartWarm, forkRemote, forkCold} {
+		m.checkpointStarts.WithLabelValues(o)
+	}
 	m.resumeRefusals = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "sandbox_resume_refusals_total",
 		Help: "Sandbox resumes agentd refused at the claim, leaving the session paused with the refusal as its outcome, by code (ADR-20261209094558 amendment 1). apid's refusals at the request are not counted here; sandbox_sessions_volume_behind counts the sessions waiting.",
@@ -272,7 +284,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
 		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit,
 		m.sandboxPause, m.sandboxDeltaDepth, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
-		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.desktopRunActions, m.checkpoints, m.resumeRefusals, m.sessionsBehind} {
+		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.desktopRunActions, m.checkpoints, m.resumeRefusals, m.sessionsBehind, m.checkpointStarts} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -495,6 +507,14 @@ func (m *Metrics) sandboxForked(forks int, took time.Duration) {
 		return
 	}
 	m.forkSeconds.WithLabelValues(forkCountBucket(forks)).Observe(took.Seconds())
+}
+
+// checkpointStarted counts one checkpoint start with outcome.
+func (m *Metrics) checkpointStarted(outcome string) {
+	if m == nil {
+		return
+	}
+	m.checkpointStarts.WithLabelValues(outcome).Inc()
 }
 
 // forkOutcome counts n fork starts with outcome.
