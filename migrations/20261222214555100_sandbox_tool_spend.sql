@@ -1,4 +1,4 @@
--- filename: 20261222163300100_sandbox_tool_spend.sql
+-- filename: 20261222214555100_sandbox_tool_spend.sql
 -- migration-compat: expand
 
 -- +goose Up

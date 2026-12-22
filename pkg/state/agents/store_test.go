@@ -207,7 +207,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261221110913200_agent_run_sandbox_sessions.sql",
 		// ADR-20261218142233: sandbox tools, their calls and grants; disk-only checkpoint boots.
 		"20261221232534100_sandbox_tools.sql",
-		"20261222163300100_sandbox_tool_spend.sql", "20261222163300200_sandbox_tool_calls_unsettled.sql",
+		"20261222214555100_sandbox_tool_spend.sql", "20261222214555200_sandbox_tool_calls_unsettled.sql",
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
 		"20261222073826100_sandbox_browser_payment_frames.sql"} {
 
@@ -253,7 +253,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261217122042010_agent_event_subscriptions.sql", "20261217122042020_agent_platform_events.sql",
 	"20261217122042030_capture_agent_platform_events.sql", "20261217122042040_agent_handoffs.sql",
 	"20261217122042050_agent_human_inputs.sql", "20261217122042060_agent_resource_locks.sql",
-	"20261222084955100_agent_run_taint.sql"}
+	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}
