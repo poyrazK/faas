@@ -462,6 +462,8 @@ func ApplyScannedWorkloadToApp(app state.App, w reposcan.Workload, available map
 	// The auth columns themselves change in apid before the reconcile
 	// (applyProjectServiceAccess); the manifest records what was declared.
 	app.Manifest.DeclaredAccess = w.Access
+	// A source now names the app, so dropping it from the source removes it.
+	app.Manifest.AddedToProject = false
 	app.RootDir = w.RootDir
 	app.WorkloadName = w.Name
 	releaseScanWorkerMode(&app.Manifest, app.WorkloadClass, w)
