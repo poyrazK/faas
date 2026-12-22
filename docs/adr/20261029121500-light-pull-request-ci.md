@@ -31,3 +31,13 @@
   - **Run e2e-general on every merge to `main`.** The owner rejected it: merges must not carry extra load, and every merge would compete with PR runs for the same 40 slots.
   - **Make the advisory suites required.** That would put more work on every PR, not less.
   - **Self-hosted runners for PR CI.** The only self-hosted runners are the production control-plane hosts, and heavy work there is ruled out.
+
+## Amendment 1 (2026-12-23): quiet suites leave pull requests
+
+- **Decision:**
+  - `deploy-config.yml`, `guest-init-stability.yml` and `internal-hosting-worker.yml` no longer run on pull requests. Nightly runs cover all three: `ci.yml`'s checks job runs the deploy-config gates, `guest-init-stability.yml` has its own schedule, and `ci.yml` calls `internal-hosting-worker.yml`, which also keeps its path-filtered run on merges to `main`.
+  - `edge-store.yml` skips changes that touch only tests, commands other than `gatewayd-public`, `sdk/` or `scripts/`. `ci.yml` now calls it nightly.
+  - `service-binding-contract.yml` matches the Go SDK, the shared binding contracts and the Node and Python files with `binding` in their name, not all of `sdk/`, `api/openapi.yaml` or `pkg/api/limits.go`. `sdk-mirror.yml` still builds every SDK a pull request changes.
+  - `sdk-mirror.yml` ignores `docs/customer-pages.json` on pull requests. Merges to `main` still rebuild the trees when it changes.
+- **Why:** on 2026-12-22 PR jobs waited 27 minutes for a runner at p50. From 2026-12-15 to 2026-12-22 the first three suites passed 1,121 pull request runs and failed none; the other three failed 6 of 2,773 finished runs. All six are advisory.
+- **Consequences:** a break only these suites catch shows up the next night. A release can be cut before then, so dispatch `deploy-config.yml` on a branch that changes `deploy/ansible`, the Prometheus rules or the nftables renderers. Nothing notifies anyone when a nightly run fails.

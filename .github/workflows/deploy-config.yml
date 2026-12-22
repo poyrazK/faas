@@ -1,47 +1,17 @@
-# deploy-config.yml — the deploy-configuration gates on the pull request that
-# changes the configuration.
+# deploy-config.yml — the deploy-configuration gates: playbook syntax,
+# ansible-lint at the production profile, Prometheus rules and rendered
+# config, Alertmanager routes, the notification drill, the nftables renderers.
 #
-# The control plane converges deploy/ansible during every release
-# (cd-controlplane, ADR-580), and the release is cut from main whenever the
-# owner ships, several times a day. These gates (playbook syntax, ansible-lint
-# at the production profile, Prometheus rules and rendered config,
-# Alertmanager routes, the nftables renderers) ran only in the nightly checks
-# job, so a change that broke one could reach a release before any of them ran.
-# They run here only when a pull request touches their inputs; the nightly job
-# keeps running them on main. Both call scripts/ci/deploy_config_gates.sh and
-# the same make targets.
+# On dispatch only. The nightly checks job (ci.yml) runs the same gates on
+# main; pull requests do not: 372 passes
+# and no failure there in the week to 2026-12-22 (ADR-20261029121500,
+# amendment 1). The control plane converges deploy/ansible during every
+# release, and a release can be cut before the next nightly run: dispatch this
+# workflow on the branch, or run its commands locally, when changing
+# deploy/ansible, the Prometheus rules or the nftables renderers.
 name: deploy-config
 
 on:
-  pull_request:
-    paths:
-      - "deploy/ansible/**"
-      - "deploy/grafana/runtime-diagnostics.json"
-      - "deploy/systemd/**"
-      - "deploy/scripts/**"
-      - "pkg/promqlrules/**"
-      - "pkg/netns/**"
-      - "cmd/faas-nft-render/**"
-      - "examples/event-acknowledgment-monitoring/**"
-      - "docs/runbooks/**"
-      - "scripts/ci/deploy_config_gates.sh"
-      - "scripts/ci/check_alertmanager_config.sh"
-      - "scripts/ci/check_prometheus_alert_metadata.sh"
-      - "scripts/ci/ensure-ansible-toolchain.sh"
-      - "scripts/ops/obs_gate.py"
-      - "scripts/ops/obs_gate_test.py"
-      - "scripts/ops/faas_serving_probe_test.py"
-      - "scripts/ops/serving_probe_coverage_test.py"
-      - "scripts/ops/runtime_diagnostics_dashboard_test.py"
-      - "scripts/ops/notification_drill.py"
-      - "scripts/ops/notification_drill_test.py"
-      - "scripts/ops/notification_receiver_metrics_test.py"
-      - "scripts/ops/notification_receiver_config_test.py"
-      - "scripts/ops/notification_receiver_rules_test.py"
-      - "scripts/ci/check_notification_delivery.sh"
-      - "scripts/egress-render-cross-check.sh"
-      - "Makefile"
-      - ".github/workflows/deploy-config.yml"
   workflow_dispatch:
 
 concurrency:

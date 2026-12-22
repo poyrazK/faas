@@ -10,10 +10,17 @@ name: service-binding SDK contract
 on:
   pull_request:
     paths:
-      - "api/openapi.yaml"
-      - "sdk/**"
+      # Binding files only: sdk-mirror.yml already builds every SDK a pull
+      # request changes. A binding schema change regenerates the *Binding*
+      # models below; other openapi.yaml and limits.go drift waits for the
+      # nightly run.
+      - "sdk/go/**"
+      - "sdk/service-binding-contracts/**"
+      - "sdk/binding-runner-tests/**"
+      - "sdk/node/**/*[Bb]inding*"
+      - "sdk/python/**/*[Bb]inding*"
       - "pkg/bindingrun/**"
-      - "pkg/api/limits.go"
+      - "pkg/api/restored_object_probe.go"
       - "pkg/api/binding_verification_*.go"
       # nativetestinventory reads every metal-tagged test file here.
       - "cmd/e2e/*_test.go"

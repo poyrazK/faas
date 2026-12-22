@@ -3,7 +3,7 @@ name: sdk-mirror
 # Publishes the Go, Node and Python SDKs to their public repositories in the
 # gregale-dev org (docs/adr/20261112110000-sdk-public-repositories.md). This
 # repository stays the source of truth; scripts/sdk_mirror.py builds each
-# public tree from sdk/mirror.json. Pull requests build and check the trees;
+# public tree from sdk/mirror.json. Pull requests that change an SDK build and check the trees;
 # a merge to main (or a dispatch) also pushes them with a short-lived token
 # from the gregale-dev "SDK mirror" GitHub App, scoped to that one
 # repository's contents. Until the SDK_MIRROR_APP_CLIENT_ID variable is set,
@@ -20,7 +20,6 @@ on:
       - "sdk/mirror.json"
       - "sdk/install-tests/**"
       - "sdk/fakeapid/**"
-      - "docs/customer-pages.json"
       - "scripts/sdk_mirror.py"
       - "scripts/sdk_mirror_test.py"
       - "scripts/sdk_install_check.py"

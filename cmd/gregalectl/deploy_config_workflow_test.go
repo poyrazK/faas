@@ -5,26 +5,16 @@ import (
 	"testing"
 )
 
-// TestDeployConfigGatesRunOnTheirPullRequests: the gates that parse, lint
-// and render deploy/ansible, the Prometheus rules and the nftables renderers
-// run on every pull request that changes their inputs (deploy-config.yml),
-// not only nightly (ci.yml), and both workflows run the same commands.
-func TestDeployConfigGatesRunOnTheirPullRequests(t *testing.T) {
-	pr := readWorkflow(t, "deploy-config.yml")
+// TestDeployConfigGatesMatchNightly: the gates that parse, lint and render
+// deploy/ansible, the Prometheus rules and the nftables renderers run nightly
+// (ci.yml) and on dispatch (deploy-config.yml), and both workflows run the
+// same commands. Pull requests do not run them (ADR-20261029121500,
+// amendment 1).
+func TestDeployConfigGatesMatchNightly(t *testing.T) {
+	dispatched := readWorkflow(t, "deploy-config.yml")
 	nightly := readWorkflow(t, "ci.yml")
-	paths := pr[strings.Index(pr, "  pull_request:\n"):strings.Index(pr, "  workflow_dispatch:")]
-	for _, input := range []string{
-		`"deploy/ansible/**"`,
-		`"pkg/promqlrules/**"`,
-		`"pkg/netns/**"`,
-		`"scripts/ci/deploy_config_gates.sh"`,
-		`"scripts/ci/check_alertmanager_config.sh"`,
-		`"scripts/egress-render-cross-check.sh"`,
-		`".github/workflows/deploy-config.yml"`,
-	} {
-		if !strings.Contains(paths, "      - "+input+"\n") {
-			t.Errorf("deploy-config.yml does not run when %s changes", input)
-		}
+	if !strings.Contains(dispatched, "\n  workflow_dispatch:\n") {
+		t.Error("deploy-config.yml cannot be dispatched")
 	}
 	for _, gate := range []string{
 		"scripts/ci/deploy_config_gates.sh promtool-install",
@@ -34,9 +24,10 @@ func TestDeployConfigGatesRunOnTheirPullRequests(t *testing.T) {
 		"make ansible-lint",
 		"make prometheus-alert-metadata-check",
 		"make alertmanager-config-check",
+		"make notification-delivery-check",
 		"make egress-check",
 	} {
-		if !strings.Contains(pr, gate) {
+		if !strings.Contains(dispatched, gate) {
 			t.Errorf("deploy-config.yml does not run %q", gate)
 		}
 		if !strings.Contains(nightly, gate) {

@@ -157,6 +157,17 @@ jobs:
     uses: ./.github/workflows/service-binding-contract.yml
     permissions:
       contents: read
+  # Off pull requests, or narrowed there (ADR-20261029121500, amendment 1).
+  # guest-init-stability.yml has its own nightly schedule; the checks job
+  # below runs deploy-config.yml's gates.
+  edge-store:
+    uses: ./.github/workflows/edge-store.yml
+    permissions:
+      contents: read
+  internal-hosting-worker:
+    uses: ./.github/workflows/internal-hosting-worker.yml
+    permissions:
+      contents: read
   function-backends:
     uses: ./.github/workflows/function-backends.yml
     permissions:
