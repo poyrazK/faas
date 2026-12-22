@@ -69,7 +69,7 @@ func (s *Store) SandboxToolSpend(ctx context.Context, toolID string) (SandboxToo
 // room for it. The caller holds the owner's agent lock, so two calls never
 // take the same room.
 func (s *Store) reserveSandboxToolCall(ctx context.Context, tx pgx.Tx, accountID, versionID string) (int64, error) {
-	r, err := s.q.SandboxToolCallReserve(ctx, tx, sqlc.SandboxToolCallReserveParams{GraceSeconds: api.SandboxToolSpendGraceSec,
+	r, err := s.q.SandboxToolCallReserve(ctx, tx, sqlc.SandboxToolCallReserveParams{GraceSeconds: int32(api.SandboxToolSpendGraceSec),
 		VersionID: versionID, AccountID: accountID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrNotFound
