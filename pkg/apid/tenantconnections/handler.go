@@ -292,7 +292,7 @@ func returnURL(raw string) (*url.URL, error) {
 		return nil, errors.New("must be an absolute https URL without a fragment")
 	}
 	local := u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback()
-	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
+	if u.Scheme != "https" && (u.Scheme != "http" || !local) {
 		return nil, errors.New("must use https, or http on localhost")
 	}
 	return u, nil
