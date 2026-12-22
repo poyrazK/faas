@@ -4,6 +4,7 @@ package sched_test
 // error and an operator-visible phase instead of a raw deadline string.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/whycopy"
 )
 
 func TestMarkPrimeFailedClassifiesSchedulerDeadline(t *testing.T) {
@@ -163,5 +165,112 @@ func TestMarkPrimeFailedRefinesTheWatchdogTimeout(t *testing.T) {
 				t.Fatalf("status=%s error=%q, want failed with %q", got.Status, got.Error, tc.wantError)
 			}
 		})
+	}
+}
+
+// Production 2026-12-22: most customer deploy failures were an app stopping
+// on an unset variable, and the stored fix never named it.
+func TestMarkPrimeFailedNamesTheMissingVariable(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		app    state.App
+		scope  string
+		kind   state.DeploymentKind
+		grants string
+		want   string
+	}{
+		"environment": {app: state.App{Slug: "shop"}, scope: "staging", want: "gregale env set --app shop --env staging SUPABASE_URL=<value>"},
+		"PR branch":   {app: state.App{Slug: "shop"}, scope: "pr-12", kind: state.DeploymentKindPreview, want: "gregale env set --app shop --env pr-preview SUPABASE_URL=<value>"},
+		"not granted": {app: state.App{Slug: "shop"}, grants: `{"DATABASE_URL":"secret:DATABASE_URL"}`, want: "add `SUPABASE_URL: secret:SUPABASE_URL` to env_secrets"},
+		"alias":       {app: state.App{Slug: "shop"}, grants: `{"SUPABASE_URL":"secret:SUPA_LIVE"}`, want: "gregale env set --app shop SUPA_LIVE=<value>"},
+		"production":  {app: state.App{Slug: "shop"}, want: "gregale env set --app shop SUPABASE_URL=<value>"},
+		"preview":     {app: state.App{Slug: "pr-7-shop", PreviewOfSlug: "shop", PreviewPrNumber: 7}, want: "gregale env set --app shop --env pr-preview SUPABASE_URL=<value>"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := state.NewMemStore()
+			account, err := store.CreateAccount(ctx, name+"@prime.test", api.PlanScale)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.app.AccountID, tc.app.Type, tc.app.Status = account.ID, state.AppTypeApp, state.AppActive
+			tc.app.RAMMB, tc.app.MaxConcurrency, tc.app.IdleTimeoutS = 512, 1, 60
+			app, err := store.CreateApp(ctx, tc.app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: cmp.Or(tc.kind, state.DeploymentKindImage), Scope: tc.scope, ImageDigest: "sha256:env", Status: state.DeploySnapshotting, OverrideEnvSecrets: []byte(tc.grants)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := sched.XNewEngine(t, store, &sched.FakeVMM{}, &sched.FakeNotifier{}, "1.10.0")
+			e.MarkPrimeFailed(ctx, dep.ID, api.NewProblem(422, api.CodeAppStartupCrash, "app exited during startup",
+				"workload stopped during startup (guest g exited before becoming ready): RuntimeError: SUPABASE_URL is required in production"))
+			got, err := store.DeploymentByID(ctx, dep.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.ErrorCode != api.CodeAppStartupCrash || !strings.Contains(got.ErrorWhy, "SUPABASE_URL") || !strings.Contains(got.ErrorFix, tc.want) {
+				t.Fatalf("code %q why %q fix %q, want %q", got.ErrorCode, got.ErrorWhy, got.ErrorFix, tc.want)
+			}
+		})
+	}
+}
+
+// An environment can keep a secret from an app or read it from another name;
+// setting the variable itself then changes nothing.
+func TestMarkPrimeFailedFollowsTheEnvironmentsSecrets(t *testing.T) {
+	ctx := context.Background()
+	const missing = "workload stopped during startup (guest g exited before becoming ready): STRIPE_KEY must be set"
+	for name, tc := range map[string]struct {
+		suppress bool
+		want     string
+	}{
+		"alias":      {want: "gregale env set --app secret-api --env staging STRIPE_STAGING=<value>"},
+		"suppressed": {suppress: true, want: "gregale env ref set --app secret-api --environment staging STRIPE_KEY=secret:STRIPE_KEY"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, account, app, _ := sched.XSecretEnvironment(t)
+			if err := store.PutAppEnvironmentSecretReference(ctx, account.ID, app.ID, "staging", "STRIPE_KEY", "secret:STRIPE_STAGING"); err != nil {
+				t.Fatal(err)
+			}
+			if tc.suppress {
+				if err := store.DeleteAppEnvironmentSecretReference(ctx, account.ID, app.ID, "staging", "STRIPE_KEY"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage, Scope: "staging", ImageDigest: "sha256:env", Status: state.DeploySnapshotting})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := sched.XNewEngine(t, store, &sched.FakeVMM{}, &sched.FakeNotifier{}, "1.10.0")
+			e.MarkPrimeFailed(ctx, dep.ID, api.NewProblem(422, api.CodeAppStartupCrash, "app exited during startup", missing))
+			got, err := store.DeploymentByID(ctx, dep.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(got.ErrorFix, tc.want) {
+				t.Fatalf("why %q fix %q, want %q", got.ErrorWhy, got.ErrorFix, tc.want)
+			}
+		})
+	}
+}
+
+// vmmd withholds an object store's own text; the deployment says it was a
+// platform problem.
+func TestMarkPrimeFailedExplainsArtifactStorage(t *testing.T) {
+	ctx := context.Background()
+	store := state.NewMemStore()
+	_, _, dep := sched.SeedApp(t, store, api.PlanScale, 1024, 10)
+	if err := store.UpdateDeploymentStatus(ctx, dep.ID, state.DeploySnapshotting, ""); err != nil {
+		t.Fatal(err)
+	}
+	e := sched.XNewEngine(t, store, &sched.FakeVMM{}, &sched.FakeNotifier{}, "1.10.0")
+	e.MarkPrimeFailed(ctx, dep.ID, api.NewProblem(500, "internal", "vmmd operation failed", whycopy.ArtifactStorageFailedDetail))
+	got, err := store.DeploymentByID(ctx, dep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ErrorCode != api.CodeDeployFailed || got.Error != whycopy.ArtifactStorageFailedDetail || !strings.Contains(got.ErrorHint, "platform problem") {
+		t.Fatalf("code %q error %q hint %q", got.ErrorCode, got.Error, got.ErrorHint)
 	}
 }
