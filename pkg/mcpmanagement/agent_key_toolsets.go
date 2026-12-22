@@ -16,6 +16,9 @@ type agentKeyToolsetsContextKey struct{}
 // The HTTP bridge is stateless: every request carries its selected catalog.
 // All selections for a key use the same management instance and plan journal.
 func (m *management) toolListedForContext(ctx context.Context, name string) bool {
+	if m.sandboxToolList.has(name) {
+		name = callSandboxToolTool
+	}
 	if !m.toolListed(name) {
 		return false
 	}

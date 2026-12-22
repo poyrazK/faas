@@ -1683,9 +1683,9 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
 
 Instead of driving every step itself, an agent can hand the desktop a
 goal (ADR-20261215080439; off until the platform enables it):
-`gregale_start_sandbox_desktop_run` with `goal`, an Anthropic AI gateway
-`integration_id`, a `model` that takes the computer toolset (such as
-`claude-sonnet-5-5`), an optional JSON `schema` for the answer and
+`gregale_start_sandbox_desktop_run` with `goal`, an Anthropic or OpenAI AI
+gateway `integration_id`, a `model` that takes computer use (such as
+`claude-sonnet-5-5`, or an OpenAI model with the computer tool), an optional JSON `schema` for the answer and
 `max_steps` (default 40). Gregale runs the computer-use loop through that
 integration, whose provider bills it, and answers at once with the queued
 run. `gregale_get_sandbox_desktop_run` waits up to 25 seconds for the run's

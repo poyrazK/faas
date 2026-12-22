@@ -76,7 +76,8 @@ func open(t *testing.T) *pgxpool.Pool {
 			status text NOT NULL DEFAULT 'active', org_id uuid, preview_of_slug text, sandbox_template boolean NOT NULL DEFAULT false);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
-			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());`); err != nil {
+			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE stored_workflows (app_id uuid NOT NULL, name text NOT NULL, draft jsonb NOT NULL, published jsonb);`); err != nil {
 		t.Fatal(err)
 	}
 	// The sandbox pin trigger reuses the production layer retention fence.
@@ -202,7 +203,10 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
-		"20261221110913200_agent_run_sandbox_sessions.sql"} {
+		"20261221110913200_agent_run_sandbox_sessions.sql",
+		// ADR-20261218142233: sandbox tools, their calls and grants; disk-only checkpoint boots.
+		"20261221232534100_sandbox_tools.sql"} {
+
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

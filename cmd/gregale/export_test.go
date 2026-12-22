@@ -557,6 +557,7 @@ var BillingRunPollInterval = &billingRunPollInterval
 var SandboxTemplatePoll = &sandboxTemplatePoll
 var SandboxSessionPoll = &sandboxSessionPoll
 var SandboxCheckpointPoll = &sandboxCheckpointPoll
+var SandboxToolPoll = &sandboxToolPoll
 var SandboxVolumePoll = &sandboxVolumePoll
 
 // SandboxPortForward serves `sandbox session port-forward` on ln until ctx ends.
@@ -3824,6 +3825,7 @@ var RenderProjectEnvironmentCloneOperation = renderProjectEnvironmentCloneOperat
 // PageLoadProblem exposes pageLoadProblem (the browser's page-load failure
 // classification) to package main_test.
 var PageLoadProblem = pageLoadProblem
+var HumanControlProblem = humanControlProblem
 
 // PrintSandboxSession exposes the session get text printer.
 var PrintSandboxSession = printSandboxSession

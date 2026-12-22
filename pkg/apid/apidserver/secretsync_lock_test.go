@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -157,6 +158,26 @@ func TestSyncedSharedKeysRefuseHandEdits(t *testing.T) {
 		if rec := e.Do(t, http.MethodPut, path, api.SetSecretGroupValueRequest{Value: "v2"}, nil); rec.Code != http.StatusOK {
 			t.Fatalf("an unsynced key %s = %d %s", path, rec.Code, rec.Body.String())
 		}
+	}
+
+	// The lists name each synced key's source; a key set by hand has none.
+	var envList api.ProjectEnvironmentSharedSecretsResponse
+	if rec := e.Do(t, http.MethodGet, "/v1/projects/shop/environments/production/secrets", nil, nil); rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &envList) != nil {
+		t.Fatalf("env list = %d %s", rec.Code, rec.Body.String())
+	}
+	var groupGet api.SecretGroupResponse
+	if rec := e.Do(t, http.MethodGet, "/v1/secret-groups/payments", nil, nil); rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &groupGet) != nil {
+		t.Fatalf("group get = %d %s", rec.Code, rec.Body.String())
+	}
+	syncedBy := map[string]string{}
+	for _, s := range envList.Secrets {
+		syncedBy["env:"+s.Key] = s.SyncedBy
+	}
+	for _, v := range groupGet.Values {
+		syncedBy["group:"+v.Key] = v.SyncedBy
+	}
+	if want := map[string]string{"env:SYNCED": "doppler:shop/prd", "env:MINE": "", "group:SYNCED": "doppler:shop/prd", "group:MINE": ""}; !reflect.DeepEqual(syncedBy, want) {
+		t.Fatalf("synced_by = %v, want %v", syncedBy, want)
 	}
 
 	want := []api.SecretSyncTarget{

@@ -23,12 +23,14 @@ func secretSyncFromRow(r sqlc.SecretSync) SecretSync {
 		TargetKind: r.TargetKind, AppID: pgUUIDString(r.AppID), Scope: r.Scope.String,
 		ProjectEnvironmentID: pgUUIDString(r.ProjectEnvironmentID), SecretGroupID: pgUUIDString(r.SecretGroupID),
 		KeyPrefix: r.KeyPrefix, OnlyKeys: slices.Clone(r.OnlyKeys), RestartOnChange: r.RestartOnChange,
-		TokenSealed: slices.Clone(r.TokenSealed), IntervalSeconds: int(r.IntervalSeconds),
-		Status: r.Status, AppliedDigest: r.AppliedDigest, LastErrorCode: r.LastErrorCode,
+		TokenSealed: slices.Clone(r.TokenSealed), WebhookSecretSealed: slices.Clone(r.WebhookSecretSealed),
+		IntervalSeconds: int(r.IntervalSeconds),
+		Status:          r.Status, AppliedDigest: r.AppliedDigest, LastErrorCode: r.LastErrorCode,
 		LastChangedKeys: slices.Clone(r.LastChangedKeys),
 		LastRunAt:       timestamptzToTime(r.LastRunAt), LastSuccessAt: timestamptzToTime(r.LastSuccessAt),
 		FailingSince: timestamptzToTime(r.FailingSince), NextRunAt: timestamptzToTime(r.NextRunAt),
-		CreatedBy: pgUUIDString(r.CreatedBy), CreatedAt: timestamptzToTime(r.CreatedAt), UpdatedAt: timestamptzToTime(r.UpdatedAt),
+		FailureNotifiedAt: timestamptzToTime(r.FailureNotifiedAt),
+		CreatedBy:         pgUUIDString(r.CreatedBy), CreatedAt: timestamptzToTime(r.CreatedAt), UpdatedAt: timestamptzToTime(r.UpdatedAt),
 	}
 }
 
@@ -124,6 +126,29 @@ func (s *PgStore) SetSecretSyncToken(ctx context.Context, accountID, id string, 
 	}
 	n, err := sqlc.New().SetSecretSyncToken(ctx, s.pool, sqlc.SetSecretSyncTokenParams{TokenSealed: sealed, AccountID: mustPgUUID(accountID), ID: mustPgUUID(id)})
 	return secretSyncRows(n, err)
+}
+
+func (s *PgStore) SetSecretSyncWebhookSecret(ctx context.Context, accountID, id string, sealed []byte) error {
+	if len(sealed) == 0 {
+		return ErrInvalidArgument
+	}
+	if !validUUID(accountID) || !validUUID(id) {
+		return ErrNotFound
+	}
+	n, err := sqlc.New().SetSecretSyncWebhookSecret(ctx, s.pool, sqlc.SetSecretSyncWebhookSecretParams{
+		WebhookSecretSealed: sealed, AccountID: mustPgUUID(accountID), ID: mustPgUUID(id)})
+	return secretSyncRows(n, err)
+}
+
+func (s *PgStore) GetSecretSyncByID(ctx context.Context, id string) (SecretSync, error) {
+	if !validUUID(id) {
+		return SecretSync{}, ErrNotFound
+	}
+	row, err := sqlc.New().GetSecretSyncByID(ctx, s.pool, mustPgUUID(id))
+	if err != nil {
+		return SecretSync{}, mapErr(err)
+	}
+	return secretSyncFromRow(row), nil
 }
 
 func (s *PgStore) MarkSecretSyncDue(ctx context.Context, accountID, id string) error {
@@ -298,4 +323,46 @@ func secretSyncRows(n int64, err error) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (s *PgStore) ListSecretSyncFailureNotices(ctx context.Context, failingBefore time.Time, after string, limit int) ([]SecretSync, error) {
+	if limit < 1 {
+		return nil, ErrInvalidArgument
+	}
+	if after == "" {
+		after = "00000000-0000-0000-0000-000000000000"
+	}
+	if !validUUID(after) {
+		return nil, ErrInvalidArgument
+	}
+	rows, err := sqlc.New().ListSecretSyncFailureNotices(ctx, s.pool, sqlc.ListSecretSyncFailureNoticesParams{
+		FailingBefore: secretSyncTime(failingBefore), After: mustPgUUID(after), PageLimit: int32(limit)})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make([]SecretSync, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, secretSyncFromRow(r))
+	}
+	return out, nil
+}
+
+func (s *PgStore) ClaimSecretSyncFailureNotice(ctx context.Context, id string, failingBefore, at time.Time) (bool, error) {
+	if !validUUID(id) {
+		return false, nil
+	}
+	n, err := sqlc.New().ClaimSecretSyncFailureNotice(ctx, s.pool, sqlc.ClaimSecretSyncFailureNoticeParams{
+		At: secretSyncTime(at), ID: mustPgUUID(id), FailingBefore: secretSyncTime(failingBefore)})
+	if err != nil {
+		return false, mapErr(err)
+	}
+	return n == 1, nil
+}
+
+func (s *PgStore) ReleaseSecretSyncFailureNotice(ctx context.Context, id string, at time.Time) error {
+	if !validUUID(id) {
+		return nil
+	}
+	return mapErr(sqlc.New().ReleaseSecretSyncFailureNotice(ctx, s.pool, sqlc.ReleaseSecretSyncFailureNoticeParams{
+		ID: mustPgUUID(id), At: secretSyncTime(at)}))
 }

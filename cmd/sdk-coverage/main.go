@@ -306,6 +306,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/jobs/{name}/runs/{id}/tasks/{idx}/attach":                       true, // ADR-1330 WebSocket attach; the CLI drives it directly
 	"POST /v1/webhooks/stripe":                                               true, // HMAC-signed webhook; outside the Bearer-auth surface
 	"POST /v1/webhooks/resend":                                               true, // Svix-signed webhook (issue #246 / ADR-115); outside the Bearer-auth surface
+	"POST /v1/secret-syncs/{id}/webhook":                                     true, // Doppler HMAC-signed webhook (ADR-20261218082208); outside the Bearer-auth surface
 	"POST /v1/hooks/{token}":                                                 true, // ADR-212 provider-signed ingress; outside the Bearer-auth SDK
 	"GET /v1/openapi.yaml":                                                   true, // metadata
 	"GET /v1/openapi.json":                                                   true, // metadata
@@ -730,6 +731,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandbox-job-definitions/{name}/simulate-retries":     true,
 	"POST /v1/sandbox-job-definitions/{name}/simulate-timeouts":    true,
 	"PUT /v1/sandbox-job-definitions/{name}":                       true,
+	"DELETE /v1/sandbox-job-definitions/{name}":                    true,
 	"PUT /v1/sandbox-job-definitions/{name}/draft":                 true,
 	"GET /v1/sandbox-job-definitions/{name}/protection":            true,
 	"PUT /v1/sandbox-job-definitions/{name}/protection":            true,
@@ -980,6 +982,15 @@ var methodRouteMap = map[string]string{
 	"POST /v1/secret-syncs/{id}/run":                                            "RunSecretSync",
 	"PUT /v1/secret-syncs/{id}/token":                                           "SetSecretSyncToken",
 	"POST /v1/secret-syncs/{id}/detach":                                         "DetachSecretSyncKey",
+	"POST /v1/secret-syncs/{id}/webhook-secret":                                 "RotateSecretSyncWebhook",
+	"GET /v1/orgs/{organization}/secret-syncs":                                  "ListSecretSyncs",
+	"POST /v1/orgs/{organization}/secret-syncs":                                 "CreateSecretSync",
+	"GET /v1/orgs/{organization}/secret-syncs/{id}":                             "GetSecretSync",
+	"DELETE /v1/orgs/{organization}/secret-syncs/{id}":                          "DeleteSecretSync",
+	"POST /v1/orgs/{organization}/secret-syncs/{id}/run":                        "RunSecretSync",
+	"PUT /v1/orgs/{organization}/secret-syncs/{id}/token":                       "SetSecretSyncToken",
+	"POST /v1/orgs/{organization}/secret-syncs/{id}/detach":                     "DetachSecretSyncKey",
+	"POST /v1/orgs/{organization}/secret-syncs/{id}/webhook-secret":             "RotateSecretSyncWebhook",
 	"GET /v1/secret-groups":                                                     "ListSecretGroups",
 	"POST /v1/secret-groups":                                                    "CreateSecretGroup",
 	"GET /v1/secret-groups/{name}":                                              "GetSecretGroup",
@@ -2988,6 +2999,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/account/platform-tenants/{id}/plan-assignments":                              "ListPlatformTenantPlanAssignments",
 	"POST /v1/account/platform-tenants/{id}/plan-assignments":                             "AssignPlatformTenantPlan",
 	"POST /v1/account/platform-tenants/{id}/upgrade-link":                                 "MintPlatformTenantUpgradeLink",
+	"GET /v1/platform-tenant-self/health":                                                 "GetPlatformTenantSelfHealth",
 	"GET /v1/platform-tenant-self/plan":                                                   "GetPlatformTenantSelfPlan",
 	"POST /v1/platform-tenant-self/plan-changes":                                          "ChangePlatformTenantSelfPlan",
 	"GET /v1/platform-tenant-upgrade/plans":                                               "GetPlatformTenantUpgrade",

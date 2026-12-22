@@ -117,6 +117,9 @@ type CreateSandboxJobRequest struct {
 	// is prepared (ADR-20261207161113 §8); the session needs
 	// SandboxDockerRAMMBMin.
 	Docker bool `json:"docker,omitempty" jsonschema:"Start a Docker Engine in the job's session before the command runs, for docker compose or Testcontainers"`
+	// RegistryCredentials brokers a project's stored registry credentials
+	// to the job's Docker Engine (ADR-20261207161113 §12). Needs Docker.
+	RegistryCredentials *SandboxRegistryCredentials `json:"registry_credentials,omitempty" jsonschema:"With docker: pull private images with a project's stored registry credentials. The job sees placeholders, never the password. Needs the registry_credentials:read scope"`
 }
 
 func (r CreateSandboxJobRequest) Validate() *Problem {

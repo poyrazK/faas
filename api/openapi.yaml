@@ -27315,6 +27315,26 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /v1/platform-tenant-self/health:
+    get:
+      tags: [platform-tenants]
+      operationId: getPlatformTenantSelfHealth
+      summary: Read this tenant's own health score.
+      description: |
+        Requires a tenant-bound access token with platform_tenant:health:read.
+        The score is recomputed every hour. It leaves out the owner's margin,
+        so it can be higher than the score the owner sees. A tenant that has
+        not been scored yet has band `unknown`.
+      responses:
+        '200':
+          description: The tenant's score, band and reasons.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantSelfHealthResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /v1/platform-tenant-self/plan-changes:
     post:
       tags: [platform-tenants]
@@ -32681,6 +32701,11 @@ paths:
           required: false
           schema: { type: string, pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' }
           description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default) or status. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected."
+        - name: compare
+          in: query
+          required: false
+          schema: { type: string, enum: [previous] }
+          description: "`previous` adds the window of the same length just before this one: its totals in `previous` and each group's counts in `groups[].previous`. Read from the analytics rollups with the same `group_by` and `status`. When that window starts before the plan's retention or the rollups do not cover it, `previous` is absent and `omitted` names `previous_period`."
       x-since: 2026-09
       responses:
         '400': { $ref: '#/components/responses/ValidationFailed' }
@@ -72655,6 +72680,279 @@ paths:
       responses:
         '200':
           description: The sync without the detached key.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/secret-syncs/{id}/webhook-secret:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID of the Doppler sync whose webhook secret to replace.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [secrets]
+      operationId: rotateSecretSyncWebhook
+      summary: Replace a Doppler sync's webhook signing secret.
+      description: |
+        Makes a new signing secret and returns the webhook to configure in
+        Doppler. The old secret stops verifying at once. The secret is shown
+        only in this response and the create response.
+      responses:
+        '200':
+          description: The sync and its webhook.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/secret-syncs/{id}/webhook:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID of the sync Doppler notifies.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [secrets]
+      operationId: receiveSecretSyncWebhook
+      summary: Doppler's change notification for a secret sync.
+      description: |
+        This route does not use a Gregale bearer key. X-Doppler-Signature
+        must be sha256= and the hex HMAC-SHA256 of the raw body under the
+        sync's webhook secret. A verified call only marks the sync due; the
+        next run reads the config through Doppler's API, and the body is
+        never read for values. An unknown sync and a bad signature both
+        answer 401; failures count against a per-IP limit.
+      security: []
+      parameters:
+        - name: X-Doppler-Signature
+          in: header
+          required: true
+          description: sha256= and the hex HMAC-SHA256 of the raw body.
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '202':
+          description: The sync is due and runs within a minute.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [due] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/secret-syncs:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+    get:
+      tags: [secrets]
+      operationId: listOrgSecretSyncs
+      summary: List an organization's secret syncs.
+      description: |
+        Ongoing syncs from a provider (Doppler) into an app's secrets.
+        Tokens and values are never returned.
+        On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
+      responses:
+        '200':
+          description: "The syncs, on the organization's routes."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    post:
+      tags: [secrets]
+      operationId: createOrgSecretSync
+      summary: Sync an app's secrets from a Doppler config (organization).
+      description: |
+        Checks the token with one read, saves the sync and applies its first
+        run. With dry_run the plan is returned and nothing is saved. An
+        existing key is skipped and named unless adopt is set.
+        On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSecretSyncRequest' }
+      responses:
+        '200':
+          description: "The dry run's plan, on the organization's routes."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncResponse' }
+        '201':
+          description: "The new sync and its first run's plan, on the organization's routes."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/PlanLimitSecretSyncs' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/secret-syncs/{id}:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: id
+        in: path
+        required: true
+        description: "ID of the sync to read or delete, on the organization's routes."
+        schema: { type: string, format: uuid }
+    get:
+      tags: [secrets]
+      operationId: getOrgSecretSync
+      summary: Read a secret sync (organization).
+      description: "The sync's status, last run and the keys it manages, on the organization's routes."
+      responses:
+        '200':
+          description: "The sync, its status and the keys it manages, on the organization's routes."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [secrets]
+      operationId: deleteOrgSecretSync
+      summary: Delete a secret sync (organization).
+      description: "Stops the organization's sync. The keys it managed stay as ordinary secrets."
+      responses:
+        '204': { description: The organization's sync was deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/secret-syncs/{id}/run:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: id
+        in: path
+        required: true
+        description: "ID of the sync to run, on the organization's routes."
+        schema: { type: string, format: uuid }
+    post:
+      tags: [secrets]
+      operationId: runOrgSecretSync
+      summary: Run a secret sync now (organization).
+      description: |
+        Reads the source and applies changes now. confirm_removals applies a
+        run held as paused_large_removal once.
+        On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RunSecretSyncRequest' }
+      responses:
+        '200':
+          description: "The sync and the run's plan, on the organization's routes."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/secret-syncs/{id}/token:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: id
+        in: path
+        required: true
+        description: "ID of the sync whose token to replace, on the organization's routes."
+        schema: { type: string, format: uuid }
+    put:
+      tags: [secrets]
+      operationId: setOrgSecretSyncToken
+      summary: Replace a secret sync's provider token (organization).
+      description: "Checks the token with one read, saves it and re-enables a disabled sync, on the organization's routes."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetSecretSyncTokenRequest' }
+      responses:
+        '200':
+          description: "The sync with its new token saved, on the organization's routes."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/secret-syncs/{id}/detach:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: id
+        in: path
+        required: true
+        description: "ID of the sync to detach a key from, on the organization's routes."
+        schema: { type: string, format: uuid }
+    post:
+      tags: [secrets]
+      operationId: detachOrgSecretSyncKey
+      summary: Stop a secret sync from managing one key (organization).
+      description: "The key keeps its value as an ordinary secret, on the organization's routes."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DetachSecretSyncKeyRequest' }
+      responses:
+        '200':
+          description: "The sync without the detached key, on the organization's routes."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/secret-syncs/{id}/webhook-secret:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - name: id
+        in: path
+        required: true
+        description: "ID of the Doppler sync whose webhook secret to replace, on the organization's routes."
+        schema: { type: string, format: uuid }
+    post:
+      tags: [secrets]
+      operationId: rotateOrgSecretSyncWebhook
+      summary: Replace a Doppler sync's webhook signing secret (organization).
+      description: |
+        Makes a new signing secret and returns the webhook to configure in
+        Doppler. The old secret stops verifying at once. The secret is shown
+        only in this response and the create response.
+        On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
+      responses:
+        '200':
+          description: "The sync and its webhook, on the organization's routes."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SecretSyncResponse' }
@@ -131009,6 +131307,29 @@ components:
         kind: { type: string, enum: [upgrade, downgrade, cancel] }
         effective_from: { type: string, format: date-time }
 
+    PlatformTenantSelfHealthResponse:
+      description: "A tenant's own health score: 100 minus the points each reason cost."
+      type: object
+      required: [tenant_id, score, band, reasons]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        score: { type: integer, minimum: 0, maximum: 100 }
+        band: { type: string, enum: [healthy, at_risk, critical, unknown], description: "healthy from 70, at_risk from 40, critical below; unknown with too little data." }
+        reasons:
+          type: array
+          description: "What cost the score points, largest first, at most 5."
+          items: { $ref: '#/components/schemas/CustomerHealthReason' }
+        computed_at: { type: string, format: date-time, description: "When the score was computed; absent while unknown." }
+
+    CustomerHealthReason:
+      type: object
+      description: "One reason a customer health score lost points, with the points it cost and the observed value."
+      required: [code, points]
+      properties:
+        code: { type: string, enum: [usage_down, errors_worse, open_issues, limits_hit, invoice_overdue, trial_ending, suspended], description: "Stable reason code." }
+        points: { type: integer, minimum: 1, maximum: 100, description: "Points the reason cost." }
+        observed: { type: integer, format: int64, description: "The value behind it: a drop in percent, a count, or days left." }
+
     PlatformTenantSelfPlanResponse:
       description: "The tenant's plan, any pending change and the plans it may pick."
       type: object
@@ -131126,7 +131447,7 @@ components:
           type: array
           minItems: 1
           uniqueItems: true
-          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage] }
+          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage, platform_tenant:health:read] }
         expires_at: { type: string, format: date-time, description: Defaults to 90 days from creation; maximum 365 days. }
 
     PlatformTenantAccessTokenResponse:
@@ -131140,7 +131461,7 @@ components:
         prefix: { type: string, pattern: '^fp_tenant_[0-9a-f]{8}$' }
         scopes:
           type: array
-          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage] }
+          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage, platform_tenant:health:read] }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
         last_used_at: { type: string, format: date-time }
@@ -131157,7 +131478,7 @@ components:
         prefix: { type: string, pattern: '^fp_tenant_[0-9a-f]{8}$' }
         scopes:
           type: array
-          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage] }
+          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage, platform_tenant:health:read] }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
         last_used_at: { type: string, format: date-time }
@@ -152159,6 +152480,7 @@ components:
         value_hash: { type: string, description: "HMAC fingerprint of the value, for comparing values without revealing them." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        synced_by: { type: string, description: "Source of the secret sync that owns this key, such as doppler:shop/prd or op://Production/stripe. Absent for a key set by hand; a synced key can only be changed at the provider or after it is detached." }
 
     ProjectEnvironmentSharedSecretsResponse:
       description: The secrets a project environment shares with its services.
@@ -152433,9 +152755,9 @@ components:
       description: Creates a sync from a provider source into an app scope, a project environment or a secret group.
       required: [source, target, token]
       properties:
-        source: { type: string, description: 'doppler:<project>/<config>', example: 'doppler:shop/prd' }
+        source: { type: string, description: 'doppler:<project>/<config> or op://<vault>/<item>', example: 'doppler:shop/prd' }
         target: { $ref: '#/components/schemas/SecretSyncTarget' }
-        token: { type: string, description: A Doppler service token for that config. Sealed at once and never returned. }
+        token: { type: string, description: 'A Doppler service token for that config, or a 1Password service account token that reads only that vault. Sealed at once and never returned.' }
         only: { type: array, items: { type: string }, maxItems: 200, description: Sync only these keys (after the prefix). }
         prefix: { type: string, description: Prefix added to every key. }
         adopt: { type: boolean, description: Take over existing keys of the same name instead of skipping them. }
@@ -152484,7 +152806,7 @@ components:
       required: [id, provider, source, target, only, restart_on_change, interval_seconds, status, last_changed_keys, next_run_at, keys, created_at]
       properties:
         id: { type: string, format: uuid }
-        provider: { type: string, enum: [doppler] }
+        provider: { type: string, enum: [doppler, 1password] }
         source: { type: string }
         target: { $ref: '#/components/schemas/SecretSyncTarget' }
         prefix: { type: string }
@@ -152502,6 +152824,7 @@ components:
         next_run_at: { type: string, format: date-time }
         keys: { type: array, items: { type: string }, description: The keys this sync manages. }
         created_at: { type: string, format: date-time }
+        webhook_configured: { type: boolean, description: Whether the sync has a Doppler webhook signing secret. }
 
     SecretSyncResponse:
       type: object
@@ -152510,6 +152833,15 @@ components:
         sync: { $ref: '#/components/schemas/SecretSync' }
         plan: { $ref: '#/components/schemas/SecretSyncPlan' }
         dry_run: { type: boolean }
+        webhook: { $ref: '#/components/schemas/SecretSyncWebhook' }
+
+    SecretSyncWebhook:
+      type: object
+      description: Where Doppler calls when the config changes, and the secret it signs the call with. Returned only by a create of a Doppler sync and by a webhook rotate.
+      required: [url, secret]
+      properties:
+        url: { type: string, format: uri }
+        secret: { type: string, description: The webhook signing secret. Paste it into Doppler; it is not shown again. }
 
     SecretSyncsResponse:
       type: object
@@ -152540,6 +152872,7 @@ components:
         value_hash: { type: string, description: "Per-owner HMAC fingerprint of this group value." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        synced_by: { type: string, description: "Source of the secret sync that owns this group key, such as doppler:shop/prd or op://Production/stripe. Absent for a group key set by hand; a synced key can only be changed at the provider or after it is detached." }
 
     SecretRotationItem:
       description: One sealed key with a rotation policy; the target fields are those of SecretRotationTarget. Never a value.
@@ -167421,6 +167754,32 @@ components:
         guest_cpu_avg_ms: { type: [integer, 'null'], minimum: 0 }
         guest_cpu_p95_ms: { type: [integer, 'null'], minimum: 0 }
         guest_peak_rss_max_mb: { type: [integer, 'null'], minimum: 0 }
+        previous: { $ref: '#/components/schemas/RequestAnalyticsGroupPrevious' }
+
+    RequestAnalyticsGroupPrevious:
+      type: object
+      description: "One group's counts in the previous window (compare=previous). Absent when unknown: the group was not among the previous window's top groups and the rest were folded into __other__. A group the previous window did not see reports zero."
+      required: [requests, error_requests, error_rate_pct, p95_ms]
+      properties:
+        requests: { type: integer, format: int64, minimum: 0 }
+        error_requests: { type: integer, format: int64, minimum: 0 }
+        error_rate_pct: { type: number, format: double, minimum: 0, maximum: 100 }
+        p95_ms: { type: integer, minimum: 0 }
+
+    RequestAnalyticsPreviousPeriod:
+      type: object
+      description: "Totals of the window of the same length just before the analytics window (compare=previous). Past the minute tier's horizon its edges widen to whole hours, so it can be up to an hour longer."
+      required: [from, until, requests, error_requests, error_rate_pct, cold_boots, p50_ms, p95_ms, p99_ms]
+      properties:
+        from: { type: string, format: date-time, description: "Inclusive start of the previous window." }
+        until: { type: string, format: date-time, description: "Exclusive end of the previous window; the analytics window starts here or within the hour before." }
+        requests: { type: integer, format: int64, minimum: 0 }
+        error_requests: { type: integer, format: int64, minimum: 0 }
+        error_rate_pct: { type: number, format: double, minimum: 0, maximum: 100 }
+        cold_boots: { type: integer, format: int64, minimum: 0 }
+        p50_ms: { type: integer, minimum: 0 }
+        p95_ms: { type: integer, minimum: 0 }
+        p99_ms: { type: integer, minimum: 0 }
 
     RouteCustomerObservation:
       type: object
@@ -168056,6 +168415,7 @@ components:
         p99_ms: { type: integer, minimum: 0 }
         group_by: { type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id] }
         status: { type: string, description: "The `status` filter of the request (a code or a class); absent when every status is counted." }
+        previous: { $ref: '#/components/schemas/RequestAnalyticsPreviousPeriod' }
         groups:
           type: array
           items: { $ref: '#/components/schemas/RequestAnalyticsGroup' }

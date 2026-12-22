@@ -30,8 +30,12 @@ type RankInputs struct {
 	AI      map[string]state.Customer360AITotals
 	Revenue []state.Customer360TenantRevenue
 	Issues  map[string]state.Customer360IssueCount
-	Sort    string
-	Limit   int
+	// Health is each scored tenant's stored health, read when HealthOn
+	// (ADR-20261220191127 §4).
+	Health   map[string]state.PlatformTenantHealth
+	HealthOn bool
+	Sort     string
+	Limit    int
 }
 
 // Rank orders the customers by Sort, most first, and keeps Limit of them.
@@ -48,6 +52,9 @@ func Rank(in RankInputs) []api.Customer360ListEntry {
 		byTenant[out[i].Customer.ID] = &out[i]
 		c := in.Issues[out[i].Customer.ID]
 		out[i].Issues, out[i].OpenIssues = c.Issues, c.OpenIssues
+		if h, ok := in.Health[out[i].Customer.ID]; ok && h.Owner.Band != api.CustomerHealthUnknown {
+			out[i].Health = &api.CustomerHealthSummary{Score: h.Owner.Score, Band: h.Owner.Band}
+		}
 	}
 	for _, u := range in.Usage {
 		e := byTenant[u.TenantID]
@@ -107,6 +114,16 @@ func compareBy(sort string, a, b api.Customer360ListEntry) int {
 		return cmp.Compare(b.RevenueMillicents, a.RevenueMillicents)
 	case api.Customer360SortRequests:
 		return cmp.Compare(b.Requests, a.Requests)
+	case api.Customer360SortHealth:
+		switch {
+		case a.Health == nil && b.Health == nil:
+			return 0
+		case a.Health == nil:
+			return 1
+		case b.Health == nil:
+			return -1
+		}
+		return cmp.Compare(a.Health.Score, b.Health.Score)
 	case api.Customer360SortMargin:
 		switch {
 		case a.MarginMillicents == nil && b.MarginMillicents == nil:
@@ -134,6 +151,12 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, acct state.Accoun
 		return
 	}
 	in, problem := rankQuery(r.URL.Query())
+	if problem == nil {
+		in.HealthOn = s.Host.HealthEnabled(r, acct)
+		if in.Sort == api.Customer360SortHealth && !in.HealthOn {
+			problem = api.ErrValidation("sort must be one of " + strings.Join(sorts, ", "))
+		}
+	}
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -160,6 +183,7 @@ func (s *Service) Ranking(ctx context.Context, acct state.Account, start, end, n
 	l.ai()
 	l.revenue()
 	l.issues()
+	l.health()
 	out.Customers = Rank(in)
 	out.Unavailable = slices.Compact(slices.Sorted(slices.Values(out.Unavailable)))
 	return out, true
@@ -167,7 +191,7 @@ func (s *Service) Ranking(ctx context.Context, acct state.Account, start, end, n
 
 func rankQuery(q url.Values) (RankInputs, *api.Problem) {
 	in := RankInputs{Sort: cmp.Or(q.Get("sort"), api.Customer360SortImpact), Limit: api.Customer360ListDefault}
-	if !slices.Contains(sorts, in.Sort) {
+	if !slices.Contains(sorts, in.Sort) && in.Sort != api.Customer360SortHealth {
 		return in, api.ErrValidation("sort must be one of " + strings.Join(sorts, ", "))
 	}
 	if raw := q.Get("limit"); raw != "" {
@@ -297,4 +321,18 @@ func (l *lister) issues() {
 	if l.in.Issues, err = store.Customer360AccountIssueCounts(l.ctx, l.acct.ID, ids, l.start, l.end); err != nil {
 		l.missing(PartIssues, err)
 	}
+}
+
+// health reads every stored score of the account when the capability is on.
+func (l *lister) health() {
+	store, ok := l.s.Host.Store().(state.PlatformTenantHealthStore)
+	if !ok || !l.in.HealthOn {
+		return
+	}
+	health, err := store.AccountPlatformTenantHealth(l.ctx, l.acct.ID)
+	if err != nil {
+		l.missing(PartHealthScore, err)
+		return
+	}
+	l.in.Health = health
 }

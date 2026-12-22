@@ -165,7 +165,7 @@ func cmdSecretGroupGet(args []string) int {
 	}
 	_, _ = fmt.Fprintf(osStdout, "Secret group %s (%d of %d keys)\n", group.Group.Name, len(group.Values), group.KeyLimit)
 	for _, value := range group.Values {
-		_, _ = fmt.Fprintf(osStdout, "  %s  v%d  updated %s%s\n", value.Key, value.Version, value.UpdatedAt, secretValueAgeSuffix(value.ValueChangedAt, time.Now()))
+		_, _ = fmt.Fprintf(osStdout, "  %s  v%d  updated %s%s\n", value.Key, value.Version, value.UpdatedAt, secretValueAgeSuffix(value.ValueChangedAt, time.Now())+secretSyncedSuffix(value.SyncedBy))
 	}
 	printGroupRotationDue(ctx, client, org, group.Group.Name)
 	if len(links.Links) == 0 {
