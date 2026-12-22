@@ -38,6 +38,9 @@ type SandboxTool struct {
 	Name      string
 	LatestN   int
 	CreatedAt time.Time
+	// SpendCapMillicents caps what grantees' calls cost the owner in a UTC
+	// month; 0 is no cap.
+	SpendCapMillicents int64
 }
 
 // SandboxToolRun is one command run's durable progress: an example at
@@ -267,7 +270,8 @@ func (s *Store) SandboxTools(ctx context.Context, accountID, name string) ([]San
 	}
 	out := make([]SandboxTool, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SandboxTool{ID: r.ID, Name: r.Name, LatestN: int(r.LatestN), CreatedAt: r.CreatedAt.Time.UTC()})
+		out = append(out, SandboxTool{ID: r.ID, Name: r.Name, LatestN: int(r.LatestN), CreatedAt: r.CreatedAt.Time.UTC(),
+			SpendCapMillicents: r.SpendCapMillicents})
 	}
 	return out, nil
 }

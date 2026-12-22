@@ -78782,6 +78782,26 @@ COMMENT ON TABLE public.sandbox_templates IS 'ADR-20261027090013: named sandbox 
 
 
 --
+-- Name: sandbox_tool_billing_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_tool_billing_policies (
+    account_id uuid NOT NULL,
+    block_overdue_after_days integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_tool_billing_policies_block_overdue_after_days_check CHECK (((block_overdue_after_days >= 0) AND (block_overdue_after_days <= 365)))
+);
+
+
+--
+-- Name: TABLE sandbox_tool_billing_policies; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_tool_billing_policies IS 'ADR-20261218142233 amendment 4: refuse a grantee''s calls once its statement invoice is this many days overdue; no row never refuses.';
+
+
+--
 -- Name: sandbox_tool_calls; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -78810,6 +78830,9 @@ CREATE TABLE public.sandbox_tool_calls (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     started_at timestamp with time zone,
     finished_at timestamp with time zone,
+    session_id uuid,
+    reserved_mb_ms bigint DEFAULT 0 NOT NULL,
+    settled_at timestamp with time zone,
     CONSTRAINT sandbox_tool_calls_check CHECK (((grant_id IS NOT NULL) OR (price_millicents = 0))),
     CONSTRAINT sandbox_tool_calls_check1 CHECK (((state <> 'failed'::text) OR (error_code IS NOT NULL))),
     CONSTRAINT sandbox_tool_calls_check2 CHECK (((state <> 'succeeded'::text) OR (output IS NOT NULL))),
@@ -78828,6 +78851,20 @@ CREATE TABLE public.sandbox_tool_calls (
 --
 
 COMMENT ON TABLE public.sandbox_tool_calls IS 'ADR-20261218142233 §6: one call of a ready tool version, run in a session from its ready checkpoint.';
+
+
+--
+-- Name: COLUMN sandbox_tool_calls.session_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_tool_calls.session_id IS 'ADR-20261218142233 amendment 4: the session the call ran in, kept after the run clears its progress so its measured use can be settled.';
+
+
+--
+-- Name: COLUMN sandbox_tool_calls.reserved_mb_ms; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_tool_calls.reserved_mb_ms IS 'ADR-20261218142233 amendment 4: the most a grantee''s call may use, held against the tool''s cap until settled_at.';
 
 
 --
@@ -78894,6 +78931,27 @@ CREATE TABLE public.sandbox_tool_grants (
 --
 
 COMMENT ON TABLE public.sandbox_tool_grants IS 'ADR-20261218142233 §7: an owner''s grant of one tool to another account or an org, with a version range, a daily call cap and an expiry.';
+
+
+--
+-- Name: sandbox_tool_spend; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_tool_spend (
+    tool_id uuid NOT NULL,
+    period_start timestamp with time zone NOT NULL,
+    billable_mb_ms bigint NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_tool_spend_billable_mb_ms_check CHECK ((billable_mb_ms >= 0)),
+    CONSTRAINT sandbox_tool_spend_period_start_check CHECK ((period_start = (date_trunc('month'::text, (period_start AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text)))
+);
+
+
+--
+-- Name: TABLE sandbox_tool_spend; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_tool_spend IS 'ADR-20261218142233 amendment 4: the measured sandbox use of grantees'' settled calls, per tool and UTC month of the call.';
 
 
 --
@@ -78990,6 +79048,7 @@ CREATE TABLE public.sandbox_tools (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
+    spend_cap_millicents bigint,
     CONSTRAINT sandbox_tools_name_check CHECK ((name ~ '^[a-z][a-z0-9_-]{0,62}$'::text))
 );
 
@@ -78999,6 +79058,13 @@ CREATE TABLE public.sandbox_tools (
 --
 
 COMMENT ON TABLE public.sandbox_tools IS 'ADR-20261218142233 §1: an account-owned tool name whose versions are frozen sandbox sessions.';
+
+
+--
+-- Name: COLUMN sandbox_tools.spend_cap_millicents; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_tools.spend_cap_millicents IS 'ADR-20261218142233 amendment 4: the most grantees'' calls may cost the owner in a UTC month (USD millicents); null for no cap.';
 
 
 --
@@ -100138,11 +100204,27 @@ ALTER TABLE ONLY public.sandbox_templates
 
 
 --
+-- Name: sandbox_tool_billing_policies sandbox_tool_billing_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_billing_policies
+    ADD CONSTRAINT sandbox_tool_billing_policies_pkey PRIMARY KEY (account_id);
+
+
+--
 -- Name: sandbox_tool_calls sandbox_tool_calls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.sandbox_tool_calls
     ADD CONSTRAINT sandbox_tool_calls_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_tool_calls sandbox_tool_calls_reserved_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_tool_calls
+    ADD CONSTRAINT sandbox_tool_calls_reserved_check CHECK ((reserved_mb_ms >= 0)) NOT VALID;
 
 
 --
@@ -100159,6 +100241,14 @@ ALTER TABLE ONLY public.sandbox_tool_charges
 
 ALTER TABLE ONLY public.sandbox_tool_grants
     ADD CONSTRAINT sandbox_tool_grants_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_tool_spend sandbox_tool_spend_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_spend
+    ADD CONSTRAINT sandbox_tool_spend_pkey PRIMARY KEY (tool_id, period_start);
 
 
 --
@@ -100183,6 +100273,14 @@ ALTER TABLE ONLY public.sandbox_tool_versions
 
 ALTER TABLE ONLY public.sandbox_tools
     ADD CONSTRAINT sandbox_tools_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_tools sandbox_tools_spend_cap_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_tools
+    ADD CONSTRAINT sandbox_tools_spend_cap_check CHECK ((spend_cap_millicents > 0)) NOT VALID;
 
 
 --
@@ -116094,6 +116192,13 @@ CREATE UNIQUE INDEX sandbox_tool_calls_idempotency ON public.sandbox_tool_calls 
 --
 
 CREATE INDEX sandbox_tool_calls_tool ON public.sandbox_tool_calls USING btree (tool_id, created_at DESC);
+
+
+--
+-- Name: sandbox_tool_calls_unsettled; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_tool_calls_unsettled ON public.sandbox_tool_calls USING btree (tool_id, created_at) WHERE ((grant_id IS NOT NULL) AND (settled_at IS NULL));
 
 
 --
@@ -147563,6 +147668,14 @@ ALTER TABLE ONLY public.sandbox_templates
 
 
 --
+-- Name: sandbox_tool_billing_policies sandbox_tool_billing_policies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_billing_policies
+    ADD CONSTRAINT sandbox_tool_billing_policies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_tool_calls sandbox_tool_calls_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -147616,6 +147729,14 @@ ALTER TABLE ONLY public.sandbox_tool_grants
 
 ALTER TABLE ONLY public.sandbox_tool_grants
     ADD CONSTRAINT sandbox_tool_grants_tool_id_fkey FOREIGN KEY (tool_id) REFERENCES public.sandbox_tools(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tool_spend sandbox_tool_spend_tool_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_spend
+    ADD CONSTRAINT sandbox_tool_spend_tool_id_fkey FOREIGN KEY (tool_id) REFERENCES public.sandbox_tools(id) ON DELETE CASCADE;
 
 
 --
