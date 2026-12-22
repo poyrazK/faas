@@ -27,8 +27,8 @@ func TestRouteSplitUndoReplacesInstancesFirst(t *testing.T) {
 	if err := store.MarkDeploymentLive(ctx, dep.ID); err != nil {
 		t.Fatal(err)
 	}
-	small := 128
-	source, err := store.UpdateApp(ctx, dep.AppID, state.UpdateAppParams{RAMMB: &small})
+	small, concurrency := 128, 1
+	source, err := store.UpdateApp(ctx, dep.AppID, state.UpdateAppParams{RAMMB: &small, MaxConcurrency: &concurrency})
 	if err != nil {
 		t.Fatal(err)
 	}
