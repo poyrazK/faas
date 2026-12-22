@@ -469,6 +469,10 @@ func (s *Store) checkSearch(ctx context.Context, tx pgx.Tx, accountID string, ra
 // gateway refuse the calls instead.
 func (s *Store) checkConnections(ctx context.Context, tx pgx.Tx, accountID string, connections []api.AgentConnection) error {
 	for _, c := range connections {
+		if c.Provider != "" {
+			// The run's own tenant brings the credential, later.
+			continue
+		}
 		row, err := s.q.AgentConnectionIntegration(ctx, tx, sqlc.AgentConnectionIntegrationParams{ID: c.Integration, AccountID: accountID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read connection integration: %w", err)

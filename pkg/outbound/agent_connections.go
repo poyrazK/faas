@@ -18,6 +18,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/safetext"
+	"github.com/onebox-faas/faas/pkg/tenantoauth"
 )
 
 // AgentConnections offers agent runs the tools of the MCP servers their
@@ -26,11 +27,22 @@ import (
 // schemas and results. The zero value is switched off; it still knows which
 // names are connections' tools, so a call to one is refused as switched off.
 type AgentConnections struct {
+	// Grants are what tenants connected at providers. Without them only a
+	// seller's own servers can be called.
+	Grants ProviderGrants
+
 	handler *Handler
 	runs    AgentCapabilityStore
 
 	mu       sync.Mutex
 	catalogs map[catalogKey]catalog
+}
+
+// ProviderGrants gives a run the access its own tenant connected. The
+// errors are tenantoauth's.
+type ProviderGrants interface {
+	Grant(ctx context.Context, accountID, tenantID, provider string) (tenantoauth.Grant, error)
+	Renew(ctx context.Context, accountID, tenantID string, refused tenantoauth.Grant) (tenantoauth.Grant, error)
 }
 
 // NewAgentConnections returns connections that call servers through h's
@@ -76,6 +88,10 @@ func (t *connectionTool) InputSchema() map[string]any                        { r
 func (t *connectionTool) inputSchemaFor(AgentRunCapabilities) map[string]any { return t.InputSchema() }
 
 func (t *connectionTool) available(ctx context.Context, run AgentRunIdentity, _ AgentRunCapabilities) error {
+	if t.connection.Provider != "" {
+		_, err := t.connections.grant(ctx, run, t.connection)
+		return err
+	}
 	_, err := t.connections.integration(ctx, run, t.connection)
 	return err
 }
@@ -140,11 +156,66 @@ func (t *connectionTool) authorize(ctx context.Context, run AgentRunIdentity, ra
 }
 
 // connectionTarget is a server ready to be called. It holds the credential:
-// never log it.
+// never log it. A provider's has a grant and no integration.
 type connectionTarget struct {
 	integration   Integration
+	grant         *tenantoauth.Grant
 	endpoint      string
 	authorization string
+}
+
+// credential names what the server was given, for a refusal's text.
+func (t connectionTarget) credential() string {
+	if t.grant != nil {
+		return "the customer's access"
+	}
+	return "the stored credential"
+}
+
+// allows reports whether the session may send a method to the endpoint.
+func (t connectionTarget) allows(method, path string) bool {
+	if t.grant != nil {
+		return method == http.MethodPost || method == http.MethodDelete
+	}
+	return t.integration.AllowsRequest(method, path)
+}
+
+func grantTarget(g tenantoauth.Grant) connectionTarget {
+	return connectionTarget{grant: &g, endpoint: g.Provider.MCPURL, authorization: "Bearer " + g.Access}
+}
+
+// grant opens what the run's own tenant connected. A run never names the
+// tenant: it comes from the run's lease.
+func (a *AgentConnections) grant(ctx context.Context, run AgentRunIdentity, c api.AgentConnection) (tenantoauth.Grant, error) {
+	if a.Grants == nil || run.AccountID == "" {
+		return tenantoauth.Grant{}, errCapabilityConfiguration
+	}
+	if run.TenantID == "" {
+		return tenantoauth.Grant{}, errors.Join(capabilityRefusal("this run is for no customer, so it has no "+c.Provider+" connection"), errCapabilityConfiguration)
+	}
+	g, err := a.Grants.Grant(ctx, run.AccountID, run.TenantID, c.Provider)
+	if errors.Is(err, tenantoauth.ErrNotConnected) {
+		return tenantoauth.Grant{}, notConnected(c.Provider)
+	}
+	return g, err
+}
+
+func notConnected(provider string) error {
+	return errors.Join(capabilityRefusal("the customer has to connect "+provider+" first, or again; the call was not sent"), errCapabilityConfiguration)
+}
+
+// renewed returns a target with a newer token than the one the provider
+// answered 401 to.
+func (a *AgentConnections) renewed(ctx context.Context, run AgentRunIdentity, refused connectionTarget) (connectionTarget, error) {
+	provider := refused.grant.Provider.ID
+	g, err := a.Grants.Renew(ctx, run.AccountID, run.TenantID, *refused.grant)
+	switch {
+	case errors.Is(err, tenantoauth.ErrNotConnected):
+		return connectionTarget{}, notConnected(provider)
+	case err != nil:
+		return connectionTarget{}, capabilityRefusal(provider + " refused the customer's access (HTTP 401) and it could not be renewed; the call was not made. If this goes on, the customer has to connect again")
+	}
+	return grantTarget(g), nil
 }
 
 // integration resolves the account's integration behind a connection,
@@ -167,6 +238,13 @@ func (a *AgentConnections) integration(ctx context.Context, run AgentRunIdentity
 }
 
 func (a *AgentConnections) target(ctx context.Context, run AgentRunIdentity, c api.AgentConnection) (connectionTarget, error) {
+	if c.Provider != "" {
+		g, err := a.grant(ctx, run, c)
+		if err != nil {
+			return connectionTarget{}, err
+		}
+		return grantTarget(g), nil
+	}
 	i, err := a.integration(ctx, run, c)
 	if err != nil {
 		return connectionTarget{}, err
@@ -194,9 +272,9 @@ const (
 )
 
 type catalogKey struct {
-	integration, path, tenant, agent string
-	revision                         int64
-	version                          int
+	integration, grant, path, tenant, agent string
+	revision                                int64
+	version                                 int
 }
 
 type catalog struct {
@@ -271,6 +349,9 @@ func (a *AgentConnections) catalog(ctx context.Context, run AgentRunIdentity, c 
 	}
 	key := catalogKey{integration: target.integration.ID, path: c.Path, tenant: run.TenantID, agent: run.AgentID,
 		version: run.AgentVersion, revision: target.integration.PolicyRevision}
+	if target.grant != nil {
+		key.grant = target.grant.ConnectionID
+	}
 	a.mu.Lock()
 	kept, ok := a.catalogs[key]
 	a.mu.Unlock()
@@ -278,11 +359,22 @@ func (a *AgentConnections) catalog(ctx context.Context, run AgentRunIdentity, c 
 		return kept
 	}
 	got := catalog{until: time.Now().Add(api.TenantConnectionCatalogTTLSec * time.Second)}
-	refusal := a.session(ctx, run, target, func(ctx context.Context, cs *mcp.ClientSession, _ *connectionTransport) error {
-		var err error
-		got.tools, err = readCatalog(ctx, cs, c, target.authorization)
-		return err
-	})
+	read := func(target connectionTarget) error {
+		return a.session(ctx, run, target, func(ctx context.Context, cs *mcp.ClientSession, transport *connectionTransport) error {
+			var err error
+			got.tools, err = readCatalog(ctx, cs, c, target.authorization)
+			if err != nil && transport.last().status == http.StatusUnauthorized {
+				return errServerUnauthorized
+			}
+			return err
+		})
+	}
+	refusal := read(target)
+	if target.grant != nil && errors.Is(refusal, errServerUnauthorized) {
+		if target, refusal = a.renewed(ctx, run, target); refusal == nil {
+			refusal = read(target)
+		}
+	}
 	if refusal != nil {
 		got = catalog{until: time.Now().Add(catalogFailureTTL), err: refusal}
 	}

@@ -34,6 +34,22 @@ func (s *Store) ClaimRefresh(ctx context.Context, within, lease time.Duration) (
 		ClientSecretSealed: r.ClientSecretSealed, TokensSealed: r.TokensSealed}, true, nil
 }
 
+// ClaimRefreshOf takes one grant at a known generation, unless it was
+// connected or renewed within quiet.
+func (s *Store) ClaimRefreshOf(ctx context.Context, connectionID string, generation int64, quiet, lease time.Duration) (Refresh, bool, error) {
+	id := uuid.NewString()
+	r, err := s.q.ClaimRefreshOf(ctx, s.pool, sqlc.ClaimRefreshOfParams{ID: connectionID, Generation: generation, LeaseID: id,
+		LeaseSec: int32(lease / time.Second), QuietSec: int32(quiet / time.Second)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Refresh{}, false, nil
+	}
+	if err != nil {
+		return Refresh{}, false, fmt.Errorf("claim refresh of a connection: %w", err)
+	}
+	return Refresh{ConnectionID: r.ID, LeaseID: id, AccountID: r.AccountID, Provider: r.Provider, ClientID: r.ClientID, Scopes: r.Scopes,
+		ClientSecretSealed: r.ClientSecretSealed, TokensSealed: r.TokensSealed}, true, nil
+}
+
 // FinishRefresh stores the renewed tokens. ErrLinkUsed means the grant was
 // revoked or the lease lapsed: the new tokens belong to nobody.
 func (s *Store) FinishRefresh(ctx context.Context, r Refresh, tokens []byte, expiresAt *time.Time) error {

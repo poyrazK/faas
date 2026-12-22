@@ -18,6 +18,8 @@ type Store interface {
 	ClaimExchange(ctx context.Context, lease time.Duration) (tenantconnections.Exchange, bool, error)
 	FinishExchange(ctx context.Context, e tenantconnections.Exchange, tokens []byte, expiresAt *time.Time, refreshable bool, reason string) error
 	ExpireSignIns(ctx context.Context) (abandoned, uncertain int, err error)
+	LiveConnection(ctx context.Context, accountID, tenantID, provider string) (tenantconnections.Live, bool, error)
+	ClaimRefreshOf(ctx context.Context, connectionID string, generation int64, quiet, lease time.Duration) (tenantconnections.Refresh, bool, error)
 	ClaimRefresh(ctx context.Context, within, lease time.Duration) (tenantconnections.Refresh, bool, error)
 	FinishRefresh(ctx context.Context, r tenantconnections.Refresh, tokens []byte, expiresAt *time.Time) error
 	PostponeRefresh(ctx context.Context, r tenantconnections.Refresh, wait time.Duration) error
@@ -48,7 +50,7 @@ type Worker struct {
 	Store      Store
 	Identities []*age.X25519Identity
 	Recipients []*age.X25519Recipient
-	// HTTP reaches the providers; NewClient's when nil.
+	// HTTP reaches the providers; see NewClient.
 	HTTP *http.Client
 	Log  *slog.Logger
 	// Interval between looks for a code; a second when zero.
@@ -67,9 +69,6 @@ func NewClient() *http.Client {
 func (w *Worker) Run(ctx context.Context) {
 	if w.Interval == 0 {
 		w.Interval = time.Second
-	}
-	if w.HTTP == nil {
-		w.HTTP = NewClient()
 	}
 	tick := time.NewTicker(w.Interval)
 	defer tick.Stop()
@@ -207,6 +206,13 @@ func (w *Worker) RefreshStep(ctx context.Context) bool {
 	if err != nil || !ok {
 		return false
 	}
+	w.renew(ctx, r, lease)
+	return true
+}
+
+// renew refreshes a claimed grant. The refresh token is spent once it is
+// sent, so ctx's end does not stop recording the answer.
+func (w *Worker) renew(ctx context.Context, r tenantconnections.Refresh, lease time.Duration) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lease)
 	defer cancel()
 	log := w.Log.With("connection_id", r.ConnectionID, "account_id", r.AccountID, "provider", r.Provider)
@@ -215,7 +221,6 @@ func (w *Worker) RefreshStep(ctx context.Context) bool {
 	} else if err != nil {
 		log.Error("tenant connections: record refresh", "err", err)
 	}
-	return true
 }
 
 func (w *Worker) refresh(ctx context.Context, r tenantconnections.Refresh, log *slog.Logger) error {

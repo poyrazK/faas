@@ -139,6 +139,57 @@ func (q *Queries) ClaimRefresh(ctx context.Context, db DBTX, arg ClaimRefreshPar
 	return i, err
 }
 
+const claimRefreshOf = `-- name: ClaimRefreshOf :one
+UPDATE tenant_connections c SET state='refreshing', lease_id=$1::text::uuid, lease_until=now()+make_interval(secs => $2::integer), updated_at=now()
+ FROM tenant_oauth_clients o, platform_tenants t, accounts acc
+ WHERE o.id=c.oauth_client_id AND t.id=c.platform_tenant_id AND t.status='active' AND acc.id=c.account_id AND acc.status NOT IN ('suspended','deleted_pending')
+ AND c.id=$3::text::uuid AND c.generation=$4::bigint AND c.state='active' AND c.refreshable
+ AND c.refresh_after<=now() AND c.updated_at<now()-make_interval(secs => $5::integer)
+RETURNING c.id::text AS id, c.account_id::text AS account_id, c.provider, c.scopes, o.client_id, o.client_secret_sealed, c.tokens_sealed
+`
+
+type ClaimRefreshOfParams struct {
+	LeaseID    string
+	LeaseSec   int32
+	ID         string
+	Generation int64
+	QuietSec   int32
+}
+
+type ClaimRefreshOfRow struct {
+	ID                 string
+	AccountID          string
+	Provider           string
+	Scopes             []string
+	ClientID           string
+	ClientSecretSealed []byte
+	TokensSealed       []byte
+}
+
+// One grant whose access token the provider refused before its time. A
+// grant renewed a moment ago is left alone: the refusal is about something
+// else, and every refused call would spend another refresh token.
+func (q *Queries) ClaimRefreshOf(ctx context.Context, db DBTX, arg ClaimRefreshOfParams) (ClaimRefreshOfRow, error) {
+	row := db.QueryRow(ctx, claimRefreshOf,
+		arg.LeaseID,
+		arg.LeaseSec,
+		arg.ID,
+		arg.Generation,
+		arg.QuietSec,
+	)
+	var i ClaimRefreshOfRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Provider,
+		&i.Scopes,
+		&i.ClientID,
+		&i.ClientSecretSealed,
+		&i.TokensSealed,
+	)
+	return i, err
+}
+
 const claimRevocation = `-- name: ClaimRevocation :one
 UPDATE tenant_connection_revocations r SET attempts=r.attempts+1, next_at=now()+make_interval(secs => LEAST(3600, 60*power(2,LEAST(r.attempts,6))::integer))
  WHERE r.id=(SELECT n.id FROM tenant_connection_revocations n WHERE n.next_at<=now() ORDER BY n.next_at LIMIT 1 FOR UPDATE SKIP LOCKED)

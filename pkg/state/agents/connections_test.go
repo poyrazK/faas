@@ -48,4 +48,11 @@ func TestConnectionIntegrationMustServeThePath(t *testing.T) {
 	if err := create(account, "ok", "/mcp"); err != nil {
 		t.Fatal(err)
 	}
+	// A provider's credential comes from each run's tenant.
+	v := spec()
+	v.CapabilityPolicy = &api.AgentCapabilityPolicy{Data: &api.AgentCapabilityData{Connections: []api.AgentConnection{{
+		Name: "tasks", Provider: "linear", Tools: []api.AgentConnectionTool{{Name: "list_issues", ReadOnly: true}}}}}}
+	if _, _, err := store.CreateAgent(ctx, account, "provider", "", v, 5); err != nil {
+		t.Fatalf("a provider needs no integration: %v", err)
+	}
 }

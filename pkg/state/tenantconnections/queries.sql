@@ -149,6 +149,17 @@ UPDATE tenant_connections c SET state='refreshing', lease_id=sqlc.arg(lease_id):
   ORDER BY n.expires_at LIMIT 1 FOR UPDATE OF n SKIP LOCKED)
 RETURNING c.id::text AS id, c.account_id::text AS account_id, c.provider, c.scopes, o.client_id, o.client_secret_sealed, c.tokens_sealed;
 
+-- name: ClaimRefreshOf :one
+-- One grant whose access token the provider refused before its time. A
+-- grant renewed a moment ago is left alone: the refusal is about something
+-- else, and every refused call would spend another refresh token.
+UPDATE tenant_connections c SET state='refreshing', lease_id=sqlc.arg(lease_id)::text::uuid, lease_until=now()+make_interval(secs => sqlc.arg(lease_sec)::integer), updated_at=now()
+ FROM tenant_oauth_clients o, platform_tenants t, accounts acc
+ WHERE o.id=c.oauth_client_id AND t.id=c.platform_tenant_id AND t.status='active' AND acc.id=c.account_id AND acc.status NOT IN ('suspended','deleted_pending')
+ AND c.id=sqlc.arg(id)::text::uuid AND c.generation=sqlc.arg(generation)::bigint AND c.state='active' AND c.refreshable
+ AND c.refresh_after<=now() AND c.updated_at<now()-make_interval(secs => sqlc.arg(quiet_sec)::integer)
+RETURNING c.id::text AS id, c.account_id::text AS account_id, c.provider, c.scopes, o.client_id, o.client_secret_sealed, c.tokens_sealed;
+
 -- name: FinishRefresh :execrows
 UPDATE tenant_connections SET state='active', tokens_sealed=sqlc.arg(tokens_sealed), expires_at=sqlc.narg(expires_at), refresh_after=now(),
  generation=generation+1, lease_id=NULL, lease_until=NULL, updated_at=now()

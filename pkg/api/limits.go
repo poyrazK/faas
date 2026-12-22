@@ -14192,8 +14192,12 @@ const (
 	// A grant is renewed this long before it expires. A refresh the
 	// provider did not take is tried again after the wait. Tokens to revoke
 	// are deleted after the last, whether or not the provider took them.
-	TenantConnectionRefreshAheadSec   = 1800
-	TenantConnectionRefreshWaitSec    = 300
+	TenantConnectionRefreshAheadSec = 1800
+	TenantConnectionRefreshWaitSec  = 300
+	// A run whose token the provider refuses waits this long for a renewed
+	// one, unless the grant is newer than the quiet time.
+	TenantConnectionRenewWaitSec      = 25
+	TenantConnectionRenewQuietSec     = 60
 	TenantConnectionRevocationKeepSec = 86400
 	TenantConnectionTokenMaxBytes     = 16 << 10
 	TenantConnectionSealedMaxBytes    = 48 << 10

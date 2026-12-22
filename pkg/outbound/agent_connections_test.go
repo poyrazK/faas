@@ -34,6 +34,8 @@ type connectionServer struct {
 	calls     []string
 	lists     int
 	intercept func(http.ResponseWriter, *http.Request) bool
+	// refuse, when set, answers any request with the status it returns.
+	refuse func(*http.Request) int
 }
 
 func (s *connectionServer) called() []string {
@@ -67,10 +69,16 @@ func newConnectionServer(t *testing.T) *connectionServer {
 		body, _ := io.ReadAll(r.Body)
 		s.mu.Lock()
 		s.headers = append(s.headers, r.Header.Clone())
-		if strings.Contains(string(body), `"tools/list"`) {
+		if strings.Contains(string(body), `"tools/list"`) && (s.refuse == nil || s.refuse(r) == 0) {
 			s.lists++
 		}
 		s.mu.Unlock()
+		if s.refuse != nil {
+			if status := s.refuse(r); status != 0 {
+				w.WriteHeader(status)
+				return
+			}
+		}
 		if s.intercept != nil && strings.Contains(string(body), `"tools/call"`) && s.intercept(w, r) {
 			return
 		}

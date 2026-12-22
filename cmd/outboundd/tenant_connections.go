@@ -17,22 +17,25 @@ import (
 // startTenantSignIns exchanges the codes customers' sign-ins bring back
 // (ADR-20261027090017). Without an identity no code could be opened, so
 // connections stay limited to the seller's own MCP servers.
-func startTenantSignIns(ctx context.Context, pool *pgxpool.Pool, domainPath, fleetPath string, log *slog.Logger) error {
+//
+// The worker it returns also gives runs their tenants' grants; it is nil
+// without an identity.
+func startTenantSignIns(ctx context.Context, pool *pgxpool.Pool, domainPath, fleetPath string, log *slog.Logger) (*tenantoauth.Worker, error) {
 	if domainPath == "" && fleetPath == "" {
 		log.Warn("tenant connections: customers cannot sign in without a sealing identity")
-		return nil
+		return nil, nil
 	}
 	identities, err := sealdomain.LoadReaderIdentities(domainPath, fleetPath)
 	if err != nil {
-		return fmt.Errorf("tenant connection identities: %w", err)
+		return nil, fmt.Errorf("tenant connection identities: %w", err)
 	}
 	recipients, err := currentRecipients(domainPath, fleetPath)
 	if err != nil {
-		return fmt.Errorf("tenant connection recipients: %w", err)
+		return nil, fmt.Errorf("tenant connection recipients: %w", err)
 	}
-	worker := &tenantoauth.Worker{Store: tenantconnections.New(pool), Identities: identities, Recipients: recipients, Log: log}
+	worker := &tenantoauth.Worker{Store: tenantconnections.New(pool), Identities: identities, Recipients: recipients, HTTP: tenantoauth.NewClient(), Log: log}
 	go worker.Run(ctx)
-	return nil
+	return worker, nil
 }
 
 // currentRecipients seals to what apid seals to while the domain rolls

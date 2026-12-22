@@ -262,8 +262,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 			if capabilities.Connections, err = outbound.NewAgentConnections(handler, agentRuns); err != nil {
 				return fmt.Errorf("outboundd: %w", err)
 			}
-			if err := startTenantSignIns(ctx, pool, domainPath, fleetPath, log); err != nil {
+			signIns, err := startTenantSignIns(ctx, pool, domainPath, fleetPath, log)
+			if err != nil {
 				return fmt.Errorf("outboundd: %w", err)
+			}
+			if signIns != nil {
+				capabilities.Connections.Grants = signIns
 			}
 			log.Info("capability gateway: connections are on")
 		}

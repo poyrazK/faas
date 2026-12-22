@@ -21,52 +21,75 @@ import (
 	"github.com/onebox-faas/faas/pkg/safetext"
 )
 
-// invoke makes the call once. The text it returns is the gateway's own or
-// the server's, never an error's: an error may quote a URL or a header.
+// invoke makes the call. The text it returns is the gateway's own or the
+// server's, never an error's: an error may quote a URL or a header.
+//
+// It is made a second time in one case: a provider answered 401, which a
+// server does before it acts, and the grant could be renewed.
 func (t *connectionTool) invoke(ctx context.Context, run AgentRunIdentity, target connectionTarget, raw json.RawMessage) (string, *CapabilityImage, bool) {
+	got := t.once(ctx, run, target, raw)
+	if target.grant != nil && got.unauthorized() {
+		next, err := t.connections.renewed(ctx, run, target)
+		if err != nil {
+			return capabilityFailure(t.Name(), err), nil, true
+		}
+		target, got = next, t.once(ctx, run, next, raw)
+	}
+	switch {
+	case got.err != nil:
+		return capabilityFailure(t.Name(), got.err), nil, true
+	case got.callErr != nil:
+		return t.callFailure(got.callErr, got.sent, target), nil, true
+	case got.result.NeedsInput():
+		return t.Name() + ": the server asked for input, which a run cannot give; the call did not finish", nil, true
+	}
+	text, image := connectionResult(got.result, target.authorization)
+	return text, image, got.result.IsError
+}
+
+// connectionAttempt is what one session came to: err when no call was made,
+// callErr when the call has no result.
+type connectionAttempt struct {
+	result       *mcp.CallToolResult
+	err, callErr error
+	sent         connectionExchange
+}
+
+func (a connectionAttempt) unauthorized() bool {
+	return errors.Is(a.err, errServerUnauthorized) || a.callErr != nil && a.sent.status == http.StatusUnauthorized
+}
+
+func (t *connectionTool) once(ctx context.Context, run AgentRunIdentity, target connectionTarget, raw json.RawMessage) connectionAttempt {
 	arguments := json.RawMessage(bytes.TrimSpace(raw))
 	if len(arguments) == 0 || string(arguments) == "null" {
 		arguments = json.RawMessage("{}")
 	}
-	var (
-		result  *mcp.CallToolResult
-		callErr error
-		sent    connectionExchange
-	)
-	err := t.connections.session(ctx, run, target, func(ctx context.Context, cs *mcp.ClientSession, transport *connectionTransport) error {
+	var got connectionAttempt
+	got.err = t.connections.session(ctx, run, target, func(ctx context.Context, cs *mcp.ClientSession, transport *connectionTransport) error {
 		// Admission and the handshake took time: check the run once more.
 		if _, err := t.authorize(ctx, run, raw); err != nil {
 			return err
 		}
 		transport.startCall()
-		result, callErr = cs.CallTool(ctx, &mcp.CallToolParams{Name: t.tool, Arguments: arguments})
-		sent = transport.call()
+		got.result, got.callErr = cs.CallTool(ctx, &mcp.CallToolParams{Name: t.tool, Arguments: arguments})
+		got.sent = transport.call()
 		return nil
 	})
-	switch {
-	case err != nil:
-		return capabilityFailure(t.Name(), err), nil, true
-	case callErr != nil:
-		return t.callFailure(callErr, sent, target.authorization), nil, true
-	case result.NeedsInput():
-		return t.Name() + ": the server asked for input, which a run cannot give; the call did not finish", nil, true
-	}
-	text, image := connectionResult(result, target.authorization)
-	return text, image, result.IsError
+	return got
 }
 
 // callFailure says what the run may assume about a call without a result.
 // Only a refusal the server sent proves that nothing happened.
-func (t *connectionTool) callFailure(err error, sent connectionExchange, authorization string) string {
+func (t *connectionTool) callFailure(err error, sent connectionExchange, target connectionTarget) string {
 	var refused *jsonrpc.Error
 	switch {
 	case !sent.sent:
 		return t.Name() + ": the MCP server could not be reached; the call was not sent"
 	case sent.status == http.StatusUnauthorized || sent.status == http.StatusForbidden:
-		return fmt.Sprintf("%s: the MCP server refused the stored credential (HTTP %d)", t.Name(), sent.status)
+		return fmt.Sprintf("%s: the MCP server refused %s (HTTP %d)", t.Name(), target.credential(), sent.status)
 	case errors.As(err, &refused) && !clientErrorCode(refused.Code):
 		return fmt.Sprintf("%s: the MCP server answered with an error (%d): %s", t.Name(), refused.Code,
-			safetext.Truncate(withoutCredential(refused.Message, authorization), 1024))
+			safetext.Truncate(withoutCredential(refused.Message, target.authorization), 1024))
 	case sent.status >= 400 && sent.status < 500:
 		return fmt.Sprintf("%s: the MCP server rejected the call (HTTP %d)", t.Name(), sent.status)
 	}
@@ -101,7 +124,7 @@ func (a *AgentConnections) session(ctx context.Context, run AgentRunIdentity, ta
 	defer cancel()
 	transport := &connectionTransport{base: a.handler.Client.Transport, target: target, run: run,
 		left: api.TenantConnectionResponseMaxBytes}
-	lease, err := a.admit(ctx, target.integration)
+	lease, err := a.admit(ctx, target)
 	if lease.id != "" {
 		defer func() { a.release(ctx, target.integration, lease, transport.last()) }()
 	}
@@ -121,13 +144,21 @@ func (a *AgentConnections) session(ctx context.Context, run AgentRunIdentity, ta
 		MaxRetries: -1, DisableStandaloneSSE: true, MaxEventSize: api.TenantConnectionResponseMaxBytes}, nil)
 	if err != nil {
 		if status := transport.last().status; status == http.StatusUnauthorized || status == http.StatusForbidden {
-			return capabilityRefusal(fmt.Sprintf("the MCP server refused the stored credential (HTTP %d); the call was not sent", status))
+			refusal := capabilityRefusal(fmt.Sprintf("the MCP server refused %s (HTTP %d); the call was not sent", target.credential(), status))
+			if status == http.StatusUnauthorized {
+				return errors.Join(refusal, errServerUnauthorized)
+			}
+			return refusal
 		}
 		return capabilityRefusal("could not connect to the MCP server; the call was not sent")
 	}
 	defer func() { _ = cs.Close() }()
 	return do(ctx, cs, transport)
 }
+
+// errServerUnauthorized marks a 401: the credential was refused and the
+// server did nothing.
+var errServerUnauthorized = errors.New("the MCP server answered 401")
 
 type connectionLease struct {
 	id       string
@@ -136,9 +167,14 @@ type connectionLease struct {
 }
 
 // admit takes the integration's limits, cooldown and circuit breaker for one
-// session. A lease with an ID must be released even with an error.
-func (a *AgentConnections) admit(ctx context.Context, i Integration) (connectionLease, error) {
-	h := a.handler
+// session. A lease with an ID must be released even with an error. A
+// provider's calls have no integration to admit them: the run's tool-call
+// budget and the provider's own limits bound them.
+func (a *AgentConnections) admit(ctx context.Context, target connectionTarget) (connectionLease, error) {
+	if target.grant != nil {
+		return connectionLease{deadline: time.Now().Add(api.TenantConnectionCallTimeoutSec * time.Second)}, nil
+	}
+	h, i := a.handler, target.integration
 	d, err := h.Backend.Admit(ctx, AdmissionSpec{IntegrationID: i.ID, AgentRun: true,
 		RatePerSecond: i.RatePerSecond, Burst: i.Burst, MaxInFlight: i.MaxInFlight, DailyRequestLimit: i.DailyRequestLimit,
 		LeaseTTL: i.RequestTimeout, PolicyRevision: i.PolicyRevision,
@@ -256,7 +292,7 @@ func (t *connectionTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	if req.URL.String() != t.target.endpoint {
 		return nil, errors.New("a connection reaches only its own MCP endpoint")
 	}
-	if !t.target.integration.AllowsRequest(req.Method, req.URL.EscapedPath()) {
+	if !t.target.allows(req.Method, req.URL.EscapedPath()) {
 		// The client may end a session with DELETE. A server need not
 		// support that, and an integration need not allow it.
 		if req.Body != nil {
@@ -267,9 +303,13 @@ func (t *connectionTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	}
 	req = req.Clone(req.Context())
 	req.Header.Set("Authorization", t.target.authorization)
-	req.Header.Set(api.AgentConnectionRunHeader, t.run.RunID)
+	req.Header.Del(api.AgentConnectionRunHeader)
 	req.Header.Del(api.AgentConnectionTenantHeader)
-	if t.run.TenantID != "" {
+	// Only the seller's own server learns whose run it is.
+	if t.target.grant == nil {
+		req.Header.Set(api.AgentConnectionRunHeader, t.run.RunID)
+	}
+	if t.target.grant == nil && t.run.TenantID != "" {
 		req.Header.Set(api.AgentConnectionTenantHeader, t.run.TenantID)
 	}
 	exchange := &connectionExchange{sent: true}

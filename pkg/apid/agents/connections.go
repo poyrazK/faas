@@ -9,6 +9,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/outbound/routepolicy"
+	"github.com/onebox-faas/faas/pkg/tenantoauth"
 )
 
 var (
@@ -53,20 +54,16 @@ func validConnections(in *api.AgentCapabilityData) (*api.AgentCapabilityData, *a
 }
 
 func validConnection(field string, c api.AgentConnection) (api.AgentConnection, *api.Problem) {
-	id, err := uuid.Parse(c.Integration)
+	out, problem := validConnectionServer(field, c)
+	if problem != nil {
+		return c, problem
+	}
 	switch {
-	case c.Provider != "":
-		return c, api.ErrValidation(field + ".provider is not available yet; name an integration for your own MCP server")
-	case err != nil:
-		return c, api.ErrValidation(field + ".integration must be the ID of one of the account's outbound integrations")
-	case !strings.HasPrefix(c.Path, "/") || len(c.Path) > connectionPathMax || !routepolicy.CanonicalPath(c.Path):
-		return c, api.ErrValidation(field + ".path must be the MCP server's absolute path, such as /mcp, without a query")
 	case len(c.Tools) == 0:
 		return c, api.ErrValidation(field + ".tools must list the tools a run may call")
 	case len(c.Tools) > api.AgentPolicyConnectionToolsMax:
 		return c, api.ErrValidation(fmt.Sprintf("%s.tools has %d entries; at most %d are allowed", field, len(c.Tools), api.AgentPolicyConnectionToolsMax))
 	}
-	out := api.AgentConnection{Name: c.Name, Integration: id.String(), Path: c.Path, Trusted: c.Trusted}
 	seen := map[string]bool{}
 	for i, t := range c.Tools {
 		tool := fmt.Sprintf("%s.tools[%d]", field, i)
@@ -86,4 +83,29 @@ func validConnection(field string, c api.AgentConnection) (api.AgentConnection, 
 		out.Tools = append(out.Tools, t)
 	}
 	return out, nil
+}
+
+// validConnectionServer checks which server a connection names: a provider,
+// reached with what the run's own tenant connected, or the seller's own.
+func validConnectionServer(field string, c api.AgentConnection) (api.AgentConnection, *api.Problem) {
+	if c.Provider != "" {
+		_, known := tenantoauth.ByID(c.Provider)
+		switch {
+		case !known:
+			return c, api.ErrValidation(field + ".provider must be one of: " + strings.Join(tenantoauth.IDs(), ", "))
+		case c.Integration != "" || c.Path != "":
+			return c, api.ErrValidation(field + " names a provider, so it takes no integration and no path")
+		case c.Trusted:
+			return c, api.ErrValidation(field + ".trusted is only for your own MCP server; other people write what a provider returns")
+		}
+		return api.AgentConnection{Name: c.Name, Provider: c.Provider}, nil
+	}
+	id, err := uuid.Parse(c.Integration)
+	switch {
+	case err != nil:
+		return c, api.ErrValidation(field + ".integration must be the ID of one of the account's outbound integrations")
+	case !strings.HasPrefix(c.Path, "/") || len(c.Path) > connectionPathMax || !routepolicy.CanonicalPath(c.Path):
+		return c, api.ErrValidation(field + ".path must be the MCP server's absolute path, such as /mcp, without a query")
+	}
+	return api.AgentConnection{Name: c.Name, Integration: id.String(), Path: c.Path, Trusted: c.Trusted}, nil
 }
