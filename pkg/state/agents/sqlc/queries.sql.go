@@ -2976,6 +2976,24 @@ func (q *Queries) CountAccountSandboxTCPPublicPorts(ctx context.Context, db DBTX
 	return column_1, err
 }
 
+const countActiveAccountSandboxDesktopRuns = `-- name: CountActiveAccountSandboxDesktopRuns :one
+SELECT count(*)::integer FROM sandbox_desktop_runs r
+ JOIN sandbox_sessions sb ON sb.id = r.session_id
+ WHERE r.account_id = $1::text::uuid
+ AND r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
+ AND sb.state NOT IN ('closed', 'expired', 'failed')
+`
+
+// The account's active runs across its live sessions (amendment 4), counted
+// under LockAccountAgents. A run of an ended session holds no slot while it
+// waits for outboundd's sweep to fail it.
+func (q *Queries) CountActiveAccountSandboxDesktopRuns(ctx context.Context, db DBTX, accountID string) (int32, error) {
+	row := db.QueryRow(ctx, countActiveAccountSandboxDesktopRuns, accountID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countActiveAgents = `-- name: CountActiveAgents :one
 SELECT count(*)::integer FROM agents WHERE account_id=$1::text::uuid AND state='active'
 `
