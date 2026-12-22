@@ -24280,7 +24280,9 @@ const (
 	AIDevelopmentMaxOutputTokens      = 1024
 	AIDevelopmentPilotMaxRequestBytes = 4 << 10
 	AIDevelopmentPilotMaxOutputTokens = 256
-	// Task canaries: logical calls per task, and an outcome report's size.
+	// Task canaries: launches per app in any 30 days, logical calls per
+	// task, and an outcome report's size.
+	AITaskRolloutsPerApp  = 20
 	AITaskMaxCallsPerTask = 64
 	AITaskOutcomeMaxBytes = 1024
 )
