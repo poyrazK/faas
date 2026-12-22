@@ -1,6 +1,6 @@
 # ADR-20261027090017 · Tenant connections: per-tenant OAuth for agents, held by the platform
 
-- **Status:** proposed (owner decision D19, 2026-10-19).
+- **Status:** proposed (owner decision D19, 2026-10-19). Amendment 1 (2026-12-22, proposed): the owner's choices for the first version, and its slices.
 - **Date:** 2026-10-19
 - **Builds on:**
   - ADR-20261027090016 (capability gateway);
@@ -116,3 +116,111 @@ All steps stay on local branches, behind the internal `agents` capability.
 1. Gregale-owned OAuth clients for long-tail providers, and who carries their verification.
 2. Whether connections may be shared across tenants of one seller (an org-wide Slack bot, for example) or stay strictly per tenant (proposed).
 3. Token-encryption keys per account instead of the fleet recipient.
+
+## Amendment 1 · The first version (2026-12-22, proposed)
+
+### Owner decisions (2026-12-22)
+
+1. The first version covers both a seller's own MCP servers and per-customer sign-in, released together.
+2. A run reaches a provider through **the provider's own MCP server**. Tool packs and the authenticated passthrough of §4 are deferred.
+3. A connection tool that can write **waits for approval** unless the agent version allows it. A tool counts as writing until the seller marks it read-only.
+4. The first providers are GitHub, Slack, Google Drive and Gmail, Linear and Notion. This replaces the list in §5.
+
+### What exists, and why this is separate
+
+| | Holds | Used by |
+|---|---|---|
+| Read-only MCP connections (ADR-20261215193000) | An outbound integration's sealed key | Stateless agents, through Runs |
+| Tool OAuth connections (ADR-20261113220000, ADR-20261113230000, ADR-20261215203446) | One OAuth grant of the account owner, bound to one app, held by apid | Stateless agents; the owner approves every call |
+| Tenant connections (this ADR) | One OAuth grant per platform tenant, held by outboundd | Hosted agent runs, through the capability gateway |
+
+Neither existing kind records a tenant. The second supports only public clients in its guided flow, binds one app and is immutable by design. Tenant connections therefore get their own tables. They keep that ADR's exchange rules: a lease before every exchange, and no replay of a refresh whose outcome is unknown.
+
+`/v1/agent-connections` already means the agents connected to an account, so the API is `/v1/tenant-connections` and `/v1/oauth-clients`.
+
+### Naming connections in a policy
+
+`capability_policy.data`, reserved until now, takes `connections`:
+
+```json
+{"data": {"connections": [
+  {"name": "github", "provider": "github",
+   "tools": [{"name": "get_issue", "read_only": true},
+             {"name": "create_issue"},
+             {"name": "add_issue_comment", "mode": "allow"}]},
+  {"name": "billing", "integration": "<outbound integration ID>", "path": "/mcp",
+   "trusted": true, "tools": [{"name": "lookup_invoice", "read_only": true}]}
+]}}
+```
+
+- A connection names either a `provider`, which uses the connection of the run's own tenant, or an `integration`, the seller's own MCP server with the credential sealed under ADR-253.
+- Only listed tools are offered. The run sees each as `<connection>__<tool>`, at most 64 characters, which is what harnesses, approvals and decisions accept.
+- **Modes.** A `read_only` tool defaults to `allow`, any other tool to `approve`. An explicit `mode` wins. The server's own `readOnlyHint` never changes a mode: it is the server's claim, not the seller's.
+- **Taint.** A tool not marked `read_only` acts, so a tainted run's call to it follows `taint_mode` even when its mode is `allow`. Every result taints the run, unless the seller marked the connection `trusted`. Only an `integration` can be trusted: provider data is written by others. This answers open question 1 of ADR-20261027090016.
+- Calls count against `tool_calls` and are recorded like any gateway tool.
+- A run without a tenant, or whose tenant has no active connection, is not offered that provider's tools. A call made anyway says the customer has to connect.
+
+### Calling the server
+
+- outboundd is the MCP client. It speaks revision 2026-07-28 and the 2025 revisions, over JSON and event streams. It connects per call and refuses sampling, elicitation and redirects.
+- Providers are presets in code: MCP URL, authorization, token and revocation endpoints, and client authentication. A seller cannot point a provider's token at another host. An integration keeps its registered origin and the public-destination guard.
+- A server of the seller's receives `Gregale-Tenant` and `Gregale-Run`, set by outboundd from the run's lease, so it knows which customer a call is for. A run cannot set them.
+- Results obey the gateway's size limit. Exact echoes of the credential are removed.
+- **A lost reply is not retried.** The run is told the call may have happened. The one retry is after a 401, which the server answers before acting: refresh once, then call again.
+
+### Sign-in
+
+1. `POST /v1/tenant-connections` with tenant, provider, scopes and `return_url` returns a single-use URL, valid for 10 minutes. `return_url` must match an origin registered on the OAuth client.
+2. The URL opens a Gregale page that names the seller, the provider and the access asked for. It sets a `__Host-` cookie bound to this attempt, then sends the browser to the provider. The page is there so that a link forwarded to someone else does not silently connect that person's account.
+3. The callback is one fixed path on the API origin. It requires the state, the cookie and PKCE. apid seals the code and hands it over; it never exchanges it.
+4. outboundd takes the lease, exchanges the code, checks the granted scopes, and seals the tokens. The connection becomes `active` and the browser returns to `return_url`.
+
+This replaces the separate callback domain of §2. The callback serves no customer content, and a `__Host-` cookie cannot be set by another host.
+
+**States:** `pending`, `active`, `refreshing`, `reconnect_required`, `revoked`. An exchange or refresh that fails or whose outcome is unknown ends in `reconnect_required`, with a webhook to the seller. Suspending a tenant stops use at once. Deleting one revokes.
+
+### What each provider requires
+
+Read from the providers' documentation on 2026-12-22. No provider has been tested yet.
+
+| Provider | MCP server | OAuth client | Limits on the seller |
+|---|---|---|---|
+| GitHub | `api.githubcopilot.com/mcp/`; `/readonly` variants | The seller's GitHub App or OAuth App, with a secret; no dynamic registration | A customer's organization may have to approve the app |
+| Slack | `mcp.slack.com/mcp` | The seller's Slack app, with a secret | **Only Marketplace apps and internal apps may connect; unlisted apps cannot** |
+| Google | `drivemcp.googleapis.com/mcp/v1`, `gmailmcp.googleapis.com/mcp/v1` | The seller's Google client, with a secret | The seller configures the consent screen; confirm the verification needed for Gmail and Drive scopes |
+| Linear | `mcp.linear.app/mcp`; `/readonly` variant | An existing Linear OAuth app's token is accepted | None found |
+| Notion | `mcp.notion.com/mcp` | Registered with Notion's MCP issuer, dynamically or by a metadata document | None found |
+
+For Slack, a seller with many customers needs a Marketplace listing, or each customer creates an internal app and its client is stored for that tenant. `oauth_clients` therefore has an optional tenant.
+
+### Limits
+
+Those of §7, and:
+
+| Name | Value |
+|---|---|
+| `AgentPolicyConnectionsMax` | 8 per version |
+| `AgentPolicyConnectionToolsMax` | 32 per connection |
+| `TenantConnectionStartTTLSec` | 600 |
+| `TenantConnectionCallTimeoutSec` | 60 |
+
+### Slices
+
+The release is one; the pull requests are not. Everything stays behind the internal `agents` capability and `FAAS_OUTBOUND_AGENT_CONNECTIONS`, off by default.
+
+1. **Own MCP servers.** The policy, the MCP client, modes, taint and approvals, using an integration's sealed credential.
+2. **OAuth clients and sign-in.** Tables, sealing, the connect page and callback, the exchange in outboundd. Linear first, as the least restricted.
+3. **Lifecycle.** Refresh, revocation, tenant suspension and deletion, webhooks, CLI.
+4. **Providers.** GitHub, Notion, Google, then Slack, each with a live check before its preset is enabled.
+5. **Release evidence.** A journey with a fixture MCP server and a fixture OAuth provider, metal acceptance, documentation.
+
+### Limitations
+
+- A tool is known by its name. If a server changes what a tool does, its mode stays. Approvals show the actual arguments.
+- Approval controls what is sent, not what the provider then does with it.
+- An allowed read-only tool can still carry data out in its arguments.
+
+### Open questions
+
+1. Whether a seller with many customers will list a Slack app, or have each customer create one. This decides how much work Slack is in slice 4.
+2. Whether one connection may serve several tenants (§ Open questions 2). This version keeps connections strictly per tenant.
