@@ -578,6 +578,10 @@ const (
 	// Redis caches (their apps) than api.RedisCachesMax (ADR-20261116192126
 	// amendment 4).
 	QuotaErrorKindRedisCaches QuotaErrorKind = "redis_caches"
+	// QuotaErrorKindAuthApps counts Gregale Auth apps against
+	// api.ExemptAuthAppsPerAccount (ADR-20261206194000). Creation never
+	// reports it: an Auth app past the allowance is created as a plain app.
+	QuotaErrorKindAuthApps QuotaErrorKind = "auth_apps"
 	// QuotaErrorKindConsumerCredentialFields trips when an app would declare
 	// more than api.ConsumerCredentialFieldsMax consumer credential fields
 	// (ADR-20261206150000).
@@ -1644,6 +1648,8 @@ type Store interface {
 	// "non-revoked" filter matches the partial index
 	// api_keys_active_grace_idx; the query is O(1) per
 	// account in the common case. Returns 0 on a fresh account.
+	// Keys bound to an organization that owns its resources are left
+	// out: that organization's plan caps them.
 	//
 	// Issue #189 / IAM-5.
 	CountAPIKeys(ctx context.Context, accountID string) (int, error)

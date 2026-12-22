@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+# forwardd (connection-survival ADR §1). A missing file means these defaults
+# without metrics.
+socket_path = "{{ forwardd_socket_path }}"
+registry_root = "{{ forwardd_registry_root }}"
+metrics_addr = "{{ forwardd_metrics_addr }}"
+{% if forwardd_overlay_enabled | bool %}
+# Overlay listener with mTLS (slice 6); forwardd reloads the leaf on SIGHUP.
+listen_addr = "{{ forwardd_overlay_listen_addr }}"
+tls_cert_path = "{{ forwardd_tls_dir }}/server.crt"
+tls_key_path = "{{ forwardd_tls_dir }}/server.key"
+tls_ca_path = "{{ forwardd_tls_ca_path }}"
+{% endif %}

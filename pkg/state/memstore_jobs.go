@@ -812,6 +812,9 @@ func (m *MemStore) JobRunCreate(_ context.Context, jobID, accountID, triggerKind
 		(job.ImageMaterializationStatus != "ready" || job.ImageStorageKey != opts.ExpectedImageStorageKey) {
 		return JobRun{}, nil, ErrConflict
 	}
+	if opts.HostedPin != nil && !opts.HostedPin.matches(m.apps[opts.HostedPin.AppID], job) {
+		return JobRun{}, nil, ErrConflict
+	}
 	if len(envOverrides) == 0 {
 		envOverrides = json.RawMessage("{}")
 	}
@@ -935,6 +938,21 @@ func (m *MemStore) JobRunCreate(_ context.Context, jobID, accountID, triggerKind
 	if opts.FailureRules != nil {
 		run.FailureRules = workpolicy.Clone(opts.FailureRules)
 	}
+	if pin := opts.HostedPin; pin != nil && pin.Approval != nil {
+		want := *pin.Approval
+		binding, valid := hostedJobApprovalBinding(jobID, accountID, want)
+		scope, scoped := hostedWriteScope(want, pin.AppID, HostedApprovalJobRun)
+		if !valid || !scoped {
+			return JobRun{}, nil, ErrInvalidArgument
+		}
+		a := m.agentApprovals[want.ID]
+		now := time.Now()
+		if !validHostedProductionDecision(a, want, binding) || !now.Before(a.ExpiresAt) || !m.liveHostedApprovalKeyLocked(a, now) || !scope.liveCallbackLocked(m, now) {
+			return JobRun{}, nil, ErrNotFound
+		}
+		a.Status, a.ConsumedAt = api.AgentApprovalConsumed, now
+		m.agentApprovals[a.ID] = a
+	}
 	m.putJobRunLocked(run.ID, run)
 
 	// Fan out the task rows.
@@ -1054,6 +1072,13 @@ func (m *MemStore) JobRunReplayFailed(_ context.Context, sourceRunID, accountID 
 		fanned = append(fanned, created)
 		tasks[i] = created
 	}
+	sourceIndexes := make([]int, len(failed))
+	for i, task := range failed {
+		sourceIndexes[i] = task.TaskIndex
+	}
+	if err := m.replayJobPrefixRunLocked(sourceRunID, run.ID, sourceIndexes, now); err != nil {
+		return JobRun{}, nil, err
+	}
 	m.putJobRunLocked(run.ID, run)
 	m.jobTasks[run.ID] = tasks
 	return run, fanned, nil
@@ -1100,7 +1125,9 @@ func (m *MemStore) JobRunCreateScheduledOccurrence(_ context.Context, jobID, sch
 	deadline := policy.Deadline(scheduledFor)
 	status, reason, blocker := "queued", "", ""
 	if options.Disposition != "" {
-		if options.Disposition != "coalesced" && options.Disposition != "missed_deadline" {
+		// skipped_overlap is decided by the caller for prefix jobs, whose
+		// listings the store's overlap check cannot see (ADR-20261211103408).
+		if options.Disposition != "coalesced" && options.Disposition != "missed_deadline" && options.Disposition != "skipped_overlap" {
 			return JobRun{}, false, ErrInvalidArgument
 		}
 		status, reason = options.Disposition, options.Reason
@@ -2085,6 +2112,42 @@ func (m *MemStore) JobTaskCancel(_ context.Context, runID string, taskIndex int)
 	tasks[taskIndex] = t
 	m.jobTasks[runID] = tasks
 	return m.syncOperationJobLocked(runID)
+}
+
+// JobTaskListClaimedLive mirrors PgStore.JobTaskListClaimedLive.
+func (m *MemStore) JobTaskListClaimedLive(_ context.Context, limit int) ([]JobTask, error) {
+	if limit <= 0 {
+		limit = 64
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now().UTC()
+	var out []JobTask
+	for _, tasks := range m.jobTasks {
+		for _, t := range tasks {
+			if t.Status != "claimed" || t.LeaseToken == nil || t.InstanceID == nil || t.LeaseExpiresAt == nil || t.LeaseExpiresAt.Before(now) {
+				continue
+			}
+			out = append(out, t)
+		}
+	}
+	sort.Slice(out, func(i, k int) bool {
+		a, b := out[i], out[k]
+		if (a.StartedAt == nil) != (b.StartedAt == nil) {
+			return a.StartedAt != nil
+		}
+		if a.StartedAt != nil && !a.StartedAt.Equal(*b.StartedAt) {
+			return a.StartedAt.Before(*b.StartedAt)
+		}
+		if a.RunID != b.RunID {
+			return a.RunID < b.RunID
+		}
+		return a.TaskIndex < b.TaskIndex
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 // JobTaskFindStuck returns claimed tasks whose lease_expires_at is

@@ -8,6 +8,10 @@ import type { PreviewBrowserRequirement } from './PreviewBrowserRequirement.js';
  * Partial replacement for a project's GitHub deployment policy.
  */
 export type GitHubDeploymentPolicyPatch = {
+  /**
+   * Set or clear this app's exact-release native check requirement.
+   */
+  native_preview_required?: boolean;
   ci_gate?: GitHubCIGate;
   root_dir?: string;
   ignored_paths?: Array<string>;

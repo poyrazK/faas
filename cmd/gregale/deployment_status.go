@@ -4,7 +4,7 @@ import "github.com/onebox-faas/faas/pkg/api"
 
 func isTerminalDeploymentStatus(status string) bool {
 	switch status {
-	case statusLive, deploymentStatusFailed, deploymentStatusCancelled, deploymentStatusSuperseded:
+	case statusLive, deploymentStatusFailed, deploymentStatusCancelled, deploymentStatusSuperseded, deploymentStatusBuilt:
 		return true
 	default:
 		return false

@@ -59,6 +59,9 @@ func (s *server) flagExperimentMetricFrom(req api.FlagExperimentCreateRequest, a
 	if err := flags.ValidateMetricDefinition(m.kind, m.def, insights.ValidPropertyKey); err != nil {
 		return m, invalid(err.Error())
 	}
+	if m.kind == flags.ExperimentMetricAICost {
+		return s.flagExperimentAICostMetric(m, acct)
+	}
 	if !flags.AnalyticsMetric(m.kind) {
 		if !flags.ValidEventName(m.event) {
 			return m, invalid("metric_event is a conversion event name: ^[a-z][a-z0-9_.-]{0,63}$")
@@ -77,6 +80,21 @@ func (s *server) flagExperimentMetricFrom(req api.FlagExperimentCreateRequest, a
 	} else {
 		m.event = m.def.Return.Event
 	}
+	return m, nil
+}
+
+// flagExperimentAICostMetric validates an ai_cost metric: it reads no
+// event and ships dark behind its platform flag (ADR-20261215190241 §4, §6).
+func (s *server) flagExperimentAICostMetric(m flagExperimentMetric, acct state.Account) (flagExperimentMetric, *api.Problem) {
+	switch {
+	case !s.platformFlagEnabled(platformflags.FlagExperimentAICost, acct):
+		return m, api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Invalid experiment",
+			"metric_kind ai_cost is not available to this account yet")
+	case m.event != "":
+		return m, api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Invalid experiment",
+			"ai_cost metrics take no metric_event: they read the AI gateway use of exposed customers")
+	}
+	m.event = flags.ExperimentMetricAICostEvent
 	return m, nil
 }
 
@@ -113,7 +131,8 @@ func loadFlagExperimentCuped(ctx context.Context, store state.FlagExperimentStor
 		return flagExperimentCupedInput{reason: flags.CupedOff}, nil
 	case !cupedSupported(x):
 		return flagExperimentCupedInput{reason: flags.CupedUnsupported}, nil
-	case !analyticsOn:
+	case !analyticsOn && x.MetricKind != flags.ExperimentMetricAICost:
+		// ai_cost reads its pre-period from AI usage, not analytics.
 		return flagExperimentCupedInput{reason: flags.CupedNoData}, nil
 	}
 	arms, pending, err := as.FlagExperimentCupedArms(ctx, x, api.FlagExperimentMinUnitsPerArm)
@@ -203,8 +222,15 @@ func (r *flagExperimentReconciler) fillPreValues(ctx context.Context, as state.F
 	return nil
 }
 
-// cohortRefreshBatch bounds the cohorts one pass recomputes.
-const cohortRefreshBatch = 20
+// cohortRefreshBatch bounds the cohorts one pass claims and recomputes,
+// so a pass stays short and a requested refresh waits at most for the
+// pass in progress: requested and new cohorts are claimed first.
+const cohortRefreshBatch = 5
+
+// cohortRefreshLease is how long a claim holds: every cohort of a batch
+// at its query timeout, plus slack. A replica that dies mid-pass releases
+// its cohorts when the lease lapses.
+const cohortRefreshLease = cohortRefreshBatch*api.AnalyticsQueryTimeout + time.Minute
 
 // refreshCohorts recomputes cohorts whose refresh was requested or is an
 // hour old (ADR 20261119102741 §3). A cohort of an account without product
@@ -215,9 +241,9 @@ func (r *flagExperimentReconciler) refreshCohorts(ctx context.Context, now time.
 	if !ok || !ok2 {
 		return
 	}
-	due, err := cohorts.DueAnalyticsCohorts(ctx, now.Add(-api.AnalyticsCohortRefreshInterval), cohortRefreshBatch)
+	due, err := cohorts.ClaimAnalyticsCohorts(ctx, now, now.Add(-api.AnalyticsCohortRefreshInterval), cohortRefreshLease, cohortRefreshBatch)
 	if err != nil {
-		r.warn(ctx, "analytics cohorts: list due failed", err)
+		r.warn(ctx, "analytics cohorts: claim due failed", err)
 		return
 	}
 	for _, c := range due {
@@ -247,6 +273,15 @@ func (r *flagExperimentReconciler) refreshCohorts(ctx context.Context, now time.
 
 // analyticsSteps runs the analytics parts of a pass for an experiment.
 func (r *flagExperimentReconciler) analyticsSteps(ctx context.Context, x state.FlagExperiment, now time.Time) error {
+	if x.MetricKind == flags.ExperimentMetricAICost {
+		// The pre-period is AI usage, kept whatever the analytics plan.
+		spend, ok := r.store.(state.FlagExperimentSpendStore)
+		if !ok || !x.Cuped {
+			return nil
+		}
+		_, err := spend.FillFlagExperimentAICostPreValues(ctx, x, api.ExperimentCupedPreDays, api.ExperimentAnalyticsUnitsPerPass)
+		return err
+	}
 	as, ok := r.store.(state.FlagExperimentAnalyticsStore)
 	if !ok || !r.server.productAnalyticsOn(x.AccountID, x.Plan) {
 		return nil

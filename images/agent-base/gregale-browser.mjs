@@ -59,6 +59,16 @@
 //                                            browser downloaded since the
 //                                            last report (ADR-20261201180101)
 //
+//   gregale-browser act <kind> ... --selector-b64 B64
+//                                            name an element action's
+//                                            element by CSS selector, not
+//                                            --ref; click takes --button
+//                                            left|middle|right and --clicks
+//                                            1-3; drag takes --to-ref or
+//                                            --to-selector-b64; check takes
+//                                            --checked true|false; wait
+//                                            --for selector|network_idle
+//                                            (ADR-20261211201414)
 //   gregale-browser act <kind> ... [--dialog accept|dismiss]
 //                       [--dialog-text-b64 B64]
 //                                            answer the tab's open dialog,
@@ -76,6 +86,7 @@
 //                                            HAR (ADR-20261206083500 §4)
 //
 //   gregale-browser act storage_state_import --path P [--remove]
+//   gregale-browser act request_rules --get | --revision N --rules-b64 B [--resync]
 //   gregale-browser act storage_state_export [--path P]
 //                                            load a Playwright storageState
 //                                            file into the default context,
@@ -86,6 +97,13 @@
 //                                            in /workspace with Playwright's
 //                                            page.pdf() options in snake
 //                                            case (ADR-20261208072512 §2)
+//   gregale-browser act extract [--selector-b64 B64]
+//                                            print the active tab, or the
+//                                            elements a selector matches, as
+//                                            {url, title, text, truncated}
+//                                            in compact Markdown for an
+//                                            extraction (ADR-20261210083758
+//                                            §2); no model is called here
 //   gregale-browser act <kind> ... --screenshot PATH --full-page
 //                                            the screenshot is the whole
 //                                            page (ADR-20261208072512 §1)
@@ -101,6 +119,8 @@
 // (ADR-20261206083500 §3). GREGALE_BROWSER_DIALOGS (accept, dismiss or
 // leave; auto when unset) is how start answers the pages' JavaScript
 // dialogs (ADR-20261206152828 §2).
+// GREGALE_BROWSER_REQUEST_RULES_B64 (a JSON list, base64) is the session's
+// request rules from its first page (ADR-20261214102716 §3).
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { execFileSync, spawn } from 'node:child_process';
@@ -383,17 +403,16 @@ export function userAgentMetadata(ua, desktopUA) {
   };
 }
 
-// screenshotParams are Page.captureScreenshot's for a page whose viewport
-// is view: a high-density device is captured at one image pixel per CSS
-// pixel, so a phone's screenshot stays the size of its viewport rather than
-// three times it, and within the action's size cap.
-export function screenshotParams(view) {
-  const params = { format: 'jpeg', quality: 70 };
-  if (view && view.dpr > 1 && view.width > 0 && view.height > 0) {
-    params.clip = { x: view.x, y: view.y, width: view.width, height: view.height, scale: 1 / view.dpr };
-  }
-  return params;
-}
+// VIEWPORT_SCREENSHOT is Page.captureScreenshot's for the viewport: no clip
+// and no scale. The session's device metrics are set by watchLocale's
+// DevTools session, not by the action's, and the action's sees the page at
+// one image pixel per CSS pixel whatever the device's density: an iPhone's
+// viewport comes back 393x852. A clip must stay out: Chromium captures a
+// clip under the capturing session's own device metrics and then restores
+// them, and the action's session has none, so the capture came back a third
+// of the size (131x284) and left the page without its device metrics
+// (devicePixelRatio 1) until the next navigation.
+export const VIEWPORT_SCREENSHOT = Object.freeze({ format: 'jpeg', quality: 70 });
 
 // writeScreenshot writes a Page.captureScreenshot answer's JPEG to path and
 // answers the snapshot's screenshot fields.
@@ -413,8 +432,8 @@ export const SCREENSHOT_MAX_BYTES = 1 << 20;
 export const FULL_PAGE_QUALITIES = [70, 55, 40];
 
 // fullPageParams are Page.captureScreenshot's for the whole of a page whose
-// content is size CSS pixels, at quality, one image pixel per CSS pixel as
-// screenshotParams; clipped says whether a side was cut. Chromium renders
+// content is size CSS pixels, at quality, one image pixel per CSS pixel;
+// clipped says whether a side was cut. Chromium renders
 // the clip at device pixels before scaling it down, so a side is at most
 // max device pixels: max / dpr CSS pixels on a high-DPR device.
 export function fullPageParams(size, dpr, quality, max = FULL_PAGE_MAX_PX) {
@@ -430,10 +449,37 @@ export function fullPageParams(size, dpr, quality, max = FULL_PAGE_MAX_PX) {
   };
 }
 
+// deviceShots captures a page on the DevTools session that set its device
+// metrics: watchLocale puts each such page in, by target ID, and act asks
+// for it over the capture socket. Only there does a clip keep the metrics.
+export function deviceShots() {
+  const pages = new Map();
+  return {
+    attach: (tab, capture) => pages.set(tab, capture),
+    detach: (tab) => pages.delete(tab),
+    // capture answers the JPEG as base64, or null for a page that has no
+    // device metrics of the session's.
+    capture: async (tab, params) => (pages.has(tab) ? (await pages.get(tab)(params)).data : null),
+  };
+}
+
+// captureClip captures params, which hold a clip, of the tab: on its device
+// session when it has one, whatever its density, else on cdp, where the page
+// is already at one image pixel per CSS pixel and the clip is not scaled. A
+// start that does not answer leaves the capture to cdp too: the action has
+// run by now, and its result must not be lost to its screenshot.
+async function captureClip(cdp, tab, params) {
+  const { data } = await captureWrite('/device-screenshot', { tab, params }).catch(() => ({}));
+  if (data) {
+    return { data };
+  }
+  return cdp.send('Page.captureScreenshot', { ...params, clip: { ...params.clip, scale: 1 } });
+}
+
 // fullPageScreenshot captures the whole page on cdp into path, lowering the
 // JPEG quality until it fits, and answers the snapshot's screenshot fields:
 // screenshot_too_large (and no file) when it never does.
-async function fullPageScreenshot(cdp, view, path) {
+async function fullPageScreenshot(cdp, tab, view, path) {
   const metrics = await cdp.send('Page.getLayoutMetrics');
   const size = metrics.cssContentSize || metrics.contentSize;
   const out = {};
@@ -442,7 +488,7 @@ async function fullPageScreenshot(cdp, view, path) {
     if (clipped) {
       out.screenshot_clipped = true;
     }
-    const shot = await cdp.send('Page.captureScreenshot', params);
+    const shot = await captureClip(cdp, tab, params);
     if (Buffer.byteLength(shot.data, 'base64') <= SCREENSHOT_MAX_BYTES) {
       return { ...out, ...writeScreenshot(path, shot) };
     }
@@ -554,7 +600,8 @@ const localeWatch = {
 // granted to every origin: the page still asks for it. It also feeds every
 // page's network and console events, in every context, into capture
 // (ADR-20261206083500 §1), with a page's iframes and dedicated workers.
-async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture = captureStore(), dialogs = dialogStore()) {
+export async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture = captureStore(), dialogs = dialogStore(), rules = requestRuleStore(),
+  shots = deviceShots()) {
   const desktopUA = settings.userAgent ? chromiumUserAgent(chromiumPath()) : '';
   const ua = settings.userAgent ? deviceUserAgent(settings.userAgent, desktopUA) : '';
   const commands = localePageCommands({ ...settings, userAgent: ua, userAgentMetadata: ua ? userAgentMetadata(ua, desktopUA) : null });
@@ -571,7 +618,9 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
       const clientPage = new Map();
       const roots = new Set();
       dialogs.reset();
+      rules.reset();
       watchCapture(cdp, tabOf, capture);
+      watchRequestRules(cdp, rules, capture);
       watchDialogs(cdp, tabOf, dialogs, (s) => clientPage.get(s) || false);
       cdp.on('Page.frameNavigated', ({ frame }, s) => {
         if (s && !clientPage.get(s) && frame && !frame.parentId) {
@@ -594,7 +643,8 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
             run();
             return;
           }
-          const child = capturePageCommands(type, capture.bodies, capture.bodiesMax);
+          const child = [...capturePageCommands(type, capture.bodies, capture.bodiesMax), ...rules.pageCommands()];
+          rules.attach(sessionId, (m, p, s) => cdp.send(m, p, s));
           withinMs(apply(type === 'iframe' ? [...child, DIALOG_PAGE_COMMAND] : child, sessionId), 5_000).finally(run);
           return;
         }
@@ -604,6 +654,7 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
         }
         tabOf.set(sessionId, targetInfo.targetId);
         roots.add(sessionId);
+        rules.attach(sessionId, (m, p, s) => cdp.send(m, p, s));
         // Target.getBrowserContexts lists the contexts clients created, not
         // the default one.
         const own = cdp.send('Target.getBrowserContexts')
@@ -611,20 +662,25 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
           .then((created) => {
             const owns = localeOwnsPage(targetInfo, created);
             clientPage.set(sessionId, !owns);
+            if (owns && settings.viewport) {
+              shots.attach(targetInfo.targetId, (params) => cdp.send('Page.captureScreenshot', params, sessionId));
+            }
             return owns ? commands : [];
           });
         // The page runs once its overrides, capture and dialog watch are
         // applied, or after 5 s if one never answers, so no page stays
         // paused for good.
-        withinMs(own.then((list) => apply([...capturePageCommands(type, capture.bodies, capture.bodiesMax), DIALOG_PAGE_COMMAND, ...list],
+        withinMs(own.then((list) => apply([...capturePageCommands(type, capture.bodies, capture.bodiesMax), ...rules.pageCommands(), DIALOG_PAGE_COMMAND, ...list],
           sessionId)), 5_000).finally(run);
       });
       cdp.on('Target.detachedFromTarget', ({ sessionId }) => {
         if (roots.delete(sessionId)) {
           dialogs.gone(tabOf.get(sessionId));
+          shots.detach(tabOf.get(sessionId));
         }
         tabOf.delete(sessionId);
         clientPage.delete(sessionId);
+        rules.detach(sessionId);
       });
       if (settings.geo) {
         await cdp.send('Browser.grantPermissions', { permissions: ['geolocation'] });
@@ -716,8 +772,11 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
       capture.console(e.tab, { time: Date.now(), level: 'info', source: 'dialog', text: dialogText(e), url: e.url, line: 0 });
       recordEvent('dialog', { type: e.type, answer: e.answer, by: e.by });
     } });
-  captureServer(capture, captureSocket(), undefined, dialogs);
-  watchLocale(CDP_PORT, localeSettings(), capture, dialogs).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
+  const rules = requestRuleStore({ ...requestRulesFromEnv(), dir: stateDir(),
+    warn: (text) => capture.console('', { time: Date.now(), level: 'warning', source: 'request_rule', text, url: '', line: 0 }) });
+  const shots = deviceShots();
+  captureServer(capture, captureSocket(), undefined, dialogs, rules, undefined, shots);
+  watchLocale(CDP_PORT, localeSettings(), capture, dialogs, rules, shots).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
   // The relay is what the ready check polls: a session is ready once its
   // pages get its location.
   await withinMs(localeWatch.attached(), 10_000);
@@ -977,20 +1036,31 @@ async function fetchMain(argv) {
     chromium.kill('SIGKILL');
     rmSync(profileDir(), { recursive: true, force: true });
   }
-  process.exit(code);
+  exitAfterFlush(code);
 }
 
 // ACT_KINDS are the actions act takes (ADR-20261117065818 §1); ACT_KEYS the
 // keys press may press, with their CDP key event fields.
 export const ACT_KINDS = ['navigate', 'click', 'type', 'press', 'scroll', 'back', 'snapshot',
-  'select', 'hover', 'wait', 'upload', 'tab_open', 'tab_switch', 'tab_close', 'mcp'];
+  'select', 'hover', 'wait', 'upload', 'tab_open', 'tab_switch', 'tab_close', 'mcp', 'drag', 'check'];
 // MCP_TOOLS are the Playwright MCP tools act mcp calls (ADR-20261202083459
 // §4), as api.SandboxBrowserMCPTools lists them; vmmd checked their
 // arguments.
 export const MCP_TOOLS = ['browser_navigate', 'browser_snapshot', 'browser_click', 'browser_type', 'browser_press_key',
-  'browser_select_option', 'browser_hover', 'browser_wait_for', 'browser_take_screenshot', 'browser_tabs', 'browser_file_upload'];
+  'browser_select_option', 'browser_hover', 'browser_wait_for', 'browser_take_screenshot', 'browser_tabs', 'browser_file_upload',
+  'browser_drag'];
 // WAIT_FOR are the conditions wait takes (ADR-20261128180713 §3).
-export const WAIT_FOR = ['text', 'ref_gone', 'url_contains', 'load', 'ms'];
+export const WAIT_FOR = ['text', 'ref_gone', 'url_contains', 'load', 'ms', 'selector', 'network_idle'];
+// ADR-20261211201414: a selector is at most SELECTOR_MAX_CHARS characters
+// (api.SandboxBrowserSelectorMaxChars), a click clicks at most CLICKS_MAX
+// times (api.SandboxBrowserClickCountMax), a drag moves in DRAG_STEPS steps
+// (api.SandboxBrowserDragSteps) and network_idle waits for NETWORK_IDLE_MS
+// with no request in flight (api.SandboxBrowserNetworkIdleMS).
+export const SELECTOR_MAX_CHARS = 500;
+export const CLICKS_MAX = 3;
+export const DRAG_STEPS = 10;
+export const NETWORK_IDLE_MS = 500;
+export const BUTTONS = ['left', 'middle', 'right'];
 // TABS_MAX is the most tabs a session keeps; a page's popups past it are
 // closed.
 export const TABS_MAX = 10;
@@ -1091,6 +1161,30 @@ export function actArgs(argv) {
       }
       continue;
     }
+    if (flag === '--selector-b64' || flag === '--to-selector-b64') {
+      // ADR-20261211201414 §1, §3: a CSS selector, base64 so it never reads
+      // as a flag.
+      const v = /^[A-Za-z0-9+/]*={0,2}$/.test(raw || '') ? Buffer.from(raw, 'base64').toString('utf8') : '';
+      if (v === '' || [...v].length > SELECTOR_MAX_CHARS || /[\u0000-\u001f\u007f]/.test(v)) {
+        throw new Error(`gregale-browser act: ${flag} is a selector of 1 to ${SELECTOR_MAX_CHARS} printable characters, base64`);
+      }
+      out[flag === '--selector-b64' ? 'selector' : 'toSelector'] = v;
+      continue;
+    }
+    if (flag === '--button') {
+      if (!BUTTONS.includes(raw)) {
+        throw new Error(`gregale-browser act: --button must be one of ${BUTTONS.join(', ')}`);
+      }
+      out.button = raw;
+      continue;
+    }
+    if (flag === '--checked') {
+      if (raw !== 'true' && raw !== 'false') {
+        throw new Error('gregale-browser act: --checked must be true or false');
+      }
+      out.checked = raw === 'true';
+      continue;
+    }
     if (flag === '--action-id') {
       // The action's ID, for the session recording's timeline only.
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw)) {
@@ -1113,21 +1207,33 @@ export function actArgs(argv) {
       out.ms = value;
     } else if (flag === '--tab') {
       out.tab = value;
+    } else if (flag === '--clicks') {
+      if (value > CLICKS_MAX) {
+        throw new Error(`gregale-browser act: --clicks is 1 to ${CLICKS_MAX}`);
+      }
+      out.clicks = value;
+    } else if (flag === '--to-ref') {
+      out.toRef = value;
     } else {
       throw new Error(`gregale-browser act: unknown flag ${flag}`);
     }
   }
   const url = () => out.value && /^https?:\/\//i.test(out.value);
+  // target: the element is a snapshot ref or a selector, never both
+  // (ADR-20261211201414 §1).
+  const target = () => !!(out.ref || out.selector) && !(out.ref && out.selector);
   const need = {
     navigate: url,
-    click: () => out.ref,
-    type: () => out.ref && out.value !== undefined,
+    click: target,
+    type: () => target() && out.value !== undefined,
     press: () => out.key,
     scroll: () => out.direction,
     back: () => true,
     snapshot: () => true,
-    select: () => out.ref && out.values.length > 0,
-    hover: () => out.ref,
+    select: () => target() && out.values.length > 0,
+    hover: target,
+    drag: () => target() && !!(out.toRef || out.toSelector) && !(out.toRef && out.toSelector),
+    check: () => target() && out.checked !== undefined,
     wait: () => {
       switch (out.waitFor) {
         case 'text':
@@ -1138,12 +1244,15 @@ export function actArgs(argv) {
         case 'ms':
           return out.ms && out.ms <= out.timeout * 1000;
         case 'load':
+        case 'network_idle':
           return true;
+        case 'selector':
+          return !!out.selector;
         default:
           return false;
       }
     },
-    upload: () => out.ref && out.values.length > 0 && out.values.every(uploadPath),
+    upload: () => target() && out.values.length > 0 && out.values.every(uploadPath),
     tab_open: url,
     tab_switch: () => out.tab,
     tab_close: () => out.tab,
@@ -1169,15 +1278,37 @@ export function actArgs(argv) {
   if (out.fullPage && (!out.screenshot || kind === 'mcp')) {
     throw new Error('gregale-browser act: --full-page goes with --screenshot, on a kind other than mcp');
   }
+  if ((out.button || out.clicks) && kind !== 'click') {
+    throw new Error('gregale-browser act: --button and --clicks go with click');
+  }
+  if ((out.toRef || out.toSelector) && kind !== 'drag') {
+    throw new Error('gregale-browser act: --to-ref and --to-selector-b64 go with drag');
+  }
+  if (out.checked !== undefined && kind !== 'check') {
+    throw new Error('gregale-browser act: --checked goes with check');
+  }
+  if (out.selector && !['click', 'hover', 'type', 'select', 'upload', 'drag', 'check'].includes(kind) &&
+    !(kind === 'wait' && out.waitFor === 'selector')) {
+    throw new Error('gregale-browser act: --selector-b64 goes with an element action or a wait for selector');
+  }
   if (out.dialog && kind === 'mcp') {
     throw new Error("gregale-browser act mcp: takes no --dialog; the session's dialog policy answers its dialogs");
   }
   if (!need[kind]()) {
-    throw new Error(`gregale-browser act ${kind}: missing its argument (navigate, tab_open: -- <url>; click, hover: --ref; ` +
-      'type: --ref and -- <text>; select: --ref and -- <values>; upload: --ref and -- <paths under /workspace>; press: --key; ' +
+    throw new Error(`gregale-browser act ${kind}: missing its argument (navigate, tab_open: -- <url>; click, hover: --ref or ` +
+      '--selector-b64; type: a target and -- <text>; select: a target and -- <values>; upload: a target and -- <paths under ' +
+      '/workspace>; drag: a target and --to-ref or --to-selector-b64; check: a target and --checked; press: --key; ' +
       'scroll: --direction; wait: --for and its value; tab_switch, tab_close: --tab; mcp: --tool and -- <JSON object>)');
   }
   return out;
+}
+
+// exitAfterFlush exits with code once stdout has handed the OS everything
+// written to it. process.exit drops what a pipe has not taken yet, so an
+// answer over the 64 KiB pipe buffer (a network page, a response body, an
+// extract page) reached vmmd cut short and apid dropped it as not JSON.
+export function exitAfterFlush(code) {
+  process.stdout.write('', () => process.exit(code));
 }
 
 // uploadPath reports whether p is a file upload may hand a page: a clean
@@ -1190,10 +1321,27 @@ export function uploadPath(p) {
 // SNAPSHOT is the page script that stamps refs on the visible interactive
 // elements and reads them with the page's text. Its arguments are numbers
 // act validated; nothing a caller typed is evaluated.
-export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX) {
+export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX, start = 1) {
   return `(() => {
-  const maxChars = ${Number(maxChars)}, limit = ${Number(limit)};
-  for (const el of document.querySelectorAll('[data-gregale-ref]')) el.removeAttribute('data-gregale-ref');
+  const maxChars = ${Number(maxChars)}, limit = ${Number(limit)}, start = ${Number(start)};
+  // A hosted checkout's card fields keep their values (ADR-20261128180713 §4).
+  const payHosts = ${PAYMENT_HOSTS()};
+  const payHost = (h) => payHosts.some((n) => h === n || h.endsWith('.' + n));
+  // The page and its rendered same-origin iframes, to FRAME_DEPTH: refs are
+  // stamped in each, and a frame's text follows the page's under its URL.
+  const docs = [];
+  const visit = (doc, depth) => {
+    docs.push(doc);
+    if (depth >= ${FRAME_DEPTH}) return;
+    for (const f of doc.querySelectorAll('iframe,frame')) {
+      let inner = null;
+      try { inner = f.contentDocument; } catch (e) { inner = null; }
+      const box = f.getBoundingClientRect();
+      if (inner && box.width > 0 && box.height > 0) visit(inner, depth + 1);
+    }
+  };
+  visit(document, 0);
+  for (const doc of docs) for (const el of doc.querySelectorAll('[data-gregale-ref]')) el.removeAttribute('data-gregale-ref');
   const sel = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[contenteditable=""],[contenteditable=true],' +
     '[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[role=switch],' +
     '[role=textbox],[role=combobox],[role=searchbox]';
@@ -1214,51 +1362,538 @@ export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX) {
   };
   const elements = [];
   let more = false;
-  for (const el of document.querySelectorAll(sel)) {
+  for (const el of docs.flatMap((doc) => Array.from(doc.querySelectorAll(sel)))) {
     const box = el.getBoundingClientRect();
-    const style = getComputedStyle(el);
+    const style = el.ownerDocument.defaultView.getComputedStyle(el);
     if (box.width === 0 || box.height === 0 || style.visibility === 'hidden' || style.display === 'none' || el.disabled) continue;
     if (elements.length >= limit) { more = true; break; }
-    const ref = elements.length + 1;
+    const ref = start + elements.length;
     el.setAttribute('data-gregale-ref', String(ref));
     const role = el.getAttribute('role') || roleOf(el);
     const label = el.labels && el.labels[0] ? el.labels[0].innerText : '';
     const name = clean(el.getAttribute('aria-label') || label || el.getAttribute('placeholder') || el.innerText ||
       (el.type === 'submit' || el.type === 'button' ? el.value : '') || el.getAttribute('title') || el.getAttribute('alt'));
     const e = { ref, role, name };
-    if ((role === 'textbox' || role === 'searchbox' || role === 'combobox') && el.type !== 'password' && 'value' in el) {
+    if ((role === 'textbox' || role === 'searchbox' || role === 'combobox') && el.type !== 'password' && 'value' in el &&
+      !(payHost(el.ownerDocument.location.hostname) && ${CARD_FIELD}(el))) {
       e.value = clean(el.value);
     }
     if (role === 'checkbox' || role === 'radio') e.checked = !!el.checked;
     elements.push(e);
   }
-  const all = Array.from(document.body ? document.body.innerText : '');
+  let page = document.body ? document.body.innerText : '';
+  for (const doc of docs.slice(1)) {
+    const text = doc.body ? doc.body.innerText.trim() : '';
+    if (text) page += '\\n\\n[frame ' + doc.location.href + ']\\n' + text;
+  }
+  const all = Array.from(page);
   return { url: location.href, title: document.title.slice(0, 1024), elements, more_elements: more,
     text: all.slice(0, maxChars).join(''), truncated: all.length > maxChars };
 })()`;
 }
 
+// FRAME_DEPTH is how deep a snapshot and a ref's lookup go into same-origin
+// iframes: a page's iframe, its iframes, and theirs.
+export const FRAME_DEPTH = 3;
+
+// FRAME_FIND is a page function that finds a query's element in the page or
+// in a same-origin iframe of it (a cross-origin one throws on contentDocument
+// and is skipped), and answers it with the offset of its frame's viewport in
+// the page's, so a point inside a frame is in the page's coordinates.
+export const FRAME_FIND = `((q) => {
+  const walk = (doc, dx, dy, depth) => {
+    const el = doc.querySelector(q);
+    if (el) return { el, dx, dy };
+    if (depth >= ${FRAME_DEPTH}) return null;
+    for (const f of doc.querySelectorAll('iframe,frame')) {
+      let inner = null;
+      try { inner = f.contentDocument; } catch (e) { inner = null; }
+      if (!inner) continue;
+      const b = f.getBoundingClientRect();
+      const cs = f.ownerDocument.defaultView.getComputedStyle(f);
+      const r = walk(inner, dx + b.left + f.clientLeft + (parseFloat(cs.paddingLeft) || 0),
+        dy + b.top + f.clientTop + (parseFloat(cs.paddingTop) || 0), depth + 1);
+      if (r) return r;
+    }
+    return null;
+  };
+  return walk(document, 0, 0, 0);
+})`;
+
+// refQuery is the CSS query for a ref's element.
+export function refQuery(ref) {
+  return `[data-gregale-ref="${Number(ref)}"]`;
+}
+
 // refScript finds a ref's element, scrolls it into view and returns its
 // centre, or null when the ref is not on the page.
 export function refScript(ref) {
+  return pointScript(refQuery(ref));
+}
+
+// CROSS_FRAMES_MAX is how many cross-origin frames a snapshot and an
+// action reach (ADR-20261128180713 §4).
+export const CROSS_FRAMES_MAX = 16;
+
+// PAYMENT_FRAME_SITES are payment providers' card-entry hosts: agents read
+// their frames but do not type into them unless the session allows payment
+// frames (ADR-20261128180713 §4). A name matches itself, *.name every name
+// below it.
+export const PAYMENT_FRAME_SITES = ['*.stripe.com', '*.stripe.network', '*.adyen.com', '*.adyenpayments.com',
+  '*.braintreegateway.com', '*.braintree-api.com', '*.paypal.com', '*.paypalobjects.com', '*.checkout.com',
+  '*.squareup.com', '*.squarecdn.com', '*.authorize.net', '*.recurly.com', '*.mollie.com', '*.klarna.com',
+  '*.worldpay.com', '*.globalpay.com', '*.cybersource.com', '*.chargebee.com', '*.paddle.com', '*.razorpay.com'];
+
+// paymentFrame is the payment provider's host a frame's URL is on, or ''.
+export function paymentFrame(url) {
+  let host;
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return '';
+  }
+  for (const site of PAYMENT_FRAME_SITES) {
+    const name = site.slice(2);
+    if (host === name || host.endsWith('.' + name)) {
+      return host;
+    }
+  }
+  return '';
+}
+
+// PAYMENT_HOSTS is PAYMENT_FRAME_SITES' names, for page scripts.
+const PAYMENT_HOSTS = () => JSON.stringify(PAYMENT_FRAME_SITES.map((site) => site.slice(2)));
+
+// CARD_FIELD is a page function: whether a form field takes card details,
+// by its autocomplete token (cc-*) or its name, id, label or placeholder.
+// On a page on a payment provider's host (a hosted checkout) agents read
+// such fields but do not type into them, and their values never reach the
+// agent (ADR-20261128180713 §4).
+export const CARD_FIELD = `((el) => {
+  if (!el || !el.getAttribute) return false;
+  if (/(^|\\s)cc-/i.test(el.getAttribute('autocomplete') || '')) return true;
+  const words = [el.getAttribute('name'), el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'),
+    el.labels && el.labels[0] ? el.labels[0].innerText : ''].join(' ');
+  return /card.?(num|no\\b|code)|card number|cc.?(num|exp|csc|cvc|cvv)|cvc|cvv|csc|security.?code|expir|exp.?(date|month|year|mm|yy|mo\\b|yr\\b)|mm ?\\/ ?yy|(^|[^a-z])pan([^a-z]|$)/i
+    .test(words);
+})`;
+
+// cardFieldScript answers the host of the page a query's element is on when
+// the element is a card field, else ''.
+export function cardFieldScript(q) {
+  return `(() => { const r = ${FRAME_FIND}('${q}'); if (!r || !${CARD_FIELD}(r.el)) return '';
+  return r.el.ownerDocument.location.hostname; })()`;
+}
+
+// CARD_FIELDS_PRESENT answers whether the page has a card field: in its
+// document, its same-origin iframes or their open shadow roots.
+export const CARD_FIELDS_PRESENT = `(() => {
+  const roots = [document];
+  for (let i = 0; i < roots.length && i < 500; i++) {
+    const root = roots[i];
+    for (const el of root.querySelectorAll('*')) {
+      if (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) && ${CARD_FIELD}(el)) return true;
+      if (el.shadowRoot) roots.push(el.shadowRoot);
+      if (/^I?FRAME$/.test(el.tagName)) { try { if (el.contentDocument) roots.push(el.contentDocument); } catch (e) {} }
+    }
+  }
+  return false;
+})()`;
+
+// CARD_FIELD_FOCUSED answers whether the focused element is a card field,
+// followed into same-origin iframes and open shadow roots.
+export const CARD_FIELD_FOCUSED = `(() => {
+  let el = document.activeElement;
+  for (let i = 0; el && i < 20; i++) {
+    let inner = null;
+    if (el.shadowRoot && el.shadowRoot.activeElement) inner = el.shadowRoot.activeElement;
+    else if (/^I?FRAME$/.test(el.tagName)) { try { inner = el.contentDocument && el.contentDocument.activeElement; } catch (e) { inner = null; } }
+    if (!inner || inner === el) break;
+    el = inner;
+  }
+  return ${CARD_FIELD}(el);
+})()`;
+
+// redactPaymentSnapshot blanks field values in a Playwright MCP snapshot
+// that may be card details (ADR-20261128180713 §4): with all, every
+// field's; with frames (a payment frame on a tab), every field's in a
+// cross-origin frame (refs f<N>e<M>); with page (a tab on a payment
+// provider's host), every field's, since a snapshot's labels may be in any
+// language. A field's value follows its key on the line, or is its
+// "- text:" child, and a list's choice is its "[selected]" option.
+export function redactPaymentSnapshot(text, { frames = false, page = false, all = false } = {}) {
+  if ((!frames && !page && !all) || typeof text !== 'string') {
+    return text;
+  }
+  const field = /^(\s*)- '?(?:textbox|combobox|searchbox|spinbutton|listbox)\b(.*?)\[ref=(f\d+)?e\d+\]/;
+  let child = null;
+  return text.split('\n').map((line) => {
+    if (child !== null) {
+      const indent = line.match(/^\s*/)[0];
+      if (line.trim() && indent.length > child.length) {
+        if (/^\s*- text: /.test(line)) {
+          return indent + '- text: [redacted]';
+        }
+        if (/^\s*- '?option\b.*\[selected\]/.test(line)) {
+          return indent + '- option "[redacted]" [selected]';
+        }
+        return line;
+      }
+      child = null;
+    }
+    const m = line.match(field);
+    if (!m || !(all || page || (frames && m[3]))) {
+      return line;
+    }
+    const rest = line.slice(m[0].length);
+    const colon = rest.search(/'?:( |$)/);
+    if (colon < 0) {
+      return line;
+    }
+    const sep = rest.slice(colon).match(/^'?:/)[0];
+    if (rest.slice(colon + sep.length).trim() === '') {
+      child = m[1];
+      return line;
+    }
+    return m[0] + rest.slice(0, colon) + sep + ' [redacted]';
+  }).join('\n');
+}
+
+// paymentFramesSetting is start's GREGALE_BROWSER_PAYMENT_FRAMES=1, which
+// vmmd puts in its command for a session created with allow_payment_frames
+// (ADR-20261128180713 §4).
+export function paymentFramesSetting(env = process.env) {
+  return env.GREGALE_BROWSER_PAYMENT_FRAMES === '1';
+}
+
+// sessionPaymentFrames asks start whether the session's agents may type
+// into payment frames; act runs apart from start and has none of its
+// environment. No answer is no.
+export async function sessionPaymentFrames(socket = captureSocket()) {
+  try {
+    return (await captureRead('/settings', socket)).payment_frames === true;
+  } catch {
+    return false;
+  }
+}
+
+// PAYMENT_TYPING_TOOLS are the Playwright MCP tools that put text or a
+// choice into a page (ADR-20261128180713 §4).
+const PAYMENT_TYPING_TOOLS = new Set(['browser_type', 'browser_select_option', 'browser_press_key']);
+
+// mcpPaymentProblem is why an MCP typing tool is refused on the tab, or ''
+// when it may go ahead (ADR-20261128180713 §4). With a payment provider's
+// frame on the tab, its target may not be in a frame: a frame ref
+// (f<N>e<M>), or a selector, which can enter frames; a key may not go to a
+// focused payment frame. On a page on a provider's host (a hosted
+// checkout) that has card fields, typing and choosing are refused, since a
+// Playwright ref cannot be checked here, and a key may not go to a focused
+// card field.
+export async function mcpPaymentProblem(cdp, tool, toolArgs) {
+  if (!PAYMENT_TYPING_TOOLS.has(tool)) {
+    return '';
+  }
+  const refused = (where, host) => `${tool} ${where} on ${host}; agents do not type into payment providers' frames or card ` +
+    'fields unless the session allows them (allow_payment_frames); a person can fill it in the live view';
+  const key = tool === 'browser_press_key';
+  const pageHost = paymentFrame(await evalIn(cdp, null, 'location.href').catch(() => ''));
+  // On a provider's host a check that cannot run counts as a card field.
+  if (pageHost && await evalIn(cdp, null, key ? CARD_FIELD_FOCUSED : CARD_FIELDS_PRESENT).catch(() => true)) {
+    return refused(key ? 'goes to a card field' : 'targets a page with card fields', pageHost);
+  }
+  const pay = (await frameIndex(cdp).list().catch(() => [])).filter((f) => paymentFrame(f.url));
+  if (!pay.length) {
+    return '';
+  }
+  if (key) {
+    for (const f of pay) {
+      if (await evalIn(cdp, f, 'document.hasFocus()').catch(() => true)) {
+        return refused('goes to a payment frame', paymentFrame(f.url));
+      }
+    }
+    return '';
+  }
+  // Playwright 0.0.83 names the element target; ref and selector are other
+  // builds'. Every one given must be a page ref.
+  const named = ['target', 'ref', 'selector', 'element_ref'].map((k) => toolArgs?.[k]).filter((v) => v !== undefined && v !== null);
+  if (named.some((v) => typeof v !== 'string' || !/^e\d+$/.test(v))) {
+    return refused('targets a frame or selector on a page with a payment frame', paymentFrame(pay[0].url));
+  }
+  return '';
+}
+
+// mcpPaymentContext is what redactPaymentSnapshot blanks, over every tab
+// (Playwright's selected tab is not known here). A tab that cannot be read
+// blanks every field: card details fail closed.
+async function mcpPaymentContext(port) {
+  const pages = await pageTargets(port).catch(() => null);
+  if (!pages) {
+    return { all: true };
+  }
+  const out = { frames: false, page: false, all: false };
+  for (const page of pages.slice(0, 16)) {
+    if (paymentFrame(page.url || '')) {
+      out.page = true;
+    }
+    const ws = await connect(page).catch(() => null);
+    if (!ws) {
+      return { all: true };
+    }
+    try {
+      const cdp = cdpSession(ws);
+      if (paymentFrame(await evalIn(cdp, null, 'location.href').catch(() => page.url || ''))) {
+        out.page = true;
+      }
+      const list = await frameIndex(cdp).list().catch(() => null);
+      if (!list) {
+        return { all: true };
+      }
+      if (list.some((f) => paymentFrame(f.url))) {
+        out.frames = true;
+      }
+    } finally {
+      ws.close();
+    }
+  }
+  return out;
+}
+
+// CLEAR_REFS removes a snapshot's refs from a document and its rendered
+// same-origin iframes, to FRAME_DEPTH.
+const CLEAR_REFS = `(() => {
+  const visit = (doc, depth) => {
+    for (const el of doc.querySelectorAll('[data-gregale-ref]')) el.removeAttribute('data-gregale-ref');
+    if (depth >= ${FRAME_DEPTH}) return;
+    for (const f of doc.querySelectorAll('iframe,frame')) {
+      let inner = null;
+      try { inner = f.contentDocument; } catch (e) { inner = null; }
+      if (inner) visit(inner, depth + 1);
+    }
+  };
+  visit(document, 0);
+  return true;
+})()`;
+
+// crossRoot reports whether a frame is one its parent's scripts cannot
+// reach: its origin is not its parent's, or either is opaque.
+export function crossRoot(origin, parentOrigin) {
+  return !origin || !parentOrigin || origin === 'null' || parentOrigin === 'null' || origin !== parentOrigin;
+}
+
+// frameIndex finds a tab's cross-origin frames (ADR-20261128180713 §4): the
+// frames a page script's contentDocument walk cannot enter. An in-process
+// one is reached through an isolated world in its frame; an out-of-process
+// one through its own session, attached flat on the tab's connection. Each
+// frame's own same-origin iframes are the snapshot script's to walk.
+export function frameIndex(cdp) {
+  // remotes are the tab's out-of-process frames, by frame id: their
+  // session and the session they were attached through (their parent's).
+  const remotes = new Map();
+  let attached = null;
+  cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo }, parent) => {
+    if (targetInfo && targetInfo.type === 'iframe') {
+      remotes.set(targetInfo.targetId, { session: sessionId, parent });
+      cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId).catch(() => {});
+    }
+  });
+  cdp.on('Target.detachedFromTarget', ({ sessionId }) => {
+    for (const [id, r] of remotes) {
+      if (r.session === sessionId) {
+        remotes.delete(id);
+      }
+    }
+  });
+  // The attach events of the frames already there come before its answer.
+  const attach = () => (attached = attached || cdp.send('Target.setAutoAttach',
+    { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }).catch(() => {}));
+  // quad is a frame owner's content box in its session's viewport, or
+  // null when it is not rendered.
+  const quad = async (frameId, session) => {
+    try {
+      const { backendNodeId } = await cdp.send('DOM.getFrameOwner', { frameId }, session);
+      const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId }, session);
+      return model.width > 0 && model.height > 0 ? { x: model.content[0], y: model.content[1], node: backendNodeId } : null;
+    } catch {
+      return null;
+    }
+  };
+  return {
+    // list answers the tab's cross-origin roots, at most CROSS_FRAMES_MAX
+    // and FRAME_DEPTH deep: in each session (the tab's, then each
+    // out-of-process frame's), its in-process frames whose origin is not
+    // their parent's, then the out-of-process frames attached through it.
+    async list() {
+      await attach();
+      const out = [];
+      const full = () => out.length >= CROSS_FRAMES_MAX;
+      const inProcess = async (node, session, host, parentOrigin, depth) => {
+        if (full() || depth > FRAME_DEPTH) {
+          return;
+        }
+        const { frame } = node;
+        if (remotes.has(frame.id)) {
+          return; // its own session lists it
+        }
+        if (crossRoot(frame.securityOrigin, parentOrigin)) {
+          const at = await quad(frame.id, session);
+          if (!at) {
+            return;
+          }
+          out.push({ url: frame.url, origin: frame.securityOrigin, frameId: frame.id, session, ownerSession: session,
+            owner: at.node, host, depth });
+        }
+        for (const child of node.childFrames || []) {
+          await inProcess(child, session, host, frame.securityOrigin, depth + 1);
+        }
+      };
+      const visit = async (session, host, depth) => {
+        const tree = await cdp.send('Page.getFrameTree', {}, session).catch(() => null);
+        if (!tree) {
+          return;
+        }
+        for (const child of tree.frameTree.childFrames || []) {
+          await inProcess(child, session, host, tree.frameTree.frame.securityOrigin, depth + 1);
+        }
+        if (depth + 1 > FRAME_DEPTH) {
+          return;
+        }
+        // In the order they sit on the page, so refs keep their numbers
+        // from one snapshot to the next whatever order they attached in.
+        const here = [];
+        for (const [frameId, r] of remotes) {
+          if (r.parent === session) {
+            const at = await quad(frameId, session);
+            if (at) {
+              here.push({ frameId, r, at });
+            }
+          }
+        }
+        here.sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x);
+        for (const { frameId, r, at } of here) {
+          const own = full() ? null : await cdp.send('Page.getFrameTree', {}, r.session).catch(() => null);
+          if (!own) {
+            continue;
+          }
+          const entry = { url: own.frameTree.frame.url, origin: own.frameTree.frame.securityOrigin, frameId, session: r.session,
+            ownerSession: session, owner: at.node, host, depth: depth + 1 };
+          out.push(entry);
+          await visit(r.session, entry, depth + 1);
+        }
+      };
+      await visit(undefined, null, 0);
+      for (const f of out) {
+        const world = await cdp.send('Page.createIsolatedWorld', { frameId: f.frameId, worldName: 'gregale-act' }, f.session).catch(() => null);
+        f.contextId = world ? world.executionContextId : 0;
+      }
+      return out.filter((f) => f.contextId);
+    },
+    // offset is a frame's viewport in the tab's, in CSS pixels.
+    async offset(f) {
+      if (!f) {
+        return { x: 0, y: 0 };
+      }
+      const base = await this.offset(f.host);
+      const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId: f.owner }, f.ownerSession);
+      return { x: base.x + model.content[0], y: base.y + model.content[1] };
+    },
+    // reveal scrolls a frame's owner, and its owners', into view.
+    async reveal(f) {
+      if (!f) {
+        return;
+      }
+      await this.reveal(f.host);
+      await cdp.send('DOM.scrollIntoViewIfNeeded', { backendNodeId: f.owner }, f.ownerSession).catch(() => {});
+    },
+  };
+}
+
+// evalIn evaluates expression in a frame the index found, or with no frame
+// in the page, and answers its value.
+export async function evalIn(cdp, frame, expression, what = 'the snapshot script') {
+  const params = { expression, returnByValue: true };
+  if (frame) {
+    params.contextId = frame.contextId;
+  }
+  const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', params, frame ? frame.session : undefined);
+  if (exceptionDetails) {
+    throw new Error(`the page refused ${what}`);
+  }
+  return result.value;
+}
+
+// frameSnapshot adds a tab's cross-origin frames to its page's snapshot:
+// their elements, numbered on from the page's and marked with their
+// frame's origin, and their text under their URLs, all within maxChars and
+// the snapshot's element limit (ADR-20261128180713 §4).
+export async function frameSnapshot(cdp, frames, snap, maxChars, limit = ACT_ELEMENTS_MAX) {
+  let text = snap.text;
+  let truncated = snap.truncated;
+  // Every frame's old refs go first, so a frame this snapshot does not
+  // number (past the limit, or its script failed) keeps none another
+  // frame now has.
+  for (const f of frames) {
+    await evalIn(cdp, f, CLEAR_REFS).catch(() => {});
+  }
+  for (const f of frames) {
+    if (snap.elements.length >= limit) {
+      snap.more_elements = true;
+      break;
+    }
+    const r = await evalIn(cdp, f, snapshotScript(maxChars, limit - snap.elements.length, snap.elements.length + 1)).catch(() => null);
+    if (!r) {
+      continue;
+    }
+    const origin = f.origin && f.origin !== 'null' ? f.origin : (() => { try { return new URL(f.url).origin; } catch { return ''; } })();
+    // A payment frame's field values (a card a person typed in the live
+    // view) never reach the agent.
+    const payment = !!paymentFrame(f.url);
+    for (const e of r.elements) {
+      const el = { ...e, frame: origin };
+      if (payment) {
+        delete el.value;
+      }
+      snap.elements.push(el);
+    }
+    snap.more_elements = snap.more_elements || r.more_elements;
+    if (r.text.trim() && !truncated) {
+      text += '\n\n[frame ' + r.url + ']\n' + r.text;
+    }
+  }
+  const all = Array.from(text);
+  if (all.length > maxChars) {
+    text = all.slice(0, maxChars).join('');
+    truncated = true;
+  }
+  snap.text = text;
+  snap.truncated = truncated;
+  return snap;
+}
+
+// pointScript is refScript for a query act built: a ref's, or the
+// attribute it marked a selector's element with (ADR-20261211201414 §1).
+export function pointScript(query) {
   return `(() => {
-  const el = document.querySelector('[data-gregale-ref="${Number(ref)}"]');
-  if (!el) return null;
-  el.scrollIntoView({ block: 'center', inline: 'center' });
-  const box = el.getBoundingClientRect();
-  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  const find = ${FRAME_FIND};
+  const hit = find('${query}');
+  if (!hit) return null;
+  hit.el.scrollIntoView({ block: 'center', inline: 'center' });
+  // Scrolling can move the frame the element is in: read its offset again.
+  const at = find('${query}') || hit;
+  const box = at.el.getBoundingClientRect();
+  return { x: at.dx + box.left + box.width / 2, y: at.dy + box.top + box.height / 2 };
 })()`;
 }
 
-// clearScript focuses a ref's element and clears what it holds, so type
-// replaces it.
-function clearScript(ref) {
+// clearScript focuses the element of a query act built and clears what it
+// holds, so type replaces it.
+function clearScript(query) {
   return `(() => {
-  const el = document.querySelector('[data-gregale-ref="${Number(ref)}"]');
-  if (!el) return false;
+  const hit = ${FRAME_FIND}('${query}');
+  if (!hit) return false;
+  const el = hit.el;
   el.focus();
   if ('value' in el && typeof el.select === 'function') { el.select(); }
-  else if (el.isContentEditable) { document.getSelection().selectAllChildren(el); }
+  else if (el.isContentEditable) { el.ownerDocument.getSelection().selectAllChildren(el); }
   return true;
 })()`;
 }
@@ -1348,10 +1983,18 @@ export function reconcileTabs(kept, pages, max = TABS_MAX) {
 
 // tabsView is the snapshot's tabs, numbered from 1 in the order they
 // opened.
-export function tabsView(state, pages) {
+// current, the snapshot of the active tab, fills that tab's URL and title
+// when the target list has none yet: a tab a click just opened is listed
+// before it commits its first navigation.
+export function tabsView(state, pages, current = null) {
   const byID = new Map(pages.map((p) => [p.id, p]));
-  return state.order.map((id, i) => ({ tab: i + 1, url: byID.get(id)?.url || '', title: Array.from(byID.get(id)?.title || '').slice(0, 200).join(''),
-    active: id === state.active }));
+  return state.order.map((id, i) => {
+    const active = id === state.active;
+    const fill = active && current && !byID.get(id)?.url;
+    const url = (fill ? current.url : byID.get(id)?.url) || '';
+    const title = (fill ? current.title : byID.get(id)?.title) || '';
+    return { tab: i + 1, url, title: Array.from(title).slice(0, 200).join(''), active };
+  });
 }
 
 async function pageTargets(port) {
@@ -1397,7 +2040,7 @@ async function connect(target) {
 // runs on the element with the values as call arguments: data, never
 // script.
 const SELECT_FN = `function (values) {
-  if (!(this instanceof HTMLSelectElement)) return 'ref is not a select';
+  if (this.tagName !== 'SELECT') return 'ref is not a select';
   const want = new Set(values.map((v) => String(v).trim()));
   let n = 0;
   for (const o of this.options) {
@@ -1411,7 +2054,67 @@ const SELECT_FN = `function (values) {
   return '';
 }`;
 
-const FILE_INPUT_FN = `function () { return this instanceof HTMLInputElement && this.type === 'file' ? (this.multiple ? 'multiple' : 'single') : ''; }`;
+// TARGET_FN marks the first element matching a CSS selector with attr, for
+// an action to act on (ADR-20261211201414 §1): one that is rendered, or any
+// with any (an upload's file input and a check's input often hide behind a
+// styled label). It answers ok, invalid, none or hidden. The selector is a
+// call argument: data, never script.
+const TARGET_FN = `function (sel, attr, any) {
+  for (const old of this.querySelectorAll('[' + attr + ']')) old.removeAttribute(attr);
+  let list;
+  try { list = this.querySelectorAll(sel); } catch (e) { return 'invalid'; }
+  for (const el of list) {
+    const box = el.getBoundingClientRect();
+    if (any || (box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== 'hidden')) {
+      el.setAttribute(attr, '');
+      return 'ok';
+    }
+  }
+  return list.length ? 'hidden' : 'none';
+}`;
+
+// RENDERED_FN reports whether an element matching a selector is rendered,
+// for a selector wait; VALID_SELECTOR_FN whether the page parses it.
+const RENDERED_FN = `function (sel) {
+  for (const el of this.querySelectorAll(sel)) {
+    const box = el.getBoundingClientRect();
+    if (box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== 'hidden') return true;
+  }
+  return false;
+}`;
+const VALID_SELECTOR_FN = `function (sel) { try { this.querySelector(sel); return true; } catch (e) { return false; } }`;
+
+// CHECK_FN reads whether an element is a checkbox, radio button or switch,
+// and its state (ADR-20261211201414 §4): an input of type checkbox or radio,
+// or an element whose role is one and that has aria-checked. It marks what
+// a click toggles it through with attr: the element, or the label of an
+// input with no box.
+const CHECK_FN = `function (attr) {
+  for (const old of this.ownerDocument.querySelectorAll('[' + attr + ']')) old.removeAttribute(attr);
+  let kind = '';
+  let checked = false;
+  if (this.tagName === 'INPUT' && (this.type === 'checkbox' || this.type === 'radio')) {
+    kind = this.type;
+    checked = this.checked;
+  } else {
+    const role = (this.getAttribute('role') || '').toLowerCase();
+    const aria = this.getAttribute('aria-checked');
+    if (aria !== null && ['checkbox', 'switch', 'menuitemcheckbox'].includes(role)) kind = 'checkbox';
+    if (aria !== null && ['radio', 'menuitemradio'].includes(role)) kind = 'radio';
+    checked = aria === 'true';
+  }
+  if (!kind) return { kind: '', checked: false };
+  const box = this.getBoundingClientRect();
+  const via = (box.width === 0 || box.height === 0) && this.labels && this.labels.length ? this.labels[0] : this;
+  via.setAttribute(attr, '');
+  return { kind, checked };
+}`;
+
+// REF_KINDS are the actions on a ref's element, which may be in a
+// cross-origin frame (ADR-20261128180713 §4).
+const REF_KINDS = new Set(['click', 'drag', 'check', 'hover', 'type', 'select', 'upload']);
+
+const FILE_INPUT_FN = `function () { return this.tagName === 'INPUT' && this.type === 'file' ? (this.multiple ? 'multiple' : 'single') : ''; }`;
 const HAS_TEXT_FN = `function (t) { return (this.body ? this.body.innerText : '').includes(t); }`;
 const URL_HAS_FN = `function (t) { return this.location.href.includes(t); }`;
 
@@ -1466,12 +2169,29 @@ export async function actOn(port, args, dialogs = null) {
   await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
   let ws = await connect(target);
   let cdp = cdpSession(ws);
+  // frames are the tab's cross-origin frames; frame is the one the
+  // action's element is in, null for the page (ADR-20261128180713 §4).
+  let frames = frameIndex(cdp);
+  let frame = null;
   try {
     let status = 0;
     let loading = false;
     let loaded;
     let load = new Promise((r) => (loaded = r));
+    // net is the tab's requests in flight since the action began, for a
+    // network_idle wait (ADR-20261211201414 §5).
+    const net = { inflight: new Set(), last: Date.now() };
     const listen = (c) => {
+      c.on('Network.requestWillBeSent', (p) => {
+        net.inflight.add(p.requestId);
+        net.last = Date.now();
+      });
+      for (const done of ['Network.loadingFinished', 'Network.loadingFailed']) {
+        c.on(done, (p) => {
+          net.inflight.delete(p.requestId);
+          net.last = Date.now();
+        });
+      }
       c.on('Page.frameStartedLoading', () => {
         loading = true;
       });
@@ -1529,35 +2249,108 @@ export async function actOn(port, args, dialogs = null) {
         await Promise.race([load, new Promise((r) => setTimeout(r, left()))]);
       }
     };
-    const evaluate = async (expression) => {
-      const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, returnByValue: true });
-      if (exceptionDetails) {
-        throw new Error('the page refused the snapshot script');
+    const evaluate = (expression) => evalIn(cdp, frame, expression);
+    // locate finds the frame a query's element is in: the page's, or the
+    // first cross-origin frame that has it.
+    const locate = async (q) => {
+      if (await evalIn(cdp, null, `!!${FRAME_FIND}('${q}')`)) {
+        return null;
       }
-      return result.value;
+      for (const f of await frames.list()) {
+        if (await evalIn(cdp, f, `!!${FRAME_FIND}('${q}')`).catch(() => false)) {
+          return f;
+        }
+      }
+      return null;
     };
-    const refError = () => new Error(`ref ${args.ref} is not on the page; take a snapshot and use one of its refs`);
-    const point = async () => {
-      const at = await evaluate(refScript(args.ref));
+    // noPayment refuses typing into a payment provider's frame unless the
+    // session allows it; a person can still type there in the live view.
+    // A card field on a provider's own page (a hosted checkout) is refused
+    // the same way.
+    const noPayment = async () => {
+      const host = frame ? paymentFrame(frame.url) : '';
+      // A check that cannot run counts as a card field on a provider's page.
+      const card = host ? '' : paymentFrame('https://' + (await evaluate(cardFieldScript(query)).catch(async () =>
+        new URL(await evalIn(cdp, null, 'location.href').catch(() => 'https://invalid./')).hostname) || 'invalid.') + '/');
+      if ((host || card) && !(await sessionPaymentFrames())) {
+        throw new Error(`${what()} is ${host ? `in a payment frame on ${host}` : `a card field on ${card}`}; agents do not type ` +
+          'into payment providers\' frames or card fields unless the session allows them (allow_payment_frames); a person can ' +
+          'fill it in the live view');
+      }
+    };
+    // query finds the action's element: its ref's, or the attribute act
+    // marks a selector's element with (ADR-20261211201414 §1), so a
+    // selector never renumbers the snapshot's refs.
+    let query = refQuery(args.ref);
+    const what = () => (args.selector ? `the element of selector ${JSON.stringify(args.selector)}` : `ref ${args.ref}`);
+    const refError = () => args.selector ?
+      new Error(`${what()} left the page; try the action again`) :
+      new Error(`ref ${args.ref} is not on the page; take a snapshot and use one of its refs`);
+    const pointIn = async (f, q) => {
+      await frames.reveal(f);
+      const at = await evalIn(cdp, f, pointScript(q));
+      if (!at) {
+        return null;
+      }
+      // Chromium routes input to an out-of-process frame by where the
+      // compositor last drew it: let a scroll the frame's owner or the
+      // element took reach the screen first.
+      if (f) {
+        await cdp.send('Runtime.evaluate', { expression: 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))',
+          awaitPromise: true }).catch(() => {});
+      }
+      const off = await frames.offset(f);
+      return { x: at.x + off.x, y: at.y + off.y };
+    };
+    const point = async (q = query) => {
+      const at = await pointIn(frame, q);
       if (!at) {
         throw refError();
       }
       return at;
     };
     // callOn runs fn on an object with values as its arguments.
-    const callOn = async (objectExpression, fn, values = []) => {
-      const { result } = await cdp.send('Runtime.evaluate', { expression: objectExpression });
+    const callOn = async (objectExpression, fn, values = [], f = frame) => {
+      const { result } = await cdp.send('Runtime.evaluate', f ? { expression: objectExpression, contextId: f.contextId } :
+        { expression: objectExpression }, f ? f.session : undefined);
       if (!result || !result.objectId) {
         return undefined;
       }
       const r = await cdp.send('Runtime.callFunctionOn', { objectId: result.objectId, functionDeclaration: fn,
-        arguments: values.map((value) => ({ value })), returnByValue: true });
+        arguments: values.map((value) => ({ value })), returnByValue: true }, f ? f.session : undefined);
       if (r.exceptionDetails) {
         throw new Error('the page refused the action script');
       }
       return { objectId: result.objectId, value: r.result.value };
     };
-    const refObject = `document.querySelector('[data-gregale-ref="${Number(args.ref)}"]')`;
+    const refObject = () => `(${FRAME_FIND}('${query}') || {}).el`;
+    // mark marks the element a selector names with attr and answers its
+    // query, or fails saying why no element was marked.
+    // The page is tried first, then each cross-origin frame; it answers
+    // the frame it marked in.
+    const mark = async (sel, attr, any) => {
+      let hidden = false;
+      for (const f of [null, ...(await frames.list().catch(() => []))]) {
+        const r = await callOn('document', TARGET_FN, [sel, attr, any], f).catch(() => null);
+        switch (r && r.value) {
+          case 'ok':
+            return { q: `[${attr}]`, f };
+          case 'invalid':
+            if (!f) {
+              throw new Error(`selector ${JSON.stringify(sel)} is not a CSS selector the page parses`);
+            }
+            break;
+          case 'hidden':
+            hidden = true;
+            break;
+          default:
+            break;
+        }
+      }
+      throw new Error(hidden ? `no element matching selector ${JSON.stringify(sel)} is rendered` :
+        `no element matches selector ${JSON.stringify(sel)}`);
+    };
+    const mouse = (type, at, extra = {}) => cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, ...extra });
     const key = async (name) => {
       const k = ACT_KEYS[name];
       await cdp.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...k });
@@ -1568,6 +2361,11 @@ export async function actOn(port, args, dialogs = null) {
       // so it runs in the race with the blocked-tab check.
       await enable(cdp);
       let waitMet;
+      if (args.selector && args.kind !== 'wait') {
+        ({ q: query, f: frame } = await mark(args.selector, 'data-gregale-target', args.kind === 'upload' || args.kind === 'check'));
+      } else if (args.ref && REF_KINDS.has(args.kind)) {
+        frame = await locate(query);
+      }
       switch (args.kind) {
         case 'navigate':
         case 'tab_open': {
@@ -1587,11 +2385,87 @@ export async function actOn(port, args, dialogs = null) {
           break;
         }
         case 'click': {
+          // ADR-20261211201414 §2: a double click is two press and release
+          // pairs with click counts 1 then 2, as a person's is.
           const at = await point();
-          for (const type of ['mousePressed', 'mouseReleased']) {
-            await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+          for (let n = 1; n <= (args.clicks || 1); n++) {
+            for (const type of ['mousePressed', 'mouseReleased']) {
+              await mouse(type, at, { button: args.button || 'left', clickCount: n });
+            }
           }
           await settle(500);
+          break;
+        }
+        case 'drag': {
+          // ADR-20261211201414 §3: press on the source, move in steps to the
+          // target and release. A native HTML5 drag does not start from
+          // synthetic mouse events, so it is intercepted and replayed at
+          // the target with Input.dispatchDragEvent.
+          const from = await point();
+          const drop = args.toSelector ? await mark(args.toSelector, 'data-gregale-drop', false) :
+            { q: refQuery(args.toRef), f: await locate(refQuery(args.toRef)) };
+          let dragData = null;
+          let dragging = true;
+          cdp.on('Input.dragIntercepted', (p) => {
+            if (dragging) {
+              dragData = p.data;
+            }
+          });
+          await cdp.send('Input.setInterceptDrags', { enabled: true });
+          try {
+            await mouse('mouseMoved', from);
+            await mouse('mousePressed', from, { button: 'left', buttons: 1, clickCount: 1 });
+            await mouse('mouseMoved', { x: from.x + 4, y: from.y + 4 }, { button: 'left', buttons: 1 });
+            const to = await pointIn(drop.f, drop.q);
+            if (!to) {
+              throw new Error(args.toSelector ? 'the drop target left the page' :
+                `ref ${args.toRef} is not on the page; take a snapshot and use one of its refs`);
+            }
+            for (let i = 1; i <= DRAG_STEPS; i++) {
+              await mouse('mouseMoved', { x: from.x + ((to.x - from.x) * i) / DRAG_STEPS, y: from.y + ((to.y - from.y) * i) / DRAG_STEPS },
+                { button: 'left', buttons: 1 });
+            }
+            if (dragData) {
+              for (const type of ['dragEnter', 'dragOver', 'drop']) {
+                await cdp.send('Input.dispatchDragEvent', { type, x: to.x, y: to.y, data: dragData });
+              }
+            }
+            await mouse('mouseReleased', to, { button: 'left', buttons: 0, clickCount: 1 });
+          } finally {
+            dragging = false;
+            await cdp.send('Input.setInterceptDrags', { enabled: false }).catch(() => {});
+          }
+          await settle(300);
+          break;
+        }
+        case 'check': {
+          // ADR-20261211201414 §4: read the state, click only when it
+          // differs, and read it again.
+          const read = async () => {
+            const r = await callOn(refObject(), CHECK_FN, ['data-gregale-toggle']);
+            if (!r) {
+              throw refError();
+            }
+            return r.value;
+          };
+          const before = await read();
+          if (!before.kind) {
+            throw new Error(`${what()} is not a checkbox, radio button or switch`);
+          }
+          if (before.checked === args.checked) {
+            break;
+          }
+          if (before.kind === 'radio' && !args.checked) {
+            throw new Error('a radio button is unticked by choosing another of its options');
+          }
+          const at = await point('[data-gregale-toggle]');
+          for (const type of ['mousePressed', 'mouseReleased']) {
+            await mouse(type, at, { button: 'left', clickCount: 1 });
+          }
+          await settle(300);
+          if ((await read()).checked !== args.checked) {
+            throw new Error(`clicking ${what()} did not ${args.checked ? 'tick' : 'untick'} it`);
+          }
           break;
         }
         case 'hover': {
@@ -1601,8 +2475,9 @@ export async function actOn(port, args, dialogs = null) {
           break;
         }
         case 'type': {
+          await noPayment();
           await point();
-          if (!(await evaluate(clearScript(args.ref)))) {
+          if (!(await evaluate(clearScript(query)))) {
             throw refError();
           }
           await cdp.send('Input.insertText', { text: args.value });
@@ -1613,8 +2488,9 @@ export async function actOn(port, args, dialogs = null) {
           break;
         }
         case 'select': {
+          await noPayment();
           await point();
-          const r = await callOn(refObject, SELECT_FN, [args.values]);
+          const r = await callOn(refObject(), SELECT_FN, [args.values]);
           if (!r) {
             throw refError();
           }
@@ -1626,41 +2502,58 @@ export async function actOn(port, args, dialogs = null) {
         }
         case 'upload': {
           await point();
-          const r = await callOn(refObject, FILE_INPUT_FN);
+          const r = await callOn(refObject(), FILE_INPUT_FN);
           if (!r) {
             throw refError();
           }
           if (!r.value) {
-            throw new Error(`ref ${args.ref} is not a file input`);
+            throw new Error(`${what()} is not a file input`);
           }
           if (r.value === 'single' && args.values.length > 1) {
-            throw new Error(`ref ${args.ref} takes one file`);
+            throw new Error(`${what()} takes one file`);
           }
           for (const p of args.values) {
             if (!existsSync(p)) {
               throw new Error(`upload: ${p} does not exist; write it into the session's workspace first`);
             }
           }
-          await cdp.send('DOM.setFileInputFiles', { files: args.values, objectId: r.objectId });
+          await cdp.send('DOM.setFileInputFiles', { files: args.values, objectId: r.objectId }, frame ? frame.session : undefined);
           await settle(300);
           break;
         }
         case 'wait': {
           const until = Date.now() + (args.waitFor === 'ms' ? Math.min(args.ms, left()) : left());
+          // anyFrame reports whether fn holds on the page's document or a
+          // cross-origin frame's, the frames read again each check.
+          const anyFrame = async (fn, values) => {
+            for (const f of [null, ...(await frames.list().catch(() => []))]) {
+              if ((await callOn('document', fn, values, f).catch(() => null))?.value) {
+                return true;
+              }
+            }
+            return false;
+          };
           const met = async () => {
             switch (args.waitFor) {
               case 'text':
-                return !!(await callOn('document', HAS_TEXT_FN, [args.value]))?.value;
+                return anyFrame(HAS_TEXT_FN, [args.value]);
               case 'url_contains':
                 return !!(await callOn('window', URL_HAS_FN, [args.value]))?.value;
               case 'ref_gone':
-                return !(await evaluate(`!!${refObject}`));
+                return !(await locate(query)) && !(await evalIn(cdp, null, `!!${refObject()}`));
               case 'load':
                 return !loading && (await evaluate('document.readyState')) === 'complete';
+              case 'selector':
+                return anyFrame(RENDERED_FN, [args.selector]);
+              case 'network_idle':
+                return !loading && net.inflight.size === 0 && Date.now() - net.last >= NETWORK_IDLE_MS;
               default:
                 return false;
             }
           };
+          if (args.waitFor === 'selector' && !(await callOn('document', VALID_SELECTOR_FN, [args.selector]))?.value) {
+            throw new Error(`selector ${JSON.stringify(args.selector)} is not a CSS selector the page parses`);
+          }
           waitMet = args.waitFor === 'ms';
           while (Date.now() < until) {
             if (args.waitFor !== 'ms' && (await met().catch(() => false))) {
@@ -1691,6 +2584,7 @@ export async function actOn(port, args, dialogs = null) {
         default:
           break;
       }
+      frame = null;
       // A page the action opened (a link with target=_blank, window.open)
       // becomes the active tab, and the snapshot reads it.
       const after = await syncTabs(port);
@@ -1709,6 +2603,7 @@ export async function actOn(port, args, dialogs = null) {
         await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
         ws = await connect(target);
         cdp = cdpSession(ws);
+        frames = frameIndex(cdp);
         status = 0;
         listen(cdp);
         await enable(cdp);
@@ -1717,9 +2612,10 @@ export async function actOn(port, args, dialogs = null) {
           await settle(0);
         }
       }
-      const snap = await evaluate(snapshotScript(args.maxChars));
+      const snap = await frameSnapshot(cdp, await frames.list().catch(() => []), await evaluate(snapshotScript(args.maxChars)),
+        args.maxChars);
       const page = { url: snap.url, title: snap.title, status, elements: snap.elements, more_elements: snap.more_elements,
-        text: snap.text, truncated: snap.truncated, tabs: tabsView(after.state, after.pages) };
+        text: snap.text, truncated: snap.truncated, tabs: tabsView(after.state, after.pages, snap) };
       if (blocked > 0) {
         page.popups_blocked = blocked;
       }
@@ -1731,9 +2627,12 @@ export async function actOn(port, args, dialogs = null) {
         page.challenge = challenge;
       }
       if (args.screenshot) {
-        const view = await evaluate('({x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, dpr: devicePixelRatio})').catch(() => null);
-        Object.assign(page, args.fullPage ? await fullPageScreenshot(cdp, view, args.screenshot)
-          : writeScreenshot(args.screenshot, await cdp.send('Page.captureScreenshot', screenshotParams(view))));
+        if (args.fullPage) {
+          const view = await evaluate('({dpr: devicePixelRatio})').catch(() => null);
+          Object.assign(page, await fullPageScreenshot(cdp, watchTab, view, args.screenshot));
+        } else {
+          Object.assign(page, writeScreenshot(args.screenshot, await cdp.send('Page.captureScreenshot', { ...VIEWPORT_SCREENSHOT })));
+        }
       }
       return page;
     })();
@@ -1988,15 +2887,45 @@ function clearMCPOutput(dir = stateDir()) {
 
 export async function mcpAct(port, args, deadline) {
   const started = await ensureMCPServer(port, deadline);
+  // Playwright's selected tab is not known here, so every tab is checked;
+  // one that cannot be checked refuses (ADR-20261128180713 §4).
+  if (PAYMENT_TYPING_TOOLS.has(args.tool) && !(await sessionPaymentFrames())) {
+    const unchecked = new Error(`${args.tool} was refused: the browser's tabs could not be checked for payment frames; try again`);
+    for (const page of (await pageTargets(port).catch(() => { throw unchecked; })).slice(0, 16)) {
+      const ws = await connect(page).catch(() => null);
+      if (!ws) {
+        throw unchecked;
+      }
+      try {
+        const problem = await mcpPaymentProblem(cdpSession(ws), args.tool, args.arguments);
+        if (problem) {
+          throw new Error(problem);
+        }
+      } finally {
+        ws.close();
+      }
+    }
+  }
+  // What the tabs held before the call, too: a snapshot shows the page the
+  // call acted on, which may have navigated away since.
+  const payBefore = await mcpPaymentContext(port);
   const screenshot = args.tool === 'browser_take_screenshot';
   // ADR-20261208072512 §1: browser_take_screenshot's fullPage, nothing else.
   const callArgs = screenshot ? { type: 'jpeg', ...(args.arguments?.fullPage === true ? { fullPage: true } : {}) } : args.arguments;
   let result;
   try {
     result = await mcpCallTool(args.tool, callArgs, deadline);
-    for (const c of Array.isArray(result?.content) ? result.content : []) {
-      if (c.type === 'text' && typeof c.text === 'string') {
-        c.text = mcpInlineSnapshot(c.text);
+    const texts = (Array.isArray(result?.content) ? result.content : []).filter((c) => c.type === 'text' && typeof c.text === 'string');
+    for (const c of texts) {
+      c.text = mcpInlineSnapshot(c.text);
+    }
+    // Card details a person typed never reach the agent in text
+    // (ADR-20261128180713 §4).
+    if (texts.some((c) => c.text.includes('[ref='))) {
+      const after = await mcpPaymentContext(port);
+      const pay = { frames: payBefore.frames || after.frames, page: payBefore.page || after.page, all: payBefore.all || after.all };
+      for (const c of texts) {
+        c.text = redactPaymentSnapshot(c.text, pay);
       }
     }
   } finally {
@@ -2646,7 +3575,7 @@ async function actMain(argv) {
   if (began) {
     recordEvent('action_end', { action_id: actionId, exit_code: code });
   }
-  process.exit(code);
+  exitAfterFlush(code);
 }
 
 // --- Session recording (ADR-20261201081510) ---------------------------------
@@ -3127,7 +4056,8 @@ async function profileLoad() {
       const status = JSON.parse(readFileSync(done, 'utf8'));
       rmSync(done, { force: true });
       process.stdout.write(JSON.stringify(status) + '\n');
-      process.exit(status.ok ? 0 : 1);
+      exitAfterFlush(status.ok ? 0 : 1);
+      return;
     }
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -3382,6 +4312,9 @@ export async function actionDownloads(deadline, dir = stateDir(), now = Date.now
 
 // CAPTURE_KINDS are act's capture reads, as api.SandboxBrowserCaptureKinds.
 export const CAPTURE_KINDS = ['network', 'console', 'network_body', 'har'];
+// CAPTURE_EARLY_HANDLED_MAX bounds request rule marks waiting for their
+// request to be logged (ADR-20261214102716 §5).
+export const CAPTURE_EARLY_HANDLED_MAX = 256;
 // The bounds as pkg/api/limits.go has them.
 export const CAPTURE_REQUESTS_MAX = 1000;
 export const CAPTURE_CONSOLE_MAX = 1000;
@@ -3552,6 +4485,8 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
   // opened, least recent first, for a storage state export
   // (ADR-20261206194509 §4).
   const visited = new Set();
+  // early: request rules' marks for requests not logged yet.
+  const early = new Map();
   let heldBytes = 0;
 
   const dropBody = (e) => {
@@ -3604,6 +4539,12 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
       } else if (req.hasPostData) {
         e.requestBodyBytes = -1;
       }
+      const mark = early.get(key);
+      if (mark) {
+        early.delete(key);
+        e.rule = mark.rule;
+        e.handled = mark.how;
+      }
       requests.push(e);
       live.set(key, e);
       while (requests.length > requestsMax) {
@@ -3620,6 +4561,22 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
       const e = live.get(key);
       if (e && p.response) {
         respond(e, p.response, p.type);
+      }
+    },
+    // handled marks the request a request rule handled
+    // (ADR-20261214102716 §5).
+    handled(key, rule, how) {
+      const e = live.get(key);
+      if (e) {
+        e.rule = rule;
+        e.handled = how;
+        e.version = ++version;
+        return;
+      }
+      // Paused before its request was logged: marked when it is.
+      early.set(key, { rule, how });
+      if (early.size > CAPTURE_EARLY_HANDLED_MAX) {
+        early.delete(early.keys().next().value);
       }
     },
     servedFromCache(key) {
@@ -3795,6 +4752,10 @@ function networkView(e) {
   }
   if (e.fromCache) {
     v.from_cache = true;
+  }
+  if (e.rule) {
+    v.rule = e.rule;
+    v.handled = e.handled;
   }
   v.request_headers = e.requestHeaders;
   if (e.responseHeaders) {
@@ -4184,14 +5145,22 @@ export function captureQuery(params) {
 // captureServer serves store, and dialogs' routes (ADR-20261206152828 §3),
 // on a unix socket only start's user reaches. A socket it cannot serve
 // leaves the browser running without capture reads.
-export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m), dialogs = null) {
-  const server = http.createServer((req, res) => {
+export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m), dialogs = null, rules = null,
+  settings = { paymentFrames: paymentFramesSetting() }, shots = null) {
+  const server = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://capture');
     const q = captureQuery(u.searchParams);
     let status = 200;
     let out;
     try {
       out = dialogs && u.pathname.startsWith('/dialog') ? dialogRoute(dialogs, u.pathname, u.searchParams) : undefined;
+      if (out === undefined && rules && u.pathname === '/request-rules') {
+        out = await requestRulesRoute(rules, req.method, u.pathname, req.method === 'POST' ? await readRequestBody(req) : '');
+      }
+      if (out === undefined && shots && req.method === 'POST' && u.pathname === '/device-screenshot') {
+        const { tab, params } = JSON.parse(await readRequestBody(req));
+        out = { data: await shots.capture(tab, params) };
+      }
       switch (out === undefined ? u.pathname : '') {
         case '':
           break;
@@ -4209,6 +5178,10 @@ export function captureServer(store, path = captureSocket(), log = (m) => proces
           break;
         case '/origins':
           out = { origins: store.origins() };
+          break;
+        case '/settings':
+          // ADR-20261128180713 §4: what act asks start for.
+          out = { payment_frames: settings.paymentFrames === true };
           break;
         default:
           status = 404;
@@ -4417,7 +5390,415 @@ async function captureActMain(argv) {
   if (began) {
     recordEvent('action_end', { action_id: args.actionId, exit_code: code });
   }
-  process.exit(code);
+  exitAfterFlush(code);
+}
+
+// ---- Request control (ADR-20261214102716) ----------------------------------
+//
+// start applies the session's request rules to every page, iframe and
+// worker: when there are rules it turns on Fetch (request stage, every URL)
+// and answers each paused request by the first rule that matches it:
+// block fails it, modify continues it with header changes or another URL,
+// mock fulfils it in the browser after the session's resolver allowed the
+// host (§2). Without rules Fetch stays off. The list comes from
+// GREGALE_BROWSER_REQUEST_RULES_B64 at boot and from the request_rules
+// action over the capture socket, and is kept in the state directory.
+
+export const REQUEST_RULES_ENV = 'GREGALE_BROWSER_REQUEST_RULES_B64';
+export const REQUEST_RULE_MOCK_FILE_MAX = 5 << 20;
+export const REQUEST_RULE_RESOLVE_CACHE_MS = 30_000;
+export const REQUEST_RULE_ANSWER_MS = 5_000;
+// FETCH_PATTERNS pauses every request at the request stage.
+export const FETCH_PATTERNS = [{ urlPattern: '*', requestStage: 'Request' }];
+
+// ruleGlob compiles a rule's URL glob as Playwright's route globs: ** is
+// any run of characters, * any run without a /, everything else literal
+// (? included); it matches the whole URL.
+export function ruleGlob(glob) {
+  if (!glob) {
+    return null;
+  }
+  const esc = (t) => t.replace(/[\\^$.|?+()[\]{}]/g, '\\$&');
+  const src = glob.split('**').map((part) => part.split('*').map(esc).join('[^/]*')).join('.*');
+  return new RegExp(`^${src}$`, 's');
+}
+
+// requestResourceType is Chromium's resource type as a rule names it.
+export function requestResourceType(t) {
+  const n = String(t || '').toLowerCase();
+  return ['document', 'stylesheet', 'image', 'media', 'font', 'script', 'xhr', 'fetch', 'websocket', 'manifest'].includes(n) ? n : 'other';
+}
+
+// compileRules readies a rule list for matching. A mock's body_path is read
+// when the mock first answers, not here: rules set at create reach the
+// browser before the session's files do. Until the file can be read the mock
+// answers with an empty body (warn says why, once) and tries again on the
+// next request; once read, the body is kept.
+export function compileRules(rules, { read = readFileSync, warn = () => {} } = {}) {
+  return (Array.isArray(rules) ? rules : []).map((r) => {
+    const c = { ...r, re: ruleGlob(r.url), types: r.resource_types?.length ? new Set(r.resource_types) : null,
+      methods: r.methods?.length ? new Set(r.methods) : null };
+    if (r.action !== 'mock') {
+      return c;
+    }
+    if (r.body_base64 || r.body || !r.body_path) {
+      const body = r.body_base64 ? Buffer.from(r.body_base64, 'base64') : Buffer.from(r.body || '', 'utf8');
+      c.mockBody = body.toString('base64');
+      return c;
+    }
+    let kept = null;
+    let warned = '';
+    Object.defineProperty(c, 'mockBody', { enumerable: true, get() {
+      if (kept !== null) {
+        return kept;
+      }
+      try {
+        if (!uploadPath(r.body_path)) {
+          throw new Error('body_path is not under /workspace');
+        }
+        const body = read(r.body_path);
+        if (body.length > REQUEST_RULE_MOCK_FILE_MAX) {
+          throw new Error(`body_path is larger than ${REQUEST_RULE_MOCK_FILE_MAX} bytes`);
+        }
+        kept = body.toString('base64');
+        return kept;
+      } catch (err) {
+        if (err.message !== warned) {
+          warned = err.message;
+          warn(`request rule ${r.id}: ${err.message}; it answers with an empty body until body_path can be read`);
+        }
+        return '';
+      }
+    } });
+    return c;
+  });
+}
+
+// matchRule is the first rule that handles a request, or null.
+export function matchRule(compiled, { url, resourceType, method }) {
+  const type = requestResourceType(resourceType);
+  for (const r of compiled) {
+    if ((r.re === null || r.re.test(url)) && (r.types === null || r.types.has(type)) && (r.methods === null || r.methods.has(method))) {
+      return r;
+    }
+  }
+  return null;
+}
+
+// modifiedHeaders is a request's headers after a modify rule, as
+// Fetch.continueRequest takes them.
+export function modifiedHeaders(headers, rule) {
+  const out = new Map();
+  for (const [k, v] of Object.entries(headers || {})) {
+    out.set(k.toLowerCase(), { name: k, value: String(v) });
+  }
+  for (const k of rule.remove_headers || []) {
+    out.delete(k.toLowerCase());
+  }
+  for (const [k, v] of Object.entries(rule.set_headers || {})) {
+    out.set(k.toLowerCase(), { name: k, value: v });
+  }
+  return [...out.values()];
+}
+
+// loopbackHost reports whether a URL's host is the session's own loopback.
+export function loopbackHost(host) {
+  const h = String(host || '').replace(/^\[|\]$/g, '').toLowerCase();
+  return h === 'localhost' || h.endsWith('.localhost') || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h);
+}
+
+// mockAllowed reports whether egress would let a request to url out, so a
+// mock may answer it (§2): the loopback always, an address never, a name
+// when the session's resolver resolves it. Answers are cached per name.
+export function mockGate({ lookup = (h) => import('node:dns').then((d) => d.promises.lookup(h)), now = Date.now,
+  ttl = REQUEST_RULE_RESOLVE_CACHE_MS } = {}) {
+  const cache = new Map();
+  return async (url) => {
+    let host;
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      return false;
+    }
+    if (loopbackHost(host)) {
+      return true;
+    }
+    if (net.isIP(host.replace(/^\[|\]$/g, ''))) {
+      return false;
+    }
+    const hit = cache.get(host);
+    if (hit && now() - hit.at < ttl) {
+      return hit.ok;
+    }
+    const ok = await lookup(host).then(() => true, () => false);
+    cache.set(host, { ok, at: now() });
+    if (cache.size > 1000) {
+      cache.delete(cache.keys().next().value);
+    }
+    return ok;
+  };
+}
+
+function rulesFile(dir = stateDir()) {
+  return join(dir, 'request-rules.json');
+}
+
+// requestRulesFromEnv is the create-time rule list, revision 0.
+// requestRulesFromEnv reads {revision, rules} from the environment; the
+// browser starts at that revision, so an older live change cannot replace
+// the rules it started with.
+export function requestRulesFromEnv(env = process.env) {
+  const raw = env[REQUEST_RULES_ENV];
+  if (!raw) {
+    return { rules: [], revision: 0 };
+  }
+  try {
+    const v = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
+    if (v && Array.isArray(v.rules) && Number.isInteger(v.revision) && v.revision >= 0) {
+      return { rules: v.rules, revision: v.revision };
+    }
+  } catch {
+    // Reported below.
+  }
+  console.error(`gregale-browser: ${REQUEST_RULES_ENV} is not {revision, rules}; the session runs without request rules`);
+  return { rules: [], revision: 0 };
+}
+
+// requestRuleStore holds the session's rules, their hits and the CDP
+// sessions Fetch is turned on for.
+export function requestRuleStore({ rules = [], revision = 0, dir = null, gate = mockGate(), warn = () => {},
+  compile = compileRules } = {}) {
+  let list = rules;
+  let rev = revision;
+  let compiled = compile(list, { warn });
+  const hits = new Map();
+  const sessions = new Map(); // CDP session id -> send
+  if (dir) {
+    try {
+      const kept = JSON.parse(readFileSync(rulesFile(dir), 'utf8'));
+      if (Number.isInteger(kept.revision) && kept.revision >= rev && Array.isArray(kept.rules)) {
+        list = kept.rules;
+        rev = kept.revision;
+        compiled = compile(list, { warn });
+      }
+    } catch {
+      // No rules kept yet.
+    }
+  }
+  const fetchCommand = () => (compiled.length > 0 ? ['Fetch.enable', { patterns: FETCH_PATTERNS }] : ['Fetch.disable', {}]);
+  const store = {
+    get active() {
+      return compiled.length > 0;
+    },
+    get revision() {
+      return rev;
+    },
+    // pageCommands are what a newly attached page, iframe or worker runs.
+    pageCommands() {
+      return compiled.length > 0 ? [fetchCommand()] : [];
+    },
+    attach(sessionId, send) {
+      sessions.set(sessionId, send);
+    },
+    // reset forgets a closed browser connection's sessions.
+    reset() {
+      sessions.clear();
+    },
+    detach(sessionId) {
+      sessions.delete(sessionId);
+    },
+    view() {
+      return { revision: rev, rules: list, hits: list.map((r) => ({ id: r.id, hits: hits.get(r.id) || 0 })) };
+    },
+    // set replaces the list unless revision is older than the one held. A
+    // resync (a session restored from a capture) replaces it whatever
+    // revision the restored browser held.
+    async set(rules, revision, { resync = false } = {}) {
+      if (!Number.isInteger(revision) || (revision < rev && !resync)) {
+        return store.view();
+      }
+      const next = compile(rules, { warn });
+      list = rules;
+      rev = revision;
+      compiled = next;
+      if (dir) {
+        writeFileSync(rulesFile(dir), JSON.stringify({ revision: rev, rules: list }), { mode: 0o600 });
+      }
+      const [m, p] = fetchCommand();
+      await Promise.all([...sessions].map(([s, send]) => withinMs(send(m, p, s).catch(() => {}), REQUEST_RULE_ANSWER_MS)));
+      return store.view();
+    },
+    // decide is what start does with a paused request: [command, params,
+    // rule id, handled], handled being blocked, modified, mocked,
+    // mock_refused or '' when no rule matched.
+    async decide(p) {
+      const req = p.request || {};
+      const url = `${req.url || ''}${req.urlFragment || ''}`;
+      const rule = matchRule(compiled, { url, resourceType: p.resourceType, method: req.method || 'GET' });
+      if (!rule) {
+        return ['Fetch.continueRequest', { requestId: p.requestId }, '', ''];
+      }
+      hits.set(rule.id, (hits.get(rule.id) || 0) + 1);
+      switch (rule.action) {
+        case 'block':
+          return ['Fetch.failRequest', { requestId: p.requestId, errorReason: 'BlockedByClient' }, rule.id, 'blocked'];
+        case 'modify': {
+          const params = { requestId: p.requestId, headers: modifiedHeaders(req.headers, rule) };
+          if (rule.redirect_url) {
+            params.url = rule.redirect_url;
+          }
+          return ['Fetch.continueRequest', params, rule.id, 'modified'];
+        }
+        default:
+          if (!(await gate(url))) {
+            return ['Fetch.failRequest', { requestId: p.requestId, errorReason: 'NameNotResolved' }, rule.id, 'mock_refused'];
+          }
+          return ['Fetch.fulfillRequest', { requestId: p.requestId, responseCode: rule.status || 200,
+            responseHeaders: Object.entries(rule.headers || {}).map(([name, value]) => ({ name, value })), body: rule.mockBody }, rule.id, 'mocked'];
+      }
+    },
+  };
+  return store;
+}
+
+// watchRequestRules answers every paused request on a browser connection
+// by rules. A request not answered within REQUEST_RULE_ANSWER_MS is let go
+// untouched (§4); capture learns which rule handled a request.
+export function watchRequestRules(cdp, rules, capture) {
+  cdp.on('Fetch.requestPaused', (p, s) => {
+    const answer = rules.decide(p).catch(() => ['Fetch.continueRequest', { requestId: p.requestId }, '', '']);
+    const answered = answer.then(([m, params, id, handled]) => {
+      if (handled && p.networkId) {
+        capture?.handled?.(`${s || ''}:${p.networkId}`, id, handled);
+      }
+      return cdp.send(m, params, s).then(() => true);
+    });
+    // Not answered in time, or the answer was refused: let it go untouched
+    // (a second answer to one Chromium already took is refused, harmlessly).
+    withinMs(answered, REQUEST_RULE_ANSWER_MS).then((ok) => ok === true, () => false).then((ok) => {
+      if (!ok) {
+        cdp.send('Fetch.continueRequest', { requestId: p.requestId }, s).catch(() => {});
+      }
+    });
+  });
+}
+
+// requestRulesRoute answers the capture socket's rules requests: GET
+// /request-rules, and POST /request-rules with {revision, rules, resync}.
+export async function requestRulesRoute(rules, method, path, body) {
+  if (path !== '/request-rules') {
+    return undefined;
+  }
+  if (method !== 'POST') {
+    return rules.view();
+  }
+  const v = JSON.parse(body || '{}');
+  if (!Array.isArray(v.rules) || !Number.isInteger(v.revision)) {
+    throw new Error('request rules are {revision, rules}');
+  }
+  return rules.set(v.rules, v.revision, { resync: v.resync === true });
+}
+
+// readRequestBody reads a capture socket request's body, at most 1 MiB.
+function readRequestBody(req, max = 1 << 20) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let n = 0;
+    req.on('data', (c) => {
+      n += c.length;
+      if (n > max) {
+        reject(new Error('the request body is too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+// captureWrite POSTs a JSON body to the capture socket.
+export function captureWrite(path, body, socket = captureSocket()) {
+  return new Promise((resolve, reject) => {
+    const data = Buffer.from(JSON.stringify(body));
+    const req = http.request({ socketPath: socket, path, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': data.length } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        let out;
+        try {
+          out = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        } catch {
+          reject(new Error('the capture answered with something that is not JSON'));
+          return;
+        }
+        if (res.statusCode !== 200) {
+          reject(new Error(out.error || `the capture answered ${res.statusCode}`));
+          return;
+        }
+        resolve(out);
+      });
+    });
+    req.on('error', (err) => reject(err));
+    req.end(data);
+  });
+}
+
+// requestRulesArgs reads act request_rules' flags: --get, or --revision N
+// and --rules-b64 (the list as base64 JSON).
+export function requestRulesArgs(argv) {
+  if (argv[0] !== 'request_rules') {
+    throw new Error('gregale-browser act: kind must be request_rules');
+  }
+  const out = { get: false, revision: undefined, rules: undefined, resync: false };
+  for (let i = 1; i < argv.length; i++) {
+    switch (argv[i]) {
+      case '--get':
+        out.get = true;
+        break;
+      case '--resync':
+        out.resync = true;
+        break;
+      case '--revision':
+        out.revision = Number(argv[++i]);
+        break;
+      case '--rules-b64': {
+        const v = JSON.parse(Buffer.from(argv[++i] || '', 'base64').toString('utf8'));
+        if (!Array.isArray(v)) {
+          throw new Error('gregale-browser act request_rules: --rules-b64 is a JSON list');
+        }
+        out.rules = v;
+        break;
+      }
+      case '--action-id':
+      case '--timeout':
+      case '--max-chars':
+        i++;
+        break;
+      default:
+        throw new Error(`gregale-browser act request_rules: unknown flag ${argv[i]}`);
+    }
+  }
+  if (!out.get && (!Number.isInteger(out.revision) || out.revision < 1 || out.rules === undefined)) {
+    throw new Error('gregale-browser act request_rules: --get, or --revision N and --rules-b64');
+  }
+  return out;
+}
+
+async function requestRulesMain(argv) {
+  try {
+    const args = requestRulesArgs(argv);
+    const out = args.get ? await captureRead('/request-rules')
+      : await captureWrite('/request-rules', { revision: args.revision, rules: args.rules, resync: args.resync });
+    process.stdout.write(JSON.stringify(out) + '\n');
+    exitAfterFlush(0);
+    return;
+  } catch (err) {
+    console.log(/ENOENT|ECONNREFUSED|no such capture read/.test(err.message)
+      ? "this session's browser predates request rules; create a new session" : err.message);
+    process.exit(err.message.includes('no such capture read') ? 3 : 1);
+  }
 }
 
 // ---- Storage state: import and export logins (ADR-20261206194509) ----------
@@ -4846,7 +6227,7 @@ async function storageStateActMain(argv) {
   if (began) {
     recordEvent('action_end', { action_id: args.actionId, exit_code: code });
   }
-  process.exit(code);
+  exitAfterFlush(code);
 }
 
 // --- PDFs (ADR-20261208072512 §2) -------------------------------------------
@@ -5104,7 +6485,268 @@ async function pdfActMain(argv) {
   if (began) {
     recordEvent('action_end', { action_id: args.actionId, exit_code: code });
   }
-  process.exit(code);
+  exitAfterFlush(code);
+}
+
+// --- Extraction (ADR-20261210083758 §2) -------------------------------------
+
+// act extract reads the active tab, or every element a selector
+// matches, as compact Markdown for the model call outboundd makes; no model
+// is called here.
+
+// EXTRACT_MAX_CHARS is api.SandboxBrowserExtractPageMaxChars,
+// EXTRACT_MAX_BYTES api.SandboxBrowserExtractPageMaxBytes and
+// EXTRACT_SELECTOR_MAX_CHARS api.SandboxBrowserExtractSelectorMaxChars.
+export const EXTRACT_MAX_CHARS = 100_000;
+export const EXTRACT_MAX_BYTES = 192 << 10;
+export const EXTRACT_SELECTOR_MAX_CHARS = 500;
+// EXTRACT_SELECTOR_NO_MATCH is api.CodeSandboxExtractSelectorNoMatch.
+export const EXTRACT_SELECTOR_NO_MATCH = 'sandbox_extract_selector_no_match';
+
+// extractArgs reads act extract's flags: --selector-b64, --timeout and
+// --action-id.
+export function extractArgs(argv) {
+  if (argv[0] !== 'extract') {
+    throw new Error('gregale-browser act: kind must be extract');
+  }
+  const out = { kind: 'extract', timeout: 30, selector: '' };
+  const flags = argv.slice(1);
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i];
+    const raw = flags[++i];
+    switch (flag) {
+      case '--selector-b64': {
+        const v = Buffer.from(raw || '', 'base64').toString('utf8');
+        if (v === '' || [...v].length > EXTRACT_SELECTOR_MAX_CHARS || /[\u0000-\u001f\u007f]/.test(v)) {
+          throw new Error(`gregale-browser act extract: the selector is 1 to ${EXTRACT_SELECTOR_MAX_CHARS} printable characters`);
+        }
+        out.selector = v;
+        break;
+      }
+      case '--timeout': {
+        const v = Number(raw);
+        if (!Number.isInteger(v) || v < 1) {
+          throw new Error('gregale-browser act: --timeout needs a positive integer');
+        }
+        out.timeout = v;
+        break;
+      }
+      case '--action-id':
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw || '')) {
+          throw new Error('gregale-browser act: --action-id must be a UUID');
+        }
+        out.actionId = raw;
+        break;
+      case '--max-chars':
+        break;
+      default:
+        throw new Error(`gregale-browser act: unknown flag ${flag}`);
+    }
+  }
+  return out;
+}
+
+// extractScript is the page script that reads the page as Markdown. The
+// selector reaches it as a JSON string literal, never as code; maxChars is
+// a number act checked. It answers {url, title, text, truncated}, or
+// {no_match: true} when the selector matches nothing.
+export function extractScript(selector, maxChars = EXTRACT_MAX_CHARS) {
+  return `(() => {
+  const selector = ${JSON.stringify(String(selector || ''))}, maxChars = ${Number(maxChars)};
+  let roots = [document.body || document.documentElement];
+  if (selector) {
+    let found = [];
+    try { found = Array.from(document.querySelectorAll(selector)); } catch (e) { return { bad_selector: String(e && e.message || e) }; }
+    // A match inside another match is read with it, not twice.
+    found = found.filter((el) => !found.some((other) => other !== el && other.contains(el)));
+    if (!found.length) return { no_match: true };
+    roots = found;
+  }
+  const out = [];
+  let size = 0, truncated = false;
+  const push = (s) => {
+    if (truncated || !s) return;
+    if (size + s.length > maxChars) { out.push(s.slice(0, maxChars - size)); size = maxChars; truncated = true; return; }
+    out.push(s); size += s.length;
+  };
+  const clean = (v) => String(v || '').replace(/\\u0000/g, '').replace(/\\s+/g, ' ').trim();
+  const abs = (href) => { try { return new URL(href, document.baseURI).href; } catch (e) { return ''; } };
+  const skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'CANVAS', 'IFRAME', 'OBJECT', 'EMBED', 'HEAD', 'META', 'LINK']);
+  const block = new Set(['P', 'DIV', 'SECTION', 'ARTICLE', 'MAIN', 'HEADER', 'FOOTER', 'NAV', 'ASIDE', 'UL', 'OL', 'TABLE',
+    'FORM', 'FIELDSET', 'BLOCKQUOTE', 'PRE', 'FIGURE', 'DL', 'DT', 'DD', 'ADDRESS', 'DETAILS', 'SUMMARY']);
+  const hidden = (el) => {
+    if (el.hidden || el.getAttribute('aria-hidden') === 'true') return true;
+    if (typeof el.checkVisibility === 'function') return !el.checkVisibility({ checkOpacity: false, checkVisibilityCSS: true });
+    const cs = getComputedStyle(el);
+    return cs.display === 'none' || cs.visibility === 'hidden';
+  };
+  const labelOf = (el) => {
+    if (el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) return clean(l.innerText); }
+    const p = el.closest('label'); if (p) return clean(p.innerText);
+    return clean(el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || '');
+  };
+  const inline = (node) => {
+    let s = '';
+    for (const c of node.childNodes) {
+      if (c.nodeType === 3) { s += c.nodeValue; continue; }
+      if (c.nodeType !== 1 || skip.has(c.tagName) || hidden(c)) continue;
+      if (c.tagName === 'BR') { s += '\\n'; continue; }
+      if (c.tagName === 'A' && c.getAttribute('href')) {
+        const t = clean(inline(c)); const h = abs(c.getAttribute('href'));
+        s += t && h && !h.startsWith('javascript:') ? ' [' + t + '](' + h + ') ' : ' ' + t + ' ';
+        continue;
+      }
+      if (c.tagName === 'IMG') { const a = clean(c.getAttribute('alt')); if (a) s += ' ![' + a + '] '; continue; }
+      if (c.tagName === 'INPUT' || c.tagName === 'TEXTAREA' || c.tagName === 'SELECT') { s += ' ' + control(c) + ' '; continue; }
+      s += inline(c);
+    }
+    return s;
+  };
+  const control = (el) => {
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    if (type === 'hidden' || type === 'password') return '';
+    let v = el.tagName === 'SELECT' ? Array.from(el.selectedOptions || []).map((o) => clean(o.textContent)).join(', ')
+      : (type === 'checkbox' || type === 'radio') ? (el.checked ? 'checked' : 'unchecked') : String(el.value || '');
+    return '[' + (labelOf(el) || type || el.tagName.toLowerCase()) + ': ' + clean(v).slice(0, 200) + ']';
+  };
+  const walk = (el, depth) => {
+    if (truncated || depth > 200) return;
+    for (const c of el.childNodes) {
+      if (truncated) return;
+      if (c.nodeType === 3) { const t = clean(c.nodeValue); if (t) push(t + ' '); continue; }
+      if (c.nodeType !== 1 || skip.has(c.tagName) || hidden(c)) continue;
+      const tag = c.tagName;
+      if (/^H[1-6]$/.test(tag)) { push('\\n\\n' + '#'.repeat(Number(tag[1])) + ' ' + clean(inline(c)) + '\\n\\n'); continue; }
+      if (tag === 'LI') { push('\\n- ' + clean(inline(c))); continue; }
+      if (tag === 'TR') {
+        const cells = Array.from(c.children).filter((x) => x.tagName === 'TD' || x.tagName === 'TH').map((x) => clean(inline(x)).replace(/\\|/g, '/'));
+        if (cells.length) push('\\n| ' + cells.join(' | ') + ' |');
+        continue;
+      }
+      if (tag === 'P' || tag === 'BLOCKQUOTE' || tag === 'PRE' || tag === 'DT' || tag === 'DD' || tag === 'SUMMARY' || tag === 'FIGCAPTION') {
+        push('\\n\\n' + clean(inline(c)) + '\\n'); continue;
+      }
+      if (tag === 'A' || tag === 'IMG' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'LABEL' ||
+        tag === 'SPAN' || tag === 'STRONG' || tag === 'EM' || tag === 'B' || tag === 'I' || tag === 'CODE' || tag === 'SMALL' || tag === 'TIME') {
+        const t = clean(inline({ childNodes: [c] })); if (t) push(t + ' '); continue;
+      }
+      if (block.has(tag)) push('\\n');
+      walk(c, depth + 1);
+      if (block.has(tag)) push('\\n');
+    }
+  };
+  if (selector) {
+    // Each match is read with its own element (a matched heading keeps its
+    // #), the matches apart.
+    roots.forEach((r, i) => { if (i) push('\\n\\n'); walk({ childNodes: [r] }, 0); });
+  } else {
+    walk(roots[0], 0);
+  }
+  // Postgres keeps no NUL in text.
+  const text = out.join('').replace(/\\u0000/g, '').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
+  return { url: String(location.href).slice(0, 8192), title: clean(document.title).slice(0, 1000), text, truncated };
+})()`;
+}
+
+// fitExtractBytes cuts text to at most max UTF-8 bytes on a character
+// boundary; truncated is set when it cut.
+export function fitExtractBytes(page, max = EXTRACT_MAX_BYTES) {
+  if (Buffer.byteLength(page.text, 'utf8') <= max) {
+    return page;
+  }
+  let text = Buffer.from(page.text, 'utf8').subarray(0, max).toString('utf8');
+  if (text.endsWith('�')) {
+    text = text.slice(0, -1);
+  }
+  return { ...page, text, truncated: true };
+}
+
+// EXTRACT_OUTPUT_MAX is how large act extract's JSON may be: under
+// api.SandboxTaskOutputMaxBytes, the action output vmmd relays.
+export const EXTRACT_OUTPUT_MAX = 240 << 10;
+
+// fitExtractOutput cuts the page text until the page's JSON, escapes and
+// all, is at most max bytes.
+export function fitExtractOutput(page, max = EXTRACT_OUTPUT_MAX) {
+  let p = fitExtractBytes(page);
+  for (let size = Buffer.byteLength(JSON.stringify(p)); size > max; size = Buffer.byteLength(JSON.stringify(p))) {
+    // Escapes grow text in JSON; cut in proportion, a little under.
+    const raw = Buffer.byteLength(p.text, 'utf8');
+    p = fitExtractBytes(p, Math.max(0, Math.min(raw - 1, Math.floor((raw * max) / size) - 64)));
+  }
+  return p;
+}
+
+// readExtractPage reads the session's active tab for act extract.
+async function readExtractPage(port, args, dialogs) {
+  const { state, pages } = await syncTabs(port);
+  const target = pages.find((p) => p.id === state.active);
+  if (!target) {
+    throw new Error('the session has no open tab to read');
+  }
+  if (dialogs && (await dialogs.open(target.id).catch(() => null))) {
+    throw new Error("the tab has a JavaScript dialog open; answer it with a page action's dialog first");
+  }
+  const ws = await connect(target);
+  const cdp = cdpSession(ws);
+  try {
+    const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression: extractScript(args.selector), returnByValue: true });
+    if (exceptionDetails || !result || typeof result.value !== 'object' || result.value === null) {
+      throw new Error('the page refused the extraction script');
+    }
+    const v = result.value;
+    if (v.bad_selector !== undefined) {
+      throw new Error(`the selector is not valid CSS: ${String(v.bad_selector).slice(0, 200)}`);
+    }
+    if (v.no_match) {
+      return { no_match: true };
+    }
+    return fitExtractOutput({ url: String(v.url || ''), title: String(v.title || ''), text: String(v.text || ''), truncated: v.truncated === true });
+  } finally {
+    ws.close();
+  }
+}
+
+// extractActMain is act extract. It prints the page as JSON; a selector
+// that matches nothing prints {code, detail} and exits 1.
+async function extractActMain(argv) {
+  let code = 0;
+  let began = false;
+  let args;
+  let timer;
+  try {
+    args = extractArgs(argv);
+    if (!(await waitFor(CDP_PORT, 2))) {
+      throw new Error('the session browser is not running');
+    }
+    if (heldControl()) {
+      console.log('a person is controlling this browser in its live view; try again after they hand back');
+      process.exit(ACT_HUMAN_CONTROL);
+    }
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`gregale-browser act extract: no answer within ${args.timeout} s`)), args.timeout * 1000);
+    });
+    recordEvent('action', { action_id: args.actionId, kind: 'extract' });
+    began = true;
+    const dialogs = dialogClient();
+    const since = await dialogs.last().catch(() => null);
+    const out = await Promise.race([readExtractPage(CDP_PORT, args, since === null ? null : dialogs), late]);
+    if (out.no_match) {
+      process.stdout.write(JSON.stringify({ code: EXTRACT_SELECTOR_NO_MATCH, detail: `the selector ${JSON.stringify(args.selector)} matched nothing on the page` }) + '\n');
+      code = 1;
+    } else {
+      process.stdout.write(JSON.stringify(out) + '\n');
+    }
+  } catch (err) {
+    console.log(err.message);
+    code = 1;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (began) {
+    recordEvent('action_end', { action_id: args.actionId, exit_code: code });
+  }
+  exitAfterFlush(code);
 }
 
 async function main(argv) {
@@ -5118,6 +6760,14 @@ async function main(argv) {
   }
   if (argv[0] === 'act' && argv[1] === 'pdf') {
     await pdfActMain(argv.slice(1));
+    return;
+  }
+  if (argv[0] === 'act' && argv[1] === 'request_rules') {
+    await requestRulesMain(argv.slice(1));
+    return;
+  }
+  if (argv[0] === 'act' && argv[1] === 'extract') {
+    await extractActMain(argv.slice(1));
     return;
   }
   if (argv[0] === 'act') {

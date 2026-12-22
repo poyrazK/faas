@@ -55,7 +55,7 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		return "button must be left, middle or right"
 	}
 	switch kind {
-	case "desktop_screenshot", "desktop_windows":
+	case "desktop_screenshot", "desktop_windows", api.SandboxDesktopActionHelpStatus:
 	case "desktop_click":
 		if a.Text != "" {
 			// A click by text (amendment 25): the one place the text is.
@@ -104,7 +104,7 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		}
 	case "desktop_launch":
 		if !desktopApp.MatchString(a.App) {
-			return "launch needs app, a program name like firefox"
+			return "launch needs app, a program name like chromium"
 		}
 		if len(a.AppArgs) > api.SandboxDesktopAppArgsMax {
 			return fmt.Sprintf("launch takes at most %d app_args", api.SandboxDesktopAppArgsMax)
@@ -117,6 +117,22 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 	case "desktop_open":
 		if !text(a.Target, api.SandboxDesktopTargetMaxBytes) || strings.HasPrefix(a.Target, "-") {
 			return "open needs target, a file path or URL that does not start with -"
+		}
+	case api.SandboxDesktopActionChooseFile:
+		// Amendment 26: a path the guest types into the file dialog.
+		if !text(a.Target, api.SandboxDesktopTargetMaxBytes) || strings.ContainsAny(a.Target, "\r\n") {
+			return "choose_file needs target, one line: the path of the file to choose"
+		}
+	case api.SandboxDesktopActionRequestHelp:
+		// Amendment 27 §1: a reason word, never the model's text.
+		if !slices.Contains(api.SandboxDesktopHelpReasons, a.Text) {
+			return "request_help needs reason, one of " + strings.Join(api.SandboxDesktopHelpReasons, ", ")
+		}
+	case api.SandboxDesktopActionTypeSecret:
+		// Amendment 27 §2: the name of one of the session's typed
+		// credentials; vmmd opens its value.
+		if !api.ValidSandboxTypedCredentialName(a.Text) {
+			return "type_secret needs name, the name of one of the session's typed credentials"
 		}
 	case "desktop_tree":
 		if a.Scope != "" && !slices.Contains(api.SandboxDesktopTreeScopes, a.Scope) {
@@ -236,6 +252,12 @@ func (s *Store) createActionSession(ctx context.Context, a SandboxAdmission, kin
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read sandbox action: %w", err)
+		}
+		if args.Exec != nil && a.WorkspaceSnapshotID != "" {
+			// Account ownership alone cannot authorize an agent restore.
+			if _, err := s.workspaceCheckpoints(ctx, tx, a.AccountID, call, a.WorkspaceSnapshotID, ""); err != nil {
+				return err
+			}
 		}
 		if id, err = s.insertSandbox(ctx, tx, a, labels); err != nil {
 			return err

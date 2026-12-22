@@ -25,6 +25,11 @@ type fakeSessionAPI struct {
 	fork      api.ForkSandboxRequest
 	created   api.CreateSandboxRequest
 	batch     api.CreateSandboxesRequest
+	resume    api.ResumeSandboxRequest
+	// refuseResume makes a plain resume settle back to paused with the
+	// volume-behind refusal as the outcome, as agentd answers one.
+	refuseResume bool
+	outcome      *api.SandboxOutcome
 }
 
 func (f *fakeSessionAPI) view() api.Sandbox {
@@ -32,6 +37,7 @@ func (f *fakeSessionAPI) view() api.Sandbox {
 	if f.state == "paused" {
 		at := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
 		s.PausedAt, s.Durability, s.StoredBytes = &at, "remote", 300<<20
+		s.Outcome = f.outcome
 	}
 	return s
 }
@@ -53,6 +59,10 @@ func (f *fakeSessionAPI) serve(t *testing.T) *httptest.Server {
 				f.state = "paused"
 			case "resuming":
 				f.state = "ready"
+				if f.refuseResume && !f.resume.AcceptOlderVolumeVersions {
+					f.state = "paused"
+					f.outcome = &api.SandboxOutcome{Code: api.CodeSandboxVolumeVersionBehind, Message: api.SandboxVolumeVersionBehindMessage}
+				}
 			}
 			_ = json.NewEncoder(w).Encode(f.view())
 		case r.Method == http.MethodPost && r.URL.Path == base+"/pause":
@@ -60,6 +70,8 @@ func (f *fakeSessionAPI) serve(t *testing.T) *httptest.Server {
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(f.view())
 		case r.Method == http.MethodPost && r.URL.Path == base+"/resume":
+			f.resume = api.ResumeSandboxRequest{}
+			_ = json.NewDecoder(r.Body).Decode(&f.resume)
 			f.state = "resuming"
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(f.view())
@@ -79,6 +91,21 @@ func (f *fakeSessionAPI) serve(t *testing.T) *httptest.Server {
 			}
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == http.MethodGet && r.URL.Path == base+"/usage":
+			at := time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC)
+			_ = json.NewEncoder(w).Encode(api.SandboxUsage{SandboxID: sessionID, MeasuredSeconds: 9000, RunningSeconds: 5400,
+				PausedSeconds: 3600, FrozenSeconds: 2400, GBHours: 3, PeakMemoryMB: 2100, Final: true, UpdatedAt: &at,
+				Estimate: api.SandboxUsageEstimate{AmountMillicents: 15000, RateMillicentsPerGBHour: 5000, Basis: "overage_rate"}})
+		case r.Method == http.MethodGet && r.URL.Path == base+"/stats":
+			if r.Header.Get("Authorization") != "Bearer sbx-secret" {
+				http.Error(w, "token", http.StatusUnauthorized)
+				return
+			}
+			at := time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC)
+			cur := api.SandboxStatsSample{At: at, CPUPercent: 37.5, MemoryBytes: 812 << 20, RxBytes: 2048, TxBytes: 1024}
+			_ = json.NewEncoder(w).Encode(api.SandboxStats{SandboxID: sessionID, State: "running", VCPUs: 2, MemoryLimitMB: 2048,
+				IntervalSeconds: 5, Current: &cur, History: []api.SandboxStatsSample{cur},
+				Disk: &api.SandboxDiskUsage{UsedBytes: 700 << 20, TotalBytes: 4 << 30, At: at}})
 		case r.Method == http.MethodDelete && r.URL.Path == base:
 			f.state = "closed"
 			_ = json.NewEncoder(w).Encode(f.view())
@@ -196,6 +223,82 @@ func TestSandboxSessionCreate(t *testing.T) {
 	} {
 		if code, _ := runSessionCLI(t, srv, append([]string{"sandbox", "session", "create"}, args...)...); code != 1 {
 			t.Errorf("create %v = %d, want 1", args, code)
+		}
+	}
+}
+
+// A resume agentd refuses because a named volume's newer copy went with
+// its node fails at once with the refusal instead of waiting out the
+// timeout, and --accept-older-volume-versions sends the owner's acceptance
+// (ADR-20261209094558 amendment 1).
+func TestSandboxSessionResumeFromAnOlderVolumeVersion(t *testing.T) {
+	f := &fakeSessionAPI{state: "paused", refuseResume: true}
+	srv := f.serve(t)
+	code, out := runSessionCLI(t, srv, "sandbox", "session", "resume", sessionID, "--wait-timeout", "1m")
+	if code == 0 || f.state != "paused" || f.resume.AcceptOlderVolumeVersions {
+		t.Fatalf("refused resume = %d %q (request %+v)", code, out, f.resume)
+	}
+	code, out = runSessionCLI(t, srv, "sandbox", "session", "resume", sessionID, "--accept-older-volume-versions")
+	if code != 0 || !strings.Contains(out, "is ready") || !f.resume.AcceptOlderVolumeVersions {
+		t.Fatalf("accepting resume = %d %q (request %+v)", code, out, f.resume)
+	}
+}
+
+// `gregale sandbox session usage` prints the measured use and an estimate
+// it labels as not billed.
+func TestSandboxSessionUsage(t *testing.T) {
+	srv := (&fakeSessionAPI{state: "ready"}).serve(t)
+	code, out := runSessionCLI(t, srv, "sandbox", "session", "usage", sessionID)
+	for _, want := range []string{"running:   1h30m0s", "paused:    1h0m0s (40m0s frozen)", "3.0000 GB-hours, peak 2100 MB",
+		"$0.15 at $0.05/GB-hour, not billed", "final, 2026-12-14T16:00:00Z"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Fatalf("usage = %d %q, want %q", code, out, want)
+		}
+	}
+	code, out = runSessionCLI(t, srv, "--json", "sandbox", "session", "usage", sessionID)
+	var u api.SandboxUsage
+	if code != 0 || json.Unmarshal([]byte(out), &u) != nil || u.Estimate.AmountMillicents != 15000 || u.Estimate.Billed {
+		t.Fatalf("usage --json = %d %q", code, out)
+	}
+	if code, _ = runSessionCLI(t, srv, "sandbox", "session", "usage"); code != 1 {
+		t.Errorf("usage without an id = %d, want 1", code)
+	}
+}
+
+// `gregale sandbox session stats` reads the data plane with the session
+// token; a paused session has none to show.
+func TestSandboxSessionStats(t *testing.T) {
+	f := &fakeSessionAPI{state: "ready"}
+	srv := f.serve(t)
+	code, out := runSessionCLI(t, srv, "sandbox", "session", "stats", sessionID)
+	for _, want := range []string{"cpu:     37.5% of 2 vCPU", "memory:  812.0 MiB of 2048 MB", "disk:    700.0 MiB of 4.0 GiB used", "received 2.0 KiB, sent 1.0 KiB in 5s"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Fatalf("stats = %d %q, want %q", code, out, want)
+		}
+	}
+	if strings.Contains(out, "sbx-secret") {
+		t.Fatal("stats printed the session token")
+	}
+	f.state = "paused"
+	if code, _ := runSessionCLI(t, srv, "sandbox", "session", "stats", sessionID); code == 0 {
+		t.Fatal("stats of a paused session succeeded")
+	}
+}
+
+// adr: 20261207161113 §12 — --registry-credentials names the project and
+// the registries whose stored credentials a Docker session pulls with;
+// gregale registry set's https:// form is accepted.
+func TestSandboxSessionCreateRegistryCredentials(t *testing.T) {
+	f := &fakeSessionAPI{state: "ready"}
+	srv := f.serve(t)
+	code, out := runSessionCLI(t, srv, "sandbox", "session", "create", "--docker", "--registry-credentials", "shop=ghcr.io,https://Docker.io/")
+	rc := f.created.RegistryCredentials
+	if code != 0 || !f.created.Docker || rc == nil || rc.Project != "shop" || strings.Join(rc.Registries, " ") != "ghcr.io docker.io" {
+		t.Fatalf("create = %d %q (request %+v)", code, out, f.created)
+	}
+	for _, bad := range []string{"shop", "=ghcr.io", "shop=", "shop=ghcr.io,,quay.io"} {
+		if code, _ := runSessionCLI(t, srv, "sandbox", "session", "create", "--docker", "--registry-credentials", bad); code != 1 {
+			t.Errorf("--registry-credentials %q = %d", bad, code)
 		}
 	}
 }

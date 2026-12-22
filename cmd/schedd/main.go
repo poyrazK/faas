@@ -795,10 +795,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	} else if retired {
 		log.Info("delivery identity retired on this node: delivery values open through secretd")
 	}
+	var grantor *sched.SecretGrantor
 	if grantRPC != nil {
-		grantor := sched.NewSecretGrantor(grantRPC, ownerNodeID, vmmRouter.NodeName, appRunsOn(engine.Ledger()), log)
-		vmmRouter.WithSecretGrantor(grantor)
-		go grantor.Run(ctx)
+		grantor = sched.NewSecretGrantor(grantRPC, ownerNodeID, vmmRouter.NodeName, engine.Ledger().AppPlacements, log)
+		vmmRouter.WithSecretGrantor(grantor) // renewals start after SeedLedger
 	}
 	// Workloads reach this installation's API through GREGALE_API_URL:
 	// FAAS_PUBLIC_API_URL, else api.<platform domain> (ADR-20261026100000).
@@ -1239,6 +1239,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := engine.SeedLedger(ctx); err != nil {
 		seedLedgerReady = false
 		log.Warn("seed ledger", "err", err)
+	}
+	if grantor != nil {
+		go grantor.Run(ctx)
 	}
 	if err := engine.SeedDataRepairRehearsals(ctx); err != nil {
 		// As with init engine above: a cancel that lands before startup
@@ -2719,6 +2722,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 							log.Info("schedd: workflow integration steps enabled", "minter", map[bool]string{true: "secretd", false: "local"}[mintViaSecretd])
 						}
 					}
+					// Pipeline handoffs use the agents store. apid owns job admission.
+					if os.Getenv("FAAS_SANDBOX_JOB_PIPELINES") == "1" {
+						orchestrator.WithSandboxJobs(agentstore.New(pool))
+					}
 					// ADR-20261027090010 §9: automation agent steps admit agent runs
 					// and wait for them; agentd runs them.
 					if os.Getenv("FAAS_SCHEDD_AGENT_STEPS") == "1" {
@@ -2808,7 +2815,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if err != nil {
 			return err
 		}
-		if err := startExecutionTemplates(ctx, log, store, templateReader, vmmRouter, executionNodeID, sched.ExecutionRuntimeArtifactsFunc(deps.executionArtifacts)); err != nil {
+		// ADR-171 amendment 1: with the release kernel digest set, standard
+		// runtimes resolve from the base producer catalog; per-runtime pins win.
+		artifactCatalog, err := newExecutionArtifactCatalog(store, fcVersion, os.Getenv, deps.executionArtifacts)
+		if err != nil {
+			return err
+		}
+		artifactCatalog.withNodeBases(vmmRouter, executionNodeID)
+		executionArtifacts := sched.ExecutionRuntimeArtifactsFunc(artifactCatalog.resolve)
+		if err := startExecutionTemplates(ctx, log, store, templateReader, vmmRouter, executionNodeID, executionArtifacts, ops); err != nil {
 			return err
 		}
 		catalogVerifier := sched.NewStorageRuntimeSnapshotVerifier(templateReader)
@@ -2816,7 +2831,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		resolver := sched.NewExecutionClaimResolver(
 			store,
 			catalog,
-			sched.ExecutionRuntimeArtifactsFunc(deps.executionArtifacts),
+			executionArtifacts,
 			executionNodeID,
 		)
 		decoder, ok := deps.executionPayloadDecoder.(sched.ExecutionPayloadDecoderV2)
@@ -2830,7 +2845,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			MaxConcurrent:      executionDispatchConcurrency,
 			ExtendedConcurrent: api.ExecutionExtendedDispatchWorkers,
 			Metrics:            ops,
-		}, log).WithClaimResolver(resolver)
+		}, log).WithClaimResolver(resolver).WithAdmission(engine)
 		log.Info("schedd: execution dispatch enabled", "node_id", executionNodeID, "snapshot_verifier", "storage-digest-pair")
 	}
 	var appTaskCoordinator *sched.AppTaskCoordinator

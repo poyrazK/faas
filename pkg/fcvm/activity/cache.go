@@ -32,6 +32,10 @@ type instanceState struct {
 	// instance's last request. ADR-1151's quiet pause measures idleness
 	// from here, not from the request's start.
 	quietAt time.Time
+	// fences hold off the quiet pause for vmmd's own guest reads (live
+	// stats' fs_usage, ADR-20261214155209 amendment 2) without counting
+	// a request or moving lastAt or quietAt: only Quiet sees them.
+	fences int64
 }
 
 // ActivityTracker tracks the in-flight ForwardHTTP request
@@ -84,6 +88,75 @@ func (a *ActivityTracker) begin(instanceID, invocation string, attempt int) {
 	a.mu.Unlock()
 }
 
+// Hold counts one unit of work in flight for instanceID that some other
+// component carries, without counting a request: vmmd holds an instance
+// active while only its bridge reports work (forwardd's streams,
+// connection-survival ADR P2). End releases it.
+func (a *ActivityTracker) Hold(instanceID string) {
+	if instanceID == "" {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, ok := a.state[instanceID]
+	if !ok {
+		s = &instanceState{}
+		a.state[instanceID] = s
+	}
+	s.inflight++
+	s.lastAt = a.now()
+}
+
+// Fence holds off the quiet pause for instanceID while vmmd reads the guest
+// itself, unless the instance is not tracked (never seen, or forgotten after
+// its VM went): a fence never brings an entry back. It counts no request and
+// moves neither lastAt nor quietAt, so the instance's idle time still runs
+// from its last request. Unfence releases it.
+func (a *ActivityTracker) Fence(instanceID string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, ok := a.state[instanceID]
+	if !ok || instanceID == "" {
+		return false
+	}
+	s.fences++
+	return true
+}
+
+// Unfence releases one Fence. It is a no-op for an instance forgotten
+// meanwhile.
+func (a *ActivityTracker) Unfence(instanceID string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s, ok := a.state[instanceID]; ok && s.fences > 0 {
+		s.fences--
+	}
+}
+
+// Observe records n requests another component carried for instanceID (the
+// bridge's reported exchanges, connection-survival ADR P2), the last of
+// them active at at: they count in total, and lastAt, and quietAt while
+// nothing is in flight, move forward to at. inflight does not change.
+func (a *ActivityTracker) Observe(instanceID string, n uint64, at time.Time) {
+	if instanceID == "" || (n == 0 && at.IsZero()) {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, ok := a.state[instanceID]
+	if !ok {
+		s = &instanceState{}
+		a.state[instanceID] = s
+	}
+	s.total += n
+	if at.After(s.lastAt) {
+		s.lastAt = at
+	}
+	if s.inflight == 0 && s.executions == 0 && at.After(s.quietAt) {
+		s.quietAt = at
+	}
+}
+
 // End decrements the in-flight counter for instanceID. Empty
 // instanceID is a no-op; missing state is a no-op (idempotent
 // — see Regression contract in doc.go). inflight is clamped
@@ -121,7 +194,8 @@ func (a *ActivityTracker) end(instanceID, invocation string, attempt int) {
 // Quiet returns the in-flight count and, when it is zero, the time the
 // instance's last request ended. ok is false for an instance never seen.
 // A request that began but has not ended keeps inflight above zero, so a
-// zero count always pairs with a set quiet time.
+// zero count always pairs with a set quiet time. A Fence counts too, so the
+// quiet pause waits for it.
 func (a *ActivityTracker) Quiet(instanceID string) (inflight int64, since time.Time, ok bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -129,7 +203,7 @@ func (a *ActivityTracker) Quiet(instanceID string) (inflight int64, since time.T
 	if !ok {
 		return 0, time.Time{}, false
 	}
-	return max(s.inflight, s.executions), s.quietAt, true
+	return max(s.inflight, s.executions) + s.fences, s.quietAt, true
 }
 
 // Inflight returns the current in-flight count and a

@@ -170,7 +170,8 @@ type routeAcc struct {
 // Analyze joins resource minutes with route minutes on (instance, minute).
 func Analyze(resources []InstanceMinute, routes []RouteMinute, opts Options) Report {
 	opts = opts.withDefaults()
-	var rep Report
+	// Routes is never null on the wire: the public spec makes it a required array.
+	rep := Report{Routes: []RouteReport{}}
 
 	res := make(map[minuteKey]InstanceMinute, len(resources))
 	for _, m := range resources {

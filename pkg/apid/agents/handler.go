@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -45,22 +46,27 @@ type Store interface {
 
 // Handler serves the agent routes.
 type Handler struct {
-	Store Store
+	Store            Store
+	WebSearchEnabled bool
+	// PresetDefaultTools are the tools the presets' default capability
+	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
+	PresetDefaultTools []string
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
-	Files storage.StorageBackend
-	Audit func(ctx context.Context, action, accountID string, fields map[string]any)
-	Log   *slog.Logger
+	Files       storage.StorageBackend
+	Audit       func(ctx context.Context, action, accountID string, fields map[string]any)
+	Log         *slog.Logger
+	ToolMetrics *ToolMetrics
 	// Agent callbacks (ADR-20261030125501 §3, callbacks.go). Callbacks signs
 	// tokens and Inbox publishes them; without both the callback routes
 	// answer capacity_unavailable. CallbackBaseURL is the public API origin
 	// callback URLs start with. AgentsEnabled reports whether the agents
-	// capability is on for an account: a callback for any other account is
-	// refused like an unknown route. Now is time.Now unless set.
+	// capability is on for an account. A lookup error must leave durable
+	// work pending for retry. Now is time.Now unless set.
 	Callbacks       *CallbackSigner
 	Inbox           CallbackInbox
 	CallbackBaseURL string
-	AgentsEnabled   func(ctx context.Context, accountID string) bool
+	AgentsEnabled   func(ctx context.Context, accountID string) (bool, error)
 	Now             func() time.Time
 	// Revocations records closed threads; without it the callback routes
 	// answer capacity_unavailable.
@@ -71,6 +77,8 @@ type Handler struct {
 	// Sleeps holds gregale_sleep's wake-ups (ADR-20261030125501 §4,
 	// tools.go); without it the toolset routes answer capacity_unavailable.
 	Sleeps SleepSchedules
+	// SchedulesEnabled follows the retained realtime worker switch.
+	SchedulesEnabled func() bool
 	// RunCallbacks lists and settles finished gregale_run runs (run_tool.go);
 	// without it no apid delivers them.
 	RunCallbacks           RunCallbackStore
@@ -80,6 +88,12 @@ type Handler struct {
 	pipelineDeliveryMu     sync.Mutex
 	pipelineCallbackCursor string
 	TaskCallbacks          TaskCallbackStore
+	MCPConnections         MCPConnectionCatalog
+	InvokeMCP              agentmcp.Invoke
+	Observations           *Observations
+	DeliverMCP             func(context.Context, agentmcp.Send) error
+	ApprovalInbox          state.HostedApprovalInboxStore
+	HostedApprovalActive   func(context.Context, state.HostedApprovalScope) (bool, error)
 	TaskExecutions         TaskExecutionReader
 	StartTask              TaskStarter
 	TaskToolEnabled        bool
@@ -88,16 +102,49 @@ type Handler struct {
 	// GitHubSubscriptions holds gregale_github_subscribe's subscriptions
 	// (github_subscribe_tool.go); nil leaves the tool unavailable.
 	GitHubSubscriptions GitHubSubscriptionStore
+	// EventSubscriptions persists thread-scoped platform and webhook subscriptions.
+	EventSubscriptions EventSubscriptionStore
+	WorkQueues         WorkQueueStore
 	// Browse admits gregale_browse's browser tasks (browse_tool.go) and
 	// SandboxTasks lists and settles the ended ones; without Browse the
 	// tool answers that browser sandboxes are off.
 	Browse       BrowseAdmitter
 	SandboxTasks SandboxTaskStore
+	// RunCalls checks the run behind a capability gateway tool call
+	// (run_calls.go, ADR-20261027090016 amendment 4) and RunAccount loads
+	// its account when the agents capability is on for it; without both the
+	// route answers capacity_unavailable. RunBrowse admits a run's
+	// gregale_browse task.
+	RunCalls   RunCallStore
+	RunAccount func(ctx context.Context, accountID string) (state.Account, bool)
+	RunBrowse  RunBrowseAdmitter
+	// RunBrowserOpen and RunSessionAct admit an agent run's gregale_browser
+	// session and record its actions (amendment 4, rollout step 5); the
+	// sandboxes handler's AdmitRunBrowserSession and RunSessionAction.
+	RunBrowserOpen RunBrowserOpener
+	RunSessionAct  RunSessionActor
+	// RunExecOpen admits an agent run's gregale_sandbox session; the
+	// sandboxes handler's AdmitRunExecSession, once exec sessions are on.
+	RunExecOpen RunExecOpener
+	// RunDesktopOpen admits an agent run's gregale_desktop session, and
+	// RunScreenshots reads its actions' screenshots for the gateway; the
+	// sandboxes handler's AdmitRunDesktopSession and RunActionScreenshot,
+	// once desktops are on.
+	RunDesktopOpen RunDesktopOpener
+	RunScreenshots RunScreenshotReader
 	// BrowserOpen admits gregale_browser's sessions (browser_tool.go) and
 	// BrowserSessions records their actions and settles the ended ones;
 	// without both the tool answers that browser sessions are off.
 	BrowserOpen     BrowserOpener
 	BrowserSessions BrowserSessionStore
+	// BrowserExtract offers gregale_browser's extract action
+	// (ADR-20261210083758), FAAS_SANDBOX_BROWSER_EXTRACT. Unset, the tool
+	// neither lists nor takes it.
+	BrowserExtract bool
+	// BrowserFormActions offers gregale_browser's form and page actions
+	// (ADR-20261211201414 §6), FAAS_SANDBOX_BROWSER_FORM_ACTIONS. Unset, the
+	// tool neither lists nor takes them.
+	BrowserFormActions bool
 	// SandboxActionInterval is how often ended actions are looked for
 	// besides agentd's end notifications; 250 ms when zero.
 	SandboxActionInterval time.Duration
@@ -114,6 +161,17 @@ type Handler struct {
 	// once schedd, agentd and vmmd run them and the desktop image has
 	// Tesseract. Unset, the tool neither lists nor takes them.
 	DesktopText bool
+	// DesktopChooseFile offers gregale_desktop's choose_file action
+	// (ADR-20261124075005 amendment 26), FAAS_AGENT_DESKTOP_CHOOSE_FILE; set
+	// once schedd, agentd and vmmd run it and the desktop image has
+	// gregale-desktop choose-file. Unset, the tool neither lists nor takes it.
+	DesktopChooseFile bool
+	// DesktopHelp and DesktopTypeSecret offer gregale_desktop's request_help
+	// and type_secret actions, and typed credentials in open
+	// (ADR-20261124075005 amendment 27), FAAS_AGENT_DESKTOP_HELP and
+	// FAAS_AGENT_DESKTOP_TYPE_SECRET. Unset, the tool neither lists nor
+	// takes them.
+	DesktopHelp, DesktopTypeSecret bool
 	// ExecOpen admits gregale_sandbox's sessions (sandbox_tool.go), whose
 	// actions BrowserSessions records too; nil leaves the tool unlisted
 	// (ADR-20261207200000).
@@ -136,7 +194,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, prob)
 		return
 	}
-	spec, prob := versionSpec(body.AgentVersionSpec, acct.Plan)
+	spec, prob := h.versionSpec(body.AgentVersionSpec, acct.Plan, true)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -200,7 +258,15 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	if !httpkit.DecodeJSONLimit(w, r, &body, api.AgentRequestMaxBytes) {
 		return
 	}
-	spec, prob := versionSpec(body, acct.Plan)
+	if body.CapabilityPolicy == nil {
+		policy, err := h.latestPolicy(r.Context(), acct.ID, r.PathValue("agent"))
+		if err != nil {
+			api.WriteProblem(w, h.problem(acct, "agent.version_create", err))
+			return
+		}
+		body.CapabilityPolicy = policy
+	}
+	spec, prob := h.versionSpec(body, acct.Plan, false)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -213,6 +279,22 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	h.Audit(r.Context(), "agent.version_created", acct.ID, map[string]any{"agent_id": agent.ID, "name": agent.Name, "version": version.Version})
 	httpkit.WriteJSON(w, http.StatusCreated, versionJSON(version))
+}
+
+// latestPolicy is the capability policy of the agent's latest version, for
+// a new version that names none (ADR-20261027090016 amendment 4 rollout
+// step 7): changing a prompt never changes what a run may reach. A latest
+// version without a policy gives an empty one, which keeps models only.
+func (h *Handler) latestPolicy(ctx context.Context, accountID, name string) (*api.AgentCapabilityPolicy, error) {
+	_, latest, err := h.Store.Agent(ctx, accountID, name)
+	if err != nil {
+		return nil, err
+	}
+	if latest.CapabilityPolicy == nil {
+		return &api.AgentCapabilityPolicy{}, nil
+	}
+	p := *latest.CapabilityPolicy
+	return &p, nil
 }
 
 // GetVersion handles GET /v1/agents/{agent}/versions/{version}.
@@ -370,6 +452,11 @@ func (h *Handler) runFilter(r *http.Request, acct state.Account) (agentstore.Run
 	}
 	q := r.URL.Query()
 	f := agentstore.RunFilter{Agent: q.Get("agent"), State: q.Get("state"), Limit: limit}
+	// Waiting for a tool decision is a view of a running agent, not a
+	// lifecycle transition. Other calls on the run may still be executing.
+	if f.State == "awaiting_approval" {
+		f.State, f.AwaitingApproval = agentstore.StateRunning, true
+	}
 	if f.State != "" && !runStates[f.State] {
 		return f, api.ErrValidation("state is not a run state")
 	}
@@ -409,6 +496,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	switch {
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
+	case errors.Is(err, agentstore.ErrSearchIntegration):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Search integration not usable",
+			"web.search must name an enabled search integration of this account with the required route, budget and credential")
 	case errors.As(err, &integration):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Model integration not usable",
 			fmt.Sprintf("integrations.%s must name an enabled customer %s AI integration of the account", integration.Provider, integration.Provider))

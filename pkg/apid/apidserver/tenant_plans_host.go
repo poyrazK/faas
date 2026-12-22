@@ -3,10 +3,13 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/tenantplans"
+	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -57,3 +60,44 @@ func (h tenantPlansHost) SetTenantRequestBudget(ctx context.Context, acct state.
 func (h tenantPlansHost) Audit(ctx context.Context, event, accountID string, fields map[string]any) {
 	h.s.audit.Emit(ctx, event, &accountID, fields)
 }
+
+func (h tenantPlansHost) FlagsNamingTenantPlan(ctx context.Context, accountID, plan string) ([]string, bool) {
+	return h.s.flagRulesNamingTenantPlan(ctx, accountID, plan, api.FlagsTenantPlanRenameListed)
+}
+
+func (h tenantPlansHost) Released(accountID string) bool { return h.s.apiMonetizationFor(accountID) }
+
+func (h tenantPlansHost) PublicOrigin() string { return "https://" + h.s.platformHost() }
+
+func (h tenantPlansHost) ClientIP(r *http.Request) string { return middleware.ClientIP(r) }
+
+func (h tenantPlansHost) AccountByID(ctx context.Context, accountID string) (state.Account, error) {
+	return h.s.store.AccountByID(ctx, accountID)
+}
+
+// startTenantPlanChangeWorker applies tenants' downgrades that fell due
+// (ADR-20261219084814 §2) once a minute; replicas share the work through
+// row leases.
+func startTenantPlanChangeWorker(ctx context.Context, s *server, log *slog.Logger) {
+	if s == nil || s.store == nil {
+		return
+	}
+	if _, ok := s.store.(state.PlatformTenantPlanChangeStore); !ok {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.tenantPlans.ApplyDuePlanChanges(ctx, time.Now(), tenantPlanChangesPerPass, log)
+			}
+		}
+	}()
+}
+
+// tenantPlanChangesPerPass bounds one worker pass; the rest wait a minute.
+const tenantPlanChangesPerPass = 200

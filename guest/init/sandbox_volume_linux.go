@@ -15,6 +15,15 @@ import (
 // attached one, and reports whether it did. A drive 2 without the volume's
 // label is left alone.
 func mountSandboxVolume(log *slog.Logger) (bool, error) {
+	// A named volume formatted as a workspace volume is never /workspace
+	// (ADR-20261209094558 §2.4).
+	named, err := bootNamedVolumes()
+	if err != nil {
+		return false, err
+	}
+	if namedVolumeDrive(named, sandboxVolumeDrive) {
+		return false, nil
+	}
 	dev := blkDriveDevice(sandboxVolumeDrive, bootRootOnPmem())
 	//nolint:forbidigo // a block device vmmd attached, not a customer path
 	f, err := os.Open(dev)

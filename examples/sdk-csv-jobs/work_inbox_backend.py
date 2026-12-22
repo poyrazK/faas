@@ -6,8 +6,8 @@ import re
 from pathlib import Path
 
 import psycopg
-from faas_sdk.job_runtime import job_value_hash
-from faas_sdk.preview import (
+from gregale.job_runtime import job_value_hash
+from gregale.preview import (
     PipelineScope,
     PostgresWorkInboxStore,
     QueryActor,

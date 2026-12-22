@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -37,6 +39,13 @@ func validateAIAdmissionSpec(spec AdmissionSpec) error {
 		(spec.UserDailyAICostLimit != nil && (*spec.UserDailyAICostLimit < 1 || *spec.UserDailyAICostLimit > api.MaxOutboundAICostMillicents)) {
 		return fmt.Errorf("%w: per-end-user AI limit is invalid", ErrInvalidIntegration)
 	}
+	if spec.AICustomer != "" && uuid.Validate(spec.AICustomer) != nil {
+		return fmt.Errorf("%w: AI customer is invalid", ErrInvalidIntegration)
+	}
+	if (spec.CustomerDailyAITokenLimit != nil && (*spec.CustomerDailyAITokenLimit < 1 || *spec.CustomerDailyAITokenLimit > api.MaxOutboundAITokensPerDay)) ||
+		(spec.CustomerDailyAICostLimit != nil && (*spec.CustomerDailyAICostLimit < 1 || *spec.CustomerDailyAICostLimit > api.MaxOutboundAICostMillicents)) {
+		return fmt.Errorf("%w: per-customer AI limit is invalid", ErrInvalidIntegration)
+	}
 	if spec.AITraceID != "" && !api.ValidOutboundAITraceID(spec.AITraceID) {
 		return fmt.Errorf("%w: AI trace is invalid", ErrInvalidIntegration)
 	}
@@ -58,6 +67,9 @@ type aiBudgetState struct {
 	// userUntracked marks a new end user the day's tracking cap leaves no
 	// row for; with per-user limits set it is refused (ADR-996).
 	userUntracked bool
+	// The call's customer today and its live reservations
+	// (ADR-20261212122309).
+	customerTokens, customerCost, inflightCustomerTokens, inflightCustomerCost int64
 	// tags are the call's limited tags, cost budgets checked with the rest.
 	tags []aiTagState
 }
@@ -67,6 +79,13 @@ type aiBudgetState struct {
 type aiBudgetLimits struct {
 	dailyTokens, bindingTokens, dailyCost, monthlyCost *int64
 	userTokens, userCost                               *int64
+	// customerTokens and customerCost apply only to a call that names a
+	// customer (ADR-20261212122309).
+	customerTokens, customerCost *int64
+	// customerTokensFromPlan and customerCostFromPlan report that the
+	// customer's tenant plan set that limit (ADR-20261219084814 §5): a
+	// bigger plan would lift it, so its refusal carries an upgrade link.
+	customerTokensFromPlan, customerCostFromPlan bool
 }
 
 // aiReservation is one call's admission-time estimate (ADR-991).
@@ -137,6 +156,8 @@ func aiBudgetFit(utcNow time.Time, state aiBudgetState, limits aiBudgetLimits, r
 		{limits.monthlyCost, state.monthlyCost, state.inflightCost, reserve.cost, ReasonMonthlyCostLimit, nextMonth},
 		{limits.userTokens, state.userTokens, state.inflightUserTokens, reserve.tokens, ReasonUserDailyTokenLimit, nextDay},
 		{limits.userCost, state.userCost, state.inflightUserCost, reserve.cost, ReasonUserDailyCostLimit, nextDay},
+		{limits.customerTokens, state.customerTokens, state.inflightCustomerTokens, reserve.tokens, ReasonCustomerDailyTokenLimit, nextDay},
+		{limits.customerCost, state.customerCost, state.inflightCustomerCost, reserve.cost, ReasonCustomerDailyCostLimit, nextDay},
 	}
 	for _, tag := range state.tags {
 		checks = append(checks, budgetCheck{&tag.limit, tag.used, tag.held, reserve.cost, ReasonTagDailyCostLimit, nextDay})
@@ -159,7 +180,12 @@ func aiBudgetFit(utcNow time.Time, state aiBudgetState, limits aiBudgetLimits, r
 			left := aiBudgetRoom(state, limits)
 			return check.reason + ReasonReservationSuffix, retryUntil(utcNow, check.resets), &left, true
 		case check.used+check.held+check.call > *check.limit:
-			// Calls in flight hold the rest; it frees as they settle.
+			// Calls in flight hold the rest; it frees as they settle. A
+			// customer's limit is not reached by held calls, so its refusal
+			// names them (code review of #8792) and publishes no event.
+			if check.reason == ReasonCustomerDailyTokenLimit || check.reason == ReasonCustomerDailyCostLimit {
+				return check.reason + ReasonHeldSuffix, aiBudgetHeldRetry, nil, true
+			}
 			return check.reason, aiBudgetHeldRetry, nil, true
 		}
 	}
@@ -186,9 +212,11 @@ func aiBudgetRoom(state aiBudgetState, limits aiBudgetLimits) AIBudgetLeft {
 	room(&left.Tokens, limits.dailyTokens, state.dailyTokens)
 	room(&left.Tokens, limits.bindingTokens, state.bindingTokens)
 	room(&left.Tokens, limits.userTokens, state.userTokens)
+	room(&left.Tokens, limits.customerTokens, state.customerTokens)
 	room(&left.CostMillicents, limits.dailyCost, state.dailyCost)
 	room(&left.CostMillicents, limits.monthlyCost, state.monthlyCost)
 	room(&left.CostMillicents, limits.userCost, state.userCost)
+	room(&left.CostMillicents, limits.customerCost, state.customerCost)
 	for _, tag := range state.tags {
 		room(&left.CostMillicents, &tag.limit, tag.used)
 	}

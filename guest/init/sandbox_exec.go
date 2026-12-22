@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"maps"
 	"path"
@@ -33,7 +34,14 @@ func (s *sandboxServer) commandSpec(req sandboxproto.Request) sandboxCommandSpec
 		dir = path.Join(s.workspace, dir)
 	}
 	return sandboxCommandSpec{argv: req.Argv, env: sandboxEnv(home, user, req.TTY, s.commandEnv(req.Env)), dir: dir, root: root,
-		tty: req.TTY, rows: req.Rows, cols: req.Cols}
+		limits: req.Limits, tty: req.TTY, rows: req.Rows, cols: req.Cols}
+}
+
+func sandboxCommandStartError(err error) error {
+	if errors.Is(err, errSandboxCommandLimits) {
+		return sandboxError(sandboxproto.CodeUnsupported, "%s", err.Error())
+	}
+	return sandboxError(sandboxproto.CodeStartFailed, "%s", err.Error())
 }
 
 // setSessionEnv replaces the session's environment and names what is set.
@@ -49,9 +57,45 @@ func (s *sandboxServer) setSessionEnv(env map[string]string) sandboxproto.Sessio
 	return sandboxproto.SessionEnvResult{Names: names}
 }
 
+// sessionState counts the session's environment variables, which a
+// checkpoint's capture would hand every session restored from it
+// (ADR-20261209094558 §1.2).
+func (s *sandboxServer) sessionState() sandboxproto.SessionStateResult {
+	// Service overrides live beyond the process exit so a restart can
+	// reuse them. Count these too, even for stopped services. Acquire
+	// locks in the same order as a service launch.
+	s.commands.mu.Lock()
+	defer s.commands.mu.Unlock()
+	s.envMu.Lock()
+	defer s.envMu.Unlock()
+	n := len(s.env)
+	for _, v := range s.commands.services {
+		n += len(v.spec.Env)
+	}
+	// Pending and failed members also retain overrides until stack down.
+	if st := s.commands.stack; st != nil {
+		for name, req := range st.plan.Services {
+			if s.commands.services[name] == nil {
+				n += len(req.Env)
+			}
+		}
+	}
+	return sandboxproto.SessionStateResult{EnvCount: n}
+}
+
 // forked records that this session is a fork of source and signals the
 // commands that asked to reseed (ADR-20261122132055 §3).
 func (s *sandboxServer) forked(source string) sandboxproto.ForkedResult {
+	s.workspaceWrites.Lock()
+	s.baseline = nil
+	s.applyReceipts = nil
+	s.workspacePlans = nil
+	s.commands.mu.Lock()
+	for _, v := range s.commands.services {
+		v.cancelEditLocked(s.commands)
+	}
+	s.commands.mu.Unlock()
+	s.workspaceWrites.Unlock()
 	s.envMu.Lock()
 	s.forkedFrom = source
 	s.envMu.Unlock()
@@ -91,7 +135,7 @@ func (s *sandboxServer) exec(ctx context.Context, req sandboxproto.Request, call
 	started := s.now()
 	proc, err := s.runner.start(spec)
 	if err != nil {
-		return nil, sandboxError(sandboxproto.CodeStartFailed, "%s", err.Error())
+		return nil, sandboxCommandStartError(err)
 	}
 	budget := &sandboxBudget{remaining: req.MaxOutputBytes}
 	var pumps sync.WaitGroup
@@ -107,6 +151,11 @@ func (s *sandboxServer) exec(ctx context.Context, req sandboxproto.Request, call
 		pump(stderr, call.Stderr())
 	}
 	exit, timedOut, killed := s.supervise(ctx, req, proc, call.Inbound())
+	// Stop the command clock before draining pipes a descendant may hold.
+	wallMillis := max(0, s.now().Sub(started).Milliseconds())
+	if exit.usage != nil {
+		exit.usage.WallTimeMillis = wallMillis
+	}
 	drained := make(chan struct{})
 	go func() { pumps.Wait(); close(drained) }()
 	select {
@@ -117,7 +166,8 @@ func (s *sandboxServer) exec(ctx context.Context, req sandboxproto.Request, call
 	}
 	proc.closeOutput()
 	return sandboxproto.ExecResult{ExitCode: exit.code, Signal: exit.signal, TimedOut: timedOut, Killed: killed,
-		OutputTruncated: budget.truncated(), WallTimeMillis: s.now().Sub(started).Milliseconds()}, nil
+		SandboxCommandTermination: exit.report(timedOut),
+		OutputTruncated:           budget.truncated(), WallTimeMillis: wallMillis, Usage: exit.usage}, nil
 }
 
 // supervise forwards the host's stdin, resize and kill frames until the

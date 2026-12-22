@@ -28,6 +28,7 @@ func scanOutboundOffer(row pgx.Row) (OutboundIntegrationOffer, error) {
 	var id, accountID pgtype.UUID
 	var dailyRequestLimit, aiDailyTokenLimit, aiDailyCostLimit, aiMonthlyCostLimit pgtype.Int8
 	var aiUserDailyTokenLimit, aiUserDailyCostLimit pgtype.Int8
+	var aiCustomerDailyTokenLimit, aiCustomerDailyCostLimit pgtype.Int8
 	var traceMaxCalls, traceMaxCost, traceMaxRepeats pgtype.Int8
 	var onlineEvalPercent pgtype.Int2
 	var semanticCache []byte
@@ -52,7 +53,7 @@ func scanOutboundOffer(row pgx.Row) (OutboundIntegrationOffer, error) {
 		&offer.AIContentPolicy.Response.Secret, &offer.AIContentPolicy.Response.BlockedTerms,
 		&offer.AIContentPolicy.Response.Moderation, &traceMaxCalls, &traceMaxCost, &traceMaxRepeats, &onlineEvalPercent,
 		&offer.AIOnlineEvalJudgeIntegrationID, &offer.AIOnlineEvalModel, &offer.AIOnlineEvalRubric, &offer.AIQualityAlerts,
-		&semanticCache); err != nil {
+		&semanticCache, &aiCustomerDailyTokenLimit, &aiCustomerDailyCostLimit); err != nil {
 		return OutboundIntegrationOffer{}, mapErr(err)
 	}
 	if len(semanticCache) > 0 {
@@ -70,6 +71,8 @@ func scanOutboundOffer(row pgx.Row) (OutboundIntegrationOffer, error) {
 	}
 	offer.AIUserDailyTokenLimit = outboundAITokenLimit(aiUserDailyTokenLimit)
 	offer.AIUserDailyCostLimit = outboundAITokenLimit(aiUserDailyCostLimit)
+	offer.AICustomerDailyTokenLimit = outboundAITokenLimit(aiCustomerDailyTokenLimit)
+	offer.AICustomerDailyCostLimit = outboundAITokenLimit(aiCustomerDailyCostLimit)
 	offer.AIDailyTokenLimit = outboundAITokenLimit(aiDailyTokenLimit)
 	offer.AIDailyCostLimit = outboundAITokenLimit(aiDailyCostLimit)
 	offer.AIMonthlyCostLimit = outboundAITokenLimit(aiMonthlyCostLimit)
@@ -172,7 +175,8 @@ func (s *PgStore) ListOutboundIntegrationOffers(ctx context.Context, accountID s
 		       integration.ai_trace_max_repeated_tool_calls, integration.ai_online_eval_percent,
 		       COALESCE(integration.ai_online_eval_judge_integration_id::text, ''), COALESCE(integration.ai_online_eval_model, ''),
 		       COALESCE(integration.ai_online_eval_rubric, ''), integration.ai_quality_alerts,
-		       integration.ai_semantic_cache
+		       integration.ai_semantic_cache,
+		       integration.ai_customer_daily_token_limit, integration.ai_customer_daily_cost_limit_millicents
 		  FROM outbound_integrations integration
 		  JOIN accounts account ON account.id = integration.account_id
 		  LEFT JOIN outbound_integration_credentials credential
@@ -619,10 +623,22 @@ func (s *PgStore) GetOutboundBindingUsage(ctx context.Context, accountID, appID,
 }
 
 func (s *PgStore) SetOutboundCredential(ctx context.Context, accountID, integrationID string, sealed []byte) error {
+	return s.writeOutboundCredential(ctx, accountID, integrationID, sealed, false)
+}
+
+func (s *PgStore) CreateOutboundCredential(ctx context.Context, accountID, integrationID string, sealed []byte) error {
+	return s.writeOutboundCredential(ctx, accountID, integrationID, sealed, true)
+}
+
+func (s *PgStore) writeOutboundCredential(ctx context.Context, accountID, integrationID string, sealed []byte, createOnly bool) error {
 	if len(sealed) == 0 {
 		return ErrNotFound
 	}
-	command, err := s.pool.Exec(ctx, `
+	// Check eligibility and perform the conditional write in one statement.
+	// The unique index arbitrates concurrent installations, even when both
+	// callers saw the integration without a credential.
+	var eligible, written bool
+	err := s.pool.QueryRow(ctx, `
 		WITH eligible AS (
 			SELECT integration.id, integration.account_id
 			  FROM outbound_integrations integration
@@ -630,17 +646,26 @@ func (s *PgStore) SetOutboundCredential(ctx context.Context, accountID, integrat
 			   AND integration.enabled AND integration.provider_auth_mode = 'managed'
 			   AND integration.credential_source = 'customer_sealed'
 			 FOR UPDATE OF integration
+		), saved AS (
+			INSERT INTO outbound_integration_credentials (integration_id, account_id, authorization_sealed)
+			SELECT eligible.id, eligible.account_id, $3 FROM eligible
+			ON CONFLICT (integration_id) DO UPDATE SET
+			    authorization_sealed = EXCLUDED.authorization_sealed, updated_at = now()
+			WHERE NOT $4::boolean AND outbound_integration_credentials.account_id = EXCLUDED.account_id
+			RETURNING integration_id
 		)
-		INSERT INTO outbound_integration_credentials (integration_id, account_id, authorization_sealed)
-		SELECT eligible.id, eligible.account_id, $3 FROM eligible
-		ON CONFLICT (integration_id) DO UPDATE SET
-		    authorization_sealed = EXCLUDED.authorization_sealed, updated_at = now()
-		WHERE outbound_integration_credentials.account_id = EXCLUDED.account_id`,
-		mustPgUUID(accountID), mustPgUUID(integrationID), sealed)
+		SELECT EXISTS(SELECT FROM eligible), EXISTS(SELECT FROM saved)`,
+		mustPgUUID(accountID), mustPgUUID(integrationID), sealed, createOnly).Scan(&eligible, &written)
 	if err != nil {
 		return mapErr(err)
 	}
-	if command.RowsAffected() != 1 {
+	if !eligible {
+		return ErrNotFound
+	}
+	if !written {
+		if createOnly {
+			return ErrConflict
+		}
 		return ErrNotFound
 	}
 	return nil

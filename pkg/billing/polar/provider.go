@@ -70,6 +70,10 @@ type Provider struct {
 	postgresHistoryFrom  time.Time
 	postgresEvent        string
 	postgresMeterID      string
+	sandboxStorageMode   string
+	sandboxStorageFrom   time.Time
+	sandboxStorageEvent  string
+	sandboxStorageMeter  string
 	products             map[api.Plan]string
 	successURL           string
 	returnURL            string
@@ -129,9 +133,13 @@ func newProvider(cfg Config, log *slog.Logger, dedupe usageDedupe) (*Provider, e
 	if err := validateManagedPostgresConfig(cfg); err != nil {
 		return nil, err
 	}
+	if err := validateSandboxStorageConfig(cfg); err != nil {
+		return nil, err
+	}
 	egressFrom, _ := time.Parse(time.RFC3339, cfg.EgressBillingFrom)
 	objectStorageFrom, _ := time.Parse(time.RFC3339, cfg.ObjectStorageBillingFrom)
 	postgresFrom, _ := time.Parse(time.RFC3339, cfg.ManagedPostgresBillingFrom)
+	sandboxStorageFrom, _ := time.Parse(time.RFC3339, cfg.SandboxStorageBillingFrom)
 	var postgresHistoryFrom time.Time
 	if cfg.ManagedPostgresHistoryBillingFrom != "" {
 		postgresHistoryFrom, _ = time.Parse(time.RFC3339, cfg.ManagedPostgresHistoryBillingFrom)
@@ -171,6 +179,10 @@ func newProvider(cfg Config, log *slog.Logger, dedupe usageDedupe) (*Provider, e
 		postgresHistoryFrom:  postgresHistoryFrom.UTC(),
 		postgresEvent:        cfg.ManagedPostgresUsageEventName,
 		postgresMeterID:      cfg.ManagedPostgresMeterID,
+		sandboxStorageMode:   cfg.SandboxStorageBillingMode,
+		sandboxStorageFrom:   sandboxStorageFrom.UTC(),
+		sandboxStorageEvent:  cfg.SandboxStorageUsageEventName,
+		sandboxStorageMeter:  cfg.SandboxStorageMeterID,
 		products: map[api.Plan]string{
 			api.PlanHobby: cfg.HobbyProductID,
 			api.PlanPro:   cfg.ProProductID,
@@ -245,6 +257,37 @@ func validateManagedPostgresConfig(cfg Config) error {
 	}
 	if slices.Contains([]string{cfg.UsageEventName, cfg.EgressUsageEventName, cfg.ObjectStorageUsageEventName}, cfg.ManagedPostgresUsageEventName) {
 		return errors.New("polar: managed postgres usage event must be separate from the other usage events")
+	}
+	return nil
+}
+
+// validateSandboxStorageConfig checks the paused sandbox storage charge
+// settings (ADR-20261122132055 §8 amendment 2): off needs nothing; shadow and
+// live need a UTC-month activation boundary and their own meter and event.
+func validateSandboxStorageConfig(cfg Config) error {
+	switch cfg.SandboxStorageBillingMode {
+	case SandboxStorageBillingOff:
+		return nil
+	case SandboxStorageBillingShadow, SandboxStorageBillingLive:
+	default:
+		return fmt.Errorf("polar: invalid sandbox storage billing mode %q (want off, shadow, or live)", cfg.SandboxStorageBillingMode)
+	}
+	effectiveFrom, err := time.Parse(time.RFC3339, cfg.SandboxStorageBillingFrom)
+	_, utcOffset := effectiveFrom.Zone()
+	if err != nil || utcOffset != 0 || !effectiveFrom.Equal(state.ObjectStoragePeriod(effectiveFrom)) {
+		return errors.New("polar: sandbox storage billing from must be an RFC3339 UTC-month boundary")
+	}
+	if strings.TrimSpace(cfg.SandboxStorageMeterID) == "" {
+		return errors.New("polar: sandbox storage meter id missing")
+	}
+	if slices.Contains([]string{cfg.MeterID, cfg.EgressMeterID, cfg.ObjectStorageMeterID, cfg.ManagedPostgresMeterID}, cfg.SandboxStorageMeterID) {
+		return errors.New("polar: sandbox storage meter must be separate from the compute, egress, object storage and managed postgres meters")
+	}
+	if strings.TrimSpace(cfg.SandboxStorageUsageEventName) == "" {
+		return errors.New("polar: sandbox storage usage event name is empty")
+	}
+	if slices.Contains([]string{cfg.UsageEventName, cfg.EgressUsageEventName, cfg.ObjectStorageUsageEventName, cfg.ManagedPostgresUsageEventName}, cfg.SandboxStorageUsageEventName) {
+		return errors.New("polar: sandbox storage usage event must be separate from the other usage events")
 	}
 	return nil
 }
@@ -325,6 +368,9 @@ func (p *Provider) Capabilities() billing.CapabilitySet {
 	if p != nil && p.postgresMode == ManagedPostgresBillingLive {
 		caps |= billing.CapabilitySet(billing.CapManagedPostgresUsage)
 	}
+	if p != nil && p.sandboxStorageMode == SandboxStorageBillingLive {
+		caps |= billing.CapabilitySet(billing.CapSandboxStorageUsage)
+	}
 	return caps
 }
 
@@ -354,6 +400,19 @@ func (p *Provider) ObjectStorageLineItemPolicy() (billing.ObjectStorageLineItemP
 		Mode:          mode,
 		EffectiveFrom: p.objectStorageFrom,
 	}, true
+}
+
+// SandboxStorageLineItemPolicy exposes the paused sandbox storage rollout
+// policy (ADR-20261122132055 §8 amendment 2). Off returns ok=false.
+func (p *Provider) SandboxStorageLineItemPolicy() (billing.SandboxStorageLineItemPolicy, bool) {
+	if p == nil || p.sandboxStorageMode == "" || p.sandboxStorageMode == SandboxStorageBillingOff {
+		return billing.SandboxStorageLineItemPolicy{}, false
+	}
+	mode := billing.MeterDeliveryShadow
+	if p.sandboxStorageMode == SandboxStorageBillingLive {
+		mode = billing.MeterDeliveryLive
+	}
+	return billing.SandboxStorageLineItemPolicy{Provider: "polar", Mode: mode, EffectiveFrom: p.sandboxStorageFrom}, true
 }
 
 // MeterUsagePolicy exposes the explicitly configured per-plan egress policy
@@ -534,6 +593,7 @@ func (p *Provider) validateCatalog(ctx context.Context) error {
 	validateEgressMeter := false
 	validateObjectStorageMeter := false
 	validatePostgresMeter := false
+	validateSandboxStorageMeter := false
 	for plan, productID := range p.products {
 		var product catalogProduct
 		path := "/v1/products/" + url.PathEscape(productID)
@@ -550,7 +610,7 @@ func (p *Provider) validateCatalog(ctx context.Context) error {
 			return fmt.Errorf("polar: validate %s product %q requires an active monthly recurring product", plan, productID)
 		}
 
-		fixed, computeMetered, egressMetered, objectStorageMetered, postgresMetered := 0, 0, 0, 0, 0
+		fixed, computeMetered, egressMetered, objectStorageMetered, postgresMetered, sandboxStorageMetered := 0, 0, 0, 0, 0, 0
 		expectedFixedCents := billing.PlanMonthlyMillicents(plan) / api.MillicentsPerCent
 		for _, price := range product.Prices {
 			if price.IsArchived {
@@ -594,6 +654,12 @@ func (p *Provider) validateCatalog(ctx context.Context) error {
 					if price.PriceCurrency != api.BillingCurrencyLower || !decimalEqualsRatio(price.UnitAmount, 1, api.MillicentsPerCent) {
 						return fmt.Errorf("polar: validate %s product %q managed postgres price must be %s 0.001 cents per charge millicent on meter %q", plan, productID, api.BillingCurrency, p.postgresMeterID)
 					}
+				case p.sandboxStorageMeter:
+					sandboxStorageMetered++
+					validateSandboxStorageMeter = true
+					if price.PriceCurrency != api.BillingCurrencyLower || !decimalEqualsRatio(price.UnitAmount, 1, api.MillicentsPerCent) {
+						return fmt.Errorf("polar: validate %s product %q sandbox storage price must be %s 0.001 cents per charge millicent on meter %q", plan, productID, api.BillingCurrency, p.sandboxStorageMeter)
+					}
 				default:
 					return fmt.Errorf("polar: validate %s product %q has an unexpected metered price on meter %q", plan, productID, price.MeterID)
 				}
@@ -613,7 +679,13 @@ func (p *Provider) validateCatalog(ctx context.Context) error {
 		if p.postgresMode == ManagedPostgresBillingOff || p.postgresMode == "" {
 			validPostgresCount = postgresMetered <= 1
 		}
-		if fixed != 1 || computeMetered != 1 || !validEgressCount || !validObjectStorageCount || !validPostgresCount {
+		// Sandbox storage (ADR-20261122132055 §8 amendment 2): shadow and live
+		// need the price, because shadow is the dry run for live.
+		validSandboxStorageCount := sandboxStorageMetered == 1
+		if p.sandboxStorageMode == SandboxStorageBillingOff || p.sandboxStorageMode == "" {
+			validSandboxStorageCount = sandboxStorageMetered <= 1
+		}
+		if fixed != 1 || computeMetered != 1 || !validEgressCount || !validObjectStorageCount || !validPostgresCount || !validSandboxStorageCount {
 			return fmt.Errorf("polar: validate %s product %q requires one fixed price, one compute price, and one price for each enabled secondary meter", plan, productID)
 		}
 		for _, benefit := range product.Benefits {
@@ -637,6 +709,11 @@ func (p *Provider) validateCatalog(ctx context.Context) error {
 	}
 	if validatePostgresMeter {
 		if err := p.validateMeter(ctx, p.postgresMeterID, p.postgresEvent, "charge_millicents"); err != nil {
+			return err
+		}
+	}
+	if validateSandboxStorageMeter {
+		if err := p.validateMeter(ctx, p.sandboxStorageMeter, p.sandboxStorageEvent, "charge_millicents"); err != nil {
 			return err
 		}
 	}
@@ -1074,6 +1151,57 @@ func (p *Provider) PublishManagedPostgresCharge(ctx context.Context, step billin
 	}
 	if result.Inserted == 0 && result.Duplicates == 0 {
 		return fmt.Errorf("polar: ingest managed postgres subject=%s period=%s returned no inserted or duplicate events", step.SubjectID, month)
+	}
+	return nil
+}
+
+// PublishSandboxStorageCharge emits one paused sandbox storage step
+// (ADR-20261122132055 §8 amendment 2) on its own charge meter, as
+// PublishObjectStorageCharge does for object storage: the quantity is the
+// step's delta in millicents, and the external ID names the account, the UTC
+// month and the cumulative charge, so a retried step is a duplicate and each
+// later step a new event. The month-close step carries the month's record.
+func (p *Provider) PublishSandboxStorageCharge(ctx context.Context, step billing.SandboxStorageChargeStep) error {
+	if p == nil || p.sandboxStorageMode != SandboxStorageBillingLive || !p.Capabilities().Has(billing.CapSandboxStorageUsage) {
+		return errors.New("polar: sandbox storage usage delivery is not live")
+	}
+	period := step.PeriodStart.UTC()
+	if step.AccountID == "" || period.IsZero() || !period.Equal(state.ObjectStoragePeriod(period)) || step.At.IsZero() ||
+		step.DeliveredMillicents < 0 || step.TargetMillicents <= step.DeliveredMillicents || step.TargetMillicents > api.MaxObjectStoragePolicyValue {
+		return errors.New("polar: invalid sandbox storage charge step")
+	}
+	month := period.Format("2006-01")
+	metadata := map[string]any{
+		"faas_account_id":       step.AccountID,
+		"period_start":          period.Format(time.RFC3339),
+		"period_end":            period.AddDate(0, 1, 0).Format(time.RFC3339),
+		"previous_millicents":   step.DeliveredMillicents,
+		"cumulative_millicents": step.TargetMillicents,
+		"charge_millicents":     step.TargetMillicents - step.DeliveredMillicents,
+	}
+	if record := step.Record; record != nil {
+		if record.StoredByteHours < 0 || record.IncludedByteHours < 0 || record.MillicentsPerGiBMonth < 0 || record.StorageMillicents < 0 {
+			return errors.New("polar: invalid sandbox storage month record")
+		}
+		metadata["stored_byte_hours"] = record.StoredByteHours
+		metadata["included_byte_hours"] = record.IncludedByteHours
+		metadata["millicents_per_gib_month"] = record.MillicentsPerGiBMonth
+		metadata["uncapped_millicents"] = record.StorageMillicents
+	}
+	externalID := "faas-sandbox-storage-" + step.AccountID + "-" + month + "-" + strconv.FormatInt(step.TargetMillicents, 10)
+	body := ingestRequest{Events: []usageEvent{{
+		ExternalID:         externalID,
+		Name:               p.sandboxStorageEvent,
+		ExternalCustomerID: step.AccountID,
+		Metadata:           metadata,
+		Timestamp:          step.At.UTC().Format(time.RFC3339),
+	}}}
+	var result ingestResponse
+	if err := p.doJSON(ctx, http.MethodPost, "/v1/events/ingest", body, &result, externalID); err != nil {
+		return fmt.Errorf("polar: ingest sandbox storage account=%s period=%s: %w", step.AccountID, month, err)
+	}
+	if result.Inserted == 0 && result.Duplicates == 0 {
+		return fmt.Errorf("polar: ingest sandbox storage account=%s period=%s returned no inserted or duplicate events", step.AccountID, month)
 	}
 	return nil
 }

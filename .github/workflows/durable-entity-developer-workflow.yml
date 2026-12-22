@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           # Keep a workflow-specific cache including the API race build, rather
           # than repeatedly restoring an immutable dependency-only cache.
           cache-dependency-path: |
@@ -85,8 +85,8 @@ jobs:
           # This job's Go version on either runner image (setup-go keys carry
           # both); a broader prefix restores ~0.9 GB of unusable entries.
           restore-keys: |
-            setup-go-${{ runner.os }}-x64-ubuntu26-go-1.26.11-
-            setup-go-${{ runner.os }}-x64-ubuntu24-go-1.26.11-
+            setup-go-${{ runner.os }}-x64-ubuntu26-go-1.26.12-
+            setup-go-${{ runner.os }}-x64-ubuntu24-go-1.26.12-
       - name: Verify generated durable entity protocol contracts
         run: |
           python3 scripts/gen-durable-entity-contract.py
@@ -132,8 +132,8 @@ jobs:
         working-directory: sdk/python
       - name: Publish source drift for remote regeneration handoff
         run: |
-          git add --intent-to-add sdk/node/src/generated sdk/python/faas_sdk
-          git diff --binary -- sdk/node/src/generated sdk/python/faas_sdk > /tmp/management-sdk.patch
+          git add --intent-to-add sdk/node/src/generated sdk/python/gregale
+          git diff --binary -- sdk/node/src/generated sdk/python/gregale > /tmp/management-sdk.patch
           python - <<'PYCODE'
           import base64
           data = open('/tmp/management-sdk.patch', 'rb').read()
@@ -142,4 +142,4 @@ jobs:
               print('SDK_PATCH_CHUNK ' + encoded[i:i+6000])
           print('SDK_PATCH_BYTES ' + str(len(data)))
           PYCODE
-          git diff --exit-code -- sdk/node/src/generated sdk/python/faas_sdk
+          git diff --exit-code -- sdk/node/src/generated sdk/python/gregale

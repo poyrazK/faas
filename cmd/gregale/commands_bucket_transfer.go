@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"flag"
 	"fmt"
@@ -26,17 +27,24 @@ import (
 const bucketTransferUsage = "usage: gregale bucket upload <app> <bucket-id> <key> <file> [--content-type TYPE] [--if-match ETAG | --if-none-match '*'] [--checksum sha256] [--parallel N] [--resume UPLOAD-ID] [--timeout DURATION] | gregale bucket download <app> <bucket-id> <key> <file> [--force] [--version-id VERSION] [--parallel N [--resume]] [--timeout DURATION]"
 
 type bucketTransferOptions struct {
-	action, app, bucket, key, path, contentType, versionID, resumeID string
-	checksumAlgorithm                                                string
-	conditions                                                       api.ObjectWriteConditions
-	timeout                                                          time.Duration
-	parallel                                                         int
-	force, contentTypeSet, resumeDownload                            bool
-	beforeUpload                                                     func(id string, multipart bool) error
-	multipartProgress                                                func(confirmedBytes int64, committing bool)
-	uploadCatalog                                                    *api.ObjectBucketList
-	maxStagedPartBytes                                               int64
-	multipartSourceSHA256                                            string
+	userMetadata, tags                                                 map[string]string
+	cacheControl, contentDisposition, contentEncoding, contentLanguage string
+	httpMetadataSet, encodingAndLanguageSet                            bool
+	action, app, bucket, key, path, contentType, versionID, resumeID   string
+	checksumAlgorithm                                                  string
+	conditions                                                         api.ObjectWriteConditions
+	timeout                                                            time.Duration
+	parallel                                                           int
+	force, contentTypeSet, resumeDownload                              bool
+	beforeUpload                                                       func(id string, multipart bool) error
+	multipartProgress                                                  func(confirmedBytes int64, committing bool)
+	uploadCatalog                                                      *api.ObjectBucketList
+	maxStagedPartBytes                                                 int64
+	multipartSourceSHA256                                              string
+	multipartSourceStaged                                              bool
+	multipartCheckpointDir                                             string
+	multipartResumeFingerprint                                         string
+	allowLegacyMultipartRecovery                                       bool
 }
 type bucketTransferResult struct {
 	Key       string `json:"key"`
@@ -253,7 +261,12 @@ func uploadBucketFile(ctx context.Context, c bucketTransferClient, o bucketTrans
 	if o.multipartSourceSHA256 != "" {
 		return bucketTransferResult{}, errors.New("part-staged source requires a multipart upload")
 	}
-	signed, err := c.SignBucketObject(ctx, o.app, o.bucket, api.ObjectSignRequest{Method: http.MethodPut, Key: o.key, SizeBytes: &size, ContentType: o.contentType, IfMatch: o.conditions.IfMatch, IfNoneMatch: o.conditions.IfNoneMatch})
+	signed, err := c.SignBucketObject(ctx, o.app, o.bucket, api.ObjectSignRequest{
+		Method: http.MethodPut, Key: o.key, SizeBytes: &size, ContentType: o.contentType,
+		CacheControl: o.cacheControl, ContentDisposition: o.contentDisposition, Metadata: o.userMetadata, Tags: o.tags,
+		ContentEncoding: o.contentEncoding, ContentLanguage: o.contentLanguage,
+		IfMatch: o.conditions.IfMatch, IfNoneMatch: o.conditions.IfNoneMatch,
+	})
 	if err != nil {
 		return bucketTransferResult{}, err
 	}
@@ -294,6 +307,16 @@ func executeBucketCapability(ctx context.Context, signed api.ObjectSignedRequest
 		return nil, err
 	}
 	if err := checkBucketCapabilityResponse(response, method); err != nil {
+		if method == http.MethodPut && response.StatusCode == http.StatusConflict {
+			var problem struct {
+				XMLName xml.Name `xml:"Error"`
+				Code    string   `xml:"Code"`
+			}
+			if xml.NewDecoder(io.LimitReader(response.Body, 8<<10)).Decode(&problem) == nil &&
+				problem.Code == "ConditionalRequestConflict" {
+				err = fmt.Errorf("%w: %w", err, errBucketCapabilityConditionalConflict)
+			}
+		}
 		_ = response.Body.Close()
 		return nil, err
 	}
@@ -314,8 +337,9 @@ func (e bucketCapabilityHTTPError) Error() string {
 }
 
 var (
-	errBucketCapabilityInterrupted = errors.New("transfer interrupted; its outcome may be pending")
-	errBucketCapabilityExpired     = errors.New("transfer capability expired")
+	errBucketCapabilityInterrupted         = errors.New("transfer interrupted; its outcome may be pending")
+	errBucketCapabilityExpired             = errors.New("transfer capability expired")
+	errBucketCapabilityConditionalConflict = errors.New("S3 ConditionalRequestConflict")
 )
 
 // Capability transfers use a fresh unauthenticated client. Neither redirects

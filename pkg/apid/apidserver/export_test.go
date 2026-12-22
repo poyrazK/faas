@@ -21,6 +21,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
+	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
+	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/objectreadprobe"
@@ -29,6 +31,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -302,6 +305,7 @@ const CloudflaredMetricsDiscoveryPath = cloudflaredMetricsDiscoveryPath
 const S3GatewayComputeMetricsDiscoveryPath = s3GatewayComputeMetricsDiscoveryPath
 const CloudflaredS3MetricsDiscoveryPath = cloudflaredS3MetricsDiscoveryPath
 const AgentproxydNodeMetricsDiscoveryPath = agentproxydNodeMetricsDiscoveryPath
+const ForwarddMetricsDiscoveryPath = forwarddMetricsDiscoveryPath
 const ServiceCallerKeysCacheControl = serviceCallerKeysCacheControl
 
 // sessionCookie is the legacy session cookie name test fixtures send; the
@@ -583,6 +587,14 @@ func RunFlagExperimentPass(s *server, now time.Time) {
 	events, _ := s.store.(state.FlagEventStore)
 	r := &flagExperimentReconciler{server: s, store: s.store.(state.FlagExperimentStore), events: events}
 	r.runPass(context.Background(), now)
+	// Cohorts refresh in their own loop (startCohortRefresher); a test pass
+	// runs it too.
+	r.refreshCohorts(context.Background(), now)
+}
+
+// StartCohortRefresher starts the cohort refresher loop until ctx ends.
+func StartCohortRefresher(ctx context.Context, s *server) {
+	startCohortRefresher(ctx, s, nil)
 }
 
 func FeatureFlagRequiredCapabilities(config flags.Config) []string {
@@ -702,6 +714,12 @@ var NewCloneCoordinatorFixture = newCloneCoordinatorFixture
 // fence; postgres binds a point-in-time-restorable managed database.
 func NewCloneSourceFixture(t *testing.T, postgres bool) cloneCoordinatorFixture {
 	return newCloneSourceFixture(t, cloneSourceData{postgres: postgres}, false)
+}
+
+// NewKeylessCloneSourceFixture builds a clone source whose first workload
+// holds a keyless binding to a bucket (ADR-20261208152756 amendment 1).
+func NewKeylessCloneSourceFixture(t *testing.T) cloneCoordinatorFixture {
+	return newCloneSourceFixture(t, cloneSourceData{objects: true, keylessBinding: true}, true)
 }
 
 var NewForceHarness = newForceHarness
@@ -1339,6 +1357,21 @@ func (r *server) ConfigureDurableEntities(p0 context.Context, p1 func(string) st
 func (r *server) ConfigureOperations(p0 Config, p1 func(string) string) error {
 	return r.configureOperations(p0, p1)
 }
+
+const RuntimeConfigOperationsGeneralAdmission = runtimeConfigOperationsGeneralAdmission
+const RuntimeConfigOperationsGeneralAdmissionKinds = runtimeConfigOperationsGeneralAdmissionKinds
+
+// SetRuntimeValueForTest stores a hot setting's JSON value and applies it, as
+// the runtime-config watcher would.
+func (r *server) SetRuntimeValueForTest(t *testing.T, key string, value json.RawMessage) {
+	t.Helper()
+	if _, err := r.store.UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: key, Scope: state.RuntimeConfigScopeGlobal, DesiredValue: value, ApplyMode: state.RuntimeConfigApplyHot, Reason: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.runtimeConfig.reconcile(t.Context(), r.store); err != nil {
+		t.Fatal(err)
+	}
+}
 func (r *server) ConfigureQueueWorkload(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.configureQueueWorkload(p0, p1, p2)
 }
@@ -1725,6 +1758,9 @@ func (r *server) CloudflaredS3MetricsDiscovery(p0 http.ResponseWriter, p1 *http.
 func (r *server) AgentproxydNodeMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
 	r.agentproxydNodeMetricsDiscovery(p0, p1)
 }
+func (r *server) ForwarddMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
+	r.forwarddMetricsDiscovery(p0, p1)
+}
 func (r *server) SendTestAlertPresetCore(p0 context.Context, p1 state.Account, p2 string, p3 string) (api.TestAlertPresetResponse, *api.Problem) {
 	return r.sendTestAlertPresetCore(p0, p1, p2, p3)
 }
@@ -1938,14 +1974,36 @@ func (s *server) ConfigureCheckedReleaseCatalog(t *testing.T, accountID string) 
 // no auth credential mode, so the binding is reserved directly.
 func AddAuthBindingForTest(t *testing.T, e TestEnv, appID string) {
 	t.Helper()
+	addAuthBindingForTest(t, e, appID, managedpostgres.BindingStateProvisioning)
+}
+
+// AddReadyAuthBindingForTest gives appID a ready access=auth binding.
+func AddReadyAuthBindingForTest(t *testing.T, e TestEnv, appID string) {
+	t.Helper()
+	addAuthBindingForTest(t, e, appID, managedpostgres.BindingStateReady)
+}
+
+func addAuthBindingForTest(t *testing.T, e TestEnv, appID string, bindingState managedpostgres.BindingState) {
+	t.Helper()
 	store, _, databaseID := configureSourceRefManagedPostgres(t, sourceRefTestEnv{srv: e.s, store: e.store, acctID: e.acct.ID, appID: appID})
 	now := time.Now().UTC()
-	if _, _, err := store.ReserveBinding(context.Background(), managedpostgres.Binding{
+	binding, _, err := store.ReserveBinding(context.Background(), managedpostgres.Binding{
 		ID: "auth-binding-" + appID, AccountID: e.acct.ID, DatabaseID: databaseID, AppID: appID, Scope: api.DefaultEnvScope,
 		EnvironmentKey: "DATABASE_URL", Access: managedpostgres.CredentialAuth, CredentialGeneration: 1,
 		State: managedpostgres.BindingStateProvisioning, CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("reserve auth binding: %v", err)
+	}
+	if bindingState != managedpostgres.BindingStateReady {
+		return
+	}
+	token := "auth-binding-lease-" + appID
+	if _, err := store.ClaimBinding(context.Background(), binding.AccountID, binding.ID, token, managedpostgres.BindingStateProvisioning, now, now.Add(time.Minute)); err != nil {
+		t.Fatalf("claim auth binding: %v", err)
+	}
+	if _, err := store.FinishBindingProvision(context.Background(), binding.ID, token, "auth-provider", "auth-secret", now); err != nil {
+		t.Fatalf("finish auth binding: %v", err)
 	}
 }
 
@@ -2079,6 +2137,12 @@ func (s *server) ConfigureLiveQueriesForTest(getenv func(string) string) error {
 // capability decides who sees it, and released accounts meet
 // capacity_unavailable.
 func (s *server) ConfigureAgentsForTest() { s.configureAgents(nil) }
+
+// ConfigureAgentsForTest uses production wiring with the fixture's isolated database.
+func (e pgHandlerEnv) ConfigureAgentsForTest(t *testing.T) {
+	e.s.configureAgents(e.pool)
+	t.Cleanup(e.s.stopPrivateTools)
+}
 
 // LiveRoutesForTest lists an app's live routes; accounts outside the rollout
 // get none before the store is read.
@@ -2511,9 +2575,9 @@ func CapabilitiesWithReleasePhase(enabled bool) *httptest.ResponseRecorder {
 // account with the cluster workload-identity verifier set or nil.
 // CapabilitiesWithInstallationGates runs GET /v1/capabilities for a Scale
 // account with the given installation gates.
-func CapabilitiesWithInstallationGates(crashSnapshots, forks, profiling bool) *httptest.ResponseRecorder {
+func CapabilitiesWithInstallationGates(crashSnapshots, forks, profiling, imageRuns bool) *httptest.ResponseRecorder {
 	recorder := httptest.NewRecorder()
-	s := &server{crashSnapshotsEnabled: crashSnapshots, appForksEnabled: forks}
+	s := &server{crashSnapshotsEnabled: crashSnapshots, appForksEnabled: forks, imageRunsEnabled: imageRuns}
 	s.profileCaptures.Enabled = profiling
 	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanScale})
 	return recorder
@@ -2910,14 +2974,17 @@ const StatusAPIAvailabilityQuery = statusAPIAvailabilityQuery
 // Claim exposes the claimable-deploys service (ADR-20261124080000).
 func (r *server) Claim() *claim.Service { return &r.claim }
 
-// StageSourceDeploymentManifest exposes the source deploy manifest staging
-// (ADR-20261124090000 amendment 1 applies access there).
+// StageSourceDeploymentManifest exposes source deploy manifest staging.
 func (r *server) StageSourceDeploymentManifest(p0 *http.Request, p1 state.Account, p2 state.App, p3 *gregalemanifest.Manifest, p4 state.Deployment, p5 bool) (sourceRefManifestStaged, *api.Problem) {
 	return r.stageSourceDeploymentManifest(p0, p1, p2, p3, p4, p5)
 }
 
 // SourceRefManifestStaged is the staged manifest a rollback undoes.
 type SourceRefManifestStaged = sourceRefManifestStaged
+
+func (staged sourceRefManifestStaged) BuildContext(ctx context.Context) context.Context {
+	return staged.buildContext(ctx)
+}
 
 // PlanWorkloadReleaseCommand exposes the dry-run's release command for a
 // project workload, read from the scan directory.
@@ -2987,3 +3054,169 @@ func (s *server) SetAnalyticsArchiveForTest(objects analyticsarchive.Objects) {
 func RunAnalyticsArchivePass(s *server, now time.Time) {
 	s.runAnalyticsArchivePass(context.Background(), now, nil, &analyticsarchive.RunState{})
 }
+
+// WithJobPrefixMetrics counts prefix listings and task requests on reg
+// (ADR-20261215090000).
+func (r *server) WithJobPrefixMetrics(reg prometheus.Registerer) {
+	r.jobPrefixMetrics = newJobPrefixMetrics(reg, "apid")
+}
+
+// Prefix task request results (ADR-20261215090000).
+var (
+	JobPrefixFailureResult = jobPrefixFailureResult
+)
+
+// JobPrefixListingRetry reports whether a listing error is retried (not
+// terminal) and the result its attempt counts as.
+func JobPrefixListingRetry(err error) (bool, string) {
+	var terminal errJobPrefixTerminal
+	return !errors.As(jobPrefixSelectError(err), &terminal), jobPrefixRetryResult(err, "retrying")
+}
+
+// JobPrefixIssueResultFor writes the credential problem for err, as the
+// runtime handlers do, and names its result.
+func JobPrefixIssueResultFor(r *http.Request, err error) string {
+	return jobPrefixIssueResult(r, err, jobPrefixCredentialProblem(httptest.NewRecorder(), err))
+}
+
+// Workload credential metrics (ADR-20261210085843).
+var WorkloadCredentialResult = workloadCredentialResult
+
+func RecordWorkloadCredential(reg prometheus.Registerer, grant, result string) {
+	newWorkloadCredentialMetrics(reg, "apid").record(grant, result)
+}
+
+// Amendment 1 of ADR-20261210085843: caller checks and canceled requests.
+var (
+	WorkloadStoreFailed         = workloadStoreFailed
+	WorkloadCallerResult        = workloadCallerResult
+	WorkloadCredentialResultFor = workloadCredentialResultFor
+)
+
+// DigestMailHarness is a server over store with a recording mailer and no
+// internal mail outbox, the production shape for account_digest_mail.go.
+func DigestMailHarness(store state.Store) (*server, *recordingMailer) {
+	mailer := &recordingMailer{}
+	srv := newServerWithDeps(store, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		"example.com", noopNotifier{}, "", mailer, nil, nil, nil, 0, "")
+	return srv, mailer
+}
+
+// NoticeSecretRotationDue runs the digest sweep's notify hook.
+func (s *server) NoticeSecretRotationDue(ctx context.Context, recipient string, notice secretrotation.DigestNotice) error {
+	return s.noticeSecretRotationDue(ctx, recipient, notice)
+}
+
+// SetSendErr makes every later send fail with err.
+func (m *recordingMailer) SetSendErr(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sendErr = err
+}
+
+// SubjectKeySealer is apid's customer-user digest key sealer (ADR-20261209093623).
+var SubjectKeySealer state.SubjectKeySealer = subjectKeySealer{}
+
+// RefuseCheckpointDirectOnlyPostgresLoginsForTest runs the checkpoint path's
+// refusal of migration logins (ADR-590 amendment 2026-12-15).
+func (s *server) RefuseCheckpointDirectOnlyPostgresLoginsForTest(ctx context.Context, op state.ProjectEnvironmentCloneOperation) error {
+	return s.refuseCheckpointDirectOnlyPostgresLogins(ctx, op)
+}
+
+// ErrCloneCheckpointUnavailable is the checkpoint path's refusal.
+var ErrCloneCheckpointUnavailable = errCloneCheckpointUnavailable
+
+// CloneCoordinatorErrorCode is the stable failure category a clone records.
+var CloneCoordinatorErrorCode = cloneCoordinatorErrorCode
+
+// DirectCloneFailure is the failure code a directly compensable clone ends
+// with, or "" while it may still finish.
+var DirectCloneFailure = directCloneFailure
+
+// CloneDatabaseRefusal wraps a restore refusal as the clone worker does.
+var CloneDatabaseRefusal = cloneDatabaseRefusal
+
+// ManagedPostgresNoticeMailHarness is DigestMailHarness with a notice mail
+// linker, and managed_postgres_notice_email_enabled on when enabled.
+func ManagedPostgresNoticeMailHarness(t *testing.T, store state.Store, linker managedpostgres.NoticeMailLinker, enabled bool) (*server, *recordingMailer) {
+	t.Helper()
+	srv, mailer := DigestMailHarness(store)
+	srv.managedPostgresNoticeLinker = linker
+	srv.runtimeConfig = newRuntimeConfigManager(nil)
+	if err := srv.runtimeConfig.apply(runtimeConfigManagedPostgresNoticeEmail, json.RawMessage(strconv.FormatBool(enabled))); err != nil {
+		t.Fatal(err)
+	}
+	return srv, mailer
+}
+
+// NoticeManagedPostgresCap runs the cap sweep's notify hook.
+func (s *server) NoticeManagedPostgresCap(ctx context.Context, event managedpostgres.CapEvent) error {
+	return s.noticeManagedPostgresCap(ctx, event)
+}
+
+// NoticeManagedPostgresRestoreSlot runs the restore slot sweep's notify hook.
+func (s *server) NoticeManagedPostgresRestoreSlot(ctx context.Context, notice managedpostgres.RestoreSlotNotice) error {
+	return s.noticeManagedPostgresRestoreSlot(ctx, notice)
+}
+
+// NoticeManagedPostgresPlanExcess runs the plan excess sweep's notify hook.
+func (s *server) NoticeManagedPostgresPlanExcess(ctx context.Context, notice managedpostgres.PlanExcessNotice) error {
+	return s.noticeManagedPostgresPlanExcess(ctx, notice)
+}
+
+// ValidateSandboxRunningBillingModeForTest checks a sandbox_running_billing_mode
+// value (ADR-20261214155209 amendment 1).
+func ValidateSandboxRunningBillingModeForTest(value json.RawMessage) error {
+	return validateSandboxRunningBillingMode(value)
+}
+
+// CapabilitiesWithSandboxSwitches runs GET /v1/capabilities for a Pro
+// account with apid's persistent-session, checkpoint and named-volume
+// switches set (ADR-20261209094558).
+func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes, tools bool) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	s := &server{sandboxAPI: &sandboxes.Handler{Persistent: persistent, Checkpoints: checkpoints, NamedVolumes: volumes, Tools: tools}}
+	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
+	return recorder
+}
+
+// Sandbox running-time billing, slice 2 (ADR-20261214155209 amendment 1).
+const (
+	RuntimeConfigSandboxRunningBillingModeKey     = runtimeConfigSandboxRunningBillingMode
+	RuntimeConfigSandboxRunningBillingLiveDateKey = runtimeConfigSandboxRunningBillingLiveDate
+)
+
+// ValidateSandboxRunningBillingLiveDateForTest checks a live date value.
+func ValidateSandboxRunningBillingLiveDateForTest(value json.RawMessage) error {
+	return validateSandboxRunningBillingLiveDate(value)
+}
+
+// SetSandboxBillingForTest swaps the sandbox billing store.
+func (s *server) SetSandboxBillingForTest(st sandboxBillingStore) { s.sandboxBilling = st }
+
+// SandboxUsageChargeForTest prices a session's billed MB-seconds.
+func (s *server) SandboxUsageChargeForTest(ctx context.Context, acct state.Account, mbSeconds int64) (api.SandboxUsageCharge, error) {
+	return s.sandboxUsageCharge(ctx, acct, mbSeconds)
+}
+
+// MailSandboxRunningBillingNoticesForTest runs one notice pass.
+func (s *server) MailSandboxRunningBillingNoticesForTest(ctx context.Context) {
+	s.mailSandboxRunningBillingNotices(ctx)
+}
+
+// ResetSandboxNoticeClockForTest lets the next notice pass run at once.
+func (s *server) ResetSandboxNoticeClockForTest() { s.sandboxNoticeAt.Store(0) }
+
+// EnvironmentBranchDataStatusForTest is the data error a failed copy attempt
+// leaves on a branch.
+func EnvironmentBranchDataStatusForTest(err error, attempts int, failed bool) string {
+	return environmentBranchDataStatus(err, attempts, failed)
+}
+
+// ErrEnvironmentBranchPreviewDatabaseLimitForTest is the preview database
+// limit a branch copy reports at once.
+var ErrEnvironmentBranchPreviewDatabaseLimitForTest = errEnvironmentBranchPreviewDatabaseLimit
+
+// DirectLoopback exposes directLoopback, the capability gateway's exemption
+// from the run-call routes' rate limit.
+var DirectLoopback = directLoopback

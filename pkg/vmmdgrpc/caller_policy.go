@@ -53,6 +53,7 @@ var callerClasses = map[string]vmmdCaller{
 // them apart until daemons get distinct uids (H45).
 var vmmdCallerPolicy = map[string]vmmdCaller{
 	vmmdpb.Vmmd_CaptureExecutionTemplate_FullMethodName:                callerSchedd,
+	vmmdpb.Vmmd_DescribeExecutionBase_FullMethodName:                   callerSchedd,
 	vmmdpb.Vmmd_MountParentExt4ReadOnly_FullMethodName:                 callerSchedd | callerImaged,
 	vmmdpb.Vmmd_MaterializeParentExt4_FullMethodName:                   callerSchedd | callerImaged,
 	vmmdpb.Vmmd_MaterializeVerifiedParentExt4_FullMethodName:           callerSchedd | callerImaged,
@@ -118,6 +119,7 @@ var vmmdCallerPolicy = map[string]vmmdCaller{
 	vmmdpb.Vmmd_PauseAndSnapshot_FullMethodName:                        callerSchedd,
 	vmmdpb.Vmmd_PersistSandboxWorkspace_FullMethodName:                 callerGateway,
 	vmmdpb.Vmmd_SaveSandboxBrowserProfile_FullMethodName:               callerGateway,
+	vmmdpb.Vmmd_SandboxStats_FullMethodName:                            callerGateway,
 	vmmdpb.Vmmd_Ping_FullMethodName:                                    callerSchedd | callerGateway | callerBuilder | callerImaged | callerPgproxy,
 	vmmdpb.Vmmd_PrepareLiveMigration_FullMethodName:                    callerSchedd,
 	vmmdpb.Vmmd_PromoteAdmittedRuntime_FullMethodName:                  callerSchedd,

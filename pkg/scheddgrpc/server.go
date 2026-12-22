@@ -928,6 +928,7 @@ func (s *Server) ForceRestartInstance(ctx context.Context, req *scheddpb.ForceRe
 //   - liveness_n_consecutive — the catch-all "counter reached N"
 //   - liveness_infrastructure — transport miss correlated with local request pressure
 //   - liveness_process_exited — transport miss corroborated by a dead Firecracker process
+//   - liveness_memory_starved — load-correlated miss while the guest reported memory pressure
 //   - image_healthcheck_unhealthy — the declared command failure threshold was reached
 //
 // Anything outside the closed set is still accepted by the
@@ -1408,7 +1409,10 @@ func (s *Server) ReportCapacity(stream scheddpb.Schedd_ReportCapacityServer) err
 	// must carry a valid signature or the stream closes.
 	keys := s.engine.NodeKeyRegistry()
 	for {
-		msg, err := stream.Recv()
+		// vmmd holds this stream open for as long as it runs. A plain
+		// stream.Recv() would not see a shutdown drain cancel the context
+		// and held every schedd stop for its whole grace.
+		msg, err := wire.RecvUntilDone(stream.Context(), stream.Recv)
 		if errors.Is(err, io.EOF) {
 			// vmmd closed the send side cleanly; reply with
 			// the typed ack.

@@ -35,7 +35,7 @@ createApp(config, { toolkit, pipelineTasks });
 ```python
 import os
 
-from faas_sdk.preview import PipelineTasks, PostgresPipelineTaskStore
+from gregale.preview import PipelineTasks, PostgresPipelineTaskStore
 
 pipeline_tasks = PipelineTasks(
     toolkit,
@@ -104,7 +104,7 @@ const inputForms = {
 ```
 
 ```python
-from faas_sdk.preview import PipelineTaskInputForm
+from gregale.preview import PipelineTaskInputForm
 
 # Pass this alongside the existing PipelineTasks options.
 input_forms = {
@@ -203,7 +203,7 @@ for await (const snapshot of task.watch({ timeoutMs: 60_000, signal })) {
 ```python
 from contextlib import aclosing
 
-from faas_sdk.preview import (
+from gregale.preview import (
     PipelineTaskClarification, PipelineTaskClient,
     PipelineTaskCompletion, PipelineTaskHttpTransport,
 )
@@ -273,7 +273,7 @@ await writeFile("pipeline-manifest.json", JSON.stringify(manifest, null, 2));
 import json
 from pathlib import Path
 
-from faas_sdk.preview import read_pipeline_task_manifest
+from gregale.preview import read_pipeline_task_manifest
 
 manifest = await read_pipeline_task_manifest(transport, timeout=10)
 Path("pipeline-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
@@ -284,7 +284,7 @@ reply types, plus a client factory and the visible artifact names.
 
 ```sh
 npx --no-install gregale-pipeline-task-types pipeline-manifest.json clarify_csv_columns typescript csv-task.ts
-python -m faas_sdk.preview.pipeline_task_types pipeline-manifest.json clarify_csv_columns python csv_task.py
+python -m gregale.preview.pipeline_task_types pipeline-manifest.json clarify_csv_columns python csv_task.py
 ```
 
 Call `createClient(transport)` or `create_client(transport)` from the
@@ -332,7 +332,7 @@ older binding by its exact tool name when you need to resume its Tasks.
 
 ```sh
 npx --no-install gregale-pipeline-task-types pipeline-manifest.json family:csv_column_mapping typescript csv-task.ts
-python -m faas_sdk.preview.pipeline_task_types pipeline-manifest.json family:csv_column_mapping python csv_task.py
+python -m gregale.preview.pipeline_task_types pipeline-manifest.json family:csv_column_mapping python csv_task.py
 ```
 
 A generated revision binding sends its expected contract SHA-256 on start.
@@ -368,7 +368,7 @@ const adapter = createPipelineToolMCP(tool, {
 ```
 
 ```python
-from faas_sdk.preview import PipelineStartPreviewPolicy, PipelineToolMCP
+from gregale.preview import PipelineStartPreviewPolicy, PipelineToolMCP
 
 adapter = PipelineToolMCP(
     tool,
@@ -618,7 +618,7 @@ for await (const { items, truncated } of inbox.watch({
 
 ```python
 from contextlib import aclosing
-from faas_sdk.preview import PipelineTaskReviewerInbox
+from gregale.preview import PipelineTaskReviewerInbox
 
 inbox = PipelineTaskReviewerInbox(reviewer_transport)
 first = await inbox.page(timeout=5, page_size=10)

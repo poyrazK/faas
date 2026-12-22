@@ -78,7 +78,6 @@ func (r *flagExperimentReconciler) runPass(ctx context.Context, now time.Time) {
 	// their plan's retention go even while analytics or flags are off.
 	r.sweepAnalytics(ctx, now)
 	r.server.foldRequestEvents(ctx, now)
-	r.refreshCohorts(ctx, now)
 	if !r.server.platformFlagOn(platformflags.CustomerFlags) {
 		return
 	}
@@ -104,6 +103,11 @@ func (r *flagExperimentReconciler) runPass(ctx context.Context, now time.Time) {
 		xCtx, cancel := context.WithTimeout(ctx, flagExperimentTimeout)
 		if err := r.advance(xCtx, x, now); err != nil {
 			r.warn(ctx, "flag experiments: advance failed", err, "experiment", x.ID)
+		}
+		// The fold uses the cursor the pass started with: a pass behind,
+		// never ahead of the units (ADR-20261215190241 §2).
+		if err := r.foldSpend(xCtx, x, now, x.TelemetryCursor); err != nil {
+			r.warn(ctx, "flag experiments: AI and issue fold failed", err, "experiment", x.ID)
 		}
 		if err := r.guard(xCtx, x, now); err != nil {
 			r.warn(ctx, "flag experiments: guardrail check failed", err, "experiment", x.ID)
@@ -213,6 +217,22 @@ func (r *flagExperimentReconciler) advance(ctx context.Context, x state.FlagExpe
 	return r.store.SaveFlagExperimentProgress(ctx, x.ID, from, minP, minCuped)
 }
 
+// foldSpend folds closed minutes of AI gateway use and issue events into
+// the units, up to the fold lag and never past the telemetry cursor, so
+// every unit exposed in a folded minute already exists
+// (ADR-20261215190241 §2).
+func (r *flagExperimentReconciler) foldSpend(ctx context.Context, x state.FlagExperiment, now, cursor time.Time) error {
+	store, ok := r.store.(state.FlagExperimentSpendStore)
+	if !ok || x.SubjectUnits() {
+		return nil
+	}
+	until := now.Add(-api.FlagExperimentSpendFoldLag)
+	if cursor.Before(until) {
+		until = cursor
+	}
+	return store.FoldFlagExperimentSpend(ctx, x, until)
+}
+
 func cloneFloatMap(in map[string]float64) map[string]float64 {
 	out := make(map[string]float64, len(in))
 	for k, v := range in {
@@ -290,7 +310,11 @@ func (r *flagExperimentReconciler) checkGuardrails(ctx context.Context, x state.
 	if err != nil {
 		return err
 	}
-	g, v, breached := flags.Breach(flagExperimentGuardrails(x, errs, slow))
+	aiCost, err := flagExperimentAICostArms(ctx, r.store, x)
+	if err != nil {
+		return err
+	}
+	g, v, breached := flags.Breach(flagExperimentGuardrails(x, errs, slow, aiCost))
 	if !breached {
 		return nil
 	}

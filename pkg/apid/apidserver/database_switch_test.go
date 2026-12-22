@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -42,9 +43,9 @@ type switchFixture struct {
 	v1, v2, v3 state.Deployment
 }
 
-func newSwitchFixture(t *testing.T) switchFixture {
+func newSwitchFixture(t *testing.T, provider ...apidserver.SourceRefManagedPostgresProvider) switchFixture {
 	t.Helper()
-	env, _, prepare := cutoverAPIFixture(t)
+	env, _, prepare := cutoverAPIFixture(t, provider...)
 	env.SetDatabaseSwitchDrain(switchDrain{})
 	if !env.DatabaseSwitchWorkerConfigured() {
 		t.Fatal("database switch worker not configured")
@@ -129,11 +130,30 @@ func switchProblemCode(t *testing.T, w *httptest.ResponseRecorder) string {
 func TestDatabaseSwitchRollbackRecordsTheSwitchWithoutTouchingTheRelease(t *testing.T) {
 	f := newSwitchFixture(t)
 	rollback := "/v1/apps/" + f.slug + "/rollback"
+	pair := "?expected_current_deployment_id=" + f.v3.ID + "&target_deployment_id=" + f.v1.ID
+	read := f.do(t, http.MethodGet, "/v1/apps/"+f.slug+"/database-switches/rollback-preview"+pair, nil)
+	var preview api.RollbackDatabaseRestorePreview
+	if read.Code != http.StatusOK || json.Unmarshal(read.Body.Bytes(), &preview) != nil || !api.ValidRollbackPlanHash(preview.RestorePlanHash) {
+		t.Fatalf("preview = %d %s", read.Code, read.Body)
+	}
+	if preview.DatabasesUsed == nil || *preview.DatabasesUsed != 2 || preview.DatabaseLimit != 3 ||
+		preview.RestoreReadiness == nil || preview.RestoreReadiness.Status != "available" || preview.RestoreReadiness.Range == nil {
+		t.Fatalf("missing provider history or capacity: %s", read.Body)
+	}
 	w := f.do(t, http.MethodPost, rollback, api.RollbackRequest{TargetDeploymentID: &f.v1.ID, RestoreDatabases: true})
 	if w.Code != http.StatusConflict || switchProblemCode(t, w) != api.CodeRollbackCrossesRelease {
 		t.Fatalf("unacknowledged switch = %d %s, want rollback_crosses_release", w.Code, w.Body)
 	}
-	w = f.do(t, http.MethodPost, rollback, api.RollbackRequest{TargetDeploymentID: &f.v1.ID, RestoreDatabases: true, AcknowledgeReleases: true})
+	var prompt api.Problem
+	if json.Unmarshal(w.Body.Bytes(), &prompt) != nil || prompt.RestorePlanHash != preview.RestorePlanHash ||
+		!slices.Equal(prompt.CrossedReleases, preview.UndoneReleases) || len(prompt.CrossedReleases) != 2 ||
+		prompt.CrossedReleases[0].DeploymentID != f.v2.ID || prompt.CrossedReleases[1].DeploymentID != f.v3.ID ||
+		len(prompt.RestorePoints) != 1 || prompt.RestorePoints[0].PointInTime != preview.RestorePoint ||
+		prompt.RestorePoints[0].DatabaseID != f.sourceID || !strings.Contains(prompt.RestorePoints[0].Command, "orders-before-v2") {
+		t.Fatalf("confirmation = %s, want full preview %+v", w.Body, preview)
+	}
+	w = f.do(t, http.MethodPost, rollback, api.RollbackRequest{TargetDeploymentID: &f.v1.ID, RestoreDatabases: true,
+		AcknowledgeReleases: true, RestorePlanHash: &prompt.RestorePlanHash})
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("switch = %d %s, want 202", w.Code, w.Body)
 	}
@@ -144,7 +164,7 @@ func TestDatabaseSwitchRollbackRecordsTheSwitchWithoutTouchingTheRelease(t *test
 	sw := *resp.DatabaseSwitch
 	if sw.Phase != "restoring" || sw.FromDeploymentID != f.v3.ID || sw.TargetDeploymentID != f.v1.ID || sw.TargetRevision != f.v1.Revision ||
 		!slices.Equal(sw.UndoneDeploymentIDs, []string{f.v2.ID, f.v3.ID}) || sw.SourceDatabaseID != f.sourceID ||
-		sw.SourceDatabaseName != "orders" || sw.TargetName != "orders-before-v2" || sw.RestorePoint == "" {
+		sw.SourceDatabaseName != "orders" || sw.TargetName != "orders-before-v2" || sw.RestorePoint == "" || sw.RestorePoint != preview.RestorePoint {
 		t.Fatalf("switch %+v", sw)
 	}
 	store := *f.env.Store()
@@ -300,6 +320,30 @@ func TestDatabaseSwitchRollbackPreviewIncludesTheReplacingRelease(t *testing.T) 
 	w = f.do(t, http.MethodGet, path, nil)
 	if w.Code != http.StatusConflict || switchProblemCode(t, w) != "rollback_deployment_changed" {
 		t.Fatalf("stale restore preview = %d %s", w.Code, w.Body)
+	}
+	w = f.do(t, http.MethodPost, appPath+"/rollback", api.RollbackRequest{TargetDeploymentID: &f.v2.ID,
+		RestoreDatabases: true, AcknowledgeReleases: true, RestorePlanHash: &preview.RestorePlanHash})
+	if w.Code != http.StatusConflict || switchProblemCode(t, w) != api.CodeRestorePlanChanged {
+		t.Fatalf("stale restore acknowledgement = %d %s", w.Code, w.Body)
+	}
+	w = f.do(t, http.MethodGet, appPath+"/database-switches", nil)
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Items) != 0 {
+		t.Fatalf("stale acknowledgement created a switch: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestDatabaseSwitchRollbackRequiresValidReviewInputs(t *testing.T) {
+	f := newSwitchFixture(t)
+	empty, hash := "", strings.Repeat("a", 64)
+	for _, req := range []api.RollbackRequest{
+		{RestoreDatabases: true, AcknowledgeReleases: true, RestorePlanHash: &empty},
+		{RestoreDatabases: true, RestorePlanHash: &hash},
+		{AcknowledgeReleases: true, RestorePlanHash: &hash},
+	} {
+		w := f.do(t, http.MethodPost, "/v1/apps/"+f.slug+"/rollback", req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid review = %d %s", w.Code, w.Body)
+		}
 	}
 }
 
@@ -465,43 +509,159 @@ func TestDatabaseSwitchRollbackChecksSchemaTaskBindings(t *testing.T) {
 	}
 }
 
-// The switch's copy becomes the app's database, so it cannot take the
-// restore slot (ADR-20261031123259): at the plan's database limit the
-// rollback is refused before a switch is recorded.
-func TestDatabaseSwitchRollbackNeedsRoomForTheCopy(t *testing.T) {
+// A ready copy can be reused at the limit. It must still be the reviewed
+// copy and unbound at admission.
+func TestDatabaseSwitchRollbackRechecksCopyAtCapacity(t *testing.T) {
 	f := newSwitchFixture(t)
-	ctx := context.Background()
-	service := *(*f.env.Srv()).ManagedPostgres()
-	source, err := service.Get(ctx, *f.env.AcctID(), f.sourceID)
+	base := "/v1/apps/" + f.slug
+	path := base + "/database-switches/rollback-preview?expected_current_deployment_id=" + f.v3.ID + "&target_deployment_id=" + f.v1.ID
+	read := func() api.RollbackDatabaseRestorePreview {
+		t.Helper()
+		w := f.do(t, http.MethodGet, path, nil)
+		var plan api.RollbackDatabaseRestorePreview
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &plan) != nil {
+			t.Fatalf("preview = %d %s", w.Code, w.Body)
+		}
+		return plan
+	}
+	first := read()
+	point, err := time.Parse(time.RFC3339, first.RestorePoint)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The source and the cutover fixture's restore target, plus this one,
-	// fill Pro's three databases.
-	if _, err := service.Create(ctx, managedpostgres.CreateRequest{AccountID: *f.env.AcctID(), Name: "invoices", Spec: source.Spec}); err != nil {
+	service := *(*f.env.Srv()).ManagedPostgres()
+	copy, err := service.Restore(t.Context(), managedpostgres.RestoreDatabaseRequest{
+		AccountID: *f.env.AcctID(), SourceDatabaseID: f.sourceID, PointInTime: point, Name: first.TargetName, WithinLimit: true,
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	appPath := "/v1/apps/" + f.slug
-	for _, w := range []*httptest.ResponseRecorder{
-		f.do(t, http.MethodGet, appPath+"/database-switches/rollback-preview?expected_current_deployment_id="+f.v3.ID+"&target_deployment_id="+f.v1.ID, nil),
-		f.do(t, http.MethodPost, appPath+"/rollback", api.RollbackRequest{TargetDeploymentID: &f.v1.ID, RestoreDatabases: true, AcknowledgeReleases: true}),
+	next := read()
+	if next.ReusedDatabaseID != copy.ID || next.RestorePlanHash == first.RestorePlanHash || next.DatabasesUsed != nil || next.RestoreReadiness != nil {
+		t.Fatalf("expected reuse without a new slot: %+v", next)
+	}
+	w := f.do(t, http.MethodPost, base+"/rollback", api.RollbackRequest{TargetDeploymentID: &f.v1.ID, RestoreDatabases: true,
+		AcknowledgeReleases: true, RestorePlanHash: &first.RestorePlanHash})
+	if w.Code != http.StatusConflict || switchProblemCode(t, w) != api.CodeRestorePlanChanged {
+		t.Fatalf("stale review = %d %s", w.Code, w.Body)
+	}
+	bindings := *(*f.env.Srv()).ManagedPostgresBindings()
+	if _, err := bindings.Create(t.Context(), managedpostgres.CreateBindingRequest{
+		AccountID: *f.env.AcctID(), AppID: *f.env.AppID(), DatabaseID: copy.ID, Scope: "default",
+		EnvironmentKey: "OTHER_DATABASE_URL", Access: managedpostgres.CredentialReadWrite,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, reply := range []*httptest.ResponseRecorder{
+		f.do(t, http.MethodGet, path, nil),
+		f.do(t, http.MethodPost, base+"/rollback", api.RollbackRequest{TargetDeploymentID: &f.v1.ID, RestoreDatabases: true,
+			AcknowledgeReleases: true, RestorePlanHash: &next.RestorePlanHash}),
 	} {
-		var p api.Problem
-		if w.Code != http.StatusForbidden || json.Unmarshal(w.Body.Bytes(), &p) != nil || p.Code != "managed_postgres_quota_exceeded" ||
-			p.Limit == nil || *p.Limit != 3 || p.Observed == nil || *p.Observed != 3 {
-			t.Fatalf("switch at the limit = %d %s, want 403 managed_postgres_quota_exceeded with 3 of 3", w.Code, w.Body)
+		if reply.Code != http.StatusConflict || switchProblemCode(t, reply) != api.CodeDatabaseSwitchUnavailable || !strings.Contains(reply.Body.String(), "already bound") {
+			t.Fatalf("bound target = %d %s", reply.Code, reply.Body)
 		}
 	}
-	w := f.do(t, http.MethodGet, appPath+"/database-switches", nil)
-	var list api.DatabaseSwitchList
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Items) != 0 {
-		t.Fatalf("a refused switch was recorded: %d %s", w.Code, w.Body)
+}
+
+func TestDatabaseSwitchRollbackReservesReplacementAtLimit(t *testing.T) {
+	t.Setenv("FAAS_MANAGED_POSTGRES_ROLLBACK_GRACE", "")
+	f := newSwitchFixture(t)
+	ctx := t.Context()
+	service := *(*f.env.Srv()).ManagedPostgres()
+	account := *f.env.AcctID()
+	source, err := service.Get(ctx, account, f.sourceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/v1/apps/" + f.slug
+	path := base + "/database-switches/rollback-preview?expected_current_deployment_id=" + f.v3.ID + "&target_deployment_id=" + f.v1.ID
+	preview := func() api.RollbackDatabaseRestorePreview {
+		t.Helper()
+		w := f.do(t, http.MethodGet, path, nil)
+		var p api.RollbackDatabaseRestorePreview
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &p) != nil {
+			t.Fatalf("preview %d %s", w.Code, w.Body)
+		}
+		return p
+	}
+	first := preview()
+	if first.CapacityMode != "plan" {
+		t.Fatalf("first preview %+v", first)
+	}
+	if _, err := service.Create(ctx, managedpostgres.CreateRequest{AccountID: account, Name: "invoices", Spec: source.Spec}); err != nil {
+		t.Fatal(err)
+	}
+	w := f.do(t, http.MethodGet, path, nil)
+	if w.Code != http.StatusForbidden || switchProblemCode(t, w) != "managed_postgres_quota_exceeded" {
+		t.Fatalf("replacement without opt-in: %d %s", w.Code, w.Body)
+	}
+	t.Setenv("FAAS_MANAGED_POSTGRES_ROLLBACK_GRACE", "48h")
+	p := preview()
+	if p.DatabasesUsed == nil || *p.DatabasesUsed != 3 || p.DatabaseLimit != 3 || p.CapacityMode != "replacement" || p.SourceGraceSeconds != 172800 || p.RestorePlanHash == first.RestorePlanHash {
+		t.Fatalf("expected replacement: %+v", p)
+	}
+	if used, _, err := service.DatabaseRoom(ctx, account); err != nil || used != 3 {
+		t.Fatalf("preview consumed capacity: %d %v", used, err)
+	}
+	unreviewed := f.do(t, http.MethodPost, base+"/rollback", api.RollbackRequest{TargetDeploymentID: &f.v1.ID, RestoreDatabases: true, AcknowledgeReleases: true})
+	if unreviewed.Code != http.StatusConflict || switchProblemCode(t, unreviewed) != api.CodeRollbackCrossesRelease || !strings.Contains(unreviewed.Body.String(), "additional billable database") {
+		t.Fatalf("missing replacement consent: %d %s", unreviewed.Code, unreviewed.Body)
+	}
+	post := func(hash string) *httptest.ResponseRecorder {
+		return f.do(t, http.MethodPost, base+"/rollback", api.RollbackRequest{TargetDeploymentID: &f.v1.ID, RestoreDatabases: true, AcknowledgeReleases: true, RestorePlanHash: &hash})
+	}
+	if w := post(first.RestorePlanHash); w.Code != 409 || switchProblemCode(t, w) != api.CodeRestorePlanChanged {
+		t.Fatalf("stale approval: %d %s", w.Code, w.Body)
+	}
+	w = post(p.RestorePlanHash)
+	var d api.DeploymentResponse
+	if w.Code != http.StatusAccepted || json.Unmarshal(w.Body.Bytes(), &d) != nil || d.DatabaseSwitch == nil || d.DatabaseSwitch.TargetDatabaseID == "" {
+		t.Fatalf("admission: %d %s", w.Code, w.Body)
+	}
+	target, err := service.Get(ctx, account, d.DatabaseSwitch.TargetDatabaseID)
+	if err != nil || target.State != managedpostgres.StateProvisioning || !target.RestoreSlotUntil.IsZero() || target.RestoreSourceDatabaseID != source.ID {
+		t.Fatalf("reserved target %+v: %v", target, err)
+	}
+	if used, _, err := service.DatabaseRoom(ctx, account); err != nil || used != 4 {
+		t.Fatalf("usage %d: %v", used, err)
+	}
+	if w = post(p.RestorePlanHash); w.Code != 409 || switchProblemCode(t, w) != api.CodeDatabaseSwitchInProgress {
+		t.Fatalf("duplicate %d %s", w.Code, w.Body)
+	}
+	if _, err := service.Restore(ctx, managedpostgres.RestoreDatabaseRequest{AccountID: account, Name: "second", SourceDatabaseID: source.ID, PointInTime: target.RestorePointInTime}); !errors.Is(err, managedpostgres.ErrQuotaExceeded) {
+		t.Fatalf("second extra database: %v", err)
+	}
+}
+
+func TestDatabaseSwitchRollbackCannotStackRecoverySlots(t *testing.T) {
+	f := newSwitchFixture(t)
+	service := *(*f.env.Srv()).ManagedPostgres()
+	account := *f.env.AcctID()
+	source, err := service.Get(t.Context(), account, f.sourceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.Create(t.Context(), managedpostgres.CreateRequest{AccountID: account, Name: "invoices", Spec: source.Spec}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.Restore(t.Context(), managedpostgres.RestoreDatabaseRequest{AccountID: account, SourceDatabaseID: source.ID, PointInTime: time.Now().Add(-time.Minute), Name: "temporary"}); err != nil {
+		t.Fatal(err)
+	}
+	w := f.do(t, http.MethodGet, "/v1/apps/"+f.slug+"/database-switches/rollback-preview?expected_current_deployment_id="+f.v3.ID+"&target_deployment_id="+f.v1.ID, nil)
+	var problem api.Problem
+	if w.Code != 403 || json.Unmarshal(w.Body.Bytes(), &problem) != nil || problem.Code != "managed_postgres_quota_exceeded" || problem.Observed == nil || *problem.Observed != 4 {
+		t.Fatalf("quota: %d %s", w.Code, w.Body)
 	}
 }
 
 // completeSwitch records a completed switch from v3 back to v1 and makes v1
 // live, as the worker leaves them.
 func completeSwitch(t *testing.T, f switchFixture) {
+	t.Helper()
+	finishTestSwitch(t, f, false)
+}
+
+func finishTestSwitch(t *testing.T, f switchFixture, failed bool) state.DatabaseSwitch {
 	t.Helper()
 	ctx := context.Background()
 	store := *f.env.Store()
@@ -519,6 +679,9 @@ func completeSwitch(t *testing.T, f switchFixture) {
 	done := claimed[0]
 	done.Phase, done.TargetDatabaseID, done.CutoverID = state.DatabaseSwitchCompleted, sw.SourceDatabaseID, sw.ID
 	done.ActivatedAt, done.ReleaseSwitchedAt, done.FinishedAt = &now, &now, &now
+	if failed {
+		done.HealthStatus, done.FailureCode = "failed", "health_timeout"
+	}
 	if _, err := store.SaveDatabaseSwitch(ctx, done, now); err != nil {
 		t.Fatal(err)
 	}
@@ -527,6 +690,47 @@ func completeSwitch(t *testing.T, f switchFixture) {
 	}
 	if err := store.MarkDeploymentLive(ctx, f.v1.ID); err != nil {
 		t.Fatal(err)
+	}
+	return done
+}
+
+func TestDatabaseSwitchReverification(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		f := newSwitchFixture(t)
+		done := finishTestSwitch(t, f, failed)
+		path := "/v1/apps/" + f.slug + "/database-switches/" + done.ID
+		post := func() *httptest.ResponseRecorder { return f.do(t, http.MethodPost, path+"/verify", nil) }
+		w := post()
+		if !failed {
+			if w.Code != http.StatusConflict {
+				t.Fatalf("successful switch reopened: %d %s", w.Code, w.Body)
+			}
+			continue
+		}
+		var first api.DatabaseSwitch
+		if w.Code != http.StatusAccepted || json.Unmarshal(w.Body.Bytes(), &first) != nil || first.Verification == nil || first.Verification.Current == nil ||
+			first.Verification.Current.Status != "checking" || first.Phase != "health_failed" || first.FailureCode != done.FailureCode || first.TargetDatabaseID != done.TargetDatabaseID || len(first.Verification.History) != 1 {
+			t.Fatalf("recheck: %d %s", w.Code, w.Body)
+		}
+		for _, w := range []*httptest.ResponseRecorder{post(), f.do(t, http.MethodGet, path, nil)} {
+			var next api.DatabaseSwitch
+			if json.Unmarshal(w.Body.Bytes(), &next) != nil || next.Verification == nil || next.Verification.Current == nil || next.Verification.Current.ID != first.Verification.Current.ID || next.FinishedAt != first.FinishedAt {
+				t.Fatalf("lost or duplicated check: %d %s", w.Code, w.Body)
+			}
+		}
+		if w := f.do(t, http.MethodPost, path+"/cancel", nil); w.Code != http.StatusConflict {
+			t.Fatalf("cancellable recheck: %d %s", w.Code, w.Body)
+		}
+	}
+}
+
+func TestDatabaseSwitchRejectsInvalidHealthPolicy(t *testing.T) {
+	f := newSwitchFixture(t)
+	policy := api.DefaultDatabaseSwitchHealthPolicy()
+	policy.ConsecutiveSuccesses = 1
+	w := f.do(t, http.MethodPost, "/v1/apps/"+f.slug+"/rollback", api.RollbackRequest{TargetDeploymentID: &f.v1.ID, RestoreDatabases: true, HealthPolicy: &policy, AcknowledgeReleases: true})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid policy: %d %s", w.Code, w.Body)
 	}
 }
 

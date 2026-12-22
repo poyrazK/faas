@@ -17,7 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const aiUsageText = "usage: gregale ai <policy|content-policy|app-limit|request-policy|guardrails|prices|catalog|usage|users|tags|tag-limits|traces|feedback|quality-alerts|deployments|routes|keys|alerts|logs|replay|evaluate|tokens> ..."
+const aiUsageText = "usage: gregale ai <policy|content-policy|app-limit|request-policy|guardrails|prices|catalog|usage|users|customers|customer-limits|tags|tag-limits|traces|feedback|quality-alerts|deployments|routes|keys|alerts|logs|replay|evaluate|tokens|studies|task-canaries|dev> ..."
 
 func cmdAI(args []string) int {
 	parent, _ := lookupCliCommand("ai")
@@ -42,8 +42,12 @@ func cmdAI(args []string) int {
 		return cmdAICatalog(args[1:])
 	case "users":
 		return cmdAIUsers(args[1:])
+	case "customers":
+		return cmdAICustomers(args[1:])
 	case "tags":
 		return cmdAITags(args[1:])
+	case "customer-limits":
+		return cmdAICustomerLimits(args[1:])
 	case "tag-limits":
 		return cmdAITagLimits(args[1:])
 	case "traces":
@@ -74,6 +78,12 @@ func cmdAI(args []string) int {
 		return cmdAIPrompts(args[1:])
 	case "tokens":
 		return cmdAITokens(args[1:])
+	case "studies":
+		return cmdAIStudies(args[1:])
+	case "task-canaries":
+		return cmdAITaskCanaries(args[1:])
+	case "dev":
+		return cmdAIDev(args[1:])
 	}
 	printCommandValidation(osStderr, "unknown ai subcommand %q\n", args[0])
 	return unknownSubcommandChoices(osStderr, "ai", parent, args[0])
@@ -149,7 +159,8 @@ func findOutboundIntegration(client *api.Client, integrationID string) (api.Outb
 
 const aiPolicyUsage = "usage: gregale ai policy <integration-id> [--provider openai|anthropic|gemini|azure_openai|bedrock|vertex|off] " +
 	"[--daily-tokens N|none] [--daily-cost USD|none] [--monthly-cost USD|none] [--request-log on|off] " +
-	"[--request-log-content on|off] [--user-daily-tokens N|none] [--user-daily-cost USD|none] [--log-export on|off] " +
+	"[--request-log-content on|off] [--user-daily-tokens N|none] [--user-daily-cost USD|none] [--customer-daily-tokens N|none] " +
+	"[--customer-daily-cost USD|none] [--log-export on|off] " +
 	"[--allow-unmetered on|off] [--prompt-cache on|off] [--trace-max-calls N|none] [--trace-max-cost USD|none] " +
 	"[--trace-max-repeated-tool-calls N|none] [--online-eval-percent N|none] [--online-eval-judge INTEGRATION-ID] " +
 	"[--online-eval-model MODEL] [--online-eval-rubric TEXT|none] [--quality-alerts on|off] [--semantic-cache on|off] " +
@@ -166,6 +177,8 @@ func cmdAIPolicy(args []string) int {
 	monthlyCost := fs.String("monthly-cost", "", "calendar-month cost limit in USD, or none")
 	userDailyTokens := fs.String("user-daily-tokens", "", "each end user's UTC-day token limit, or none")
 	userDailyCost := fs.String("user-daily-cost", "", "each end user's UTC-day cost limit in USD, or none")
+	customerDailyTokens := fs.String("customer-daily-tokens", "", "each customer's UTC-day token limit, or none")
+	customerDailyCost := fs.String("customer-daily-cost", "", "each customer's UTC-day cost limit in USD, or none")
 	logExport := fs.String("log-export", "", "send each app call's metadata to the app's log drains: on or off")
 	allowUnmetered := fs.String("allow-unmetered", "", "let through calls the gateway cannot meter, outside the caps: on or off")
 	promptCache := fs.String("prompt-cache", "", "add prompt-cache breakpoints to Claude requests that carry none: on or off")
@@ -193,7 +206,9 @@ func cmdAIPolicy(args []string) int {
 		DailyCostLimitMillicents: current.AIDailyCostLimitMillicents, MonthlyCostLimitMillicents: current.AIMonthlyCostLimitMillicents,
 		RequestLogEnabled: current.AIRequestLogEnabled, UserDailyTokenLimit: current.AIUserDailyTokenLimit,
 		UserDailyCostLimitMillicents: current.AIUserDailyCostLimitMillicents, RequestLogContent: current.AIRequestLogContent,
-		LogExport: current.AILogExport, AllowUnmetered: current.AIAllowUnmetered, AutoPromptCache: current.AIAutoPromptCache,
+		CustomerDailyTokenLimit: current.AICustomerDailyTokenLimit, CustomerDailyCostLimitMillicents: current.AICustomerDailyCostLimitMillicents,
+		CustomerLimitsSet: true,
+		LogExport:         current.AILogExport, AllowUnmetered: current.AIAllowUnmetered, AutoPromptCache: current.AIAutoPromptCache,
 		TraceMaxCalls: current.AITraceMaxCalls, TraceMaxCostMillicents: current.AITraceMaxCostMillicents,
 		TraceMaxRepeatedToolCalls: current.AITraceMaxRepeatedToolCalls, OnlineEvaluation: current.AIOnlineEvaluation,
 		QualityAlerts: current.AIQualityAlerts, SemanticCache: current.AISemanticCache}
@@ -257,6 +272,11 @@ func cmdAIPolicy(args []string) int {
 	if err == nil {
 		if req.UserDailyTokenLimit, err = optionalLimit(*userDailyTokens, req.UserDailyTokenLimit, parseTokenCount); err == nil {
 			req.UserDailyCostLimitMillicents, err = optionalLimit(*userDailyCost, req.UserDailyCostLimitMillicents, parseUSDMillicents)
+		}
+	}
+	if err == nil {
+		if req.CustomerDailyTokenLimit, err = optionalLimit(*customerDailyTokens, req.CustomerDailyTokenLimit, parseTokenCount); err == nil {
+			req.CustomerDailyCostLimitMillicents, err = optionalLimit(*customerDailyCost, req.CustomerDailyCostLimitMillicents, parseUSDMillicents)
 		}
 	}
 	if err == nil {

@@ -247,6 +247,10 @@ func fullProjectEnvironmentCloneAdmissionProblem(projectSlug, source string, ope
 		return cloneSourceRefusal("source.bucket_notifications", "bucket notification destinations among the copied workloads and their queues", "object_notification_destination_unavailable")
 	case errors.Is(err, state.ErrNotFound):
 		return projectEnvironmentNotFound(projectSlug, source)
+	case errors.Is(err, state.ErrProjectEnvironmentCloneBindingCapture):
+		// The managed database or bucket bindings are not all ready to copy,
+		// for example while a credential rotates.
+		return cloneSourceRefusal("source.resource_bindings", "ready managed database and bucket bindings", "binding_capture_refused")
 	case errors.Is(err, state.ErrConflict), errors.Is(err, state.ErrInvalidArgument):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Full environment clone conflict",
 			"the target environment already exists, the idempotency key names another clone, or the source changed while it was captured")
@@ -333,7 +337,9 @@ func (s *server) getProjectEnvironmentCloneOperation(w http.ResponseWriter, r *h
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, projectEnvironmentCloneOperationResponse(project.Slug, op))
+	response := projectEnvironmentCloneOperationResponse(project.Slug, op)
+	response.ErrorDetail = s.cloneErrorDetail(r.Context(), acct.ID, op.ErrorCode)
+	writeJSON(w, http.StatusOK, response)
 }
 
 func projectEnvironmentCloneOperationResponse(projectSlug string, op state.ProjectEnvironmentCloneOperation) api.ProjectEnvironmentCloneOperationResponse {

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"slices"
 	"sort"
+	"strconv"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"gopkg.in/yaml.v3"
@@ -19,11 +20,14 @@ type Bundle struct {
 }
 
 type starterScenario struct {
-	Name             string                    `yaml:"name"`
-	InputFile        string                    `yaml:"input_file"`
-	MockOutputsFile  string                    `yaml:"mock_outputs_file"`
-	MockAttemptsFile string                    `yaml:"mock_attempts_file"`
-	Expect           map[string]map[string]any `yaml:"expect"`
+	Name             string `yaml:"name"`
+	InputFile        string `yaml:"input_file"`
+	MockOutputsFile  string `yaml:"mock_outputs_file"`
+	MockAttemptsFile string `yaml:"mock_attempts_file"`
+	// A loop starter mocks and expects each for_each item by index.
+	MockItemOutputsFile string                               `yaml:"mock_item_outputs_file"`
+	Expect              map[string]map[string]any            `yaml:"expect"`
+	ExpectItems         map[string]map[string]map[string]any `yaml:"expect_items"`
 }
 
 // Load only reads embedded, named starters; it never accepts a filesystem path.
@@ -76,6 +80,34 @@ func Load(name string) (Bundle, error) {
 			expectation.Step = step
 			check.Expectations = append(check.Expectations, expectation)
 		}
+		loops := make([]string, 0, len(scenario.ExpectItems))
+		for loop := range scenario.ExpectItems {
+			loops = append(loops, loop)
+		}
+		sort.Strings(loops)
+		for _, loop := range loops {
+			indexes := make([]int, 0, len(scenario.ExpectItems[loop]))
+			for key := range scenario.ExpectItems[loop] {
+				index, err := strconv.Atoi(key)
+				if err != nil || index < 0 || index >= api.WorkflowForEachMaxItems || strconv.Itoa(index) != key {
+					return out, fmt.Errorf("scenario %q: item index %q of loop %q", scenario.Name, key, loop)
+				}
+				indexes = append(indexes, index)
+			}
+			sort.Ints(indexes)
+			for _, index := range indexes {
+				raw, err := json.Marshal(scenario.ExpectItems[loop][strconv.Itoa(index)])
+				if err != nil {
+					return out, err
+				}
+				var expectation api.StoredWorkflowCheckExpectation
+				if err := json.Unmarshal(raw, &expectation); err != nil {
+					return out, err
+				}
+				expectation.Step, expectation.Loop, expectation.ItemIndex = loop+"/action", loop, &index
+				check.Expectations = append(check.Expectations, expectation)
+			}
+		}
 		out.Scenarios = append(out.Scenarios, check)
 	}
 	if len(out.Scenarios) == 0 {
@@ -98,6 +130,7 @@ func starterSample(source fs.FS, definition api.WorkflowSpec, scenario starterSc
 	}{
 		{scenario.MockOutputsFile, &out.MockOutputs},
 		{scenario.MockAttemptsFile, &out.MockAttempts},
+		{scenario.MockItemOutputsFile, &out.MockItemOutputs},
 	} {
 		if file.name == "" {
 			continue

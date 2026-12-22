@@ -1,38 +1,88 @@
 package agents
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/agentsearch"
 	"github.com/onebox-faas/faas/pkg/api"
 )
+
+// PresetDefaultTools are the tools the presets' default capability policy
+// may allow (ADR-20261027090016 §3, amendment 4 rollout step 7; owner
+// decision 2026-12-21): read-only web, no data and no sensitive tools.
+var PresetDefaultTools = []string{api.AgentCapabilityWebFetch, api.AgentCapabilityBrowse}
+
+// ParsePresetDefaultTools reads FAAS_AGENT_PRESET_DEFAULT_TOOLS: the
+// PresetDefaultTools an operator has switched on at outboundd, comma
+// separated. Empty means no default.
+func ParsePresetDefaultTools(v string) ([]string, error) {
+	var out []string
+	for _, name := range strings.Split(v, ",") {
+		name = strings.TrimSpace(name)
+		switch {
+		case name == "":
+			continue
+		case !slices.Contains(PresetDefaultTools, name):
+			return nil, fmt.Errorf("FAAS_AGENT_PRESET_DEFAULT_TOOLS: %q is not one of %s", name, strings.Join(PresetDefaultTools, ", "))
+		case !slices.Contains(out, name):
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+// PresetDefaultPolicy is the default the first version of a preset agent
+// gets when it is created without a capability policy: tools, each allowed,
+// within AgentPresetDefaultToolCalls. It is stored in the version, so the
+// seller sees it and can replace it; capability_policy {} asks for models
+// only. Without tools there is no default, so a run is not handed the
+// gateway's MCP server before an operator switches a tool on.
+func PresetDefaultPolicy(tools []string) *api.AgentCapabilityPolicy {
+	if len(tools) == 0 {
+		return nil
+	}
+	p := &api.AgentCapabilityPolicy{Budgets: &api.AgentCapabilityBudgets{ToolCalls: api.AgentPresetDefaultToolCalls}}
+	for _, name := range tools {
+		p.Tools = append(p.Tools, api.AgentCapabilityTool{Name: name, Mode: api.AgentCapabilityAllow})
+	}
+	return p
+}
 
 // validCapabilityPolicy checks a version's capability policy
 // (ADR-20261027090016 amendment 1) against the plan. Fields whose rollout
 // step has not shipped are refused, not ignored: a seller must never believe
 // a rule is enforced that is not. A policy that allows nothing and sets no
 // budget is dropped.
-func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan) (*api.AgentCapabilityPolicy, *api.Problem) {
+func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchEnabled bool) (*api.AgentCapabilityPolicy, *api.Problem) {
 	if in == nil {
 		return nil, nil
 	}
 	switch {
-	case len(in.Sensitive) > 0 || in.TaintMode != "":
-		return nil, api.ErrValidation("capability_policy.sensitive and taint_mode are not available yet: taint ships with run approvals")
-	case len(in.Web) > 0 || len(in.Data) > 0:
+	case in.TaintMode != "" && in.TaintMode != api.AgentCapabilityApprove && in.TaintMode != api.AgentCapabilityDeny:
+		return nil, api.ErrValidation(fmt.Sprintf("capability_policy.taint_mode must be %q (the default) or %q",
+			api.AgentCapabilityApprove, api.AgentCapabilityDeny))
+	case searchEnabled && len(in.Data) > 0:
+		return nil, api.ErrValidation("capability_policy.data is not available yet")
+	case !searchEnabled && (len(in.Web) > 0 || len(in.Data) > 0):
 		return nil, api.ErrValidation("capability_policy.web and data are not available yet; allow web_fetch under tools instead")
 	case len(in.Tools) > api.AgentCapabilityPolicyToolsMax:
 		return nil, api.ErrValidation(fmt.Sprintf("capability_policy.tools has %d entries; at most %d are allowed",
 			len(in.Tools), api.AgentCapabilityPolicyToolsMax))
 	}
-	out := &api.AgentCapabilityPolicy{}
+	known := api.AgentCapabilityTools
+	if searchEnabled {
+		known = append(slices.Clone(known), api.AgentCapabilityWebSearch)
+	}
+	out := &api.AgentCapabilityPolicy{TaintMode: in.TaintMode}
 	seen := map[string]bool{}
 	for i, t := range in.Tools {
 		switch {
-		case !slices.Contains(api.AgentCapabilityTools, t.Name):
+		case !slices.Contains(known, t.Name):
 			return nil, api.ErrValidation(fmt.Sprintf("capability_policy.tools[%d].name must be one of: %s", i,
-				strings.Join(api.AgentCapabilityTools, ", ")))
+				strings.Join(known, ", ")))
 		case seen[t.Name]:
 			return nil, api.ErrValidation(fmt.Sprintf("capability_policy.tools[%d]: %s is named twice", i, t.Name))
 		case t.Mode != api.AgentCapabilityAllow && t.Mode != api.AgentCapabilityApprove && t.Mode != api.AgentCapabilityDeny:
@@ -41,6 +91,24 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan) (*api.A
 		}
 		seen[t.Name] = true
 		out.Tools = append(out.Tools, api.AgentCapabilityTool{Name: t.Name, Mode: t.Mode})
+	}
+	for i, name := range in.Sensitive {
+		switch {
+		case !out.Lists(name):
+			return nil, api.ErrValidation(fmt.Sprintf("capability_policy.sensitive[%d] must name a tool the policy allows or approves", i))
+		case slices.Contains(out.Sensitive, name):
+			return nil, api.ErrValidation(fmt.Sprintf("capability_policy.sensitive[%d]: %s is named twice", i, name))
+		}
+		out.Sensitive = append(out.Sensitive, name)
+	}
+	if out.Lists(api.AgentCapabilityWebSearch) {
+		search, err := agentsearch.Parse(in.Web)
+		if err != nil {
+			return nil, api.ErrValidation(err.Error())
+		}
+		out.Web, _ = json.Marshal(agentsearch.Web{Search: search})
+	} else if len(in.Web) > 0 {
+		return nil, api.ErrValidation("web.search requires web_search in allow or approve mode")
 	}
 	if b := in.Budgets; b != nil && b.ToolCalls != 0 {
 		ceiling := api.AgentToolCallsPerRunMax[plan.PlanIndex()]

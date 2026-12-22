@@ -70,12 +70,18 @@ func (s *server) monetizationAccount(next accountHandler) accountHandler {
 
 // appWebhookEvents is the app webhook vocabulary an account may choose:
 // without API monetization's events unless the release includes the account,
-// or the realtime preview's events unless the account sees the preview
-// (ADR-20261019102657).
+// the realtime preview's events unless the account sees the preview
+// (ADR-20261019102657), or Product Control's unless its flag releases it.
 func (s *server) appWebhookEvents(accountID string) []string {
-	return realtimepreview.VisibleWebhookEvents(
+	events := realtimepreview.VisibleWebhookEvents(
 		monetization.VisibleWebhookEvents(api.AllowedAppWebhookEvents, s.apiMonetizationFor(accountID)),
 		s.realtime.PreviewVisible(accountID))
+	// Product Control's events, where its flag releases the account
+	// (ADR-20261217075549).
+	if s.productControlFor(accountID) {
+		events = append(events, api.ProductWebhookEvents...)
+	}
+	return events
 }
 
 // hiddenTenantWebhookEvent reports whether filter names a monetization event

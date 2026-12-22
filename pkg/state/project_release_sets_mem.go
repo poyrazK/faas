@@ -117,7 +117,7 @@ func (m *MemStore) publishProjectReleaseWithIDLocked(ctx context.Context, accoun
 		if !slices.Contains(environmentApps, app.ID) {
 			continue
 		}
-		if omitted[app.ID] {
+		if omitted[app.ID] || m.skipPendingMemberLocked(app.ID, environment, byApp, true) {
 			continue
 		}
 		count++
@@ -291,6 +291,12 @@ func (m *MemStore) deactivateProjectReleaseSet(ctx context.Context, accountID, p
 
 func (m *MemStore) validateProjectReleaseFallbackLocked(projectID, environment string, expected []ProjectReleaseMember) error {
 	appIDs := m.projectEnvironmentAppIDsLocked(m.projects[projectID].AccountID, projectID, environment)
+	// Falling back to an older release leaves pending members pending.
+	fallback := make(map[string]string, len(expected))
+	for _, member := range expected {
+		fallback[member.AppID] = member.DeploymentID
+	}
+	appIDs = slices.DeleteFunc(appIDs, func(id string) bool { return m.skipPendingMemberLocked(id, environment, fallback, false) })
 	return m.validateProjectReleaseFallbackForAppsLocked(appIDs, environment, expected)
 }
 
@@ -342,6 +348,10 @@ func (m *MemStore) validateProjectReleaseFallbackForAppsLocked(appIDs []string, 
 var _ ProjectReleaseSetPromotionStore = (*MemStore)(nil)
 
 func (m *MemStore) publishProjectReleaseSetLocked(accountID, projectID, environment string, ttlSeconds int, members []ProjectReleaseMember, allowGitOpsReplacement bool, stagedFlags *FeatureFlagVersion, bindingGrants ...*environmentBindingPublication) (ProjectReleaseSet, error) {
+	return m.publishProjectReleaseSetPinsLocked(accountID, projectID, environment, ttlSeconds, members, allowGitOpsReplacement, false, stagedFlags, bindingGrants...)
+}
+
+func (m *MemStore) publishProjectReleaseSetPinsLocked(accountID, projectID, environment string, ttlSeconds int, members []ProjectReleaseMember, allowGitOpsReplacement, pinsOptional bool, stagedFlags *FeatureFlagVersion, bindingGrants ...*environmentBindingPublication) (ProjectReleaseSet, error) {
 	if !validReleaseTTL(ttlSeconds) || len(members) == 0 && !allowGitOpsReplacement || len(members) > api.ProjectReleaseSetMaxMembers || !api.ValidProjectEnvironmentSlug(environment) {
 		return ProjectReleaseSet{}, ErrInvalidArgument
 	}
@@ -382,12 +392,12 @@ func (m *MemStore) publishProjectReleaseSetLocked(accountID, projectID, environm
 		if excluded[app.ID] || app.ProjectID != projectID || app.AccountID != accountID || app.Status == AppDeleted || app.PreviewOfSlug != "" {
 			continue
 		}
-		if !slices.Contains(environmentApps, app.ID) {
+		if !slices.Contains(environmentApps, app.ID) || m.skipPendingMemberLocked(app.ID, environment, byApp, true) {
 			continue
 		}
 		count++
 		depID, exists := byApp[app.ID]
-		if !exists || app.Manifest.RevisionPinTTLSeconds < ttlSeconds {
+		if !exists || app.Manifest.RevisionPinTTLSeconds < releaseMemberPinRequired(ttlSeconds, pinsOptional) {
 			return ProjectReleaseSet{}, ErrConflict
 		}
 		dep, ok := m.deployments[depID]
@@ -428,7 +438,6 @@ func (m *MemStore) publishProjectReleaseSetLocked(accountID, projectID, environm
 			return ProjectReleaseSet{}, err
 		}
 	}
-
 	if previousID != "" {
 		previous := m.projectReleaseSets[previousID]
 		previous.Active = false
@@ -737,6 +746,12 @@ func (m *MemStore) resolveProjectReleaseLocked(appID, scope, requestedID string)
 		return "", "", nil
 	}
 	depID := releaseMemberForApp(release, appID)
+	if _, pending := m.pendingMemberLocked(appID); depID == "" && pending && release.EnvironmentSlug == "production" {
+		if requestedID != "" {
+			return "", "", ErrNotFound
+		}
+		return "", "", nil
+	}
 	dep := m.deployments[depID]
 	if depID == "" || normalizedDeploymentScope(dep.Scope) != normalizedDeploymentScope(scope) || !m.releaseTargetLiveLocked(appID, depID) {
 		return "", "", ErrConflict
@@ -750,7 +765,8 @@ func (m *MemStore) ResolveServiceRelease(_ context.Context, callerAppID, callerD
 		defer m.mu.Unlock()
 		callerApp, callerOK := m.apps[callerAppID]
 		targetApp, targetOK := m.apps[targetAppID]
-		if callerOK && targetOK && callerApp.ProjectID != "" && callerApp.ProjectID == targetApp.ProjectID {
+		if callerOK && targetOK && callerApp.ProjectID != "" && callerApp.ProjectID == targetApp.ProjectID &&
+			!m.outsideProductionReleaseLocked(callerAppID) && !m.outsideProductionReleaseLocked(targetAppID) {
 			for _, release := range m.projectReleaseSets {
 				if release.ProjectID == callerApp.ProjectID && release.Active {
 					return "", "", ErrConflict
@@ -789,7 +805,8 @@ func (m *MemStore) ResolveServiceRelease(_ context.Context, callerAppID, callerD
 		}
 		callerApp, callerOK := m.apps[callerAppID]
 		targetApp, targetOK := m.apps[targetAppID]
-		if callerOK && targetOK && callerApp.ProjectID != "" && callerApp.ProjectID == targetApp.ProjectID {
+		if callerOK && targetOK && callerApp.ProjectID != "" && callerApp.ProjectID == targetApp.ProjectID &&
+			!m.outsideProductionReleaseLocked(callerAppID) && !m.outsideProductionReleaseLocked(targetAppID) {
 			for _, release := range m.projectReleaseSets {
 				if release.ProjectID == callerApp.ProjectID && release.Active {
 					return "", "", ErrConflict

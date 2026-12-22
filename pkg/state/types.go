@@ -161,6 +161,11 @@ const (
 	// schema CHECK constraint migrations/00360 widens to accept
 	// this value.
 	DeployCancelled DeploymentStatus = "cancelled"
+	// DeployBuilt is the terminal exit of a build-only deployment: a Compose
+	// service other builds read as service:<name> and that never serves
+	// (ADR-20261209221722 amendment 2). Its image is built and kept; nothing
+	// images, snapshots, routes or bills it.
+	DeployBuilt DeploymentStatus = "built"
 )
 
 // IsTerminal reports whether the status is a terminal exit
@@ -170,7 +175,7 @@ const (
 // that can move it to DeploySuperseded.
 func (s DeploymentStatus) IsTerminal() bool {
 	switch s {
-	case DeployFailed, DeploySuperseded, DeployCancelled:
+	case DeployFailed, DeploySuperseded, DeployCancelled, DeployBuilt:
 		return true
 	}
 	return false
@@ -894,6 +899,10 @@ type ConsumerKey struct {
 	// EnvironmentID is the key's consumer's environment; empty is
 	// production (ADR-20261104120000 amendment 2026-11-22).
 	EnvironmentID string
+	// MemberID is the team member the key's usage is attributed to: the
+	// key's own member, or for a member-less key the consumer's owner
+	// member. Empty when the consumer has no team (ADR-20261209184216 §3).
+	MemberID string
 }
 
 // APIConsumerUsageEvent is the durable, billing-oriented usage increment
@@ -943,9 +952,17 @@ type APIConsumerUsageEvent struct {
 	// rate cards that price compute time or response size (ADR-1308).
 	ComputeMS     int64
 	ResponseBytes int64
+	// UnbilledComputeMS is the execution time of a tenant-attributed
+	// request with no billable units: Customer 360's cost share counts it,
+	// billing never does (ADR-20261209093623 amendment 1).
+	UnbilledComputeMS int64
 	// MeterUnits are the units the app reported for a billable consumer
 	// request, by meter (ADR-1318).
 	MeterUnits map[string]int64
+	// SubjectHash is hex SHA-256 of the verified JWT sub that attributed the
+	// request to PlatformTenantID. Only its per-account HMAC is stored
+	// (ADR-20261209093623); an invalid value is dropped, never an error.
+	SubjectHash string
 }
 
 // DiscoveredAPIRoute is a capped, per-app inventory entry. The count reflects
@@ -1191,8 +1208,12 @@ type PlatformTenantRateCard struct {
 	BaseFeeMillicentsPerMonth int64
 	MinimumMillicentsPerMonth int64
 	ProrateMonthlyFees        bool
-	EffectiveFrom             time.Time
-	CreatedAt                 time.Time
+	// AIMarkupBasisPoints bills the tenant's AI gateway cost while this
+	// request card is in force, at cost × (10,000 + markup) / 10,000; nil
+	// bills no AI (ADR-20261212122309). Only USD request cards set it.
+	AIMarkupBasisPoints *int64
+	EffectiveFrom       time.Time
+	CreatedAt           time.Time
 }
 
 // MonthlyPricing reports whether statements must re-price whole months:
@@ -1397,6 +1418,10 @@ type APIKey struct {
 	// PlatformTenantID is set only on the synthetic APIKey projection for a
 	// tenant-bound self-service bearer. Persisted account keys leave it empty.
 	PlatformTenantID string
+	// AgentRunTokenID is set when a keyless CI run token authenticated as
+	// this key (ADR-20261211105719): the exchanged token's row id. Stores'
+	// key reads leave it empty.
+	AgentRunTokenID string `json:"-"`
 	// AppID is set only for per-app deploy-token principals. Legacy
 	// account/org API keys leave it empty; authz.LoadApp uses it as an
 	// additional tenant boundary when the principal is app-scoped.
@@ -1602,6 +1627,9 @@ type App struct {
 	// AddToProject asks the create path to validate a direct project addition
 	// under the same lock as the insert. It is never persisted on an App.
 	AddToProject bool `json:"-"`
+	// allowManagedProject is MemStore's copy of WithManagedProjectAdditions
+	// for one create; never persisted.
+	allowManagedProject bool
 	// RootDir is the build context relative to the repo root
 	// ("" = repo root). Defaults to '' so standalone apps keep the
 	// pre-projects deploy contract bit-for-bit.
@@ -1859,6 +1887,11 @@ type App struct {
 	// leave it false, because PgStore counts caches by their
 	// managed_valkey_caches row.
 	ManagedCache bool
+	// ManagedKind is AppManagedKindAuth for an app created for Gregale Auth
+	// (ADR-20261206194000): up to api.ExemptAuthAppsPerAccount of them count
+	// against that allowance instead of DeployedApps. Set only at create;
+	// a create past the allowance clears it, so that app counts as usual.
+	ManagedKind string
 	// RouteOfAppID names the source app when this app is a route split's
 	// route app: it serves only through that app's route rule
 	// (ADR-20261121170000 amendment 6). "" for every other app.
@@ -1931,6 +1964,8 @@ type App struct {
 	// an ad-hoc developer preview (and is also the Go zero value on
 	// production apps, where PreviewOfSlug is empty).
 	PreviewPrNumber int
+	// PreviewPrivate keeps a first Git preview internal when its parent is published.
+	PreviewPrivate bool
 	// PreviewPrState is the closed-set lifecycle label on a
 	// preview row. NULL on production apps. The
 	// closed → stale → torn_down transitions are driven by the
@@ -1947,6 +1982,9 @@ type App struct {
 	//                  tombstoned (deleted_at set). The slug is
 	//                  free for reuse.
 	PreviewPrState string
+	// PreviewCloseRevision advances on every processed PR close, including
+	// when the preview is already closed and its grace deadline is preserved.
+	PreviewCloseRevision int64
 	// PreviewExpiresAt is the wall-clock time the teardown
 	// janitor should reap the preview, regardless of GitHub state.
 	// Computed at provision time as created_at + 7 days; the
@@ -2078,6 +2116,10 @@ type ProjectEnvironmentEdgeRule struct {
 // IsDeveloperApp reports whether an app is the expiring environment created
 // by `gregale dev`. Developer sessions reuse preview storage, but PR previews
 // have a positive PR number and have a separate bounded quota.
+// AppManagedKindAuth marks an app created for Gregale Auth
+// (apps.managed_kind, ADR-20261206194000).
+const AppManagedKindAuth = "auth"
+
 func IsDeveloperApp(app App) bool {
 	return app.PreviewOfSlug != "" && app.PreviewPrNumber == 0
 }
@@ -2188,6 +2230,11 @@ type AppManifest struct {
 	// edits and retries select the same build strategy.
 	ProjectSourceSHA256 string `json:"project_source_sha256,omitempty"`
 	BuildDockerfile     string `json:"build_dockerfile,omitempty"`
+	// AddedToProject marks an app that joined its project through
+	// `project add-app` or creation with --project. A project deploy whose
+	// source does not name it keeps it; the first one that names it clears
+	// the mark (ADR-20261219113705 amendment 4).
+	AddedToProject bool `json:"added_to_project,omitempty"`
 	// DockerfileBuild is the Compose build.args and build.target for the
 	// Dockerfile build (ADR-20261019142544); project-managed like
 	// BuildDockerfile and captured per deployment at enqueue.
@@ -2231,6 +2278,10 @@ type AppManifest struct {
 	// ProjectUlimits are a Compose service's ulimits, which its guest sets
 	// on the app process (ADR-20261208170000).
 	ProjectUlimits []api.Ulimit `json:"project_ulimits,omitempty"`
+	// ProjectContainerOptions are a Compose service's sysctls,
+	// capabilities, shm_size and tmpfs, which its guest applies
+	// (ADR-20261213183620).
+	ProjectContainerOptions *api.ContainerOptions `json:"project_container_options,omitempty"`
 	// ProjectReleaseCommand is the command of the Compose service this app
 	// waits for with service_completed_successfully (ADR-20261102192943).
 	// A deploy whose source declares no release command (gregale.yaml
@@ -2355,8 +2406,8 @@ func (m AppManifest) EffectivePreviewServiceCallsPolicy() api.PreviewServiceCall
 // It keeps the legacy empty-manifest JSON shape while allowing lifecycle-only
 // app rows to persist a non-empty contract.
 func (m AppManifest) IsZero() bool {
-	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
-		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ProjectConfigFiles) == 0 && m.ProjectHostname == "" && len(m.ProjectExtraHosts) == 0 && len(m.ProjectUlimits) == 0 && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
+	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && m.DeclaredAccess == "" && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" && !m.AddedToProject &&
+		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ProjectConfigFiles) == 0 && m.ProjectHostname == "" && len(m.ProjectExtraHosts) == 0 && len(m.ProjectUlimits) == 0 && m.ProjectContainerOptions.IsZero() && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
 		m.Port == 0 && len(m.Ports) == 0 && m.Healthz == "" && m.User == "" &&
 		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.Profiling == nil && m.Tracing == nil &&
 		m.StartupDeadlineS == 0 && m.MaxRetries == 0 && m.RequestTimeoutS == 0 && m.FunctionConcurrency == 0 &&
@@ -2375,6 +2426,7 @@ func mergeProjectManagedManifest(existing, desired AppManifest) AppManifest {
 		existing.ExecutionMode = desired.ExecutionMode
 	}
 	existing.ProjectSourceSHA256 = desired.ProjectSourceSHA256
+	existing.AddedToProject = desired.AddedToProject
 	existing.BuildDockerfile = desired.BuildDockerfile
 	existing.DockerfileBuild = desired.DockerfileBuild.Clone()
 	existing.BuildComposeContext = desired.BuildComposeContext
@@ -2391,6 +2443,7 @@ func mergeProjectManagedManifest(existing, desired AppManifest) AppManifest {
 	existing.ProjectHostname = desired.ProjectHostname
 	existing.ProjectExtraHosts = api.CloneHostEntries(desired.ProjectExtraHosts)
 	existing.ProjectUlimits = api.CloneUlimits(desired.ProjectUlimits)
+	existing.ProjectContainerOptions = desired.ProjectContainerOptions.Clone()
 	existing.ServiceBindings = append([]api.AppServiceBinding(nil), desired.ServiceBindings...)
 	existing.ServiceReliability = desired.ServiceReliability
 	existing.ServiceBindingPolicy = desired.ServiceBindingPolicy
@@ -2733,7 +2786,8 @@ type GitHubBinding struct {
 	// PreviewsOff turns off pull-request previews for an app bound without
 	// a project; a project-backed app follows its project's policy. Kept and
 	// cleared like ProductionTrigger.
-	PreviewsOff bool
+	PreviewsOff           bool
+	NativePreviewRequired bool
 }
 
 // GitHubInstall is the durable OAuth handshake state for one account's
@@ -2786,6 +2840,7 @@ func (m AppManifest) MarshalJSON() ([]byte, error) {
 
 // Deployment is one attempt to ship a version of an app.
 type Deployment struct {
+	historySequence uint64 // MemStore insertion order, preserved on status changes.
 	// ProjectDeployGroupID is a server-assigned production fan-out identity used during creation only.
 	ProjectDeployGroupID   string `json:"-"`
 	projectDeployProjectID string
@@ -3473,6 +3528,11 @@ func (d Deployment) DeploymentAliasActive() bool {
 // the shape so unit tests can exercise the read path without
 // spinning Postgres.
 type StageState struct {
+	FirstGitProductionTracking   *api.FirstGitProductionTracking     `json:"first_git_production_tracking,omitempty"`
+	FirstGitProductionActivation *FirstGitActivation                 `json:"first_git_production_activation,omitempty"`
+	FirstGitProductionPreviewID  string                              `json:"first_git_production_preview_id,omitempty"`
+	FirstGitStageResumeUntil     *time.Time                          `json:"first_git_production_resume_until,omitempty"`
+	FirstGitProductionProof      *api.PreviewVerificationResponse    `json:"first_git_production_proof,omitempty"`
 	Rebuild                      *api.DeploymentRebuildSource        `json:"rebuild,omitempty"`
 	PreviewResponseContractSHA   string                              `json:"preview_response_contract_sha256,omitempty"`
 	PreviewVerification          *api.PreviewVerificationResponse    `json:"preview_verification,omitempty"`
@@ -3623,6 +3683,10 @@ type BuildProvenance struct {
 	// DevPatch is the builder's ADR-740 source map. Nil for builds whose
 	// guest did not report one.
 	DevPatch *api.DevPatchSourceMap
+	// BuildOnly tells CompleteBuild to end the deployment as DeployBuilt: its
+	// image is built and kept, and nothing images or runs it
+	// (ADR-20261209221722 amendment 2). Not stored with the provenance.
+	BuildOnly bool
 }
 
 // CustomDomainCertStatus is the durable TLS lifecycle for a legacy custom
@@ -4028,6 +4092,7 @@ const (
 	AlertMetricFailedInvocs                                 AlertMetric = "failed_invocations"
 	AlertMetricAPIUp                                        AlertMetric = "api_up"
 	AlertMetricAccountSpendEUR                              AlertMetric = "account_spend_eur"
+	AlertMetricNegativeMarginCustomers                      AlertMetric = "negative_margin_customers" // customers below zero USD margin, account-wide (ADR-20261209093623 am. 1)
 	AlertMetricFailedDeployments                            AlertMetric = "deployment_failed"
 	AlertMetricCertExpirySeconds                            AlertMetric = "cert_expiry_seconds"
 	AlertMetricCertIssuanceFailed                           AlertMetric = "cert_issuance_failed"
@@ -4480,6 +4545,8 @@ const (
 	AppWebhookEventConsumerSignedUp                        AppWebhookEvent = "consumer.signed_up"
 	AppWebhookEventConsumerPlanChanged                     AppWebhookEvent = "consumer.plan_changed"
 	AppWebhookEventConsumerClosed                          AppWebhookEvent = "consumer.closed"
+	AppWebhookEventConsumerMemberJoined                    AppWebhookEvent = api.WebhookEventConsumerMemberJoined
+	AppWebhookEventConsumerMemberRemoved                   AppWebhookEvent = api.WebhookEventConsumerMemberRemoved
 	AppWebhookEventStoredWorkflowPaused                    AppWebhookEvent = "stored_workflow.paused"
 	AppWebhookEventRealtimeConsumerGroupLagExceeded        AppWebhookEvent = "realtime.consumer_group.lag_exceeded"
 	AppWebhookEventRealtimeConsumerGroupLagRecovered       AppWebhookEvent = "realtime.consumer_group.lag_recovered"
@@ -4651,6 +4718,8 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventConsumerSignedUp,
 	AppWebhookEventConsumerPlanChanged,
 	AppWebhookEventConsumerClosed,
+	AppWebhookEventConsumerMemberJoined,
+	AppWebhookEventConsumerMemberRemoved,
 	AppWebhookEventOutboundAIBudgetThreshold,
 	AppWebhookEventOutboundAIQualityDrift,
 	AppWebhookEventPlatformTenantStatementFinalized,
@@ -6220,7 +6289,14 @@ type ComputeNode struct {
 	// latter is the vmmd gRPC endpoint and the two services may use different
 	// ports, certificates, or network paths. nil means the node is not yet
 	// eligible for public data-plane ingress.
-	GatewayTargetURL   *string
+	GatewayTargetURL *string
+	// ForwardTargetURL is forwardd's overlay endpoint on this node
+	// (tcp://host:port, migration 20261211060345100). vmmd's registration
+	// writes it from its own configuration and its value wins on conflict,
+	// so a node turns forwardd forwarding on and off by itself; nil means
+	// callers forward through vmmd (connection-survival ADR §1). Only the
+	// vmmd registration path writes it; gateways prefer forwardd where set.
+	ForwardTargetURL   *string
 	VPCPUs             int
 	MemMB              int
 	MaxConcurrency     int
@@ -9106,6 +9182,7 @@ type EdgeRuleJWTAction struct {
 	Algorithms                     []string               `json:"algorithms"`
 	RequiredClaims                 map[string]string      `json:"required_claims,omitempty"`
 	PlatformTenantExternalRefClaim string                 `json:"platform_tenant_external_ref_claim,omitempty"`
+	PlatformTenantUnresolved       string                 `json:"platform_tenant_unresolved,omitempty"`
 	MCP                            *api.MCPResourcePolicy `json:"mcp,omitempty"`
 	RequireExp                     bool                   `json:"require_exp,omitempty"`
 }
@@ -10075,6 +10152,16 @@ type OIDCExchangedToken struct {
 	// deploy bearer minted under a trust policy Gregale created, and
 	// enforced like a per-app deploy token. Empty is account-wide.
 	AppID string
+	// AgentKeyID makes the bearer a keyless CI run token
+	// (ADR-20261211105719): it authenticates as this agent key, with the
+	// key's scopes, revocation and expiry, and Scopes is unused.
+	AgentKeyID string
+	// AgentScopes narrows a run token (ADR-20261211105719 amendment 1): its
+	// requests get the key's scopes also listed here. Nil: all of them.
+	AgentScopes []string
+	// AgentRun is the GitHub Actions run a run token was exchanged for
+	// (amendment 2); the activity log names it. Nil for other tokens.
+	AgentRun *AgentRunIdentity
 }
 
 // ToAPIKey projects the OIDC-bearer row into a synthetic state.APIKey

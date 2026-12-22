@@ -85,6 +85,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/knownhosts"
 	"github.com/onebox-faas/faas/pkg/logarchive"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/operations"
+	"github.com/onebox-faas/faas/pkg/operations/generaladmission"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/publicrouting"
 	"github.com/onebox-faas/faas/pkg/reqbudget"
@@ -1317,6 +1319,9 @@ type runDeps struct {
 	accountTools gateway.MCPAccountToolAnswerer
 	// upgradeLinks adds apid's upgrade links to plan-limit refusals.
 	upgradeLinks gateway.ConsumerUpgradeLinker
+	// tenantUpgradeLinks adds tenants' plan page links to budget refusals
+	// (ADR-20261219084814 §5).
+	tenantUpgradeLinks gateway.TenantUpgradeLinker
 	// credentialLinks adds apid's credentials page to missing-credential
 	// refusals (ADR-20261206150000).
 	credentialLinks gateway.ConsumerCredentialLinker
@@ -1340,6 +1345,16 @@ type runDeps struct {
 	// (ADR-20261023115741) from platformFlags. Nil releases every
 	// capability; runOnPool sets it.
 	capabilityAllowed func(capability, accountID string) bool
+	// capabilitySubject decides a capability for a full subject (account,
+	// plan, organization), for the few decisions that load the account.
+	// Nil releases every capability; runOnPool sets it.
+	capabilitySubject func(capability string, subject platformflags.Subject) bool
+	// operationsGeneralAdmission reads operations_general_admission
+	// (ADR-20261017102231 amendment 2). Nil is off.
+	operationsGeneralAdmission func() bool
+	// operationsGeneralAdmissionKinds reads
+	// operations_general_admission_kinds. Nil opens every kind.
+	operationsGeneralAdmissionKinds func() []string
 	// Private identity is built only with the process-wide drain tracker.
 	runtimeIngressIdentity http.Handler
 	// cachedHostPolicy is set unless FAAS_TRAFFIC_AUTHORITATIVE_HOST_POLICY
@@ -1896,11 +1911,20 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	apiMonetizationFlag := runtimeconfig.NewBoolFlag(api.APIMonetizationEnabled())
 	deps.apiMonetization = apiMonetizationFlag.Load
 	deps.platformFlags = platformflags.NewSet(capflags.Bootstrap(osGetenv))
-	capabilityAllowed, err := capabilityDecision(deps.platformFlags)
+	capabilitySubject, err := capabilitySubjectDecision(deps.platformFlags)
 	if err != nil {
 		return err
 	}
-	deps.capabilityAllowed = capabilityAllowed
+	deps.capabilitySubject = capabilitySubject
+	deps.capabilityAllowed = func(capability, accountID string) bool {
+		return capabilitySubject(capability, platformflags.Subject{AccountID: accountID})
+	}
+	operationsGeneralAdmissionFlag := runtimeconfig.NewBoolFlag(false)
+	deps.operationsGeneralAdmission = operationsGeneralAdmissionFlag.Load
+	var operationsGeneralAdmissionKinds atomic.Pointer[[]string]
+	allOperationKinds := operations.ExecutionKinds()
+	operationsGeneralAdmissionKinds.Store(&allOperationKinds)
+	deps.operationsGeneralAdmissionKinds = func() []string { return *operationsGeneralAdmissionKinds.Load() }
 	hstsFlag := runtimeconfig.NewBoolFlag(httpsec.HSTSEnabledFromEnv(osGetenv))
 	httpsec.SetHSTSEnabled(hstsFlag.Load())
 	// On until the first reconcile applies the durable value, so a failed
@@ -2016,6 +2040,9 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		WithEdgeFlagLoader(pgStore.FeatureFlagEdgeForApp).
 		// ADR 20261119102741 §4: stamp each verified customer's cohorts.
 		WithFlagCohortLoader(pgStore.AnalyticsCohortsForDeploymentCustomer).
+		WithFlagEdgeCohortLoader(pgStore.AnalyticsCohortsForAppEnvironmentCustomer).
+		// ADR-20261217171317 §1: stamp each verified customer's tenant plan.
+		WithFlagTenantPlanLoader(pgStore.FlagTenantPlanForCustomer).
 		// ADR-733: a 5xx asks for a crash capture; the store applies opt-in,
 		// one-in-flight and cooldown. Off unless FAAS_CRASH_SNAPSHOTS=1.
 		WithCrashCaptureRequester(crashCaptureRequester(pgStore, os.Getenv("FAAS_CRASH_SNAPSHOTS"), crashCaptureRequests)).
@@ -2099,8 +2126,12 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// stream (spec §4.1): an instance state change evicts the app's cached
 	// target so the next request re-resolves via an idempotent wake; an app or
 	// domain change flushes the host→app routes.
+	deps.trafficSession, err = newTrafficRuntimeSession(ctx, pgStore, cfg.NodeName)
+	if err != nil {
+		return err
+	}
 	invalidationsReady := make(chan struct{})
-	go watchInvalidations(ctx, pool, backend, log, invalidationsReady, osGetenv("FAAS_NODE_NAME"))
+	go watchInvalidations(ctx, pool, backend, log, invalidationsReady, cfg.NodeName, deps.trafficSession)
 	deps.invalidationsReady = invalidationsReady
 
 	if runtimeGatewaySession != "" {
@@ -2415,7 +2446,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		wafEmergency := &wafEmergencyApplier{rules: deps.wafEmergencyRules, revisions: pgStore,
 			disabled: os.Getenv("FAAS_EDGE_WAF_INLINE_DISABLED") == "1", log: log}
 		keys, apply := runtimeconfig.WithPlatformFlags(
-			append([]string{runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyHSTS, runtimeconfig.KeyAPIMonetization, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyGatewayAwaitingResponseMax, api.EdgeWAFEmergencyRulesKey}, runtimeconfig.RequestConcurrencyKeys...),
+			append([]string{runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyHSTS, runtimeconfig.KeyAPIMonetization, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyOperationsGeneralAdmission, runtimeconfig.KeyOperationsGeneralAdmissionKinds, runtimeconfig.KeyGatewayAwaitingResponseMax, api.EdgeWAFEmergencyRulesKey}, runtimeconfig.RequestConcurrencyKeys...),
 			func(ctx context.Context, key string, value json.RawMessage, version int64) error {
 				if handled, err := requestConcurrency.Apply(key, value); handled {
 					return err
@@ -2426,6 +2457,11 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 				if key == api.EdgeWAFEmergencyRulesKey {
 					return wafEmergency.apply(ctx, value, version)
 				}
+				if key == runtimeconfig.KeyOperationsGeneralAdmissionKinds {
+					kinds := generaladmission.KindsFromSetting(value)
+					operationsGeneralAdmissionKinds.Store(&kinds)
+					return nil
+				}
 				enabled, err := runtimeconfig.Bool(value)
 				if err != nil {
 					return err
@@ -2435,6 +2471,8 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 					tenantSurfacesFlag.Store(enabled)
 				case runtimeconfig.KeyFullEnvironmentClones:
 					fullEnvironmentClonesFlag.Store(enabled)
+				case runtimeconfig.KeyOperationsGeneralAdmission:
+					operationsGeneralAdmissionFlag.Store(enabled)
 				case runtimeconfig.KeyAPIMonetization:
 					apiMonetizationFlag.Store(enabled)
 				case runtimeconfig.KeyHSTS:
@@ -2498,7 +2536,8 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	wire.RegisterPoolMetrics(gatewayOps, pool)
 	eventsPlatform := events.NewPlatform("gatewayd", pgStore, log, gatewayOps, nil)
 	deps.nodeCache = newNodeCache(pgStore, vmmdTLS, log, deps.metrics, newLocalVmmd(osGetenv(localVmmdEnv) == "1", cfg.NodeName)).
-		WithEvents(eventsPlatform).WithActivityTracker(runtimeActivity)
+		WithEvents(eventsPlatform).WithActivityTracker(runtimeActivity).
+		WithForwardd(osGetenv(gateway.PreferForwarddEnv), pgStore, vmmdTLS, cfg.NodeName, deps.metrics.Registry())
 	// Synthetic invocations share the same per-node HTTP→vmmd bridge as
 	// public requests. This assignment happens after nodeCache creation so
 	// the cache has its production mTLS/overlay wiring before schedd can
@@ -2602,6 +2641,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// verified MCP OAuth caller as the app's consumer.
 	deps.oauthConsumers = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	deps.upgradeLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
+	deps.tenantUpgradeLinks = apidgrpc.TenantUpgradeLinks{Auth: credentialAuth}
 	deps.credentialLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	deps.oauthLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	deps.accountTools = apidgrpc.OAuthConsumers{Auth: credentialAuth}
@@ -2641,10 +2681,6 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// matcher here (rather than leaving a typed-nil interface in PGBackend),
 	// then start the durable repair loop alongside LISTEN/NOTIFY.
 	backend.WithEdgeRules(deps.edgeRulesMatcher)
-	deps.trafficSession, err = newTrafficRuntimeSession(ctx, pgStore, cfg.NodeName)
-	if err != nil {
-		return err
-	}
 	repairStore := &gatewayPolicyRepairStore{PgStore: pgStore, session: deps.trafficSession}
 	go watchDurableEdgeRuleChanges(ctx, repairStore, backend, log, cfg.NodeName)
 	go watchDurableCorsPresetChanges(ctx, repairStore, backend, log, cfg.NodeName)
@@ -3319,6 +3355,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if deps.oauthLinks != nil {
 		handler.WithOAuthConsumerLinks(deps.oauthLinks)
 	}
+	if deps.tenantUpgradeLinks != nil {
+		handler.WithTenantUpgradeLinks(deps.tenantUpgradeLinks)
+	}
 	if deps.upgradeLinks != nil {
 		handler.WithUpgradeLinks(deps.upgradeLinks)
 	}
@@ -3860,6 +3899,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					PlatformTenantId:                     row.PlatformTenantID,
 					PlatformTenantSurfaceId:              row.PlatformTenantSurfaceID,
 					PlatformTenantJwtAuthorizationRuleId: row.PlatformTenantJWTAuthorizationRuleID,
+					SubjectHash:                          row.SubjectHash,
 					UsageOutboxed:                        row.UsageOutboxed,
 					NodeId:                               row.NodeID,
 					Region:                               row.Region,
@@ -5014,6 +5054,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				if dnsErr != nil {
 					return fmt.Errorf("gatewayd: service discovery DNS: %w", dnsErr)
 				}
+				if dnsPort == gateway.ServiceDiscoveryDNSPort {
+					dnsHandler.WithMetrics(handler.Metrics())
+				}
 				if dnsPort == gateway.RehearsalServiceDiscoveryDNSPort {
 					dnsHandler.WithPrivateServiceNamesOnly()
 				}
@@ -5168,6 +5211,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if deps.pgStore != nil && servingListenerReady {
 		managedHTTP := guestServiceProxy != nil && serviceProxyAddr != ""
+		_, progressiveRollback := deps.backend.(*gateway.PGBackend)
 		// A hand-off's successor registers its own process; the old
 		// generation stops reporting so it cannot contest that registration.
 		stopTrafficObserver := startTrafficRuntimeObserver(handoffCtx, deps.trafficSession, state.GatewayTrafficFeatures{
@@ -5180,6 +5224,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			// gateway reports that it opens them (ADR-20261108110000).
 			EdgeHeaderSecrets: deps.edgeRulesMatcher != nil &&
 				(deps.edgeRulesMatcher.headerSecretOpener != nil || deps.edgeRulesMatcher.headerSecretsInject),
+			ProgressiveRollback: progressiveRollback,
 		}, readyProbe.ReadyFunc(), log)
 		defer stopTrafficObserver()
 	}

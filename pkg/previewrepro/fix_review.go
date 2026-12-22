@@ -126,13 +126,27 @@ func DashboardHost(apiBase string) string {
 	return host
 }
 
+// AuthenticatedDashboardHost addresses the dashboard on the API origin.
+func AuthenticatedDashboardHost(apiBase string) string {
+	dashboard, apiHost := fixReviewHosts(apiBase)
+	if dashboard == "" {
+		return ""
+	}
+	if apiHost == "" || apiHost == dashboard {
+		return "api." + dashboard
+	}
+	return apiHost
+}
+
 func fixReviewHosts(apiBase string) (dashboard, apiHost string) {
 	u, err := url.Parse(apiBase)
 	if err != nil || u.Hostname() == "" {
 		return "", ""
 	}
 	if ip := net.ParseIP(u.Hostname()); strings.EqualFold(u.Hostname(), "localhost") || (ip != nil && ip.IsLoopback()) {
-		return wire.PlatformHost, ""
+		// A local API serves the platform's links, which name the
+		// signed-in dashboard on the API origin as production does.
+		return wire.PlatformHost, "api." + wire.PlatformHost
 	}
 	if u.Scheme != "https" {
 		return "", ""

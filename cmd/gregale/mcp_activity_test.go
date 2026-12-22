@@ -28,6 +28,9 @@ func TestMCPConnectionActivity(t *testing.T) {
 		{name: "org", args: []string{"mcp", "connection", "activity", "key-1", "--org", "acme"}, wantPath: "/v1/orgs/acme/agent-connections/key-1/activity"},
 		{name: "self with id", args: []string{"mcp", "connection", "activity", "key-1", "--self"}, wantCode: 1},
 		{name: "no id", args: []string{"mcp", "connection", "activity"}, wantCode: 1},
+		// ADR-20261211105719 amendment 2: one keyless CI run's requests.
+		{name: "run", args: []string{"mcp", "connection", "activity", "key-1", "--run", "4242"}, wantPath: "/v1/agent-connections/key-1/activity?run=4242"},
+		{name: "bad run", args: []string{"mcp", "connection", "activity", "key-1", "--run", "-1"}, wantCode: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			main.SetupCLIRegression(t)
@@ -38,7 +41,9 @@ func TestMCPConnectionActivity(t *testing.T) {
 				got = r.URL.RequestURI()
 				mu.Unlock()
 				_ = json.NewEncoder(w).Encode(api.AgentActivityResponse{
-					Activity:   []api.AgentActivityEntry{{ID: "a1", Method: "DELETE", Path: "/v1/apps/demo", Status: 204, ApprovalID: "ap-1", CreatedAt: "2026-11-08T10:00:00Z"}},
+					Activity: []api.AgentActivityEntry{{ID: "a1", Method: "DELETE", Path: "/v1/apps/demo", Status: 204, ApprovalID: "ap-1", CreatedAt: "2026-11-08T10:00:00Z",
+						Run: &api.AgentActivityRun{Repository: "acme/api", SHA: "0123456789abcdef", RunID: 4242, RunAttempt: 2,
+							URL: "https://github.com/acme/api/actions/runs/4242/attempts/2"}}},
 					NextBefore: "next-cursor",
 				})
 			}))
@@ -62,7 +67,7 @@ func TestMCPConnectionActivity(t *testing.T) {
 			if got != tt.wantPath {
 				t.Fatalf("request = %q, want %q", got, tt.wantPath)
 			}
-			for _, want := range []string{"DELETE", "/v1/apps/demo", "204", "ap-1", "next-cursor"} {
+			for _, want := range []string{"DELETE", "/v1/apps/demo", "204", "ap-1", "next-cursor", "4242/2", "acme/api @ 0123456789ab", "actions/runs/4242/attempts/2"} {
 				if !strings.Contains(out, want) {
 					t.Fatalf("output missing %q:\n%s", want, out)
 				}

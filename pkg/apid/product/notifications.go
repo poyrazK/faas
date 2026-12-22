@@ -94,6 +94,13 @@ func notificationVisible(r *http.Request, n api.ProductNotification) bool {
 	if !ok || !valid || reference != n.ReferenceID || !accessRevision(n.Revision) || n.OccurredAt.IsZero() || n.ReadVersion < 0 || n.ReadVersion > api.ProductControlNotificationMaxUpdates {
 		return false
 	}
+	if kind == "trial" {
+		return id.Access.Permissions.ManageBilling && n.Feature == "" && n.HelpKind == "" && reference == id.TenantID &&
+			(n.Kind == api.ProductTrialEndsSoon || n.Kind == api.ProductTrialEndsTomorrow || n.Kind == api.ProductTrialConverted || n.Kind == api.ProductTrialFellBack)
+	}
+	if kind == "key" {
+		return id.Access.Permissions.ManageKeys && n.Feature == "" && n.HelpKind == "" && (n.Kind == api.ProductKeyExpiresSoon || n.Kind == api.ProductKeyExpiresTomorrow)
+	}
 	if kind == "work" {
 		if !id.Access.Permissions.ViewWork || n.HelpKind != "" {
 			return false

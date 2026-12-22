@@ -1,0 +1,63 @@
+rule_files:
+  - ../../../deploy/ansible/roles/prometheus/files/faas.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a repair stalls after it is runnable and clears after verification
+    interval: 1m
+    input_series:
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="repair",job="s3-replication",instance="localhost:9416"}', values: '1+0x17'}
+      - {series: 'faas_s3_replication_lease_active{policy_id="repair",job="s3-replication",instance="localhost:9416"}', values: '0+0x17'}
+      - {series: 'faas_s3_replication_repair_queue_items{policy_id="repair",job="s3-replication",instance="localhost:9416",state="delayed"}', values: '1+0x6 0+0x10'}
+      - {series: 'faas_s3_replication_repair_oldest_ready_seconds{policy_id="repair",job="s3-replication",instance="localhost:9416",source_backend="source",target_backend="target"}', values: '0+0x6 0+60x8 0+0x1'}
+      - {series: 'faas_s3_replication_repair_last_progress_timestamp_seconds{policy_id="repair",job="s3-replication",instance="localhost:9416"}', values: '0+0x15 960+0x1'}
+    alert_rule_test:
+      - {eval_time: 6m, alertname: FaasS3ReplicationRepairStalled, exp_alerts: []}
+      - {eval_time: 13m, alertname: FaasS3ReplicationRepairStalled, exp_alerts: []}
+      - eval_time: 15m
+        alertname: FaasS3ReplicationRepairStalled
+        exp_alerts:
+          - exp_labels: {policy_id: repair, job: s3-replication, instance: 'localhost:9416', source_backend: source, target_backend: target, severity: warn, component: s3-bucket-replicator, family: s3_replication}
+            exp_annotations:
+              summary: "S3 replication policy repair has stalled runnable repairs"
+              description: "A runnable repair has waited over five minutes with no recent repair progress or active worker lease. Check the worker and policy status."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#monitor-replication"
+      - {eval_time: 16m, alertname: FaasS3ReplicationRepairStalled, exp_alerts: []}
+
+  - name: paused policies stay quiet and enabled policies alert on sustained blocked repairs
+    interval: 1m
+    input_series:
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="paused"}', values: '0+0x7'}
+      - {series: 'faas_s3_replication_repair_queue_items{policy_id="paused",state="blocked"}', values: '1+0x7'}
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="enabled"}', values: '1+0x7'}
+      - {series: 'faas_s3_replication_repair_queue_items{policy_id="enabled",state="blocked",source_backend="source",target_backend="target"}', values: '1+0x5 0+0x1'}
+    alert_rule_test:
+      - {eval_time: 4m, alertname: FaasS3ReplicationRepairBlocked, exp_alerts: []}
+      - eval_time: 5m
+        alertname: FaasS3ReplicationRepairBlocked
+        exp_alerts:
+          - exp_labels: {policy_id: enabled, source_backend: source, target_backend: target, severity: warn, component: s3-bucket-replicator, family: s3_replication}
+            exp_annotations:
+              summary: "S3 replication policy enabled has blocked repairs"
+              description: "Open the policy status for the repair IDs and resolve the cause before retrying."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#monitor-replication"
+      - {eval_time: 6m, alertname: FaasS3ReplicationRepairBlocked, exp_alerts: []}
+
+  - name: active lease recent repair progress and paused policy suppress stall alerts
+    interval: 1m
+    input_series:
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="leased"}', values: '1+0x10'}
+      - {series: 'faas_s3_replication_lease_active{policy_id="leased"}', values: '1+0x10'}
+      - {series: 'faas_s3_replication_repair_oldest_ready_seconds{policy_id="leased"}', values: '360+60x10'}
+      - {series: 'faas_s3_replication_repair_last_progress_timestamp_seconds{policy_id="leased"}', values: '0+0x10'}
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="progressing"}', values: '1+0x10'}
+      - {series: 'faas_s3_replication_lease_active{policy_id="progressing"}', values: '0+0x10'}
+      - {series: 'faas_s3_replication_repair_oldest_ready_seconds{policy_id="progressing"}', values: '360+60x10'}
+      - {series: 'faas_s3_replication_repair_last_progress_timestamp_seconds{policy_id="progressing"}', values: '0+60x10'}
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="paused"}', values: '0+0x10'}
+      - {series: 'faas_s3_replication_lease_active{policy_id="paused"}', values: '0+0x10'}
+      - {series: 'faas_s3_replication_repair_oldest_ready_seconds{policy_id="paused"}', values: '360+60x10'}
+      - {series: 'faas_s3_replication_repair_last_progress_timestamp_seconds{policy_id="paused"}', values: '0+0x10'}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: FaasS3ReplicationRepairStalled, exp_alerts: []}

@@ -296,6 +296,30 @@ func (q *Queries) InsertSandboxCredentialSealAudit(ctx context.Context, db DBTX,
 	return err
 }
 
+const insertSandboxRegistryCredentialSealAudit = `-- name: InsertSandboxRegistryCredentialSealAudit :exec
+INSERT INTO sandbox_registry_credential_seal_audit (account_id, project_id, registry, credential_set, created_by)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::uuid, $5::text)
+`
+
+type InsertSandboxRegistryCredentialSealAuditParams struct {
+	AccountID     pgtype.UUID
+	ProjectID     pgtype.UUID
+	Registry      string
+	CredentialSet pgtype.UUID
+	CreatedBy     string
+}
+
+func (q *Queries) InsertSandboxRegistryCredentialSealAudit(ctx context.Context, db DBTX, arg InsertSandboxRegistryCredentialSealAuditParams) error {
+	_, err := db.Exec(ctx, insertSandboxRegistryCredentialSealAudit,
+		arg.AccountID,
+		arg.ProjectID,
+		arg.Registry,
+		arg.CredentialSet,
+		arg.CreatedBy,
+	)
+	return err
+}
+
 const insertSecretOpenAudit = `-- name: InsertSecretOpenAudit :exec
 INSERT INTO secret_open_audit (node_id, app_id, via, entries)
 VALUES ($1::uuid, $2::uuid, $3::text, $4::integer)
@@ -435,6 +459,35 @@ func (q *Queries) NodeBuildsDeployment(ctx context.Context, db DBTX, arg NodeBui
 	var builds bool
 	err := row.Scan(&builds)
 	return builds, err
+}
+
+const nodePreparesAccountImage = `-- name: NodePreparesAccountImage :one
+SELECT EXISTS (
+    SELECT 1 FROM deployment_image_preparations p
+      JOIN deployments d ON d.id = p.deployment_id
+      JOIN apps a ON a.id = d.app_id
+      JOIN apps src ON src.account_id = a.account_id
+     WHERE src.id = $1::uuid
+       AND p.node_name = $2::text
+       AND p.phase <> 'handed_off'
+       AND p.updated_at > $3::timestamptz
+) AS preparing
+`
+
+type NodePreparesAccountImageParams struct {
+	AppID    pgtype.UUID
+	NodeName string
+	Since    pgtype.Timestamptz
+}
+
+// An unfinished image preparation held by the node of a deployment of any
+// app in the app's account: imaged reuses a layer across the account's apps
+// and copies the source build's SBOM (ADR-20261117190000 amendment 2).
+func (q *Queries) NodePreparesAccountImage(ctx context.Context, db DBTX, arg NodePreparesAccountImageParams) (bool, error) {
+	row := db.QueryRow(ctx, nodePreparesAccountImage, arg.AppID, arg.NodeName, arg.Since)
+	var preparing bool
+	err := row.Scan(&preparing)
+	return preparing, err
 }
 
 const nodePreparesAppImage = `-- name: NodePreparesAppImage :one

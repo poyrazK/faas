@@ -55,6 +55,9 @@ func writeSavedInsightError(w http.ResponseWriter, err error) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "saved_insight_limit", "Saved insight limit reached",
 			"the environment already holds the maximum number of saved insights; delete one first").
 			WithLimit(api.SavedInsightsMaxPerEnvironment, api.SavedInsightsMaxPerEnvironment))
+	case errors.Is(err, state.ErrSavedInsightChanged):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "saved_insight_changed", "Saved report changed",
+			"Reopen the alert editor to use the latest saved report."))
 	default:
 		writeInsightsError(w, err)
 	}
@@ -84,6 +87,8 @@ func (s *server) savedInsightInput(ctx context.Context, sc insightsScope, req ap
 		NextDigestAt: nextDigest, NextCheckAt: nextCheck, CreatedBy: sc.acct.ID}
 	if req.Alert != nil {
 		out.AlertComparison, out.AlertThreshold = req.Alert.Comparison, req.Alert.Threshold
+		out.AlertMinEntrants = req.Alert.MinEntrants
+		out.AlertSegmentProperty = req.Alert.SegmentProperty
 	}
 	return out, nil
 }
@@ -106,6 +111,12 @@ func (s *server) listSavedInsights(w http.ResponseWriter, r *http.Request, acct 
 }
 
 func (s *server) createSavedInsight(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	// The plan refusal comes before the platform flag: after the beta flip
+	// saved_insights is off for Free by its plan rule, and Free must get 402
+	// plan_feature_gated, not "an operator releases saved insights".
+	if !analyticsPlanAllows(w, acct) {
+		return
+	}
 	sc, store, ok := s.savedInsightScope(w, r, acct)
 	if !ok {
 		return
@@ -133,6 +144,11 @@ func (s *server) replaceSavedInsight(w http.ResponseWriter, r *http.Request, acc
 	if !ok {
 		return
 	}
+	expectedUpdatedAt, err := queryTime(r, "expected_updated_at")
+	if err != nil {
+		writeSavedInsightError(w, err)
+		return
+	}
 	var req api.SavedInsightRequest
 	if !decodeJSONLimit(w, r, &req, api.SavedInsightRequestMaxBytes) {
 		return
@@ -149,6 +165,7 @@ func (s *server) replaceSavedInsight(w http.ResponseWriter, r *http.Request, acc
 		writeSavedInsightError(w, err)
 		return
 	}
+	in.ExpectedUpdatedAt = expectedUpdatedAt
 	si, err := store.UpdateSavedInsight(r.Context(), in)
 	if err != nil {
 		writeSavedInsightError(w, err)
@@ -156,6 +173,27 @@ func (s *server) replaceSavedInsight(w http.ResponseWriter, r *http.Request, acc
 	}
 	s.audit.Emit(r.Context(), "insights.saved_updated", &acct.ID, map[string]any{"environment_id": sc.env.ID, "insight": si.Key, "kind": si.Kind})
 	writeJSON(w, http.StatusOK, savedInsightResponse(si))
+}
+
+func (s *server) listSavedInsightChannels(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	sc, _, ok := s.savedInsightScope(w, r, acct)
+	if !ok {
+		return
+	}
+	store, ok := s.channelStore(w, sc.acct)
+	if !ok {
+		return
+	}
+	rows, err := store.ListNotificationChannels(r.Context(), sc.acct.ID)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not list notification channels"))
+		return
+	}
+	out := make([]api.SavedInsightChannel, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, api.SavedInsightChannel{ID: row.ID, Name: row.Name, Kind: row.Kind})
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) getSavedInsight(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -210,7 +248,7 @@ func (s *server) runSavedInsight(w http.ResponseWriter, r *http.Request, acct st
 		writeSavedInsightError(w, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), api.AnalyticsQueryTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), api.SavedInsightRunTimeout)
 	defer cancel()
 	res, err := insights.RunSaved(ctx, sc.store, si, api.Plan(acct.Plan).AnalyticsRetentionDays(), time.Now())
 	if err != nil {

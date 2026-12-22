@@ -68,6 +68,10 @@ func TestSharedAppRoleMatrixAndPrincipal(t *testing.T) {
 		{state.OrgRoleDeveloper, "PUT /v1/apps/{slug}/env/{key}", "/v1/apps/team-api/env/LOG_LEVEL", 204},
 		{state.OrgRoleDeveloper, "PUT /v1/apps/{slug}/secrets/{key}", "/v1/apps/team-api/secrets/TOKEN", 204},
 		{state.OrgRoleDeveloper, "PATCH /v1/apps/{slug}/security", "/v1/apps/team-api/security", 403},
+		{state.OrgRoleDeveloper, "GET /v1/apps/{slug}/auth-customers", "/v1/apps/team-api/auth-customers", 403},
+		{state.OrgRoleAdmin, "GET /v1/apps/{slug}/auth-customers", "/v1/apps/team-api/auth-customers", 204},
+		{state.OrgRoleDeveloper, "PUT /v1/apps/{slug}/consumer-credential-fields/{name}", "/v1/apps/team-api/consumer-credential-fields/token", 403},
+		{state.OrgRoleAdmin, "PUT /v1/apps/{slug}/consumer-credential-fields/{name}", "/v1/apps/team-api/consumer-credential-fields/token", 204},
 		{state.OrgRoleDeveloper, "DELETE /v1/apps/{slug}", "/v1/apps/team-api", 403},
 		{state.OrgRoleAdmin, "DELETE /v1/apps/{slug}", "/v1/apps/team-api", 204},
 		{state.OrgRoleBilling, "GET /v1/apps/{slug}", "/v1/apps/team-api", 403},
@@ -169,5 +173,47 @@ func TestSharedAppRefusesPersonalOrgKeys(t *testing.T) {
 	Wrap(store, nil, func(http.ResponseWriter, *http.Request, state.Account) { t.Fatal("personal key reached a company app") })(w, r, owner)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status=%d body=%s; want 404", w.Code, w.Body)
+	}
+}
+
+// The key `gregale login` mints is the person at the terminal
+// (ADR-20261205155648 amendment 3): bound to the holder's personal org, it
+// reaches the company's app with the holder's membership. Other personal-org
+// keys, the MCP login key included, and another account's login key still
+// stop at their own org.
+func TestSharedAppAdmitsOnlyTheHoldersLoginKey(t *testing.T) {
+	store, owner, _, _, app := fixture(t, state.OrgRoleDeveloper)
+	ownerID := owner.ID
+	personal, err := store.CreateOrg(t.Context(), state.Org{Slug: "personal-login", Name: "Personal", Plan: api.PlanPro, Personal: true, PersonalOwnerAccountID: &ownerID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	strangerID := "00000000-0000-4000-8000-00000000beef"
+	foreign, err := store.CreateOrg(t.Context(), state.Org{Slug: "personal-stranger", Name: "Stranger", Plan: api.PlanPro, Personal: true, PersonalOwnerAccountID: &strangerID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		key   state.APIKey
+		reach bool
+	}{
+		{"cli login key", state.APIKey{OrgID: personal.ID, Label: api.CLILoginKeyLabel}, true},
+		{"mcp login key", state.APIKey{OrgID: personal.ID, Label: api.MCPLoginKeyLabel}, false},
+		{"customer key", state.APIKey{OrgID: personal.ID, Label: "ci"}, false},
+		{"project-limited login key", state.APIKey{OrgID: personal.ID, Label: api.CLILoginKeyLabel, ProjectLimited: true}, false},
+		{"app-bound login key", state.APIKey{OrgID: personal.ID, Label: api.CLILoginKeyLabel, AppID: app.ID}, false},
+		{"another account's login key", state.APIKey{OrgID: foreign.ID, Label: api.CLILoginKeyLabel}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := tc.key
+			reached := false
+			r := request(owner, &key, "GET /v1/apps/{slug}", "/v1/apps/team-api", app.Slug, "")
+			w := httptest.NewRecorder()
+			Wrap(store, nil, func(http.ResponseWriter, *http.Request, state.Account) { reached = true })(w, r, owner)
+			if reached != tc.reach {
+				t.Fatalf("reached=%v want %v (status=%d body=%s)", reached, tc.reach, w.Code, w.Body)
+			}
+		})
 	}
 }

@@ -3,6 +3,7 @@ package apidserver_test
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,15 +13,16 @@ import (
 
 // Hunt 34 H34-16/16b: `feature list` showed crash snapshots, production forks
 // and on-demand profiling as available on an installation that refused every
-// request for them. Each follows its installation gate.
+// request for them. Each follows its installation gate, as do image runs
+// (FAAS_IMAGE_RUNS, whose route answers 501 while it is off).
 func TestCapabilitiesFollowInstallationGates(t *testing.T) {
 	for _, on := range []bool{true, false} {
-		recorder := apidserver.CapabilitiesWithInstallationGates(on, on, on)
+		recorder := apidserver.CapabilitiesWithInstallationGates(on, on, on, on)
 		var response api.CapabilitiesResponse
 		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 			t.Fatalf("status %d: %v", recorder.Code, err)
 		}
-		for _, key := range []string{"crash-snapshots", "production-forks", "profile-captures"} {
+		for _, key := range []string{"crash-snapshots", "production-forks", "profile-captures", "image-runs"} {
 			found := false
 			for _, capability := range response.Capabilities {
 				if capability.Key != key {
@@ -170,5 +172,39 @@ func TestInteractiveAppSessionsCapabilityFollowsItsGate(t *testing.T) {
 	tasks, sessions = read(true, true)
 	if sessions.Enabled != tasks.Enabled || tasks.Enabled != tasksOnly {
 		t.Fatalf("both gates on: app-tasks=%v sessions=%v (app-tasks alone %v); want sessions to follow app-tasks", tasks.Enabled, sessions.Enabled, tasksOnly)
+	}
+}
+
+// ADR-20261209094558: checkpoints and named volumes are hidden while apid's
+// switch for them (or for persistent sessions) is off, so the CLI and the
+// MCP server do not offer what every request would refuse. Sandbox tools
+// (ADR-20261218142233) also need checkpoints.
+func TestSandboxCheckpointsAndVolumesFollowTheirSwitches(t *testing.T) {
+	for _, tc := range []struct {
+		persistent, checkpoints, volumes, tools bool
+		hideCheckpoints, hideVolumes, showTools bool
+	}{
+		{hideCheckpoints: true, hideVolumes: true},
+		{checkpoints: true, volumes: true, tools: true, hideCheckpoints: true, hideVolumes: true},
+		{persistent: true, hideCheckpoints: true, hideVolumes: true},
+		{persistent: true, checkpoints: true, hideVolumes: true},
+		{persistent: true, volumes: true, tools: true, hideCheckpoints: true},
+		{persistent: true, checkpoints: true, volumes: true},
+		{persistent: true, checkpoints: true, tools: true, hideVolumes: true, showTools: true},
+	} {
+		var response api.CapabilitiesResponse
+		recorder := apidserver.CapabilitiesWithSandboxSwitches(tc.persistent, tc.checkpoints, tc.volumes, tc.tools)
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("status %d: %v", recorder.Code, err)
+		}
+		if got := slices.Contains(response.HiddenCapabilities, "sandbox-checkpoints"); got != tc.hideCheckpoints {
+			t.Errorf("%+v: sandbox-checkpoints hidden = %t", tc, got)
+		}
+		if got := slices.Contains(response.HiddenCapabilities, "sandbox-named-volumes"); got != tc.hideVolumes {
+			t.Errorf("%+v: sandbox-named-volumes hidden = %t", tc, got)
+		}
+		if got := slices.Contains(response.HiddenCapabilities, "sandbox-tools"); got == tc.showTools {
+			t.Errorf("%+v: sandbox-tools hidden = %t", tc, got)
+		}
 	}
 }

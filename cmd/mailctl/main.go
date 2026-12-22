@@ -87,6 +87,11 @@ const usage = `Usage: mailctl <resource> <command> [flags]
   delivery drain      --namespace OR --domain-id UUID --expected-revision N (audit flags)
                       [--timeout 30s] (holds queued mail and waits for local activity)
   messages cancel     --id MESSAGE_UUID (audit flags)
+  tenants list        [--limit 25] [--after NAMESPACE] (paused, suspended, held)
+  tenants standing    --namespace t-<32 hex>
+  tenants suspend     --namespace t-<32 hex> (audit flags; the kill switch)
+  tenants resume      --namespace t-<32 hex> --expected-revision N
+                      --confirmed-reviewed (audit flags)
   recipients cancel   --id RECIPIENT_UUID (audit flags)
 
 Output is JSON. Lists use ascending IDs (addresses for suppressions), not time.
@@ -232,6 +237,9 @@ func parseCommand(args []string, diagnostics io.Writer) (command, error) {
 	}
 	if args[0] == "reputation" {
 		return parseReputationCommand(args, diagnostics)
+	}
+	if args[0] == "tenants" {
+		return parseTenantCommand(args, diagnostics)
 	}
 	if controlsCommand(key) {
 		return parseControlCommand(args, diagnostics)

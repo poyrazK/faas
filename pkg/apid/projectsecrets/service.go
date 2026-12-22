@@ -1,5 +1,6 @@
 // Package projectsecrets is apid's surface for secrets shared by every
-// service of a project environment (ADR-1139): list, set, rotate and delete.
+// service of a project environment (ADR-1139): list, set, rotate, delete and
+// purge a key's retained earlier values.
 // Values are write-only; responses carry metadata only.
 //
 // adr: 1139
@@ -45,6 +46,27 @@ type SealedKeyGate interface {
 	SealedKeyProblem(ctx context.Context, exists func(context.Context) (bool, error), key string) *api.Problem
 }
 
+// SyncedKeyGuard is the optional Host seam that refuses a hand edit of a key
+// a secret sync owns in the environment (ADR-20261218082208 §4).
+type SyncedKeyGuard interface {
+	SyncedKeyProblem(ctx context.Context, environmentID, key string) *api.Problem
+}
+
+// SyncedKeyLister is the optional Host seam that names the keys secret
+// syncs own in an environment, each with its sync's source, for list's
+// synced_by.
+type SyncedKeyLister interface {
+	SyncedKeys(ctx context.Context, environmentID string) map[string]string
+}
+
+// syncedKeyProblem asks the SyncedKeyGuard, if the Host has one.
+func (s Service) syncedKeyProblem(ctx context.Context, environment state.ProjectEnvironment, key string) *api.Problem {
+	if guard, ok := s.Host.(SyncedKeyGuard); ok {
+		return guard.SyncedKeyProblem(ctx, environment.ID, key)
+	}
+	return nil
+}
+
 // Service is the project secrets surface.
 type Service struct{ Host Host }
 
@@ -61,9 +83,15 @@ func (s Service) List(w http.ResponseWriter, r *http.Request, acct state.Account
 		writeStoreProblem(w, err, project.Slug, environment.Slug)
 		return
 	}
+	var synced map[string]string
+	if lister, ok := s.Host.(SyncedKeyLister); ok {
+		synced = lister.SyncedKeys(r.Context(), environment.ID)
+	}
 	out := make([]api.ProjectEnvironmentSharedSecret, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, s.toAPI(row))
+		item := s.toAPI(row)
+		item.SyncedBy = synced[row.Key]
+		out = append(out, item)
 	}
 	httpkit.WriteJSON(w, http.StatusOK, api.ProjectEnvironmentSharedSecretsResponse{
 		ProjectSlug: project.Slug, Environment: environment.Slug, Secrets: out,
@@ -100,6 +128,10 @@ func (s Service) write(w http.ResponseWriter, r *http.Request, acct state.Accoun
 		return
 	}
 	if rotate && !s.exists(w, r, secrets, acct, project, environment, key) {
+		return
+	}
+	if problem := s.syncedKeyProblem(r.Context(), environment, key); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	// Setting a value in a protected environment other than production goes
@@ -158,6 +190,10 @@ func (s Service) Delete(w http.ResponseWriter, r *http.Request, acct state.Accou
 	if !ok {
 		return
 	}
+	if problem := s.syncedKeyProblem(r.Context(), environment, key); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	err := secrets.DeleteProjectEnvironmentSecret(r.Context(), acct.ID, project.ID, environment.Slug, key)
 	if errors.Is(err, state.ErrNotFound) {
 		api.WriteProblem(w, secretNotFound(project.Slug, environment.Slug, key))
@@ -169,6 +205,37 @@ func (s Service) Delete(w http.ResponseWriter, r *http.Request, acct state.Accou
 	}
 	s.audit(r.Context(), "project.secret.deleted", acct, project, environment, map[string]any{"key": key})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// PurgeHistory serves DELETE …/secrets/{key}/versions (ADR-20261128195037,
+// amendment 2026-12-15): it destroys every retained earlier value of a shared
+// key and keeps the current one, so a leaked value goes without unsetting a
+// key the environment's services still read. A key already unset is purged
+// too: its retained values outlive it.
+func (s Service) PurgeHistory(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	key := r.PathValue("key")
+	if problem := api.ValidateSecretKey(key); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	_, project, environment, ok := s.load(w, r, acct)
+	if !ok {
+		return
+	}
+	versions, ok := s.Host.Store().(state.ProjectEnvironmentSecretVersionStore)
+	if !ok {
+		api.WriteProblem(w, api.ErrCapacity("secret history is unavailable"))
+		return
+	}
+	purged, err := versions.PurgeProjectEnvironmentSecretVersions(r.Context(), acct.ID, project.ID, environment.Slug, key)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not purge the key's retained versions; retry"))
+		return
+	}
+	s.audit(r.Context(), "project.secret.history_purged", acct, project, environment, map[string]any{"key": key, "versions": purged})
+	httpkit.WriteJSON(w, http.StatusOK, api.SecretHistoryPurgeResponse{
+		Project: project.Slug, Environment: environment.Slug, Key: key, Purged: purged,
+	})
 }
 
 func (s Service) load(w http.ResponseWriter, r *http.Request, acct state.Account) (state.ProjectEnvironmentSecretStore, state.Project, state.ProjectEnvironment, bool) {

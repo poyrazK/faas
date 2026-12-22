@@ -135,6 +135,9 @@ var toolsetOf = map[string]string{
 	"gregale_get_costs":                         ToolsetOperate,
 	"gregale_list_domains":                      ToolsetProvision,
 	"gregale_list_crons":                        ToolsetProvision,
+	"gregale_list_secret_syncs":                 ToolsetOperate,
+	"gregale_get_secret_sync":                   ToolsetOperate,
+	"gregale_run_secret_sync":                   ToolsetOperate,
 	"gregale_list_buckets":                      ToolsetProvision,
 	"gregale_list_databases":                    ToolsetProvision,
 	"gregale_get_storage_bindings":              ToolsetProvision,
@@ -157,6 +160,7 @@ var toolsetOf = map[string]string{
 	planDeploymentRebuildTool:                   ToolsetRelease,
 	applyDeploymentRebuildTool:                  ToolsetRelease,
 	getGitHubPushReleaseTool:                    ToolsetCore,
+	verifyGitHubPushReleaseTool:                 ToolsetRelease,
 	getReleaseBuildLogsTool:                     ToolsetCore,
 	openReleaseTool:                             ToolsetCore,
 	getDeploymentRebuildTool:                    ToolsetCore,
@@ -192,6 +196,10 @@ var toolsetOf = map[string]string{
 	"gregale_plan_upload_deploy":   ToolsetCore,
 	"gregale_apply_upload_deploy":  ToolsetCore,
 	continueFirstDeployTool:        ToolsetCore,
+	listFirstGitPreviewsTool:       ToolsetCore,
+	planFirstGitPreviewTool:        ToolsetCore,
+	continueFirstGitPreviewTool:    ToolsetCore,
+	firstGitProductionTrackingTool: ToolsetCore,
 	incidentRepairStatusTool:       ToolsetCore,
 
 	"gregale_list_deployments":            ToolsetRelease,
@@ -274,6 +282,7 @@ var toolsetOf = map[string]string{
 	subscribeRolloutOutcomesTool:               ToolsetDiagnose,
 	verifyComparisonPreviewTool:                ToolsetDiagnose,
 	"gregale_get_scoped_incident_bundle":       ToolsetDiagnose,
+	scanIncidentSignalsTool:                    ToolsetDiagnose,
 	releaseDiffTool:                            ToolsetDiagnose,
 	"gregale_verify_incident_recovery":         ToolsetDiagnose,
 	"gregale_get_running_causes":               ToolsetDiagnose,
@@ -322,9 +331,15 @@ var toolsetOf = map[string]string{
 	getPostgresBackupRefreshTool:               ToolsetOperate,
 	postgresBackupCheckTool:                    ToolsetDiagnose,
 	postgresRestoreDrillScheduleTool:           ToolsetDiagnose,
+	postgresRestoreDrillSchedulePlanTool:       ToolsetDiagnose,
 	postgresRecoveryStatusTool:                 ToolsetDiagnose,
 	listPostgresRecoveryTool:                   ToolsetDiagnose,
 	postgresRestoreDrillPlanTool:               ToolsetDiagnose,
+	postgresAppRehearsalCheckTool:              ToolsetDiagnose,
+	postgresAppRehearsalStatusTool:             ToolsetDiagnose,
+	postgresAppRehearsalPlanTool:               ToolsetDiagnose,
+	postgresRestoreSwitchPreviewTool:           ToolsetDiagnose,
+	postgresRestoreSwitchStatusTool:            ToolsetDiagnose,
 	postgresCapacityTool:                       ToolsetDiagnose,
 	getPostgresMigrationStatusTool:             ToolsetDiagnose,
 	getManagedPostgresMigrationRunTool:         ToolsetDiagnose,
@@ -347,6 +362,7 @@ var toolsetOf = map[string]string{
 	"gregale_plan_event_change":                ToolsetOperate,
 	"gregale_list_api_consumers":               ToolsetOperate,
 	"gregale_get_mcp_seller_stats":             ToolsetOperate,
+	"gregale_get_mcp_server_status":            ToolsetOperate,
 	"gregale_get_api_consumer":                 ToolsetOperate,
 	"gregale_plan_api_consumer_change":         ToolsetOperate,
 	"gregale_get_spend_forecast":               ToolsetOperate,
@@ -437,10 +453,10 @@ func ParseToolsets(spec string) ([]string, error) {
 		switch name = strings.TrimSpace(name); name {
 		case ToolsetAll:
 			all = true
-		case ToolsetCore, ToolsetRelease, ToolsetDiagnose, ToolsetProvision, ToolsetOperate, ToolsetExecute, ToolsetBuildTools, ToolsetRegistry, ToolsetInvoke, ToolsetSandbox:
+		case ToolsetCore, ToolsetRelease, ToolsetDiagnose, ToolsetProvision, ToolsetOperate, ToolsetExecute, ToolsetBuildTools, ToolsetRegistry, ToolsetInvoke, ToolsetSandbox, ToolsetSandboxTools:
 			seen[name] = true
 		default:
-			return nil, fmt.Errorf("unknown toolset %q; use core, release, diagnose, provision, operate, execute, build-tools, registry, invoke, sandbox or all", name)
+			return nil, fmt.Errorf("unknown toolset %q; use core, release, diagnose, provision, operate, execute, build-tools, registry, invoke, sandbox, sandbox-tools or all", name)
 		}
 	}
 	if all {
@@ -532,6 +548,10 @@ func defaultConnectionToolsets(maximum []string) []string {
 
 // toolListed reports whether the connection's toolsets include name.
 func (m *management) toolListed(name string) bool {
+	if m.sandboxToolList.has(name) {
+		// A sandbox tool listed under its own name is a call of it.
+		name = callSandboxToolTool
+	}
 	if name == findToolsName {
 		// Listed only when the catalog is deferred (tool_catalog.go).
 		return m.catalog.deferring

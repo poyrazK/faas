@@ -76,6 +76,9 @@ func setupProjectLocalImages(t *testing.T, flag bool) apidserver.TestEnv {
 	t.Setenv("FAAS_SCAN_SPOOL_ROOT", spool)
 	t.Setenv("FAAS_SPOOL_ROOT", spool)
 	e := apidserver.Setup(t, api.PlanPro)
+	// Registered after TempDir, so it runs first: drain background
+	// image-base saves before the spool is removed.
+	t.Cleanup(func() { (*e.S()).WaitImageBases() })
 	if flag {
 		(*e.S()).EnablePlatformFlagForAll(platformflags.LocalImageDeploys)
 	}

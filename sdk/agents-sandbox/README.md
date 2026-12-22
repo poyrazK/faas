@@ -28,17 +28,24 @@ const result = await run(agent, 'Triage owner/name#42.', { sandbox: { client, ma
 | `readFile`, `listDir`, `pathExists`, `directoryExists`, `createEditor` | `…/files`, `…/files:list`, `…/files:stat`, `…/files:remove` inside `/workspace`; reads and existence checks outside it go through a command |
 | `persistWorkspace`, `hydrateWorkspace` | a tar built in the guest and downloaded; `…/workspace:hydrate` |
 | `session.persistSnapshot()` (Gregale only) | `…/workspace:persist`; create with `options.snapshotId` to start from it |
-| `resolveExposedPort` | `POST …/ports`. A private port's endpoint carries its preview token in `query`; it is never written to the session state |
+| `resolveExposedPort` | `POST …/ports`. A private port's endpoint carries its preview token in `query`; it is never written to the session state. The query form is for a browser: the gateway swaps it for a cookie with a 303 redirect, so an HTTP client that keeps no cookies gets 404 there. From code, send the token as `Authorization: Bearer` |
 | `session.exposeTcpPort(port)`, `session.releaseTcpPort(port)` (Gregale only) | `POST …/ports` with `tcp: true` / `false`: a public TCP port on the edge, open to anyone with its `address`, for Postgres, Redis or SSH. A paused session refuses its connections |
 | `session.startBrowser()` (Gregale only) | starts the session's headless Chromium (`gregale-browser`) and exposes its DevTools protocol on port 9222, privately. Connect with `chromium.connectOverCDP(browser.cdpUrl, { headers: browser.headers })`; the headers carry the preview token and are never written to the session state. Pages reach the web only in `web` network mode |
 | `session.browserAction(action)` (Gregale only) | `POST /v1/sandboxes/{id}/actions`, then `GET …/actions/{seq}?wait=` until it ends; answers the page snapshot or why it failed |
 | `session.openLiveView({ control })` (Gregale only) | `POST …/live`: a short-lived link for a person to watch, or take over (agent actions are refused while they hold control) |
+| `session.desktopRuns.run({ goal, integrationId, model, schema? })` (Gregale only) | `POST …/runs`, then `GET …/runs/{run_id}?wait=` until it ends: Gregale runs the computer-use loop on a desktop session through an Anthropic or OpenAI AI gateway integration and answers the run (`answer`, or `data` matching `schema`). `onWaiting` is called when the run asks a person for help; `start`, `get`, `list` and `cancel` are there too (ADR-20261215080439; off until the platform enables runs) |
 | `session.saveBrowserProfile()` (Gregale only) | `POST …/browser-profile:save` on a session created with `browserProfile` held `read_write` |
 | `session.saveDesktopProfile()` (Gregale only) | `POST …/desktop-profile:save` on a `preset: 'desktop'` session created with `desktopProfile` held `read_write` |
 | `client.listBrowserProfiles()`, `client.deleteBrowserProfile(name)` (Gregale only) | `GET` / `DELETE /v1/browser-profiles` |
 | `running`, `stop`, `shutdown`, `close`, `delete` | `GET` / `DELETE /v1/sandboxes/{id}`; `stop` pauses a persistent session instead |
 | `options.kind: 'persistent'` (with `volumeGb`, `vcpu`) | a session whose memory and `/workspace` survive pauses (ADR-20261122132055) |
 | `session.pause()` (Gregale only), `client.resume(state)` | `…/pause`; `resume` calls `…/resume` for a paused session, then waits for it |
+| `session.checkpoint(name)` (Gregale only) | `POST …/checkpoints`, waited until the checkpoint is `ready`: the running session's memory, root filesystem and `/workspace`, saved for reuse (ADR-20261209094558) |
+| `options.checkpoint`, `client.startCheckpoint(name, { count })` (Gregale only) | `POST /v1/sandboxes` with `checkpoint`, or `POST /v1/sandbox-checkpoints/{name}/start`: sessions that start with the checkpoint's memory and disk. `listCheckpoints`, `getCheckpoint` and `deleteCheckpoint` manage them |
+| `options.volumes` (Gregale only) | attaches named volumes: `{ volume, mountPath, mode: 'rw' }` for the one writer, `mode: 'ro'` (with an optional `version`) for readers |
+| `client.createVolume`, `listVolumes`, `getVolume`, `listVolumeVersions`, `publishVolumeVersion`, `resizeVolume`, `deleteVolume` (Gregale only) | `/v1/sandbox-volumes`: `publishVolumeVersion` asks the writer to store a version now and waits until it is the newest |
+| `client.resume(state, { clientOptions: { acceptOlderVolumeVersions: true } })` | a paused writer whose node was lost resumes from its volume's newest stored version, losing the writes since; without it the resume throws `sandbox_volume_version_behind` |
+| `session.usage()`, `session.stats()` (Gregale only) | `GET …/usage` (measured use and an unbilled estimate); `GET …/stats` on the data plane, `undefined` for a session that is not running, which it never resumes (ADR-20261214155209) |
 | `serializeSessionState` | `{ sandboxId, apiBase }` only. `resume` re-mints the session token with your API key, and refuses state for another API origin |
 
 ## Options

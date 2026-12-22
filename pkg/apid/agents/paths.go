@@ -2,14 +2,24 @@ package agents
 
 import "strings"
 
-// IsAgentPath matches /v1/agents, /v1/agent-runs, /v1/agent-callbacks,
-// /v1/agent-tools, /v1/sandboxes, /v1/sandbox-snapshots, /v1/sandbox-templates
-// and everything below
-// them: the routes of the
-// agents capability (ADR-20261027090010, ADR-20261030125501 §3 and §4,
-// ADR-20261027090013).
+// IsAgentPath matches routes gated by the agents capability, including
+// artifact downloads under the owning app, /v1/apps/{slug}/session-agents
+// and the agent sessions below /v1/apps/{slug}/workflows/{name}/agent-sessions
+// (ADR-20261027090010, ADR-20261030125501 §3 and §4, ADR-20261027090013,
+// ADR-20261214153100).
 func IsAgentPath(path string) bool {
-	for _, root := range []string{"/v1/agents", "/v1/agent-runs", "/v1/agent-callbacks", ToolsetPath, "/v1/sandboxes", "/v1/sandbox-snapshots", "/v1/sandbox-templates", "/v1/sandbox-jobs"} {
+	if rest, ok := strings.CutPrefix(path, "/v1/apps/"); ok {
+		slug, tail, _ := strings.Cut(rest, "/")
+		if slug == "" {
+			return false
+		}
+		if strings.HasPrefix(tail, "agent-artifacts/") || tail == "session-agents" || tail == "session-agents/" {
+			return true
+		}
+		parts := strings.SplitN(tail, "/", 4)
+		return len(parts) >= 3 && parts[0] == "workflows" && parts[2] == "agent-sessions"
+	}
+	for _, root := range []string{"/v1/agents", "/v1/agent-runs", "/v1/agent-callbacks", ToolsetPath, "/v1/sandboxes", "/v1/sandbox-snapshots", "/v1/sandbox-templates", "/v1/sandbox-jobs", "/v1/sandbox-sdk", "/v1/sandbox-job-definitions", "/v1/sandbox-pipelines"} {
 		if rest, ok := strings.CutPrefix(path, root); ok && (rest == "" || strings.HasPrefix(rest, "/")) {
 			return true
 		}

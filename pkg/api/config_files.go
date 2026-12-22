@@ -25,6 +25,11 @@ type ConfigFile struct {
 	Mode uint32 `json:"mode,omitempty"`
 	// Content is the file's bytes (base64 in JSON).
 	Content []byte `json:"content"`
+	// Environment, when set, names the variable or app secret whose value
+	// guest-init writes at Target before the app starts, for configs
+	// declared with environment: or external: (ADR-20261213183620). Content
+	// is then empty and nothing is written into the layer.
+	Environment string `json:"environment,omitempty"`
 }
 
 // EffectiveMode returns the permission bits the layer records.
@@ -99,6 +104,14 @@ func ValidateConfigFiles(files []ConfigFile) error {
 		if file.Mode > 0o777 {
 			return fmt.Errorf("config %q mode %#o must be permission bits (at most 0777)", file.Target, file.Mode)
 		}
+		if file.Environment != "" {
+			if len(file.Content) > 0 {
+				return fmt.Errorf("config %q reads %s, so it has no content of its own", file.Target, file.Environment)
+			}
+			if problem := ValidateSecretKey(file.Environment); problem != nil {
+				return fmt.Errorf("config %q reads %q: %s", file.Target, file.Environment, problem.Detail)
+			}
+		}
 		if len(file.Content) > ConfigFileMaxBytes {
 			return fmt.Errorf("config %q is %d bytes; the limit is %d", file.Target, len(file.Content), ConfigFileMaxBytes)
 		}
@@ -126,7 +139,7 @@ func CloneConfigFiles(files []ConfigFile) []ConfigFile {
 	}
 	out := make([]ConfigFile, len(files))
 	for i, file := range files {
-		out[i] = ConfigFile{Target: file.Target, Mode: file.Mode, Content: slices.Clone(file.Content)}
+		out[i] = ConfigFile{Target: file.Target, Mode: file.Mode, Content: slices.Clone(file.Content), Environment: file.Environment}
 	}
 	return out
 }
@@ -160,6 +173,11 @@ func ConfigFilesDigest(files []ConfigFile) string {
 	for _, file := range SortedConfigFiles(files) {
 		_, _ = fmt.Fprintf(h, "%d:%s\x00%o\x00%d:", len(file.Target), file.Target, file.Mode, len(file.Content))
 		_, _ = h.Write(file.Content)
+		if file.Environment != "" {
+			// Only configs that read a variable add to the digest, so
+			// existing digests are unchanged.
+			_, _ = fmt.Fprintf(h, "\x00env:%s", file.Environment)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

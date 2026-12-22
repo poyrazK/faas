@@ -2,9 +2,9 @@ from uuid import UUID
 
 import httpx
 
-from faas_sdk.preview.api.storage import get_object_bucket_encryption_capabilities
-from faas_sdk.client import AuthenticatedClient
-from faas_sdk.preview.models import ObjectEncryptionCapabilities
+from gregale.preview.api.storage import get_object_bucket_encryption_capabilities
+from gregale.client import AuthenticatedClient
+from gregale.preview.models import ObjectEncryptionCapabilities
 
 
 def test_encryption_discovery():

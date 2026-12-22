@@ -391,6 +391,12 @@ type ZeroConfigStubServer = zeroConfigStubServer
 // Package-level consts
 const AuthBanForever = authBanForever
 const AuthEventsKeyName = authEventsKeyName
+
+var (
+	AuthCustomersSummary   = authCustomersSummary
+	ApplyEdgeRuleCustomers = applyEdgeRuleCustomers
+)
+
 const AuthJWTSecretName = authJWTSecretName
 const AuthSignerPrefix = authSignerPrefix
 const AuthSigningKeyPrefix = authSigningKeyPrefix
@@ -546,9 +552,13 @@ var AuthKeyLearnWait = &authKeyLearnWait
 var AuthRestartRetryPause = &authRestartRetryPause
 var AuthRestartRetryWindow = &authRestartRetryWindow
 var AuthSigningKeyName = &authSigningKeyName
+var AIComparePollInterval = &aiComparePollInterval
 var BillingRunPollInterval = &billingRunPollInterval
 var SandboxTemplatePoll = &sandboxTemplatePoll
 var SandboxSessionPoll = &sandboxSessionPoll
+var SandboxCheckpointPoll = &sandboxCheckpointPoll
+var SandboxToolPoll = &sandboxToolPoll
+var SandboxVolumePoll = &sandboxVolumePoll
 
 // SandboxPortForward serves `sandbox session port-forward` on ln until ctx ends.
 func SandboxPortForward(ctx context.Context, apiURL, token, id string, port int, ln net.Listener) error {
@@ -776,6 +786,7 @@ var CliSessionMetadataPath = cliSessionMetadataPath
 var CmdAI = cmdAI
 var CmdReleaseGates = cmdReleaseGates
 var CmdRedis = cmdRedis
+var CmdEmail = cmdEmail
 var CmdSecretGroup = cmdSecretGroup
 var CmdApprovals = cmdApprovals
 var CmdAITokens = cmdAITokens
@@ -1102,6 +1113,7 @@ var CmdPreviewDestroy = cmdPreviewDestroy
 var CmdPreviewReport = cmdPreviewReport
 var CmdProfile = cmdProfile
 var CmdProjects = cmdProjects
+var CmdReleaseStop = cmdReleaseStop
 var CmdProjectsEnvironmentConfig = cmdProjectsEnvironmentConfig
 var CmdProjectsEnvironmentConfigDiff = cmdProjectsEnvironmentConfigDiff
 var CmdProjectsEnvironmentCreate = cmdProjectsEnvironmentCreate
@@ -1924,6 +1936,8 @@ var RenderSummaryHeader = renderSummaryHeader
 var RenderTestComparisonMarkdown = renderTestComparisonMarkdown
 var RenderTriggerClassSummary = renderTriggerClassSummary
 var RenderUsageSummary = renderUsageSummary
+var SandboxChargeText = sandboxChargeText
+var UsageAppLabel = usageAppLabel
 var RenderWakeTimelinePage = renderWakeTimelinePage
 var RenderWakeTimelinePageWithOptions = renderWakeTimelinePageWithOptions
 var RenderWorkflowRunDiagnostics = renderWorkflowRunDiagnostics
@@ -3199,6 +3213,18 @@ func VerbsDiscoveredBy(command string, hidden ...string) []string {
 	return names
 }
 
+// DiscoveredExamplesOf lists the help examples of command that discovery
+// shows to an account whose view hides hidden.
+func DiscoveredExamplesOf(command string, hidden ...string) []string {
+	view := accountCapabilityView(hidden)
+	for _, c := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view))) {
+		if c.Name == command {
+			return c.Examples
+		}
+	}
+	return nil
+}
+
 // RealtimeVerbsDiscoveredBy lists the realtime verbs discovery shows to an
 // account whose view hides hidden.
 func RealtimeVerbsDiscoveredBy(hidden ...string) []string {
@@ -3751,9 +3777,22 @@ func ReleaseFailureOutputForTest(ctx context.Context, client testReleaseTaskClie
 	return testReleaseFailureOutput(ctx, client, slug, deploymentID, secrets)
 }
 
+var ServeCompletedRestart = serveCompletedRestart
+
 // SandboxCredentialFlags exposes sandboxCredentialFlags (ADR-20261208174206).
 func SandboxCredentialFlags(groups, inline []string, getenv func(string) (string, bool)) ([]api.SandboxCredential, error) {
 	return sandboxCredentialFlags(groups, inline, getenv)
+}
+
+// SandboxAllCredentialFlags exposes sandboxAllCredentialFlags
+// (ADR-20261124075005 amendment 27).
+func SandboxAllCredentialFlags(groups, inline, typed, typedInline []string, getenv func(string) (string, bool)) ([]api.SandboxCredential, error) {
+	return sandboxAllCredentialFlags(groups, inline, typed, typedInline, getenv)
+}
+
+// SandboxNetworkRequest exposes sandboxNetworkRequest (ADR-20261210094342).
+func SandboxNetworkRequest(allow, deny []string, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
+	return sandboxNetworkRequest(allow, deny, clearRules, creds, clearCreds)
 }
 
 // SandboxJobSecretRefs exposes sandboxJobSecretRefs.
@@ -3768,3 +3807,26 @@ func RedactCommandOutput(line string) string { return redactCommandOutput(line) 
 func ReleaseOutputLines(stdout, stderr string, truncated bool) []string {
 	return releaseOutputLines(stdout, stderr, truncated)
 }
+
+var (
+	SetDataAPIScaleOut            = setDataAPIScaleOut
+	ReportDataAPIScaleOut         = reportDataAPIScaleOut
+	ErrDataAPIScaleOutUnavailable = errDataAPIScaleOutUnavailable
+)
+
+var PrintSecretUpdateNextSteps = printSecretUpdateNextSteps
+
+// RenderIssueDetail is `debug issue get` without --json.
+var RenderIssueDetail = renderIssueDetail
+
+// RenderProjectEnvironmentCloneOperation prints a clone's receipt.
+var RenderProjectEnvironmentCloneOperation = renderProjectEnvironmentCloneOperation
+
+// PageLoadProblem exposes pageLoadProblem (the browser's page-load failure
+// classification) to package main_test.
+var PageLoadProblem = pageLoadProblem
+var HumanControlProblem = humanControlProblem
+
+// PrintSandboxSession exposes the session get text printer.
+var PrintSandboxSession = printSandboxSession
+var PrintSandboxBrowserPage = printSandboxBrowserPage

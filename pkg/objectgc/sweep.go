@@ -6,10 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -34,8 +31,8 @@ type SweepStore interface {
 // longer run there. The rules are theirs:
 //   - jobs/: an attempt of a deleted job, of a job whose materialization
 //     failed, or a superseded attempt of a ready job.
-//   - sources/: an archive whose UUIDv7 name is older than
-//     state.SourceOrphanGrace and whose build is gone or finished.
+//   - sources/: an expired handoff whose build is finished or whose
+//     recovery window has elapsed without a build.
 //
 // It returns how many requests it made.
 func Sweep(ctx context.Context, lister storage.LocalArtifactLister, st SweepStore, now time.Time) (int, error) {
@@ -74,23 +71,11 @@ func Sweep(ctx context.Context, lister storage.LocalArtifactLister, st SweepStor
 		return requested, errors.Join(append(errs, fmt.Errorf("objectgc: sweep sources/: %w", err))...)
 	}
 	for _, key := range sources {
-		name, ok := strings.CutSuffix(strings.TrimPrefix(key, "sources/"), ".tar.gz")
-		id, perr := uuid.Parse(name)
-		if !ok || perr != nil || id.Version() != 7 || id.String() != name {
-			continue
-		}
-		sec, nsec := id.Time().UnixTime()
-		if now.Sub(time.Unix(sec, nsec)) < state.SourceOrphanGrace {
-			continue
-		}
-		build, err := st.BuildByID(ctx, name)
-		switch {
-		case errors.Is(err, state.ErrNotFound):
-			request(key, "build gone")
-		case err != nil:
-			errs = append(errs, fmt.Errorf("build %s: %w", name, err))
-		case build.Status != state.BuildQueued && build.Status != state.BuildRunning:
-			request(key, "build finished")
+		collectible, err := state.SourceArchiveCollectible(ctx, st, key, now, state.SourceOrphanGrace)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("source %s: %w", key, err))
+		} else if collectible {
+			request(key, "source handoff expired")
 		}
 	}
 	return requested, errors.Join(errs...)

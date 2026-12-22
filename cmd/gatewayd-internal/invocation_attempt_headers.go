@@ -26,4 +26,7 @@ func applyInvocationAttemptHeaders(headers http.Header, inv state.Invocation) {
 	if inv.ReplayRootInvocationID != "" {
 		headers.Set(api.InvocationReplayRootHeader, inv.ReplayRootInvocationID)
 	}
+	if state.IsCronReplay(inv) {
+		headers.Set(api.InvocationReplayOfHeader, "cron")
+	}
 }

@@ -133,7 +133,7 @@ func adoptCloneSnapshotRestoreTx(ctx context.Context, tx pgx.Tx, op ProjectEnvir
 			Region: source.Region, PostgresMajor: int16(source.PostgresMajor), ServiceClass: source.ServiceClass, Availability: source.Availability, ScaleToZero: source.ScaleToZero,
 			StorageLimitBytes: source.StorageLimitBytes, RestoreWindowSeconds: source.RestoreWindowSeconds, BackendID: source.BackendID, BackendFingerprint: source.BackendFingerprint,
 			RestoreSourceDatabaseID: mustPgUUID(sourceID), RestoreSourceResourceID: pgtype.Text{String: source.DataResourceID, Valid: true},
-			RestorePointInTime: pgtype.Timestamptz{Time: point, Valid: true}, EnvironmentCloneOperationID: mustPgUUID(op.ID)})
+			RestorePointInTime: pgtype.Timestamptz{Time: point, Valid: true}, EnvironmentCloneOperationID: mustPgUUID(op.ID), AccountingRequired: true})
 		if err != nil {
 			return ProjectEnvironmentCloneDatabaseTarget{}, false, mapErr(err)
 		}

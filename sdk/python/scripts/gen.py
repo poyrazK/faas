@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/gen.py — (re)generate faas_sdk from sdk/openapi.yaml and faas_sdk.preview from api/openapi.yaml.
+"""scripts/gen.py — (re)generate gregale from sdk/openapi.yaml and gregale.preview from api/openapi.yaml.
 
 Cwd-independent: invokes openapi-python-client with absolute paths
 resolved from this file's location, so the script works whether you
@@ -41,15 +41,15 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 SDK_ROOT = REPO_ROOT / "sdk" / "python"
 SPEC = REPO_ROOT / "api" / "openapi.yaml"
-# ADR-20261023115741: `faas_sdk` is generated from the GA and beta subset
-# (`make sdk-spec`); the complete client is generated into `faas_sdk.preview`.
+# ADR-20261023115741: `gregale` is generated from the GA and beta subset
+# (`make sdk-spec`); the complete client is generated into `gregale.preview`.
 PUBLIC_SPEC = REPO_ROOT / "sdk" / "openapi.yaml"
 CONFIG = SDK_ROOT / "openapi_config.yaml"
 # The generator emits `<output>/<project_name>/...`. With
-# `project_name_override: faas_sdk` in openapi_config.yaml, the
-# generated tree lands at `<output>/faas_sdk/api/`, `<output>/faas_sdk/models/`,
-# `<output>/faas_sdk/client.py`. We point OUT at SDK_ROOT (the
-# `sdk/python/` directory) so the on-disk shape is `sdk/python/faas_sdk/...`
+# `project_name_override: gregale` in openapi_config.yaml, the
+# generated tree lands at `<output>/gregale/api/`, `<output>/gregale/models/`,
+# `<output>/gregale/client.py`. We point OUT at SDK_ROOT (the
+# `sdk/python/` directory) so the on-disk shape is `sdk/python/gregale/...`
 # — the importable package.
 OUT = SDK_ROOT
 
@@ -197,7 +197,7 @@ def pre_normalize_spec(spec: Path) -> Path:
     return tmp
 
 
-# Hand-written modules of the GA and beta package, `faas_sdk/<name>`.
+# Hand-written modules of the GA and beta package, `gregale/<name>`.
 ROOT_WRAPPER_MODULES = (
     "_async_request.py",
     "_pagination.py",
@@ -223,14 +223,19 @@ ROOT_WRAPPER_MODULES = (
     "async_secret_reload_runtime.py",
     "lifecycle_runtime.py",
     "workflows.py",
+    "workflow_agents.py",
+    "workflow_desktop.py",
     "functions.py",
     "functions_runtime.py",
     "_binding_client_runtime.py",
     "_async_binding_client_runtime.py",
+    # The runtime flags client's stable path (ADR-20261210122852 §3);
+    # gregale/preview/flags.py is its deprecated alias.
+    "flags.py",
 )
 
 # Hand-written modules of preview and internal capabilities,
-# `faas_sdk/preview/<name>` (ADR-20261023115741).
+# `gregale/preview/<name>` (ADR-20261023115741).
 PREVIEW_WRAPPER_MODULES = (
     "execution_pipeline_progress.py",
     "live_work_inbox.py",
@@ -423,8 +428,8 @@ def _preserve_handwritten_sdk(output: Path):
     preserved = []
     try:
         for relative in [
-            *(Path("faas_sdk") / name for name in ROOT_WRAPPER_MODULES),
-            *(Path("faas_sdk") / "preview" / name for name in PREVIEW_WRAPPER_MODULES),
+            *(Path("gregale") / name for name in ROOT_WRAPPER_MODULES),
+            *(Path("gregale") / "preview" / name for name in PREVIEW_WRAPPER_MODULES),
             *(Path(name) for name in PROJECT_FILES),
             # Tests are authored inputs too. Formatter/import rewrites must
             # not replace their current bytes, including uncommitted edits.
@@ -458,7 +463,7 @@ def _preserve_handwritten_sdk(output: Path):
 
 
 def _generate(spec: Path, output: Path, overwrite: bool) -> None:
-    """Generate the `faas_sdk` package from spec into output."""
+    """Generate the `gregale` package from spec into output."""
     # `openapi-python-client generate` returns 0 on a clean regen,
     # 1 if the spec was non-canonical (e.g. a $ref to a missing model).
     # Non-zero must fail the build via Makefile and CI.
@@ -517,13 +522,13 @@ def regen(overwrite: bool = True) -> None:
     # Back up every hand-written input before deleting generated files.
     # Restore even when cleanup, normalization, generation or postprocessing fails.
     with _preserve_handwritten_sdk(OUT) as restore_handwritten:
-        target = OUT / "faas_sdk"
+        target = OUT / "gregale"
         if target.exists():
             shutil.rmtree(target)
         target.mkdir(parents=True)
 
         # ADR-20261023115741: the package root is generated from the GA and
-        # beta spec; the complete client goes to `faas_sdk.preview`, generated
+        # beta spec; the complete client goes to `gregale.preview`, generated
         # aside and moved in, sharing the root's types, client and errors.
         _generate(PUBLIC_SPEC, OUT, overwrite)
         with tempfile.TemporaryDirectory(prefix="faas-sdk-preview-") as full:
@@ -531,7 +536,7 @@ def regen(overwrite: bool = True) -> None:
             preview = target / "preview"
             preview.mkdir(parents=True, exist_ok=True)
             for part in ("api", "models"):
-                shutil.move(str(Path(full) / "faas_sdk" / part), str(preview / part))
+                shutil.move(str(Path(full) / "gregale" / part), str(preview / part))
         _write_preview_shims(target / "preview")
 
         # `openapi-python-client` emits `pyproject.toml` (Poetry default),
@@ -548,7 +553,7 @@ def regen(overwrite: bool = True) -> None:
         # generated `__init__.py` with the hand-written barrel that
         # re-exports the wrapper's `FaaSClient` + sentinels + idempotency
         # helpers + SSE, release-context, and webhook verification helpers. The generated service functions still
-        # ship under `faas_sdk.api.<tag>.` and are reached through the
+        # ship under `gregale.api.<tag>.` and are reached through the
         # wrapper's `client.inner`.
         #
         # The generator's pyproject.toml clobbers our hand-curated one
@@ -565,16 +570,16 @@ def regen(overwrite: bool = True) -> None:
 
         restore_handwritten()
 
-        _rewrite_init_py(OUT / "faas_sdk" / "__init__.py")
-        (OUT / "faas_sdk" / "preview" / "__init__.py").write_text(_PREVIEW_INIT_PY_TEMPLATE.rstrip() + "\n")
-        _patch_generator_bugs(OUT / "faas_sdk")
-        _preserve_pagination_cursor_inputs(OUT / "faas_sdk")
-        _adapt_source_upload_binary(OUT / "faas_sdk")
-        _preserve_routing_replay_guard_precision(OUT / "faas_sdk")
-        _preserve_routing_replay_guard_precision(OUT / "faas_sdk" / "preview")
+        _rewrite_init_py(OUT / "gregale" / "__init__.py")
+        (OUT / "gregale" / "preview" / "__init__.py").write_text(_PREVIEW_INIT_PY_TEMPLATE.rstrip() + "\n")
+        _patch_generator_bugs(OUT / "gregale")
+        _preserve_pagination_cursor_inputs(OUT / "gregale")
+        _adapt_source_upload_binary(OUT / "gregale")
+        _preserve_routing_replay_guard_precision(OUT / "gregale")
+        _preserve_routing_replay_guard_precision(OUT / "gregale" / "preview")
 
         # Preserve the previous inline request model import after naming the schema.
-        models = OUT / "faas_sdk" / "preview" / "models"
+        models = OUT / "gregale" / "preview" / "models"
         (models / "create_commit_source_body.py").write_text(
             '"""Backward-compatible name for the Commit source creation request."""\n\n'
             "from .create_commit_source_request import CreateCommitSourceRequest as CreateCommitSourceBody\n\n"
@@ -610,7 +615,7 @@ def regen(overwrite: bool = True) -> None:
         # schema modules) is left alone so `git diff --exit-code` still
         # fires for spec changes.
         try:
-            sdk_root = OUT / "faas_sdk"
+            sdk_root = OUT / "gregale"
             if sdk_root.exists():
                 # `--fix` only patches import ordering; it does not reformat.
                 # `ruff format` is the canonicalisation step that closes
@@ -622,7 +627,7 @@ def regen(overwrite: bool = True) -> None:
                 # reports 180 false-positive files. We run format on the
                 # generated tree only (everything EXCEPT the hand-written
                 # wrapper modules) — the wrappers are canonically
-                # formatted in `sdk/python/faas_sdk/_wrapper.py` and
+                # formatted in `sdk/python/gregale/_wrapper.py` and
                 # friends, and `ruff format`'s 120-char preference would
                 # otherwise collapse hand-laid line breaks that the
                 # wrappers rely on for readability.
@@ -667,7 +672,7 @@ def regen(overwrite: bool = True) -> None:
         # `git diff --exit-code` gate still fires for spec changes.
         # Future-proof against upstream generator drift without
         # chasing each new template revision.
-        _canonicalise_to_head(OUT / "faas_sdk", REPO_ROOT, sdk_relpath="sdk/python")
+        _canonicalise_to_head(OUT / "gregale", REPO_ROOT, sdk_relpath="sdk/python")
 
         print(f"gen: regenerated {OUT} from {SPEC.name}")
 
@@ -799,19 +804,23 @@ def _preserve_pagination_cursor_inputs(sdk_root: Path) -> None:
         for name in ("list_app_deployments.py", "list_deployments.py"):
             path = sdk_root / prefix / "api/deployments" / name
             text = path.read_text()
-            old = "    if not isinstance(before, Unset):\n        json_before = before.isoformat()"
+            # The API now describes before as an opaque string. Keep accepting
+            # datetime values from callers that still use timestamp boundaries.
+            old = '    params["before"] = before'
             new = (
+                "    json_before: str | Unset = UNSET\n"
                 "    if isinstance(before, str):\n        json_before = before\n"
-                "    elif not isinstance(before, Unset):\n        json_before = before.isoformat()"
+                "    elif not isinstance(before, Unset):\n        json_before = before.isoformat()\n"
+                '    params["before"] = json_before'
             )
             if text.count(old) + text.count(new) != 1:
                 raise ValueError(f"pagination cursor serialization needs review: {path}")
-            if text.count("before: datetime.datetime | Unset") not in (0, 5):
-                raise ValueError(f"pagination cursor signatures need review: {path}")
-            text = text.replace("before: datetime.datetime | Unset", "before: datetime.datetime | str | Unset")
+            if "import datetime\n" not in text:
+                text = "import datetime\n" + text
+            text = text.replace("before: str | Unset = UNSET,", "before: datetime.datetime | str | Unset = UNSET,")
             if text.count("before: datetime.datetime | str | Unset") != 5:
                 raise ValueError(f"pagination cursor signatures need review: {path}")
-            text = text.replace("before (datetime.datetime | Unset):", "before (datetime.datetime | str | Unset):")
+            text = text.replace("before (str | Unset):", "before (datetime.datetime | str | Unset):")
             path.write_text(text.replace(old, new))
 
 
@@ -1018,14 +1027,14 @@ def _patch_generator_bugs(sdk_root: Path) -> None:
             path.write_text(text)
 
 
-_INIT_PY_TEMPLATE = '''"""faas_sdk - Python client for the Gregale API.
+_INIT_PY_TEMPLATE = '''"""gregale - Python client for the Gregale API.
 
 This package covers generally available and beta capabilities
 (ADR-20261023115741): the client generated from `sdk/openapi.yaml` under
-`faas_sdk.api` and `faas_sdk.models`, and the helpers below. Preview and
+`gregale.api` and `gregale.models`, and the helpers below. Preview and
 internal capabilities (realtime, operations, events, durable entities,
 queues, object storage, managed Postgres, disposable runs, issues, commit,
-data repair, AI gateway, flags, and more) are in `faas_sdk.preview`, which
+data repair, AI gateway, flags, and more) are in `gregale.preview`, which
 re-exports this package too.
 
 Public surface:
@@ -1195,6 +1204,7 @@ from .release_context import (
     GregaleReleaseMiddleware,
     GregaleReleaseTransport,
     current_gregale_async_hop,
+    current_gregale_customer,
     current_gregale_release,
     current_gregale_request_deadline,
     gregale_request_time_remaining_ms,
@@ -1212,10 +1222,10 @@ from .webhook import (
     verify_webhook,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.1.13"
 
-# Generated model classes load on first use (PEP 562), so `import faas_sdk`
-# does not import every generated model, and `faas_sdk.preview` does not
+# Generated model classes load on first use (PEP 562), so `import gregale`
+# does not import every generated model, and `gregale.preview` does not
 # load this package's models beside its own.
 _LAZY_MODELS = {
     "OperationWorkflowBlocker": ".models.operation_workflow_blocker",
@@ -1353,6 +1363,7 @@ __all__ = (
     "GregaleReleaseTransport",
     "AsyncGregaleReleaseTransport",
     "current_gregale_release",
+    "current_gregale_customer",
     "with_gregale_release",
     "verify_webhook",
     "VerifiedWebhook",
@@ -1393,13 +1404,13 @@ __all__ = (
 )
 '''
 
-_PREVIEW_INIT_PY_TEMPLATE = '''"""faas_sdk.preview - the complete Python SDK (ADR-20261023115741).
+_PREVIEW_INIT_PY_TEMPLATE = '''"""gregale.preview - the complete Python SDK (ADR-20261023115741).
 
-`faas_sdk` covers generally available and beta capabilities. This package
+`gregale` covers generally available and beta capabilities. This package
 adds every preview and internal capability: the complete generated client
-from `api/openapi.yaml` under `faas_sdk.preview.api` and
-`faas_sdk.preview.models`, and the helpers built on it. It re-exports
-`faas_sdk` too; its `FaaSClient` adds the disposable Runs helpers. apid
+from `api/openapi.yaml` under `gregale.preview.api` and
+`gregale.preview.models`, and the helpers built on it. It re-exports
+`gregale` too; its `FaaSClient` adds the disposable Runs helpers. apid
 serves a preview capability only to the accounts it is released to;
 elsewhere its calls answer 404 no such API route.
 """
@@ -1713,7 +1724,7 @@ from .dev_bridge import (
 from .tasks import Task, TaskRun, TaskIntent, TaskResult, TaskDestination, TaskExecutionError, TaskSubmissionError, TaskDeliveryError
 from .executions import ExecutionEvent, ExecutionID, awatch_execution, decode_execution_artifact, watch_execution
 from .execution_environments import awatch_execution_environment, watch_execution_environment
-from .flags import (
+from ..flags import (
     GREGALE_CLIENT_COUNTRY_HEADER,
     GREGALE_CLIENT_UA_FAMILY_HEADER,
     GREGALE_FLAG_CONTEXT_HEADER,
@@ -1734,6 +1745,7 @@ from .flags import (
     parse_kills,
     validate_bundle,
 )
+from . import flags as flags  # deprecated alias of gregale.flags
 from .issues import IssueReporter
 from .operations import (
     CustomerOperationRequest,
@@ -1757,6 +1769,7 @@ from .operations import (
 from .operations_runtime import GregaleOperations, OperationExecutionContext, OperationHTTPError
 from .ai_gateway import (
     AI_CALL_HEADER,
+    AI_CUSTOMER_HEADER,
     AI_PROMPT_VERSION_HEADER,
     AI_SESSION_HEADER,
     AI_TAGS_HEADER,
@@ -1769,6 +1782,7 @@ from .ai_gateway import (
     ai_gateway_headers,
     ai_gateway_url,
     ai_prompt,
+    is_valid_ai_customer,
     is_valid_ai_user_id,
     opaque_ai_user_id,
 )
@@ -2269,6 +2283,7 @@ __all__ = (
     'FILE_PIPELINE_SCHEMA', 'FileCreatedEvent', 'FileDelivery', 'FilePipeline', 'FilePipelineError', 'FilePipelineInput', 'FilePipelineIntent', 'FilePipelineOptions', 'FilePipelineOutcome', 'FilePipelineOwner', 'FilePipelineReceipt', 'FilePipelineScope', 'FilePipelineStore', 'NativeFileVerifier', 'PostgresFilePipelineStore', 'file_event_invocation_id', 'file_pipeline_identity', 'parse_file_created_event',
     *_PACKAGE_ALL,
     "AI_CALL_HEADER",
+    "AI_CUSTOMER_HEADER",
     "AI_PROMPT_VERSION_HEADER",
     "AI_SESSION_HEADER",
     "AI_TAGS_HEADER",
@@ -2281,6 +2296,7 @@ __all__ = (
     "AIPrompt",
     "AIPromptResult",
     "ai_prompt",
+    "is_valid_ai_customer",
     "is_valid_ai_user_id",
     "opaque_ai_user_id",
     "IssueReporter",
@@ -2584,14 +2600,14 @@ __all__ = (
 
 
 def __getattr__(name: str):
-    # The package's lazily loaded model classes (faas_sdk._LAZY_MODELS).
+    # The package's lazily loaded model classes (gregale._LAZY_MODELS).
     from .. import _LAZY_MODELS
 
     if name not in _LAZY_MODELS:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     from importlib import import_module
 
-    return getattr(import_module("faas_sdk"), name)
+    return getattr(import_module("gregale"), name)
 
 '''
 
@@ -2610,7 +2626,7 @@ _PREVIEW_SHIMS = {
 
 
 def _write_preview_shims(preview: Path) -> None:
-    """Point `faas_sdk.preview`'s generated code at the package's shared
+    """Point `gregale.preview`'s generated code at the package's shared
     types, clients and errors, so one `UNSET` and one `Client` serve both."""
     for name, text in _PREVIEW_SHIMS.items():
         (preview / name).write_text(text)

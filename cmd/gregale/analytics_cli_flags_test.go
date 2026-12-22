@@ -56,3 +56,75 @@ func TestAnalyticsAppFlagConsumerGroupingAndEmptyClampNote(t *testing.T) {
 		t.Fatalf("empty clamped window lost its note:\n%s", out.String())
 	}
 }
+
+// --status reaches the API as ?status, and a filtered answer names the
+// filter instead of listing the detail it leaves out as unavailable.
+func TestAnalyticsStatusFilter(t *testing.T) {
+	main.ResetJSONOut(t)
+	var query string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/apps/shop/analytics" {
+			http.NotFound(w, r)
+			return
+		}
+		query = r.URL.RawQuery
+		_ = json.NewEncoder(w).Encode(api.RequestAnalyticsResponse{
+			Slug: "shop", Since: "24h", GroupBy: "route", Status: "5xx", Requests: 13,
+			Omitted: []string{"sampled_measures", "dependencies", "compute_cost", "deployment_costs", "route_deployments"},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_test_x")
+	out, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"analytics", "shop", "--status", "5xx"})
+	restore()
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out.String())
+	}
+	if !strings.Contains(query, "status=5xx") {
+		t.Fatalf("query = %q, want status=5xx", query)
+	}
+	if !strings.Contains(out.String(), "Status:     5xx only") || strings.Contains(out.String(), "Unavailable:") {
+		t.Fatalf("filtered output:\n%s", out.String())
+	}
+}
+
+// --compare asks for ?compare=previous and prints the change per group;
+// a group the previous window folded away prints as unknown.
+func TestAnalyticsCompareWithPrevious(t *testing.T) {
+	main.ResetJSONOut(t)
+	var query string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/apps/shop/analytics" {
+			http.NotFound(w, r)
+			return
+		}
+		query = r.URL.RawQuery
+		_ = json.NewEncoder(w).Encode(api.RequestAnalyticsResponse{
+			Slug: "shop", Since: "24h", GroupBy: "route", Requests: 150,
+			Previous: &api.RequestAnalyticsPreviousPeriod{From: "2026-12-19T15:00:00Z", Until: "2026-12-20T15:30:00Z", Requests: 100, P95MS: 40},
+			Groups: []api.RequestAnalyticsGroup{
+				{Value: "GET /a", Method: "GET", Requests: 120, Previous: &api.RequestAnalyticsGroupPrevious{Requests: 80, P95MS: 30}},
+				{Value: "GET /b", Method: "GET", Requests: 30},
+			},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_test_x")
+	out, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"analytics", "shop", "--compare"})
+	restore()
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out.String())
+	}
+	if !strings.Contains(query, "compare=previous") {
+		t.Fatalf("query = %q, want compare=previous", query)
+	}
+	for _, want := range []string{"Previous:   100 requests (+50.0%)", "vs previous: +50.0% requests", "vs previous: unknown"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}

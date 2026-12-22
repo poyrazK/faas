@@ -303,6 +303,8 @@ type Server struct {
 	// stopping vmmd keeps no VM for a reattach (ADR-20261122132055 §7).
 	sandboxDetachMu sync.Mutex
 	sandboxStopping bool
+	// sandboxAdopt: see WithSandboxAdoption.
+	sandboxAdopt bool
 	// sandboxReattachGrace is how long a detached VM waits; zero is
 	// api.SandboxReattachGraceSec. Tests shorten it.
 	sandboxReattachGrace time.Duration
@@ -314,7 +316,10 @@ type Server struct {
 	sandboxStorage storage.StorageBackend
 	// sandboxVolumes keeps persistent sessions' workspace volumes
 	// (ADR-20261122132055 §4); nil refuses sessions with one.
-	sandboxVolumes       *fcvm.SandboxVolumes
+	sandboxVolumes *fcvm.SandboxVolumes
+	// namedVolumeReads counts the VMs reading each materialised named
+	// volume version (ADR-20261209094558 §2.4).
+	namedVolumeReads     materialised
 	executionFileStorage storage.StorageBackend
 
 	vmm VmmdAPI
@@ -324,8 +329,16 @@ type Server struct {
 	// sandboxFreezeReclaim squeezes and compresses an idle sandbox session
 	// on its freeze (ADR-20261205174347 §5: off by default).
 	sandboxFreezeReclaim bool
-	fcVer                string
-	log                  *slog.Logger
+	// sandboxReclaimWatermarkPct gates that reclaim on the tenant slice's
+	// charged memory reaching this share of sandboxReclaimCeilingBytes
+	// (ADR-20261205174347 amendment 3); 0 reclaims on every freeze.
+	sandboxReclaimWatermarkPct int
+	// sandboxFreezeDropCaches drops a session guest's page cache before
+	// that squeeze (ADR-20261205174347 amendment 5: off by default).
+	sandboxFreezeDropCaches    bool
+	sandboxReclaimCeilingBytes int64
+	fcVer                      string
+	log                        *slog.Logger
 	// baseReadiness answers Ping's base generation report (ADR-20261022184531).
 	baseReadiness *CachedBaseGenerationReadiness
 	// diverged (ADR-740) lists instances that were served a developer live
@@ -347,6 +360,9 @@ type Server struct {
 	// in cmd/vmmd; nil-safe so unit tests that don't care about
 	// CPU can pass nil to NewWithCPU.
 	cpuCache *cpustats.Cache
+	// sandboxStatsEvery is the session stats sampling interval;
+	// api.SandboxStatsSampleSec when zero. Tests shorten it.
+	sandboxStatsEvery time.Duration
 	// netCache holds the per-instance byte counter cache used by
 	// Stats() to populate net_tx_bytes on the wire (ADR-046,
 	// step 7). The cache is fed by cmd/vmmd/network_poller.go
@@ -417,6 +433,10 @@ type Server struct {
 	migrationAdmissionAfter string // owned by LeaseExpiryLoop
 	migrationSources        state.MigrationSourceStore
 	migrationSourceAfter    string // owned by LeaseExpiryLoop
+	// dedicatedEgressCheck confirms a session's dedicated egress address is
+	// its account's on this node (ADR-20261220090000 §5); nil refuses
+	// every dedicated session.
+	dedicatedEgressCheck func(ctx context.Context, accountID string, ip netip.Addr) error
 	// nodeID is this vmmd's registered compute-node identity. Lease
 	// expiry uses it to distinguish a source VM that still belongs
 	// here from a row already committed to a peer; without that
@@ -690,6 +710,7 @@ func (s *Server) ForgetActivity(instance string) {
 	if s == nil || s.activity == nil {
 		return
 	}
+	s.streamBridges.takeActivityHold(instance)
 	s.activity.Forget(instance)
 }
 
@@ -1696,7 +1717,8 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 	}
 	s.setCPUPressureReadings(resp, time.Now())
 
-	resident, ok := leakcheck.ResidentBytes()
+	// ADR-20261205174347 §4: charge is guest memory without host page cache.
+	resident, charge, ok := leakcheck.TenantMemory()
 	if !ok {
 		// Non-Linux host (dev). Unset rather than zero — DistinctValue
 		// semantics let dashboards distinguish "no data" from "0".
@@ -1708,8 +1730,6 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 	flowTelemetry := s.flowTelemetry(ctx)
 	openConns := flowTelemetry.openConns
 	emitFlowSummarySpan(ctx, flowTelemetry.summaries)
-	// ADR-20261205174347 §4: guest memory without host page cache.
-	charge, _ := leakcheck.ChargeBytes()
 	resp.Instances = make([]*vmmdpb.InstanceStats, 0, len(resident))
 	for inst, b := range resident {
 		total += b
@@ -2684,6 +2704,10 @@ func toProblem(err error) *api.Problem {
 	}
 	if de := (*fcvm.SandboxDockerError)(nil); errors.As(err, &de) {
 		return api.NewProblem(409, api.CodeSandboxDockerUnavailable, "Docker unavailable", de.Detail)
+	}
+	if errors.Is(err, fcvm.ErrDedicatedEgressUnavailable) {
+		return api.NewProblem(503, api.CodeCapacity,
+			"Dedicated egress unavailable", "the node could not send the session from its dedicated egress address")
 	}
 	if errors.Is(err, fcvm.ErrEgressProxyUnavailable) {
 		return api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable,

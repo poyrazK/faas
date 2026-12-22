@@ -48,6 +48,13 @@ type credentialCaller struct {
 	Groups *api.Problem
 	// Check validates only: a dry run makes no CA and seals nothing.
 	Check bool
+	// Registry is a create request's project registry credentials
+	// (ADR-20261207161113 §12); RegistryKey is the caller's API key, nil
+	// for a session, and RegistryAccess refuses them to a key that may not
+	// read them.
+	Registry       *api.SandboxRegistryCredentials
+	RegistryKey    *state.APIKey
+	RegistryAccess *api.Problem
 }
 
 var placeholderEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
@@ -67,13 +74,26 @@ func newCredentialPlaceholder() (string, error) {
 func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []api.SandboxCredential, caller credentialCaller,
 	a *agentstore.SandboxAdmission) *api.Problem {
 	modelChosen := caller.ModelChosen
-	if len(creds) == 0 {
+	if len(creds) == 0 && caller.Registry == nil {
 		return nil
 	}
 	if !h.Credentials || h.SealCredentials == nil {
 		return api.ErrSandboxUnsupported("credentials", "brokered credentials are not on for this control plane yet")
 	}
 	if prob := api.ValidateSandboxCredentials(creds); prob != nil {
+		return prob
+	}
+	reg, prob := h.registryCredentials(ctx, acct, caller.Registry, caller, a)
+	if prob != nil {
+		return prob
+	}
+	registryHosts := registryBrokeredHosts(reg)
+	if reg != nil && len(creds)+len(reg.Registries) > api.SandboxCredentialsMax {
+		n := len(creds) + len(reg.Registries)
+		return api.ErrValidation(fmt.Sprintf("a session takes at most %d credentials, registry credentials included; this request has %d",
+			api.SandboxCredentialsMax, n)).WithLimit(int64(api.SandboxCredentialsMax), int64(n)).WithDocs(api.SandboxCredentialsDocsURL)
+	}
+	if prob := h.typedCredentialsAllowed(creds, a); prob != nil {
 		return prob
 	}
 	if a.NetworkMode != api.SandboxNetworkWeb && a.NetworkMode != api.SandboxNetworkRegistries {
@@ -90,8 +110,13 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 				}
 			}
 		}
+		for _, h := range registryHosts {
+			if !api.SandboxRegistryHost(h) {
+				return api.ErrValidation(fmt.Sprintf("registry %q is not one network.mode registries reaches; use network.mode web", h))
+			}
+		}
 	}
-	var hosts []string
+	hosts := slices.Clone(registryHosts)
 	for _, c := range creds {
 		hosts = append(hosts, c.Hosts...)
 	}
@@ -113,13 +138,27 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	}
 	set := uuid.NewString()
 	namespace := api.SandboxCredentialsNamespace(set)
-	caCert, caKey, err := agentproxy.NewSessionCA(set, hosts, time.Now(), time.Duration(api.SandboxCredentialCAValidityDays)*24*time.Hour)
-	if err != nil {
-		return api.ErrValidation("credentials: " + err.Error())
+	sealed := api.SandboxCredentialsSealed{}
+	// The broker CA vouches only for brokered hosts, and only a session
+	// with one needs it (ADR-20261124075005 amendment 27 §2).
+	if brokerHosts := brokeredHosts(creds, registryHosts); len(brokerHosts) > 0 {
+		caCert, caKey, err := agentproxy.NewSessionCA(set, brokerHosts, time.Now(), time.Duration(api.SandboxCredentialCAValidityDays)*24*time.Hour)
+		if err != nil {
+			return api.ErrValidation("credentials: " + err.Error())
+		}
+		sealed.CACertPEM, sealed.CAKeyPEM = caCert, caKey
 	}
-	sealed := api.SandboxCredentialsSealed{CACertPEM: caCert, CAKeyPEM: caKey}
 	views := make([]api.SandboxCredentialView, 0, len(creds))
 	for _, c := range creds {
+		if c.Typed() {
+			tc, view, prob := h.sealTypedCredential(ctx, acct, c, set, caller.By)
+			if prob != nil {
+				return prob
+			}
+			sealed.Typed = append(sealed.Typed, tc)
+			views = append(views, view)
+			continue
+		}
 		ph, err := newCredentialPlaceholder()
 		if err != nil {
 			return api.ErrCapacity("could not draw a credential placeholder")
@@ -143,6 +182,13 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 		sealed.Credentials = append(sealed.Credentials, sc)
 		views = append(views, view)
 	}
+	// Registry credentials last: secretd records each seal, which a
+	// request refused for an inline value above should not leave behind.
+	regSealed, regViews, prob := h.sealRegistryCredentials(ctx, acct, reg, set, caller.By)
+	if prob != nil {
+		return prob
+	}
+	sealed.Credentials, views = append(sealed.Credentials, regSealed...), append(views, regViews...)
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -161,6 +207,60 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	}
 	a.CredentialsSealed, a.CredentialsSet, a.Credentials = blob, set, views
 	return nil
+}
+
+// brokeredHosts are the hosts of creds' brokered credentials and the
+// registry credentials' hosts, sorted and without repeats.
+func brokeredHosts(creds []api.SandboxCredential, registryHosts []string) []string {
+	hosts := slices.Clone(registryHosts)
+	for _, c := range creds {
+		if !c.Typed() {
+			hosts = append(hosts, c.Hosts...)
+		}
+	}
+	slices.Sort(hosts)
+	return slices.Compact(hosts)
+}
+
+// typedCredentialsAllowed refuses typed credentials (ADR-20261124075005
+// amendment 27 §2) while FAAS_AGENT_DESKTOP_TYPE_SECRET is off, and on a
+// session that is not a desktop: only a desktop types them.
+func (h *Handler) typedCredentialsAllowed(creds []api.SandboxCredential, a *agentstore.SandboxAdmission) *api.Problem {
+	for _, c := range creds {
+		if !c.Typed() {
+			continue
+		}
+		if !h.TypeSecrets {
+			return api.ErrSandboxUnsupported("credentials.use", "typed credentials are not on for this control plane yet")
+		}
+		if a.DesktopResolution == "" {
+			return api.ErrValidation("a typed credential (use type) goes with a desktop session (preset desktop), which types it")
+		}
+	}
+	return nil
+}
+
+// sealTypedCredential is a typed credential's sealed form and view: an
+// inline value as given, a secret group value sealed by secretd.
+func (h *Handler) sealTypedCredential(ctx context.Context, acct state.Account, c api.SandboxCredential, set, by string) (
+	api.SandboxTypedCredential, api.SandboxCredentialView, *api.Problem) {
+	tc := api.SandboxTypedCredential{Name: c.Name, Hosts: c.Hosts, TOTP: c.TOTP}
+	view := api.SandboxCredentialView{Use: api.SandboxCredentialUseType, Name: c.Name, TOTP: c.TOTP, Hosts: c.Hosts,
+		Source: api.SandboxCredentialSourceInline}
+	if c.Secret == nil {
+		tc.Value = c.Value
+		return tc, view, nil
+	}
+	if h.SealGroupCredential == nil {
+		return tc, view, api.ErrSandboxUnsupported("credentials.secret", "secret group credentials are not on for this control plane yet; pass value")
+	}
+	group, key := strings.TrimSpace(c.Secret.Group), strings.TrimSpace(c.Secret.Key)
+	valueSealed, prob := h.SealGroupCredential(ctx, acct, group, key, set, by)
+	if prob != nil {
+		return tc, view, prob
+	}
+	tc.ValueSealed, view.Source = valueSealed, group+"/"+key
+	return tc, view, nil
 }
 
 // credentialHostsAllowed keeps credentials inside the session's egress

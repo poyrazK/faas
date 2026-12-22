@@ -160,7 +160,9 @@ As built (step 2):
   where there is no owner. The write is a conditional `UPDATE` that matches
   only a changed verdict, so `compute_node_changed` fires, and every schedd's
   node registry refreshes, only on a change. Writing `unavailable` waits
-  until the failure threshold marks the node unavailable.
+  until the failure threshold marks the node unavailable. Lifecycle and the
+  probe decide each verdict; the stored readiness does not. Until 2026-12-22
+  it did, and a drained node stayed `draining` after it was active again.
 - **vmmd's report.** Ping carries one verdict per configured base. It uses
   the activation gate's own judgment (`imaged.JudgeBaseAdoption`,
   ADR-20261024191249): only `stale` (neither the node's cache nor shared

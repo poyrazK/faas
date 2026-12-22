@@ -36,7 +36,7 @@ const pipeline = defineJobPipeline(parentContract, {
 ```
 
 ```python
-from faas_sdk.preview import PipelineChild, PipelineChildOptions, PipelineChildren
+from gregale.preview import PipelineChild, PipelineChildOptions, PipelineChildren
 
 child = PipelineChild(contract=import_contract)
 children = PipelineChildren(

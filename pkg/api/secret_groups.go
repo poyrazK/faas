@@ -43,6 +43,10 @@ type SecretGroupValue struct {
 	// ValueChangedAt is when the value last changed: a reseal or the same
 	// value set again does not count. Absent from older servers.
 	ValueChangedAt string `json:"value_changed_at,omitempty"`
+	// SyncedBy is the source of the secret sync that owns the key
+	// (doppler:<project>/<config> or op://<vault>/<item>); empty for a key set
+	// by hand (ADR-20261218082208 §4).
+	SyncedBy string `json:"synced_by,omitempty"`
 }
 
 // CreateSecretGroupRequest creates an empty group.

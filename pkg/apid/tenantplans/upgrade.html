@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Change plan</title>
+<link rel="stylesheet" href="platform-tenant-upgrade.css">
+<script src="platform-tenant-upgrade.js" defer></script>
+</head>
+<body>
+<main class="card" aria-live="polite">
+  <header>
+    <p class="eyebrow">Change plan</p>
+    <h1 id="title">Loading…</h1>
+    <p id="current" class="muted" hidden></p>
+    <p id="pending" class="notice" hidden></p>
+  </header>
+
+  <section id="form-view" hidden>
+    <form id="change-form" novalidate>
+      <fieldset id="plans">
+        <legend>Plan</legend>
+      </fieldset>
+      <p class="muted">A bigger plan starts now and its monthly fees are prorated. A smaller plan starts at the beginning of next month.</p>
+      <button id="submit" type="submit">Change plan</button>
+      <p id="form-error" class="error" role="alert" hidden></p>
+    </form>
+  </section>
+
+  <section id="message-view" hidden>
+    <p id="message"></p>
+  </section>
+</main>
+<footer class="muted">Hosted by Gregale</footer>
+</body>
+</html>

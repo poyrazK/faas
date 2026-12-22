@@ -45,6 +45,14 @@ const (
 	FlagCohortsHeader = "X-Faas-Flag-Cohorts"
 	// FlagSDKCohortCapability advertises an SDK that reads gregale.cohort.
 	FlagSDKCohortCapability = "cohort-targeting-v1"
+	// FlagTenantPlanHeader is the name of the verified customer's tenant
+	// plan in effect, or "-" for none. SDKs read it as the
+	// gregale.tenant_plan attribute (ADR-20261217171317 §1). Clients cannot
+	// author it.
+	FlagTenantPlanHeader = "X-Faas-Flag-Tenant-Plan"
+	// FlagSDKTenantPlanCapability advertises an SDK that reads
+	// gregale.tenant_plan.
+	FlagSDKTenantPlanCapability = "tenant-plan-targeting-v1"
 	// FlagSDKKillCapability advertises an SDK that understands killed flags;
 	// older SDKs get bundles without them, so they fall back as flag_missing.
 	FlagSDKKillCapability = "kill-v1"
@@ -106,6 +114,10 @@ const (
 	InvocationReplayGenerationHeader = "X-Faas-Invocation-Replay-Generation"
 	InvocationReplayedFromHeader     = "X-Faas-Invocation-Replayed-From"
 	InvocationReplayRootHeader       = "X-Faas-Invocation-Replay-Root"
+	// InvocationReplayOfHeader is "cron" on a replay of a cron run
+	// (ADR-20261026201726 amendment 2026-12-10), so a guest can run it as
+	// the scheduled job; any other replay never carries it.
+	InvocationReplayOfHeader = "X-Faas-Invocation-Replay-Of"
 	// DeadlineHeader carries the request budget left, in milliseconds, when
 	// the gateway hands a request to the guest (ADR-1150). The function
 	// runner bounds the invocation by it; handlers may read it to stop
@@ -191,6 +203,9 @@ type PlatformIdentity struct {
 	// FlagCohorts is the cohorts of the verified customer in the target
 	// deployment's environment (ADR 20261119102741 §4).
 	FlagCohorts string
+	// FlagTenantPlan is the verified customer's tenant plan name, or "-"
+	// (ADR-20261217171317 §1).
+	FlagTenantPlan string
 }
 
 // ApplyGuestHeaders clears any inbound platform claims and stamps the
@@ -219,6 +234,7 @@ func (i PlatformIdentity) ApplyGuestHeaders(h http.Header) {
 		{ClientUAFamilyHeader, i.ClientUAFamily},
 		{FlagKillsHeader, i.FlagKills},
 		{FlagCohortsHeader, i.FlagCohorts},
+		{FlagTenantPlanHeader, i.FlagTenantPlan},
 		{"X-Faas-App", i.AppID},
 		{"X-Faas-Instance", i.InstanceID},
 		{"X-Faas-Node", i.NodeID},
@@ -341,7 +357,7 @@ var guestIdentityHeaderNames = map[string]struct{}{
 	"x-faas-tenant-id": {}, "x-faas-platform-tenant-id": {}, "x-faas-instance-id": {}, "x-faas-node-id": {},
 	"x-faas-region": {}, "x-faas-commit-sha": {}, "x-faas-deployment-tag": {},
 	"x-faas-deployment-created-at": {}, "x-faas-image-digest": {}, "x-faas-flag-context": {},
-	"x-faas-client-country": {}, "x-faas-client-ua-family": {}, "x-faas-flag-kills": {}, "x-faas-flag-cohorts": {},
+	"x-faas-client-country": {}, "x-faas-client-ua-family": {}, "x-faas-flag-kills": {}, "x-faas-flag-cohorts": {}, "x-faas-flag-tenant-plan": {},
 	"x-gregale-operation-id": {}, "x-gregale-operation-generation": {}, "x-gregale-operation-result-version": {},
 	"x-gregale-customer-operation-id": {}, "x-gregale-operation-attempt": {}, "x-gregale-operation-capability": {},
 }
@@ -461,5 +477,5 @@ func PlatformProvidedEnvKey(key string) bool {
 
 // IsInvocationAttemptHeader identifies volatile dispatch metadata, never guest identity or deduplication keys.
 func IsInvocationAttemptHeader(name string) bool {
-	return strings.EqualFold(name, InvocationAttemptHeader) || strings.EqualFold(name, InvocationReplayGenerationHeader) || strings.EqualFold(name, InvocationReplayedFromHeader) || strings.EqualFold(name, InvocationReplayRootHeader)
+	return strings.EqualFold(name, InvocationAttemptHeader) || strings.EqualFold(name, InvocationReplayGenerationHeader) || strings.EqualFold(name, InvocationReplayedFromHeader) || strings.EqualFold(name, InvocationReplayRootHeader) || strings.EqualFold(name, InvocationReplayOfHeader)
 }

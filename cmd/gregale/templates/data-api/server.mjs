@@ -2,6 +2,7 @@ import http from 'node:http'
 import { refreshStatusReader, refreshTokenHash } from './refresh.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { totalmem } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { createRemoteJWKSet, jwtVerify, SignJWT } from 'jose'
 import { traceRequest, markRequest, markAccess, markQueryShape, markDatabaseTimings, requestID, runtimeFailure, markJob, configureSlowQueries } from './logging.mjs'
@@ -25,6 +26,7 @@ import { createUsage, addResponseBytes, accessReport } from './usage.mjs'
 import { storageRoute, handleStorage, storageAnonymousTarget, storageServerKeyAllows, checkStorageTable, storageActor, isSignedObjectRequest, serveSignedObject, objectURL } from './storage.mjs'
 import { supabaseError } from './storage-compat.mjs'
 import { createEngine, lifecyclePaths, engineStopGraceMs } from './engine.mjs'
+import { createEngineBatching, engineBatchingReport, engineBatchingSupported } from './engine-batching.mjs'
 import { normalizeCredentials, normalizeProfile, publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverAgent, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
 import { relayTables, changeHooksDrainPath, createChangeRelay, checkChangeEvents } from './changes.mjs'
 import { embedTables, queryEmbeddingHeader, createEmbedder, checkEmbeddings, reportNoEmbeddings, EmbeddingError } from './embeddings.mjs'
@@ -99,11 +101,11 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     }
     // A drain schedule's platform cron (ADR-20261022121642 amendment 1) wakes
     // a parked API so changes other writers recorded meanwhile publish. Only
-    // invocations the platform dispatches carry x-faas-cron; the answer is
+    // invocations the platform dispatches qualify (platformCron); the answer is
     // delivery counts, and a drain publishes nothing that would not publish.
     // The same schedule embeds rows queued while parked (ADR-20261129170000
     // amendment 1); both drains share the wait.
-    if (req.method === 'POST' && req.url === changeHooksDrainPath && req.headers['x-faas-cron'] === 'true') {
+    if (req.method === 'POST' && req.url === changeHooksDrainPath && platformCron(req)) {
       if (!changes && !embedder) return problem(res, 409, 'data_api_change_hooks_off')
       const [state, embedded] = await Promise.all([changes?.drain(limits.changeHooksDrainWaitMs), embedder?.drain(limits.changeHooksDrainWaitMs)])
       const embeddings = embedded ? { embeddings: { tables: embedded.tables.map(t => ({ table: t.table, pending: t.pending, failed: t.failed })) } } : {}
@@ -116,7 +118,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     }
     // A scheduled job's platform cron names a job the owner defined; the
     // definition, not the request, chooses the function, args and subject.
-    if (req.method === 'POST' && req.url.startsWith('/__gregale/jobs/') && req.headers['x-faas-cron'] === 'true') {
+    if (req.method === 'POST' && req.url.startsWith('/__gregale/jobs/') && platformCron(req)) {
       const parsed = jobRequest(req.url)
       if (!parsed || !jobs) return problem(res, 404, 'data_api_job_unknown', { detail: 'no scheduled jobs are defined; add one with gregale data-api cron add' })
       return admitted(req, res, async () => {
@@ -440,6 +442,22 @@ async function admitRefreshRequest(config, req, res, deadline, userLease) {
   }
 }
 
+// platformCron reports a request the platform's cron dispatched. The gateway
+// delivers it with x-faas-invocation-source: cron and strips every other
+// x-faas-* header, including the x-faas-cron the scheduler stores, so
+// checking only that one sent every job and drain to 404 in production. A
+// public request can carry neither: the gateway strips inbound x-faas-*.
+// x-faas-cron still counts for local serving, which does not strip it.
+// An owner's replay of a failed cron run arrives as source replay with the
+// gateway's x-faas-invocation-replay-of: cron and runs the job again. A replay
+// of anything else (an async invoke someone aimed at a job path) never carries
+// it. The job definition, not the request, still chooses what runs.
+export function platformCron(req) {
+  const source = req.headers['x-faas-invocation-source']
+  if (source === 'replay') return req.headers['x-faas-invocation-replay-of'] === 'cron' && Boolean(req.headers['x-faas-invocation-replayed-from'])
+  return source === 'cron' || req.headers['x-faas-cron'] === 'true'
+}
+
 function problem(res, status, code, extra = {}) {
   if (res.destroyed || res.writableEnded) return
   markRequest(res, code)
@@ -560,7 +578,7 @@ function openAPISpec(response, res, config, restBasePath, deadline, version31 = 
 }
 
 export async function main(env = process.env) {
-  const config = await startupStage('configuration', 'data_api_configuration_invalid', () => ({...runtimeConfig(env), sharedBudget: sharedBudgetConfig(env)}))
+  const config = await startupStage('configuration', 'data_api_configuration_invalid', () => ({...runtimeConfig(env, { memoryBytes: totalmem() }), sharedBudget: sharedBudgetConfig(env)}))
   configureSlowQueries(config.slowQueryMs)
   if (config.connectionObservation || config.sqlDeadline) {
     await startupStage('engine', 'data_api_configuration_invalid', async () => {
@@ -636,6 +654,13 @@ export async function main(env = process.env) {
   // Avoid inheriting arbitrary PGRST_* overrides from application secrets.
   const childEnv = Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('PGRST_')))
   let server, stopping = false
+  // With engine batching the engine reaches the database through a loopback
+  // proxy that sends a request's transaction in one round trip (ADR-20261220183129).
+  const batching = config.engineBatching && engineBatchingSupported(config.connection) ? createEngineBatching({ connection: config.connection, env }) : null
+  if (batching) config.postgrestEnv.PGRST_DB_URI = await batching.listen()
+  // Readiness reports whether requests are batched, and the proxy's counts.
+  config.engineBatchingStatus = batching ? () => engineBatchingReport(batching.counts())
+    : () => (config.engineBatching ? { state: 'direct', reason: 'unsupported_connection' } : { state: 'off' })
   // An engine that exits on its own ends the server; a stopped one does not.
   const engine = createEngine({ bin: env.DATA_API_POSTGREST_BIN || '/usr/local/bin/postgrest', env: { ...childEnv, ...config.postgrestEnv }, readyPort: 3001,
     onExit({ error, code }) {
@@ -659,8 +684,8 @@ export async function main(env = process.env) {
     // check, so it is reported before the snapshot, within the hook's budget;
     // a report still in flight keeps its id and is applied once.
     // The snapshot carries no health answer: the engine it described stops here.
-    beforeCheckpoint: () => { server?.invalidateHealth(); return Promise.all([engine.stop(), refresh?.release(), server?.usage?.flush(checkpointFlushMs)]) },
-    afterRestore: () => { server?.invalidateHealth(); engine.start(); config.accessSafety.restored() },
+    beforeCheckpoint: () => { server?.invalidateHealth(); return Promise.all([engine.stop().then(() => batching?.closeConnections()), refresh?.release(), server?.usage?.flush(checkpointFlushMs)]) },
+    afterRestore: () => { server?.invalidateHealth(); void engine.restart(); config.accessSafety.restored() },
   }
   engine.start()
   server = createServer(config, verify)
@@ -668,6 +693,7 @@ export async function main(env = process.env) {
   const stopReporting = startConnectionReporter(config)
   server.on('close', stopReporting)
   server.on('close', () => { void refresh?.close() })
+  server.on('close', () => { void batching?.close() })
   // Uploads stream for up to a transfer's timeout after the request deadline.
   server.requestTimeout = (config.storage ? limits.storageTransferMs : limits.queryMs) + 5000
   server.headersTimeout = 10000

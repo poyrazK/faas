@@ -273,8 +273,17 @@ func renderFlatSecrets(w io.Writer, app string, resp *api.AppSecretListResponse)
 		_, _ = fmt.Fprintf(w, "  %-48s %-10s · %s · %s%s\n", scopeOrDefault(s.Scope)+"/"+s.Key, secretClassLabel(s.SecretClass),
 			secretDeliveryRowLabel(secretClassDeliveryStatus(s.SecretClass, s.DeliveryStatus), s.RuntimeReloadTargetsComplete, s.RuntimeReloadObservations), secretRuntimeReloadLabel(s.DeliveryVersion,
 				s.LastRuntimeReloadVersion, s.LastRuntimeReloadProjection, s.LastRuntimeReloadSignal, s.LastRuntimeReloadInstanceID,
-				s.RuntimeReloadObservations, s.RuntimeReloadTargetsComplete), secretUpdatedAtSuffix(s.UpdatedAt)+secretValueAgeSuffix(s.ValueChangedAt, time.Now()))
+				s.RuntimeReloadObservations, s.RuntimeReloadTargetsComplete), secretUpdatedAtSuffix(s.UpdatedAt)+secretValueAgeSuffix(s.ValueChangedAt, time.Now())+secretSyncedSuffix(s.SyncedBy))
 	}
+}
+
+// secretSyncedSuffix marks a key a provider sync owns (ADR-20261218082208
+// §4); it changes only in the provider or after `env sync detach`.
+func secretSyncedSuffix(source string) string {
+	if source == "" {
+		return ""
+	}
+	return " · synced from " + source
 }
 
 func secretUpdatedAtSuffix(updatedAt string) string {
@@ -809,12 +818,21 @@ func warnBuildOnlySecrets(pairs []secretsPair, becoming []string) {
 // customer values, so PORT=9999 was accepted and silently ignored on
 // production-us rc.294 (Hunt 14 H14-44).
 func warnPlatformOwnedEnvKey(key string) {
+	if note := platformOwnedEnvKeyNote(key); note != "" {
+		PrintWarn(osStderr, "%s", note)
+	}
+}
+
+// platformOwnedEnvKeyNote is warnPlatformOwnedEnvKey's text, or "" for a key
+// the app receives as set.
+func platformOwnedEnvKeyNote(key string) string {
 	switch {
 	case key == "PORT":
-		PrintWarn(osStderr, "PORT is ignored: Gregale sets it at runtime to the port the app must listen on")
+		return "PORT is saved but ignored: Gregale sets it at runtime to the port the app must listen on"
 	case api.IsPlatformIdentityEnvKey(key):
-		PrintWarn(osStderr, "%s is ignored: Gregale sets it at runtime to the workload's identity", key)
+		return key + " is saved but ignored: Gregale sets it at runtime to the workload's identity"
 	}
+	return ""
 }
 
 func writeSecretsPairs(ctx context.Context, client *Client, app string, pairs []secretsPair, scope, secretClass string, restart bool, waitOptions ...secretSetWaitOptions) int {

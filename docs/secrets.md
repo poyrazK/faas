@@ -21,6 +21,20 @@ the config guard, `env exec`), [secrets from the terminal](cli-secrets.md)
 (delivery watching, required keys, templates) and
 [reload without a restart](secrets-reload.md) (in-process credential reload).
 
+## Guides
+
+- [Add, change and remove secrets for an app](secrets-set.md)
+- [Rotate a secret and undo a bad rotation](secrets-rotate.md)
+- [Get reminded when a secret is due for rotation](secrets-rotation-reminders.md)
+- [Import secrets from Doppler, 1Password, AWS Secrets Manager or Vault](secrets-import.md)
+- [Share one secret across several apps](secret-groups.md)
+- [Keep build-only tokens out of the running app](secrets-build-only.md)
+- [Check that a new secret value reached your app](secrets-delivery.md)
+- [Fail CI when a required secret is missing](secrets-ci-check.md)
+- [Run a command locally with an app's secrets](secrets-run-locally.md)
+- [Create, scope and rotate API keys](api-keys.md)
+- [Make an app private: API key, password or IP allowlist](app-access-control.md)
+
 ## Start here
 
 ```bash
@@ -40,95 +54,22 @@ current value has been delivered. That is all most apps need.
 
 ### Move from Doppler or 1Password
 
-Copy a project's secrets in one step, without exporting a plaintext file. The
-import runs the provider's own CLI with your login, so sign in there first
-(`doppler login`, or unlock 1Password).
-
-1. Preview what would be written. Nothing is written, and no value is shown:
-
-   ```bash
-   gregale env import doppler:shop/prd --app api --env production --dry-run
-   ```
-
-   The plan lists the keys it would create, the keys that already exist (kept
-   unless you pass `--overwrite`), and any key it cannot import, such as a
-   name with a dash. Rename those with `--prefix`, pick keys with `--only`, or
-   leave them out with `--skip-invalid`.
-
-2. Import, and restart so running instances read the values:
-
-   ```bash
-   gregale env import doppler:shop/prd --app api --env production --restart
-   ```
-
-   From 1Password, name the vault and item instead:
-   `gregale env import op://Production/api --app api --env production`.
-
-3. Check delivery:
-
-   ```bash
-   gregale env list --app api --env production
-   ```
-
-   Imported keys show `pending` until the restarted instances are running,
-   then `delivered`. See
-   [Import from another secret manager](#import-from-another-secret-manager)
-   for AWS Secrets Manager and Vault, and for importing into a project
-   environment or a secret group.
+`gregale env import` copies a project's secrets from Doppler, 1Password, AWS
+Secrets Manager or Vault in one step, without a plaintext file: preview with
+`--dry-run`, import with `--restart`, then check delivery with `env list`. See
+[Import secrets from another secret manager](secrets-import.md). To keep
+following a Doppler config after the move, [sync it](#sync-from-a-provider).
 
 ### Rotate a key safely
 
-1. Write the new value and apply it now. Read it from your shell or stdin so it
-   does not land in your shell history:
-
-   ```bash
-   printf 'STRIPE_SECRET_KEY=%s\n' "$NEW_KEY" | gregale env rotate --app api --from-stdin --restart
-   ```
-
-   The restart is a rolling replacement: new instances start with the new
-   value before the old ones are drained.
-
-2. Check that it arrived and the app is healthy:
-
-   ```bash
-   gregale env list --app api
-   ```
-
-   The key shows `delivered` and `rotated today`. A
-   [config guard](env.md#config-guard) watches the first traffic after the
-   change and reports a regression.
-
-3. If the new value breaks the app, put the previous one back and restart:
-
-   ```bash
-   gregale env rotate --undo STRIPE_SECRET_KEY --app api --restart
-   ```
-
-   Earlier values stay sealed for 30 days (at most 10 per key). After a leak,
-   once the new value works, destroy the earlier ones so nothing can bring
-   the leaked value back. The current value stays:
-
-   ```bash
-   gregale env version purge STRIPE_SECRET_KEY --app api
-   ```
-
-   This purges the app's own key. A key shared by the
-   [project environment](#project-environment-secrets) keeps its earlier
-   values apart, for up to 30 days, and cannot be purged per key yet; the
-   command warns when the app's environment also shares the key.
-
-4. Ask to be reminded next time:
-
-   ```bash
-   gregale secrets rotation set STRIPE_SECRET_KEY --every 90d --app api
-   ```
-
-   Overdue keys are marked in `env list`, named by `gregale deploy`, and can be
-   sent in a weekly digest; see [Rotation](#rotation).
-
-A key in a secret group rotates the same way with `gregale secret-group rotate
-<group> --from-stdin --restart`, which restarts every linked app still running
-the old value; `--undo` takes it back.
+Write the new value with `gregale env rotate --from-stdin --restart`, check
+that it shows `delivered`, take it back with `env rotate --undo` if it breaks
+the app, and after a leak destroy the earlier values with
+`gregale env version purge`. A key shared by the
+[project environment](#project-environment-secrets) keeps its earlier values
+apart; destroy those with `gregale environment env version purge` (the app
+command warns when the app's environment also shares the key). See
+[Rotate a secret and undo a bad rotation](secrets-rotate.md).
 
 ### Share keys across apps
 
@@ -159,40 +100,13 @@ Keep live and test credentials in separate groups (`stripe-live`,
 
 ### Local dev and CI
 
-Run a command locally with a non-production app environment's variables and
-sealed values, without writing a `.env` file:
-
-```bash
-gregale env exec --env development -- npm run dev
-```
-
-Production and protected environments are refused, and every run asks for an
-authenticator code and is recorded. It opens the app's own sealed values in
-that environment, not a project environment's shared secrets, secret-group
-values or default-scope sealed values; set those yourself if the command needs
-them. See [Run locally with an environment](env.md#run-locally-with-an-environment).
-
-In CI, fail the build when a required key is missing or a key is overdue for
-rotation:
-
-```bash
-gregale env check --app api --env production
-gregale env audit --fail-on-stale
-```
-
-`env check` compares the key names listed in `.gregale/required-secrets.json`
-(found at the project root) or passed with `--required KEY` against the app's
-own sealed secrets in that one scope, and fails on a missing or undelivered one
-([required configuration](cli-secrets.md#check-required-secret-configuration)).
-A key the app gets from a secret group, its project environment or a plain
-variable is reported missing, so list only keys sealed on the app itself. A
-key set while the app is parked stays `pending` until the next wake, so run
-`env check` after the deploy, not before it.
-`env audit --fail-on-stale` covers every app on the account and exits non-zero
-when any key is past its [rotation](#rotation) interval; run it as a separate
-scheduled job so one stale key elsewhere does not block every build. Give the
-CI token `secrets:write` and `apps:read` (which `env check` and `env audit`
-need) plus the scopes it needs to deploy, and pass values on stdin.
+`gregale env exec --env development -- npm run dev` runs a command locally
+with a non-production app environment's variables and sealed values, without
+writing a `.env` file; see
+[Run a command locally with an app's secrets](secrets-run-locally.md). In CI,
+`gregale env check` fails the build when a required key is missing or not
+delivered, and `gregale env audit --fail-on-stale` when a key is overdue for
+rotation; see [Fail CI when a required secret is missing](secrets-ci-check.md).
 
 ## Where a key's value comes from
 
@@ -489,7 +403,97 @@ prints the plan without values, and warns when it would pass the limit; `--json`
 receipt without values.
 
 An import is a one-time copy: later changes in the source are not followed. Run
-it again with `--overwrite` to pick them up.
+it again with `--overwrite` to pick them up, or keep the app in step with a
+[sync](#sync-from-a-provider).
+
+## Sync from a provider
+
+Secret sync is in preview on Hobby, Pro and Scale (2, 10 and 50 syncs). A sync
+keeps one app scope, project environment or secret group in step with a
+Doppler config or a 1Password item: values
+that change, keys that are added and keys that are removed at the provider
+follow on their own, every 5 minutes by default.
+
+Unlike an import, Gregale reads the config itself, so the sync needs a Doppler
+**service token**, which can read only that one config. Create one in Doppler
+and pipe it in; it is sealed at once and never shown again. Personal and CLI
+tokens reach every project you can see and are refused.
+
+```
+doppler configs tokens create gregale --project shop --config prd --plain \
+  | gregale env sync create doppler:shop/prd --app api --env production --dry-run
+doppler configs tokens create gregale --project shop --config prd --plain \
+  | gregale env sync create doppler:shop/prd --app api --env production
+gregale env sync list
+```
+
+`create` runs the sync once and prints what it did, and a Doppler webhook URL
+and signing secret, shown only then. Add them in Doppler under the project's
+Webhooks so a change syncs within a minute instead of on the next scheduled
+run. The webhook only tells Gregale to run the sync; Gregale still reads the
+values from Doppler's API with the service token. Lost the secret? Run
+`gregale env sync webhook <id>` for a new one; the old one stops working.
+
+A 1Password sync reads one item, `op://<vault>/<item>` (each a title or an
+ID), with a 1Password **service account** token. Give the service account
+read access to that one vault only: a token that can see any other vault is
+refused. Fields with a label and a value become keys, as with an import;
+notes are skipped. 1Password has no webhook for service accounts, so a
+1Password sync follows its schedule; `gregale env sync run <id>` applies a
+change now.
+
+```
+printf %s "$OP_SERVICE_ACCOUNT_TOKEN" \
+  | gregale env sync create op://Production/stripe --secret-group stripe-live
+```
+
+Keys the app already has are skipped and named, as with an import; `--adopt`
+takes them over (the old value stays in history). `--only` and `--prefix` work
+as they do for import.
+Each run that changes something is recorded as one config change in
+`env history`.
+
+**Synced keys change only at the provider.** `env set`, `env unset`, `env push`,
+`env import` and `rotate` refuse a synced key with `secret_key_synced`, naming
+the sync. Change the value in Doppler or 1Password, then run `gregale env sync run <id>` to
+apply it now, or stop syncing that key with
+`gregale env sync detach <id> --key KEY`; it keeps its value as an ordinary
+secret. `env list` marks each synced key with its source, such as
+`synced from doppler:<project>/<config>`.
+Deleting a sync detaches every key and keeps the values.
+
+A sync can write to a project environment's shared secrets
+(`--project-env shop/staging`) or a personal secret group
+(`--secret-group payments`) instead of an app. `project secrets set|unset` and
+`secret-group set|unset|undo` refuse a synced key the same way, and
+`project secrets list` and `secret-group get` mark it with its source. A group sync
+with `--restart-on-change` restarts each app scope the group is linked to; a
+project environment's services read new values at their next boot, so
+`--restart-on-change` is refused there, as `env import --restart` is.
+
+Changed values apply at the next cold wake, as `env set` without `--restart`
+does. Create the sync with `--restart-on-change` to restart the scope's
+workloads after a run that changed a value.
+
+A run that would remove most of the sync's keys is held, and the sync shows
+`paused_large_removal` until you apply it once with
+`gregale env sync run <id> --confirm-removals`. A run that fails, because
+the provider is down, the token was refused or the result would pass the plan's
+secret limit, writes nothing and retries with backoff up to an hour; the
+sync shows `failing` and the error code. A token refused for over an hour
+disables the sync until you give it a new one with
+`gregale env sync set-token <id>` (token on stdin).
+
+An organization's syncs live under the organization: add `--org <org>` to
+every `env sync` command. Members who can read the organization's projects
+see its syncs; members who manage its secret groups create, run and change
+them. An organization's app syncs only there.
+
+Each run that changes keys publishes `secret.sync.applied`, and a sync that
+starts failing publishes `secret.sync.failed`, to your
+[event bus](events.md#platform-events), with key names and error codes but
+never values. A synced key changed in Gregale some other way, such as by
+`env rollback`, is put back on the next run.
 
 ## Use secrets in scripts
 

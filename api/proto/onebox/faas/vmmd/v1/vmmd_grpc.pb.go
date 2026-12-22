@@ -49,6 +49,7 @@ const (
 	Vmmd_ExecuteExecutionBrokerStream_FullMethodName            = "/onebox.faas.vmmd.v1.Vmmd/ExecuteExecutionBrokerStream"
 	Vmmd_RestoreExecution_FullMethodName                        = "/onebox.faas.vmmd.v1.Vmmd/RestoreExecution"
 	Vmmd_CaptureExecutionTemplate_FullMethodName                = "/onebox.faas.vmmd.v1.Vmmd/CaptureExecutionTemplate"
+	Vmmd_DescribeExecutionBase_FullMethodName                   = "/onebox.faas.vmmd.v1.Vmmd/DescribeExecutionBase"
 	Vmmd_RunAgent_FullMethodName                                = "/onebox.faas.vmmd.v1.Vmmd/RunAgent"
 	Vmmd_CaptureAgentSnapshot_FullMethodName                    = "/onebox.faas.vmmd.v1.Vmmd/CaptureAgentSnapshot"
 	Vmmd_CaptureSandboxSnapshot_FullMethodName                  = "/onebox.faas.vmmd.v1.Vmmd/CaptureSandboxSnapshot"
@@ -63,6 +64,7 @@ const (
 	Vmmd_DeleteSandboxVolume_FullMethodName                     = "/onebox.faas.vmmd.v1.Vmmd/DeleteSandboxVolume"
 	Vmmd_PersistSandboxWorkspace_FullMethodName                 = "/onebox.faas.vmmd.v1.Vmmd/PersistSandboxWorkspace"
 	Vmmd_SaveSandboxBrowserProfile_FullMethodName               = "/onebox.faas.vmmd.v1.Vmmd/SaveSandboxBrowserProfile"
+	Vmmd_SandboxStats_FullMethodName                            = "/onebox.faas.vmmd.v1.Vmmd/SandboxStats"
 	Vmmd_WaitJobExit_FullMethodName                             = "/onebox.faas.vmmd.v1.Vmmd/WaitJobExit"
 	Vmmd_PauseAndSnapshot_FullMethodName                        = "/onebox.faas.vmmd.v1.Vmmd/PauseAndSnapshot"
 	Vmmd_WarmSnapshot_FullMethodName                            = "/onebox.faas.vmmd.v1.Vmmd/WarmSnapshot"
@@ -218,6 +220,12 @@ type VmmdClient interface {
 	RestoreExecution(ctx context.Context, in *RestoreExecutionRequest, opts ...grpc.CallOption) (*RestoreExecutionResponse, error)
 	// Captures a new platform guest before any execution stream exists.
 	CaptureExecutionTemplate(ctx context.Context, in *CaptureExecutionTemplateRequest, opts ...grpc.CallOption) (*CaptureExecutionTemplateResponse, error)
+	// DescribeExecutionBase names the runtime base this vmmd boots for a code
+	// run: the content digest of the base image it attaches and the guest-init
+	// that base embeds (ADR-171 amendment 7). Nodes on different releases boot
+	// different bases, so schedd keys this node's templates by this answer,
+	// not by the fleet-wide current base producer.
+	DescribeExecutionBase(ctx context.Context, in *DescribeExecutionBaseRequest, opts ...grpc.CallOption) (*DescribeExecutionBaseResponse, error)
 	// RunAgent boots one agent run VM (ADR-20261027090010 §6), sends it the run, and
 	// streams the run's output. The first client frame must be start; a later
 	// cancel frame asks the guest to stop the harness. The run payload reaches
@@ -286,6 +294,11 @@ type VmmdClient interface {
 	// SaveSandboxBrowserProfile saves a browser session's profile now
 	// (ADR-20261128180713 §2).
 	SaveSandboxBrowserProfile(ctx context.Context, in *SaveSandboxBrowserProfileRequest, opts ...grpc.CallOption) (*SaveSandboxBrowserProfileResponse, error)
+	// SandboxStats returns a running session VM's sampled CPU, memory and
+	// network use, and its last disk reading (ADR-20261214155209 §2). It
+	// never thaws the VM or counts as its activity. NotFound when the node
+	// runs no such session.
+	SandboxStats(ctx context.Context, in *SandboxStatsRequest, opts ...grpc.CallOption) (*SandboxStatsResponse, error)
 	// WaitJobExit waits for the guest job supervisor's terminal vsock receipt.
 	// The caller supplies the deadline on the gRPC context.
 	WaitJobExit(ctx context.Context, in *WaitJobExitRequest, opts ...grpc.CallOption) (*JobExitResponse, error)
@@ -1114,6 +1127,16 @@ func (c *vmmdClient) CaptureExecutionTemplate(ctx context.Context, in *CaptureEx
 	return out, nil
 }
 
+func (c *vmmdClient) DescribeExecutionBase(ctx context.Context, in *DescribeExecutionBaseRequest, opts ...grpc.CallOption) (*DescribeExecutionBaseResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DescribeExecutionBaseResponse)
+	err := c.cc.Invoke(ctx, Vmmd_DescribeExecutionBase_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *vmmdClient) RunAgent(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RunAgentRequest, RunAgentEvent], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &Vmmd_ServiceDesc.Streams[4], Vmmd_RunAgent_FullMethodName, cOpts...)
@@ -1269,6 +1292,16 @@ func (c *vmmdClient) SaveSandboxBrowserProfile(ctx context.Context, in *SaveSand
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SaveSandboxBrowserProfileResponse)
 	err := c.cc.Invoke(ctx, Vmmd_SaveSandboxBrowserProfile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *vmmdClient) SandboxStats(ctx context.Context, in *SandboxStatsRequest, opts ...grpc.CallOption) (*SandboxStatsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxStatsResponse)
+	err := c.cc.Invoke(ctx, Vmmd_SandboxStats_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2175,6 +2208,12 @@ type VmmdServer interface {
 	RestoreExecution(context.Context, *RestoreExecutionRequest) (*RestoreExecutionResponse, error)
 	// Captures a new platform guest before any execution stream exists.
 	CaptureExecutionTemplate(context.Context, *CaptureExecutionTemplateRequest) (*CaptureExecutionTemplateResponse, error)
+	// DescribeExecutionBase names the runtime base this vmmd boots for a code
+	// run: the content digest of the base image it attaches and the guest-init
+	// that base embeds (ADR-171 amendment 7). Nodes on different releases boot
+	// different bases, so schedd keys this node's templates by this answer,
+	// not by the fleet-wide current base producer.
+	DescribeExecutionBase(context.Context, *DescribeExecutionBaseRequest) (*DescribeExecutionBaseResponse, error)
 	// RunAgent boots one agent run VM (ADR-20261027090010 §6), sends it the run, and
 	// streams the run's output. The first client frame must be start; a later
 	// cancel frame asks the guest to stop the harness. The run payload reaches
@@ -2243,6 +2282,11 @@ type VmmdServer interface {
 	// SaveSandboxBrowserProfile saves a browser session's profile now
 	// (ADR-20261128180713 §2).
 	SaveSandboxBrowserProfile(context.Context, *SaveSandboxBrowserProfileRequest) (*SaveSandboxBrowserProfileResponse, error)
+	// SandboxStats returns a running session VM's sampled CPU, memory and
+	// network use, and its last disk reading (ADR-20261214155209 §2). It
+	// never thaws the VM or counts as its activity. NotFound when the node
+	// runs no such session.
+	SandboxStats(context.Context, *SandboxStatsRequest) (*SandboxStatsResponse, error)
 	// WaitJobExit waits for the guest job supervisor's terminal vsock receipt.
 	// The caller supplies the deadline on the gRPC context.
 	WaitJobExit(context.Context, *WaitJobExitRequest) (*JobExitResponse, error)
@@ -2872,6 +2916,9 @@ func (UnimplementedVmmdServer) RestoreExecution(context.Context, *RestoreExecuti
 func (UnimplementedVmmdServer) CaptureExecutionTemplate(context.Context, *CaptureExecutionTemplateRequest) (*CaptureExecutionTemplateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CaptureExecutionTemplate not implemented")
 }
+func (UnimplementedVmmdServer) DescribeExecutionBase(context.Context, *DescribeExecutionBaseRequest) (*DescribeExecutionBaseResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DescribeExecutionBase not implemented")
+}
 func (UnimplementedVmmdServer) RunAgent(grpc.BidiStreamingServer[RunAgentRequest, RunAgentEvent]) error {
 	return status.Error(codes.Unimplemented, "method RunAgent not implemented")
 }
@@ -2913,6 +2960,9 @@ func (UnimplementedVmmdServer) PersistSandboxWorkspace(context.Context, *Persist
 }
 func (UnimplementedVmmdServer) SaveSandboxBrowserProfile(context.Context, *SaveSandboxBrowserProfileRequest) (*SaveSandboxBrowserProfileResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SaveSandboxBrowserProfile not implemented")
+}
+func (UnimplementedVmmdServer) SandboxStats(context.Context, *SandboxStatsRequest) (*SandboxStatsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SandboxStats not implemented")
 }
 func (UnimplementedVmmdServer) WaitJobExit(context.Context, *WaitJobExitRequest) (*JobExitResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method WaitJobExit not implemented")
@@ -3580,6 +3630,24 @@ func _Vmmd_CaptureExecutionTemplate_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Vmmd_DescribeExecutionBase_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DescribeExecutionBaseRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VmmdServer).DescribeExecutionBase(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Vmmd_DescribeExecutionBase_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VmmdServer).DescribeExecutionBase(ctx, req.(*DescribeExecutionBaseRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Vmmd_RunAgent_Handler(srv interface{}, stream grpc.ServerStream) error {
 	return srv.(VmmdServer).RunAgent(&grpc.GenericServerStream[RunAgentRequest, RunAgentEvent]{ServerStream: stream})
 }
@@ -3777,6 +3845,24 @@ func _Vmmd_SaveSandboxBrowserProfile_Handler(srv interface{}, ctx context.Contex
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(VmmdServer).SaveSandboxBrowserProfile(ctx, req.(*SaveSandboxBrowserProfileRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Vmmd_SandboxStats_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SandboxStatsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VmmdServer).SandboxStats(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Vmmd_SandboxStats_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VmmdServer).SandboxStats(ctx, req.(*SandboxStatsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5139,6 +5225,10 @@ var Vmmd_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Vmmd_CaptureExecutionTemplate_Handler,
 		},
 		{
+			MethodName: "DescribeExecutionBase",
+			Handler:    _Vmmd_DescribeExecutionBase_Handler,
+		},
+		{
 			MethodName: "CaptureAgentSnapshot",
 			Handler:    _Vmmd_CaptureAgentSnapshot_Handler,
 		},
@@ -5173,6 +5263,10 @@ var Vmmd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SaveSandboxBrowserProfile",
 			Handler:    _Vmmd_SaveSandboxBrowserProfile_Handler,
+		},
+		{
+			MethodName: "SandboxStats",
+			Handler:    _Vmmd_SandboxStats_Handler,
 		},
 		{
 			MethodName: "WaitJobExit",

@@ -1,7 +1,7 @@
 """A typed review of the exact validated import inputs, before any writes."""
 
-from faas_sdk import JobInput
-from faas_sdk.preview import (
+from gregale import JobInput
+from gregale.preview import (
     JobPipeline,
     JobPipelineContext,
     PipelineError,

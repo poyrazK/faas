@@ -65,6 +65,9 @@ func cmdAdd(args []string) int {
 		PrintUsage(os.Stderr, "usage: gregale add <postgres|bucket|redis|datadog|ai|function>", "add")
 		return 1
 	}
+	if args[0] == "search" && searchCLI() {
+		return cmdAddSearch(args[1:])
+	}
 	switch args[0] {
 	case "postgres":
 		return cmdAddPostgres(args[1:])
@@ -99,6 +102,7 @@ func cmdAddBucket(args []string) int {
 	public := fs.Bool("public", false, "serve objects publicly from the app host")
 	serveAt := fs.String("serve-at", "", "public mount path (required with --public)")
 	objectLock := fs.Bool("object-lock", false, "create the bucket with Object Lock; permanent, keeps every object version, and cannot be added later on some storage")
+	versioning := fs.Bool("versioning", false, "create the bucket versioned; permanent, keeps every object version, and cannot be added later on some storage")
 	permission := fs.String("permission", api.ObjectBucketPermissionReadWrite, "compute binding permission: read|write|read_write")
 	label := fs.String("label", "compute", "label for the bucket-scoped compute credential")
 	prefix := fs.String("prefix", "", "uppercase prefix for injected storage secret names")
@@ -161,9 +165,10 @@ func cmdAddBucket(args []string) int {
 		return printErr("Could not resolve object-storage bucket", err)
 	}
 	bucketCreated := false
-	// Object Lock is chosen at creation; resending the create for an
-	// existing bucket lets the server confirm it has it (ADR-20261119065000).
-	if !found || *objectLock {
+	// Object Lock and versioning are chosen at creation; resending the
+	// create for an existing bucket lets the server confirm it has them
+	// (ADR-20261119065000, ADR-20261220081023).
+	if !found || *objectLock || *versioning {
 		// add bucket always binds; on a plan without compute bindings the bind
 		// step is refused, so refuse before leaving an unattached bucket.
 		if problem := addBucketBindingUnavailable(ctx, client); problem != nil {
@@ -171,7 +176,7 @@ func cmdAddBucket(args []string) int {
 		}
 		createCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("bucket", appName, name, *scope))
 		bucket, err = client.CreateObjectBucket(createCtx, appName, api.CreateObjectBucketRequest{
-			Name: name, Scope: strings.TrimSpace(*scope), Region: strings.TrimSpace(*region), Public: *public, ServeAt: strings.TrimSpace(*serveAt), ObjectLock: *objectLock,
+			Name: name, Scope: strings.TrimSpace(*scope), Region: strings.TrimSpace(*region), Public: *public, ServeAt: strings.TrimSpace(*serveAt), ObjectLock: *objectLock, Versioning: *versioning,
 		})
 		if err != nil {
 			return printErr("Could not create object-storage bucket", err)
@@ -232,6 +237,9 @@ func cmdAddBucket(args []string) int {
 	_, _ = fmt.Fprintf(osStdout, "Attached %s to app %s in %s as %s (%s).\n", bucket.Name, appName, bucket.Scope, bindingPrefix, *permission)
 	if binding.Keyless {
 		printKeylessBindingNote(bindingPrefix, binding.AWSSDKDefaults)
+	} else if bindingCreated && !discoveryCapabilityViewContext(ctx).hides(api.ObjectStorageKeylessCapability) {
+		// Only an account that can bind keyless hears about it (ADR-20261208152756 amendment 2).
+		_, _ = fmt.Fprintf(osStdout, "Tip: --keyless binds without a stored key; switch this one with `gregale app binding object-storage convert %s %s %s`.\n", appName, bucket.Name, binding.ID)
 	}
 	if bindingCreated {
 		// Like a secret change, a new binding is boot environment: running

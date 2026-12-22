@@ -60,7 +60,7 @@ func (s *Service) ownerEmailPage(ctx context.Context, acct state.Account, app st
 	return page, err
 }
 func (s *Service) ownerEmailReady() bool {
-	return s.Enabled && s.EmailTransport != nil && s.EmailOpen != nil && (s.EmailReady == nil || s.EmailReady())
+	return s.On() && s.EmailTransport != nil && s.EmailOpen != nil && (s.EmailReady == nil || s.EmailReady())
 }
 func (s *Service) EmailDeliveries(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	_, app, ok := s.owned(w, r, acct)

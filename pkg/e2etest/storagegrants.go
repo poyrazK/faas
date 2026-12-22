@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -60,6 +61,10 @@ type storageGrants struct {
 	computeEnv []string
 	// secretd's process; teardown reads its output for refusals.
 	secretd *exec.Cmd
+	// computeSchedd is a compute-only schedd holding no store key, as on
+	// a granted compute node; teardown checks it reached the store through
+	// secretd and stayed up.
+	computeSchedd *exec.Cmd
 	// Endpoint, AccessKey and SecretKey reach MinIO directly.
 	Endpoint, AccessKey, SecretKey string
 }
@@ -231,6 +236,105 @@ func (h *Harness) checkStorageGrants(t *testing.T) {
 		t.Errorf("e2etest: storage grants were on but secretd issued none: the compute daemons did not use them")
 	}
 	t.Logf("e2etest: storage grants: %d grant requests, %d objects", grants, objects)
+}
+
+// grantedComputeScheddNode is the compute_nodes row the compute-only schedd
+// owns. The row is draining, so it takes no placements and the single-box
+// schedd keeps serving every app; the compute schedd still boots its whole
+// store on grants, as on a compute node after slice 5.
+const grantedComputeScheddNode = "grants-compute-schedd"
+
+// startGrantedComputeSchedd runs a compute-only schedd beside the harness
+// with the compute daemons' environment: no store key, deletes deferred,
+// every object through secretd (ADR-20261117190000).
+func (h *Harness) startGrantedComputeSchedd(t *testing.T, bin, tmp, dbURL, signPub string) {
+	t.Helper()
+	dir := filepath.Join(tmp, "compute-schedd")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("e2etest: compute schedd dir: %v", err)
+	}
+	sock := filepath.Join(h.SockDir, "schedd-compute.sock")
+	// Nothing listens on this vmmd socket: the node has no VMs, and the
+	// harness vmmd belongs to default-local.
+	vmmdSock := filepath.Join(h.SockDir, "vmmd-compute-absent.sock")
+	if _, err := h.Pool.Exec(context.Background(), `INSERT INTO compute_nodes
+		(name, target_url, schedd_target_url, gateway_target_url, lifecycle,
+		 mem_mb, max_concurrency, admission_ceiling_mb, vpcpus, vcpu_budget)
+		VALUES ($1, $2, $3, NULL, 'draining'::compute_node_lifecycle, 8192, 16, 256, 4, 160)
+		ON CONFLICT (name) DO NOTHING`,
+		// NULL gateway_target_url: the node takes no public ingress.
+		grantedComputeScheddNode, "unix://"+vmmdSock, "unix://"+sock); err != nil {
+		t.Fatalf("e2etest: insert %s: %v", grantedComputeScheddNode, err)
+	}
+	cfgPath := filepath.Join(dir, "schedd.toml")
+	cfg := fmt.Sprintf("socket_path = %q\nowner_user = %q\nvmmd_socket = %q\nmetrics_addr = %q\nnode_name = %q\nrole = %q\n",
+		sock, "root", vmmdSock, freeTCPAddr(t), grantedComputeScheddNode, "compute-only")
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatalf("e2etest: write compute schedd.toml: %v", err)
+	}
+	env := append(testEnvCommon(dbURL), h.grants.computeEnv...)
+	env = append(env, "FAAS_SCHEDD_CONFIG="+cfgPath, "FAAS_SIGN_PUB="+signPub)
+	cmd := startProc(t, bin, "schedd", env)
+	// Kept out of h.procs: KillSchedd and RestartSchedd act on the first
+	// process named schedd there, so the commit tests' restarts killed this
+	// one and left two control-plane schedds running. Registered here, early
+	// in Start, this cleanup runs after h.stop and checkGrantedComputeSchedd.
+	h.grants.computeSchedd = cmd
+	t.Cleanup(func() { stopGrantedComputeSchedd(cmd) })
+	waitUnix(t, sock, time.Minute)
+	t.Logf("e2etest: storage grants: compute-only schedd up on %s with no store key", grantedComputeScheddNode)
+}
+
+// stopGrantedComputeSchedd terminates the compute-only schedd and reaps it,
+// killing it if it does not exit within ten seconds.
+func stopGrantedComputeSchedd(cmd *exec.Cmd) {
+	if cmd.Process == nil {
+		return
+	}
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		_ = cmd.Process.Kill()
+		<-done
+	}
+}
+
+// checkGrantedComputeSchedd fails the test unless the compute-only schedd
+// is still running and reached the store through secretd grants.
+func (h *Harness) checkGrantedComputeSchedd(t *testing.T) {
+	t.Helper()
+	cmd := h.grants.computeSchedd
+	if cmd == nil {
+		return
+	}
+	out := ""
+	if buf, ok := cmd.Stdout.(*safeBuffer); ok {
+		out = buf.String()
+	}
+	if cmd.Process == nil || daemonProcessExited(cmd.Process) {
+		t.Errorf("e2etest: the compute-only schedd on grants exited during the run; its log:\n%s", tailLines(out, 40))
+		return
+	}
+	for _, want := range []string{
+		"schedd: shared store reached through secretd grants",
+		"schedd: shared-store deletes deferred to the control plane",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("e2etest: the compute-only schedd never logged %q; its log:\n%s", want, tailLines(out, 40))
+		}
+	}
+}
+
+// tailLines returns the last n lines of s.
+func tailLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
 }
 
 var secretdBuild struct {

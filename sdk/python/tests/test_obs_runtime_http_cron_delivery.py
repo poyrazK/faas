@@ -1,6 +1,6 @@
 import pytest
 
-from faas_sdk.preview.models import ObsRuntimeHTTPCronDelivery, ObsRuntimeBuilds
+from gregale.preview.models import ObsRuntimeHTTPCronDelivery, ObsRuntimeBuilds
 
 NAMES = ("success", "retry", "app_error", "failed", "dead_letter")
 DIMENSIONS = tuple({"outcome": outcome} for outcome in NAMES)

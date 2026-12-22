@@ -1,6 +1,6 @@
 import pytest
 
-from faas_sdk.preview.models import ObsRuntimeBuilds, ObsRuntimeSnapshotPrimeHealth
+from gregale.preview.models import ObsRuntimeBuilds, ObsRuntimeSnapshotPrimeHealth
 
 
 @pytest.mark.parametrize("job", ["schedd", "schedd-compute"])

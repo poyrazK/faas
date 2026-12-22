@@ -25,8 +25,12 @@ func TestSandboxKeyScopes(t *testing.T) {
 		}
 		return plaintext
 	}
+	admin := keyWith("protection-admin", api.ScopeAdmin)
+	const protection = "/v1/sandbox-job-definitions/ci/protection"
 	writer := keyWith("sandbox-writer", api.ScopeSandboxesWrite)
 	reader := keyWith("sandbox-reader", api.ScopeSandboxesRead)
+	deployer := keyWith("sandbox-deployer", api.ScopeDeployWrite)
+	const daily = "/v1/sandbox-pipelines/apps/00000000-0000-4000-8000-0000000000dd/daily-usage"
 	const sandbox = "/v1/sandboxes/00000000-0000-4000-8000-0000000000bb"
 	for _, tc := range []struct {
 		key, method, path string
@@ -41,6 +45,56 @@ func TestSandboxKeyScopes(t *testing.T) {
 		{writer, http.MethodDelete, "/v1/browser-profiles/work", true},
 		{writer, http.MethodPost, "/v1/sandbox-egress-proxies", true},
 		{writer, http.MethodPost, "/v1/sandbox-jobs", true},
+		{writer, http.MethodPost, "/v1/sandbox-pipelines/check", true},
+		{reader, http.MethodPost, "/v1/sandbox-pipelines/check", false},
+		{reader, http.MethodGet, daily, true},
+		{reader, http.MethodGet, "/v1/sandbox-storage/insights", true},
+		{reader, http.MethodPost, "/v1/sandbox-storage/cleanup-preview", true},
+		{reader, http.MethodPut, "/v1/sandbox-storage/cache-policy", false},
+		{reader, http.MethodDelete, "/v1/sandbox-storage/cache-policy", false},
+		{writer, http.MethodPut, "/v1/sandbox-storage/cache-policy", true},
+		{writer, http.MethodDelete, "/v1/sandbox-storage/cache-policy", true},
+		{reader, http.MethodPut, daily, false},
+		{writer, http.MethodDelete, daily, false},
+		{writer, http.MethodPut, daily, false},
+		{deployer, http.MethodPut, daily, true},
+		{deployer, http.MethodDelete, daily, true},
+		{reader, http.MethodGet, protection, true},
+		{reader, http.MethodPut, protection, false},
+		{reader, http.MethodDelete, protection, false},
+		{writer, http.MethodGet, protection, true},
+		{writer, http.MethodPut, protection, false},
+		{writer, http.MethodDelete, protection, false},
+		{deployer, http.MethodPut, protection, false},
+		{deployer, http.MethodDelete, protection, false},
+		{admin, http.MethodPut, protection, true},
+		{admin, http.MethodDelete, protection, true},
+		{writer, http.MethodPut, "/v1/sandbox-job-definitions/ci", true},
+		{writer, http.MethodPut, "/v1/sandbox-job-definitions/ci/draft", true},
+		{writer, http.MethodPost, "/v1/sandbox-job-definitions/ci/preview-promotion", true},
+		{writer, http.MethodPost, "/v1/sandbox-job-definitions/ci/promote", true},
+		{writer, http.MethodPost, "/v1/sandbox-job-definitions/ci/rollback", true},
+		{writer, http.MethodPost, "/v1/sandbox-job-definitions/ci/run", true},
+		{reader, http.MethodGet, "/v1/sandbox-pipelines/00000000-0000-4000-8000-0000000000dd/insights", true},
+		{reader, http.MethodGet, "/v1/sandbox-pipelines/00000000-0000-4000-8000-0000000000dd/compare", true},
+		{reader, http.MethodPost, "/v1/sandbox-pipelines/00000000-0000-4000-8000-0000000000dd/simulate-gate", true},
+		{reader, http.MethodGet, "/v1/sandbox-jobs/00000000-0000-4000-8000-0000000000dd/insights", true},
+		{reader, http.MethodGet, "/v1/sandbox-job-definitions/ci", true},
+		{reader, http.MethodGet, "/v1/sandbox-job-definitions/ci/history", true},
+		{writer, http.MethodGet, "/v1/sandbox-job-definitions/ci/history", true},
+		{reader, http.MethodGet, "/v1/sandbox-job-definitions/ci/reliability", true},
+		{reader, http.MethodGet, "/v1/sandbox-job-definitions/ci/compare", true},
+		{reader, http.MethodPost, "/v1/sandbox-job-definitions/ci/evaluate-gate", true},
+		{reader, http.MethodPost, "/v1/sandbox-job-definitions/ci/simulate-test-gate", true},
+		{reader, http.MethodPost, "/v1/sandbox-job-definitions/ci/simulate-retries", true},
+		{reader, http.MethodPost, "/v1/sandbox-job-definitions/ci/simulate-timeouts", true},
+		{reader, http.MethodPut, "/v1/sandbox-job-definitions/ci", false},
+		{reader, http.MethodPut, "/v1/sandbox-job-definitions/ci/draft", false},
+		{reader, http.MethodPost, "/v1/sandbox-job-definitions/ci/preview-promotion", false},
+		{reader, http.MethodPost, "/v1/sandbox-job-definitions/ci/promote", false},
+		{reader, http.MethodPost, "/v1/sandbox-job-definitions/ci/rollback", false},
+		{reader, http.MethodPost, "/v1/sandbox-job-definitions/ci/check", false},
+		{reader, http.MethodPost, "/v1/sandbox-job-definitions/ci/run", false},
 		{writer, http.MethodPost, "/v1/sandbox-jobs/00000000-0000-4000-8000-0000000000dd/cancel", true},
 		{writer, http.MethodPost, sandbox + "/checkout", true},
 		{writer, http.MethodPut, "/v1/sandbox-job-secrets/web/production/TOKEN", false},
@@ -56,6 +110,17 @@ func TestSandboxKeyScopes(t *testing.T) {
 		{reader, http.MethodPost, "/v1/sandbox-jobs", false},
 		{reader, http.MethodPost, "/v1/sandboxes", false},
 		{reader, http.MethodGet, sandbox, false},
+		// ADR-20261209094558: checkpoints and named volumes.
+		{writer, http.MethodPost, sandbox + "/checkpoints", true},
+		{writer, http.MethodPost, "/v1/sandbox-checkpoints/00000000-0000-4000-8000-0000000000ee/start", true},
+		{writer, http.MethodPost, "/v1/sandbox-volumes", true},
+		{writer, http.MethodPost, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/versions", true},
+		{reader, http.MethodGet, "/v1/sandbox-checkpoints", true},
+		{reader, http.MethodGet, "/v1/sandbox-volumes", true},
+		{reader, http.MethodGet, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/versions", true},
+		{reader, http.MethodPost, sandbox + "/checkpoints", false},
+		{reader, http.MethodPost, "/v1/sandbox-volumes", false},
+		{reader, http.MethodDelete, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff", false},
 	} {
 		r := e.do(t, tc.method, tc.path, nil, map[string]string{"Authorization": "Bearer " + tc.key})
 		refused := r.Code == http.StatusForbidden && strings.Contains(strings.ToLower(r.Body.String()), "scope")

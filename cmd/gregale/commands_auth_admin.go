@@ -32,7 +32,7 @@ const authAdminKeyPrefix = "AUTH_ADMIN_KEY_"
 
 // authAdminKeyScopes are the scopes an Auth admin key may hold (the
 // template's adminScopes), besides "all".
-var authAdminKeyScopes = []string{"users:read", "users:write", "impersonate", "sso", "oauth-clients", "service-accounts", "emails"}
+var authAdminKeyScopes = []string{"users:read", "users:write", "impersonate", "sso", "oauth-clients", "service-accounts", "emails", "members:notify"}
 
 const authAdminKeyUsage = "usage: gregale auth admin-key <create|list|revoke> NAME [ID] [--scopes all|SCOPES] [--expires-in DAYS | --no-expiry]"
 

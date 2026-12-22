@@ -121,6 +121,12 @@ const (
 const (
 	livenessLoadGrace        = 30 * time.Second
 	livenessRecentRequestAge = 30 * time.Second
+	// livenessMemoryEvidenceAge bounds how old the guest's memory-pressure
+	// report may be when it relabels a load-correlated miss as the app's own
+	// (fcvm.LivenessReasonMemoryStarved). The guest reports once per episode,
+	// so a VM that starved at boot is still starved minutes later; the bound
+	// keeps an old, recovered episode from blaming a later host-side miss.
+	livenessMemoryEvidenceAge = 3 * time.Minute
 )
 
 // livenessActivityReader is the small part of vmmd's request activity cache
@@ -177,9 +183,18 @@ type livenessProbeLoop struct {
 	// processAliveFn corroborates transport failures. When the Firecracker
 	// process is gone, the failure is a confirmed VM crash and remains eligible
 	// for the restart circuit breaker even if request activity was present.
-	processAliveFn   func(instanceID string) bool
+	processAliveFn func(instanceID string) bool
+	// memoryStarvedFn returns the guest's memory-pressure report at or
+	// after since (Manager.MemoryStarvedSince). With such a report a
+	// load-correlated miss is the app running out of memory, not the host.
+	// nil keeps the infrastructure classification.
+	memoryStarvedFn  func(instanceID string, since time.Time) (availableMB, totalMB int, ok bool)
 	loadGraceStarted time.Time
 	loadGraceUsed    bool
+	// memoryAvailableMB/memoryTotalMB are the guest report behind a
+	// memory-starved reason, for the failure log line.
+	memoryAvailableMB int
+	memoryTotalMB     int
 }
 
 // runLivenessProbeLoop is the entry point. Blocks until ctx is
@@ -345,11 +360,14 @@ func (l *livenessProbeLoop) runOne(ctx context.Context, timeoutMs int) bool {
 			// into the relay so the schedd side audit
 			// event names the cluster correctly.
 			reason := classifyLivenessFailureReason(outcome)
-			l.log.Warn("liveness: reporting failure",
-				"instance", l.instance, "deployment_id", l.deploymentID,
+			attrs := []any{"instance", l.instance, "deployment_id", l.deploymentID,
 				"reason", reason, "consecutive", l.count,
 				"path", l.cfg.Path, "grpc", l.cfg.GRPC, "port", l.cfg.Port,
-				"unpromised_path", l.cfg.UnpromisedPath, "last_status", l.lastStatus)
+				"unpromised_path", l.cfg.UnpromisedPath, "last_status", l.lastStatus}
+			if reason == fcvm.LivenessReasonMemoryStarved {
+				attrs = append(attrs, "guest_available_mb", l.memoryAvailableMB, "guest_total_mb", l.memoryTotalMB)
+			}
+			l.log.Warn("liveness: reporting failure", attrs...)
 			l.mgr.ReportLivenessFailed(ctx, l.instance, reason)
 			// Exit the loop — schedd's Engine.DestroyForLivenessFailure
 			// will Park / destroy the instance, and the
@@ -370,7 +388,9 @@ func (l *livenessProbeLoop) runOne(ctx context.Context, timeoutMs int) bool {
 // The first load-correlated miss starts a finite grace window. While inside
 // that window the failure streak is suppressed. Once the window is consumed,
 // a still-busy VM is recovered with an infrastructure reason; if Firecracker
-// has also exited, the process-exited reason preserves the crash-loop breaker.
+// has also exited, the process-exited reason preserves the crash-loop breaker,
+// and if the guest reported memory pressure, the memory-starved reason does:
+// the requests in flight are not the cause, the app's lack of memory is.
 func (l *livenessProbeLoop) transportFailureReason(outcome string, now time.Time) (deferFailure bool, reason string) {
 	if !isTransportLivenessOutcome(outcome) {
 		l.loadGraceStarted = time.Time{}
@@ -398,6 +418,12 @@ func (l *livenessProbeLoop) transportFailureReason(outcome string, now time.Time
 	if l.processAliveFn != nil && !l.processAliveFn(l.instance) {
 		return false, fcvm.LivenessReasonProcessExited
 	}
+	if l.memoryStarvedFn != nil {
+		if availableMB, totalMB, starved := l.memoryStarvedFn(l.instance, now.Add(-livenessMemoryEvidenceAge)); starved {
+			l.memoryAvailableMB, l.memoryTotalMB = availableMB, totalMB
+			return false, fcvm.LivenessReasonMemoryStarved
+		}
+	}
 	return false, fcvm.LivenessReasonInfrastructure
 }
 
@@ -419,6 +445,8 @@ func classifyLivenessFailureReason(outcome string) string {
 		return fcvm.LivenessReasonInfrastructure
 	case fcvm.LivenessReasonProcessExited:
 		return fcvm.LivenessReasonProcessExited
+	case fcvm.LivenessReasonMemoryStarved:
+		return fcvm.LivenessReasonMemoryStarved
 	default:
 		return classifyLivenessOutcome(outcome)
 	}
@@ -680,6 +708,12 @@ func startLivenessLoopHelper(parent context.Context, mgr *fcvm.Manager, log *slo
 			}
 			err := unix.Kill(pid, 0)
 			return err == nil || err == unix.EPERM
+		},
+		memoryStarvedFn: func(instanceID string, since time.Time) (int, int, bool) {
+			if mgr == nil {
+				return 0, 0, false
+			}
+			return mgr.MemoryStarvedSince(instanceID, since)
 		},
 	}
 	loopCtx, cancel := context.WithCancel(parent)

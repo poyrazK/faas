@@ -34,7 +34,7 @@ func (f *fakeRunApprovalsAPI) serve(t *testing.T) *httptest.Server {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/agent-runs/run-1/approvals":
 			_ = json.NewEncoder(w).Encode(api.AgentRunApprovalList{Items: []api.AgentRunApproval{{
-				ID: "apr-1", RunID: "run-1", Tool: "github.merge_pull_request", State: api.AgentRunApprovalPending,
+				ID: "apr-1", RunID: "run-1", Tool: "github.merge_pull_request", Reason: api.AgentRunApprovalReasonTaint, State: api.AgentRunApprovalPending,
 				ArgumentsSummary: "merge #42 into main\x1b]52;c;evil\x07 " + strings.Repeat("x", 100), ExpiresAt: expires,
 			}}})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/agent-runs/run-1/approvals/apr-1":
@@ -76,7 +76,7 @@ func TestAgentsRunsApprovals(t *testing.T) {
 		{
 			name: "list", args: []string{"agents", "runs", "approvals", "run-1"},
 			wantMethod: http.MethodGet, wantPath: "/v1/agent-runs/run-1/approvals",
-			wantOut: []string{"ID", "TOOL", "STATE", "EXPIRES", "ARGUMENTS", "apr-1", "github.merge_pull_request", "pending", "2026-11-19T12:05:00Z", "merge #42 into main", "…"},
+			wantOut: []string{"ID", "TOOL", "REASON", "taint", "STATE", "EXPIRES", "ARGUMENTS", "apr-1", "github.merge_pull_request", "pending", "2026-11-19T12:05:00Z", "merge #42 into main", "…"},
 			notOut:  []string{"\x1b", "\x07", strings.Repeat("x", 100)},
 		},
 		{

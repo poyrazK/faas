@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ProjectEnvironmentCloneErrorDetail } from './ProjectEnvironmentCloneErrorDetail.js';
 import type { ProjectEnvironmentCloneResourceResponse } from './ProjectEnvironmentCloneResourceResponse.js';
 /**
  * Durable clone progress within one account and project, excluding private source configuration and worker credentials.
@@ -18,6 +19,7 @@ export type ProjectEnvironmentCloneOperationResponse = {
   revision: number;
   resources: Array<ProjectEnvironmentCloneResourceResponse>;
   error_code?: string;
+  error_detail?: ProjectEnvironmentCloneErrorDetail;
   created_at: string;
   updated_at: string;
 };

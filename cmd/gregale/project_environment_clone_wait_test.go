@@ -154,3 +154,25 @@ func TestProjectEnvironmentCloneWaitTimeoutFailureAndIdentity(t *testing.T) {
 		})
 	}
 }
+
+// A refused clone prints why, with the limit it hit and the docs link
+// (ADR-20261024224230 amendment 2026-12-16).
+func TestCloneStatusPrintsErrorDetail(t *testing.T) {
+	main.ResetJSONOut(t)
+	oldOut := *main.OsStdout
+	var out bytes.Buffer
+	*main.OsStdout = &out
+	t.Cleanup(func() { *main.OsStdout = oldOut })
+	op := cloneWaitFixture()
+	op.Status, op.ErrorCode = "compensated", "managed_postgres_quota_exceeded"
+	op.ErrorDetail = &api.ProjectEnvironmentCloneErrorDetail{Message: "the account reached its limit of 10 managed PostgreSQL databases", Limit: 10, Observed: 10,
+		DocsURL: "https://gregale.dev/docs/postgres#plans"}
+	if code := main.RenderProjectEnvironmentCloneOperation(op, false); code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	for _, want := range []string{"error: managed_postgres_quota_exceeded", "limit of 10 managed PostgreSQL databases", "docs: https://gregale.dev/docs/postgres#plans"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}

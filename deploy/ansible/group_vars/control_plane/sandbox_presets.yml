@@ -1,0 +1,87 @@
+# Sandbox presets that boot a platform image as an image session; apid reads
+# the digest-pinned ref and refuses the preset (sandbox_unsupported) without
+# one. Each switch renders its image into apid's zz-faas-environment.conf in
+# production only; off, the preset stays refused.
+#
+# The pins are the linux/amd64 images images.yml built, scanned and promoted
+# to :latest from main 352b9b23e0 (2026-12-14). Pin the linux/amd64 child
+# manifest, not the index, as release.yml does for agent-base. A node pulls
+# the image on a session's first start (code interpreter 192 MiB, Ubuntu
+# 349 MiB compressed). A release manifest that carries
+# release.sandbox_code_interpreter_digest or release.sandbox_ubuntu_digest
+# pins the image that release was built with, and control-plane convergence
+# renders that one instead (faas_release_sandbox_*_image); these pins are the
+# fallback for releases that carry none, and for a hand-run
+# bootstrap-control-plane, which has no release manifest: it renders these
+# pins until the next release converge. To boot another image whatever the
+# release pins, set faas_sandbox_<preset>_image_override (code_interpreter or
+# ubuntu); it wins even empty.
+
+# ADR-20261027090013 step 14: preset code-interpreter, Jupyter kernels behind
+# run_code (E2B Code Interpreter).
+faas_sandbox_code_interpreter: false
+faas_sandbox_code_interpreter_image: "ghcr.io/poyrazk/sandbox-code-interpreter@sha256:6abafc7d037b84453386a50147f00c073f1ef4635ab492fcc7e82f306a729748"
+
+# ADR-20261128180407: preset ubuntu, the glibc sandbox computer.
+faas_sandbox_ubuntu: false
+faas_sandbox_ubuntu_image: "ghcr.io/poyrazk/sandbox-ubuntu@sha256:0b1894e4f6a99fea3f5108a1a5939072dc00298cc253eed09603cb5fb3f4b90a"
+
+# ADR-20261124075005 amendment 2: preset desktop (Pro and Scale), Xfce on the
+# shared desktop base with a noVNC live view under the preview domain. Turn
+# on only after every agent-run node's imaged has staged the base
+# (imaged_sandbox_desktop_base_ref in group_vars/compute_nodes/agent_base.yml;
+# journalctl -u faas-imaged logs "imaged: a sandbox base is staged" with
+# base=desktop on each of them). On, schedd
+# places desktop sessions on the agent-run nodes only
+# (FAAS_SCHEDD_SANDBOX_BASES=desktop, FAAS_SCHEDD_SANDBOX_BASE_NODES) and apid
+# admits the preset (FAAS_SANDBOX_DESKTOP_BASE=1).
+#
+# On since 2026-12-17: both agent-run nodes (bhs-2, bhs-3) staged the desktop
+# base pinned in agent_base.yml at the 2026-12-16 converge. Sessions stay
+# behind the internal agents capability flag, released to one internal
+# account, so this reaches no customer until that flag widens.
+faas_sandbox_desktop: true
+
+# ADR-20261124075005 amendment 27, rendered only while faas_sandbox_desktop
+# is on: apid's FAAS_AGENT_DESKTOP_HELP offers a desktop agent request_help
+# (email + bound channels, the agent's input waits while a person is on the
+# live view), and FAAS_AGENT_DESKTOP_TYPE_SECRET accepts typed, site-bound
+# credentials that vmmd types without the agent seeing them. Both need the
+# desktop image with gregale-desktop request-help and type-secret, which the
+# pin in agent_base.yml (built 2026-12-14, after #8741) carries, and rc.405
+# or later on schedd, agentd, meterd and vmmd.
+#
+# Typed credentials are brokered credentials too: apid refuses any
+# credentials (sandbox_unsupported) until FAAS_SANDBOX_CREDENTIALS=1
+# (faas_sandbox_credentials in sandbox_sessions.yml, ADR-20261208174206), so
+# type_secret renders on only with it.
+faas_agent_desktop_help: true
+faas_agent_desktop_type_secret: true
+
+# ADR-20261215080439 §10: hosted computer-use runs on desktop sessions, in two
+# steps because the control-plane play converges apid before agentd.
+# faas_sandbox_desktop_run_workers turns on the workers first: agentd runs
+# the runs' tool calls on the sessions it holds and waits for a person when a
+# run asks for help (FAAS_AGENTD_SANDBOX_DESKTOP_RUNS), and outboundd asks the
+# account's Anthropic integration for each next computer-use turn
+# (FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS). Once a converge has them on,
+# faas_sandbox_desktop_runs opens the routes on apid
+# (FAAS_SANDBOX_DESKTOP_RUNS; POST/GET /v1/sandboxes/{id}/runs). All three
+# render only while faas_sandbox_desktop and faas_agent_desktop_help are on
+# (a run asks a person through request_help, which agentd sends without
+# apid, so turning help off turns runs off too), and need the desktop image
+# with help status (agent_base.yml pin, #8920) staged on the agent-run nodes.
+faas_sandbox_desktop_run_workers: true
+faas_sandbox_desktop_runs: true
+# ADR-20261215080439 amendment 1: agentd runs a run turn's consecutive
+# screen-changing actions as one desktop_steps action and answers a turn that
+# ends with an action with the screen after it
+# (FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS). Renders on only while agentd's run
+# workers are on. Model A/B (amendment 2): ~28% fewer actions, no success loss.
+faas_sandbox_desktop_run_steps: true
+
+# Hosted repair (GitHub repair proposals and promotion repair patches on paid
+# accounts), each in a 360 s Ubuntu repair sandbox (pkg/apid/sandboxes/repair.go).
+# apid's FAAS_SANDBOX_REPAIR; it needs faas_sandbox_ubuntu, which no longer
+# launches repair by itself.
+faas_sandbox_repair: false

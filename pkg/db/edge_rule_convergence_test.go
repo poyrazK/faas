@@ -40,10 +40,16 @@ func TestParseDeploymentRouteConvergencePayloads(t *testing.T) {
 	for _, raw := range []string{
 		`{"app_id":"app-1","deployment_id":"dep-2","generation":0}`,
 		`{"deployment_id":"dep-2","generation":43}`,
+		`{"app_id":"app-1","deployment_id":"dep-2","generation":43,"target_percent":10}`,
+		`{"app_id":"app-1","deployment_id":"dep-2","generation":43,"predecessor_id":"dep-1","target_percent":100}`,
 	} {
 		if _, err := ParseDeploymentRouteChangedPayload(raw); err == nil {
 			t.Fatalf("incomplete route change %s was accepted", raw)
 		}
+	}
+	restored, err := ParseDeploymentRouteChangedPayload(`{"app_id":"app-1","deployment_id":"dep-2","generation":44,"predecessor_id":"dep-1","target_percent":0}`)
+	if err != nil || restored.TargetPercent == nil || *restored.TargetPercent != 0 || restored.PredecessorID != "dep-1" {
+		t.Fatalf("restoration = %+v, %v", restored, err)
 	}
 	if _, err := ParseDeploymentRouteAckPayload(`{"generation":43}`); err == nil {
 		t.Fatal("incomplete route acknowledgement was accepted")

@@ -57,8 +57,10 @@ func validDescription(d string) *api.Problem {
 	return nil
 }
 
-// versionSpec validates a version against the account's plan.
-func versionSpec(in api.AgentVersionSpec, plan api.Plan) (agentstore.VersionSpec, *api.Problem) {
+// versionSpec validates a version against the account's plan. first is the
+// agent's first version: only it takes the presets' default policy, so a
+// later version never gains tools its seller did not name.
+func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool) (agentstore.VersionSpec, *api.Problem) {
 	harness, prob := validHarness(in.Harness)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
@@ -98,9 +100,12 @@ func versionSpec(in api.AgentVersionSpec, plan api.Plan) (agentstore.VersionSpec
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
-	policy, prob := validCapabilityPolicy(in.CapabilityPolicy, plan)
+	policy, prob := validCapabilityPolicy(in.CapabilityPolicy, plan, h.WebSearchEnabled)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
+	}
+	if first && in.CapabilityPolicy == nil && harness.Preset != "" {
+		policy = PresetDefaultPolicy(h.PresetDefaultTools)
 	}
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,
@@ -240,7 +245,8 @@ func withPresetDefaults(h agentstore.Harness) agentstore.Harness {
 
 // runRequest validates a run admission's caller-supplied fields.
 func runRequest(in api.CreateAgentRunRequest) (agentstore.Admission, *api.Problem) {
-	a := agentstore.Admission{Version: in.Version, DedupeKey: in.DedupeKey, Prompt: in.Prompt, Trigger: "api"}
+	a := agentstore.Admission{Version: in.Version, DedupeKey: in.DedupeKey, Prompt: in.Prompt, Trigger: "api",
+		InputUntrusted: in.InputUntrusted}
 	if in.Version < 0 {
 		return a, api.ErrValidation("version must be positive, or omitted for the latest")
 	}

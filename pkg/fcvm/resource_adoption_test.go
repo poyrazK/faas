@@ -248,7 +248,7 @@ func TestSandboxAdoptionRecordReopensWithUnknownSessionFields(t *testing.T) {
 	if !json.Valid(r.Adoption.Sandbox) || !strings.Contains(string(r.Adoption.Sandbox), "usage_baseline") {
 		t.Fatalf("sandbox block lost across reopen: %s", r.Adoption.Sandbox)
 	}
-	resolved, _, ok := classifyRecord(r)
+	resolved, _, ok := classifyRecord(r, false)
 	if !ok || resolved != AdoptionResolvedKilled {
 		t.Fatalf("classifyRecord(sandbox) = %q, %v; want killed", resolved, ok)
 	}
@@ -380,6 +380,13 @@ func TestAdoptionExeIdentityRefusesAReusedPID(t *testing.T) {
 	gone.PID = adoptionTestPID + 1
 	if _, err := adoptionExeIdentity(f.proc, gone); !errors.Is(err, errAdoptionRecordStale) {
 		t.Fatalf("exited pid: %v", err)
+	}
+	// An exited, unreaped guest keeps /proc/<pid>/stat and loses its exe.
+	if err := os.Remove(filepath.Join(f.proc, fmt.Sprint(adoptionTestPID), "exe")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adoptionExeIdentity(f.proc, f.process); !errors.Is(err, errAdoptionRecordStale) {
+		t.Fatalf("unreaped exited pid: %v", err)
 	}
 }
 

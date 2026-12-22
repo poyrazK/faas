@@ -210,13 +210,43 @@ class CoverageTests(unittest.TestCase):
         self.write("warm-oom-executor-checks", "github.com/onebox-faas/faas/guest/executor", [])
         with self.assertRaises(ValueError): gate.warm_oom_verdict(self.host, self.root, exits)
 
+    UNIT_LINE = [{"Package": gate.SOURCE, "Action": "output", "Test": "TestSourceTemplateClonesMetal",
+                  "Output": gate.VMMD_UNIT_EVIDENCE + "0a1b2c3d.service with faas-vmmd.service's sandbox\n"}]
+
+    def write_unit_sandbox(self, drop=None, extra=()):
+        events = []
+        for package, tests in gate.UNIT_SANDBOX_CHECKS.items():
+            name = "github.com/onebox-faas/faas/" + package
+            events += [{"Package": name, "Action": action, "Test": test} for test in tests if test != drop for action in ("run", "pass")]
+            events.append({"Package": name, "Action": "pass"})
+        events += list(extra)
+        (self.root / "template-unit-sandbox-checks.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
+
     def template_inputs(self):
         warm, _ = self.warm_inputs()
         cases = warm + ["TestSourceTemplateClonesMetal"] + ["TestSourceTemplateClonesMetal/" + case for case in gate.TEMPLATE_CLONE_CASES]
-        self.write("template-clones", gate.SOURCE, cases)
+        self.write("template-clones", gate.SOURCE, cases, self.UNIT_LINE)
         for name, (package, tests) in gate.TEMPLATE_AUXILIARY.items():
             self.write(name, "github.com/onebox-faas/faas/" + package, tests)
+        self.write_unit_sandbox()
         return cases, {"template_clones": 0, "leakcheck_before": 0, "leakcheck_after": 0}
+
+    def test_template_clones_requires_vmmd_under_the_unit(self):
+        cases, exits = self.template_inputs()
+        self.assertTrue(gate.template_clone_verdict(self.host, self.root, exits)["vmmd_unit_sandbox"])
+        self.write("template-clones", gate.SOURCE, cases)
+        with self.assertRaisesRegex(ValueError, "sandbox"): gate.template_clone_verdict(self.host, self.root, exits)
+
+    def test_template_clones_requires_every_unit_sandbox_check(self):
+        _, exits = self.template_inputs()
+        result = gate.template_clone_verdict(self.host, self.root, exits)
+        self.assertEqual(result["unit_sandbox_tests"]["pkg/storage"], ["TestExclusiveStorageUnderVMMDUnit"])
+        self.write_unit_sandbox(drop="TestWalkUnderVMMDUnit")
+        with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, exits)
+        self.write_unit_sandbox(extra=[{"Package": "github.com/onebox-faas/faas/pkg/fcvm", "Action": "skip", "Test": "TestNativeSnapshotPublicationUnderVMMDUnit"}])
+        with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, exits)
+        self.write_unit_sandbox(extra=[{"Package": "github.com/onebox-faas/faas/pkg/other", "Action": "pass"}])
+        with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, exits)
 
     def test_template_clones_complete_is_functional_only(self):
         _, exits = self.template_inputs()
@@ -242,6 +272,23 @@ class CoverageTests(unittest.TestCase):
         self.write("template-clones", gate.SOURCE, cases, [{"Package": gate.SOURCE, "Action": "skip", "Test": cases[-1]}])
         with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, exits)
 
+
+    def test_release_template_clones_requires_every_runtime_base(self):
+        cases, exits = self.template_inputs()
+        runtime = ["TestSourceRuntimeBasesMetal"] + ["TestSourceRuntimeBasesMetal/" + c for c in gate.RUNTIME_BASE_CASES]
+        shapes = ["TestSourceDefaultShapeTemplatesMetal"] + ["TestSourceDefaultShapeTemplatesMetal/" + c for c in gate.DEFAULT_SHAPE_TEMPLATE_CASES]
+        self.write("template-clones", gate.SOURCE, cases + runtime + shapes, self.UNIT_LINE)
+        exits = dict(exits, runtime_bases=0)
+        result = gate.template_clone_verdict(self.host, self.root, exits)
+        self.assertTrue(result["release_binaries"])
+        self.assertIn("TestSourceRuntimeBasesMetal/python312_cold_boot", result["runtime_base_tests"])
+        self.assertIn("TestSourceDefaultShapeTemplatesMetal/python312_default_run_restores", result["default_shape_template_tests"])
+        with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, dict(exits, runtime_bases=1))
+        self.write("template-clones", gate.SOURCE, cases + runtime[:-2] + shapes, self.UNIT_LINE)
+        with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, exits)
+        # A release whose default-shape templates did not all restore fails.
+        self.write("template-clones", gate.SOURCE, cases + runtime + shapes[:-3], self.UNIT_LINE)
+        with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, exits)
 
     def native_inputs(self):
         cases, _ = self.template_inputs()
@@ -285,6 +332,53 @@ class CoverageTests(unittest.TestCase):
         for key in exits:
             failed = dict(exits); failed[key] = 1
             with self.subTest(key=key), self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, failed)
+
+    def split_inputs(self):
+        cases, exits = self.native_inputs()
+        checkpoints = {"TestSourceNativeRecoveryMetal/" + c for c in gate.CHECKPOINT_CASES}
+        release = [c for c in cases if c not in checkpoints]
+        self.write("template-clones", gate.SOURCE, release,
+                   [{"Package": gate.SOURCE, "Action": "output", "Output": "recovery=native_process_recovery_owner_v3\n"} for _ in range(3)]
+                   + [{"Package": gate.SOURCE, "Action": "skip", "Test": c} for c in sorted(checkpoints)])
+        native = ["TestSourceNativeRecoveryMetal"] + ["TestSourceNativeRecoveryMetal/" + c for c in gate.NATIVE_RECOVERY_CASES]
+        self.write("fault-injection", gate.SOURCE, native,
+                   [{"Package": gate.SOURCE, "Action": "output", "Output": "recovery=native_process_recovery_owner_v3\n"}])
+        return release, native, dict(exits, fault_injection=0)
+
+    def test_split_release_run_skips_only_checkpoints(self):
+        _, _, exits = self.split_inputs()
+        result = gate.native_recovery_verdict(self.host, self.root, exits)
+        self.assertTrue(result["release_binaries"])
+        self.assertIn("TestSourceNativeRecoveryMetal/crash_after_pause", result["fault_injection_tests"])
+        self.assertFalse(result["runtime_release_eligibility"])
+
+    def test_split_requires_fault_exit_and_full_fault_coverage(self):
+        _, native, exits = self.split_inputs()
+        with self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, dict(exits, fault_injection=1))
+        missing = dict(exits); del missing["fault_injection"]
+        with self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, missing)
+        self.write("fault-injection", gate.SOURCE, native[:-1],
+                   [{"Package": gate.SOURCE, "Action": "output", "Output": "recovery=native_process_recovery_owner_v3\n"}])
+        with self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, exits)
+        self.write("fault-injection", gate.SOURCE, native)
+        with self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, exits)
+
+    def test_split_refuses_legacy_profile_in_fault_pass(self):
+        _, native, exits = self.split_inputs()
+        self.write("fault-injection", gate.SOURCE, native,
+                   [{"Package": gate.SOURCE, "Action": "output", "Output": out + "\n"} for out in ("recovery=native_process_recovery_owner_v3", "recovery=journal_adoption_v7")])
+        with self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, exits)
+
+    def test_split_refuses_skipping_a_release_scenario(self):
+        release, _, exits = self.split_inputs()
+        with (self.root / "template-clones.jsonl").open("a") as stream:
+            stream.write(json.dumps({"Package": gate.SOURCE, "Action": "skip", "Test": "TestSourceNativeRecoveryMetal/vmmd_restart_never_reexecutes_running_work"}) + "\n")
+        with self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, exits)
+
+    def test_checkpoint_skip_refused_without_fault_pass(self):
+        _, _, exits = self.split_inputs()
+        (self.root / "fault-injection.jsonl").unlink()
+        with self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, exits)
 
 
 if __name__ == "__main__":

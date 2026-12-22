@@ -30,6 +30,9 @@ func (h *Handler) RunJobs(ctx context.Context) {
 	if h.Jobs == nil || h.JobClient == nil || h.JobAccount == nil || h.Store == nil {
 		return
 	}
+	if h.JobPipelines && h.JobWorkflowEvents != nil {
+		go h.runWorkflowStages(ctx)
+	}
 	for range 3 {
 		go h.runJobLoop(ctx, h.Jobs.ClaimSandboxJob, false)
 	}
@@ -77,6 +80,12 @@ func (h *Handler) processJob(ctx context.Context, claim func(context.Context) (a
 		return err
 	}
 	job.Progress.Timeline = slices.Clone(job.Progress.Timeline)
+	job.Progress.Steps = slices.Clone(job.Progress.Steps)
+	if step := currentJobStep(&job); step != nil {
+		step.AttemptHistory = slices.Clone(step.AttemptHistory)
+	}
+	job.Progress.Artifacts = slices.Clone(job.Progress.Artifacts)
+	job.Progress.Cache = slices.Clone(job.Progress.Cache)
 	timeout := jobStepTimeout
 	if job.State == api.SandboxJobArchiving && !job.CancelRequested {
 		timeout = api.SandboxWorkspacePersistTimeout()
@@ -90,13 +99,19 @@ func (h *Handler) processJob(ctx context.Context, claim func(context.Context) (a
 	saveCtx, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
 	if err == nil {
-		err = h.Jobs.SaveSandboxJob(saveCtx, job, jobStepDelay, true)
+		delay := jobStepDelay
+		if wait := pendingJobRetry(&job, h.now()); wait > 0 {
+			// The store schedules in whole seconds. Round up so that the
+			// worker releases the lease for the entire remaining delay.
+			delay = (wait + time.Second - 1) / time.Second * time.Second
+		}
+		err = h.Jobs.SaveSandboxJob(saveCtx, job, delay, true)
 	}
 	if errors.Is(err, agentstore.ErrSandboxJobLeaseLost) {
 		// Release the checkpoint for teardown and discard any archive this
 		// lease completed if cancellation won.
 		archiveID := job.Progress.ArchiveAttemptSnapshotID
-		if job.Progress.Archive != nil {
+		if archiveID == "" && job.Progress.Archive != nil {
 			archiveID = job.Progress.Archive.SnapshotID
 		}
 		return h.Jobs.ReleaseSandboxJob(saveCtx, job.ID, job.Lease, archiveID)
@@ -107,6 +122,9 @@ func (h *Handler) processJob(ctx context.Context, claim func(context.Context) (a
 func (h *Handler) stepJob(ctx context.Context, job *agentstore.SandboxJob) error {
 	if job.State == api.SandboxJobQueued && len(job.Progress.Timeline) == 0 {
 		started := job.CreatedAt
+		if q := job.Progress.Queue; q != nil && q.EndedAt != nil {
+			started = *q.EndedAt
+		}
 		if started.IsZero() {
 			started = h.now()
 		}
@@ -119,7 +137,14 @@ func (h *Handler) stepJob(ctx context.Context, job *agentstore.SandboxJob) error
 		h.finishJob(job, api.SandboxJobCancelled, nil)
 		return nil
 	}
+	if pendingJobRetry(job, h.now()) > 0 {
+		return nil
+	}
 	if job.State == api.SandboxJobSavingArchive {
+		if job.Progress.CacheAttempt > 0 {
+			h.recoverJobCache(ctx, job)
+			return nil
+		}
 		return h.reconcileJobArchive(ctx, job)
 	}
 	if job.State == api.SandboxJobStarting {
@@ -128,6 +153,11 @@ func (h *Handler) stepJob(ctx context.Context, job *agentstore.SandboxJob) error
 	}
 	sb, err := h.Store.Sandbox(ctx, job.AccountID, job.SandboxID)
 	if errors.Is(err, agentstore.ErrNotFound) || err == nil && (agentstore.SandboxTerminal(sb.State) || sb.CloseRequestedAt != nil) {
+		if savingOnlyCache(job) {
+			// Required work completed before this optional cache fill.
+			h.finishJob(job, api.SandboxJobSucceeded, nil)
+			return nil
+		}
 		problem := api.ErrCapacity("the sandbox ended before the job completed")
 		if err == nil {
 			job.Progress.Failure = sandboxJobSessionFailure(job, sb.OutcomeCode, sb.OutcomeMessage)
@@ -164,10 +194,27 @@ func (h *Handler) stepJob(ctx context.Context, job *agentstore.SandboxJob) error
 		startJobPhase(job, api.SandboxJobPhasePreparingSource, now)
 		return h.checkoutJob(ctx, job, acct)
 	case api.SandboxJobReady:
+		if len(job.Request.Cache) > 0 && h.restoreJobCache(ctx, job, h.view(acct, sb, true).Token) {
+			return nil
+		}
+		if len(job.Request.PreviousOutputs) > 0 && !job.Progress.InputsPrepared {
+			data, err := json.Marshal(job.Request.PreviousOutputs)
+			if err == nil {
+				_, err = h.JobClient.WriteSandboxFile(ctx, job.SandboxID, h.view(acct, sb, true).Token, path.Join(sandboxJobWorkdir(job), ".gregale-inputs.json"), data, false)
+			}
+			if err != nil {
+				h.finishJob(job, api.SandboxJobFailed, api.ErrCapacity("could not prepare sandbox workflow inputs"))
+				return nil //nolint:nilerr // The job is finished as failed; the worker itself succeeded.
+			}
+			job.Progress.InputsPrepared = true
+		}
 		return h.startJobCommand(ctx, job, acct, sb)
 	case api.SandboxJobRunning:
 		return h.pollJobCommand(ctx, job, h.view(acct, sb, true).Token)
 	case api.SandboxJobArchiving:
+		if savingOnlyCache(job) {
+			return h.saveJobCache(ctx, job, h.view(acct, sb, true).Token, nextCacheSave(job))
+		}
 		return h.saveJobArchive(ctx, job, h.view(acct, sb, true).Token)
 	}
 	return fmt.Errorf("unexpected sandbox job state %q", job.State)
@@ -181,6 +228,9 @@ func (h *Handler) checkoutJob(ctx context.Context, job *agentstore.SandboxJob, a
 	narrow, cancel := context.WithTimeout(ctx, api.SandboxCheckoutTimeout)
 	defer cancel()
 	checkout, prob := h.checkout(narrow, acct, job.SandboxID, job.Request.SandboxCheckoutRequest, false, "")
+	if prob == nil && job.Request.WorkflowStage != nil && checkout.CommitSHA != job.Request.Ref {
+		prob = api.ErrValidation("workflow checkout does not match the pinned commit")
+	}
 	if prob != nil {
 		h.finishJob(job, api.SandboxJobFailed, prob)
 		return nil
@@ -217,11 +267,32 @@ func (h *Handler) startJobCommand(ctx context.Context, job *agentstore.SandboxJo
 		h.finishJob(job, api.SandboxJobFailed, prob)
 		return nil
 	}
+	guard := pendingRetryBudget(job, timeout)
+	command, timeoutMS, ok := h.nextJobCommand(job, timeout)
+	if !ok {
+		return nil
+	}
+	if guard != nil {
+		timeoutMS = h.checkRetryDispatch(ctx, job, token, guard)
+		if timeoutMS == 0 {
+			return nil
+		}
+	}
 	job.Progress.Secrets = secrets
-	job.Progress.TimeoutSeconds = timeout
+	if job.Request.Definition != nil {
+		started := h.now().UTC()
+		job.Progress.AttemptStartedAt = &started
+	}
 	job.State = api.SandboxJobStarting
 	if err := h.Jobs.SaveSandboxJob(ctx, *job, 0, false); err != nil {
 		return err
+	}
+	// Persisting the starting checkpoint also consumes the shared budget.
+	if guard != nil {
+		timeoutMS = h.checkRetryDispatch(ctx, job, token, guard)
+		if timeoutMS == 0 {
+			return nil
+		}
 	}
 	body := struct {
 		Cmd            []string          `json:"cmd"`
@@ -230,7 +301,7 @@ func (h *Handler) startJobCommand(ctx context.Context, job *agentstore.SandboxJo
 		TimeoutMS      int               `json:"timeout_ms"`
 		MaxOutputBytes int               `json:"max_output_bytes"`
 		Env            map[string]string `json:"env,omitempty"`
-	}{job.Request.Command, sandboxJobWorkdir(job), true, timeout * 1000, api.SandboxTaskOutputMaxBytes, env}
+	}{command, sandboxJobWorkdir(job), true, timeoutMS, api.SandboxTaskOutputMaxBytes, env}
 	raw, err := h.JobClient.SandboxData(ctx, job.SandboxID, token, http.MethodPost, "/exec", nil, body)
 	var res sandboxproto.ExecResult
 	if err != nil || json.Unmarshal(raw, &res) != nil || res.Handle == "" {
@@ -239,6 +310,12 @@ func (h *Handler) startJobCommand(ctx context.Context, job *agentstore.SandboxJo
 	}
 	job.Progress.Handle = res.Handle
 	job.State = api.SandboxJobRunning
+	if step := currentJobStep(job); step != nil {
+		step.State = api.SandboxJobRunning
+		if attempt := latestJobAttempt(step); attempt != nil {
+			attempt.State = api.SandboxJobRunning
+		}
+	}
 	return nil
 }
 
@@ -260,24 +337,52 @@ func (h *Handler) pollJobCommand(ctx context.Context, job *agentstore.SandboxJob
 		h.finishJob(job, api.SandboxJobFailed, api.ErrCapacity("the sandbox returned an unreadable command result"))
 		return nil //nolint:nilerr // The worker saves the job failure from its updated state.
 	}
-	clipped := appendJobLogs(logs, out)
+	clipped := appendJobLogs(job, out)
 	if out.Running || (len(out.Stdout) == page || len(out.Stderr) == page) && !clipped {
 		return nil
 	}
 	// Older guests omitted zero exit codes from finished command results.
-	exitCode, _ := out.Exited()
+	exitCode, observed := out.Exited()
+	job.Progress.ExitCodeObserved = observed
 	job.Progress.ExitCode = &exitCode
 	job.Progress.Signal = out.Signal
 	outcome := jobCommandOutcome(job)
 	now := h.now()
+	if started := job.Progress.AttemptStartedAt; started != nil {
+		if outcome == api.SandboxJobFailed && (observed || out.Signal != 0) && !now.Before(*started) {
+			job.Progress.FailedAttemptMS = append(job.Progress.FailedAttemptMS, now.Sub(*started).Milliseconds())
+		}
+		job.Progress.AttemptStartedAt = nil
+	}
+	finishJobStep(job, outcome, now)
+	h.afterJobCommand(ctx, job, token, now, advanceJobSteps(job))
+	return nil
+}
+
+func (h *Handler) afterJobCommand(ctx context.Context, job *agentstore.SandboxJob, token string, now time.Time, more bool) {
+	if more {
+		// Save the completed step and release the lease before another
+		// dispatch. Only the guest cursors and command receipt start over.
+		job.Progress.Handle = ""
+		job.Progress.ExitCode, job.Progress.ExitCodeObserved, job.Progress.Signal = nil, false, 0
+		job.Progress.Logs.StdoutOffset, job.Progress.Logs.StderrOffset = 0, 0
+		job.State = api.SandboxJobReady
+		return
+	}
+	h.collectJobOutputs(ctx, job, token)
+	job.Progress.Quality = api.EvaluateSandboxJobAssertions(job.Request.Assertions, job.Progress.Outputs, job.Progress.OutputError)
+	h.collectJobJUnit(ctx, job, token)
+	h.endJobCommands(job, jobCommandOutcome(job), now)
+}
+
+func (h *Handler) endJobCommands(job *agentstore.SandboxJob, outcome string, now time.Time) {
 	finishJobPhase(job, outcome, now)
-	if job.Request.Artifact != "" {
+	if len(jobArchivePaths(job)) > 0 || nextCacheSave(job) >= 0 {
 		startJobPhase(job, api.SandboxJobPhaseSavingReport, now)
 		job.State = api.SandboxJobArchiving
 	} else {
 		h.finishJob(job, outcome, nil)
 	}
-	return nil
 }
 
 // A remote error after secret injection may contain guest-provided content.
@@ -288,8 +393,15 @@ func dispatchJobProblem(job *agentstore.SandboxJob, err error, detail string) *a
 	return jobStepProblem(err, detail)
 }
 
-func appendJobLogs(logs *api.SandboxJobLogs, out sandboxproto.ExecOutput) (clipped bool) {
-	budget := api.SandboxTaskOutputMaxBytes - len(logs.Stdout) - len(logs.Stderr)
+func appendJobLogs(job *agentstore.SandboxJob, out sandboxproto.ExecOutput) (clipped bool) {
+	logs := &job.Progress.Logs
+	limit := api.SandboxTaskOutputMaxBytes
+	step := currentJobStep(job)
+	if step != nil {
+		// Reserve a share for later steps. Unused space carries forward.
+		limit = limit * len(job.Progress.Steps) / len(job.Request.Steps)
+	}
+	budget := max(0, limit-len(logs.Stdout)-len(logs.Stderr))
 	n := min(len(out.Stdout), budget)
 	logs.Stdout = append(logs.Stdout, out.Stdout[:n]...)
 	m := min(len(out.Stderr), budget-n)
@@ -297,6 +409,16 @@ func appendJobLogs(logs *api.SandboxJobLogs, out sandboxproto.ExecOutput) (clipp
 	logs.StdoutOffset, logs.StderrOffset = out.StdoutOffset, out.StderrOffset
 	clipped = n != len(out.Stdout) || m != len(out.Stderr)
 	logs.Truncated = logs.Truncated || out.SkippedOutput || clipped
+	if step != nil {
+		step.StdoutBytes += n
+		step.StderrBytes += m
+		step.LogsTruncated = step.LogsTruncated || out.SkippedOutput || clipped
+		if attempt := latestJobAttempt(step); attempt != nil {
+			attempt.StdoutBytes += n
+			attempt.StderrBytes += m
+			attempt.LogsTruncated = attempt.LogsTruncated || out.SkippedOutput || clipped
+		}
+	}
 	return clipped
 }
 
@@ -310,7 +432,7 @@ func (h *Handler) saveJobArchive(ctx context.Context, job *agentstore.SandboxJob
 	if err := h.Jobs.SaveSandboxJob(ctx, *job, 0, false); err != nil {
 		return err
 	}
-	directory := path.Join(sandboxJobWorkdir(job), job.Request.Artifact)
+	directory := path.Join(sandboxJobWorkdir(job), jobArchivePaths(job)[len(job.Progress.Artifacts)])
 	archiveCtx, cancel := context.WithCancel(ctx)
 	renewed := make(chan error, 1)
 	go func() {
@@ -377,7 +499,7 @@ func (h *Handler) reconcileJobArchive(ctx context.Context, job *agentstore.Sandb
 
 func (h *Handler) recoverJobArchive(ctx context.Context, job *agentstore.SandboxJob) (bool, error) {
 	id := job.Progress.ArchiveAttemptSnapshotID
-	if id == "" || job.Progress.ExitCode == nil {
+	if id == "" || job.Progress.ExitCode == nil && job.Progress.Failure == nil {
 		return false, nil
 	}
 	snap, err := h.readySnapshot(ctx, job.AccountID, id)
@@ -398,6 +520,21 @@ func (h *Handler) recoverJobArchive(ctx context.Context, job *agentstore.Sandbox
 }
 
 func (h *Handler) finishJobArchive(job *agentstore.SandboxJob) {
+	paths := jobArchivePaths(job)
+	if len(job.Request.Artifacts) != 0 || job.Request.OnFailure != "" && jobCommandOutcome(job) == api.SandboxJobFailed {
+		p := &job.Progress
+		p.Artifacts = append(p.Artifacts, api.SandboxJobArtifact{Path: paths[len(p.Artifacts)], Archive: *p.Archive})
+		p.Archive = nil
+		p.Problem = nil
+		if len(p.Artifacts) < len(paths) {
+			job.State = api.SandboxJobArchiving
+			return
+		}
+	}
+	if nextCacheSave(job) >= 0 {
+		job.State = api.SandboxJobArchiving
+		return
+	}
 	finishJobPhase(job, api.SandboxJobSucceeded, h.now())
 	h.finishJob(job, jobCommandOutcome(job), nil)
 }
@@ -451,6 +588,7 @@ func sandboxJobWorkdir(job *agentstore.SandboxJob) string {
 func (h *Handler) closeJob(ctx context.Context, job *agentstore.SandboxJob) error {
 	sb, err := h.Store.CloseSandbox(ctx, job.AccountID, job.SandboxID)
 	if errors.Is(err, agentstore.ErrNotFound) || err == nil && agentstore.SandboxTerminal(sb.State) {
+		h.recordJobMemory(ctx, job)
 		finishJobPhase(job, api.SandboxJobSucceeded, h.now())
 		job.State = job.Progress.FinishState
 		return nil
@@ -459,7 +597,7 @@ func (h *Handler) closeJob(ctx context.Context, job *agentstore.SandboxJob) erro
 }
 
 func jobCommandOutcome(job *agentstore.SandboxJob) string {
-	if *job.Progress.ExitCode == 0 && job.Progress.Signal == 0 {
+	if job.Progress.ExitCode != nil && *job.Progress.ExitCode == 0 && job.Progress.Signal == 0 {
 		return api.SandboxJobSucceeded
 	}
 	return api.SandboxJobFailed
@@ -470,6 +608,8 @@ func (h *Handler) finishJob(job *agentstore.SandboxJob, state string, problem *a
 		job.Progress.Failure = sandboxJobFailure(job, problem)
 	}
 	now := h.now()
+	finishJobStep(job, state, now)
+	job.Progress.Outcome = sandboxJobTerminalOutcome(job, state)
 	finishJobPhase(job, state, now)
 	startJobPhase(job, api.SandboxJobPhaseCleanup, now)
 	job.State = api.SandboxJobClosing

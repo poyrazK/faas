@@ -1539,6 +1539,39 @@ groups:
   # Production validation artifacts are bounded to 5 GiB per host. The
   # node-exporter textfile collector provides one series per host, so the
   # instance label identifies the cleanup owner without adding path cardinality.
+  # The unit-release build runner on the control plane (roles/
+  # github_actions_runner, faas-build-runner-reap.timer). Its unit is capped at
+  # MemoryHigh; held there, every job's worker is throttled until it loses
+  # contact with GitHub and no unit release builds (2026-12-08..10).
+  - name: faas_build_runner
+    interval: 60s
+    rules:
+      - alert: FaasBuildRunnerMemoryPinned
+        expr: faas_build_runner_memory_anon_bytes >= 0.9 * faas_build_runner_memory_high_bytes
+        for: 30m
+        labels:
+          severity: warn
+          component: host
+          family: build_runner
+          public_status: internal
+        annotations:
+          summary: "The unit-release build runner on {{ $labels.instance }} has sat at its memory limit for 30 minutes"
+          description: "faas-build-runner holds anonymous memory at 90% of its MemoryHigh, which no healthy build keeps for 30 minutes and page cache does not count toward. Its builds are throttled until their workers lose contact with GitHub, so unit releases stop. The reaper kills Go processes no job owns; a process it cannot place (not Go, or younger than the build timeout while a job runs) needs a hand."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasBuildRunnerMemoryPinned.md"
+
+      - alert: FaasBuildRunnerReaperStale
+        expr: time() - faas_build_runner_reap_last_run_timestamp_seconds > 1800
+        for: 15m
+        labels:
+          severity: warn
+          component: host
+          family: build_runner
+          public_status: internal
+        annotations:
+          summary: "The build runner reaper on {{ $labels.instance }} has not swept for 30 minutes"
+          description: "faas-build-runner-reap.timer runs every 5 minutes. Without it nothing clears Go processes a dead build job left, and the build runner can be held at its memory limit again."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasBuildRunnerMemoryPinned.md"
+
   - name: faas_canary_artifacts
     interval: 30s
     rules:
@@ -3755,6 +3788,35 @@ groups:
           description: "Ready job tasks kept failing to start for 15m because of node capacity, an unavailable compute authority or a wake error. Customer concurrency caps, spend caps, budgets and capability flags are not counted."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasJobsQueueBacklog.md"
 
+      # ADR-20261215090000 (jobs over a prefix, beta gate): a listing that
+      # keeps failing or retrying stops prefix runs from starting; a task
+      # that cannot get its run-scoped credential or object list fails.
+      # Customer refusals (refused, not_enabled, bucket_unavailable, limit),
+      # cancellations and lost leases are in neither side of either ratio.
+      - alert: FaasJobPrefixRunsFailing
+        expr: |
+          (
+            sum(rate(apid_job_prefix_listings_total{result=~"failed|retrying"}[10m]))
+              / clamp_min(sum(rate(apid_job_prefix_listings_total{result=~"listed|empty|failed|retrying"}[10m])), 1e-9) > 0.05
+            and sum(increase(apid_job_prefix_listings_total{result=~"failed|retrying"}[10m])) >= 2
+          )
+          or
+          (
+            sum(rate(apid_job_prefix_task_requests_total{result="unavailable"}[10m]))
+              / clamp_min(sum(rate(apid_job_prefix_task_requests_total{result=~"served|unavailable"}[10m])), 1e-9) > 0.05
+            and sum(rate(apid_job_prefix_task_requests_total{result="unavailable"}[10m])) > 0.01
+          )
+        for: 10m
+        labels:
+          severity: warn
+          component: apid
+          family: job_dispatch
+          public_status: internal
+        annotations:
+          summary: "Prefix-run listings or task credentials are failing"
+          description: "More than 5% of prefix-run listings failed or retried, or more than 5% of task credential and object-list requests apid should have served failed, over 10m. Prefix runs start late or their tasks fail without reaching the bucket."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasWorkflowsAndJobs.md"
+
       - alert: FaasWorkflowDispatchSaturated
         expr: min_over_time(workflow_dispatch_slots_busy[5m]) >= workflow_dispatch_slots
         for: 10m
@@ -5928,6 +5990,56 @@ groups:
           summary: "Request telemetry rows are being lost"
           description: "Gateways or apid lost request telemetry rows in the last 15m. Analytics for the affected apps read incomplete, and canaries and 5xx rollbacks hold over windows that lost rows. Drill-down: `sum by (instance) (increase(gateway_request_telemetry_platform_dropped_total[15m]))` (publisher gave up: apid unreachable or slow), `increase(gateway_request_telemetry_overwritten_total[15m])` (ring full: publisher behind), `sum by (outcome) (increase(apid_request_telemetry_recorded_total[15m]))` (db_error: insert failures; invalid: rows apid will never take, logged as `request telemetry row refused`)."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasRequestTelemetryLoss.md"
+
+      # Requests the gateways meant to send apid as telemetry over the last
+      # hour: rows handed to the recorder, plus requests counted for an app
+      # that recorded no row. Both counters are unlabelled and live as long
+      # as the process, so increase() is exact for them. gateway_requests_total
+      # is not: its per-app series are born in bursts, deleted with their app
+      # and extrapolated to the window's edges (a 20-minute load run on two
+      # new apps read 9,695 404s where the counter held 8,631, prod
+      # 2026-12-17). Absent until the gateways export the counters.
+      - record: faas_request_telemetry_expected_requests_1h
+        expr: |
+          sum(increase(gateway_request_telemetry_recorded_total[1h]))
+          + on () (sum(increase(gateway_request_telemetry_unrecorded_total[1h])) or vector(0))
+
+      # Expected requests neither received by apid nor counted as dropped or
+      # evicted by the gateway: the loss no drop counter explains. Dropped
+      # rows (including those apid refused) and ring evictions are
+      # FaasRequestTelemetryLoss's.
+      - record: faas_request_telemetry_unaccounted_requests_1h
+        expr: |
+          faas_request_telemetry_expected_requests_1h
+          - on () sum(increase(apid_request_telemetry_received_requests_total[1h]))
+          - on () (sum(increase(gateway_request_telemetry_dropped_total[1h])) or vector(0))
+          - on () (sum(increase(gateway_request_telemetry_overwritten_total[1h])) or vector(0))
+
+      - alert: FaasRequestTelemetryUnaccounted
+        # Requests a gateway meant to send as telemetry that never reached
+        # apid and that no drop counter accounts for: a gateway killed before
+        # its final drain, a publisher that stopped, a request counted for an
+        # app that recorded no row. FaasRequestTelemetryLoss reads the drops
+        # the pipeline counts itself. Totals, not per node: apid's node_id is
+        # the serving instance's node, not the shipping gateway's. Healthy
+        # reads at or below zero: a final drain ships after the gateway's
+        # last scrape, and a row resent after a lost answer counts twice at
+        # apid. The minute collapse lags received by about a minute, well
+        # under 5% of the hour. No apid series (apid unscraped) or no gateway
+        # counters (an older gateway) means no result here.
+        expr: |
+          faas_request_telemetry_unaccounted_requests_1h > 100
+          and
+          faas_request_telemetry_unaccounted_requests_1h > 0.05 * faas_request_telemetry_expected_requests_1h
+        for: 30m
+        labels:
+          severity: warn
+          component: gatewayd-internal
+          family: request_telemetry
+        annotations:
+          summary: "Gateways counted requests that never reached apid as telemetry"
+          description: "Over the last hour {{ $value | humanize }} requests the gateways meant to send as telemetry neither reached apid nor counted as dropped (more than 100 and more than 5%). Analytics totals for the affected apps read low. Break it down: `sum(increase(gateway_request_telemetry_unrecorded_total[1h]))` (counted for an app, no row recorded), `sum by (instance) (increase(gateway_request_telemetry_recorded_total[1h]))` against `sum by (instance) (increase(gateway_request_telemetry_shipped_total[1h]))` (recorded, not shipped: check restarts without a clean `request telemetry final drain`)."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasRequestTelemetryUnaccounted.md"
 
       # request_telemetry is range-partitioned by received_at. meterd
       # reconciles the current month and two future months at startup and
@@ -8973,6 +9085,28 @@ groups:
 
   - name: faas_object_storage
     rules:
+      # ADR-20261210085843 (amendment 1): keyless bindings and uses: grants
+      # need apid to issue workload credentials; an app that cannot get one
+      # loses its bucket within 30 minutes. Only "unavailable" (apid or its
+      # store failed) counts. Customer refusals (not_granted, bucket_required,
+      # bucket_not_found, limit, caller_refused) and abandoned requests
+      # (canceled) are in neither side of the ratio: a refused guest retries
+      # every 30 s while a served one asks every ~25 min, so one misconfigured
+      # app would otherwise outweigh every healthy one.
+      - alert: FaasWorkloadObjectCredentialsFailing
+        expr: |
+          sum(rate(apid_workload_object_credentials_total{result="unavailable"}[10m]))
+            / clamp_min(sum(rate(apid_workload_object_credentials_total{result=~"issued|unavailable"}[10m])), 1e-9) > 0.05
+          and sum(rate(apid_workload_object_credentials_total{result="unavailable"}[10m])) > 0.01
+        for: 10m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+          summary: "apid is failing to issue workload object-storage credentials"
+          description: "More than 5% of workload credential requests apid should have served failed over 10m. Apps on keyless bindings or uses: grants keep their current credential for up to 30 minutes, then lose bucket access."
       # ADR-20261023223000: a bucket whose inventory keeps failing becomes
       # stale and refuses its own transfers; other buckets keep working.
       - alert: FaasObjectStorageInventoryFailing
@@ -9197,6 +9331,35 @@ groups:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
           summary: "Object storage region {{ $labels.region }} refuses new buckets"
           description: "No backend in {{ $labels.region }}'s pool has room under max_buckets, so customers get 503 object_storage_region_full when they create a bucket. Existing buckets work. Add a provider project to the pool."
+      # ADR-20261220081023: buckets created with versioning land on the
+      # region's versioned pool, which has its own capacity.
+      - alert: FaasObjectStorageVersionedPoolNearlyFull
+        expr: |
+          sum by (region) (
+            max by (region, backend) (faas_object_storage_backend_buckets)
+              and on (region, backend) max by (region, backend) (faas_object_storage_versioned_backend_bucket_limit)
+          )
+            / sum by (region) (max by (region, backend) (faas_object_storage_versioned_backend_bucket_limit)) > 0.8
+        for: 30m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/ObjectStorageVersionedBackend.md"
+          summary: "Object storage region {{ $labels.region }}'s versioned pool is over 80% of its bucket capacity"
+          description: "The always-versioned backends in {{ $labels.region }} hold more than 80% of their max_buckets. Raise their max_buckets within the provider quota, or add a versioned backend, before versioned bucket creation is refused."
+      - alert: FaasObjectStorageVersionedPoolFull
+        expr: max by (region) (faas_object_storage_versioned_pool_full) == 1
+        for: 5m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/ObjectStorageVersionedBackend.md"
+          summary: "Object storage region {{ $labels.region }} refuses new versioned buckets"
+          description: "No backend in {{ $labels.region }}'s versioned pool has room under max_buckets, so creating a bucket with versioning or Object Lock answers 503 object_storage_region_full. Plain buckets and existing buckets work."
       # ADR-20261030075301: s3-gatewayd batches read counts every second.
       # While its flushes fail, the monthly ceilings stop seeing new reads.
       - alert: FaasS3GatewayReadUsageFlushFailing
@@ -11381,3 +11544,323 @@ groups:
           summary: "agentproxyd on {{ $labels.gateway }} refuses connections from unregistered agent VMs"
           description: "Agent VMs are connecting without a live registration, so the proxy cannot name them and refuses them. vmmd's registrations or renewals are not arriving over wg-agent; check vmmd's journal on the nodes for agent egress registration renewal failed and the wg-agent handshakes."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
+
+  - name: faas_sandboxes
+    interval: 60s
+    rules:
+      # ADR-20261209094558 amendment 1: a paused writer whose pause stored no
+      # named volume version and whose node has not come back resumes only
+      # once its owner accepts the older version. info, not warn: the count
+      # stays up until owners act, and must not hold agentd's rollouts.
+      - alert: FaasSandboxSessionsVolumeBehind
+        expr: max(sandbox_sessions_volume_behind{job="agentd"}) > 0
+        for: 15m
+        labels:
+          severity: info
+          component: agentd
+          family: sandboxes
+        annotations:
+          summary: "{{ $value }} paused sandbox sessions wait for their owner to accept an older named volume version"
+          description: "Paused writers whose pause stored no named volume version are pinned to the node they paused on, and that node has not come back within SandboxPinnedResumeWaitSec. Their resumes are refused with sandbox_volume_version_behind until the owner accepts the older version. Bring the node back if you can; the sessions then resume with nothing lost."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxSessionsVolumeBehind.md"
+      # ADR-20261218142233: only failures that are ours count. tool_error,
+      # example_failed and source_checkpoint_failed are usually the tool's
+      # or its publisher's, and plan_limit is the owner's own limit.
+      - alert: FaasSandboxToolCallsFailing
+        expr: |
+          sum(increase(sandbox_tool_calls_total{job="apid",outcome=~"start_failed|dispatch_failed|call_timeout|files_failed"}[30m])) > 2.5
+          and
+          sum(increase(sandbox_tool_calls_total{job="apid",outcome=~"start_failed|dispatch_failed|call_timeout|files_failed"}[30m])) > 0.1 * sum(increase(sandbox_tool_calls_total{job="apid"}[30m]))
+        for: 5m
+        labels:
+          severity: warn
+          component: apid
+          family: sandboxes
+          public_status: internal
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} sandbox tool calls failed on our side in 30 minutes"
+          description: "More than a tenth of sandbox tool calls failed before or around their command: the session did not start, the command could not be sent or read, the call ran out of time, or its files were not saved. Callers are not charged. The dashboard panel Sandbox tool calls shows which outcome."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxToolsFailing.md"
+      - alert: FaasSandboxToolPublishesFailing
+        expr: |
+          sum(increase(sandbox_tool_publishes_total{job="apid",outcome=~"clean_boot_failed|ready_checkpoint_failed|publish_timeout|start_failed|dispatch_failed"}[1h])) > 1.5
+          and
+          sum(increase(sandbox_tool_publishes_total{job="apid",outcome=~"clean_boot_failed|ready_checkpoint_failed|publish_timeout|start_failed|dispatch_failed"}[1h])) > 0.2 * sum(increase(sandbox_tool_publishes_total{job="apid"}[1h]))
+        for: 5m
+        labels:
+          severity: warn
+          component: apid
+          family: sandboxes
+          public_status: internal
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} sandbox tool publishes failed on our side in an hour"
+          description: "More than a fifth of sandbox tool publishes failed in the pipeline: the disk-only boot, the ready checkpoint, starting an example, or the 30 minute window. Tools already published keep working."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxToolsFailing.md"
+      - alert: FaasSandboxToolWorkerErrors
+        # Idle workers claim every second, so a short database outage adds
+        # many errors at once: the window is shorter than the for. A stuck
+        # publish or call adds one a minute (its lease).
+        expr: sum by (worker) (increase(sandbox_tool_worker_errors_total{job="apid"}[5m])) > 3
+        for: 10m
+        labels:
+          severity: warn
+          component: apid
+          family: sandboxes
+          public_status: internal
+        annotations:
+          summary: "apid's sandbox tool {{ $labels.worker }} worker keeps failing"
+          description: "Steps of the sandbox tool {{ $labels.worker }} worker fail and are retried, so publishes or calls wait or time out. apid's journal says why (process sandbox tool version, process sandbox tool call)."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxToolsFailing.md"
+  - name: faas_code_run_templates
+    interval: 60s
+    rules:
+      # ADR-171 amendment 2: each compute schedd captures node-local code-run
+      # templates for the configured shapes. A runtime stuck at not ready
+      # means every run of that shape cold boots (slower, never broken).
+      # Only configured template runtimes export the gauge.
+      - alert: FaasExecutionTemplateNotReady
+        expr: schedd_execution_template_ready{job="schedd-compute"} == 0
+        for: 30m
+        labels:
+          severity: warn
+          component: schedd
+          family: code_run_templates
+          public_status: internal
+        annotations:
+          summary: "No ready code-run template for {{ $labels.runtime }} on {{ $labels.instance }}"
+          description: "schedd's template capture loop has not held a ready {{ $labels.runtime }} template on this node for 30 minutes, so those runs cold boot. Check schedd's journal for execution template release unresolved, publication failed or template platform account unavailable, and vmmd's for native snapshot errors."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md"
+
+      # ADR-171 amendments 5 and 6: a ready template that no run restores
+      # from. A template serves a run only on an exact runtime, memory and
+      # ephemeral disk match, so a template captured for a shape nobody
+      # requests reads ready while every run cold boots (production's only
+      # shape, node24 512 MB, matched no default run until amendment 5).
+      # Runs of other shapes cold boot by design, hence a floor of 20 cold
+      # boots with not one restore in the same hour.
+      - alert: FaasExecutionTemplateUnused
+        expr: |
+          (sum by (job, instance, runtime) (increase(schedd_execution_restore_seconds_count{job="schedd-compute",path="cold_boot"}[1h])) >= 20)
+          and on (job, instance, runtime)
+          (sum by (job, instance, runtime) (increase(schedd_execution_restore_seconds_count{job="schedd-compute",path="template"}[1h])) == 0)
+          and on (job, instance, runtime)
+          (min_over_time(schedd_execution_template_ready{job="schedd-compute"}[1h]) == 1)
+        for: 15m
+        labels:
+          severity: warn
+          component: schedd
+          family: code_run_templates
+          public_status: internal
+        annotations:
+          summary: "{{ $labels.runtime }} runs on {{ $labels.instance }} cold boot although a template is ready"
+          description: "schedd has held a ready {{ $labels.runtime }} template on this node for an hour, and in that hour at least 20 runs cold booted and none restored from it. The captured shapes probably match no run that customers send: compare faas_execution_template_shapes with the memory and ephemeral disk of recent runs."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md#faasexecutiontemplateunused"
+
+  - name: faas_s3_replication
+    interval: 1m
+    rules:
+      - alert: FaasS3ReplicationLiveLagHigh
+        expr: |
+          (faas_s3_replication_oldest_outstanding_seconds{origin="live"} > 300)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 2m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication policy {{ $labels.policy_id }} has live work over five minutes old"
+          description: "Inspect the ready, delayed and blocked queues for the policy and check its worker lease."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md"
+
+      - alert: FaasS3ReplicationWorkBlocked
+        expr: |
+          (sum without (origin, state) (faas_s3_replication_queue_items{state="blocked"}) > 0)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 5m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication policy {{ $labels.policy_id }} has blocked work"
+          description: "Open the policy status to find the blocked work IDs and resolve the cause before retrying."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md"
+
+      - alert: FaasS3ReplicationWorkStalled
+        expr: |
+          (faas_s3_replication_oldest_ready_seconds > 300)
+          and on (job, instance, policy_id)
+          (time() - faas_s3_replication_last_progress_timestamp_seconds > 300)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_lease_active == 0)
+        for: 2m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication policy {{ $labels.policy_id }} has stalled runnable work"
+          description: "Ready work has waited over five minutes with no recent progress or active worker lease. Check the worker and the enrolled placements."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md"
+
+      - alert: FaasS3ReplicationRepairBlocked
+        expr: |
+          (sum without (state) (faas_s3_replication_repair_queue_items{state="blocked"}) > 0)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 5m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication policy {{ $labels.policy_id }} has blocked repairs"
+          description: "Open the policy status for the repair IDs and resolve the cause before retrying."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#monitor-replication"
+
+      - alert: FaasS3ReplicationRepairStalled
+        expr: |
+          (faas_s3_replication_repair_oldest_ready_seconds > 300)
+          and on (job, instance, policy_id)
+          (time() - faas_s3_replication_repair_last_progress_timestamp_seconds > 300)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_lease_active == 0)
+        for: 2m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication policy {{ $labels.policy_id }} has stalled runnable repairs"
+          description: "A runnable repair has waited over five minutes with no recent repair progress or active worker lease. Check the worker and policy status."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#monitor-replication"
+
+      - alert: FaasS3ReplicationAuditOverdue
+        expr: |
+          (time() - (faas_s3_replication_audit_freshness_deadline_timestamp_seconds > 0) > 0)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_audit_schedule_enabled == 1)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 15m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication audit is overdue for policy {{ $labels.policy_id }}"
+          description: "A scheduled audit has missed its freshness deadline. Check the scheduler and the policy's audit progress."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#schedule-replica-audits"
+
+      - alert: FaasS3ReplicationAuditDrift
+        expr: |
+          (sum without (finding) (faas_s3_replication_audit_findings{finding=~"missing|head_changed"}) > 0)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_audit_schedule_enabled == 1)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 2m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication audit found destination drift for policy {{ $labels.policy_id }}"
+          description: "The latest completed audit found a missing replica or a changed head. Review the saved report before applying repairs."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#schedule-replica-audits"
+
+      - alert: FaasS3ReplicationSourceAuditOverdue
+        expr: |
+          (time() - (faas_s3_replication_source_audit_freshness_deadline_timestamp_seconds > 0) > 0)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_source_audit_schedule_enabled == 1)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 15m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication source coverage audit is overdue for policy {{ $labels.policy_id }}"
+          description: "A scheduled source coverage audit has missed its freshness deadline. Check the source audit worker and the policy's audit progress."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#schedule-source-coverage-audits"
+
+      - alert: FaasS3ReplicationSourceCoverageGap
+        expr: |
+          (sum without (state) (faas_s3_replication_source_audit_keys{state="gap"}) > 0)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_source_audit_after_backfill == 1)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 5m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication policy {{ $labels.policy_id }} has source coverage gaps"
+          description: "Completed source audits found unresolved versions without a matching replica head or actionable copy work. Run source-audit --open-gaps to find their replay audit IDs."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#audit-source-coverage"
+
+      - alert: FaasS3ReplicationScrubOverdue
+        expr: |
+          (time() - (faas_s3_replication_scrub_freshness_deadline_timestamp_seconds > 0) > 0)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_scrub_schedule_enabled == 1)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 15m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replica checksum scrub is overdue for policy {{ $labels.policy_id }}"
+          description: "Check the scrub worker, active progress, and the byte budget required for the next replica."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#schedule-checksum-scrubs"
+
+      - alert: FaasS3ReplicationScrubMismatch
+        expr: |
+          (
+            (faas_s3_replication_integrity_open_findings > 0)
+            or on (job, instance, policy_id)
+            (
+              (
+                (faas_s3_replication_scrub_confirmed_mismatches > 0)
+                and on (job, instance, policy_id)
+                (faas_s3_replication_scrub_schedule_enabled == 1)
+              )
+              unless on (job, instance, policy_id) faas_s3_replication_integrity_open_findings
+            )
+          )
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 2m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replica checksum mismatch for policy {{ $labels.policy_id }}"
+          description: "A recorded replica has an unresolved checksum mismatch. Inspect the affected key, exact version, and repair state in the integrity report."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#inspect-open-checksum-findings"
+
+      - alert: FaasS3ReplicationMetricsUnavailable
+        expr: up{job="s3-replication"} == 0
+        for: 3m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication metrics are unavailable on {{ $labels.instance }}"
+          description: "Check the loopback exporter process, its PostgreSQL read grants, and the Prometheus scrape target."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md"

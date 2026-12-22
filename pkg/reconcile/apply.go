@@ -324,6 +324,7 @@ func (s *Service) applyUpdate(
 	manifest.PreviewServiceCallsPolicy = previewServiceCallsPolicyForWorkload(a.Workload)
 	manifest.AllowedServiceCallers = a.Workload.AllowedServiceCallers
 	manifest.AllowedServiceCallScopes = a.Workload.AllowedServiceCallScopes
+	manifest.AddedToProject = false
 	manifest.Uses = a.Workload.Uses.Clone()
 	manifest.Ports = portsWithInternal(manifest.Ports, a.Workload.InternalPorts)
 	manifest.BuildDockerfile = a.Workload.Dockerfile
@@ -462,6 +463,8 @@ func ApplyScannedWorkloadToApp(app state.App, w reposcan.Workload, available map
 	// The auth columns themselves change in apid before the reconcile
 	// (applyProjectServiceAccess); the manifest records what was declared.
 	app.Manifest.DeclaredAccess = w.Access
+	// A source now names the app, so dropping it from the source removes it.
+	app.Manifest.AddedToProject = false
 	app.RootDir = w.RootDir
 	app.WorkloadName = w.Name
 	releaseScanWorkerMode(&app.Manifest, app.WorkloadClass, w)
@@ -520,6 +523,8 @@ func applyProjectImage(manifest *state.AppManifest, w reposcan.Workload) {
 	manifest.ProjectExtraHosts = api.CloneHostEntries(w.ExtraHosts)
 	// And sets the Compose ulimits on the app process (ADR-20261208170000).
 	manifest.ProjectUlimits = api.CloneUlimits(w.Ulimits)
+	// And its sysctls, capabilities, shm_size and tmpfs (ADR-20261213183620).
+	manifest.ProjectContainerOptions = w.ContainerOptions.Clone()
 	// A Compose service run to completion is this app's release command
 	// (ADR-20261102192943); every deploy path reads it from here.
 	manifest.ProjectReleaseCommand, manifest.ProjectReleaseCommandShell = composeReleaseCommand(w)

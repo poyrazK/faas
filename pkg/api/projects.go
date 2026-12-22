@@ -2,7 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -70,6 +72,28 @@ type UpdateProjectRequest struct {
 	ProductionBranch *string `json:"production_branch,omitempty"`
 }
 
+// AddProjectAppRequest moves a standalone app into the project in place
+// (ADR-20261219113705): it keeps its slug, URL, domains, secrets and
+// deployments, and the project's full environment clones copy it.
+type AddProjectAppRequest struct {
+	App string `json:"app"`
+	// StopScopes stops serving the app's non-production scopes in the same
+	// step instead of refusing the move (amendment 1). The scopes keep
+	// their settings.
+	StopScopes bool `json:"stop_scopes,omitempty"`
+}
+
+// StopAppScopeResponse reports a stopped non-production scope of a
+// standalone app (ADR-20261219113705 amendment 1): its in-flight
+// deployments were cancelled and its live ones stopped serving. The scope
+// keeps its settings, so a later deploy to it serves again.
+type StopAppScopeResponse struct {
+	App        string `json:"app"`
+	Scope      string `json:"scope"`
+	Cancelled  int    `json:"cancelled"`
+	Superseded int    `json:"superseded"`
+}
+
 // ProjectDeletePreviewResponse explains the state affected by deleting the
 // project row. Member apps remain live and are detached from the project.
 type ProjectDeletePreviewResponse struct {
@@ -82,18 +106,23 @@ type ProjectDeletePreviewResponse struct {
 
 // ProjectEnvironmentResponse is one durable environment registry entry.
 type ProjectEnvironmentResponse struct {
-	PromotionBackupWarnBeforeSeconds int64                                     `json:"promotion_backup_warn_before_seconds,omitempty"`
-	PromotionBackupPolicy            *ProjectPromotionBackupPolicy             `json:"promotion_backup_policy,omitempty"`
-	ID                               string                                    `json:"id"`
-	ProjectID                        string                                    `json:"project_id"`
-	Slug                             string                                    `json:"slug"`
-	Protected                        bool                                      `json:"protected"`
-	CreatedAt                        string                                    `json:"created_at"`
-	UpdatedAt                        string                                    `json:"updated_at"`
-	ClonedFrom                       string                                    `json:"cloned_from,omitempty"`
-	Clone                            *ProjectEnvironmentCloneResponse          `json:"clone,omitempty"`
-	CloneOperation                   *ProjectEnvironmentCloneOperationResponse `json:"clone_operation,omitempty"`
-	Branch                           *ProjectEnvironmentBranchResponse         `json:"branch,omitempty"`
+	PromotionBackupWarnBeforeSeconds int64                         `json:"promotion_backup_warn_before_seconds,omitempty"`
+	PromotionBackupPolicy            *ProjectPromotionBackupPolicy `json:"promotion_backup_policy,omitempty"`
+	ID                               string                        `json:"id"`
+	ProjectID                        string                        `json:"project_id"`
+	Slug                             string                        `json:"slug"`
+	Protected                        bool                          `json:"protected"`
+	// ChangeExpiryMinutes is how long the environment's held changes wait
+	// for a decision; NotifyChannels names the channels told about them.
+	// The response to an environment update shows both when set.
+	ChangeExpiryMinutes int                                       `json:"change_expiry_minutes,omitempty"`
+	NotifyChannels      []string                                  `json:"notify_channels,omitempty"`
+	CreatedAt           string                                    `json:"created_at"`
+	UpdatedAt           string                                    `json:"updated_at"`
+	ClonedFrom          string                                    `json:"cloned_from,omitempty"`
+	Clone               *ProjectEnvironmentCloneResponse          `json:"clone,omitempty"`
+	CloneOperation      *ProjectEnvironmentCloneOperationResponse `json:"clone_operation,omitempty"`
+	Branch              *ProjectEnvironmentBranchResponse         `json:"branch,omitempty"`
 }
 
 // ProjectEnvironmentCloneResponse reports non-secret counts copied by an
@@ -405,11 +434,52 @@ type CreateProjectEnvironmentRequest struct {
 	Full            bool   `json:"full,omitempty"`
 }
 
-// UpdateProjectEnvironmentRequest changes environment protection settings.
+// UpdateProjectEnvironmentRequest changes environment protection settings:
+// protection, the promotion backup policy, and how held changes expire and
+// who hears about them. Omitted fields stay.
 type UpdateProjectEnvironmentRequest struct {
 	PromotionBackupWarnBeforeSeconds *int64 `json:"promotion_backup_warn_before_seconds,omitempty"`
 	Protected                        *bool  `json:"protected,omitempty"`
 	PromotionBackupMaxAgeSeconds     *int64 `json:"promotion_backup_max_age_seconds,omitempty"` // Zero disables the backup policy.
+	// ChangeExpiryMinutes is how long a held change waits for a decision,
+	// from ProtectedChangeTTLMin to ProtectedChangeTTLMax; 0 restores
+	// ProtectedChangeTTLDefault.
+	ChangeExpiryMinutes *int `json:"change_expiry_minutes,omitempty"`
+	// NotifyChannels names the Slack or email channels told when a change is
+	// held, approved, rejected or expires, at most
+	// ReleaseApprovalNotifyChannelsMax; an empty list tells none.
+	NotifyChannels *[]string `json:"notify_channels,omitempty"`
+}
+
+// Empty reports whether the request changes nothing.
+func (r UpdateProjectEnvironmentRequest) Empty() bool {
+	return r.Protected == nil && r.PromotionBackupMaxAgeSeconds == nil && r.PromotionBackupWarnBeforeSeconds == nil &&
+		r.ChangeExpiryMinutes == nil && r.NotifyChannels == nil
+}
+
+// ValidateChangePolicy checks the held-change fields.
+func (r UpdateProjectEnvironmentRequest) ValidateChangePolicy() error {
+	if m := r.ChangeExpiryMinutes; m != nil && *m != 0 {
+		lo, hi := int(ProtectedChangeTTLMin/time.Minute), int(ProtectedChangeTTLMax/time.Minute)
+		if *m < lo || *m > hi {
+			return fmt.Errorf("change_expiry_minutes must be 0 (the default, %d) or between %d and %d",
+				int(ProtectedChangeTTLDefault/time.Minute), lo, hi)
+		}
+	}
+	if r.NotifyChannels == nil {
+		return nil
+	}
+	if len(*r.NotifyChannels) > ReleaseApprovalNotifyChannelsMax {
+		return fmt.Errorf("notify_channels names at most %d channels", ReleaseApprovalNotifyChannelsMax)
+	}
+	seen := map[string]bool{}
+	for _, name := range *r.NotifyChannels {
+		if seen[name] || strings.TrimSpace(name) == "" {
+			return fmt.Errorf("notify_channels must name distinct channels")
+		}
+		seen[name] = true
+	}
+	return nil
 }
 
 // CreateProjectEnvironmentApprovalRequest approves one exact plan for a

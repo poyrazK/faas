@@ -2,139 +2,120 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { ConsumerCredentialField } from '../models/ConsumerCredentialField.js';
-import type { ConsumerCredentialFieldsResponse } from '../models/ConsumerCredentialFieldsResponse.js';
-import type { ConsumerCredentialsResponse } from '../models/ConsumerCredentialsResponse.js';
+import type { APIConsumerListResponse } from '../models/APIConsumerListResponse.js';
+import type { APIConsumerResponse } from '../models/APIConsumerResponse.js';
 import type { ConsumerIdentityListResponse } from '../models/ConsumerIdentityListResponse.js';
-import type { PutConsumerCredentialFieldRequest } from '../models/PutConsumerCredentialFieldRequest.js';
-import type { PutConsumerCredentialRequest } from '../models/PutConsumerCredentialRequest.js';
+import type { ConsumerKeyListResponse } from '../models/ConsumerKeyListResponse.js';
+import type { ConsumerKeyResponse } from '../models/ConsumerKeyResponse.js';
+import type { CreateAPIConsumerRequest } from '../models/CreateAPIConsumerRequest.js';
+import type { CreateConsumerKeyRequest } from '../models/CreateConsumerKeyRequest.js';
 import type { CancelablePromise } from '../../generated/core/CancelablePromise.js';
 import { OpenAPI } from '../../generated/core/OpenAPI.js';
 import { request as __request } from '../../generated/core/request.js';
 export class ConsumersService {
   protected static readonly clientConfig?: typeof OpenAPI;
   /**
-   * List which upstream credentials you have set, with your consumer key.
-   * For an app's customers. Values are never returned. setup_url is a
-   * short-lived signed link to the hosted page where the credentials can
-   * be set in a browser.
-   *
-   * @returns ConsumerCredentialsResponse Your credential fields, whether each is set, and a hosted page link.
+   * List stable API consumer identities for an app.
+   * @returns APIConsumerListResponse Consumer identities (never includes credentials).
    * @throws ApiError
    */
-  public static listConsumerCredentials({
+  public static listApiConsumers({
     slug,
+    environment,
   }: {
     /**
-     * The app whose credentials your consumer key reads.
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
-  }): CancelablePromise<ConsumerCredentialsResponse> {
+    /**
+     * Project environment slug. Omitted or production lists production's consumers; a stage's consumers are its own.
+     */
+    environment?: string,
+  }): CancelablePromise<APIConsumerListResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/consumer-credentials/{slug}',
+      url: '/v1/apps/{slug}/consumers',
       path: {
         'slug': slug,
+      },
+      query: {
+        'environment': environment,
       },
       errors: {
         401: `code: unauthorized`,
         404: `code: not_found`,
-        429: `Too many credential reads with this consumer key (\`consumer_credentials_rate_limited\`).`,
       },
     });
   }
   /**
-   * Set one of your upstream credentials, with your consumer key.
-   * The value is sealed at rest and sent to the app only on your own
-   * requests. It applies to your next request.
+   * Register a stable API consumer identity.
+   * With `environment` set to a stage, the consumer and its keys belong
+   * to that stage: the stage's hosts accept only its own consumers once it
+   * has any, and production's until then. Plan assignments follow the
+   * consumer; trials and billing apply to production consumers only. A
+   * stage consumer may reuse a production `external_ref` and key names.
+   * Creating a stage's consumer answers 501 `not_implemented` until the
+   * platform enables it.
    *
-   * @returns void
+   * @returns APIConsumerResponse The created consumer identity.
    * @throws ApiError
    */
-  public static putConsumerCredential({
+  public static createApiConsumer({
     slug,
-    name,
     requestBody,
+    environment,
   }: {
     /**
-     * The app whose credential your consumer key changes.
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    requestBody: CreateAPIConsumerRequest,
     /**
-     * The credential field to set or remove.
+     * Project environment slug. Omitted or production creates a production consumer.
      */
-    name: string,
-    requestBody: PutConsumerCredentialRequest,
-  }): CancelablePromise<void> {
+    environment?: string,
+  }): CancelablePromise<APIConsumerResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
-      method: 'PUT',
-      url: '/v1/consumer-credentials/{slug}/{name}',
+      method: 'POST',
+      url: '/v1/apps/{slug}/consumers',
       path: {
         'slug': slug,
-        'name': name,
+      },
+      query: {
+        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',
       errors: {
-        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
-        404: `code: not_found`,
-        422: `The value is empty, too long or fails the field's pattern, or the field is unknown (\`consumer_credential_invalid\`).`,
-        429: `Too many credential writes with this consumer key (\`consumer_credentials_rate_limited\`).`,
-        503: `Credential sealing is not configured on this platform (\`consumer_credentials_unavailable\`).`,
+        409: `code: conflict`,
       },
     });
   }
   /**
-   * Remove one of your upstream credentials, with your consumer key.
-   * @returns void
+   * Fetch one API consumer identity.
+   * @returns APIConsumerResponse The consumer identity.
    * @throws ApiError
    */
-  public static deleteConsumerCredential({
+  public static getApiConsumer({
     slug,
-    name,
-  }: {
-    /**
-     * The app whose credential your consumer key changes.
-     */
-    slug: string,
-    /**
-     * The credential field to set or remove.
-     */
-    name: string,
-  }): CancelablePromise<void> {
-    return __request(this?.clientConfig ?? OpenAPI, {
-      method: 'DELETE',
-      url: '/v1/consumer-credentials/{slug}/{name}',
-      path: {
-        'slug': slug,
-        'name': name,
-      },
-      errors: {
-        401: `code: unauthorized`,
-        404: `code: not_found`,
-        429: `Too many credential removals with this consumer key (\`consumer_credentials_rate_limited\`).`,
-      },
-    });
-  }
-  /**
-   * List the upstream credentials the app's consumers supply.
-   * @returns ConsumerCredentialFieldsResponse The app's credential fields with how many consumers set each.
-   * @throws ApiError
-   */
-  public static listConsumerCredentialFields({
-    slug,
+    consumerId,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
-  }): CancelablePromise<ConsumerCredentialFieldsResponse> {
+    /**
+     * Target API consumer identity UUID.
+     */
+    consumerId: string,
+  }): CancelablePromise<APIConsumerResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
-      url: '/v1/apps/{slug}/consumer-credential-fields',
+      url: '/v1/apps/{slug}/consumers/{consumer_id}',
       path: {
         'slug': slug,
+        'consumer_id': consumerId,
       },
       errors: {
         401: `code: unauthorized`,
@@ -143,72 +124,29 @@ export class ConsumersService {
     });
   }
   /**
-   * Declare or change an upstream credential the app's consumers supply.
-   * Each consumer sets their own value. The gateway sends it on that
-   * consumer's requests only (header delivery) or the app reads it with
-   * the request's ticket (fetch delivery). A required field the consumer
-   * has not set is refused before the app wakes.
-   *
-   * @returns ConsumerCredentialField The stored credential field.
+   * Revoke an API consumer identity.
+   * @returns APIConsumerResponse The revoked consumer identity.
    * @throws ApiError
    */
-  public static putConsumerCredentialField({
+  public static revokeApiConsumer({
     slug,
-    name,
-    requestBody,
+    consumerId,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     /**
-     * The credential field to declare, change or remove.
+     * Target API consumer identity UUID.
      */
-    name: string,
-    requestBody: PutConsumerCredentialFieldRequest,
-  }): CancelablePromise<ConsumerCredentialField> {
-    return __request(this?.clientConfig ?? OpenAPI, {
-      method: 'PUT',
-      url: '/v1/apps/{slug}/consumer-credential-fields/{name}',
-      path: {
-        'slug': slug,
-        'name': name,
-      },
-      body: requestBody,
-      mediaType: 'application/json',
-      errors: {
-        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
-        401: `code: unauthorized`,
-        403: `Consumer credentials are not released to this account (\`capability_not_released\`).`,
-        404: `code: not_found`,
-        422: `An invalid name, label, URL or pattern, or the app already has the most fields (\`consumer_credential_field_limit_exceeded\`, limit 8).`,
-      },
-    });
-  }
-  /**
-   * Remove a credential field and every consumer's value for it.
-   * @returns void
-   * @throws ApiError
-   */
-  public static deleteConsumerCredentialField({
-    slug,
-    name,
-  }: {
-    /**
-     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
-     */
-    slug: string,
-    /**
-     * The credential field to declare, change or remove.
-     */
-    name: string,
-  }): CancelablePromise<void> {
+    consumerId: string,
+  }): CancelablePromise<APIConsumerResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
-      url: '/v1/apps/{slug}/consumer-credential-fields/{name}',
+      url: '/v1/apps/{slug}/consumers/{consumer_id}',
       path: {
         'slug': slug,
-        'name': name,
+        'consumer_id': consumerId,
       },
       errors: {
         401: `code: unauthorized`,
@@ -265,6 +203,110 @@ export class ConsumersService {
       path: {
         'slug': slug,
         'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * List credentials for an API consumer (secret omitted).
+   * @returns ConsumerKeyListResponse Consumer keys without plaintext secrets.
+   * @throws ApiError
+   */
+  public static listConsumerKeys({
+    slug,
+    consumerId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * API consumer identity UUID owning these credentials.
+     */
+    consumerId: string,
+  }): CancelablePromise<ConsumerKeyListResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/consumers/{consumer_id}/keys',
+      path: {
+        'slug': slug,
+        'consumer_id': consumerId,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Issue a new consumer credential. Plaintext is returned once.
+   * @returns ConsumerKeyResponse The created credential; key is returned exactly once.
+   * @throws ApiError
+   */
+  public static createConsumerKey({
+    slug,
+    consumerId,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * API consumer identity UUID owning these credentials.
+     */
+    consumerId: string,
+    requestBody: CreateConsumerKeyRequest,
+  }): CancelablePromise<ConsumerKeyResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/consumers/{consumer_id}/keys',
+      path: {
+        'slug': slug,
+        'consumer_id': consumerId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        401: `code: unauthorized`,
+        402: `code: plan_limit_apps | plan_limit_ram | plan_limit_concurrency | plan_min_instances_not_allowed | plan_limit_secrets | plan_cron_quota | app_layer_too_large | image_egress_denied`,
+        403: `code: plan_limit_apps | plan_limit_ram | plan_limit_concurrency | plan_min_instances_not_allowed | plan_limit_secrets | plan_cron_quota | app_layer_too_large | image_egress_denied`,
+      },
+    });
+  }
+  /**
+   * Revoke a consumer credential.
+   * @returns ConsumerKeyResponse The revoked credential (secret omitted).
+   * @throws ApiError
+   */
+  public static revokeConsumerKey({
+    slug,
+    consumerId,
+    keyId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * API consumer identity UUID for the key being revoked.
+     */
+    consumerId: string,
+    /**
+     * Consumer credential UUID.
+     */
+    keyId: string,
+  }): CancelablePromise<ConsumerKeyResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/consumers/{consumer_id}/keys/{key_id}',
+      path: {
+        'slug': slug,
+        'consumer_id': consumerId,
+        'key_id': keyId,
       },
       errors: {
         401: `code: unauthorized`,

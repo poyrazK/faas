@@ -3,14 +3,20 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AIDeploymentUsageList } from '../models/AIDeploymentUsageList.js';
+import type { CreatedOutboundAIAccessToken } from '../models/CreatedOutboundAIAccessToken.js';
+import type { CreateOutboundAIAccessTokenRequest } from '../models/CreateOutboundAIAccessTokenRequest.js';
 import type { CreateOutboundAIEvaluationRequest } from '../models/CreateOutboundAIEvaluationRequest.js';
 import type { CreateOutboundAIPromptEvaluationRequest } from '../models/CreateOutboundAIPromptEvaluationRequest.js';
 import type { CreateOutboundAIReplayRequest } from '../models/CreateOutboundAIReplayRequest.js';
 import type { CreateOutboundAIRouteRequest } from '../models/CreateOutboundAIRouteRequest.js';
 import type { CreateOutboundCredentialKeyRequest } from '../models/CreateOutboundCredentialKeyRequest.js';
 import type { CreateOutboundIntegrationRequest } from '../models/CreateOutboundIntegrationRequest.js';
+import type { OutboundAIAccessTokenList } from '../models/OutboundAIAccessTokenList.js';
 import type { OutboundAIBudgetAlertList } from '../models/OutboundAIBudgetAlertList.js';
 import type { OutboundAIContentPolicy } from '../models/OutboundAIContentPolicy.js';
+import type { OutboundAICustomerLimit } from '../models/OutboundAICustomerLimit.js';
+import type { OutboundAICustomerLimits } from '../models/OutboundAICustomerLimits.js';
+import type { OutboundAICustomerUsageResponse } from '../models/OutboundAICustomerUsageResponse.js';
 import type { OutboundAIEvaluation } from '../models/OutboundAIEvaluation.js';
 import type { OutboundAIEvaluationList } from '../models/OutboundAIEvaluationList.js';
 import type { OutboundAIPriceCatalogResponse } from '../models/OutboundAIPriceCatalogResponse.js';
@@ -51,6 +57,7 @@ import type { OutboundIntegrationUsageResponse } from '../models/OutboundIntegra
 import type { Problem } from '../models/Problem.js';
 import type { PushOutboundAIPromptVersionRequest } from '../models/PushOutboundAIPromptVersionRequest.js';
 import type { PushOutboundAIPromptVersionResponse } from '../models/PushOutboundAIPromptVersionResponse.js';
+import type { PutOutboundAICustomerLimitRequest } from '../models/PutOutboundAICustomerLimitRequest.js';
 import type { PutOutboundAIFeedbackRequest } from '../models/PutOutboundAIFeedbackRequest.js';
 import type { PutOutboundAIPolicyRequest } from '../models/PutOutboundAIPolicyRequest.js';
 import type { PutOutboundAIPricesRequest } from '../models/PutOutboundAIPricesRequest.js';
@@ -461,6 +468,59 @@ export class OutboundService {
     });
   }
   /**
+   * Read one UTC day of AI gateway usage by customer.
+   * Requires MFA and read scope. Customers are the platform tenants apps name with the X-Gregale-AI-Customer header; rows are kept for 90 days and listed by cost, then tokens.
+   * @returns OutboundAICustomerUsageResponse Per-customer AI usage for the selected day.
+   * @throws ApiError
+   */
+  public static getOutboundIntegrationAiCustomerUsage({
+    integration,
+    date,
+    customer,
+    limit,
+  }: {
+    /**
+     * UUID of the integration whose per-customer AI usage is being read.
+     */
+    integration: string,
+    /**
+     * UTC day of the customer rows as YYYY-MM-DD, at most 90 days ago; defaults to today.
+     */
+    date?: string,
+    /**
+     * Read only this customer, named by platform tenant UUID or ref:EXTERNAL_REF.
+     */
+    customer?: string,
+    /**
+     * Customer rows to return, 1 to 1000; defaults to 1000.
+     */
+    limit?: number,
+  }): CancelablePromise<OutboundAICustomerUsageResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/outbound/integrations/{integration}/ai-usage/customers',
+      path: {
+        'integration': integration,
+      },
+      query: {
+        'date': date,
+        'customer': customer,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
    * Export per-end-user AI gateway usage for a range of UTC days.
    * Requires MFA and read scope. Streams every per-end-user row of the days from through to, ordered by day and end user. CSV columns are usage_date, end_user, requests, error_requests, input_tokens, output_tokens, tokens and cost_millicents; NDJSON lines carry the same fields.
    * @returns binary Per-end-user usage rows.
@@ -827,6 +887,121 @@ export class OutboundService {
         'to': to,
         'key': key,
         'format': format,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * List an AI integration's per-customer daily limits.
+   * Requires MFA and read scope. Returns the customers with limits of their own, at most 1000, and the integration's per-customer defaults they replace.
+   * @returns OutboundAICustomerLimits The integration's per-customer limits.
+   * @throws ApiError
+   */
+  public static listOutboundAiCustomerLimits({
+    integration,
+  }: {
+    /**
+     * UUID of the managed AI integration whose customer limits are read.
+     */
+    integration: string,
+  }): CancelablePromise<OutboundAICustomerLimits> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/outbound/integrations/{integration}/ai-customer-limits',
+      path: {
+        'integration': integration,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Set one customer's own daily AI limits.
+   * Requires MFA and deploy-write scope and AI handling on the integration. A call that names the customer with X-Gregale-AI-Customer is refused with 429 outbound_ai_customer_limit, carrying limit, observed and docs_url, once the customer's settled UTC-day use reaches a limit, before the provider. An integration gives at most 1000 customers limits of their own; one more answers 409 outbound_ai_customer_limits_full.
+   * @returns OutboundAICustomerLimit The customer's limits as stored.
+   * @throws ApiError
+   */
+  public static setOutboundAiCustomerLimit({
+    integration,
+    customer,
+    requestBody,
+  }: {
+    /**
+     * UUID of the managed AI integration whose customer limit changes.
+     */
+    integration: string,
+    /**
+     * The customer, by platform tenant UUID or ref:EXTERNAL_REF.
+     */
+    customer: string,
+    requestBody: PutOutboundAICustomerLimitRequest,
+  }): CancelablePromise<OutboundAICustomerLimit> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/outbound/integrations/{integration}/ai-customer-limits/{customer}',
+      path: {
+        'integration': integration,
+        'customer': customer,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        409: `The integration already gives 1000 customers limits of their own.`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Remove one customer's own daily AI limits.
+   * Requires MFA and deploy-write scope. The integration's per-customer limits apply to the customer again.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteOutboundAiCustomerLimit({
+    integration,
+    customer,
+  }: {
+    /**
+     * UUID of the managed AI integration whose customer limit changes.
+     */
+    integration: string,
+    /**
+     * The customer, by platform tenant UUID or ref:EXTERNAL_REF.
+     */
+    customer: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/outbound/integrations/{integration}/ai-customer-limits/{customer}',
+      path: {
+        'integration': integration,
+        'customer': customer,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -2387,6 +2562,116 @@ export class OutboundService {
       url: '/v1/apps/{slug}/ai-deployments',
       path: {
         'slug': slug,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * List an app's AI gateway access tokens.
+   * Requires MFA and read scope. Newest first, without their secrets.
+   * @returns OutboundAIAccessTokenList The app's tokens.
+   * @throws ApiError
+   */
+  public static listOutboundAiAccessTokens({
+    slug,
+  }: {
+    /**
+     * The app the tokens act as.
+     */
+    slug: string,
+  }): CancelablePromise<OutboundAIAccessTokenList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/ai-access-tokens',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Issue an AI gateway access token for an app.
+   * Requires MFA and deploy-write scope. A caller outside Gregale, such as local development, CI or a notebook, sets its SDK's base URL to the AI gateway's public host and puts the token where the SDK puts its API key (Authorization Bearer, x-api-key, x-goog-api-key or api-key). Its calls are the app's: the app's bindings, guardrails, caps and content policy apply. The secret is returned only in this response. An app holds at most 20 live tokens.
+   * @returns CreatedOutboundAIAccessToken The token and its secret.
+   * @throws ApiError
+   */
+  public static createOutboundAiAccessToken({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * The app the tokens act as.
+     */
+    slug: string,
+    requestBody: CreateOutboundAIAccessTokenRequest,
+  }): CancelablePromise<CreatedOutboundAIAccessToken> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/ai-access-tokens',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        409: `The app already has a live token with this name, or holds its most live tokens.`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Revoke an AI gateway access token.
+   * Requires MFA and deploy-write scope. The outbound gateway may accept the token for up to 30 seconds more.
+   * @returns void
+   * @throws ApiError
+   */
+  public static revokeOutboundAiAccessToken({
+    slug,
+    token,
+  }: {
+    /**
+     * The app the token acts as.
+     */
+    slug: string,
+    /**
+     * UUID of the access token.
+     */
+    token: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/ai-access-tokens/{token}',
+      path: {
+        'slug': slug,
+        'token': token,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,

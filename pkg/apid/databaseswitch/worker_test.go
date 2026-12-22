@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/databaseswitch"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -39,9 +41,9 @@ func TestDatabaseSwitchRetriesUnavailableReleaseGuard(t *testing.T) {
 func TestDatabaseSwitchChecksBindingsOnSwitchAndCompensation(t *testing.T) {
 	h := newHarness(t)
 	var checked []string
-	h.worker.PromoteRelease = func(ctx context.Context, _ state.DatabaseSwitch, id string) error {
+	h.worker.PromoteRelease = func(ctx context.Context, sw state.DatabaseSwitch, id string) error {
 		checked = append(checked, id)
-		return h.releases.MarkDeploymentLive(ctx, id)
+		return h.releases.promoteForSwitch(ctx, sw, id)
 	}
 	h.databases.target.State = managedpostgres.StateReady
 	h.cutovers.activateErr = &managedpostgres.ActivationBlockedError{Code: managedpostgres.ActivationBindingsChanged}
@@ -100,6 +102,9 @@ type fakeCutovers struct {
 	fenced       bool
 	resumed      bool
 	calls        []string
+	// refusals, when set, makes Verify leave the cutover verifying with that
+	// many credential_refused attempts on its migration credential.
+	refusals int32
 }
 
 func (f *fakeCutovers) Prepare(_ context.Context, r managedpostgres.PrepareCutoverRequest) (managedpostgres.Cutover, error) {
@@ -120,6 +125,14 @@ func (f *fakeCutovers) Get(context.Context, string, string) (managedpostgres.Cut
 
 func (f *fakeCutovers) Verify(context.Context, string, string) (managedpostgres.Cutover, error) {
 	f.calls = append(f.calls, "verify")
+	if f.refusals > 0 {
+		f.cutover.State, f.cutover.LastErrorCode, f.cutover.AttemptCount = managedpostgres.CutoverVerifying, managedpostgres.CutoverCodeCredentialRefused, f.refusals
+		f.cutover.Credentials = []managedpostgres.CutoverCredential{
+			{ID: uuid.NewString(), EnvironmentKey: "DATABASE_URL", Access: managedpostgres.CredentialReadWrite, State: "sealed", VerifiedAt: f.now()},
+			{ID: uuid.NewString(), EnvironmentKey: "MIGRATION_DATABASE_URL", Access: managedpostgres.CredentialMigration, State: "sealed"},
+		}
+		return f.cutover, nil
+	}
 	at := f.now()
 	f.cutover.State, f.cutover.VerifiedAt = managedpostgres.CutoverVerified, at
 	f.cutover.Credentials = []managedpostgres.CutoverCredential{{ID: uuid.NewString(), State: "sealed", VerifiedAt: at}}
@@ -192,6 +205,7 @@ type fakeReleases struct {
 	live        map[string]string // scope -> deployment
 	deployments map[string]state.Deployment
 	marked      []string
+	owner       string
 	markErr     error
 }
 
@@ -201,6 +215,20 @@ func (f *fakeReleases) LiveDeploymentForScope(_ context.Context, _, scope string
 		return state.Deployment{}, state.ErrNotFound
 	}
 	return f.deployments[id], nil
+}
+
+func (f *fakeReleases) OwnsDatabaseSwitchPromotion(_ context.Context, sw state.DatabaseSwitch) (bool, error) {
+	return f.owner == sw.ID && f.live[sw.Scope] == sw.TargetDeploymentID, nil
+}
+
+func (f *fakeReleases) promoteForSwitch(ctx context.Context, sw state.DatabaseSwitch, id string) error {
+	if err := f.MarkDeploymentLive(ctx, id); err != nil {
+		return err
+	}
+	if sw.Phase == state.DatabaseSwitchSwitching && id == sw.TargetDeploymentID {
+		f.owner = sw.ID
+	}
+	return nil
 }
 
 func (f *fakeReleases) DeploymentByID(_ context.Context, id string) (state.Deployment, error) {
@@ -222,6 +250,7 @@ func (f *fakeReleases) MarkDeploymentLive(_ context.Context, id string) error {
 	if f.markErr != nil {
 		return f.markErr
 	}
+	f.owner = ""
 	f.marked = append(f.marked, id)
 	for other, d := range f.deployments {
 		if other != id && d.Status == state.DeployLive {
@@ -281,7 +310,7 @@ func newHarnessWithSwitch(t *testing.T, keepRelease bool, configure func(*harnes
 		Observe: func(_ context.Context, _ state.DatabaseSwitch, e databaseswitch.Event) {
 			h.events = append(h.events, e)
 		},
-		Now: h.now}
+		Now: h.now, PromoteRelease: h.releases.promoteForSwitch}
 	sw := state.DatabaseSwitch{AccountID: app.AccountID, AppID: app.ID, Scope: "default",
 		FromDeploymentID: from.ID, TargetDeploymentID: target.ID, UndoneDeploymentIDs: []string{from.ID},
 		SourceDatabaseID: uuid.NewString(), TargetName: "orders-before-v42", RestorePoint: h.clock.Add(-time.Hour), CreatedAt: h.clock}
@@ -328,6 +357,44 @@ func (h *harness) runUntil(phase string, budget int) state.DatabaseSwitch {
 func (h *harness) completeDrain() {
 	h.drain.plan = &state.ManagedPostgresDrainPlan{Members: []state.ManagedPostgresDrainPlanMember{
 		{State: "retired"}, {State: "retired"}, {State: "blocked", BlockerCode: "parked_instance_unproven"}}}
+}
+
+type recoveryDatabases struct {
+	*fakeDatabases
+	cutovers *fakeCutovers
+}
+
+func (*recoveryDatabases) CheckSwitchRecovery(context.Context, state.DatabaseSwitch) error {
+	return nil
+}
+
+func (d *recoveryDatabases) ReleaseSwitchRecovery(_ context.Context, sw state.DatabaseSwitch) error {
+	d.cutovers.calls = append(d.cutovers.calls, "release")
+	if sw.CutoverID != sw.ID || d.cutovers.cutover.State != managedpostgres.CutoverCancelled {
+		return managedpostgres.ErrConflict
+	}
+	return nil
+}
+
+func TestDatabaseSwitchCancelsAfterLosingCutoverCheckpoint(t *testing.T) {
+	h := newHarness(t)
+	h.databases.target.State = managedpostgres.StateReady
+	h.runUntil(state.DatabaseSwitchStaging, 2)
+	h.worker.Databases = &recoveryDatabases{h.databases, h.cutovers}
+	h.worker.Store = missingCutoverCheckpoint{h.store}
+	sw := h.tick()
+	if sw.CutoverID != "" || h.cutovers.cutover.ID != sw.ID {
+		t.Fatalf("expected prepared cutover with lost checkpoint: %+v", sw)
+	}
+	h.worker.Store = h.store
+	h.clock = h.clock.Add(time.Hour)
+	if _, err := h.store.RequestDatabaseSwitchCancel(t.Context(), sw.AccountID, sw.AppID, sw.ID, h.clock); err != nil {
+		t.Fatal(err)
+	}
+	h.runUntil(state.DatabaseSwitchCancelled, 5)
+	if !slices.Equal(h.cutovers.calls, []string{"prepare", "verify", "cancel", "release"}) {
+		t.Fatalf("compensation order: %v", h.cutovers.calls)
+	}
 }
 
 func TestDatabaseSwitchRestoresFencesDrainsSwitchesAndResumes(t *testing.T) {
@@ -609,5 +676,35 @@ func TestDatabaseSwitchStepsRunUnderTheAppOwnership(t *testing.T) {
 	h.tick()
 	if h.databases.restores != 1 || h.databases.restoreOrg != org {
 		t.Fatalf("restore ran %d times under %q, want once under the app's organization %q", h.databases.restores, h.databases.restoreOrg, org)
+	}
+}
+
+// A credential the verifier refuses cannot pass on retry: the switch fails
+// after api.DatabaseSwitchCredentialRefusals refusals, naming the credential,
+// instead of waiting out the hour-long phase timeout (prod 2026-12-20).
+func TestDatabaseSwitchFailsFastOnRefusedCredentials(t *testing.T) {
+	h := newHarness(t)
+	h.databases.target.State = managedpostgres.StateReady
+	h.cutovers.refusals = 1
+	h.runUntil(state.DatabaseSwitchVerifying, 12)
+	sw := h.tick()
+	if sw.Phase != state.DatabaseSwitchVerifying || sw.LastErrorCode != managedpostgres.CutoverCodeCredentialRefused {
+		t.Fatalf("one refusal ended the switch: %+v", sw)
+	}
+	// The claim of the third attempt raises the count before its probe
+	// answers: while that lease is held the switch waits for the answer.
+	h.cutovers.cutover.AttemptCount = api.DatabaseSwitchCredentialRefusals
+	h.cutovers.cutover.LeaseUntil = h.now().Add(time.Minute)
+	if sw = h.tick(); sw.Phase != state.DatabaseSwitchVerifying {
+		t.Fatalf("the switch ended while the third verification was still running: %+v", sw)
+	}
+	h.cutovers.cutover.LeaseUntil = time.Time{}
+	sw = h.runUntil(state.DatabaseSwitchFailed, 4)
+	if sw.FailureCode != "verification_failed" || !strings.Contains(sw.FailureDetail, "MIGRATION_DATABASE_URL") ||
+		!strings.Contains(sw.FailureDetail, "migration access") || !slices.Contains(h.cutovers.calls, "cancel") {
+		t.Fatalf("got %+v calls=%v", sw, h.cutovers.calls)
+	}
+	if h.cutovers.fenced {
+		t.Fatal("a refused verification fenced the app")
 	}
 }

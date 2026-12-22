@@ -34,6 +34,8 @@ type BaseStore struct {
 	mu    sync.Mutex
 	seq   uint64
 	saves map[string]*appSaves
+	// pending counts background saves still running, so Wait can drain them.
+	pending sync.WaitGroup
 }
 
 type appSaves struct {
@@ -238,7 +240,9 @@ func (s *BaseStore) SaveAsync(ctx context.Context, appID, path string, summary o
 	app.latest = mine
 	s.mu.Unlock()
 	ctx = context.WithoutCancel(ctx)
+	s.pending.Add(1)
 	go func() {
+		defer s.pending.Done()
 		app.mu.Lock()
 		defer app.mu.Unlock()
 		s.mu.Lock()
@@ -254,6 +258,10 @@ func (s *BaseStore) SaveAsync(ctx context.Context, appID, path string, summary o
 		}
 	}()
 }
+
+// Wait blocks until every background save started by SaveAsync has
+// finished, so a caller can tear down the spool without racing a write.
+func (s *BaseStore) Wait() { s.pending.Wait() }
 
 var errOverCap = errors.New("imageupload: rebuilt image over the cap")
 

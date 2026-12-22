@@ -990,6 +990,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				ops.StorageCacheStaleFallback().Inc()
 			}),
 		})
+		// ADR-20261122132055 memory delta amendment: capture upload bytes
+		// and delta rebuild times.
+		cacheBE.SetDeltaObserver(fcvm.NewCaptureDeltaMetrics(ops.Registry()))
 	}
 	// Issue #1054: vmmd is the node-local worker host in the current
 	// compute-only topology. Unlike schedd, vmmd is installed on every
@@ -1111,6 +1114,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithSandboxBalloonSqueeze(cfg.SandboxFreezeReclaim && freePageReporting).
 		WithRestoreClockRealtime(restoreClockRealtime).
 		WithSandboxDiffSnapshots(cfg.SandboxDiffSnapshots, fcVersion).
+		WithSandboxCaptureDeltas(cfg.SandboxCaptureDeltas).
 		WithCPUTemplate(cfg.CPUTemplate).
 		WithPmemBase(pmemBaseDir).
 		WithRestoreReseedThread(cfg.RestoreReseedThread).
@@ -1354,6 +1358,62 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return err
 	}
 	mgr.WithManagedPostgresDrainNodeID(nodeID)
+	// ADR-20261213134629 §6: IPv6 egress for VMs leaving from the node, when
+	// the uplink holds a global IPv6 address and the IPv6 default route.
+	// Decided before adoption, which takes IPv6 from survivors when it is off.
+	if cfg.ComputeNode.TenantIPv6 {
+		uplink, err := fcvm.TenantIPv6Uplink(ctx)
+		if err == nil && uplink != hostPolicy.PublicIface {
+			// The host masquerades the tenant prefix and forwards br-tenants
+			// only out the public interface; IPv6 routed elsewhere is dropped.
+			err = fmt.Errorf("IPv6 default route is on %s, not the public interface %s", uplink, hostPolicy.PublicIface)
+		}
+		if err == nil {
+			err = mgr.PrepareTenantIPv6Bridge(ctx, parsedBridge.Masked().Addr().Next())
+		}
+		if err != nil {
+			log.Warn("vmmd: tenant IPv6 stays off", "event", "tenant_ipv6_unavailable", "err", err)
+		} else {
+			log.Info("vmmd: tenant VMs get IPv6 egress (FAAS_TENANT_IPV6=1)", "uplink", uplink)
+			mgr.WithTenantIPv6(true)
+		}
+	}
+	// ADR-20261117185346 §3: sandbox sessions with egress leave through the
+	// agent tunnel. The switch with an incomplete tunnel refuses to start
+	// rather than leave sessions on the tenant path. Set before adoption, which
+	// gives an adopted session back its tunnel address (ADR-20261122132055
+	// amendment "adoption across a vmmd restart"), and after tenant IPv6 is
+	// decided.
+	if strings.TrimSpace(os.Getenv("FAAS_AGENT_EGRESS_GATEWAY")) == "1" {
+		node := cfg.ComputeNode
+		cfg, err := agentEgressConfigFromEnv(os.Getenv)
+		if err != nil {
+			return err
+		}
+		if cfg.IPv6 && !mgr.TenantIPv6() {
+			log.Warn("vmmd: FAAS_AGENT_EGRESS_IPV6=1 without tenant IPv6 on this node; sessions through the agent gateway stay IPv4",
+				"event", "agent_egress_ipv6_unavailable")
+			cfg.IPv6 = false
+		}
+		dedicated, err := agentDedicatedEgressFromEnv(os.Getenv, node.PublicIface, node.AgentGatewayUplinkIface,
+			node.AgentGatewayUplinkCIDR)
+		if err != nil {
+			return err
+		}
+		cfg.Dedicated = dedicated
+		if err := mgr.SetAgentEgress(cfg); err != nil {
+			return fmt.Errorf("vmmd: %w", err)
+		}
+		// Sessions with a dedicated address are never adopted
+		// (ADR-20261220090000 §5), so whatever a previous vmmd installed
+		// for them is stale.
+		if err := mgr.CleanupAgentDedicatedEgress(ctx); err != nil {
+			log.Warn("vmmd: could not clear dedicated egress addresses a previous vmmd left", "err", err)
+		}
+		log.Info("vmmd: sandbox sessions leave through the agent egress gateway", "iface", cfg.Iface, "slice", cfg.Slice.String(),
+			"proxy", cfg.Proxy != nil, "ipv6", cfg.IPv6)
+		go mgr.RunAgentEgressRenewal(ctx)
+	}
 	// ADR-472: preserve restart-survivor identities before a prepared pool
 	// or any Wake RPC can consume the new allocator's initially free slots.
 	if !cfg.NativeProcessRecovery {
@@ -1391,7 +1451,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			}
 			if cfg.AdoptRunningVMs {
 				jailer.WithListenerStore(fdStore)
-				mgr.WithAdoptAdmittedRuntimes(cfg.AdoptAdmittedRuntimes)
+				mgr.WithAdoptAdmittedRuntimes(cfg.AdoptAdmittedRuntimes).WithSandboxAdoption(cfg.AdoptSandboxSessions)
 			}
 			mgr.WithAdoptionDriveBase(cfg.AdoptionDriveBase)
 			adoptionReport, err = startAdoption(ctx, mgr, cfg.AdoptionRecord, cfg.AdoptRunningVMs, claimEpoch, newAdoptionMetrics(ops.Registry()), log)
@@ -1416,21 +1476,6 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		log.Warn("vmmd: web-mode sandbox sessions may leave from this node's own address (FAAS_SANDBOX_WEB_NODE_EGRESS=1)")
 		mgr.WithSandboxWebNodeEgress(true)
 	}
-	// ADR-20261117185346 §3: sandbox sessions with egress leave through the
-	// agent tunnel. The switch with an incomplete tunnel refuses to start
-	// rather than leave sessions on the tenant path.
-	if strings.TrimSpace(os.Getenv("FAAS_AGENT_EGRESS_GATEWAY")) == "1" {
-		cfg, err := agentEgressConfigFromEnv(os.Getenv)
-		if err != nil {
-			return err
-		}
-		if err := mgr.SetAgentEgress(cfg); err != nil {
-			return fmt.Errorf("vmmd: %w", err)
-		}
-		log.Info("vmmd: sandbox sessions leave through the agent egress gateway", "iface", cfg.Iface, "slice", cfg.Slice.String(),
-			"proxy", cfg.Proxy != nil)
-		go mgr.RunAgentEgressRenewal(ctx)
-	}
 	// ADR-477: journal survivors remain quarantined. The legacy name reaper
 	// is only available to portable wiring without a journal.
 	preparedCleanupCtx, preparedCleanupCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -1442,6 +1487,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if preparedCleanupErr != nil {
 		return fmt.Errorf("vmmd: recover prepared networks: %w", preparedCleanupErr)
 	}
+	mgr.SetPreparedSandboxNetworks(cfg.PreparedSandboxNetworks)
 	if err := mgr.EnablePreparedNetworks(ctx, cfg.PreparedNetworks); err != nil {
 		// ADR-149: the default-on cache must not stop a host without the
 		// tenant bridge from starting; wakes then set up networks inline.
@@ -2245,6 +2291,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithAgentRuns(strings.TrimSpace(os.Getenv("FAAS_VMMD_AGENT_RUNS")) == "1").
 		// ADR-20261205174347 §5: squeeze and compress idle sandbox sessions.
 		WithSandboxFreezeReclaim(cfg.SandboxFreezeReclaim).
+		WithSandboxReclaimWatermark(cfg.SandboxReclaimWatermarkPercent, cfg.ComputeNode.AdmissionCeilingMB).
+		WithSandboxFreezeDropCaches(cfg.SandboxFreezeDropCaches).
+		WithSandboxAdoption(cfg.AdoptRunningVMs && cfg.AdoptSandboxSessions).
 		// ADR-20261027090013 step 7: sandbox workspaces persist to, and
 		// sessions start from, this node's artifact store.
 		WithExecutionFileStorage(storageBackend).
@@ -2255,6 +2304,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// left on this node alone reach the shared store.
 	go impl.PublishPendingSandboxCaptures(ctx)
 	go impl.PublishPendingSandboxVolumeBackups(ctx)
+	// ADR-20261209094558 §2.4: named volume read copies the last process
+	// left are removed before any session can take one.
+	impl.RemoveStaleNamedVolumeReads()
 	// ADR-20261118154632: builders on borrowed slots, and vmmd's forced
 	// give-back of their memory to tenants.
 	borrowedBuilders := vmmdgrpc.NewBorrowedBuilders(builderslots.NewReader(), ops.Registry(), log)
@@ -2293,6 +2345,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if cfg.AdoptRunningVMs {
 		impl.WithAdoptionReport(adoptionReport)
+		// Before serving: an adopted session waits detached for its owner's
+		// reattach, which its first stream to this vmmd is.
+		impl.AdoptSandboxes(ctx)
 	}
 	// Bridge units (connection-survival ADR 1c): keep the adopted instances'
 	// proven ones, stop the rest; leave them running at a planned stop
@@ -2314,6 +2369,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		log.Warn("vmmd: instance bridge activity metric not registered", "err", err)
 	}
 	go impl.RunInstanceBridgeActivityShadow(ctx)
+	// The bridge registry forwardd will read (connection-survival ADR P1d
+	// slice 4): returns at once unless FAAS_INSTANCE_BRIDGE_REGISTRY=1.
+	go impl.RunInstanceBridgeRegistry(ctx)
 	if err := enableDatabaseVMs(ctx, impl, cfg.DatabaseVMs, mgr.JailLeases(), log); err != nil {
 		return err
 	}
@@ -2325,6 +2383,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if store != nil {
 		impl.WithEvents(events.NewPlatform("vmmd", store, log, ops, nil))
 		impl.WithMigrationStore(store)
+		// ADR-20261220090000 §5: a dedicated sandbox egress address is
+		// routed only when the inventory names it the account's on this node.
+		if inventory, ok := store.(state.SandboxStaticEgressStore); ok && nodeID != "" {
+			impl.WithDedicatedEgressCheck(dedicatedEgressCheck(inventory, nodeID))
+		}
 		if parks, ok := store.(state.OperatorParkStore); ok {
 			impl.WithOperatorParkStore(parks, qualificationNodeID)
 		}
@@ -2353,6 +2416,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		hostMetrics := newHostJournalMetrics(ops.Registry(), nil, nil)
 		go hostMetrics.runSampler(ctx, log)
 		registerJailTmpfsMetrics(ops.Registry(), fcvm.JailChrootBase, nil)
+		fcvm.RegisterAppResourceMetrics(ops.Registry(), mgr, identityNodeID)
 		mux := newMetricsMux(ops, cbm, frm, wpm, dsm)
 		if identitySigner != nil {
 			mux.HandleFunc("/.well-known/jwks.json", func(w http.ResponseWriter, _ *http.Request) {
@@ -2714,9 +2778,10 @@ heartbeat:
 	// we don't want to drop before its replacement lease is acquired.
 	stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	// ADR-20261122132055 §7: sandbox sessions are not adopted; their owners
-	// pause persistent ones (kept on this node) and end the others while
-	// vmmd still serves their streams.
+	// ADR-20261122132055 §7: sandbox sessions the successor does not adopt
+	// are evacuated: their owners pause persistent ones (kept on this node)
+	// and end the others while vmmd still serves their streams. With
+	// adopt_sandbox_sessions, adoptable ones are handed off first (below).
 	// The planned-restart notice goes out before the wait, so wakes during
 	// it are retried, and again after it, since the wait can outlast the
 	// notice.
@@ -2724,6 +2789,10 @@ heartbeat:
 		// The caller ctx is already done; the notice is shutdown work.
 		announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log)
 	}
+	// Adoptable sessions go to the successor; only the others are evacuated
+	// (ADR-20261122132055 amendment "adoption across a vmmd restart").
+	//nolint:contextcheck // the caller ctx is already done; the handoff is shutdown work.
+	impl.HandOffSandboxes(context.WithoutCancel(ctx))
 	evacuateStarted := time.Now()
 	//nolint:contextcheck // the caller ctx is already done; evacuation is shutdown work.
 	impl.EvacuateSandboxes(context.WithoutCancel(ctx), vmmdgrpc.SandboxEvacuateWait, log)
@@ -2731,8 +2800,10 @@ heartbeat:
 		//nolint:contextcheck // the caller ctx is already done; the notice is shutdown work.
 		announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log)
 	}
-	// Streams the stop cuts from here on end their VMs: the successor
-	// adopts no session, so none is kept for a reattach.
+	// Streams the stop cuts from here on end their VMs, and VMs kept for a
+	// reattach are destroyed: the successor adopts only the sessions handed
+	// off above, which this must therefore follow (HandOffSandboxes takes
+	// them out of the detached set and detachSandbox keeps them).
 	//nolint:contextcheck // the caller ctx is already done; this is shutdown work.
 	impl.StopDetachingSandboxes(context.WithoutCancel(ctx))
 	localDataStopped := localData.stop(cfg.AdoptRunningVMs, log)

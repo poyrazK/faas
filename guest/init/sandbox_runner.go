@@ -1,14 +1,20 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // sandboxCommandSpec is one command a session starts.
@@ -17,6 +23,7 @@ type sandboxCommandSpec struct {
 	env        []string
 	dir        string
 	root       bool
+	limits     *api.SandboxCommandLimits
 	tty        bool
 	rows, cols uint16
 }
@@ -24,15 +31,59 @@ type sandboxCommandSpec struct {
 // sandboxExit is how a command ended: its exit code, or the signal that
 // killed it (the code is then 128 plus the signal, as a shell reports it).
 type sandboxExit struct {
-	code   int
-	signal int
+	code        int
+	signal      int
+	usage       *api.SandboxCommandUsage
+	termination api.SandboxCommandTermination
 }
 
-func exitFromStatus(ws syscall.WaitStatus) sandboxExit {
-	if ws.Signaled() {
-		return sandboxExit{code: 128 + int(ws.Signal()), signal: int(ws.Signal())}
+// The supervisor knows whether its deadline expired, even if the command
+// handled SIGTERM and exited cleanly.
+func (e sandboxExit) report(timedOut bool) api.SandboxCommandTermination {
+	if timedOut {
+		e.termination.TerminationReason = "timeout"
 	}
-	return sandboxExit{code: ws.ExitStatus()}
+	return e.termination
+}
+
+// A shell can exit 137 itself. Even SIGKILL alone is not evidence of OOM.
+func sandboxTermination(signal int, sent syscall.Signal, d *api.SandboxCommandDiagnostics) api.SandboxCommandTermination {
+	reason := "signal"
+	switch {
+	case signal == 0:
+		reason = "exited"
+	case signal == int(sent):
+		reason = "canceled"
+	case signal == int(syscall.SIGKILL) && d != nil && d.OOMKills != nil && *d.OOMKills > 0:
+		reason = "oom_killed"
+	}
+	return api.SandboxCommandTermination{TerminationReason: reason, Diagnostics: d}
+}
+
+func exitFromStatus(ws syscall.WaitStatus, ru *syscall.Rusage) sandboxExit {
+	exit := sandboxExit{code: ws.ExitStatus()}
+	if ws.Signaled() {
+		exit.signal = int(ws.Signal())
+		exit.code = 128 + exit.signal
+	}
+	if ru != nil {
+		// The Linux guest reports maxrss in KiB. Darwin's local process
+		// runner already supplies bytes.
+		peak := max(int64(ru.Maxrss), 0)
+		switch runtime.GOOS {
+		case "linux":
+			peak *= 1024
+		case "darwin":
+		default:
+			return exit
+		}
+		exit.usage = &api.SandboxCommandUsage{
+			CPUUserMillis:   max(0, ru.Utime.Nano()/int64(time.Millisecond)),
+			CPUSystemMillis: max(0, ru.Stime.Nano()/int64(time.Millisecond)),
+			PeakMemoryBytes: peak,
+		}
+	}
+	return exit
 }
 
 // sandboxProcess is a started command: its process group, its streams and
@@ -44,7 +95,9 @@ type sandboxProcess interface {
 	// stdout.
 	stderr() io.ReadCloser
 	wait() sandboxExit
+	liveStats(context.Context) (*api.SandboxCommandLiveStats, error)
 	signal(sig syscall.Signal) error
+	remainingGroup() bool
 	resize(rows, cols uint16) error
 	// closeOutput closes the output streams once the command has ended, so
 	// a reader blocked on output a detached grandchild still holds returns.
@@ -67,7 +120,12 @@ type execRunner struct {
 	openPTY func(uid int) (master, slave *os.File, err error)
 	// setSize resizes a terminal.
 	setSize func(master *os.File, rows, cols uint16) error
+	// startLimited starts atomically in a new cgroup and returns its
+	// cleanup function. Only the Linux sandbox guest provides it.
+	startLimited func(*exec.Cmd, api.SandboxCommandLimits) (sandboxCommandCleanup, error)
 }
+
+type sandboxCommandCleanup func() *api.SandboxCommandDiagnostics
 
 type execProcess struct {
 	cmd     *exec.Cmd
@@ -77,9 +135,18 @@ type execProcess struct {
 	master  *os.File
 	setSize func(*os.File, uint16, uint16) error
 	exited  <-chan sandboxExit
+	cleanup sandboxCommandCleanup
+	// Serialize signal delivery with reading the successful stop request.
+	signalMu   sync.Mutex
+	stopSignal syscall.Signal
 }
 
+var errSandboxCommandLimits = errors.New("the guest cannot enforce the requested command limits")
+
 func (r execRunner) start(spec sandboxCommandSpec) (sandboxProcess, error) {
+	if spec.limits != nil && (spec.root || r.startLimited == nil || spec.limits.Validate("") != nil) {
+		return nil, errSandboxCommandLimits
+	}
 	cmd := &exec.Cmd{Path: lookCommand(spec.argv[0], spec.env), Args: spec.argv, Env: spec.env, Dir: spec.dir,
 		SysProcAttr: &syscall.SysProcAttr{}}
 	if !spec.root && r.uid >= 0 {
@@ -124,7 +191,12 @@ func (r execRunner) start(spec sandboxCommandSpec) (sandboxProcess, error) {
 		p.in, p.out, p.errOut = inW, outR, errR
 		childEnds = append(childEnds, inR, outW, errW)
 	}
-	err := cmd.Start()
+	var err error
+	if spec.limits != nil {
+		p.cleanup, err = r.startLimited(cmd, *spec.limits)
+	} else {
+		err = cmd.Start()
+	}
 	for _, f := range childEnds {
 		_ = f.Close()
 	}
@@ -140,7 +212,8 @@ func (r execRunner) start(spec sandboxCommandSpec) (sandboxProcess, error) {
 		go func() {
 			_ = cmd.Wait()
 			ws, _ := cmd.ProcessState.Sys().(syscall.WaitStatus)
-			exited <- exitFromStatus(ws)
+			ru, _ := cmd.ProcessState.SysUsage().(*syscall.Rusage)
+			exited <- exitFromStatus(ws, ru)
 		}()
 		p.exited = exited
 	}
@@ -162,15 +235,39 @@ func (p *execProcess) stderr() io.ReadCloser {
 	}
 	return p.errOut
 }
-func (p *execProcess) wait() sandboxExit { return <-p.exited }
+func (p *execProcess) wait() sandboxExit {
+	exit := <-p.exited
+	p.signalMu.Lock()
+	sent := p.stopSignal
+	p.signalMu.Unlock()
+	var diagnostics *api.SandboxCommandDiagnostics
+	if p.cleanup != nil {
+		diagnostics = p.cleanup()
+	}
+	exit.termination = sandboxTermination(exit.signal, sent, diagnostics)
+	return exit
+}
 
 // signal reaches the whole process group the command leads.
 func (p *execProcess) signal(sig syscall.Signal) error {
+	p.signalMu.Lock()
+	defer p.signalMu.Unlock()
 	err := syscall.Kill(-p.cmd.Process.Pid, sig)
+	if err == nil && (sig == syscall.SIGKILL || sig == syscall.SIGTERM || sig == syscall.SIGINT) {
+		p.stopSignal = sig
+	}
 	if errors.Is(err, syscall.ESRCH) {
 		return nil
 	}
 	return err
+}
+
+// remainingGroup is used only during a stop, after the leader has been
+// reaped. A group can outlive its leader. If a new process has the old
+// leader's PID, the original group has gone and must not be signaled.
+func (p *execProcess) remainingGroup() bool {
+	pid := p.cmd.Process.Pid
+	return !errors.Is(syscall.Kill(-pid, 0), syscall.ESRCH) && errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 }
 
 func (p *execProcess) resize(rows, cols uint16) error {

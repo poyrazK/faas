@@ -165,7 +165,7 @@ inside the callback. After authenticating and authorizing the input:
 
 ```python
 import json
-from faas_sdk.preview import event_consumer_request_from_headers, with_event_consumer_transaction
+from gregale.preview import event_consumer_request_from_headers, with_event_consumer_transaction
 
 input = event_consumer_request_from_headers(headers, raw_body, account_id, app_id)
 
@@ -181,7 +181,7 @@ with pool.connection() as connection:  # pool configured with autocommit=True
 ## Python asynchronous handler
 
 ```python
-from faas_sdk.preview import awith_event_consumer_transaction
+from gregale.preview import awith_event_consumer_transaction
 
 async def apply(cursor):
     await cursor.execute("UPDATE invoices SET paid=true WHERE id=%s", (invoice_id,))
@@ -245,7 +245,7 @@ return JSON.stringify({ follow_up_id: followUpId });
 ```
 
 ```python
-from faas_sdk.preview import insert_commit_event, ainsert_commit_event
+from gregale.preview import insert_commit_event, ainsert_commit_event
 
 # Inside the synchronous callback, after the business update:
 follow_up_id = insert_commit_event(

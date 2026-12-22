@@ -1,0 +1,72 @@
+# Copy alongside postgres-restore-drill-gate.yml in .github/workflows.
+name: Verify and check PostgreSQL restore evidence
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        description: Reviewed plan JSON relative to the trusted checkout
+        required: true
+        type: string
+      policy:
+        description: Reviewed policy JSON relative to the trusted checkout
+        required: true
+        type: string
+      organization:
+        description: Gregale organization slug
+        required: false
+        type: string
+      max-new-drills:
+        description: Admission request cap per attempt
+        required: true
+        type: number
+      artifact-key:
+        description: Stable key to distinguish repeated verification of the same reviewed files
+        required: false
+        type: string
+      concurrency:
+        description: Maximum concurrent database verifications from 1 to 8
+        required: false
+        type: number
+        default: 1
+    secrets:
+      postgres-verify-token:
+        description: Gregale credential for verification and authorized admissions
+        required: true
+      postgres-read-token:
+        description: Gregale key with postgres:read and database access
+        required: true
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.verify.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: verify
+        uses: poyrazK/faas/.github/actions/postgres-restore-drill-verify@PINNED_RELEASE_COMMIT_SHA
+        with:
+          plan: ${{ inputs.plan }}
+          policy: ${{ inputs.policy }}
+          organization: ${{ inputs.organization }}
+          max-new-drills: ${{ inputs.max-new-drills }}
+          artifact-key: ${{ inputs.artifact-key }}
+          concurrency: ${{ inputs.concurrency }}
+          api-key: ${{ secrets.postgres-verify-token }}
+  gate:
+    needs: verify
+    uses: ./.github/workflows/postgres-restore-drill-gate.yml
+    with:
+      organization: ${{ inputs.organization }}
+      policy: recovery-gate.json
+      verification-artifact-id: ${{ needs.verify.outputs.artifact-id }}
+    secrets:
+      postgres-read-token: ${{ secrets.postgres-read-token }}

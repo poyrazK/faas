@@ -227,6 +227,7 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	migrations := fs.String("migrations", "", "migration directory run as this app's release task (default ./migrations when present)")
 	separateMigrations := fs.Bool("separate-migrations", false, "apply migrations from a separate app instead of this app's release task (needed for coordinated refresh)")
 	releaseCommand := fs.String("release-command", dataAPIDefaultReleaseCommand, "single-app release command run with "+dataAPIMigrationEnv)
+	project := fs.String("project", "", "create the app in this project, so the project's environment clones copy it")
 	if err := fs.Parse(normalizeDataAPITypeArgs(args)); err != nil {
 		return 1
 	}
@@ -280,6 +281,10 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	projectID, err := createProjectID(ctx, client, *project)
+	if err != nil {
+		return printErr("Could not resolve the project", err)
+	}
 	// A Gregale Auth app is also served at the API's /auth/v1 for supabase-js.
 	authSlug := ""
 	authURL := ""
@@ -330,9 +335,12 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	var app api.AppResponse
 	if *resume {
 		app, err = client.GetApp(ctx, fs.Arg(0))
+		if err == nil {
+			err = resumedAppInProject(app, *project, projectID)
+		}
 	} else {
 		requireAuthn := false
-		app, err = client.CreateApp(ctx, api.CreateAppRequest{Slug: fs.Arg(0), Type: "app", RequireAuthn: &requireAuthn})
+		app, err = client.CreateApp(ctx, api.CreateAppRequest{Slug: fs.Arg(0), Type: "app", RequireAuthn: &requireAuthn, ProjectID: projectID})
 	}
 	if err != nil {
 		return printErr("Could not create Data API app", err)
@@ -420,17 +428,30 @@ func configureDataAPI(ctx context.Context, client *api.Client, app api.AppRespon
 	publicAuth := openPublicAuthAfterTokenRemoval(app)
 	update := api.UpdateAppRequest{EgressPorts: &ports, RequireAuthn: &requireAuthn, PublicAuth: publicAuth, SetPublicAuth: publicAuth != nil}
 	setDataAPILifecycle(&update)
-	if _, err = client.UpdateApp(ctx, app.Slug, update); err != nil {
-		// A plan without extra egress ports reaches its database through the
-		// binding itself (ADR-20261026150000); keep the other settings.
+	// One instance serves only its engine pool's worth of requests (each
+	// waits on database round trips), so the API scales out past it instead
+	// of answering 503 (ADR-20261022203523 amendment 2). A value the app
+	// already declares stays unless it is a CLI default for another size.
+	update.ScalingPolicy = dataAPIScaleOutPolicyChecked(ctx, client, app, 0, true, settings[dataAPIPoolKey] != "")
+	for {
+		_, err = client.UpdateApp(ctx, app.Slug, update)
 		var apiErr *APIError
-		if !errors.As(err, &apiErr) || apiErr.Problem.Code != api.CodePlanEgressPortsNotAllowed {
+		switch {
+		case err == nil:
+		case update.ScalingPolicy != nil && dataAPIScaleOutRefused(err):
+			// An older control plane: the API works, it scales out later.
+			_ = reportDataAPIScaleOut(os.Stderr, app.Slug, errDataAPIScaleOutUnavailable)
+			update.ScalingPolicy = nil
+			continue
+		case update.EgressPorts != nil && errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodePlanEgressPortsNotAllowed:
+			// A plan without extra egress ports reaches its database through
+			// the binding itself (ADR-20261026150000); keep the other settings.
+			update.EgressPorts = nil
+			continue
+		default:
 			return err
 		}
-		update.EgressPorts = nil
-		if _, err = client.UpdateApp(ctx, app.Slug, update); err != nil {
-			return err
-		}
+		break
 	}
 	// --origins is optional: the runtime reads a missing
 	// DATA_API_ALLOWED_ORIGINS as "no browser origins". Writing it empty

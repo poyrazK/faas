@@ -27,7 +27,7 @@ const workflow = {
 ```
 
 ```python
-from faas_sdk.preview import PipelineSchedule
+from gregale.preview import PipelineSchedule
 from reviewed_pipeline_generated import contract
 
 schedule = PipelineSchedule(contract, input, scope=scope, owner_id='alice',
@@ -77,7 +77,7 @@ const output = await run.result({timeoutMs: 5000, signal}); // generated Output
 ```
 
 ```python
-from faas_sdk.preview import PipelineScheduleClient
+from gregale.preview import PipelineScheduleClient
 
 async def authorize(session, action):
     return await current_owner_permission(session, schedule.owner_id, action)

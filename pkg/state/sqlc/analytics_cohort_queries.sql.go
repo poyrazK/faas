@@ -11,6 +11,72 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const analyticsCohortMemberIDs = `-- name: AnalyticsCohortMemberIDs :many
+SELECT customer_id FROM analytics_cohort_members
+WHERE cohort_id = $1::uuid
+ORDER BY customer_id
+`
+
+func (q *Queries) AnalyticsCohortMemberIDs(ctx context.Context, db DBTX, cohortID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, analyticsCohortMemberIDs, cohortID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var customer_id pgtype.UUID
+		if err := rows.Scan(&customer_id); err != nil {
+			return nil, err
+		}
+		items = append(items, customer_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const analyticsCohortsForAppEnvironmentCustomer = `-- name: AnalyticsCohortsForAppEnvironmentCustomer :many
+SELECT c.key
+FROM apps a
+JOIN project_environments e ON e.project_id = a.project_id
+ AND e.slug = CASE WHEN $1::text IN ('', 'default') THEN 'production' ELSE $1::text END
+JOIN analytics_cohorts c ON c.environment_id = e.id
+JOIN analytics_cohort_members m ON m.cohort_id = c.id AND m.customer_id = $2::uuid
+WHERE a.id = $3::uuid AND a.project_id IS NOT NULL
+ORDER BY c.key
+`
+
+type AnalyticsCohortsForAppEnvironmentCustomerParams struct {
+	Environment string
+	CustomerID  pgtype.UUID
+	AppID       pgtype.UUID
+}
+
+// The keys of the cohorts of an app's project environment ("" or "default"
+// reads production) that contain the customer. Edge-routed flags decide
+// before a deployment is chosen (ADR 20261119102741 amendment 1).
+func (q *Queries) AnalyticsCohortsForAppEnvironmentCustomer(ctx context.Context, db DBTX, arg AnalyticsCohortsForAppEnvironmentCustomerParams) ([]string, error) {
+	rows, err := db.Query(ctx, analyticsCohortsForAppEnvironmentCustomer, arg.Environment, arg.CustomerID, arg.AppID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		items = append(items, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const analyticsCohortsForDeploymentCustomer = `-- name: AnalyticsCohortsForDeploymentCustomer :many
 SELECT c.key
 FROM deployments d
@@ -50,13 +116,108 @@ func (q *Queries) AnalyticsCohortsForDeploymentCustomer(ctx context.Context, db 
 	return items, nil
 }
 
+const claimAnalyticsCohorts = `-- name: ClaimAnalyticsCohorts :many
+WITH due AS (
+    SELECT c.id
+    FROM analytics_cohorts c
+    WHERE (c.refreshed_at IS NULL OR c.refresh_requested_at > c.refreshed_at
+           OR c.refreshed_at < $1::timestamptz)
+      AND (c.refresh_claimed_until IS NULL OR c.refresh_claimed_until < $2::timestamptz)
+    ORDER BY (c.refreshed_at IS NULL OR c.refresh_requested_at > c.refreshed_at) DESC,
+             c.refresh_requested_at, c.id
+    LIMIT $3::int
+    FOR UPDATE SKIP LOCKED
+), claimed AS (
+    UPDATE analytics_cohorts c SET refresh_claimed_until = $4::timestamptz
+    FROM due WHERE c.id = due.id
+    RETURNING c.id, c.account_id, c.environment_id, c.key, c.definition, c.members, c.truncated, c.refreshed_at, c.refresh_requested_at, c.refresh_error, c.created_by, c.created_at, c.refresh_claimed_until, c.events, c.members_computed
+)
+SELECT claimed.id, claimed.account_id, claimed.environment_id, claimed.key, claimed.definition, claimed.members, claimed.truncated, claimed.refreshed_at, claimed.refresh_requested_at, claimed.refresh_error, claimed.created_by, claimed.created_at, claimed.refresh_claimed_until, claimed.events, claimed.members_computed, a.plan::text AS plan
+FROM claimed
+JOIN accounts a ON a.id = claimed.account_id
+ORDER BY (claimed.refreshed_at IS NULL OR claimed.refresh_requested_at > claimed.refreshed_at) DESC,
+         claimed.refresh_requested_at, claimed.id
+`
+
+type ClaimAnalyticsCohortsParams struct {
+	StaleBefore  pgtype.Timestamptz
+	Now          pgtype.Timestamptz
+	MaxRows      int32
+	ClaimedUntil pgtype.Timestamptz
+}
+
+type ClaimAnalyticsCohortsRow struct {
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	EnvironmentID       pgtype.UUID
+	Key                 string
+	Definition          []byte
+	Members             int32
+	Truncated           bool
+	RefreshedAt         pgtype.Timestamptz
+	RefreshRequestedAt  pgtype.Timestamptz
+	RefreshError        string
+	CreatedBy           string
+	CreatedAt           pgtype.Timestamptz
+	RefreshClaimedUntil pgtype.Timestamptz
+	Events              bool
+	MembersComputed     bool
+	Plan                string
+}
+
+// Claims cohorts whose refresh was requested or whose last refresh is older
+// than stale_before and that no replica holds: requested and new cohorts
+// first, then the stalest. A claim lasts until claimed_until; finishing or
+// failing the refresh clears it.
+func (q *Queries) ClaimAnalyticsCohorts(ctx context.Context, db DBTX, arg ClaimAnalyticsCohortsParams) ([]ClaimAnalyticsCohortsRow, error) {
+	rows, err := db.Query(ctx, claimAnalyticsCohorts,
+		arg.StaleBefore,
+		arg.Now,
+		arg.MaxRows,
+		arg.ClaimedUntil,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimAnalyticsCohortsRow{}
+	for rows.Next() {
+		var i ClaimAnalyticsCohortsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.EnvironmentID,
+			&i.Key,
+			&i.Definition,
+			&i.Members,
+			&i.Truncated,
+			&i.RefreshedAt,
+			&i.RefreshRequestedAt,
+			&i.RefreshError,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.RefreshClaimedUntil,
+			&i.Events,
+			&i.MembersComputed,
+			&i.Plan,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createAnalyticsCohort = `-- name: CreateAnalyticsCohort :one
 
-INSERT INTO analytics_cohorts (account_id, environment_id, key, definition, created_by)
+INSERT INTO analytics_cohorts (account_id, environment_id, key, definition, created_by, events)
 SELECT $1::uuid, $2::uuid, $3::text,
-       $4::jsonb, $5::text
-WHERE (SELECT count(*) FROM analytics_cohorts c WHERE c.environment_id = $2::uuid) < $6::bigint
-RETURNING id, account_id, environment_id, key, definition, members, truncated, refreshed_at, refresh_requested_at, refresh_error, created_by, created_at
+       $4::jsonb, $5::text, $6::boolean
+WHERE (SELECT count(*) FROM analytics_cohorts c WHERE c.environment_id = $2::uuid) < $7::bigint
+RETURNING id, account_id, environment_id, key, definition, members, truncated, refreshed_at, refresh_requested_at, refresh_error, created_by, created_at, refresh_claimed_until, events, members_computed
 `
 
 type CreateAnalyticsCohortParams struct {
@@ -65,6 +226,7 @@ type CreateAnalyticsCohortParams struct {
 	Key           string
 	Definition    []byte
 	CreatedBy     string
+	Events        bool
 	MaxCohorts    int64
 }
 
@@ -77,6 +239,7 @@ func (q *Queries) CreateAnalyticsCohort(ctx context.Context, db DBTX, arg Create
 		arg.Key,
 		arg.Definition,
 		arg.CreatedBy,
+		arg.Events,
 		arg.MaxCohorts,
 	)
 	var i AnalyticsCohort
@@ -93,6 +256,9 @@ func (q *Queries) CreateAnalyticsCohort(ctx context.Context, db DBTX, arg Create
 		&i.RefreshError,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.RefreshClaimedUntil,
+		&i.Events,
+		&i.MembersComputed,
 	)
 	return i, err
 }
@@ -124,76 +290,10 @@ func (q *Queries) DeleteAnalyticsCohortMembers(ctx context.Context, db DBTX, coh
 	return err
 }
 
-const dueAnalyticsCohorts = `-- name: DueAnalyticsCohorts :many
-SELECT c.id, c.account_id, c.environment_id, c.key, c.definition, c.members, c.truncated, c.refreshed_at, c.refresh_requested_at, c.refresh_error, c.created_by, c.created_at, a.plan::text AS plan
-FROM analytics_cohorts c
-JOIN accounts a ON a.id = c.account_id
-WHERE c.refreshed_at IS NULL OR c.refresh_requested_at > c.refreshed_at
-   OR c.refreshed_at < $1::timestamptz
-ORDER BY c.refresh_requested_at, c.id
-LIMIT $2::int
-`
-
-type DueAnalyticsCohortsParams struct {
-	StaleBefore pgtype.Timestamptz
-	MaxRows     int32
-}
-
-type DueAnalyticsCohortsRow struct {
-	ID                 pgtype.UUID
-	AccountID          pgtype.UUID
-	EnvironmentID      pgtype.UUID
-	Key                string
-	Definition         []byte
-	Members            int32
-	Truncated          bool
-	RefreshedAt        pgtype.Timestamptz
-	RefreshRequestedAt pgtype.Timestamptz
-	RefreshError       string
-	CreatedBy          string
-	CreatedAt          pgtype.Timestamptz
-	Plan               string
-}
-
-// Cohorts whose refresh was requested or whose last refresh is older than
-// stale_before, oldest request first, with the account's plan.
-func (q *Queries) DueAnalyticsCohorts(ctx context.Context, db DBTX, arg DueAnalyticsCohortsParams) ([]DueAnalyticsCohortsRow, error) {
-	rows, err := db.Query(ctx, dueAnalyticsCohorts, arg.StaleBefore, arg.MaxRows)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []DueAnalyticsCohortsRow{}
-	for rows.Next() {
-		var i DueAnalyticsCohortsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.AccountID,
-			&i.EnvironmentID,
-			&i.Key,
-			&i.Definition,
-			&i.Members,
-			&i.Truncated,
-			&i.RefreshedAt,
-			&i.RefreshRequestedAt,
-			&i.RefreshError,
-			&i.CreatedBy,
-			&i.CreatedAt,
-			&i.Plan,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const failAnalyticsCohortRefresh = `-- name: FailAnalyticsCohortRefresh :exec
 UPDATE analytics_cohorts
-SET refreshed_at = GREATEST($1::timestamptz, refresh_requested_at), refresh_error = $2::text
+SET refreshed_at = GREATEST($1::timestamptz, refresh_requested_at), refresh_error = $2::text,
+    refresh_claimed_until = NULL
 WHERE id = $3::uuid
 `
 
@@ -216,7 +316,9 @@ SET members = (SELECT count(*) FROM analytics_cohort_members m WHERE m.cohort_id
     -- At least the request this refresh served, so clock skew between apid
     -- and Postgres cannot leave the cohort due; a later request stays due.
     refreshed_at = GREATEST($3::timestamptz, $4::timestamptz),
-    refresh_error = $5::text
+    refresh_error = $5::text,
+    refresh_claimed_until = NULL,
+    members_computed = true
 WHERE id = $1::uuid
 `
 
@@ -240,7 +342,7 @@ func (q *Queries) FinishAnalyticsCohortRefresh(ctx context.Context, db DBTX, arg
 }
 
 const getAnalyticsCohort = `-- name: GetAnalyticsCohort :one
-SELECT id, account_id, environment_id, key, definition, members, truncated, refreshed_at, refresh_requested_at, refresh_error, created_by, created_at FROM analytics_cohorts
+SELECT id, account_id, environment_id, key, definition, members, truncated, refreshed_at, refresh_requested_at, refresh_error, created_by, created_at, refresh_claimed_until, events, members_computed FROM analytics_cohorts
 WHERE environment_id = $1::uuid AND key = $2::text
 `
 
@@ -265,6 +367,9 @@ func (q *Queries) GetAnalyticsCohort(ctx context.Context, db DBTX, arg GetAnalyt
 		&i.RefreshError,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.RefreshClaimedUntil,
+		&i.Events,
+		&i.MembersComputed,
 	)
 	return i, err
 }
@@ -290,7 +395,7 @@ func (q *Queries) InsertAnalyticsCohortMembers(ctx context.Context, db DBTX, arg
 }
 
 const listAnalyticsCohorts = `-- name: ListAnalyticsCohorts :many
-SELECT id, account_id, environment_id, key, definition, members, truncated, refreshed_at, refresh_requested_at, refresh_error, created_by, created_at FROM analytics_cohorts
+SELECT id, account_id, environment_id, key, definition, members, truncated, refreshed_at, refresh_requested_at, refresh_error, created_by, created_at, refresh_claimed_until, events, members_computed FROM analytics_cohorts
 WHERE environment_id = $1::uuid
 ORDER BY key
 `
@@ -317,6 +422,9 @@ func (q *Queries) ListAnalyticsCohorts(ctx context.Context, db DBTX, environment
 			&i.RefreshError,
 			&i.CreatedBy,
 			&i.CreatedAt,
+			&i.RefreshClaimedUntil,
+			&i.Events,
+			&i.MembersComputed,
 		); err != nil {
 			return nil, err
 		}
@@ -328,6 +436,29 @@ func (q *Queries) ListAnalyticsCohorts(ctx context.Context, db DBTX, environment
 	return items, nil
 }
 
+const lockAnalyticsCohortEvents = `-- name: LockAnalyticsCohortEvents :one
+SELECT events, (members_computed OR members > 0 OR (refreshed_at IS NOT NULL AND refresh_error = ''))::boolean AS members_computed
+FROM analytics_cohorts
+WHERE id = $1::uuid
+FOR UPDATE
+`
+
+type LockAnalyticsCohortEventsRow struct {
+	Events          bool
+	MembersComputed bool
+}
+
+// A refresh's view of the cohort's events setting and baseline, locked for
+// the refresh transaction. Cohorts computed before members_computed existed
+// count as computed when they hold members or their last refresh succeeded,
+// so turning events on takes their current members as the baseline.
+func (q *Queries) LockAnalyticsCohortEvents(ctx context.Context, db DBTX, id pgtype.UUID) (LockAnalyticsCohortEventsRow, error) {
+	row := db.QueryRow(ctx, lockAnalyticsCohortEvents, id)
+	var i LockAnalyticsCohortEventsRow
+	err := row.Scan(&i.Events, &i.MembersComputed)
+	return i, err
+}
+
 const notifyAnalyticsCohortsChanged = `-- name: NotifyAnalyticsCohortsChanged :exec
 SELECT pg_notify('analytics_cohorts_changed', $1::text)
 `
@@ -337,10 +468,33 @@ func (q *Queries) NotifyAnalyticsCohortsChanged(ctx context.Context, db DBTX, en
 	return err
 }
 
+const publishAnalyticsCohortEvents = `-- name: PublishAnalyticsCohortEvents :exec
+SELECT publish_platform_event($1::uuid, 'gregale.analytics', e.value->>'type', e.value->'data',
+                              (SELECT pe.id FROM project_environments pe
+                               WHERE pe.id = $2::uuid AND pe.slug <> 'production'), NULL)
+FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY AS e(value, n)
+ORDER BY e.n
+`
+
+type PublishAnalyticsCohortEventsParams struct {
+	AccountID     pgtype.UUID
+	EnvironmentID pgtype.UUID
+	Events        []byte
+}
+
+// Publishes a refresh's gregale.analytics events (ADR-20261218100941 §4).
+// events is a JSON array of {"type", "data"} objects, published in order.
+// A production cohort's events carry no environment, as production's other
+// platform events do (ADR-20261207230000 §5).
+func (q *Queries) PublishAnalyticsCohortEvents(ctx context.Context, db DBTX, arg PublishAnalyticsCohortEventsParams) error {
+	_, err := db.Exec(ctx, publishAnalyticsCohortEvents, arg.AccountID, arg.EnvironmentID, arg.Events)
+	return err
+}
+
 const requestAnalyticsCohortRefresh = `-- name: RequestAnalyticsCohortRefresh :one
 UPDATE analytics_cohorts SET refresh_requested_at = $1::timestamptz
 WHERE environment_id = $2::uuid AND key = $3::text
-RETURNING id, account_id, environment_id, key, definition, members, truncated, refreshed_at, refresh_requested_at, refresh_error, created_by, created_at
+RETURNING id, account_id, environment_id, key, definition, members, truncated, refreshed_at, refresh_requested_at, refresh_error, created_by, created_at, refresh_claimed_until, events, members_computed
 `
 
 type RequestAnalyticsCohortRefreshParams struct {
@@ -365,6 +519,45 @@ func (q *Queries) RequestAnalyticsCohortRefresh(ctx context.Context, db DBTX, ar
 		&i.RefreshError,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.RefreshClaimedUntil,
+		&i.Events,
+		&i.MembersComputed,
+	)
+	return i, err
+}
+
+const setAnalyticsCohortEvents = `-- name: SetAnalyticsCohortEvents :one
+UPDATE analytics_cohorts SET events = $1::boolean
+WHERE environment_id = $2::uuid AND key = $3::text
+RETURNING id, account_id, environment_id, key, definition, members, truncated, refreshed_at, refresh_requested_at, refresh_error, created_by, created_at, refresh_claimed_until, events, members_computed
+`
+
+type SetAnalyticsCohortEventsParams struct {
+	Events        bool
+	EnvironmentID pgtype.UUID
+	Key           string
+}
+
+// Turns a cohort's membership events on or off (ADR-20261218100941 §2).
+func (q *Queries) SetAnalyticsCohortEvents(ctx context.Context, db DBTX, arg SetAnalyticsCohortEventsParams) (AnalyticsCohort, error) {
+	row := db.QueryRow(ctx, setAnalyticsCohortEvents, arg.Events, arg.EnvironmentID, arg.Key)
+	var i AnalyticsCohort
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.EnvironmentID,
+		&i.Key,
+		&i.Definition,
+		&i.Members,
+		&i.Truncated,
+		&i.RefreshedAt,
+		&i.RefreshRequestedAt,
+		&i.RefreshError,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.RefreshClaimedUntil,
+		&i.Events,
+		&i.MembersComputed,
 	)
 	return i, err
 }

@@ -97,7 +97,7 @@ Proposed values; the owner confirms them with the prices (§8).
 | `SandboxVolumeBackupSec` | 600 |
 | `SandboxPersistentRAMMBMax` | — / 2,048 / 8,192 / 16,384 (32,768 by contract) |
 | `SandboxPersistentVCPUMax` | — / 2 / 4 / 8 (16 by contract) |
-| `SandboxPausedBytesFreePerAccount` (§8) | — / 5 GB / 25 GB / 100 GB |
+| `SandboxPausedBytesFreePerAccount` (§8, amendment 2) | — / 10 GiB / 50 GiB / 250 GiB |
 
 ### 7. Moves, drains and restarts
 
@@ -109,7 +109,7 @@ Proposed values; the owner confirms them with the prices (§8).
 ### 8. Billing
 
 - **Running:** as for every session (ADR-20261027090013 §5, step 11). Average private memory by the conversion `k`, with quiet-paused and frozen seconds unbilled (D15).
-- **Paused and stored (owner's choice): per GB-month.** A session's stored bytes are its compressed memory capture (remote copy) plus its volume backup, deduplicated across a fork tree's shared base. Each account gets `SandboxPausedBytesFreePerAccount` free. Bytes above it are billed per GB-month, metered hourly by meterd (`sandbox_storage` meter kind) and shown on statements.
+- **Paused and stored (owner's choice): per GB-month.** A session's stored bytes are its compressed memory capture (remote copy) plus its volume backup, deduplicated across a fork tree's shared base. Each account gets `SandboxPausedBytesFreePerAccount` free. Bytes above it are billed per GB-month, metered hourly by meterd (`sandbox_storage` meter kind) and shown on statements. (Price, allowance and the billing path are settled by amendment 2 to §8: apid bills it, not meterd.)
 - **Volumes** are counted at their allocated size while running and at their backed-up size while paused.
 - **Fork:** each fork is a session and bills as one; the shared capture is stored once.
 - **The prices** (GB-month, and `k`) go into the financial model and pkg/api's price table. They are an open question tied to the `k` decision.
@@ -239,7 +239,7 @@ Each step is one PR on the sandbox branches until the owner asks for PRs. Every 
 
 - **Owner's choice (2026-11-23): build it dark.** Stored bytes are metered and shown; nothing prices or bills them until the GB-month price is set (open question 1).
 - **What counts.** A session's stored bytes are its live pause capture (memory and vmstate bytes as captured; the compressed upload size is not recorded yet, so this over-counts what the store holds) plus its newest volume backup's data (data chunks × 4 MiB, before compression). Fork captures are not counted to the source; a fork pays for itself once it runs.
-- **Metering.** agentd's sweep writes `sandbox_storage_hours`: per account and UTC hour, its paused sessions and their capture and volume bytes. The first sweep of an hour wins; an hour without paused sessions has no row. Running sessions are not metered here (their compute is).
+- **Metering.** agentd's sweep writes `sandbox_storage_hours`: per account and UTC hour, its paused sessions and their capture and volume bytes. The first sweep of an hour wins (superseded by amendment 1 to §8: every sweep records the hour's peak, and missed hours are filled); an hour without paused sessions has no row. Running sessions are not metered here (their compute is).
 - **Showing it.** A session's view has `stored_bytes`. `GET /v1/sandbox-storage?from=&to=` lists an account's metered hours (the current UTC month by default, at most 31 days), their GB-hours, the plan's `SandboxPausedBytesFreePerAccount` in GB, and `billable: false`.
 - **Not yet:** the price, the statement line and meterd's export to billing; the compressed capture size; deduplication across a fork tree.
 
@@ -335,9 +335,90 @@ gateway holds no database credentials and signs nothing, so it asks apid.
 
 **Evidence before step 2 turns on:** a metal test that starts a session, restarts vmmd, reattaches and finds its workspace file and non-decreasing usage, then a leakcheck. After that, a production check that a session survives a release rollout.
 
+**Step 2, node side as built (`pkg/fcvm`, dark).**
+
+- **Switch.** `Manager.WithSandboxAdoption`. vmmd reads it from `FAAS_VMMD_ADOPT_SANDBOX_SESSIONS` (owner side below).
+- **Marked by the owner.** A session is journaled as kind `sandbox` only while its owner has marked it adoptable (`SetSandboxAdoptable` with the owner's opaque state). Clearing the mark rewrites the record before the call returns, so a task never starts in a VM whose record still says adoptable. Every other session stays kind `execution` and is killed at a restart, as before.
+- **Block.** Sandbox id, network mode, web allow and deny lists, the granted domains, and the owner's state. Adoption decodes it strictly and kills a session whose block has a field it does not know.
+- **Not adoptable here.** A session on the agent tunnel whose gateway registration carries a customer proxy or a credential broker (secrets the journal must not hold) is never marked. A session whose record carries an interrupted pause or fork capture (operation `park` or `snapshot`) or stop is killed. An interrupted freeze or thaw resumes, as for apps.
+- **Agent tunnel (amendment 2026-12-20).** A session on the agent tunnel (ADR-20261117185346) records its tunnel address in the block (`agent_egress_ip`). vmmd turns the gateway on before adoption; the successor claims the address again, checks it is a VM address of this node's slice that no other VM holds, installs the agent routing rules and registers the address with the gateway's proxy before the session is live, so the first host render keeps it on the tunnel. Any of these failing refuses the adoption (fail closed). Found by the bhs-2 canary (rc.415, 2026-12-20): with the gateway on every session, no session was ever marked, and a restart evacuated them all.
+- **Adopted.** The successor restores the session id, the mode's egress (fixed ports, DNS gating, guest MAC), the domain sets and the owner's state, and checks that the surviving namespace is DNS-gated. A quiet-paused session is resumed. No probe loops start: `Wake` starts none for a session. `AdoptedSandboxes` lists the adopted sessions for the owner.
+- **Metal.** `TestMetalAdoptionKinds/sandbox_session_adopted_running`: a session writes a file, its vmmd is SIGKILLed, the successor adopts it running, lists it with its state, and reads the file back; then a leakcheck.
+
+**Step 2, owner side as built (`pkg/vmmdgrpc`, `cmd/vmmd`, dark).**
+
+- **Switch.** vmmd's `adopt_sandbox_sessions` (`FAAS_VMMD_ADOPT_SANDBOX_SESSIONS`), off by default; needs `adopt_running_vms`. Ansible renders it (step 4).
+- **Marked.** A booted session is marked adoptable when its start is detachable and it has no task, no egress proxy, no credential broker, no recording and no read-write profile; their state is not journaled, so those are evacuated as before. The owner state is the start request with its commands, sealed proxy and snapshot cleared, the boot method, the volume backup interval, the domain log flag and a usage baseline.
+- **Stop.** Before evacuating, a stopping vmmd hands each marked session over: it records one usage snapshot as the successor's base, sends the domain log and that same snapshot, and ends the stream `Unavailable` without destroying the VM. A marked session already detached is handed over too. Evacuation and the destroy of detached VMs then skip them. A session with a pause, fork capture or volume backup in flight is not handed over but evacuated, and a handover fences new pauses and forks. A reattach that reaches the stopping vmmd for a handed-off session answers `Unavailable`, so agentd tries again against the successor. The VM's time from the handover to the successor's meter start (the evacuation wait and the restart) is not metered.
+- **Start.** After adopting, before serving, vmmd rebuilds each adopted session's activity (actions, volume backups, domain log, a meter that continues the recorded usage) and keeps it detached for `SandboxReattachGraceSec`. agentd's reattach takes it over as after a lost stream. A state it cannot read (another version, an unknown field, another session) destroys the VM.
+- **Not yet:** ephemeral sessions until step 3 is on; after a crash (no handover) the successor's meter continues from the last recorded baseline, zero for a session never handed over, so the store ignores its records until they pass the total reported before the crash.
+
+**Step 3 as built (control plane, dark).**
+
+- **Switch.** `FAAS_SANDBOX_EPHEMERAL_DETACH=1` on agentd and schedd, off by default. Set both, and before any node turns on step 2.
+- **schedd.** An ephemeral session without a task boots detachable, as a persistent one, and its reattach is accepted. A session with a task never is.
+- **agentd.** An ephemeral session without a task whose stream ends `Unavailable` while ready is left for a reattach instead of failing `vm_lost`. The lease sweep keeps it within `SandboxReattachGraceSec` past its lease, and the detached-session claim takes it over (`FailExpiredLiveSandboxSessions` and `ClaimDetachedSandboxSession` take an `ephemeral_detach` argument; no migration). A reattach that finds no VM ends it `vm_lost`, as before.
+- **Mixed switches.** schedd on and agentd off: the VM waits the grace on its node, then is destroyed, and the session ends with its stream as before. agentd on and schedd off: the reattach is refused as invalid and the session ends `vm_lost`.
+
+**Step 4 as built (rollout plumbing, all off).**
+
+- **vmmd.** `vmmd_adopt_sandbox_sessions` (default false, needs `vmmd_adopt_running_vms`) renders `FAAS_VMMD_ADOPT_SANDBOX_SESSIONS` in the role's `99-faas-adoption.conf` and node_join's `zz-faas-adoption.conf`, and in the environment of both adoption checks, so the candidate judges sessions as the restarted vmmd will.
+- **agentd.** `faas_agentd_sandbox_ephemeral_detach` (default false) renders `FAAS_SANDBOX_EPHEMERAL_DETACH` in `50-faas-agentd.conf`. schedd's copy is set in its agent drop-in, like its other sandbox switches.
+- **Adoption check.** `vmmd adoption-check` reports `sandboxes`, the sessions the candidate adopts; a session it would kill is listed in `killed` and does not force a drain.
+- **Metal evidence** (2026-12-10, gregale-test: AWS nested KVM, Firecracker 1.10.0): `TestMetalAdoptionKinds` sandbox, warm-spare and app-task scenarios PASS on 6c54c2f39e plus the role-unit env fix; the old vmmd is SIGKILLed and the successor adopts the session `Running` in 8 ms, lists it with its owner's state, and reads the file written before the restart. leakcheck clean. Rerun after the review fixes (08ec3a3ad9) with a registries-networked session added (`networked_sandbox_session_adopted_running`): all four scenarios PASS, the networked session's DNS-gated egress restored from the live nft sets; leakcheck clean.
+- **Turning on.** Once rc.402 is every node's rollback floor: agentd and schedd first, then one node's vmmd switch (host_vars), then the rest.
+
+### Amendment: pause captures uploaded as memory deltas (2026-12-10)
+
+A pause answers once its capture is on the node (§2, `durability: node`); the background upload then sends the whole memory image, about 2 GB for a desktop, even when the guest changed tens of MB since its last resume. The desktop capture bench (ADR-20261124075005 amendment 6) measured later diffs of 29–74 MB against 2 GB images. The upload's size sets how long a session stays `durability: node`, what the shared store holds and bills (§8), and what a resume on another node downloads. Owner decisions, 2026-12-10: upload a pause capture's memory as a delta against the session's previous capture, keep the chain bounded, sandbox captures only.
+
+1. **What is uploaded.** agentd names the base in the pause request (`delta_base_key`, schedd relays it): the mem key of the session's pause capture the running VM was restored from. When vmmd took the capture as a Diff (the diff capture amendment) it hands that base to the memory upload and reports it back on the paused answer, which agentd records. The node cache's background upload (`PublishLocal`) then sends the memory as a delta in the drive-delta format (ADR-20261115213230: a `GRGDLT1` header naming the base key, the base's logical size and a digest of its non-zero 4 KiB blocks, then runs of changed and zeroed blocks), compressed by the parent as before (ADR-1135). The cache's own entry stays the whole image, so a resume on the capturing node is unchanged. vmstate, drive and backing objects are unchanged (the drive already goes up as a delta against its layer).
+2. **Base and chain.** The base is always the same session's previous pause capture, so a delta never names another session's or another account's object; vmmd and the cache refuse a base outside the account's session capture namespace. Fork captures, a session's first capture after a cold boot or a warm start, and a capture whose diff covers more than half the image upload whole images, which starts a new chain. A chain is at most `SandboxCaptureDeltaChainMax` (8) deltas over a whole image; the ninth capture uploads whole. agentd knows the depth from its rows and names no base once the restored capture sits at depth 8; the cache also refuses to rebuild deeper than the bound. A base vmmd did not use (switch off, Full capture, diff over half) comes back empty and the capture starts a new chain.
+3. **Lifecycle.** "A capture is used once" (§2) still holds for restores, but a consumed capture's objects are kept while a newer capture of the session names it as its base: `sandbox_session_captures` gains `delta_base` (the base capture's id, nullable) and `delta_depth`, and the sweep deletes a consumed capture only when no capture names it. The sweep also keeps a running session's newest pause capture, the one its VM was restored from, so the base its next pause names is never deleted under the upload; the session's next pause or end releases it. When the session ends, its whole chain goes. Stored bytes (§8) stay the live capture's logical size, as today: a whole image plus deltas takes about what one whole image did, so kept bases add no charge.
+4. **Restore elsewhere.** On a cache miss the cache fetches the object, sees the header, fetches the base through the cache (recursively, at most the chain bound), checks its size and digest, clones it (reflink on XFS), applies the runs and installs the whole image, as for drives. A base that is missing or does not match fails the fetch, and the session resumes cold from its volume (§2, `resumed_cold`), which is the existing answer to a lost capture.
+5. **Durability.** agentd marks a paused session `remote` only once the shared store holds its capture and every base in its chain (`sweepDurability` checks the chain). A node lost before then loses that capture as today.
+6. **Unchanged:** app parks, warm and template snapshots, sealed captures (ADR-733) and native exclusive publication upload whole images. Fork and pause answer times are unchanged: the delta is built in the background upload, which reads the image and its base once each.
+7. **Switch and rollout.** Every cache decodes memory deltas from the release that adds this; writing is behind vmmd's `sandbox_capture_deltas` (`FAAS_SANDBOX_CAPTURE_DELTAS=1`), off by default, turned on only once every agent-pool node runs a reader, because an older node would install a delta payload as an image. Turning it off is safe: existing deltas stay readable and the next capture uploads whole. The `sandbox_session_captures` columns are an expand migration; an older agentd ignores them, so it may delete a base a newer capture needs, which the switch's order rules out.
+8. **Metrics** (§12 additions): vmmd's `vmmd_sandbox_capture_upload_bytes_total{kind="delta"|"whole"}` (capture memory bytes sent to the parent) and `vmmd_storage_delta_rebuild_seconds{kind="mem"|"drive",result}` (rebuild time on a miss, bases fetched included), fed by the node cache's delta observer; agentd's `sandbox_capture_delta_depth` (histogram, at pause), since only agentd knows the chain.
+9. **Evidence before the switch:** the capture bench on the test host with the switch on: upload bytes per later capture against today's whole images, a resume on a second node that rebuilds a chain of 8, a missing base that resumes cold, and the sweep keeping and then deleting bases.
+   *Measured 2026-12-10* (`TestMetalSandboxCaptureDeltaChain`, nested-KVM test host, Firecracker 1.17, 2 GB desktop with Chromium, diff captures and this switch on): the first pause uploaded the whole 2048 MB image in 22.9 s; the next two, Diffs of 74 MB and 42 MB, uploaded deltas of 54 MB and 28 MB in 7.4 s and 6.9 s (reading the image and its base dominates). A second cache rebuilt the newest capture through the chain of 3 in 14.3 s, byte for byte. The missing-base and sweep cases are covered by unit tests (`pkg/storage` mem delta tests, agentd capture delta tests); a chain of 8 on a second node is still to measure.
+
+### Amendment 1 to §8: every sweep records the hour's peak, and missed hours are filled (2026-12-13)
+
+Step 9 metered an hour by its first sweep: an account's row was written once and never changed. Three gaps followed, found in review:
+
+- a session paused after the hour's first sweep was not counted for that hour;
+- an hour in which no sweep ran (agentd down for longer than an hour) had no row at all;
+- fork captures are not counted.
+
+Decisions, built dark like step 9:
+
+1. **Every sweep records; a row keeps the hour's peak.** `RecordSandboxStorageHour` upserts. Each column (paused sessions, capture, volume, browser profile and recording bytes) keeps the largest value any sweep of the hour saw. A session paused for part of an hour therefore counts as stored for the whole hour, at hourly granularity, the same as a running second rounds up to its meter. The peak is per column, so two columns can come from different sweeps. The volume dedup (ADR-20261209094558 §1.6) now reads every metered manifest on every sweep; the parsed chunk sets are cached because manifests are immutable.
+2. **Missed hours are filled.** `sandbox_storage_sweeps` records each UTC hour a sweep metered. A sweep first records every hour between the last recorded sweep and now, at most `storageBackfillHours` (24, the newest kept), from the bytes stored now. Stored bytes change only through agentd, so what the first sweep after a gap sees is what was stored during it. Deletions apid requested in the gap ran only once agentd was back, so their bytes were stored until then. Before the first recorded sweep nothing is filled.
+3. **Fork captures stay out, as step 9 decided.** A fork's capture lives about a minute, until the fork starts and pays as a running session. Under peak metering, counting it would bill the source account a whole hour of a 2 GB capture for that minute.
+
+Running sessions are still not metered here: their compute is.
+
+### Amendment 2 to §8: the storage price, the allowance and who bills it (2026-12-13)
+
+Owner's decisions, 2026-12-13. They answer open question 1 for stored bytes; `k` and the 256 MB floor stay open.
+
+- **Priced over an allowance, not limited only.** Paused sessions could hold about 580 GB on a Pro account and about 10.8 TB on a Scale account with nothing charging for it. Sandbox storage is therefore an exception to "sell compute only", as managed Postgres storage is.
+- **The price** is the object-storage rate, `SandboxStorageMillicentsPerGiBMonth` = `ObjectStorageMillicentsPerGiBMonth` ($0.03 per GiB-month, ADR-1430). Captures and volume backups are object copies, so the product has one storage rate.
+- **The allowance:** `SandboxPausedBytesFreePerAccount` is 10 / 50 / 250 GiB on Hobby / Pro / Scale (was 5 / 25 / 100 GB). It is separate from the plan's object-storage allowance, and Free has no persistent sessions.
+- **What counts:** each hour's `sandbox_storage_hours` row, i.e. capture + volume + browser profile + browser recording bytes, deduplicated as step 9 and amendment 1 describe. Checkpoints and named volumes add to it (ADR-20261209094558). **Fork captures stay unmetered.** They live about a minute, `SandboxForkMax` bounds them, and a peak would bill a whole hour.
+- **The charge** is the object-storage formula. Over a calendar month the hourly bytes sum to byte-hours. The allowance becomes byte-hours: the free bytes × 730, weighted by the share of the month each plan was held. The charge is `ceil(max(byte-hours − allowance, 0) × rate / (2^30 × 730))` millicents.
+- **apid bills it, not meterd.** It reuses the object-storage billing path. A loop in apid:
+  - keeps an immutable month record and delivers in-month progress steps;
+  - publishes cumulative charges to the billing provider under an `off` / `shadow` / `live` policy (default `off`);
+  - counts the charge in the spend cap and in month-to-date spend.
+
+  agentd stays the only writer of `sandbox_storage_hours`; apid only reads it. The "meterd, `sandbox_storage` meter kind" wording above is superseded.
+- **Shipping:** dark in three PRs: (1) this amendment and the limits; (2) the month records and the loop, policy `off`; (3) the provider meter, the spend cap and the `docs/plans.md` section. Customers see the price only once (3) is live. The financial model gets the same line.
+
 ## Open questions
 
-1. **Prices:** GB-month for stored bytes and the free allowance, alongside `k` and the 256 MB floor.
+1. **Prices:** `k` and the 256 MB floor. (Stored bytes: answered by amendment 2 to §8, $0.03 per GiB-month over 10 / 50 / 250 GiB.)
 2. **Fork tree storage:** dedup of shared capture pages across forks beyond the shared base image. Measure first.
 3. ~~**Diff snapshot chain length** before a background merge.~~ Answered by the diff capture amendment: captures merge at capture time, so there is no chain. The cost of dirty tracking measured within noise on Firecracker 1.17.
 4. **Cross-CPU restores:** a capture is pinned to `cpu_template`/`cpu_model` (ADR-20261024225612). On a pool with mixed CPUs, does resume prefer a matching node or fall back to cold? Proposed: prefer, then cold.

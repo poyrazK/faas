@@ -44,8 +44,8 @@ const (
 	layerMount         = "/overlay"
 	newRoot            = "/overlay/merged"
 	builderPATH        = "/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	railpackMiseSource = "/usr/local/lib/faas/mise/mise-2026.7.6"
-	railpackMiseTarget = "/tmp/railpack/mise/mise-2026.7.6"
+	railpackMiseSource = "/usr/local/lib/faas/mise/mise-2026.12.3"
+	railpackMiseTarget = "/tmp/railpack/mise/mise-2026.12.3"
 
 	// Sidecar roots are mounted read-only; /tmp is their only platform-owned
 	// writable filesystem. Keep inherited sidecars bounded even when their
@@ -96,6 +96,9 @@ func main() {
 	}
 	if os.Getenv(dependencyInputsHelperEnv) == nodeTraceHelperValue && os.Getpid() != 1 {
 		os.Exit(runNodeTrace(os.Args[1:]))
+	}
+	if os.Getenv(dependencyInputsHelperEnv) == miseRuntimeHelperValue && os.Getpid() != 1 {
+		os.Exit(runMiseRuntime(os.Args[1:]))
 	}
 	// A re-executed copy-out child (ADR-1037) never boots.
 	if len(os.Args) > 0 && os.Args[0] == appTaskCopyOutHelperArg0 && os.Getpid() != 1 {
@@ -198,6 +201,7 @@ func boot() error {
 	}
 	guestStage("pivot")
 	prepareGuestRuntime(slog.Default())
+	configureTenantIPv6(slog.Default())
 	if _, markerErr := fullRootfsMarkerPresent("/"); markerErr != nil {
 		return fmt.Errorf("inspect full-rootfs marker after pivot: %w", markerErr)
 	}
@@ -641,6 +645,25 @@ func boot() error {
 
 func guestStage(stage string) {
 	_, _ = fmt.Fprintf(os.Stderr, "guest-init: stage %s\n", stage)
+	markKernelLog("stage " + stage)
+}
+
+// markKernelLog writes one debug-level line to the guest kernel log, which
+// stamps it with the guest's uptime: dmesg then shows when each boot stage
+// was reached, next to the kernel's own lines. The console line above has no
+// time on it, and a cold sandbox start's 256 ms in the guest could not be
+// split between the kernel and guest-init (2026-12-20). Debug level stays
+// off the serial console, so a mark costs one write to the ring buffer.
+// /dev/kmsg is missing before the kernel's devtmpfs mount and in a root that
+// has no /dev: the mark is dropped.
+func markKernelLog(line string) {
+	//nolint:forbidigo // the guest kernel's own log device
+	f, err := os.OpenFile("/dev/kmsg", os.O_WRONLY, 0)
+	if err != nil {
+		return
+	}
+	_, _ = f.WriteString("<7>guest-init: " + line + "\n")
+	_ = f.Close()
 }
 
 // runAppWithEnv is the secrets+apiEnv-aware entrypoint — same execve
@@ -693,6 +716,7 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	env = StampWorkloadIdentityEnv(env)
 	env = StampEventPublishEnv(env)
 	env = StampOutboundRelayEnv(env)
+	env = StampEmailSubmissionEnv(env)
 	env = StampRuntimeConfigEnv(env)
 	if m.EffectivePort() != api.ProfileBridgePort() {
 		// Collectors would poll the app's own port where the bridge belongs.
@@ -791,6 +815,17 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	// that sets them and execs it, under the same pid.
 	if err := applyAppUlimits(cmd, m.Ulimits); err != nil {
 		return fmt.Errorf("run app: ulimits: %w", err)
+	}
+	// Compose sysctls, shm_size and tmpfs are in place before it starts,
+	// and cap_add/cap_drop shape its capabilities (ADR-20261213183620).
+	if err := prepareContainerOptions(m.ContainerOptions, ramMB, slog.Default()); err != nil {
+		return fmt.Errorf("run app: %w", err)
+	}
+	if err := applyAppCapabilities(cmd, m.ContainerOptions, credential.Uid); err != nil {
+		return fmt.Errorf("run app: capabilities: %w", err)
+	}
+	if err := writeEnvironmentConfigFiles(m.ConfigFiles, cmd.Env, secrets, slog.Default()); err != nil {
+		return fmt.Errorf("run app: %w", err)
 	}
 	// ADR-051 Phase 4: expose the forked cmd to the supervisor so
 	// runCharacterizationForSup can read the PID via LastAppPID().
@@ -1065,8 +1100,9 @@ func hasNameserver(data []byte) bool {
 }
 
 // ensureRailpackMise seeds Railpack's tmpfs-backed cache with the musl mise
-// binary shipped in the builder image. Railpack 0.31.1 downloads the glibc
-// linux-x64 asset by default, which cannot execute in the Alpine rootfs.
+// binary shipped in the builder image. The name must be the mise version
+// Railpack pins (core/mise/version.txt); on a mismatch Railpack downloads its
+// own copy on every build, beside this one in the same tmpfs.
 func ensureRailpackMise() error {
 	return stageExecutable(railpackMiseSource, railpackMiseTarget)
 }
@@ -1251,6 +1287,10 @@ func runBuildOnce(m api.BuildManifest) error {
 		// Staged local build contexts (ADR-20261209090000) leave the build
 		// context first, so flattening and the main context ignore them.
 		if err := extractBuildContexts(m.BuildContext, buildContextsRoot); err != nil {
+			return writeAndPoweroff(m, err, "")
+		}
+		// Images of other services (ADR-20261209221722) staged by builderd.
+		if err := unpackServiceContexts(m, api.DockerfileBuildServiceContextsDir); err != nil {
 			return writeAndPoweroff(m, err, "")
 		}
 		// The legacy packer wraps a self-contained source directory in one
@@ -1959,17 +1999,20 @@ func prepareRailpackConfig(m api.BuildManifest) (func() error, error) {
 				map[string]any{"image": m.RuntimeBaseRef},
 				map[string]any{"local": true, "include": []any{"."}},
 			}
-			deploy["startCommand"] = "/bin/true"
+			deploy["startCommand"] = api.FunctionBuildStartCommand
 		}
 	}
 	// imaged starts every function through its runner, never the image's
 	// start command. Without one Railpack printed its "No start command"
 	// advice, with Railway docs and RAILPACK_* variables, into every function
 	// deploy (prod hunt r38). This covers functions with a package manifest
-	// too, which the copy-only branch above does not.
+	// too, which the copy-only branch above does not. Railpack puts the
+	// placeholder in the image config in place of its Go provider's ./out,
+	// so imaged reads it back as /app/out for Go functions
+	// (pkg/imaged goFunctionExecutable).
 	if m.Function {
 		if _, configured := deploy["startCommand"]; !configured {
-			deploy["startCommand"] = "/bin/true"
+			deploy["startCommand"] = api.FunctionBuildStartCommand
 		}
 	}
 	if err := devWatchRailpackConfig(config, m); err != nil {
@@ -2103,7 +2146,7 @@ func seedBuildEntropy() error {
 // images/builder-base.Dockerfile. Pin the multi-architecture index so the
 // builder's plan generator and BuildKit frontend cannot drift independently
 // when upstream moves the latest tag.
-const railpackFrontendRef = "ghcr.io/railwayapp/railpack-frontend:v0.38.0@sha256:b66c90368efcf6f2966cfa504cdbde93af7ba6092d676e0c7604cbc5ddf3acec"
+const railpackFrontendRef = "ghcr.io/railwayapp/railpack-frontend:v0.46.1@sha256:b496b103f716c43992c61bb525411f505942136811c336b30329421a038a59ef"
 
 // buildArgv constructs the build-engine argv for one BuildManifest. The
 // Dockerfile framework uses buildctl directly. Railpack first prepares its
@@ -2205,6 +2248,10 @@ func buildArgv(m api.BuildManifest) []string {
 	if len(m.PublicBuildURLs) > 0 || m.BuildDependencyDigest != "" {
 		prepare += " && " + dependencyInputsHelperEnv + "=" + publicBuildURLsHelperValue + " /proc/1/exe " + shellQuote(planPath)
 	}
+	// Keep mise out of the app image (ADR-20261213190000). Never fails the
+	// build: an unrewritten plan only keeps the binary.
+	prepare += " && { " + dependencyInputsHelperEnv + "=" + miseRuntimeHelperValue + " /proc/1/exe " + shellQuote(planPath) + " " +
+		shellQuote(m.StartCommand) + " " + shellQuote(m.ReleaseCommand) + " || true; }"
 	if m.CacheExportOnly {
 		// Solve the plan the deferred run built, not a fresh one, so every
 		// step hits the BuildKit state it left on this drive.

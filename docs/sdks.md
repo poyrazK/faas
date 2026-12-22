@@ -5,24 +5,19 @@ For private live progress on typed Jobs and file pipelines, see
 [CSV application example](../examples/sdk-csv-jobs/README.md#browser-file-imports-preview).
 
 Gregale's application SDKs (code-first workflows, realtime, operations,
-feature flags) are not on npm or PyPI yet. Install them from Gregale's SDK
-repositories as shown below. Until this page says otherwise, a package on a
-public registry under a similar name is not Gregale's.
+feature flags) are published on npm, PyPI and the Go module proxy under the
+names below. A package under a similar name on a public registry is not
+Gregale's.
 
-| Language | Repository | Package |
-|---|---|---|
-| Go | [gregale-dev/gregale-go](https://github.com/gregale-dev/gregale-go) | `github.com/gregale-dev/gregale-go` |
-| Python | [gregale-dev/gregale-python](https://github.com/gregale-dev/gregale-python) | `gregale-sdk` |
-| Node | [gregale-dev/gregale-js](https://github.com/gregale-dev/gregale-js) | `@gregale/sdk-node` |
+| Language | Install | Import | Source |
+|---|---|---|---|
+| Go | `go get github.com/gregale-dev/gregale-go` | `faas "github.com/gregale-dev/gregale-go"` | [gregale-dev/gregale-go](https://github.com/gregale-dev/gregale-go) |
+| Python | `pip install gregale-sdk` | `gregale` | [gregale-dev/gregale-python](https://github.com/gregale-dev/gregale-python) |
+| Node | `npm install @gregale/sdk-node` | `@gregale/sdk-node` | [gregale-dev/gregale-js](https://github.com/gregale-dev/gregale-js) |
 
 > **Python: do not run `pip install faas_sdk` or `pip install faas-sdk`.**
 > That name on PyPI belongs to an unrelated company's package. Gregale's
-> Python SDK is distributed as `gregale-sdk` and imported as `faas_sdk`.
-
-The Go SDK has release tags (`v0.1.0` first); the Python and Node SDKs have
-no registry release yet. Each install below pins what it installs (Go in
-`go.mod`, Python by commit, Node as a tarball you commit), so a rebuild
-installs the same SDK. Repeat it to upgrade.
+> Python SDK is distributed as `gregale-sdk` and imported as `gregale`.
 
 ## Go
 
@@ -40,57 +35,48 @@ import faas "github.com/gregale-dev/gregale-go"
 
 ## Python
 
-Look up the newest commit, then install it, replacing `<commit>` with the full
-SHA the first command prints:
-
 ```sh
-git ls-remote https://github.com/gregale-dev/gregale-python refs/heads/main
-pip install 'gregale-sdk @ git+https://github.com/gregale-dev/gregale-python@<commit>'
+pip install gregale-sdk
 ```
 
-Optional extras use the same reference:
+Optional extras:
 
 ```sh
-pip install 'gregale-sdk[realtime] @ git+https://github.com/gregale-dev/gregale-python@<commit>'
+pip install 'gregale-sdk[realtime]'   # realtime channels (websockets)
+pip install 'gregale-sdk[auth]'       # application Auth token checks
 ```
 
-In `requirements.txt` or `pyproject.toml`, use the same requirement without
-`pip install`. Import the package as `faas_sdk`:
+Pin a version in `requirements.txt` or `pyproject.toml` (for example
+`gregale-sdk==0.1.0`) so a rebuild installs the same SDK. Versions are listed
+on [PyPI](https://pypi.org/project/gregale-sdk/#history). Import the package
+as `gregale`:
 
 ```python
-from faas_sdk.workflows import serve_workflows, workflow
+from gregale.workflows import serve_workflows, workflow
 ```
+
+Code written before the first PyPI release imports `faas_sdk`. That name
+still works: it is a deprecated alias that resolves to the same `gregale`
+modules at run time. Type checkers (mypy, pyright) only see its top-level
+names, so a type-checked project should change its imports to `gregale`.
 
 ## Node
 
-npm cannot install a package from a subdirectory of a Git repository, so
-build a tarball once:
-
 ```sh
-git clone --depth 1 https://github.com/gregale-dev/gregale-js
-cd gregale-js/packages/sdk-node
-npm ci --ignore-scripts
-npm run build
-npm pack --ignore-scripts
+npm install @gregale/sdk-node
 ```
 
-Then add it to your project:
-
-```sh
-mkdir -p packages
-cp /path/to/gregale-js/packages/sdk-node/gregale-sdk-node-*.tgz packages/gregale-sdk.tgz
-npm install ./packages/gregale-sdk.tgz
-```
-
-Commit `packages/gregale-sdk.tgz` and the updated `package-lock.json`, so a
-deploy installs the same SDK. Import it as `@gregale/sdk-node`:
+Commit the updated `package-lock.json` so a deploy installs the same SDK.
+Versions are listed on [npm](https://www.npmjs.com/package/@gregale/sdk-node?activeTab=versions).
+Import it as `@gregale/sdk-node`:
 
 ```js
 import { defineWorkflow, serveWorkflows } from '@gregale/sdk-node/workflows';
 ```
 
-The starters from `gregale init` that use the Node SDK expect the tarball at
-the same path, `packages/gregale-sdk.tgz`.
+Projects that vendored a tarball at `packages/gregale-sdk.tgz` (the earlier
+install path, still used by some `gregale init` starters) keep working;
+replace the `file:` dependency with the registry version to upgrade.
 
 For control-plane API calls, use an independent client per account or agent:
 

@@ -36,7 +36,11 @@ func TestConsoleBundlesUseCompleteStarterScenarios(t *testing.T) {
 					trace[step.StepName] = step
 				}
 				for _, expectation := range scenario.Expectations {
-					step, ok := trace[expectation.Step]
+					name := expectation.Step
+					if expectation.Loop != "" {
+						name = api.WorkflowForEachItemName(expectation.Loop, *expectation.ItemIndex)
+					}
+					step, ok := trace[name]
 					if !ok || step.State != expectation.State {
 						t.Fatalf("%s/%s expected %s, got %s", scenario.Name, expectation.Step, expectation.State, step.State)
 					}

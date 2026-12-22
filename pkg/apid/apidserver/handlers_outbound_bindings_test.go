@@ -274,6 +274,15 @@ func TestOutboundCustomerCredentialLifecycle(t *testing.T) {
 	operatorWrite := e.Do(t, http.MethodPut, "/v1/outbound/integrations/"+operatorID+"/credential",
 		api.PutOutboundCredentialRequest{Authorization: "Bearer sk_override"}, nil)
 	apidserver.AssertProblem(t, operatorWrite, http.StatusNotFound, api.CodeNotFound)
+	conditional := map[string]string{"If-None-Match": "*"}
+	first := e.Do(t, http.MethodPut, path, api.PutOutboundCredentialRequest{Authorization: "Bearer first"}, conditional)
+	if first.Code != http.StatusNoContent {
+		t.Fatalf("conditional create: %d %s", first.Code, first.Body.String())
+	}
+	second := e.Do(t, http.MethodPut, path, api.PutOutboundCredentialRequest{Authorization: "Bearer second"}, conditional)
+	apidserver.AssertProblem(t, second, http.StatusPreconditionFailed, "outbound_credential_exists")
+	invalid := e.Do(t, http.MethodPut, path, api.PutOutboundCredentialRequest{Authorization: "Bearer ignored"}, map[string]string{"If-None-Match": "unsupported"})
+	apidserver.AssertProblem(t, invalid, http.StatusBadRequest, api.CodeValidation)
 	for _, value := range []string{"Bearer sk_first", "Bearer sk_rotated"} {
 		response := e.Do(t, http.MethodPut, path, api.PutOutboundCredentialRequest{Authorization: value}, nil)
 		if response.Code != http.StatusNoContent || strings.Contains(response.Body.String(), value) {

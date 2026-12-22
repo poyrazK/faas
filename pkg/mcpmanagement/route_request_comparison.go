@@ -14,14 +14,15 @@ import (
 
 // RouteRequestComparison compares two retained requests from one release.
 type RouteRequestComparison struct {
-	Status       string                    `json:"status"`
-	Reason       string                    `json:"reason,omitempty"`
-	Summary      string                    `json:"summary"`
-	DeploymentID string                    `json:"deployment_id,omitempty"`
-	Failed       *RouteComparedRequest     `json:"failed,omitempty"`
-	Successful   *RouteComparedRequest     `json:"successful,omitempty"`
-	Dependencies []RouteComparedDependency `json:"dependencies,omitempty"`
-	Truncated    bool                      `json:"truncated,omitempty"`
+	runtimeControl incidentRuntimeRequest
+	Status         string                    `json:"status"`
+	Reason         string                    `json:"reason,omitempty"`
+	Summary        string                    `json:"summary"`
+	DeploymentID   string                    `json:"deployment_id,omitempty"`
+	Failed         *RouteComparedRequest     `json:"failed,omitempty"`
+	Successful     *RouteComparedRequest     `json:"successful,omitempty"`
+	Dependencies   []RouteComparedDependency `json:"dependencies,omitempty"`
+	Truncated      bool                      `json:"truncated,omitempty"`
 }
 
 type RouteComparedRequest struct {
@@ -75,6 +76,9 @@ func (m *management) captureRouteRequestComparison(ctx context.Context, target i
 		return out
 	}
 	out.Successful = projectComparedRequest(target.app, success, ev.Request)
+	if len(evidence.RuntimeEvents) != 0 {
+		out.runtimeControl = runtimeRequest(ev.Request, target.executionMode)
+	}
 	deps, partial, truncated := compareRouteDependencies(primary.Spans, ev.Spans)
 	out.Dependencies, out.Truncated = deps, truncated || primary.SpansTruncated || ev.SpansTruncated
 	if partial || out.Truncated || out.Failed.GuestOutcome == "" || out.Successful.GuestOutcome == "" {
@@ -98,6 +102,14 @@ type routeDependencyIdentity struct {
 	typ, kind, name string
 }
 
+func routeDependencyGroup(span api.DebugTelemetrySpan) routeDependencyIdentity {
+	kind := span.DependencyKind
+	if kind == "postgres" {
+		kind = "postgresql"
+	}
+	return routeDependencyIdentity{span.DependencyType, kind, span.DependencyName}
+}
+
 var routeDependencyLabels = map[string]string{
 	"postgresql": "PostgreSQL", "mysql": "MySQL", "mariadb": "MariaDB", "mongodb": "MongoDB",
 	"sqlite": "SQLite", "mssql": "SQL Server", "oracle": "Oracle", "dynamodb": "DynamoDB",
@@ -115,16 +127,12 @@ func routeDependencyObservations(spans []api.DebugTelemetrySpan) (map[routeDepen
 		default:
 			continue
 		}
-		kind := span.DependencyKind
-		if kind == "postgres" {
-			kind = "postgresql"
-		}
-		if routeDependencyLabels[kind] == "" || (span.DependencyType == debugger.AppDependencyType && span.DependencyName == "") {
+		key := routeDependencyGroup(span)
+		if routeDependencyLabels[key.kind] == "" || (span.DependencyType == debugger.AppDependencyType && span.DependencyName == "") {
 			incomplete = true
 			continue
 		}
 		// Platform spans retain the type and kind without a destination name.
-		key := routeDependencyIdentity{span.DependencyType, kind, span.DependencyName}
 		observation := groups[key]
 		if observation == nil {
 			observation = &RouteDependencyObservation{}
@@ -196,7 +204,9 @@ func compareRouteDependencies(failedSpans, successfulSpans []api.DebugTelemetryS
 		if f == nil || s == nil {
 			partial = true
 		}
-		if f != nil && s != nil && f.Outcome == s.Outcome && f.Calls == s.Calls {
+		// Equal failures are counterevidence even when the timing and count
+		// are identical. Only elide unchanged non-failure observations.
+		if f != nil && s != nil && f.Outcome == s.Outcome && f.Calls == s.Calls && f.Outcome != "timeout" && f.Outcome != "error" {
 			if f.MaxDurationMS == 0 || s.MaxDurationMS == 0 || math.Abs(f.MaxDurationMS-s.MaxDurationMS) < 10 {
 				continue
 			}

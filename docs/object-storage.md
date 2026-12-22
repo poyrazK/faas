@@ -875,6 +875,653 @@ Pending entries remain available for resume. Cleanup reports a conflict
 if a recovery file differs or the staging directory contains an
 unrecognized file. It keeps conflicted staging directories for review.
 
+## Back up a prefix to another S3 bucket
+
+Create a pull plan for the prefix, then copy its selected objects to a private
+S3 bucket you control in an independent storage location. Use short-lived
+credentials when available. Set `GREGALE_BACKUP_ACCESS_KEY_ID`,
+`GREGALE_BACKUP_SECRET_ACCESS_KEY` and optionally
+`GREGALE_BACKUP_SESSION_TOKEN` for the backup bucket. Keep that bucket private,
+set default encryption, and grant the backup identity access to
+`gregale-backups/` for writes, readback and multipart abort. The provider must
+support path-style requests and conditional PUT and multipart completion.
+
+```sh
+gregale bucket sync plan my-api BUCKET_ID ./restore --direction pull \
+  --prefix reports/ --out backup-plan.json
+gregale bucket backup create backup-plan.json --state ./backup-state \
+  --endpoint https://s3.example.net --region us-east-1 --destination my-backups --json
+```
+
+The CLI fetches the selected source bytes, even when a matching local file
+already exists. Current-key reads use the plan's ETag. To pin retained versions
+on a versioned source, make the pull plan with `--as-of`. A missing or changed
+object stops the backup before the manifest is published. A live prefix listing
+can span several moments in time. Quiesce writers if your application needs a
+coordinated snapshot across keys.
+
+Keep the original plan and state directory to retry an interrupted backup.
+Run the same create command with `--resume`. The CLI reads back completed
+objects to confirm their SHA-256 and copies only objects still missing from
+the destination. Backup requests and destination readback can incur storage,
+request and transfer charges. Configure the destination to expire incomplete
+multipart uploads after enough time for your longest run.
+
+Keep the returned backup ID and manifest SHA-256 separately from the backup
+bucket. With read-only credentials for the backup bucket, you can restore
+without access to the source bucket or its Gregale account.
+
+```sh
+gregale bucket backup restore BACKUP_ID ./recovered \
+  --endpoint https://s3.example.net --region us-east-1 --destination my-backups \
+  --manifest-sha256 MANIFEST_SHA256
+```
+
+Restore verifies each object's size and SHA-256 before publishing its file.
+Existing matching files are reused. An existing file with different content
+stops the restore. The backup contains object bytes and their source
+identities. It can restore keys that map to distinct local paths.
+
+### Pin backup bucket versions
+
+Enable S3 versioning on the backup bucket and pass `--versioned` to
+`bucket backup create` or `bucket backup run`. The writer needs
+`s3:GetBucketVersioning` to confirm versioning is enabled. Both backup
+verification and recovery need `s3:GetObjectVersion` to fetch exact
+versions. Keep the same flag when resuming a backup. The first versioned
+incremental run copies any objects whose earlier backups lack version pins.
+
+Pause unversioned writers and finish or abandon their incomplete runs before
+enabling versioning on an existing destination. Keep versioning enabled after
+the switch. Use `retention-plan --versioned` and the usual reviewed apply to
+retire pre-versioning runs as they age out. The plan uses the explicit S3
+`null` version for their original manifests and still-current payloads. Apply
+checks the bytes against the recorded checksums and sends an ETag condition
+with each null-version deletion. For large payloads, apply saves checksum
+progress in its cleanup journal. Rerun the same reviewed plan after an
+interruption to resume with an ETag-conditional range read. The destination
+must support exact conditional deletes and conditional range reads for large
+legacy payloads. Other versions and keys still needed by live backups are
+preserved.
+
+Keep the receipt's `manifest_version_id` with its backup ID and SHA-256.
+Pass it as `--manifest-version-id` to `bucket backup restore` or
+`bucket backup recovery plan`. The saved recovery plan carries
+the ID into apply. Scheduled verification and restore drills use the
+version in the policy receipt. Payloads are always read at their recorded
+version and checked against the manifest's size and SHA-256.
+
+Overwrites and delete markers leave retained versions recoverable.
+Configure lifecycle rules to keep every version referenced by a retained
+backup, including older versions reused by incremental runs. Give backup
+workers write and readback access, and restrict access to policy records
+and permanent version deletion. Stored versions can increase storage costs.
+For versioned cleanup, [review an exact-version plan](#review-cleanup-for-a-versioned-backup) before applying it.
+
+### Recover into a replacement Gregale bucket
+
+Use an existing replacement bucket and the backup ID and manifest SHA-256
+from the offsite backup receipt. The backup credentials need read access to
+the offsite bucket. The selected Gregale connection reads the replacement
+bucket during planning and needs read and write access when applying a plan.
+
+```sh
+gregale bucket backup recovery plan BACKUP_ID \
+  --manifest-sha256 MANIFEST_SHA256 \
+  --endpoint https://s3.example.net --region us-east-1 --destination my-backups \
+  --target-app replacement-app --target-bucket REPLACEMENT_BUCKET_ID \
+  --out recovery.json
+```
+
+Review the replacement bucket UUID, object keys, byte total, and conflicts
+in the plan. Where provider metadata lookup is available, backups capture
+`Content-Type`, `Cache-Control`, `Content-Disposition`,
+`Content-Encoding`, `Content-Language`, and custom `x-amz-meta-*`
+fields. Manifests store custom metadata with
+lowercase keys and preserve empty values. Gregale's internal metadata is
+excluded. An incremental backup records metadata changes even when it
+reuses the existing payload. For an older API or a bucket that needs
+gateway reads, backups capture the type through signed HEAD. Manifests
+with captured metadata require a CLI and replacement bucket API that
+support reading and restoring it. When `Content-Type` is absent, recovery infers the
+type from the object key. Existing objects appear as conflicts in the plan
+and are left in place during apply. Use an empty bucket for a full recovery.
+The plan reports upload limits and requires conditional
+multipart support for objects above the single-upload limit.
+
+```sh
+gregale bucket backup recovery apply recovery.json --confirm \
+  --plan-sha256 REVIEWED_PLAN_SHA256 --state ./recovery-state --json
+```
+
+Apply verifies each offsite payload into private temporary storage before
+upload, then uses a create-only write. A key created after review is
+preserved. The command reads back each new object, checks its ETag and
+SHA-256, verifies the recorded HTTP headers and custom metadata when
+available, and saves the confirmed result in the state directory. A
+multipart recovery carries the same metadata into its upload session and
+checks it again on resume. Backups and restores hash stored bytes, including
+gzip-encoded objects. The manifest distinguishes an absent encoding or
+language header from one an older API could not verify.
+
+On S3 placements that expose immutable version IDs, backup records the
+tags observed for that version. Tags can change in place, so a retained
+version's tags reflect the backup read time. The manifest distinguishes
+a verified empty tag set from a source where tag capture is unavailable.
+Each tag lookup counts as a provider request. Recovery requires tag
+verification support when a tag set was captured. It sends tags with
+the create-only upload, then checks them after upload and on resume.
+
+Scratch space needs to fit the largest object being recovered. The default
+per-object staging budget is 8 GiB. Use
+`--scratch` and `--max-staging-bytes` to select a filesystem and adjust that
+budget.
+
+After an interruption, add `--resume` with the same reviewed plan, digest,
+and state directory. A retry rechecks the destination ETag, payload, and
+recorded metadata before skipping a verified object. It reconciles interrupted
+writes through their receipts or multipart sessions. Use the same CLI state
+home for multipart retries. Pending attempts or conflicts return nonzero with
+per-object results. Retain the recovery state directory until recovery is
+complete.
+
+### Schedule and monitor a backup policy
+
+`bucket backup run` takes a fresh inventory of one nonempty prefix with up to
+10,000 current objects. A policy name binds that prefix and source bucket to the
+destination. Use a new name when changing the source. The destination saves
+each inventory page and its continuation cursor before the next list request.
+It also keeps per-object SHA-256 checkpoints and a verified run receipt. A
+retry on another worker can resume listing or copying with the same run ID.
+Use a new ID for each new snapshot. A listing can span several moments in
+time. Pause writers if the application needs a coordinated snapshot.
+
+Backups above 1,000 objects have a manifest index that records the SHA-256 of
+each page and its exact version ID when using `--versioned`. The latest
+receipt advances after all manifest pages and referenced payloads have
+been verified. Upgrade backup, restore, verification and retention workers
+before scheduling larger prefixes. Existing backups remain readable.
+Manifest page records stay available with their archived index so retention
+can account for shared payloads.
+
+Use a [scheduled Job](jobs.md#schedules) with an image containing the Gregale
+CLI. Its entrypoint should obtain scoped source and destination credentials
+from your secret provider and export the backup variables above at runtime.
+Set `GREGALE_TOKEN` for the source API. Keep credentials out of image layers
+and command arguments. The CLI uses the Job's `GREGALE_RUN_ID` automatically.
+For a manual run outside Jobs, supply `--run-id UUID`.
+
+```sh
+gregale job create nightly-reports --image BACKUP_IMAGE \
+  --schedule '0 3 * * *' --timezone UTC --retries 2 \
+  --schedule-policy '{"version":1,"overlap":"skip","start_deadline_seconds":120,"missed_runs":"coalesce_latest"}' \
+  -- /usr/local/bin/backup-entrypoint bucket backup run nightly-reports my-api BUCKET_ID \
+  --prefix reports/ --endpoint https://s3.example.net --region us-east-1 \
+  --destination my-backups --json
+```
+
+Here `backup-entrypoint` loads credentials and passes its arguments to
+`gregale`. Use a destination that also supports conditional PUT with
+`If-Match`. Grant the writer access to list the backup prefix so it can
+distinguish missing records from access errors. Grant `s3:GetBucketVersioning`
+so scheduled runs can check the destination before writing. Use `--versioned`
+when versioning is enabled. Without it, the destination must never have had
+versioning enabled and must have no MFA Delete configuration. Set a Job
+timeout and scratch space budget for the full transfer. Completed runs print the backup ID
+and manifest SHA-256 used by `bucket backup restore`.
+
+Run the freshness check on a separate schedule with read-only destination
+credentials. If the backup schedule is paused, skipped, or fails before
+writing a receipt, this check still reports when the last verified snapshot is
+too old.
+
+```sh
+gregale bucket backup status nightly-reports --max-age 26h \
+  --endpoint https://s3.example.net --region us-east-1 --destination my-backups --json
+```
+
+The check returns a nonzero exit code for a missing or stale backup or when the
+latest manifest cannot be verified. Age is measured from when the source
+snapshot was captured, so a retry cannot make old data fresh. To receive an
+alert, run this command periodically in a separate Job and scope a
+[`job_failures` alert](alerts.md#boot-job-and-cron-failures) to that Job:
+
+```sh
+gregale job create reports-backup-check --image BACKUP_CHECK_IMAGE \
+  --schedule '20 * * * *' --timezone UTC --retries 0 \
+  -- /usr/local/bin/backup-entrypoint bucket backup status nightly-reports \
+  --max-age 26h --endpoint https://s3.example.net --region us-east-1 \
+  --destination my-backups --json
+
+gregale alert create --app my-api --name 'Reports backup freshness check failed' \
+  --metric job_failures --job reports-backup-check --comparison gt --threshold 0 \
+  --window-spec 1h --channel OPS_SLACK_ID
+```
+
+The monitor image needs only read-only destination credentials. Run the same
+status command from an external monitor if it also needs to detect a Gregale
+scheduler outage.
+
+#### Verify the latest backup's payloads
+
+Run `bucket backup verify` with read-only destination credentials. The command
+pins the latest verified manifest, streams every payload it references, and
+checks the recorded size and SHA-256. This includes payloads reused from
+earlier incremental backups. The CLI needs no source credentials or local
+space for restored objects.
+
+```sh
+gregale bucket backup verify nightly-reports \
+  --endpoint https://s3.example.net --region us-east-1 --destination my-backups \
+  --timeout 1h --out ./verification.json --json
+```
+
+The report identifies the checked backup and manifest and includes object
+counts, verified bytes, and per-object issues. Missing or mismatched payloads
+fail the check. A deadline, interrupted scan, or unreadable destination returns
+an incomplete result. Both results exit nonzero. A successful run can save
+a private receipt at a new path. Keep receipts in a trusted location. To see
+the most recent receipt you saved alongside the current freshness result, pass
+it to `bucket backup status`.
+
+```sh
+gregale bucket backup status nightly-reports --max-age 26h \
+  --endpoint https://s3.example.net --region us-east-1 --destination my-backups \
+  --verification-receipt ./verification.json --json
+```
+
+The status report indicates whether the receipt matches the latest backup.
+A backup can pass freshness checks before its payload verification has run.
+
+Schedule verification separately from backup creation using a Job with
+read-only backup credentials, a timeout large enough for a full read, and
+overlap set to skip. Run it after the expected backup completion window.
+
+```sh
+gregale job create reports-backup-verify --image BACKUP_CHECK_IMAGE \
+  --schedule '0 6 * * *' --timezone UTC --timeout 3600 --retries 0 \
+  --schedule-policy '{"version":1,"overlap":"skip","start_deadline_seconds":120,"missed_runs":"skip"}' \
+  -- /usr/local/bin/backup-entrypoint bucket backup verify nightly-reports \
+  --endpoint https://s3.example.net --region us-east-1 --destination my-backups --json
+```
+
+The job can log the JSON report and publish the successful receipt through
+the [Job artifact workflow](jobs.md#results-and-artifacts). Store the receipt
+in a separate results location so the verifier keeps read-only access to the
+backup destination. Use the Job's failure alert for failed or incomplete
+scans. A full verification reads the entire snapshot and can incur transfer
+and request charges.
+
+#### Rehearse an offsite restore
+
+`bucket backup drill run` selects the policy's latest verified snapshot
+once, then restores its files to a private temporary directory. It uses
+read-only backup credentials and the same checksum, file creation, and
+publication checks as a regular restore. The CLI removes the drill workspace
+after success, failure, or interruption.
+
+```sh
+gregale bucket backup drill run nightly-reports \
+  --endpoint https://s3.example.net --region us-east-1 --destination my-backups \
+  --scratch /var/tmp --max-bytes 1073741824 --timeout 20m \
+  --out ./restore-drill.json --json
+```
+
+The default budget is 1 GiB of payload bytes. The CLI compares the manifest
+size with that budget before it downloads any payload. Use `--scratch` to
+select a filesystem with room for the full restore, including filesystem
+overhead. The default timeout for reading and restoring the backup is 15 minutes.
+
+The report includes the snapshot ID and manifest digest, snapshot age when
+selected, objects and bytes restored, and elapsed time through workspace
+cleanup. Exceeding the budget, a restore failure, a timeout, or a cleanup
+failure returns a nonzero exit code. A passing drill can save a private
+receipt to a new path.
+
+Use a separate scheduled Job with a runtime limit long enough for the restore
+and cleanup. Run this entrypoint with read-only backup credentials:
+
+```sh
+gregale job create reports-restore-drill --image BACKUP_DRILL_IMAGE \
+  --schedule '0 7 * * 0' --timezone UTC --timeout 1800 --retries 0 \
+  --schedule-policy '{"version":1,"overlap":"skip","start_deadline_seconds":120,"missed_runs":"skip"}' \
+  -- /usr/local/bin/backup-drill-entrypoint bucket backup drill run nightly-reports \
+  --endpoint https://s3.example.net --region us-east-1 --destination my-backups \
+  --max-bytes 1073741824 --timeout 20m --out /tmp/restore-drill.json --json
+```
+
+Have the entrypoint upload the successful receipt to a separate results store
+and publish its URI, size, and SHA-256 in the [Job artifact manifest](jobs.md#results-and-artifacts).
+This keeps the results available outside the drill worker and the backup
+destination read-only. Use the JSON report in the Job logs to diagnose
+failed drills.
+
+#### Reuse unchanged objects
+
+Add `--incremental` to `bucket backup run` to use the policy's previous
+verified backup as a base. Keep the same flag on retries of that run.
+For each current object, Gregale asks for full-object SHA-256 metadata
+bound to the ETag captured by the run. It reuses the previous payload only
+when that checksum matches and a readback of the destination verifies the
+payload. If the checksum is missing or composite, the bytes changed, or the
+candidate payload fails verification, the run copies the object from the
+source. If a payload is lost after the run has already checkpointed its reuse
+decision, start a new run with a new run ID.
+
+The receipt reports the objects and bytes copied or reused in the run. Reuse
+skips the source download and destination upload, and still reads the existing
+destination payload to verify it. Gregale reads the selected object's HTTP
+headers and custom metadata before reusing a payload. A metadata-only
+change updates the manifest and can reuse the same payload. Tag-only
+changes can also reuse the payload. Every manifest lists the complete prefix and references each payload directly. Use a CLI
+with incremental backup support to restore it. Preserve payloads referenced by retained manifests when setting
+destination lifecycle rules.
+
+Keep backup IDs and manifest digests outside the backup provider and run
+periodic restores to verify recovery.
+
+#### Abandon an unfinished scheduled run
+
+If a run has a saved snapshot and can no longer complete, permanently stop
+retries for its run ID and release its frozen base from retention protection.
+Run this after the backup worker has stopped. The policy must use the
+cleanup guard.
+
+```sh
+gregale bucket backup abandon nightly-reports --run-id RUN_UUID --confirm \
+  --endpoint https://s3.example.net --region us-east-1 --destination my-backups
+```
+
+The command records the abandonment in the saved snapshot. Use retention
+workers that support abandoned snapshots. The command leaves partially
+written objects in place. Future backups can use a new run ID.
+
+#### Preview backup retention
+
+Use read-only destination credentials with list and read access under
+`gregale-backups/` to inspect one scheduled policy:
+
+```sh
+gregale bucket backup retention review nightly-reports --keep-last 7 --keep-days 30 \
+  --endpoint https://s3.example.net --region us-east-1 --destination my-backups --json
+```
+
+The preview keeps the newest seven verified backups, all snapshots captured
+within the last 30 days, and the backup named by the latest receipt. Omit
+`--keep-days` for a count-only policy. The preview lists payloads owned by
+older runs and estimates their current stored bytes. It counts a payload as
+protected when any retained manifest references it, or when it is reachable
+from the frozen base of a resumable incremental run.
+
+A missing manifest, incomplete listing, changing run inventory, or
+unverifiable ownership suppresses reclaim candidates. The report shows
+observed unverified bytes separately and exits nonzero when the inventory is
+incomplete. A full preview is bounded to 4,096 active runs and 512,000
+distinct payload proofs. A payload reused by several manifests counts once
+when its key, version, size, and checksum agree. Cleanup planning checks all
+live references to the selected backup's payload keys and inventories those
+keys. A policy that exceeds the active-run or distinct-evidence limit for a
+full preview can still plan cleanup for an individual eligible run. The preview uses destination
+reads only and estimates payloads visible in the inventory. Versions,
+delete markers, and provider retention policies affect the bytes that a
+cleanup can reclaim.
+
+#### Resume a large retention scan
+
+To split a scan across invocations, give `bucket backup retention review`
+a private state directory and a maximum number of new runs to inspect per batch.
+Retired and abandoned run records do not count toward the active-run limit.
+The command saves each completed observation locally. With `--state`, run the scan while the backup
+policy guard is idle.
+
+```sh
+gregale bucket backup retention review nightly-reports --keep-last 7 \
+  --state ./retention-state --batch-runs 128 \
+  --endpoint https://s3.example.net --region us-east-1 --destination my-backups --json
+```
+
+Run the same command to continue after a partial batch or an interruption.
+An unfinished scan reports the number of observed and total runs and exits
+nonzero. It provides reclaim estimates only after observing all runs and
+listing the current payloads. A change to the guard revision, latest receipt,
+or run inventory starts fresh observations. Use one trusted state directory
+per policy and destination.
+
+Checkpoints require the guarded policy format so that backup writers and
+cleanup can invalidate earlier observations. Existing policies can still run
+a full scan without `--state`. After migrating a legacy policy through its first
+reviewed cleanup, it can use checkpoints too. Pass the same `--state` to
+`retention-plan` to reuse a completed scan. Apply rebuilds the inventory from
+the destination under its guard before deleting reviewed objects. Versioned
+apply records fully reclaimed runs in the policy's cleanup index after
+confirming the original manifest version and all payload versions are gone.
+Later scans reuse those records. A selected archive or a frozen base still
+uses the archived manifest and its retirement receipt.
+
+#### Preview retention in a versioned backup bucket
+
+Use `--versioned` to show which exact payload versions a policy could reclaim
+after its expired runs are retired.
+
+```sh
+gregale bucket backup retention review nightly-reports --versioned --keep-last 7 \
+  --keep-days 30 --endpoint https://s3.example.net --region us-east-1 \
+  --destination my-backups --json
+```
+
+The report includes each payload's `version_id`. It counts protected versions
+across the policy, including those shared by incremental backups and needed by
+resumable runs. Older manifests that identify a payload by key protect every
+version of that key. Versions without matching ownership evidence are
+unverified and contribute zero reclaimable bytes. Delete markers and manifest
+metadata are excluded from the payload byte totals.
+
+Missing protected versions, incomplete listings, or a policy change during
+the scan suppress reclaimable estimates. The read-only scan needs permission
+to list the destination's versions (`s3:ListBucketVersions`) and read pinned
+manifests (`s3:GetObjectVersion`), along with read access to policy records.
+Use the same `--versioned` flag and a private state directory when resuming
+a checkpointed scan. Use a cleanup plan to review the exact changes for one backup.
+
+#### Review cleanup for a versioned backup
+
+Use `--versioned` with `retention-plan` to save a read-only plan for one older
+backup. The plan lists the exact manifest and eligible payload versions, their
+byte and SHA-256 evidence, and estimated reclaimable payload bytes. The command
+prints a separate SHA-256 digest for the saved plan file.
+
+```sh
+gregale bucket backup retention plan nightly-reports --versioned \
+  --backup-id BACKUP_ID --keep-last 7 --keep-days 30 --out versioned-cleanup.json \
+  --endpoint https://s3.example.net --region us-east-1 --destination my-backups
+```
+
+The plan protects exact versions referenced by every other live backup, even
+those outside retention. A backup used as the frozen base of a resumable run
+cannot be selected for retirement. A version shared with a retired backup can
+become eligible when its last live reference is selected, provided the retired
+owner has a verified archived manifest. Apply the reviewed plan with
+`retention-apply --confirm --plan-sha256 PLAN_SHA256`.
+
+#### Qualify a backup provider for exact-version deletes
+
+Run the opt-in probe from a Gregale source checkout against a dedicated,
+disposable S3 bucket with versioning enabled. Configure the dedicated probe
+variables below. Set `GREGALE_BACKUP_TEST_ACCESS_KEY_ID` and
+`GREGALE_BACKUP_TEST_SECRET_ACCESS_KEY` through your credential environment,
+with `GREGALE_BACKUP_TEST_SESSION_TOKEN` if the credentials are temporary.
+
+```sh
+export GREGALE_BACKUP_TEST_ENDPOINT=https://s3.example.net
+export GREGALE_BACKUP_TEST_REGION=us-east-1
+export GREGALE_BACKUP_TEST_DESTINATION=disposable-versioned-backups
+GREGALE_BACKUP_TEST_VERSION_DELETE=1 \
+  go test ./pkg/s3backup -run '^TestLiveBackupVersionDelete$' -count=1 -v
+```
+
+The probe creates two versions with identical bytes and a delete marker at
+one random key under `gregale-backup-qualification/`. It deletes the first
+version by ID and verifies that the second version is readable and the marker
+still hides the key. It cleans up the exact version IDs it received. If a
+provider omits an ID or leaves unexpected versions behind, the failure names
+the probe key for inspection.
+
+Use credentials scoped to that test prefix for object actions
+(`s3:PutObject`, `s3:GetObject`, `s3:GetObjectVersion`, `s3:DeleteObject` and
+`s3:DeleteObjectVersion`). The bucket actions are `s3:GetBucketVersioning`,
+`s3:ListBucketVersions` and `s3:ListBucket`.
+
+#### Qualify the versioned backup lifecycle
+
+From a Gregale source checkout, run the backup lifecycle test against a local
+versioned S3 fixture.
+
+```sh
+go test ./cmd/gregale -run '^TestBucketBackupVersionedLifecycle$' -count=1 -v
+```
+
+The test invokes the Gregale CLI to write one full and two incremental backups,
+preview retention, apply two reviewed cleanup plans, and restore the surviving
+backups byte for byte. It verifies that a pinned version remains readable
+after an overwrite and the first retirement, becomes reclaimable after the
+last reference is retired, and leaves the sibling version readable.
+
+The test also applies a reviewed plan to recover the surviving snapshot into
+an empty replacement Gregale bucket fixture. It lists the restored keys and
+checks each object's size, bytes, and recorded metadata. The lifecycle
+rehearses recovery across changes to a reused payload's cache policy,
+download filename, custom metadata, and object tags. Another recovery drops
+the response to a write of that payload, then resumes from its receipt, preserves an object created
+after review, and restores the remaining object. The
+`backup lifecycle report` log line contains JSON with backup receipts, exact
+version deletion outcomes, restore digests, and the final test status. It
+also records the snapshot age, elapsed time, verified bytes, object digests,
+and per-attempt results for each replacement recovery.
+
+To use a real S3 destination, set the same dedicated endpoint, bucket, region,
+and credential variables as the provider probe above. Use a dedicated
+disposable bucket with versioning enabled. The Gregale source and replacement
+buckets remain local fixtures.
+
+```sh
+GREGALE_BACKUP_TEST_LIFECYCLE=1 \
+  go test ./cmd/gregale -run '^TestLiveBucketBackupVersionedLifecycle$' -count=1 -v
+```
+
+The live test writes a unique policy and three backup namespaces under
+`gregale-backups/`. Use credentials scoped to that test prefix with the
+bucket and object permissions described above. The test verifies that
+its namespaces are empty before writing, deletes exact test versions at
+teardown, and reports any remaining version or delete marker for inspection.
+
+#### Rehearse recovery on a staging placement
+
+Use two distinct private, versioned Gregale buckets dedicated to staging and a
+disposable versioned offsite bucket. The source placement needs signed PUT
+and verified GET SHA-256. The replacement needs conditional multipart
+uploads. Both buckets need stored header, metadata, and tag verification.
+Give the staging credential read and write access to the two buckets,
+including version listing, exact-version deletion, and multipart abort.
+Configure the offsite bucket with the dedicated credentials above.
+
+Set the staging token through the credential environment as
+`GREGALE_BACKUP_REHEARSAL_TOKEN`. Set the remaining rehearsal variables,
+using the release or commit identifier deployed to staging for the build.
+
+```sh
+export GREGALE_BACKUP_REHEARSAL_API_URL=https://gregale.staging.example.net
+export GREGALE_BACKUP_REHEARSAL_BUILD=release-commit
+export GREGALE_BACKUP_REHEARSAL_SOURCE_APP=rehearsal-source
+export GREGALE_BACKUP_REHEARSAL_SOURCE_BUCKET=SOURCE_BUCKET_UUID
+export GREGALE_BACKUP_REHEARSAL_REPLACEMENT_APP=rehearsal-replacement
+export GREGALE_BACKUP_REHEARSAL_REPLACEMENT_BUCKET=REPLACEMENT_BUCKET_UUID
+GREGALE_BACKUP_REHEARSAL=1 \
+  go test ./cmd/gregale -run '^TestLiveBucketBackupStagingRehearsal$' -count=1 -timeout=16m -v
+```
+
+The rehearsal creates a unique prefix in each Gregale bucket and scoped
+namespaces in offsite storage. It runs full and incremental backups,
+checks payload reuse after a tag-only change, and applies a reviewed
+recovery plan against the real API. A test transport lowers the CLI's
+single-PUT cutoff for the replacement bucket so a small payload exercises
+multipart recovery. The same transport discards one successful signed PUT
+response. Resume must reconcile its receipt and preserve a competing
+object written after review. The rehearsal checks stored bytes, gzip
+decoding, HTTP headers, custom metadata, and tags.
+
+The `backup staging rehearsal report` log line records the build, regions,
+payload reuse, verified bytes and SHA-256, restore time, and cleanup outcome.
+Use a passing report with verified cleanup for placement qualification.
+Cleanup aborts rehearsal multipart sessions and removes exact object versions
+within the run's namespaces.
+
+#### Apply a reviewed backup cleanup plan
+
+Select one backup outside retention. Plan creation uses destination reads and
+writes a private local file. Review the policy, destination, manifest, and
+payload identities, then use the printed SHA-256 to confirm the plan.
+
+```sh
+gregale bucket backup retention plan nightly-reports --backup-id BACKUP_ID \
+  --keep-last 7 --keep-days 30 --out cleanup.json \
+  --endpoint https://s3.example.net --region us-east-1 --destination my-backups
+gregale bucket backup retention apply cleanup.json --confirm --plan-sha256 PLAN_SHA256
+```
+
+Apply needs permission to read bucket versioning and to read, list, write,
+and delete the policy's backup records and payloads. It checks conditional
+behavior on a temporary object. An unused plan expires an hour after it is issued.
+
+For a versioned plan, apply probes exact-version deletion on a unique
+temporary key before acquiring the policy guard. It rebuilds the inventory
+under the guard, verifies an immutable manifest archive, and records that
+archive's version before deleting the original. Each payload deletion
+writes a request for the exact key and version ID before sending the delete.
+Apply verifies absence with exact-version reads and inventory. Object Lock
+and permission denials stop cleanup. Qualify the provider on a disposable
+bucket before applying plans to backup data.
+
+Versioned apply needs `s3:ListBucketVersions`, `s3:GetObjectVersion`, and
+`s3:DeleteObjectVersion` in addition to the policy's ordinary record
+permissions. The temporary probe also uses `s3:DeleteObject` to create
+its delete marker.
+If the inventory changes before apply, review a fresh plan.
+
+Backup writers and cleanup share a destination guard. For an existing legacy
+policy, pause and drain older backup workers before the first apply and pass
+`--confirm-legacy-writers-stopped`. Once migrated, the policy uses the guarded
+format. Apply archives the verified manifest under the policy before removing
+the live manifest and unreferenced payloads. The archive keeps the ownership
+evidence used by future previews and by resumable backup runs. Cleanup
+preserves shared payloads referenced by any backup whose manifest is still live,
+including a backup whose cleanup stopped after archiving its manifest.
+
+Apply journals confirmed deletion outcomes. If cleanup stops partway through a
+batch, the result includes the confirmed deletions from that batch. With
+`--json`, cleanup writes the result to stdout and the error to stderr.
+Retry an interrupted apply with the same file and SHA-256 to reconcile results
+and recheck references.
+
+For a large policy, pass `--state DIRECTORY` on the first and subsequent applies.
+Apply uses verified manifest pages from this private cache during inventory and
+archive verification. It reads current receipts and manifest roots and reuses a
+page only when the destination still lists its exact version or ETag and its
+bytes match the root SHA-256. Apply can continue with verified provider reads
+if a cache entry cannot be saved.
+If the reviewed plan expires before cleanup starts, use the same directory
+with a freshly reviewed plan.
+If a versioned manifest was removed before its retirement receipt was
+published, apply verifies the journaled archive and finishes the receipt
+during resume. A
+crashed guard owner leaves its guard in place. Confirm that the original
+worker and its requests have stopped, then release only the reported owner:
+
+```sh
+gregale bucket backup guard clear nightly-reports --owner GUARD_OWNER \
+  --confirm-stopped --endpoint https://s3.example.net --region us-east-1 \
+  --destination my-backups
+```
+
 ## Upload and download files
 
 From the CLI:
@@ -1394,6 +2041,12 @@ bindings, the defaults belong to the first; name the bucket on the second's
   `gregale app binding object-storage convert my-api assets BINDING_ID --wait`.
   Instances roll onto the new variables, and the old key stops when the
   refresh finishes. To go back, bind again without `--keyless`.
+- To find the bindings that still hold a stored key, run
+  `gregale app binding object-storage audit` (every app you can see) or
+  `gregale app binding object-storage audit my-api`. To switch all of one
+  app's, run `gregale app binding object-storage convert my-api --all --wait`:
+  it asks once (or pass `--yes`), switches each binding, keeps going past a
+  refusal and exits 1 if any binding did not finish.
 - A keyless binding has no key to rotate: `rotate` answers
   `409 object_storage_binding_keyless`.
 - In one environment, an app cannot hold keyless bindings on two buckets with
@@ -1442,6 +2095,25 @@ Turning versioning on takes at least fifteen minutes; writes to the bucket pause
 until it is ready. Suspending it keeps the versions you have. Retained versions
 count toward your stored bytes. S3 SDKs can also list versions
 (`ListObjectVersions`) and read or delete a specific version.
+
+### Create a versioned bucket
+
+In a region with versioned storage, create the bucket versioned instead:
+
+```sh
+gregale add bucket media --app my-api --versioning
+```
+
+(API: `"versioning": true` on `POST /v1/apps/{app}/buckets`.) The bucket is
+versioned before it is ready, so there is no fifteen-minute wait and no pause.
+Its versioning is permanent: suspending it answers `409
+object_storage_versioning_permanent`. A bucket created with `--object-lock`
+in such a region is placed on versioned storage too.
+
+In a region without versioned storage, the create answers `409
+object_storage_versioning_unavailable` and no bucket is made. An existing
+bucket stays where it is; to version its data, create a versioned bucket and
+copy the objects into it.
 
 ## Lifecycle rules (preview)
 

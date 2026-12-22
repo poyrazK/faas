@@ -7,13 +7,37 @@
 //   GET /debug               why the SDK has no configuration: the refresh
 //                            error and the identity and runtime statuses
 //   GET /checkout            checks the "checkout" variant flag, marks it used
+//   GET /checkout?peek=1     the same decision, without tracking an event
 //   GET /checkout?convert=1  also tracks an order_completed conversion
+//   POST /hooks/analytics    records an analytics export webhook delivery
+//   GET /hooks/analytics     {"deliveries": [...]}: the recorded deliveries,
+//                            raw body and signature headers, newest last
 //
-// /checkout answers the served variant, its reason and the verified customer,
-// and returns the request's flag evidence so the gateway records the exposure.
+// /checkout answers the served variant, its reason, the configuration version,
+// the verified customer and this process's instance ID (the load journey counts
+// instances by it), and returns the request's flag evidence so the gateway
+// records the exposure.
 import http from "node:http";
 import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { GregaleFlags, GREGALE_FLAG_EVIDENCE_HEADER, GREGALE_FLAG_SDK_CAPABILITIES } from "./gregale-flags.mts";
+
+// instanceID tells this VM apart from the app's other instances. It is read
+// on first use, after any snapshot restore, from the kernel RNG that the
+// resume hook reseeds: a value made at module load is baked into the
+// snapshot and every restored instance would share it (prod load run
+// 2026-12-20 counted 1 instance).
+let instance = "";
+function instanceID() {
+  if (!instance) {
+    try {
+      instance = readFileSync("/proc/sys/kernel/random/uuid", "utf8").trim();
+    } catch {
+      instance = randomUUID();
+    }
+  }
+  return instance;
+}
 
 const config = JSON.parse(readFileSync(new URL("./config.json", import.meta.url), "utf8"));
 const flags = new GregaleFlags({ apiURL: config.apiURL, refreshMs: 2000, maxStaleMs: 10000 });
@@ -49,6 +73,30 @@ async function debug() {
   return out;
 }
 
+// deliveries holds the last analytics webhook deliveries this instance got.
+// The journey verifies their signatures itself, with the secret it was shown.
+const deliveries = [];
+
+function hook(req, res) {
+  if (req.method !== "POST") {
+    send(res, 200, { deliveries });
+    return;
+  }
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    deliveries.push({
+      id: req.headers["x-faas-delivery-id"] || "",
+      timestamp: req.headers["x-faas-webhook-timestamp"] || "",
+      signature: req.headers["x-faas-webhook-signature"] || "",
+      headers: Object.keys(req.headers).sort(),
+      body: Buffer.concat(chunks).toString("utf8"),
+    });
+    if (deliveries.length > 20) deliveries.shift();
+    send(res, 200, { ok: true });
+  });
+}
+
 function send(res, status, body, headers = {}) {
   res.writeHead(status, { "content-type": "application/json", ...headers });
   res.end(JSON.stringify(body));
@@ -58,6 +106,10 @@ http
   .createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     const customer = req.headers["x-faas-platform-tenant-id"] || "";
+    if (url.pathname === "/hooks/analytics") {
+      hook(req, res);
+      return;
+    }
     if (url.pathname === "/debug") {
       debug().then((body) => send(res, 200, body), (err) => send(res, 500, { error: String(err) }));
       return;
@@ -79,7 +131,8 @@ http
         const convert = url.searchParams.get("convert") === "1";
         // A plain visit is a funnel's first step; the journey converts in a
         // later request, since a funnel step must come after the one before.
-        const tracked = convert ? flags.track("order_completed", { value: 1200 }) : flags.track("checkout_viewed");
+        const peek = url.searchParams.get("peek") === "1";
+        const tracked = peek ? false : convert ? flags.track("order_completed", { value: 1200 }) : flags.track("checkout_viewed");
         await flags.flush();
         send(
           res,
@@ -91,6 +144,7 @@ http
             reason: decision.reason,
             rule_id: decision.rule_id || "",
             config_version: decision.config_version,
+            instance: instanceID(),
             tracked,
             dropped: flags.droppedEvents(),
           },

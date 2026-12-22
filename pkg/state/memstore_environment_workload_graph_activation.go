@@ -77,6 +77,13 @@ func (m *MemStore) ActivateEnvironmentGitOpsWorkloadGraph(ctx context.Context, l
 		}
 		m.jobs[job.ID] = job
 	}
+	for _, member := range graph.Members {
+		if member.ExecutionMode == api.ExecutionModeJob && member.ScheduleConfigured {
+			// Activation binds the prefix its workloads' buckets now resolve.
+			m.bindEnvironmentGitOpsJobPrefixLocked(graph, member,
+				m.appEnvironmentWorkloadIntents[environmentWorkloadIntentKey{AppID: member.AppID, EnvironmentID: graph.EnvironmentID}])
+		}
+	}
 	if !m.environmentGitOpsScheduledJobsReadyLocked(memory, graph, "paused") {
 		return ProjectReleaseSet{}, false, nil
 	}
@@ -194,7 +201,8 @@ func (m *MemStore) environmentGitOpsReleaseMembersLocked(source EnvironmentGitSo
 	excluded := m.workloadReleaseExclusionsLocked(source)
 	appIDs := make([]string, 0)
 	for appID, app := range m.apps {
-		if !excluded[appID] && app.AccountID == source.AccountID && app.ProjectID == source.ProjectID && app.Status != AppDeleted && app.PreviewOfSlug == "" {
+		if !excluded[appID] && app.AccountID == source.AccountID && app.ProjectID == source.ProjectID && app.Status != AppDeleted && app.PreviewOfSlug == "" &&
+			!m.skipPendingMemberLocked(appID, source.EnvironmentSlug, candidateTargets, false) {
 			appIDs = append(appIDs, appID)
 		}
 	}

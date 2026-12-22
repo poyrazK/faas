@@ -246,3 +246,50 @@ func TestPgPlainReplayEligibility(t *testing.T) {
 		t.Fatalf("plain replay stripped policy: %v", err)
 	}
 }
+
+// adr: 20261026201726
+func TestMemPlainReplayOfACronRunStaysTheCrons(t *testing.T) {
+	store := state.NewMemStore()
+	ctx := t.Context()
+	acct, err := store.CreateAccount(ctx, "cron-replay@tests.example", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "cron-replay"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cronID := uuid.NewString()
+	since := time.Now().Add(-time.Minute)
+	run, err := store.EnqueueInvocation(ctx, state.Invocation{AccountID: acct.ID, AppID: app.ID, Source: state.InvocationCron,
+		Method: "POST", Path: "/__gregale/jobs/cleanup", CronID: &cronID, RetryPolicyJSON: json.RawMessage(`{"max_attempts":1}`), DueAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failPlainReplay(t, ctx, store, run.ID)
+	replay, err := store.ReplayPlainInvocation(ctx, acct.ID, run.ID, state.PlainInvocationReplayOptions{RetryPolicyJSON: json.RawMessage(`{"max_attempts":25}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !state.IsCronReplay(replay) || *replay.CronID != cronID || replay.RetryPolicy().MaxAttempts != 1 {
+		t.Fatalf("replay cron=%v attempts=%d, want the cron's id and one attempt", replay.CronID, replay.RetryPolicy().MaxAttempts)
+	}
+	failPlainReplay(t, ctx, store, replay.ID)
+	if n, err := store.CountFailedCronInvocations(ctx, acct.ID, app.ID, "", cronID, since); err != nil || n != 2 {
+		t.Fatalf("failed cron runs = %d (%v), want the run and its replay", n, err)
+	}
+
+	other, err := store.EnqueueInvocation(ctx, state.Invocation{AccountID: acct.ID, AppID: app.ID, Source: state.InvocationAsyncInvoke,
+		Method: "POST", Path: "/__gregale/jobs/cleanup", DueAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failPlainReplay(t, ctx, store, other.ID)
+	replayed, err := store.ReplayPlainInvocation(ctx, acct.ID, other.ID, state.PlainInvocationReplayOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.IsCronReplay(replayed) || replayed.CronID != nil {
+		t.Fatalf("a replay of an async invoke became a cron's: %v", replayed.CronID)
+	}
+}

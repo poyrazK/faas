@@ -106,6 +106,7 @@ func TestCallerPolicyCoversEveryMethod(t *testing.T) {
 		vmmdpb.Vmmd_SandboxCall_FullMethodName:               true,
 		vmmdpb.Vmmd_PersistSandboxWorkspace_FullMethodName:   true,
 		vmmdpb.Vmmd_SaveSandboxBrowserProfile_FullMethodName: true,
+		vmmdpb.Vmmd_SandboxStats_FullMethodName:              true,
 	}
 	for _, m := range methods {
 		want := callerSchedd
@@ -140,6 +141,8 @@ func TestCallerPolicyAllowList(t *testing.T) {
 		{"schedd parks", "schedd.faas", vmmdpb.Vmmd_PauseAndSnapshot_FullMethodName, nil, codes.OK},
 		{"schedd captures Run template", "schedd.faas", vmmdpb.Vmmd_CaptureExecutionTemplate_FullMethodName, nil, codes.OK},
 		{"gateway cannot capture Run template", "gatewayd.faas", vmmdpb.Vmmd_CaptureExecutionTemplate_FullMethodName, nil, codes.PermissionDenied},
+		{"schedd describes the Run base", "schedd.faas", vmmdpb.Vmmd_DescribeExecutionBase_FullMethodName, nil, codes.OK},
+		{"gateway cannot describe the Run base", "gatewayd.faas", vmmdpb.Vmmd_DescribeExecutionBase_FullMethodName, nil, codes.PermissionDenied},
 		{"builderd stops its builder", "builderd.faas", vmmdpb.Vmmd_StopInstance_FullMethodName, &vmmdpb.StopInstanceRequest{Instance: "build-abc"}, codes.OK},
 		{"builderd stops a tenant", "builderd.faas", vmmdpb.Vmmd_StopInstance_FullMethodName, &vmmdpb.StopInstanceRequest{Instance: "7f6c2a8e"}, codes.PermissionDenied},
 		{"builderd pings", "builderd.faas", vmmdpb.Vmmd_Ping_FullMethodName, nil, codes.OK},

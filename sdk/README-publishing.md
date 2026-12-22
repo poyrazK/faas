@@ -38,7 +38,7 @@ python3 scripts/sdk_mirror.py build --repo gregale-go --out /tmp/gregale-go
 | Node | `@gregale/sdk-node` | `@gregale/sdk-node` | not published; release job off until `PUBLISH_SDK_NODE=true` |
 | Data API | `@gregale/data` | `@gregale/data` | published (0.1.1); release job enabled (see [Data API SDK](#data-api-sdk)) |
 | Application Auth | `@gregale/auth` | `@gregale/auth` | source package in `sdk/auth`; not published |
-| Python | `gregale-sdk` | `faas_sdk` | PyPI project unregistered; release job off until `PUBLISH_SDK_PYTHON=true` |
+| Python | `gregale-sdk` | `gregale` (deprecated alias `faas_sdk`) | PyPI project unregistered; release job off until `PUBLISH_SDK_PYTHON=true` |
 
 ## What was broken
 
@@ -54,7 +54,7 @@ Every documented install path failed:
   start imported the invalid name.
 - **Go** — `go.mod` declared `github.com/poyrazK/faas-go` and the README said
   `go get github.com/poyrazK/faas-go`. That repository does not exist (404).
-- **Python** — distribution name was `faas_sdk`, which is generic and, worse,
+- **Python** — distribution name was `gregale`, which is generic and, worse,
   collides with a **real, unrelated PyPI package**: `faas-sdk` v1.0.1 is owned
   by Sonra Intelligence Ltd. A customer following the SDK's own name would
   have installed another company's code.
@@ -102,6 +102,27 @@ Verify a tag before announcing it:
 GOPROXY=proxy.golang.org go list -m github.com/gregale-dev/gregale-go@v0.1.0
 ```
 
+## Versions
+
+The Node and Python SDKs do not need a version bump before a release.
+`scripts/sdk_release.py` picks each version from its registry:
+
+- If the source version is newer than every published one, it is used as it is.
+  Set it in `sdk/node/package.json` and `package-lock.json`, or in
+  `sdk/python/pyproject.toml`, `gregale/__init__.py` and `scripts/gen.py`, to
+  ship a minor or major version.
+- Otherwise the SDK is built as the newest published version. The same bytes
+  mean nothing changed, and nothing is published.
+- Different bytes are published as the next patch version.
+
+So the version in the source, and in `gregale-js` and `gregale-python` on
+GitHub, can be older than the newest one on npm and PyPI. The registry is the
+authority. Rerunning an older release tag publishes nothing, and
+neither does a tag that is not `vX.Y.Z` or `vX.Y.Z-rc.N`.
+
+`@gregale/data` and `@gregale/auth` still need a bump: the CLI and the auth
+helper pin their versions.
+
 ## Node
 
 `release.yml` has a `publish-sdk-node` job. It runs on release tags only while
@@ -112,11 +133,11 @@ the repository variable `PUBLISH_SDK_NODE` is `true`. It uses the existing
 
 1. builds the gregale-js public tree with `scripts/sdk_mirror.py`, so the
    README on npmjs.com has the same absolute links as the public repository;
-2. runs `scripts/sdk_install_check.py`, which builds the tarball, installs it
-   into an independent consumer and exercises it against `fakeapid`;
-3. publishes that verified tarball at the version in `sdk/node/package.json`,
-   unless the registry already has the exact package integrity. Reusing a
-   version with different bytes fails the job and requires a version bump.
+2. runs `scripts/sdk_release.py`, which picks the version (see
+   [Versions](#versions)), builds the tarball, installs it into an independent
+   consumer and exercises it against `fakeapid`
+   (`scripts/sdk_install_check.py`);
+3. publishes that verified tarball, unless npm already has the same bytes.
 
 Do not publish from a developer machine: `npm publish` in `sdk/node` would
 ship the monorepo README, whose relative links break on npmjs.com.
@@ -173,17 +194,16 @@ project. A pending publisher does not reserve the name; publish soon after
 creating it.
 
 On each release tag the job builds the gregale-python public tree, runs
-`scripts/sdk_install_check.py` (wheel build, install into a fresh virtual
-environment, exercise against `fakeapid`), then uploads that verified wheel
-with PyPI attestations. The wheel build is byte-reproducible: if PyPI already
-has the version with the same wheel digest the job skips, and a different
-digest fails the job and requires a bump in `sdk/python/pyproject.toml`.
+`scripts/sdk_release.py` (version choice, wheel build, install into a fresh
+virtual environment, exercise against `fakeapid`), then uploads that verified
+wheel with PyPI attestations. The wheel build is byte-reproducible: if PyPI
+already has the same wheel digest, the job publishes nothing.
 
 Do **not** publish as `faas-sdk` or `faas_sdk`. That name resolves to Sonra
 Intelligence Ltd's package and shipping under it would be a supply-chain
 confusion hazard for customers.
 
-#4262 (2026-10-06) put the distribution name back to `faas_sdk`, and the
+#4262 (2026-10-06) put the distribution name back to `gregale`, and the
 customer docs then told users to `pip install 'faas_sdk[auth]'`, which
 installs Sonra's package (Hunt 13 H13-4). `tests/test_packaging.py` now pins
 `gregale-sdk`. Until `gregale-sdk` is registered on PyPI, anyone can claim
@@ -206,6 +226,11 @@ the name is unclaimed points customers at whoever claims it.
 4. Check `npm view @gregale/sdk-node` and
    `https://pypi.org/project/gregale-sdk/` show the release version and the
    rewritten README.
+
+The install lines already name the registry packages on `main` (#8702). Until
+the first publishing release tag runs, `npm install @gregale/sdk-node` and
+`pip install gregale-sdk` fail: tag right after that merge, and do not let the
+docs site pick up `main` before the packages exist.
 
 ## Local install (works today, no registry)
 

@@ -1,6 +1,7 @@
 package apidserver
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -35,13 +36,14 @@ func (sc analyticsSourceScope) flagScope() state.FeatureFlagScope {
 // analyticsSourceScopeFor is insightsScope plus the plan check: event
 // sources and exports need a plan that keeps analytics.
 func (s *server) analyticsSourceScopeFor(w http.ResponseWriter, r *http.Request, acct state.Account) (analyticsSourceScope, bool) {
-	sc, ok := s.insightsScope(w, r, acct)
-	if !ok {
+	// The plan refusal comes before insightsScope's platform flag: after the
+	// beta flip product_analytics is off for Free by its plan rule, and Free
+	// must get 402 plan_feature_gated (ADR-20261210122852 §2).
+	if !analyticsPlanAllows(w, acct) {
 		return analyticsSourceScope{}, false
 	}
-	if api.Plan(acct.Plan).AnalyticsRetentionDays() <= 0 {
-		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodePlanFeatureGated, "Analytics not in plan",
-			"this plan keeps no product analytics; event sources and exports need Hobby, Pro or Scale"))
+	sc, ok := s.insightsScope(w, r, acct)
+	if !ok {
 		return analyticsSourceScope{}, false
 	}
 	sources, ok := s.store.(state.AnalyticsSourceStore)
@@ -329,8 +331,11 @@ func (s *server) analyticsIngestKeyAuth(w http.ResponseWriter, r *http.Request) 
 	}
 	sum := sha256.Sum256([]byte(raw))
 	key, err := sources.AnalyticsIngestKeyByHash(r.Context(), sum[:])
-	if err != nil {
+	if errors.Is(err, state.ErrNotFound) {
 		return unauthorized("the ingest key is unknown or revoked")
+	}
+	if err != nil {
+		return s.ingestLookupFailed(w, r, "ingest key", err)
 	}
 	if problem := analyticsIngestOriginProblem(w, r, key); problem != nil {
 		api.WriteProblem(w, problem)
@@ -343,6 +348,9 @@ func (s *server) analyticsIngestKeyAuth(w http.ResponseWriter, r *http.Request) 
 		return state.AnalyticsIngestKey{}, state.Account{}, false
 	}
 	acct, err := s.store.AccountByID(r.Context(), key.AccountID)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return s.ingestLookupFailed(w, r, "account", err)
+	}
 	if err != nil || acct.Status != state.AccountActive {
 		return unauthorized("the ingest key's account is not active")
 	}
@@ -353,6 +361,20 @@ func (s *server) analyticsIngestKeyAuth(w http.ResponseWriter, r *http.Request) 
 		return state.AnalyticsIngestKey{}, state.Account{}, false
 	}
 	return key, acct, true
+}
+
+// ingestLookupFailed answers a failed key or account read with a retryable
+// 503, never 401: a 401 counts toward the per-IP auth-failure limit on
+// /v1/events, so a database hiccup under load would lock out every valid key
+// sent from that address for a minute (prod load run 2026-12-16).
+func (s *server) ingestLookupFailed(w http.ResponseWriter, r *http.Request, what string, err error) (state.AnalyticsIngestKey, state.Account, bool) {
+	if !errors.Is(err, context.Canceled) {
+		s.log.WarnContext(r.Context(), "analytics ingest: "+what+" lookup", "err", err)
+	}
+	w.Header().Set("Retry-After", "1")
+	api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeCapacity, "Events temporarily unavailable",
+		"Gregale could not check the ingest key; retry the batch"))
+	return state.AnalyticsIngestKey{}, state.Account{}, false
 }
 
 // analyticsIngestOriginProblem applies the key kind's origin rule and sets

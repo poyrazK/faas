@@ -1,8 +1,8 @@
 """Serving coverage must preserve unknowns and configured-empty semantics."""
 
-from faas_sdk.preview.models.obs_serving_health import ObsServingHealth
-from faas_sdk.preview.models.obs_serving_probe import ObsServingProbe
-from faas_sdk.types import UNSET
+from gregale.preview.models.obs_serving_health import ObsServingHealth
+from gregale.preview.models.obs_serving_probe import ObsServingProbe
+from gregale.types import UNSET
 
 
 def snapshot() -> dict:

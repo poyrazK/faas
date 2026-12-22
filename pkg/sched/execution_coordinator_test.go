@@ -283,12 +283,22 @@ func TestExecutionCoordinatorEmitsBoundedLifecycleMetrics(t *testing.T) {
 			t.Fatalf("%s phase observations = %d, want 1", phase, got)
 		}
 	}
+	if got := executionMetricHistogramCount(t, ops, "schedd_execution_restore_seconds", map[string]string{"runtime": "node22", "path": "cold_boot"}); got != 1 {
+		t.Fatalf("cold-boot restores = %d, want 1", got)
+	}
+	if got := executionMetricHistogramCount(t, ops, "schedd_execution_restore_seconds", map[string]string{"runtime": "node22", "path": "template"}); got != 0 {
+		t.Fatalf("template restores = %d, want 0 without a template snapshot", got)
+	}
 	if got := executionMetricValue(t, ops, "schedd_execution_failures_total", map[string]string{"runtime": "node22", "reason": "unknown"}); got != 0 {
 		t.Fatalf("unknown failures = %v, want 0", got)
 	}
 	row, err := store.ExecutionByID(context.Background(), account.ID, executions[0].ID)
 	if err != nil || row.Status != api.ExecutionStatusSucceeded {
 		t.Fatalf("execution row = %#v, err=%v", row, err)
+	}
+	// ADR-171 amendment 6: the Run records the path the metric counted.
+	if row.StartPath != api.ExecutionStartPathColdBoot {
+		t.Fatalf("start path = %q, want cold_boot without a template snapshot", row.StartPath)
 	}
 }
 
@@ -464,6 +474,9 @@ func TestExecutionCoordinatorDeadlineDestroysBeforeDurableSweep(t *testing.T) {
 	}
 	if row.Status != api.ExecutionStatusTimedOut || !destroyed.Load() {
 		t.Fatalf("deadline execution = %#v, destroyed=%v", row, destroyed.Load())
+	}
+	if row.Usage.WallTimeMS <= 0 {
+		t.Fatalf("timed-out run recorded wall_time_ms=%d, want the time it ran", row.Usage.WallTimeMS)
 	}
 }
 

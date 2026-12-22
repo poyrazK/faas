@@ -41,7 +41,7 @@ func (s *Service) StartTrialResolution(ctx context.Context, log *slog.Logger) {
 // It does nothing while Product Control is disabled.
 func (s *Service) ResolveTrialsOnce(ctx context.Context) error {
 	store, ok := s.Host.Store().(state.ProductTrialConversionStore)
-	if !ok || !s.Enabled {
+	if !ok || !s.On() {
 		return nil
 	}
 	now := time.Now()

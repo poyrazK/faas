@@ -242,6 +242,9 @@ var credentials = map[string]bool{
 	"POST /v1/platform-tenant-self/consumers/apply":   true,
 	"POST /v1/execution-files/{}/agent-grants":        true,
 	"POST /v1/executions/{}/artifact-grants":          true,
+	// The hosted page seals a consumer's upstream credential
+	// (ADR-20261206150000).
+	"PUT /v1/consumer-signup/{}/credentials/{}": true,
 }
 
 // billing routes change plans, subscriptions, payment and spending settings.
@@ -348,6 +351,8 @@ func RecordedRead(pattern string) bool {
 // is gated by its handler with UploadCommitRule. Widening this set needs
 // the owner's decision and an amendment of that ADR.
 var connectRoutes = map[string]bool{
+	"POST /v1/first-git-previews/apply":                    true,
+	"POST /v1/first-git-previews/enable-previews":          true,
 	"POST /v1/apps/{}/deployments":                         true,
 	"POST /v1/apps/{}/deployments/source-ref":              true,
 	"POST /v1/apps/{}/deployments/source-tarball":          true,

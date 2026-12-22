@@ -52,9 +52,10 @@ const (
 	adoptionKindQualification = "qualification"
 	adoptionKindBuilder       = "builder"
 	// adoptionKindSandbox is a sandbox session VM (ADR-20261122132055
-	// amendment "adoption across a vmmd restart"). This release only reads
-	// it and kills the VM, so the release that writes it can roll back to
-	// this one: the journal reader refuses an unknown kind.
+	// amendment "adoption across a vmmd restart"). A vmmd with
+	// WithSandboxAdoption writes and adopts it; one without kills the VM.
+	// Every release since step 1 reads it, as the journal reader refuses an
+	// unknown kind.
 	adoptionKindSandbox = "sandbox"
 
 	adoptionStateReady    = "ready"
@@ -96,10 +97,10 @@ type resourceAdoption struct {
 	DriveBase string `json:"drive_base,omitempty"`
 	// Bridge is the instance's bridge unit run (instance_bridge.go).
 	Bridge *resourceAdoptionBridge `json:"bridge,omitempty"`
-	// Sandbox is a sandbox session's state, present only on kind sandbox.
-	// It is kept raw: this release never adopts a session, and a raw block
-	// accepts whatever fields the release that does writes into it, where
-	// the strict reader would refuse the record and vmmd would not start.
+	// Sandbox is a sandbox session's state (resourceAdoptionSandbox),
+	// present only on kind sandbox. It stays raw in the journal reader, so a
+	// field a later release adds never stops vmmd from starting; adoption
+	// decodes it strictly and kills a session whose block it cannot read.
 	Sandbox json.RawMessage `json:"sandbox,omitempty"`
 }
 
@@ -264,6 +265,15 @@ type resourceAdoptionNetwork struct {
 	// EgressCircuits: the guest's netns carries ADR-570 egress-circuit sets.
 	// Adoption refuses such a guest: its circuit registration is not rebuilt.
 	EgressCircuits bool `json:"egress_circuits,omitempty"`
+	// IPv6: the netns and guest carry the IPv6 egress link and NAT66
+	// (ADR-20261213134629). A policy rebuild after adoption keeps them.
+	IPv6 bool `json:"ipv6,omitempty"`
+	// GuestIPv6: the guest confirmed its IPv6 link (cold boot with it, or
+	// the resume hook's answer), so the resolver gives it AAAA records.
+	GuestIPv6 bool `json:"guest_ipv6,omitempty"`
+	// IPv6Revoked: the VM lost IPv6 while running; its namespace has no
+	// IPv6 default route and resume hooks keep the guest's IPv6 off.
+	IPv6Revoked bool `json:"ipv6_revoked,omitempty"`
 	// Private is the guest's attachment to a Gregale private network, when
 	// it has one. The side-link names follow from the slot.
 	Private *resourceAdoptionPrivateNetwork `json:"private,omitempty"`
@@ -589,6 +599,9 @@ func (m *Manager) adoptionBlockFor(inst *Instance, now time.Time) resourceAdopti
 			RehearsalRunID:             inst.Net.RehearsalRunID,
 			EnvironmentBranchContained: inst.Net.EnvironmentBranchContained,
 			EgressCircuits:             inst.Net.EgressCircuitEnabled,
+			IPv6:                       inst.Net.IPv6,
+			GuestIPv6:                  inst.guestIPv6,
+			IPv6Revoked:                inst.ipv6Revoked,
 		},
 		Lifecycle: resourceAdoptionLifecycle{State: adoptionStateReady},
 	}
@@ -620,6 +633,9 @@ func (m *Manager) adoptionBlockFor(inst *Instance, now time.Time) resourceAdopti
 	}
 	block.Lifecycle.Op = inst.adoptionOp.clone()
 	block.Bridge = inst.bridge.clone()
+	if raw, ok := m.sandboxAdoptionBlockLocked(inst); ok {
+		block.Kind, block.Sandbox = adoptionKindSandbox, raw
+	}
 	return block
 }
 
@@ -906,6 +922,13 @@ func adoptionExeIdentity(procDir string, want resourceProcessIdentity) (resource
 		return resourceFileIdentity{}, err
 	}
 	info, err := os.Stat(filepath.Join(procDir, strconv.Itoa(want.PID), "exe"))
+	// An exited guest that is not reaped yet still has its stat file but no
+	// executable. It is as gone as an absent PID: a code run that hit its
+	// deadline logged "adoption operation intent not committed" for the stop
+	// of a Firecracker that was already dead (prod 2026-12-19).
+	if processExited(err) {
+		return resourceFileIdentity{}, errAdoptionRecordStale
+	}
 	if err != nil {
 		return resourceFileIdentity{}, fmt.Errorf("stat guest executable: %w", err)
 	}

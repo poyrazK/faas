@@ -19,6 +19,14 @@ export type ProjectEnvironmentResponse = {
    */
   slug: string;
   protected: boolean;
+  /**
+   * How long the environment's held changes wait for a decision, when it set its own expiry.
+   */
+  change_expiry_minutes?: number;
+  /**
+   * Notification channels told about the environment's held changes.
+   */
+  notify_channels?: Array<string>;
   created_at: string;
   updated_at: string;
   cloned_from?: string;

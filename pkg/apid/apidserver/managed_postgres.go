@@ -347,6 +347,9 @@ func loadManagedPostgres(ctx context.Context, pool *pgxpool.Pool, getenv func(st
 	if err := configurePostgresCutoverVerifier(ctx, secretSink, getenv); err != nil {
 		return nil, nil, nil, nil, nil, nil, err
 	}
+	// ADR-20261204214006 §4: a database task's login is sealed as binding
+	// credentials are.
+	service.SetConsoleLoginSealer(secretSink)
 	bindingService, err := managedpostgres.NewBindingService(registry, store, store, secretSink, managedpostgres.BindingServiceOptions{
 		Logger:              log,
 		ProvisioningEnabled: operationsGate,
@@ -764,15 +767,21 @@ func (s *server) configureManagedPostgresCapMode(getenv func(string) string) {
 // managedPostgresPlanExcess maps the databases the caller's plan no longer
 // includes to the reason, while the cap sweep suspends them; otherwise it is
 // empty, because nothing is suspended.
-func (s *server) managedPostgresPlanExcess(databases []managedpostgres.Database, plan api.Plan) map[string]string {
+func (s *server) managedPostgresPlanExcess(ctx context.Context, acct state.Account, databases []managedpostgres.Database) map[string]string {
 	if !s.managedPostgresPlanExcessOn {
 		return nil
 	}
-	limits, ok := api.ManagedPostgresLimitsFor(plan)
+	limits, ok := api.ManagedPostgresLimitsFor(acct.Plan)
 	if !ok {
 		return nil
 	}
-	return managedpostgres.PlanExcess(databases, limits)
+	subject := managedpostgres.PolicySubject(ctx, acct.ResourceOwnerID())
+	excess, err := s.managedPostgres.PlanExcess(ctx, subject, databases, limits)
+	if err != nil {
+		s.log.Warn("managed postgres plan excess: read recovery allowances", "subject", subject, "err", err)
+		return nil
+	}
+	return excess
 }
 
 // managedPostgresPlanExcessOf is one database's plan excess reason. Ranking
@@ -787,7 +796,7 @@ func (s *server) managedPostgresPlanExcessOf(ctx context.Context, acct state.Acc
 		s.log.Warn("managed postgres plan excess: list databases", "account", acct.ID, "err", err)
 		return ""
 	}
-	return s.managedPostgresPlanExcess(databases, acct.Plan)[databaseID]
+	return s.managedPostgresPlanExcess(ctx, acct, databases)[databaseID]
 }
 
 // managedPostgresStoredOverage reads a subject's compute overage when the

@@ -356,22 +356,22 @@ func TestBuildArgv(t *testing.T) {
 		{
 			name: "node → railpack",
 			fw:   api.FrameworkRailpackNode,
-			want: []string{"/bin/sh", "-c", "set -x; /usr/local/bin/railpack prepare '/build/src' --plan-out '/build/railpack-plan.json' --info-out '/build/railpack-info.json' && exec /usr/local/bin/buildctl --addr unix:///run/buildkit/buildkitd.sock build --frontend gateway.v0 --opt source=ghcr.io/railwayapp/railpack-frontend:v0.38.0@sha256:b66c90368efcf6f2966cfa504cdbde93af7ba6092d676e0c7604cbc5ddf3acec --opt filename=railpack-plan.json --local context='/build/src' --local dockerfile='/build' --output type=oci,dest='/build/out/image.tar' --progress plain"},
+			want: []string{"/bin/sh", "-c", "set -x; /usr/local/bin/railpack prepare '/build/src' --plan-out '/build/railpack-plan.json' --info-out '/build/railpack-info.json' && { GREGALE_INIT_HELPER=mise-runtime /proc/1/exe '/build/railpack-plan.json' '' '' || true; } && exec /usr/local/bin/buildctl --addr unix:///run/buildkit/buildkitd.sock build --frontend gateway.v0 --opt source=ghcr.io/railwayapp/railpack-frontend:v0.46.1@sha256:b496b103f716c43992c61bb525411f505942136811c336b30329421a038a59ef --opt filename=railpack-plan.json --local context='/build/src' --local dockerfile='/build' --output type=oci,dest='/build/out/image.tar' --progress plain"},
 		},
 		{
 			name: "python → railpack",
 			fw:   api.FrameworkRailpackPython,
-			want: []string{"/bin/sh", "-c", "set -x; /usr/local/bin/railpack prepare '/build/src' --plan-out '/build/railpack-plan.json' --info-out '/build/railpack-info.json' && exec /usr/local/bin/buildctl --addr unix:///run/buildkit/buildkitd.sock build --frontend gateway.v0 --opt source=ghcr.io/railwayapp/railpack-frontend:v0.38.0@sha256:b66c90368efcf6f2966cfa504cdbde93af7ba6092d676e0c7604cbc5ddf3acec --opt filename=railpack-plan.json --local context='/build/src' --local dockerfile='/build' --output type=oci,dest='/build/out/image.tar' --progress plain"},
+			want: []string{"/bin/sh", "-c", "set -x; /usr/local/bin/railpack prepare '/build/src' --plan-out '/build/railpack-plan.json' --info-out '/build/railpack-info.json' && { GREGALE_INIT_HELPER=mise-runtime /proc/1/exe '/build/railpack-plan.json' '' '' || true; } && exec /usr/local/bin/buildctl --addr unix:///run/buildkit/buildkitd.sock build --frontend gateway.v0 --opt source=ghcr.io/railwayapp/railpack-frontend:v0.46.1@sha256:b496b103f716c43992c61bb525411f505942136811c336b30329421a038a59ef --opt filename=railpack-plan.json --local context='/build/src' --local dockerfile='/build' --output type=oci,dest='/build/out/image.tar' --progress plain"},
 		},
 		{
 			name: "go → railpack",
 			fw:   api.FrameworkRailpackGo,
-			want: []string{"/bin/sh", "-c", "set -x; /usr/local/bin/railpack prepare '/build/src' --plan-out '/build/railpack-plan.json' --info-out '/build/railpack-info.json' && exec /usr/local/bin/buildctl --addr unix:///run/buildkit/buildkitd.sock build --frontend gateway.v0 --opt source=ghcr.io/railwayapp/railpack-frontend:v0.38.0@sha256:b66c90368efcf6f2966cfa504cdbde93af7ba6092d676e0c7604cbc5ddf3acec --opt filename=railpack-plan.json --local context='/build/src' --local dockerfile='/build' --output type=oci,dest='/build/out/image.tar' --progress plain"},
+			want: []string{"/bin/sh", "-c", "set -x; /usr/local/bin/railpack prepare '/build/src' --plan-out '/build/railpack-plan.json' --info-out '/build/railpack-info.json' && { GREGALE_INIT_HELPER=mise-runtime /proc/1/exe '/build/railpack-plan.json' '' '' || true; } && exec /usr/local/bin/buildctl --addr unix:///run/buildkit/buildkitd.sock build --frontend gateway.v0 --opt source=ghcr.io/railwayapp/railpack-frontend:v0.46.1@sha256:b496b103f716c43992c61bb525411f505942136811c336b30329421a038a59ef --opt filename=railpack-plan.json --local context='/build/src' --local dockerfile='/build' --output type=oci,dest='/build/out/image.tar' --progress plain"},
 		},
 		{
 			name: "auto → railpack (default branch)",
 			fw:   api.FrameworkAuto,
-			want: []string{"/bin/sh", "-c", "set -x; /usr/local/bin/railpack prepare '/build/src' --plan-out '/build/railpack-plan.json' --info-out '/build/railpack-info.json' && exec /usr/local/bin/buildctl --addr unix:///run/buildkit/buildkitd.sock build --frontend gateway.v0 --opt source=ghcr.io/railwayapp/railpack-frontend:v0.38.0@sha256:b66c90368efcf6f2966cfa504cdbde93af7ba6092d676e0c7604cbc5ddf3acec --opt filename=railpack-plan.json --local context='/build/src' --local dockerfile='/build' --output type=oci,dest='/build/out/image.tar' --progress plain"},
+			want: []string{"/bin/sh", "-c", "set -x; /usr/local/bin/railpack prepare '/build/src' --plan-out '/build/railpack-plan.json' --info-out '/build/railpack-info.json' && { GREGALE_INIT_HELPER=mise-runtime /proc/1/exe '/build/railpack-plan.json' '' '' || true; } && exec /usr/local/bin/buildctl --addr unix:///run/buildkit/buildkitd.sock build --frontend gateway.v0 --opt source=ghcr.io/railwayapp/railpack-frontend:v0.46.1@sha256:b496b103f716c43992c61bb525411f505942136811c336b30329421a038a59ef --opt filename=railpack-plan.json --local context='/build/src' --local dockerfile='/build' --output type=oci,dest='/build/out/image.tar' --progress plain"},
 		},
 	}
 	for _, tc := range cases {
@@ -399,7 +399,7 @@ func TestBuildArgv_NextStandaloneHelper(t *testing.T) {
 		NextStandalone: true,
 		AppLayerMaxMB:  256,
 	})
-	want := "--info-out '/build/railpack-info.json' && { GREGALE_INIT_HELPER=next-standalone /proc/1/exe '/build/railpack-plan.json' '/build/src' 256 || true; } && exec /usr/local/bin/buildctl"
+	want := "--info-out '/build/railpack-info.json' && { GREGALE_INIT_HELPER=next-standalone /proc/1/exe '/build/railpack-plan.json' '/build/src' 256 || true; } && { GREGALE_INIT_HELPER=mise-runtime /proc/1/exe '/build/railpack-plan.json' '' '' || true; } && exec /usr/local/bin/buildctl"
 	if joined := strings.Join(got, " "); !strings.Contains(joined, want) {
 		t.Fatalf("argv = %s\nwant it to contain %s", joined, want)
 	}
@@ -735,6 +735,66 @@ func TestPrepareRailpackConfig_GoFunctionsUseSupportedToolchain(t *testing.T) {
 			}
 			if err := restore(); err != nil {
 				t.Fatalf("restore: %v", err)
+			}
+		})
+	}
+}
+
+// A Go function keeps Railpack's Go provider, which builds /app/out, and gets
+// the platform placeholder start command that imaged reads back as /app/out
+// (pkg/imaged TestGoFunctionExecutableCommandContract). A customer's own start
+// command and a Go app's provider default are left alone.
+func TestPrepareRailpackConfig_GoFunctionStartCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		runtime   string
+		function  bool
+		customer  string // railpack.json written before the build, "" for none
+		wantStart any    // nil: no deploy.startCommand, so Railpack's ./out
+	}{
+		{"go124 function", "go124", true, "", api.FunctionBuildStartCommand},
+		{"go124-alpine function", "go124-alpine", true, "", api.FunctionBuildStartCommand},
+		{"customer start command", "go124", true, `{"deploy":{"startCommand":"./out"}}`, "./out"},
+		{"go app", "go124", false, "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workdir := t.TempDir()
+			files := map[string]string{"go.mod": "module gregale-function\n\ngo 1.26\n", "handler.go": "package main\n\nfunc main() {}\n"}
+			if tc.customer != "" {
+				files["railpack.json"] = tc.customer
+			}
+			for name, body := range files {
+				if err := os.WriteFile(filepath.Join(workdir, name), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restore, err := prepareRailpackConfig(api.BuildManifest{
+				Framework:      api.FrameworkRailpackGo,
+				Runtime:        tc.runtime,
+				RuntimeBaseRef: "ghcr.io/poyrazk/runner-" + tc.runtime + "@sha256:" + strings.Repeat("f", 64),
+				Workdir:        workdir,
+				Function:       tc.function,
+			})
+			if err != nil {
+				t.Fatalf("prepareRailpackConfig: %v", err)
+			}
+			defer func() { _ = restore() }()
+			data, err := os.ReadFile(filepath.Join(workdir, "railpack.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var config map[string]any
+			if err := json.Unmarshal(data, &config); err != nil {
+				t.Fatal(err)
+			}
+			if got := config["deploy"].(map[string]any)["startCommand"]; got != tc.wantStart {
+				t.Fatalf("deploy.startCommand = %v, want %v", got, tc.wantStart)
+			}
+			if provider, ok := config["provider"]; ok {
+				t.Fatalf("a Go build lost Railpack's Go provider (provider %v), so nothing builds /app/out", provider)
+			}
+			if _, err := os.Stat(filepath.Join(workdir, "start.sh")); !os.IsNotExist(err) {
+				t.Fatalf("a Go build got a copy-only start script: %v", err)
 			}
 		})
 	}

@@ -12,6 +12,15 @@ const LivenessReasonImageHealthcheck = "image_healthcheck_unhealthy"
 // to permanently park the application.
 const LivenessReasonInfrastructure = "liveness_infrastructure"
 
+// LivenessReasonMemoryStarved is emitted instead of LivenessReasonInfrastructure
+// when the probe misses while requests are in flight but the guest itself has
+// reported memory pressure: the app has too little free memory to answer, so
+// the misses are the app's, not the host's. It counts toward the app's
+// eviction budget, so a candidate that never recovers reaches an app verdict
+// instead of failing as "verification unavailable" (prod 2026-12-20: a
+// Flask app at 128 MB with 9 of 103 MiB free failed two deploys that way).
+const LivenessReasonMemoryStarved = "liveness_memory_starved"
+
 // LivenessReasonProcessExited is emitted when a transport-style probe failure
 // is corroborated by the Firecracker process no longer being alive. This is a
 // confirmed VM failure and is therefore eligible for the restart circuit

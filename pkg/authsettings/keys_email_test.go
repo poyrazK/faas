@@ -63,6 +63,13 @@ func TestEmailSettings(t *testing.T) {
 	if err != nil || len(set) != 0 || !reflect.DeepEqual(unset, EmailSecrets) {
 		t.Fatalf("removal: set %v unset %v err %v", set, unset, err)
 	}
+	// Gregale's own email takes no key and removes a stored one
+	// (ADR-20261209094951 §6).
+	set, unset, err = Change{Email: &Email{Provider: EmailProviderGregale, From: "Shop <auth@shop.example.com>"}}.Secrets()
+	want = map[string]string{"AUTH_EMAIL_PROVIDER": "gregale", "AUTH_EMAIL_FROM": "Shop <auth@shop.example.com>"}
+	if err != nil || !reflect.DeepEqual(set, want) || !reflect.DeepEqual(unset, []string{"AUTH_EMAIL_API_KEY"}) {
+		t.Fatalf("gregale: set %v unset %v err %v", set, unset, err)
+	}
 	for _, bad := range []Email{
 		{Provider: "smtp", From: "auth@shop.example.com", APIKey: "re_test_key"},
 		{Provider: "resend", From: "not an address", APIKey: "re_test_key"},
@@ -74,6 +81,8 @@ func TestEmailSettings(t *testing.T) {
 		{Provider: "resend", From: "auth@shop.example.com", APIKey: "short"},
 		{Provider: "resend", From: "auth@shop.example.com", APIKey: "has a space"},
 		{Provider: "resend", From: "auth@shop.example.com", APIKey: strings.Repeat("k", 513)},
+		{Provider: EmailProviderGregale, From: "auth@shop.example.com", APIKey: "re_test_key"},
+		{Provider: EmailProviderGregale, From: "not an address"},
 	} {
 		if _, _, err := (Change{Email: &bad}).Secrets(); err == nil {
 			t.Errorf("accepted %+v", bad)

@@ -9,4 +9,4 @@ def test_distribution_name_is_not_the_unrelated_pypi_package():
     # Gregale's SDK by that name would install their code (Hunt 13 H13-4).
     poetry = tomllib.loads(PYPROJECT.read_text())["tool"]["poetry"]
     assert poetry["name"] == "gregale-sdk"
-    assert poetry["packages"] == [{"include": "faas_sdk"}]
+    assert poetry["packages"] == [{"include": "gregale"}, {"include": "faas_sdk"}]

@@ -20,7 +20,7 @@ func sandboxJobSessionFailure(job *agentstore.SandboxJob, outcome, message strin
 		failure.Code = api.SandboxJobFailureVMLost
 		failure.Message = "The sandbox VM became unavailable."
 		failure.NextAction = sandboxJobRetryAction(job)
-		if job.State == api.SandboxJobQueued || job.State == api.SandboxJobReady {
+		if job.State == api.SandboxJobQueued || job.State == api.SandboxJobReady && len(job.Progress.Steps) == 0 {
 			failure.Message = "The sandbox VM became unavailable before the command started."
 		}
 	case "node_evacuated":
@@ -82,11 +82,83 @@ func sandboxJobFailure(job *agentstore.SandboxJob, problem *api.Problem) *api.Sa
 // A job without a resolved source cannot use the rerun endpoint. A job that
 // already dispatched a command may have side effects even if its VM was lost.
 func sandboxJobRetryAction(job *agentstore.SandboxJob) string {
-	if job.State != api.SandboxJobQueued && job.State != api.SandboxJobReady {
+	if len(job.Progress.Steps) != 0 || job.State != api.SandboxJobQueued && job.State != api.SandboxJobReady {
 		return "Review the retained logs and check whether the command made changes before retrying."
 	}
-	if job.Request.SnapshotID != "" || job.Progress.Checkout != nil && canonicalSandboxSHA(job.Progress.Checkout.CommitSHA) {
+	if sandboxJobTemplateHooksMayHaveRun(job) {
+		return "Review possible template startup effects before rerunning this job."
+	}
+	if sandboxJobHasPinnedSource(job) {
 		return "Rerun this job while its source is retained."
 	}
 	return "Submit the original source and command as a new job."
+}
+
+func sandboxJobHasPinnedSource(job *agentstore.SandboxJob) bool {
+	return job.Request.SnapshotID != "" || job.Progress.Checkout != nil && canonicalSandboxSHA(job.Progress.Checkout.CommitSHA)
+}
+
+// A template can execute customer code before the job command is dispatched.
+func sandboxJobTemplateHooksMayHaveRun(job *agentstore.SandboxJob) bool {
+	if build := job.Request.TemplateBuild; build != nil {
+		return build.StartCmd != "" || build.ReadyCmd != ""
+	}
+	// A missing retained build does not prove that the template had no hooks.
+	return job.Request.Template != "" || job.Request.TemplateID != ""
+}
+
+// Read the durable dispatch checkpoint before cleanup overwrites the state.
+// A missing handle in starting does not prove the command was never sent.
+func sandboxJobTerminalOutcome(job *agentstore.SandboxJob, state string) *api.SandboxJobOutcome {
+	outcome := &api.SandboxJobOutcome{
+		Category:         api.SandboxJobOutcomeUnknown,
+		CommandStatus:    api.SandboxJobCommandUnknown,
+		RetryDisposition: api.SandboxJobRetryReviewRequired,
+	}
+	switch {
+	case job.Progress.ExitCodeObserved && job.Progress.ExitCode != nil || job.Progress.Signal != 0:
+		outcome.CommandStatus = api.SandboxJobCommandCompleted
+	case job.Progress.Handle != "":
+		outcome.CommandStatus = api.SandboxJobCommandStarted
+	case len(job.Progress.Steps) > 0 && job.State == api.SandboxJobReady:
+		// A prior step may have made changes even between dispatches.
+		outcome.CommandStatus = api.SandboxJobCommandStarted
+	case job.State == api.SandboxJobQueued || job.State == api.SandboxJobReady:
+		outcome.CommandStatus = api.SandboxJobCommandNotStarted
+	}
+	switch state {
+	case api.SandboxJobSucceeded:
+		if outcome.CommandStatus == api.SandboxJobCommandCompleted {
+			outcome.Category = api.SandboxJobOutcomeSuccess
+			outcome.RetryDisposition = api.SandboxJobRetryNotRecommended
+		}
+	case api.SandboxJobCancelled:
+		outcome.Category = api.SandboxJobOutcomeCancelled
+		if outcome.CommandStatus == api.SandboxJobCommandNotStarted {
+			outcome.RetryDisposition = api.SandboxJobRetryNotRecommended
+		}
+	case api.SandboxJobFailed:
+		failure := job.Progress.Failure
+		if failure == nil {
+			break
+		}
+		switch {
+		case failure.Code == api.SandboxJobFailureCommandExit || failure.Code == api.SandboxJobFailureCommandSignaled || failure.Code == api.SandboxJobFailureTimeBudget:
+			outcome.Category = api.SandboxJobOutcomeCommand
+		case failure.Phase == api.SandboxJobPhaseSavingReport:
+			outcome.Category = api.SandboxJobOutcomeReport
+		case failure.Code == api.SandboxJobFailureVMLost || failure.Code == api.SandboxJobFailureNodeEvacuated:
+			outcome.Category = api.SandboxJobOutcomeInfrastructure
+			if outcome.CommandStatus == api.SandboxJobCommandNotStarted && sandboxJobHasPinnedSource(job) && !sandboxJobTemplateHooksMayHaveRun(job) {
+				outcome.RetryDisposition = api.SandboxJobRetryIfSourceRetained
+			}
+		case failure.Phase == api.SandboxJobPhasePreparingSource ||
+			failure.Code == api.CodeSandboxWorkspaceUnavailable ||
+			failure.Code == api.CodeSandboxTemplateBuildUnavailable ||
+			failure.Code == api.CodeSandboxDockerUnavailable ||
+			failure.Code == api.CodeSandboxJobSecretUnavailable:
+			outcome.Category = api.SandboxJobOutcomeSetup
+		}
+	}
+	return outcome
 }

@@ -117,7 +117,9 @@ func (s *Sandboxes) ListenRequests(ctx context.Context) {
 				s.claimWake()
 				continue
 			}
-			if n.Channel == db.NotifySandboxActionCreated {
+			// An extraction's answer ends its action on the pump's next
+			// pass (ADR-20261210083758 §3), as a new action starts.
+			if n.Channel == db.NotifySandboxActionCreated || n.Channel == db.NotifySandboxExtractionDone {
 				if s.actions.holds(n.SessionID) {
 					s.actions.actionEnded(s.now())
 				}
@@ -145,7 +147,8 @@ func (s *Sandboxes) ListenRequests(ctx context.Context) {
 // restore: memory, vmstate, private drive, backing and the volume backup.
 func forkCaptureKeys(c agentstore.SandboxCapture) []string {
 	snap := state.Snapshot{StorageKey: c.StorageKey}
-	keys := []string{c.StorageKey, c.VMStateStorageKey, state.SnapshotDriveKey(snap)}
+	// A delta capture rebuilds from its bases, so they count too.
+	keys := append([]string{c.StorageKey, c.VMStateStorageKey, state.SnapshotDriveKey(snap)}, c.DeltaChainKeys...)
 	if c.HasBacking {
 		keys = append(keys, state.SnapshotBackingKey(snap))
 	}
@@ -169,6 +172,11 @@ func (s *Sandboxes) markForkCaptureUploaded(ctx context.Context, c agentstore.Sa
 		if err := s.store.MarkSandboxVolumeBackupStored(ctx, c.VolumeBackupID); err != nil {
 			return true, err
 		}
+	}
+	// A checkpoint whose capture this is is ready now, not at the next
+	// sweep (ADR-20261209094558).
+	if _, err := s.store.MarkSandboxCheckpointsReady(ctx); err != nil {
+		return true, err
 	}
 	s.log.Info("agentd: sandbox fork capture uploaded", "sandbox_id", c.SessionID, "capture_id", c.ID)
 	return true, nil

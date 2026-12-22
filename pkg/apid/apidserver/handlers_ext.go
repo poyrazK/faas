@@ -50,6 +50,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/safetext"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	artifactstorage "github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/webhook"
 	"github.com/onebox-faas/faas/pkg/webhookdedupe"
@@ -235,16 +236,38 @@ func validateWorkerPlan(req *api.UpdateAppRequest, acct state.Account, limits ap
 // answered exactly like the unknown field it is to an N-1 apid. Keeping the
 // stored value, or clearing it to 0, is always allowed, so a read-modify-write
 // of another policy field never fails for an account that was delisted.
-func validatePerInstanceConcurrency(requested int, acct state.Account, app state.App) *api.Problem {
+//
+// A Data API app (its runtime's lifecycle hooks stored, or set by the same
+// request) may declare up to the largest engine pool plus
+// api.DataAPIPerInstanceHeadroom without the gate (ADR-20261022203523
+// amendment 2): its instance's throughput is its pool's, so it scales out
+// instead of shedding requests it cannot serve.
+func validatePerInstanceConcurrency(requested int, acct state.Account, app state.App, req *api.UpdateAppRequest) *api.Problem {
 	stored := 0
 	if app.ScalingPolicy != nil {
 		stored = app.ScalingPolicy.PerInstanceConcurrency
 	}
-	if requested != 0 && requested != stored && !api.PerInstanceConcurrencyEnabled(acct.ID) {
+	if requested != 0 && requested != stored && !api.PerInstanceConcurrencyEnabled(acct.ID) && !dataAPIPerInstanceAllowed(requested, app, req) {
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
 			"Invalid scaling policy", "unknown field(s): per_instance_concurrency")
 	}
 	return api.ValidatePerInstanceConcurrency(acct.Plan, requested)
+}
+
+// dataAPIPerInstanceAllowed reports whether a Data API app may declare
+// requested without the per-instance concurrency gate.
+func dataAPIPerInstanceAllowed(requested int, app state.App, req *api.UpdateAppRequest) bool {
+	if requested < 1 || requested > api.DataAPIMaxPoolConnections+api.DataAPIPerInstanceHeadroom {
+		return false
+	}
+	before, after := app.Manifest.BeforeCheckpoint, app.Manifest.AfterRestore
+	if req != nil && req.BeforeCheckpoint != nil {
+		before = req.BeforeCheckpoint
+	}
+	if req != nil && req.AfterRestore != nil {
+		after = req.AfterRestore
+	}
+	return api.IsDataAPILifecycle(before, after)
 }
 
 func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api.Limits, app state.App) *api.Problem {
@@ -919,7 +942,7 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 				"Invalid scaling policy",
 				fmt.Sprintf("wake_max_queue_wait_seconds must be between 0 and %d", api.WakeQueueMaxWaitSeconds))
 		}
-		if problem := validatePerInstanceConcurrency(sp.PerInstanceConcurrency, acct, app); problem != nil {
+		if problem := validatePerInstanceConcurrency(sp.PerInstanceConcurrency, acct, app, req); problem != nil {
 			return problem
 		}
 		// Worker-class carve-out (PR-D): live here in the validator
@@ -1750,6 +1773,11 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		s.updateEnvironmentAppSettings(w, r, acct, app, environment, params)
 		return
 	}
+	if req.RAMMB != nil && req.ScalingPolicy == nil {
+		if policy := s.dataAPIScalingAfterRAM(r.Context(), app, *req.RAMMB); policy != nil {
+			params.ScalingPolicy, params.SetScalingPolicy = policy, true
+		}
+	}
 	configActivityAtomic := false
 	params.TouchDeploymentPolicies = req.Profiling != nil || req.Tracing != nil
 	params = guardedDeploySettingsParams(req, acct, params)
@@ -2263,6 +2291,7 @@ func (s *server) getDeployment(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	response := s.withRolloutHold(r.Context(), s.deploymentResponseWithBuild(r.Context(), d, app))
+	response.TaskRolloutsEnabled = s.outboundAI.CanRollout(acct)
 	response.CanaryCachePreparation = s.canaryCachePreparationView(r.Context(), d)
 	if store, ok := s.store.(canaryCachePreflightStore); ok && d.CanaryTotalSteps >= 2 && state.IsProductionRoutingScope(d.Scope) {
 		preflight, err := store.ReadCanaryCachePreflight(r.Context(), d.ID)
@@ -2745,6 +2774,38 @@ func (s *server) rollbackApp(w http.ResponseWriter, r *http.Request, acct state.
 			return
 		}
 	}
+	if seconds := req.CutoverWithinSeconds; seconds != nil && (*seconds <= 0 || req.RestoreDatabases || req.AlertRuleID != nil || req.TargetDeploymentID == nil || req.ExpectedCurrentDeploymentID == nil) {
+		api.WriteProblem(w, api.ErrValidation("cutover_within_seconds requires a positive duration and an exact checked code rollback"))
+		return
+	}
+	if req.Progressive || req.GuardRegressions || req.TrafficWindowSeconds != 0 || req.Verify || req.VerifyBeforeCutover || req.UndoOnHealthFailure || req.VerifyLiveTraffic || req.VerifyLatency || req.UndoOnLiveTrafficFailure || req.UndoOnLatencyFailure {
+		if problem := s.requireRollbackHealth(app, &req); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
+	if req.HealthPolicy != nil {
+		if !req.RestoreDatabases && !req.Verify {
+			api.WriteProblem(w, api.ErrValidation("health_policy requires restore_databases or verify"))
+			return
+		}
+		if err := req.HealthPolicy.Validate(); err != nil {
+			api.WriteProblem(w, api.ErrValidation(err.Error()))
+			return
+		}
+	}
+	if req.RestorePlanHash != nil && (!req.RestoreDatabases || !req.AcknowledgeReleases || !api.ValidRollbackPlanHash(*req.RestorePlanHash)) {
+		api.WriteProblem(w, api.ErrValidation("restore_plan_hash requires an acknowledged database restore and a lowercase SHA-256 digest"))
+		return
+	}
+	if req.LastHealthy {
+		pinned, problem := s.pinLastHealthy(r, app, &req)
+		if problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+		r = pinned
+	}
 	attempt, problem := s.rollbackAttempt(r.Context(), r, acct, app, req)
 	if problem != nil {
 		api.WriteProblem(w, problem)
@@ -2796,6 +2857,9 @@ func (s *server) rollbackApp(w http.ResponseWriter, r *http.Request, acct state.
 	trigger := state.RollbackTriggerManual
 	if req.AlertRuleID != nil && *req.AlertRuleID != "" {
 		trigger = state.RollbackTriggerAlert
+	}
+	if s.heldPlainRollback(w, r, acct, app, req) {
+		return
 	}
 	target, operation, problem := s.rollbackAppCore(r, acct, app, req, trigger)
 	if problem != nil {
@@ -2987,7 +3051,7 @@ func rollbackTargetArtifactsReclaimed() *api.Problem {
 	return api.ErrRollbackTargetIneligible("the rollback target's build artifacts were reclaimed, so it cannot start; redeploy that release instead")
 }
 
-func (s *server) rollbackAppCore(r *http.Request, acct state.Account, app state.App, req api.RollbackRequest, trigger string) (state.Deployment, *api.RollbackOperation, *api.Problem) {
+func (s *server) rollbackAppCore(r *http.Request, acct state.Account, app state.App, req api.RollbackRequest, trigger string) (_ state.Deployment, _ *api.RollbackOperation, problem *api.Problem) {
 	ctx := r.Context()
 	alertRuleID := uuid.Nil
 	if req.AlertRuleID != nil && *req.AlertRuleID != "" {
@@ -2998,6 +3062,14 @@ func (s *server) rollbackAppCore(r *http.Request, acct state.Account, app state.
 	plan, problem := s.planRollback(r, acct, app, req)
 	if problem != nil {
 		return state.Deployment{}, nil, problem
+	}
+	if personRollbackTrigger(trigger) {
+		use, p := s.useRollbackApproval(ctx, app, plan.target, plan.current.ID)
+		if p != nil {
+			return state.Deployment{}, nil, p
+		}
+		// An approval is used only by a rollback that applies.
+		defer func() { s.settleRollbackApproval(ctx, use, problem == nil) }()
 	}
 	target, current, mode, crossed := plan.target, plan.current, plan.mode, plan.crossed
 	var err error
@@ -3158,7 +3230,10 @@ func (s *server) planRollback(r *http.Request, acct state.Account, app state.App
 			return rollbackPlan{}, api.NewProblem(http.StatusConflict, api.CodeBindingReleaseRequired, "Exact rollback required", "Use target_deployment_id and expected_current_deployment_id to start a checked historical rollback.")
 		}
 	}
-	crossed, problem := s.rollbackReleaseGuard(ctx, app, target, req.AcknowledgeReleases)
+	// A database switch needs the replacing release as well. Defer its
+	// acknowledgement until the full restore has been planned. The guard
+	// still rejects targets invalidated by a previous database restore.
+	crossed, problem := s.rollbackReleaseGuard(ctx, app, target, req.AcknowledgeReleases || req.RestoreDatabases)
 	if problem != nil {
 		return rollbackPlan{}, problem
 	}
@@ -3907,10 +3982,16 @@ func (s *server) listInstances(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, api.ErrCapacity("could not list instances"))
 		return
 	}
+	var resources map[string]*api.AppInstanceResources
+	if r.URL.Query().Get("resources") == "true" {
+		w.Header().Set("Cache-Control", "no-store")
+		resources = s.appInstanceResources(r.Context(), app.ID, instances)
+	}
 	out := make([]api.InstanceResponse, 0, len(instances))
 	for _, ins := range instances {
 		response := instanceResponse(ins, app.EffectiveMinInstances())
 		response.Resident = state.State(ins.State).CountsForRAM()
+		response.Resources = resources[ins.ID]
 		out = append(out, response)
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -5692,6 +5773,11 @@ func (s *server) revokeAPIKeyWithReason(r *http.Request, acct state.Account, id,
 		return state.APIKey{}, err
 	}
 	_ = s.notif.Notify(ctx, db.NotifyKeyChanged, `{"kind":"revoked","account":"`+acct.ID+`"}`)
+	// ADR-20261209153953 §2: the key's sandbox sessions close with it; the
+	// sandbox key guard retries any this misses.
+	if st := s.sandboxKeyGuard(); st != nil {
+		s.closeKeySandboxes(ctx, st, updated.ID, agentstore.SandboxOutcomeKeyRevoked, sandboxKeyRevokedMessage)
+	}
 	// IAM-4 + IAM-1 (ADR-034 rev2 / ADR-035): record the key
 	// revocation carrying the dismissed scopes so an operator can
 	// answer "what did this key allow before it died?" without
@@ -5769,6 +5855,9 @@ func (s *server) rotateKey(w http.ResponseWriter, r *http.Request, acct state.Ac
 			return
 		}
 		api.WriteProblem(w, api.ErrCapacity("could not load key"))
+		return
+	}
+	if refuseSignInKeyRotation(w, r, oldKey) {
 		return
 	}
 
@@ -5976,6 +6065,7 @@ func (s *server) getUsage(w http.ResponseWriter, r *http.Request, acct state.Acc
 			ColdBootCount: u.ColdBootCount,
 		})
 	}
+	s.labelSandboxUsageRows(r.Context(), acct.ID, out)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -7576,85 +7666,85 @@ func cronResponse(c state.Cron) api.CronResponse {
 
 // --- dashboard support endpoints (M7.5 slice 4) -----------------------------
 
-// listDeployments serves GET /v1/deployments — every deployment the
-// account owns, in created_at DESC order. Cursor pagination via
-// ?before=<RFC3339Nano>; limit defaults to 50, capped at 200.
+// listDeployments serves GET /v1/deployments, newest first with ID ties.
 func (s *server) listDeployments(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	requestCtx := r.Context()
 	limit := 50
-	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			if n > 200 {
-				n = 200
-			}
-			limit = n
-		}
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 {
+		limit = min(n, 200)
 	}
-	var before time.Time
-	if v := r.URL.Query().Get("before"); v != "" {
-		// RFC3339Nano — matches state.Deployment.CreatedAt. Lenient on
-		// RFC3339 too via a fallback parse so callers sending either
-		// format succeed.
-		if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
-			before = t
-		} else if t, err := time.Parse(time.RFC3339, v); err == nil {
-			before = t
-		} else {
-			api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
-				"Bad cursor", "expected RFC3339 timestamp"))
+	history, snapshot, ok := s.deploymentHistory(w, r, acct.ID, "", "")
+	if !ok {
+		return
+	}
+	// Even adapters without snapshot history support the account export
+	// keyset used by VisibleDeploymentPage. Keep ties across public pages.
+	before, err := api.ParseDeploymentCursor(r.URL.Query().Get("before"))
+	if err != nil {
+		badDeploymentCursor(w)
+		return
+	}
+	actor := actorAccount(r, acct)
+	var rows, visible []state.Deployment
+	var apps []state.App
+	var appByID map[string]state.App
+	var more bool
+	// A final recheck can hide every row of a page with more after it, when
+	// access changed mid-read. Never publish a cursor for a hidden row; read
+	// the same page again instead, which now skips the revoked app.
+	for attempt := 0; ; attempt++ {
+		rows, more, err = appaccess.VisibleDeploymentPage(requestCtx, s.store, actor, acct.ID, history, before, limit)
+		if errors.Is(err, appaccess.ErrDeploymentScanLimit) {
+			api.WriteProblem(w, api.ErrValidation("Deployment visibility scan limit reached. List deployments for a specific app."))
 			return
 		}
-	}
-	cursor := ""
-	if !before.IsZero() {
-		cursor = before.UTC().Format(time.RFC3339Nano)
-	}
-	rows, nextBefore, err := appaccess.VisiblePage(requestCtx, cursor, limit,
-		func(cursor string) ([]state.Deployment, error) {
-			var anchor time.Time
-			if cursor != "" {
-				parsed, err := time.Parse(time.RFC3339Nano, cursor)
-				if err != nil {
-					return nil, err
-				}
-				anchor = parsed
-			}
-			return s.store.ListDeploymentsForAccount(requestCtx, acct.ID, anchor, limit)
-		},
-		func(rows []state.Deployment) ([]state.Deployment, error) {
-			return appaccess.VisibleResources(r, s.store, actorAccount(r, acct), rows, func(row state.Deployment) string { return row.AppID })
-		},
-		func(row state.Deployment) string { return row.CreatedAt.UTC().Format(time.RFC3339Nano) })
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not list deployments"))
-		return
-	}
-	// Issue #961 / Mega-A PR-2: Batch-load the account's apps once so
-	// deploymentResponse can populate BuildPlan (issue #961 leaf 2).
-	// Avoids N+1 AppByID calls per page. ListApps is bounded by the
-	// per-plan deployed cap (pkg/api/limits.go) so the in-memory map
-	// is small. AppByID failures fall through to a zero-value App
-	// (BuildPlan.Class is empty), which the wire renders as missing.
-	apps, err := s.store.ListApps(requestCtx, acct.ID)
-	if err == nil {
-		apps, err = appaccess.VisibleApps(r, s.store, actorAccount(r, acct), apps)
-	}
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not authorize deployment inventory"))
-		return
-	}
-	appByID := make(map[string]state.App, len(apps))
-	for _, a := range apps {
-		appByID[a.ID] = a
-	}
-	visible := make([]state.Deployment, 0, len(rows))
-	for _, d := range rows {
-		if _, ok := appByID[d.AppID]; ok {
-			visible = append(visible, d)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not list deployments"))
+			return
 		}
+		// Recheck current ownership and visibility after reading history. Batch-load
+		// app data for BuildPlan without an AppByID lookup per deployment.
+		pageApps := make(map[string]bool, len(rows))
+		for _, row := range rows {
+			pageApps[row.AppID] = true
+		}
+		if len(rows) > 0 {
+			apps, err = s.store.ListApps(requestCtx, acct.ID)
+			if err == nil {
+				apps = slices.DeleteFunc(apps, func(a state.App) bool { return !pageApps[a.ID] })
+				apps, err = appaccess.VisibleApps(r, s.store, actor, apps)
+			}
+		}
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not authorize deployment inventory"))
+			return
+		}
+		appByID = make(map[string]state.App, len(apps))
+		for _, a := range apps {
+			appByID[a.ID] = a
+		}
+		visible = make([]state.Deployment, 0, len(rows))
+		for _, d := range rows {
+			if _, ok := appByID[d.AppID]; ok {
+				visible = append(visible, d)
+			}
+		}
+		if !more || len(visible) > 0 || attempt == 2 {
+			break
+		}
+		apps = nil
 	}
-	resp := api.DeploymentListResponse{NextBefore: nextBefore,
-		Items: s.deploymentResponses(requestCtx, visible, func(d state.Deployment) state.App { return appByID[d.AppID] })}
+	resp := api.DeploymentListResponse{
+		Snapshot: snapshot,
+		Items:    s.deploymentResponses(requestCtx, visible, func(d state.Deployment) state.App { return appByID[d.AppID] })}
+	// Never publish a cursor for a row removed by the final visibility check.
+	if more {
+		if len(visible) == 0 {
+			api.WriteProblem(w, api.ErrCapacity("deployment visibility changed during pagination"))
+			return
+		}
+		setDeploymentBoundary(&resp, visible[len(visible)-1], true)
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -7927,7 +8017,12 @@ func (s *server) buildUsageSummary(ctx context.Context, acct state.Account, mont
 			Cancelled:    usage.Cancelled,
 		}
 	}
+	sandboxes, err := s.sandboxUsageSummary(ctx, acct, month)
+	if err != nil {
+		return api.UsageSummaryResponse{}, err
+	}
 	return api.UsageSummaryResponse{
+		Sandboxes:             sandboxes,
 		Month:                 monthStr,
 		UsedGBHours:           usedGB,
 		IncludedGBHours:       included,

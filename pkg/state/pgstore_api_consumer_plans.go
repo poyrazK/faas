@@ -226,7 +226,35 @@ func (s *PgStore) GetAPIConsumerPlanPolicy(ctx context.Context, accountID, appID
 	if held {
 		policy.OverdueBlocked, policy.OverdueDueAt = true, hold.DueAt
 	}
+	if policy.Members, err = s.apiConsumerPolicyMembers(ctx, accountID, consumerID); err != nil {
+		return APIConsumerPlanPolicy{}, err
+	}
 	return policy, nil
+}
+
+// apiConsumerPolicyMembers returns a consumer's active team members for
+// admission; nil without a team.
+func (s *PgStore) apiConsumerPolicyMembers(ctx context.Context, accountID, consumerID string) (map[string]APIConsumerPolicyMember, error) {
+	rows, err := s.pool.Query(ctx, `select id::text, monthly_unit_cap, role in ('owner', 'admin')
+		  from api_consumer_members where consumer_id = $2::uuid and account_id = $1::uuid and status = 'active'`,
+		accountID, consumerID)
+	if err != nil {
+		return nil, fmt.Errorf("read consumer team for plan policy: %w", err)
+	}
+	defer rows.Close()
+	var out map[string]APIConsumerPolicyMember
+	for rows.Next() {
+		var id string
+		var m APIConsumerPolicyMember
+		if err := rows.Scan(&id, &m.MonthlyUnitCap, &m.Manager); err != nil {
+			return nil, fmt.Errorf("scan consumer team for plan policy: %w", err)
+		}
+		if out == nil {
+			out = map[string]APIConsumerPolicyMember{}
+		}
+		out[id] = m
+	}
+	return out, rows.Err()
 }
 
 // AdmitAPIConsumerPlanRequest serializes on the consumer's counter row,
@@ -270,6 +298,19 @@ func (s *PgStore) AdmitAPIConsumerPlanRequest(ctx context.Context, accountID, co
 		}
 	}
 	counter, decision, crossed := decidePlanAdmission(counter, policy, units, now)
+	// A member's own cap (ADR-20261209184216 §5) is decided last, under the
+	// member's row, locked after the consumer's and route's rows. A denied
+	// member consumes nothing and crosses no team alert.
+	var memberCounter planAdmissionCounter
+	if decision.Allowed && policy.memberCapped() {
+		var memberDecision APIConsumerPlanDecision
+		if memberCounter, memberDecision, err = lockMemberAdmission(ctx, tx, accountID, consumerID, policy, units, now); err != nil {
+			return APIConsumerPlanDecision{}, err
+		}
+		if !memberDecision.Allowed {
+			return memberDecision, nil
+		}
+	}
 	if len(crossed) > 0 {
 		if err := recordAPIConsumerUsageAlertsTx(ctx, tx, accountID, consumerID, policy, counter, crossed); err != nil {
 			return APIConsumerPlanDecision{}, err
@@ -295,10 +336,43 @@ func (s *PgStore) AdmitAPIConsumerPlanRequest(ctx context.Context, accountID, co
 			return APIConsumerPlanDecision{}, fmt.Errorf("consume consumer plan route admission: %w", err)
 		}
 	}
+	if policy.memberCapped() {
+		if _, err := tx.Exec(ctx, `update api_consumer_member_admissions set month_start = $2, month_used = $3 where member_id = $1::uuid`,
+			policy.MemberID, memberCounter.MonthStart, memberCounter.MonthUsed); err != nil {
+			return APIConsumerPlanDecision{}, fmt.Errorf("consume consumer member admission: %w", err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return APIConsumerPlanDecision{}, fmt.Errorf("commit consumer plan admission: %w", err)
 	}
 	return decision, nil
+}
+
+// lockMemberAdmission creates and locks a team member's counter row and
+// decides one request of units against the member's monthly cap. A member
+// that is not the consumer's active member is not capped here.
+func lockMemberAdmission(ctx context.Context, tx pgx.Tx, accountID, consumerID string, policy APIConsumerPlanPolicy, units int64, now time.Time) (planAdmissionCounter, APIConsumerPlanDecision, error) {
+	_, err := tx.Exec(ctx, `insert into api_consumer_member_admissions (member_id, consumer_id, account_id, month_start)
+		select m.id, m.consumer_id, m.account_id, $4 from api_consumer_members m
+		 where m.id = $1::uuid and m.consumer_id = $2::uuid and m.account_id = $3::uuid and m.status = 'active'
+		on conflict (member_id) do nothing`, policy.MemberID, consumerID, accountID, now.UTC())
+	if err != nil {
+		return planAdmissionCounter{}, APIConsumerPlanDecision{}, fmt.Errorf("create consumer member admission row: %w", err)
+	}
+	var counter planAdmissionCounter
+	err = tx.QueryRow(ctx, `select month_start, month_used from api_consumer_member_admissions
+		where member_id = $1::uuid and consumer_id = $2::uuid and account_id = $3::uuid for update`,
+		policy.MemberID, consumerID, accountID).Scan(&counter.MonthStart, &counter.MonthUsed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Removed since the policy was cached: the team's caps still hold.
+		return planAdmissionCounter{}, APIConsumerPlanDecision{Allowed: true}, nil
+	}
+	if err != nil {
+		return planAdmissionCounter{}, APIConsumerPlanDecision{}, fmt.Errorf("lock consumer member admission row: %w", err)
+	}
+	counter.MonthStart = counter.MonthStart.UTC()
+	counter, decision := decideMemberAdmission(counter, policy.MemberMonthlyUnitCap, units, now)
+	return counter, decision, nil
 }
 
 // lockRouteAdmission creates and locks a consumer's counter row for route

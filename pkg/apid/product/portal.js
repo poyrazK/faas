@@ -21,7 +21,7 @@
   let app = new URL(location.href).searchParams.get('app') || '', organization = '', epoch = 0, view, receipts, timer, controller = new AbortController(), refreshing;
   const allowed = permission => view?.access?.permissions?.[permission] === true;
   const work = new Map(), inputs = new Map(), cards = new Map();
-  let planControls, teamControls, guidanceControls, helpControls, notificationControls, activityControls, historyControls, historyPageSize, historyCursorMax, runControls, emailControls, activityPageSize, activityCursorMax, notificationPageSize, helpTextMax, helpPageSize, recoveryMaxBytes, refreshRequest = 0;
+  let planControls, teamControls, keyControls, guidanceControls, helpControls, notificationControls, activityControls, historyControls, historyPageSize, historyCursorMax, runControls, emailControls, activityPageSize, activityCursorMax, notificationPageSize, helpTextMax, helpPageSize, recoveryMaxBytes, refreshRequest = 0;
   let signupControls, paymentControls;
   let checkingOverduePayment, overdueRenderKey;
   let billingRequest = 0, billingCursor = '', billingPeriod = '';
@@ -118,7 +118,7 @@
     const body = await (blob ? response.blob() : response.json()); current(generation); return body;
   }
   function clear() {
-    epoch++; planControls?.reset(); teamControls?.reset(); guidanceControls?.reset(); helpControls?.reset(); notificationControls?.reset(); activityControls?.reset(); historyControls?.reset(); emailControls?.reset(); signupControls?.reset(); paymentControls?.reset(); clearBilling(); clearBillingDetails(); clearTimeout(timer); controller.abort(); controller = new AbortController();
+    epoch++; planControls?.reset(); teamControls?.reset(); keyControls?.reset(); guidanceControls?.reset(); helpControls?.reset(); notificationControls?.reset(); activityControls?.reset(); historyControls?.reset(); emailControls?.reset(); signupControls?.reset(); paymentControls?.reset(); clearBilling(); clearBillingDetails(); clearTimeout(timer); controller.abort(); controller = new AbortController();
     runControls?.reset(); view = undefined; receipts = undefined; organization = ''; work.clear(); inputs.clear(); cards.clear(); $('sign-in').disabled = false;
     $('workspace').hidden = true; $('login').hidden = false;
     for (const id of ['features', 'usage', 'work', 'organization']) $(id).replaceChildren();
@@ -138,7 +138,7 @@
     for (const workspace of data.workspaces) { const option = node('option', workspace.name); option.value = workspace.organization_id; $('organization').append(option); }
     const wanted = [signupControls.workspace(), paymentControls.workspace()].find(id => data.workspaces.some(workspace => workspace.organization_id === id));
     organization = wanted || data.workspaces[0].organization_id; $('organization').value = organization;
-    await refresh(true, generation); await recover(generation); await planControls.connect(); await teamControls.connect(); await helpControls.connect(); await notificationControls.connect(); await activityControls.connect(); await emailControls.connect(); await paymentControls.connect(); schedule(generation);
+    await refresh(true, generation); await recover(generation); await planControls.connect(); await teamControls.connect(); await keyControls.connect(); await helpControls.connect(); await notificationControls.connect(); await activityControls.connect(); await emailControls.connect(); await paymentControls.connect(); schedule(generation);
   }
   async function refresh(forms = false, generation = epoch) {
     const request = ++refreshRequest;
@@ -164,9 +164,9 @@
     updateFeatureTerms();
     $('features-section').hidden = !allowed('run_work'); $('work-section').hidden = !allowed('view_work');
     $('usage-section').hidden = !allowed('view_billing'); $('billing-section').hidden = !allowed('view_billing'); $('billing-details-section').hidden = !allowed('manage_billing');
-    planControls?.sync(); teamControls?.sync();
+    planControls?.sync(); teamControls?.sync(); keyControls?.sync();
     guidanceControls?.sync(); helpControls?.sync(); notificationControls?.sync(); activityControls?.sync(); historyControls?.sync(); emailControls?.sync(); paymentControls?.sync();
-    const permissions = [['view_work', 'View work'], ['run_work', 'Run work'], ['view_billing', 'View billing'], ['manage_plan', 'Manage plan'], ['manage_team', 'Manage team'], ['manage_billing', 'Manage billing details']].filter(([key]) => allowed(key)).map(([, label]) => label);
+    const permissions = [['view_work', 'View work'], ['run_work', 'Run work'], ['view_billing', 'View billing'], ['manage_plan', 'Manage plan'], ['manage_team', 'Manage team'], ['manage_billing', 'Manage billing details'], ['manage_keys', 'Manage API keys']].filter(([key]) => allowed(key)).map(([, label]) => label);
     $('access-status').textContent = `${view.access?.role || 'Workspace role'} · ${permissions.join(' · ')}`;
     $('period').textContent = view.usage ? `${view.usage.period} · ${view.usage.currency}` : '';
     $('usage').replaceChildren();
@@ -273,7 +273,10 @@
     return Number.isFinite(starts) && Number.isFinite(ends) && starts <= now && now < ends ? view.customer.trial_ends_at.slice(0, 10) : '';
   }
   function featureTerms(name, grant, remaining) {
-    const price = `${amount(grant.unit_price_millicents, view.catalog.spec.currency)} per successful run`;
+    const usage = view.catalog.spec.features[name]?.usage;
+    // Usage-priced features also price units (ADR-20261216100339).
+    const units = usage ? ` plus ${amount(grant.usage_price_millicents || 0, view.catalog.spec.currency)} per ${usage.unit} beyond ${Number.isSafeInteger(view.included_units_remaining?.[name]) ? view.included_units_remaining[name] : 0} included ${usage.unit} units left; ${Number.isSafeInteger(view.remaining_units?.[name]) ? view.remaining_units[name] : 0} units left this month` : '';
+    const price = `${amount(grant.unit_price_millicents, view.catalog.spec.currency)} per successful run${units}`;
     const starts = `${remaining} of ${grant.monthly_starts} starts remaining this month.`;
     const trial = trialUntil();
     if (trial) return `Free during your trial until ${trial}, then ${price} · ${starts}`;
@@ -305,14 +308,30 @@
       const cardState = { info, button, pending, busy: false }; cards.set(name, cardState); card.append(node('h3', feature.label), info);
       if (pending) card.append(node('p', 'A saved submission needs confirmation. Enter the original details if it has not been accepted.'));
       if (binding?.available !== true) card.append(node('p', 'This feature is temporarily unavailable while its deployment is being prepared.'));
+      // A usage-priced feature asks for the most units this run may bill
+      // (ADR-20261216100339).
+      let maxUnits;
+      if (feature.usage) {
+        const label = node('label', `Most ${feature.usage.unit} units to bill`); maxUnits = node('input');
+        maxUnits.type = 'number'; maxUnits.min = '1'; maxUnits.max = '1000000000'; maxUnits.step = '1'; maxUnits.required = true;
+        label.append(maxUnits); input.form.append(label);
+      }
       input.form.append(button); card.append(input.form);
       const generation = epoch;
-      input.form.onsubmit = event => { event.preventDefault(); if (!input.form.reportValidity()) return; let value; try { value = input.read(); } catch (error) { message(error.message); return; } cardState.busy = true; button.disabled = true; inputs.set(name, encodeInput(value)); return start(name, value, saved?.key).catch(error => { if (generation === epoch) message(error.message); }).finally(() => { if (generation === epoch && view) renderFeatures(); }); };
+      input.form.onsubmit = event => { event.preventDefault(); if (!input.form.reportValidity()) return; let value; try { value = input.read(); } catch (error) { message(error.message); return; } cardState.busy = true; button.disabled = true; inputs.set(name, encodeInput(value)); return start(name, value, saved?.key, maxUnits ? Number(maxUnits.value) : 0).catch(error => { if (generation === epoch) message(error.message); }).finally(() => { if (generation === epoch && view) renderFeatures(); }); };
       const help = node('button', 'Get help with this feature'); help.type = 'button'; help.className = 'secondary'; help.onclick = () => { if (generation === epoch) helpControls.open('feature', name); }; card.append(help);
       $('features').append(card);
     }
   }
-  async function start(name, input, observedKey) {
+  function usageTerms(name, grant, maxUnits) {
+    const usage = view.catalog.spec.features[name].usage;
+    if (!usage) return '';
+    if (!Number.isSafeInteger(maxUnits) || maxUnits < 1) throw new Error(`Enter the most ${usage.unit} units this run may bill.`);
+    const left = Number.isSafeInteger(view.included_units_remaining?.[name]) ? view.included_units_remaining[name] : 0;
+    const billed = trialUntil() ? 0 : Math.max(0, maxUnits - left);
+    return ` Its ${usage.unit} units cost ${amount(grant.usage_price_millicents || 0, view.catalog.spec.currency)} each beyond the ${left} included units left; at most ${maxUnits} units, ${amount(billed * (grant.usage_price_millicents || 0), view.catalog.spec.currency)} for units at most.`;
+  }
+  async function start(name, input, observedKey, maxUnits) {
     if (!allowed('run_work')) throw new Error('Your role does not allow running work.');
     const generation = epoch, selectedScope = scope(name), store = receipts;
     await store.lock(selectedScope, async () => {
@@ -327,12 +346,13 @@
       const grant = view.catalog.spec.plans[view.customer.plan].features[name];
       const remaining = Number.isSafeInteger(view.remaining_starts?.[name]) ? view.remaining_starts[name] : 0;
       const charge = trialUntil() ? 'It is free during your trial' : includedLeft(name, grant, remaining) > 0 ? 'It is included in your plan at no charge' : `${amount(grant.unit_price_millicents, view.catalog.spec.currency)} will be recorded only if it succeeds`;
-      if (!window.confirm(`Run ${view.catalog.spec.features[name].label}?\n${charge}. This consumes one monthly start even if it fails or is cancelled.`)) return;
+      const units = usageTerms(name, grant, maxUnits);
+      if (!window.confirm(`Run ${view.catalog.spec.features[name].label}?\n${charge}.${units} This consumes one monthly start even if it fails or is cancelled.`)) return;
       current(generation);
       // Persist before POST. A failed save must prevent submission.
       const receipt = await store.prepare(selectedScope, input, view.quotes[name]); current(generation);
       try {
-        const accepted = await api(`${base()}/start`, { method: 'POST', headers: { 'Idempotency-Key': receipt.key }, body: JSON.stringify({ feature: name, input, expected_quote: receipt.quote }) }); current(generation);
+        const accepted = await api(`${base()}/start`, { method: 'POST', headers: { 'Idempotency-Key': receipt.key }, body: JSON.stringify({ feature: name, input, expected_quote: receipt.quote, ...(maxUnits ? { max_units: maxUnits } : {}) }) }); current(generation);
         store.acknowledge(selectedScope, receipt, accepted.id); inputs.delete(name); await follow(accepted.id); await refresh(false, generation); message('Work accepted. Progress updates automatically.');
       } catch (error) {
         current(generation);
@@ -433,12 +453,13 @@
     denied: () => { clear(); message('Your workspace access changed. Sign in again to continue.'); } });
   historyControls = new GregaleProductHistory({ $, api, base, view: () => view, epoch: () => epoch, current, pageSize: () => historyPageSize, cursorMax: () => historyCursorMax, resetRun: () => runControls?.reset(), openRun: id => runControls.show(id),
     denied: () => { clear(); message('Your workspace access changed. Sign in again to continue.'); } });
-  notificationControls = new GregaleProductNotifications({ $, api: (path, options) => api(path, options, false, options?.method !== 'POST'), base, view: () => view, epoch: () => epoch, current, pageSize: () => notificationPageSize, openWork: async id => { await showResult(id); $('work-section').scrollIntoView?.({ block: 'start' }); }, openHelp: id => helpControls.show(id), denied: () => { clear(); message('Your workspace access changed. Sign in again to continue.'); } });
+  notificationControls = new GregaleProductNotifications({ $, api: (path, options) => api(path, options, false, options?.method !== 'POST'), base, view: () => view, epoch: () => epoch, current, pageSize: () => notificationPageSize, openWork: async id => { await showResult(id); $('work-section').scrollIntoView?.({ block: 'start' }); }, openHelp: id => helpControls.show(id), openKeys: () => $('keys-section').scrollIntoView?.({ block: 'start' }), openPayment: () => { const section = $('payment-section').hidden ? $('trial-status') : $('payment-section'); section.scrollIntoView?.({ block: 'start' }); }, denied: () => { clear(); message('Your workspace access changed. Sign in again to continue.'); } });
   activityControls = new GregaleProductActivity({ $, api, base, view: () => view, epoch: () => epoch, current, pageSize: () => activityPageSize, cursorMax: () => activityCursorMax, amount,
     openWork: id => runControls.show(id),
     openPlan: id => planControls.show(id), openHelp: id => helpControls.show(id),
     openBilling: async period => { $('billing-period').value = period; await loadBilling(); $('billing-section').scrollIntoView?.({ block: 'start' }); },
     denied: () => { clear(); message('Your workspace access changed. Sign in again to continue.'); } });
+  keyControls = new GregaleProductKeys({ $, api: (path, options) => api(path, options, false, !options?.method), base, view: () => view, allowed, epoch: () => epoch, current, confirm: text => window.confirm(text) });
   emailControls = new GregaleProductEmail({ $, api: (path, options) => api(path, options, false, options?.method !== 'PUT'), base, view: () => view, epoch: () => epoch, current });
   signupControls = new GregaleProductSignup({ $, raw, problem, api, base, app: () => app, epoch: () => epoch, current, amount, message, storage: localStorage, crypto, confirm: text => window.confirm(text), reconnect: () => connect() });
   paymentControls = new GregaleProductPayment({ $, api, base, view: () => view, allowed, organization: () => organization, epoch: () => epoch, current,
@@ -474,8 +495,8 @@
   };
   $('refresh').onclick = () => { const generation = epoch; return refresh(true).catch(error => { if (generation === epoch) message(error.message); }); };
   $('organization').onchange = async () => {
-    const selected = $('organization').value; epoch++; planControls?.reset(); teamControls?.reset(); guidanceControls?.reset(); helpControls?.reset(); notificationControls?.reset(); activityControls?.reset(); historyControls?.reset(); runControls?.reset(); emailControls?.reset(); paymentControls?.reset(); clearBilling(); clearBillingDetails(); clearTimeout(timer); controller.abort(); controller = new AbortController(); organization = selected; inputs.clear(); work.clear(); cards.clear(); view = undefined; $('result').hidden = true; $('result').textContent = '';
-    const generation = epoch; try { await refresh(true, generation); await recover(generation); await planControls.connect(); await teamControls.connect(); await helpControls.connect(); await notificationControls.connect(); await activityControls.connect(); await emailControls.connect(); await paymentControls.connect(); schedule(generation); } catch (error) { if (generation === epoch) { clear(); message(error.message); } }
+    const selected = $('organization').value; epoch++; planControls?.reset(); teamControls?.reset(); keyControls?.reset(); guidanceControls?.reset(); helpControls?.reset(); notificationControls?.reset(); activityControls?.reset(); historyControls?.reset(); runControls?.reset(); emailControls?.reset(); paymentControls?.reset(); clearBilling(); clearBillingDetails(); clearTimeout(timer); controller.abort(); controller = new AbortController(); organization = selected; inputs.clear(); work.clear(); cards.clear(); view = undefined; $('result').hidden = true; $('result').textContent = '';
+    const generation = epoch; try { await refresh(true, generation); await recover(generation); await planControls.connect(); await teamControls.connect(); await keyControls.connect(); await helpControls.connect(); await notificationControls.connect(); await activityControls.connect(); await emailControls.connect(); await paymentControls.connect(); schedule(generation); } catch (error) { if (generation === epoch) { clear(); message(error.message); } }
   };
   $('disconnect').onclick = async () => {
     const sessionBase = base(), sessionApp = app; clear(); const generation = epoch;

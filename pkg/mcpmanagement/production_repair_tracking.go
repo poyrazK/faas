@@ -106,7 +106,7 @@ func (m *management) trackProductionRepair(ctx context.Context, repair previewre
 		return nil, invalid("repair_preview_mismatch", "the deployment does not match the exact repair preview")
 	}
 	out.DeploymentID = deployment.ID
-	out.ReviewURL = api.PreviewDeploymentReviewURL(previewrepro.DashboardHost(m.client.BaseURL()), slug, deployment.ID)
+	out.ReviewURL = api.PreviewDeploymentReviewURL(previewrepro.AuthenticatedDashboardHost(m.client.BaseURL()), slug, deployment.ID)
 	out.Status = "awaiting_verification"
 	if env.Diagnosis != nil {
 		if proof := env.Diagnosis.Verification; proof != nil && proof.Matches(slug, t.CommitSHA, deployment.ID) && proof.CheckedPath == repair.Path {

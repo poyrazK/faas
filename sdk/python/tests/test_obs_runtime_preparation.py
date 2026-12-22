@@ -1,6 +1,6 @@
 import pytest
 
-from faas_sdk.preview.models import ObsRuntimeBuilds, ObsRuntimePreparationHealth
+from gregale.preview.models import ObsRuntimeBuilds, ObsRuntimePreparationHealth
 
 
 @pytest.mark.parametrize("state", ["empty", "known_age", "unknown_ages", "disabled", "collection_failed"])

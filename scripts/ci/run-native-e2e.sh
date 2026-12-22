@@ -51,7 +51,7 @@ marker_sha="$(tr -d '\n' < "${repo_root}/.faas-e2e-source-sha")"
 [[ "${marker_sha}" == "${FAAS_E2E_SOURCE_SHA}" ]] ||
   die "source archive marker ${marker_sha} does not match ${FAAS_E2E_SOURCE_SHA}"
 
-kernel="${FAAS_TEST_KERNEL:-/srv/fc/base/vmlinux-6.18.54}"
+kernel="${FAAS_TEST_KERNEL:-/srv/fc/base/vmlinux-6.18.69}"
 builder_base="${FAAS_BUILDER_BASE_PATH:-/srv/fc/base/builder-base.ext4}"
 fc_version="${FAAS_TEST_FC_VERSION:-1.17.0}"
 run_id="${FAAS_E2E_RUN_ID:-manual}"
@@ -522,6 +522,7 @@ if [[ -n "${phase}" ]]; then
     # Three builder-VM builds; the two Next.js builds install ~470 MB of
     # node_modules each.
     js-frameworks-free-only) phase_timeout=75m ;;
+    dockerfile-runner-base-only) phase_timeout=45m ;;
     twonode) phase_timeout=25m ;;
     *) phase_timeout=15m ;;
   esac
@@ -554,6 +555,10 @@ case "${phase}" in
   storage-grants-only)
     [[ -x "${FAAS_E2E_MINIO_BIN:-}" ]] || die "storage-grants-only needs FAAS_E2E_MINIO_BIN (a minio server binary)"
     export FAAS_E2E_STORAGE_GRANTS=1
+    # The source test's Commit subtests write receipts, and the receipt-usage
+    # triggers address public.commit_receipt_usage. A per-test schema has no
+    # such table, so run on per-test databases cloned from a migrated template.
+    export FAAS_PGTEST_TEMPLATE_DATABASE=1
     ;;
   financial|financial-system)
     [[ -z "${FAAS_SKIP_PG_TESTS:-}" ]] || die "financial acceptance rejects FAAS_SKIP_PG_TESTS"
