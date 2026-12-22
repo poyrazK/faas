@@ -29,8 +29,9 @@ const (
 	// sandboxSnapshotRecordTimeout bounds one write of a slot's record.
 	sandboxSnapshotRecordTimeout = 10 * time.Second
 	// sandboxSnapshotCheckTimeout bounds one node's answer: the first check
-	// after a release may hash the node's kernel and base.
-	sandboxSnapshotCheckTimeout = 30 * time.Second
+	// after a release may hash the node's kernel and base (22 s for a 3 GB
+	// base on the metal test host).
+	sandboxSnapshotCheckTimeout = time.Minute
 )
 
 // recordSandboxSnapshot saves a captured slot. A failed write costs the slot
