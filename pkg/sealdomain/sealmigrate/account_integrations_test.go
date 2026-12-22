@@ -153,7 +153,7 @@ func TestMigrateAccountRealtime(t *testing.T) {
 func TestMigrateAccountSecretSyncToken(t *testing.T) {
 	domain, fleet := mustIdentity(t), mustIdentity(t)
 	blob := func(namespace string) []byte {
-		b, err := secretbox.SealBytesTo([]*age.X25519Recipient{fleet.Recipient()}, namespace, []byte("dp.st.prd.token"), 0)
+		b, err := secretbox.SealBytesTo([]*agekey.Recipient{fleet.Recipient()}, namespace, []byte("dp.st.prd.token"), 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +163,7 @@ func TestMigrateAccountSecretSyncToken(t *testing.T) {
 	f.put(state.AccountSealedValue{Kind: state.AccountSealedSecretSyncToken, ID: "s1/acct-a", Sealed: blob(api.SecretSyncTokenNamespacePrefix + "acct-a")})
 	f.put(state.AccountSealedValue{Kind: state.AccountSealedSecretSyncToken, ID: "s2/acct-b", Sealed: blob(api.SecretSyncTokenNamespacePrefix + "acct-a")})
 	f.put(state.AccountSealedValue{Kind: state.AccountSealedSecretSyncWebhook, ID: "s1/acct-a", Sealed: blob(api.SecretSyncWebhookSecretNamespacePrefix + "acct-a")})
-	report, err := sealmigrate.MigrateAccount(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateAccount(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}

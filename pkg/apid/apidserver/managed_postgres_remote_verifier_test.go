@@ -91,7 +91,7 @@ func TestCutoverVerifierDelegatesRuntimeKeysAndKeepsFleetCompatibility(t *testin
 // secretd's refusals keep their fixed reason and are told apart from an
 // unavailable verifier; transport errors stay opaque.
 func TestCutoverVerifierClassifiesSecretdRefusals(t *testing.T) {
-	runtime, _ := age.GenerateX25519Identity()
+	runtime, _ := agekey.GenerateClassicIdentity()
 	key := []byte(strings.Repeat("k", 32))
 	binding := managedpostgres.Binding{ID: "member", AccountID: "account", AppID: "app", DatabaseID: "target", Scope: "default", EnvironmentKey: "MIGRATION_DATABASE_URL", Access: managedpostgres.CredentialMigration, CredentialGeneration: 1}
 	material := managedpostgres.CredentialMaterial{ProviderIdentityID: "role", Username: "role", Password: "synthetic-password", Database: "app", TLSMode: "require", Endpoints: []managedpostgres.Endpoint{{Role: managedpostgres.EndpointDirect, Host: "db.example.test", Port: 5432}}}

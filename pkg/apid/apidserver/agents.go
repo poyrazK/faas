@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/agentsessions"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -39,8 +39,8 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	}
 	if pool != nil {
 		keys := agentpayload.Keys{
-			Recipients: func() ([]*age.X25519Recipient, error) { return accountRecipients(hostSecretRecipient()) },
-			Identities: func(ctx context.Context) []*age.X25519Identity {
+			Recipients: func() ([]*agekey.Recipient, error) { return accountRecipients(hostSecretRecipient()) },
+			Identities: func(ctx context.Context) []*agekey.Identity {
 				return accountIdentitiesWith(hostIdentitiesForUnseal(ctx))
 			},
 		}

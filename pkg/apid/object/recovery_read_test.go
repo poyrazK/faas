@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/db"
@@ -29,7 +29,7 @@ func TestReplicaRecoverySigningChecksHeadAndRecordsActor(t *testing.T) {
 	st := state.NewPgStore(pool)
 	_, host, account, app, bucket := newStorageControlFixture(t, st, "http://127.0.0.1:1")
 	source := newStorageControlBucket(t, st, host.registry, account, app, "source")
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
