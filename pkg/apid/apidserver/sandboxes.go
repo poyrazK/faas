@@ -22,6 +22,24 @@ import (
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
+// The sandbox handler finds sandbox tools (ADR-20261218142233) by asserting
+// its store; this keeps the Postgres store from silently losing them.
+var _ sandboxes.ToolStore = (*agentstore.Store)(nil)
+var _ sandboxes.ToolGrantStore = (*agentstore.Store)(nil)
+
+var _ sandboxes.ToolStatementStore = (*agentstore.Store)(nil)
+
+// startSandboxToolWorkers runs the sandbox tool publish pipeline and calls
+// (ADR-20261218142233 §4, §6) with their metrics; both return at once while
+// FAAS_SANDBOX_TOOLS is off.
+func (s *server) startSandboxToolWorkers(ctx context.Context) {
+	if s.ops != nil {
+		s.sandboxAPI.ToolMetrics = sandboxes.NewToolMetrics(s.ops.Registry())
+	}
+	go s.sandboxAPI.RunTools(ctx)
+	go s.sandboxAPI.RunToolCalls(ctx)
+}
+
 // configureSandboxes wires ADR-20261027090013's sandbox session intents.
 // Their routes belong to the agents capability, like the agent API. The
 // token key derives from the session key, which every apid replica shares;
@@ -71,6 +89,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		Checkpoints: strings.TrimSpace(getenv("FAAS_SANDBOX_CHECKPOINTS")) == "1",
 		// ADR-20261209094558 §2: named volumes, once agentd and vmmd mount them.
 		NamedVolumes: strings.TrimSpace(getenv("FAAS_SANDBOX_NAMED_VOLUMES")) == "1",
+		// ADR-20261218142233: sandbox tools, once agentd, schedd and vmmd
+		// boot a checkpoint's disk only.
+		Tools: strings.TrimSpace(getenv("FAAS_SANDBOX_TOOLS")) == "1",
 		// ADR-20261209094558: each also has an account flag of its own
 		// (pkg/productcap sandbox-checkpoints, sandbox-named-volumes).
 		CapabilityOn: func(acct state.Account, capability string) bool {
@@ -156,6 +177,19 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 			}
 			return (*sealer)(ctx, acct, group, key, set, by)
 		},
+		// ADR-20261207161113 §12: a Docker session's project registry
+		// credentials, once vmmd and guest-init write the Docker config.
+		DockerRegistryCredentials: strings.TrimSpace(getenv("FAAS_SANDBOX_DOCKER_REGISTRY_CREDENTIALS")) == "1",
+		// Sealed by secretd from the project's stored password.
+		SealRegistryCredential: func(ctx context.Context, acct state.Account, projectID, registry, set, by string) ([]byte, string, *api.Problem) {
+			sealer := s.sandboxRegistrySealer.Load()
+			if sealer == nil {
+				return nil, "", api.ErrSandboxUnsupported("registry_credentials",
+					"registry credentials for Docker sessions are not on for this control plane yet")
+			}
+			return (*sealer)(ctx, acct, projectID, registry, set, by)
+		},
+		ResolveProject: s.sandboxRegistryProject,
 		Audit: func(ctx context.Context, action, accountID string, fields map[string]any) {
 			s.audit.Emit(ctx, action, &accountID, fields)
 		},
@@ -188,6 +222,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		if strings.TrimSpace(getenv("FAAS_SANDBOX_STATIC_EGRESS")) == "1" {
 			h.StaticEgress, _ = s.store.(state.SandboxStaticEgressStore)
 		}
+		h.ToolAccounts = s.store
+		h.ToolStatementExports = &s.statementInvoices
 		h.WorkspaceCaptures, _ = s.store.(sandboxes.WorkspaceCaptureStore)
 		// ADR-20261220090000 §6: dedicated addresses are charged per day
 		// they are assigned; while the option is dark the months are only

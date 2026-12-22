@@ -363,6 +363,7 @@ func workspaceRerunInput(original agentstore.SandboxJob, req api.SandboxJobWorks
 			Cache: stored.Cache, Concurrency: stored.Concurrency,
 			OutputFile: stored.OutputFile, JUnitFile: stored.JUnitFile, TestGate: stored.TestGate, Assertions: stored.Assertions,
 			Template: stored.Template, Secrets: req.Secrets, Docker: stored.Docker,
+			RegistryCredentials: stored.RegistryCredentials,
 		},
 		TemplateID: stored.TemplateID, TemplateBuild: stored.TemplateBuild, RerunOf: original.ID,
 		Definition: stored.Definition, RequestedRevision: stored.RequestedRevision,

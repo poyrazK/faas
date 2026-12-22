@@ -86,3 +86,20 @@ func TestCreateActionPastPDFsNamesThem(t *testing.T) {
 		t.Fatalf("a pdf past its cap = %d %s", w.Code, w.Body.String())
 	}
 }
+
+// adr: 20261128180713 §4 — allow_payment_frames goes with a browser session
+// and is shown on reads.
+func TestCreateStoresAllowPaymentFrames(t *testing.T) {
+	f := newFixture(t)
+	f.h.Browser = true
+	sb, code := f.create(t, pro(), `{"preset":"codex","browser":true,"allow_payment_frames":true}`)
+	if code != http.StatusCreated || !f.store.admitted.PaymentFrames || !sb.AllowPaymentFrames {
+		t.Fatalf("create = %d admitted %v view %v", code, f.store.admitted.PaymentFrames, sb.AllowPaymentFrames)
+	}
+	if _, code := f.create(t, pro(), `{"preset":"codex","browser":true}`); code != http.StatusCreated || f.store.admitted.PaymentFrames {
+		t.Fatalf("unset = %d admitted %v", code, f.store.admitted.PaymentFrames)
+	}
+	if _, code := f.create(t, pro(), `{"preset":"codex","allow_payment_frames":true}`); code != http.StatusBadRequest {
+		t.Fatalf("allow_payment_frames without a browser = %d", code)
+	}
+}

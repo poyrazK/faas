@@ -335,6 +335,8 @@ CREATE TABLE sandbox_sessions (
  fork_local_refused_at timestamptz,
  checkpoint_requested_at timestamptz,
  checkpoint_id uuid,
+ checkpoint_disk_only boolean NOT NULL DEFAULT false,
+ checkpoint_disk_only_booted boolean NOT NULL DEFAULT false,
  pause_requested_at timestamptz,
  resume_requested_at timestamptz,
  paused_at timestamptz,
@@ -356,6 +358,7 @@ CREATE TABLE sandbox_sessions (
  viewport_mobile boolean,
  user_agent text,
  browser_capture_bodies boolean NOT NULL DEFAULT false,
+ browser_payment_frames boolean NOT NULL DEFAULT false,
  browser_dialogs text CHECK (browser_dialogs IS NULL OR browser_dialogs IN ('accept', 'dismiss', 'leave')),
  browser_request_rules jsonb,
  browser_request_rules_revision bigint NOT NULL DEFAULT 0,
@@ -434,9 +437,89 @@ CREATE TABLE sandbox_checkpoints (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  ready_at timestamptz,
- deleted_at timestamptz
+ deleted_at timestamptz,
+ tool_version_id uuid
 );
 CREATE UNIQUE INDEX sandbox_checkpoints_name ON sandbox_checkpoints (account_id, name) WHERE deleted_at IS NULL;
+CREATE TABLE sandbox_tools (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ deleted_at timestamptz
+);
+CREATE UNIQUE INDEX sandbox_tools_name ON sandbox_tools (account_id, name) WHERE deleted_at IS NULL;
+CREATE TABLE sandbox_tool_versions (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ tool_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ n integer NOT NULL,
+ state text NOT NULL DEFAULT 'publishing',
+ step text NOT NULL DEFAULT 'source_checkpoint',
+ source_session_id uuid NOT NULL,
+ command text[] NOT NULL,
+ description text NOT NULL,
+ input_schema jsonb NOT NULL,
+ output_schema jsonb,
+ examples jsonb NOT NULL,
+ timeout_sec integer NOT NULL,
+ price_millicents bigint NOT NULL,
+ progress jsonb NOT NULL DEFAULT '{}',
+ error_code text,
+ error_message text,
+ lease_token text,
+ lease_until timestamptz,
+ next_at timestamptz NOT NULL DEFAULT now(),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ ready_at timestamptz,
+ deleted_at timestamptz
+);
+CREATE UNIQUE INDEX sandbox_tool_versions_n ON sandbox_tool_versions (tool_id, n);
+CREATE TABLE sandbox_tool_calls (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ tool_id uuid NOT NULL,
+ version_id uuid NOT NULL,
+ caller_account_id uuid NOT NULL,
+ grant_id uuid,
+ price_millicents bigint NOT NULL,
+ idempotency_key text,
+ state text NOT NULL DEFAULT 'queued',
+ input jsonb NOT NULL,
+ progress jsonb NOT NULL DEFAULT '{}',
+ output jsonb,
+ files jsonb,
+ exit_code integer,
+ stderr_tail text,
+ error_code text,
+ error_message text,
+ lease_token text,
+ lease_until timestamptz,
+ next_at timestamptz NOT NULL DEFAULT now(),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ started_at timestamptz,
+ finished_at timestamptz
+);
+CREATE UNIQUE INDEX sandbox_tool_calls_idempotency ON sandbox_tool_calls (caller_account_id, idempotency_key)
+ WHERE idempotency_key IS NOT NULL;
+CREATE TABLE sandbox_tool_grants (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ tool_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ grantee_kind text NOT NULL,
+ grantee_id uuid NOT NULL,
+ grantee_label text NOT NULL,
+ min_version integer NOT NULL DEFAULT 1,
+ max_version integer,
+ calls_per_day integer NOT NULL,
+ price_millicents bigint,
+ expires_at timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ revoked_at timestamptz
+);
 CREATE TABLE sandbox_volumes (
  session_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
@@ -1517,3 +1600,31 @@ CREATE TABLE stored_workflows (
  draft jsonb NOT NULL,
  published jsonb
 );
+
+CREATE TABLE sandbox_tool_charges (
+ account_id uuid NOT NULL,
+ grantee_kind text NOT NULL,
+ grantee_id uuid NOT NULL,
+ period_start timestamptz NOT NULL,
+ tool_name text NOT NULL,
+ version_n integer NOT NULL,
+ price_millicents bigint NOT NULL,
+ calls bigint NOT NULL,
+ grantee_label text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, period_start, grantee_kind, grantee_id, tool_name, version_n, price_millicents)
+);
+CREATE TABLE sandbox_tool_statements (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ grantee_kind text NOT NULL,
+ grantee_id uuid NOT NULL,
+ grantee_label text NOT NULL,
+ period_start timestamptz NOT NULL,
+ currency text NOT NULL DEFAULT 'usd',
+ lines jsonb NOT NULL,
+ total_millicents bigint NOT NULL,
+ handoff_invoice_id text,
+ finalized_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX sandbox_tool_statements_period ON sandbox_tool_statements (account_id, period_start, grantee_kind, grantee_id);

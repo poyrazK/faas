@@ -118,12 +118,14 @@ type management struct {
 	// for gregale_test_notification_channel's rate limit.
 	channelTests sync.Map
 	// docsCaps caches the capability answer that gates preview docs.
-	docsCaps         docsCapabilities
-	grantLifecycle   *Lifecycle
-	lifecycle        *Lifecycle
-	toolWrites       map[string]bool
-	toolNames        map[string]bool
-	catalog          toolCatalog
+	docsCaps       docsCapabilities
+	grantLifecycle *Lifecycle
+	lifecycle      *Lifecycle
+	toolWrites     map[string]bool
+	toolNames      map[string]bool
+	catalog        toolCatalog
+	// sandboxToolList holds the sandbox tools listed under their own names.
+	sandboxToolList  sandboxToolList
 	admission        *requestAdmission
 	resourceServer   *mcp.Server
 	subscriptions    *resourceSubscriptions
@@ -365,6 +367,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerExecution(s, m)
 	registerSandboxes(s, m)
 	registerSandboxSync(s, m)
+	registerSandboxSessionTools(s, m)
 	registerSandboxDesktop(s, m)
 	registerSandboxDesktopRuns(s, m)
 	registerSandboxBrowser(s, m)

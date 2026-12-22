@@ -53,6 +53,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/livequeries"
 	"github.com/onebox-faas/faas/pkg/apid/managedpg"
@@ -863,6 +864,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCronActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runJobPrefixLister(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretSyncLoop(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretSyncFailureNotices(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresChangesActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEventSubscriptionActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSafeProjectReleaseWorker(ctx) })
@@ -900,6 +902,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// ADR-20261209093623 amendment 1: customers below zero margin are
 		// recorded for the negative_margin_customers alert.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerMarginCheck(ctx) })
+		// ADR-20261220191127: customers' health scores and their events.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerHealthCheck(ctx) })
 		// ADR-061 amendment 1: a deleted shared organization's slug is
 		// released 30 days after deletion.
 		if purge, ok := srv.store.(state.DeletedOrgPurgeStore); ok {
@@ -1739,6 +1743,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithExecutionTasksEnabled(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_TASKS_ENABLED")) == "1").
 		WithExecutionPipelinesEnabled(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_PIPELINES_ENABLED")) == "1").
 		WithExtendedExecutionsEnabled(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_EXTENDED_ENABLED")) == "1").
+		WithPythonDataProfileEnabled(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_PYTHON_DATA_V1_ENABLED")) == "1").
 		WithExecutionEnvironments(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_ENVIRONMENTS_ENABLED")) == "1", executionEnvironmentBases(deps.getenv)).
 		WithAppTaskAPIEnabled(appTaskAPIEnabledFromEnv(deps.getenv)).
 		WithListenersEnabled(strings.TrimSpace(deps.getenv("FAAS_TCP_LISTENERS_ENABLED")) == "1", strings.TrimSpace(deps.getenv("FAAS_UDP_LISTENERS_ENABLED")) == "1").
@@ -1975,6 +1980,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		srv.outboundAI.Rollouts = aitasks.NewRollouts(deps.pool, deps.getenv("FAAS_AI_AGENT_CHECK_POLICIES"))
 	}
 	srv.agentAPI.WebSearchEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_WEB_SEARCH")) == "1"
+	presetTools, err := agents.ParsePresetDefaultTools(deps.getenv("FAAS_AGENT_PRESET_DEFAULT_TOOLS"))
+	if err != nil {
+		return fmt.Errorf("apid agents: %w", err)
+	}
+	srv.agentAPI.PresetDefaultTools = presetTools
 	if err := srv.configureSandboxes(deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid sandbox sessions: %w", err)
 	}
@@ -2653,6 +2663,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	go srv.runRouteProbeWorker(ctx)
 	if srv.sandboxAPI != nil {
 		go srv.sandboxAPI.RunJobs(ctx)
+		srv.startSandboxToolWorkers(ctx)
 	}
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)
 	go srv.runWorkflowReadinessReminderWorker(ctx)

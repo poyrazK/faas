@@ -4,6 +4,7 @@
 # base producer catalog against the release kernel.
 [Service]
 Environment=FAAS_EXECUTION_DISPATCH=1
+Environment=FAAS_SCHEDD_EXECUTION_DISPATCH_CONCURRENCY={{ faas_code_runs_concurrency | int }}
 Environment=FAAS_EXECUTION_KERNEL_DIGEST={{ faas_code_runs_kernel_digest }}
 {% if faas_execution_template_account_id | default('') | length > 0 %}
 Environment=FAAS_EXECUTION_TEMPLATE_CAPTURE=1

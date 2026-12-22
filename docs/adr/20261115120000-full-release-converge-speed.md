@@ -135,3 +135,40 @@ that to the roles that read the variable is a possible follow-up.
   content or the globals change. Drift that happens on the host between
   releases is no longer reset by the next release; `role_convergence` and
   `fleet_verify` run when they change like any other role.
+
+## Amendment 1 (2026-12-22): a selected role brings the roles whose facts it reads
+
+A fact `set_fact` sets lives for the rest of the play, so a later role can
+read it. A converge that selects the later role alone has no such fact. On
+the rc.416 roll (2026-12-21) #9042 had changed only `agent_egress_client`'s
+template. bhs-2 converged that role without `agent_egress_node_gateway`,
+which sets the gateway's public key, and the role's assertion failed the
+roll. Removing the node's role record, so that every role converged, got
+past it.
+
+`host_roles.py` now derives these dependencies from the roles
+(`fact_providers`): for every fact an earlier role of the play sets, the
+later roles whose files, play entry or group variables name it. Selecting a
+role selects the roles that set its facts beside the owners of the handlers
+it notifies, and what those need in turn (`dependencies`). The
+control-plane plan, the host-configuration lane and the release-unit
+classification use the same set. Today it is:
+
+| selected role | also converges | fact | without it |
+|---|---|---|---|
+| `agent_egress_client` | `agent_egress_node_gateway` | gateway public key | the assertion fails the roll |
+| `vmmd_service` (compute) | `nftables` | Cloudflare's address ranges | `FAAS_PUBLIC_INGRESS_CIDRS` renders empty, so vmmd leaves 80/443 open on a node with no public entry addresses |
+| `xfs` | `storage` | mount options of a new encrypted volume | nothing today: `xfs` leaves an encrypted volume to `storage` |
+
+- The added roles are idempotent and already run in every full converge.
+  `nftables` reloads its ruleset only when the rendered file changed.
+- The direction is one-way: changing `nftables` does not select
+  `vmmd_service`.
+- Registered results are not followed. The one cross-role read of a
+  registered result, in a `vmmd_service` handler, is behind `is defined`.
+- A dependency on a role that can restart a stateful service would be
+  dropped by the host-configuration lane; a test keeps that set empty.
+
+Rejected: a list of dependencies kept by hand (the first two were both
+missed), and having `agent_egress_client` derive the key itself, which
+leaves `vmmd_service` as it was.

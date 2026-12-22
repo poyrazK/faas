@@ -8,22 +8,36 @@ SELECT pg_advisory_xact_lock(hashtextextended('secret-syncs:' || sqlc.arg(accoun
 SELECT count(*)::bigint FROM secret_syncs WHERE account_id = sqlc.arg(account_id)::uuid;
 
 -- name: InsertSecretSync :one
+-- A new sync is first due one interval out: the create runs it itself, with
+-- its adopt choice, and the loop must not take it first and run it without.
 INSERT INTO secret_syncs (
     account_id, provider, source_ref, target_kind, app_id, scope,
     project_environment_id, secret_group_id, key_prefix, only_keys,
-    restart_on_change, token_sealed, interval_seconds, created_by
+    restart_on_change, token_sealed, interval_seconds, created_by, next_run_at
 ) VALUES (
     sqlc.arg(account_id)::uuid, sqlc.arg(provider)::text, sqlc.arg(source_ref)::text,
     sqlc.arg(target_kind)::text, sqlc.narg(app_id)::uuid, sqlc.narg(scope)::text,
     sqlc.narg(project_environment_id)::uuid, sqlc.narg(secret_group_id)::uuid,
     sqlc.arg(key_prefix)::text, sqlc.arg(only_keys)::text[],
     sqlc.arg(restart_on_change)::boolean, sqlc.arg(token_sealed)::bytea,
-    sqlc.arg(interval_seconds)::integer, sqlc.narg(created_by)::uuid
+    sqlc.arg(interval_seconds)::integer, sqlc.narg(created_by)::uuid,
+    now() + make_interval(secs => sqlc.arg(interval_seconds)::integer)
 )
 RETURNING *;
 
 -- name: GetSecretSync :one
 SELECT * FROM secret_syncs
+WHERE account_id = sqlc.arg(account_id)::uuid AND id = sqlc.arg(id)::uuid;
+
+-- name: GetSecretSyncByID :one
+-- The unauthenticated provider webhook's lookup; the caller checks the
+-- signature before acting.
+SELECT * FROM secret_syncs WHERE id = sqlc.arg(id)::uuid;
+
+-- name: SetSecretSyncWebhookSecret :execrows
+UPDATE secret_syncs SET
+    webhook_secret_sealed = sqlc.arg(webhook_secret_sealed)::bytea,
+    updated_at = now()
 WHERE account_id = sqlc.arg(account_id)::uuid AND id = sqlc.arg(id)::uuid;
 
 -- name: ListSecretSyncs :many
@@ -40,6 +54,7 @@ UPDATE secret_syncs SET
     token_sealed = sqlc.arg(token_sealed)::bytea,
     status = CASE WHEN status = 'disabled' THEN 'active' ELSE status END,
     next_run_at = CASE WHEN status = 'disabled' THEN now() ELSE next_run_at END,
+    failure_notified_at = CASE WHEN status = 'disabled' THEN NULL ELSE failure_notified_at END,
     updated_at = now()
 WHERE account_id = sqlc.arg(account_id)::uuid AND id = sqlc.arg(id)::uuid;
 
@@ -90,6 +105,7 @@ UPDATE secret_syncs SET
     last_run_at = sqlc.arg(at)::timestamptz,
     last_success_at = CASE WHEN sqlc.arg(succeeded)::boolean THEN sqlc.arg(at)::timestamptz ELSE last_success_at END,
     failing_since = CASE WHEN sqlc.arg(status)::text = 'failing' THEN COALESCE(failing_since, sqlc.arg(at)::timestamptz) ELSE NULL END,
+    failure_notified_at = CASE WHEN sqlc.arg(status)::text IN ('failing', 'disabled') THEN failure_notified_at ELSE NULL END,
     next_run_at = sqlc.arg(next_run_at)::timestamptz,
     lease_owner = NULL,
     lease_until = NULL,
@@ -129,3 +145,26 @@ UPDATE secret_syncs SET
 WHERE account_id = sqlc.arg(account_id)::uuid AND id = sqlc.arg(id)::uuid
   AND (lease_until IS NULL OR lease_until <= sqlc.arg(now)::timestamptz)
 RETURNING *;
+
+-- name: ListSecretSyncFailureNotices :many
+-- Syncs whose owner is owed the one failure email (ADR-20261218082208 §6):
+-- disabled, or failing since before failing_before, and not yet mailed for
+-- this failure. Paged by id.
+SELECT * FROM secret_syncs
+WHERE failure_notified_at IS NULL
+  AND (status = 'disabled' OR (status = 'failing' AND failing_since <= sqlc.arg(failing_before)::timestamptz))
+  AND id > sqlc.arg(after)::uuid
+ORDER BY id
+LIMIT sqlc.arg(page_limit)::int;
+
+-- name: ClaimSecretSyncFailureNotice :execrows
+-- Claims the failure email so one apid sends it once; zero rows means it was
+-- already claimed or the sync recovered.
+UPDATE secret_syncs SET failure_notified_at = sqlc.arg(at)::timestamptz
+WHERE id = sqlc.arg(id)::uuid AND failure_notified_at IS NULL
+  AND (status = 'disabled' OR (status = 'failing' AND failing_since <= sqlc.arg(failing_before)::timestamptz));
+
+-- name: ReleaseSecretSyncFailureNotice :exec
+-- Gives a claim back after a failed send, so the next pass retries it.
+UPDATE secret_syncs SET failure_notified_at = NULL
+WHERE id = sqlc.arg(id)::uuid AND failure_notified_at = sqlc.arg(at)::timestamptz;

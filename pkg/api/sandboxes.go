@@ -475,6 +475,10 @@ type CreateSandboxRequest struct {
 	// CaptureBodies keeps response and request bodies in the browser
 	// session's network capture (ADR-20261206083500 §3).
 	CaptureBodies bool `json:"capture_bodies,omitempty"`
+	// AllowPaymentFrames lets the browser session's agents type into
+	// payment providers' frames (ADR-20261128180713 §4); without it they
+	// read them, and type and select there are refused.
+	AllowPaymentFrames bool `json:"allow_payment_frames,omitempty"`
 	// Dialogs is how the browser session answers its pages' JavaScript
 	// dialogs (ADR-20261206152828 §2): one of SandboxBrowserDialogPolicies,
 	// "" for auto.
@@ -505,6 +509,11 @@ type CreateSandboxRequest struct {
 	// (ADR-20261207161113 §1): images and containers live on the
 	// session's own disk, and the session needs SandboxDockerRAMMBMin.
 	Docker bool `json:"docker,omitempty"`
+	// RegistryCredentials brokers a project's stored private-registry
+	// credentials to the session's Docker Engine (ADR-20261207161113 §12):
+	// docker pull authenticates with placeholders the egress proxy swaps.
+	// Needs Docker.
+	RegistryCredentials *SandboxRegistryCredentials `json:"registry_credentials,omitempty"`
 }
 
 // SandboxImageSource is a seller image to cache for a session: the image,
@@ -1182,6 +1191,9 @@ type Sandbox struct {
 	// CaptureBodies says the browser session keeps bodies in its network
 	// capture (ADR-20261206083500 §3).
 	CaptureBodies bool `json:"capture_bodies,omitempty"`
+	// AllowPaymentFrames says the browser session's agents may type into
+	// payment providers' frames (ADR-20261128180713 §4).
+	AllowPaymentFrames bool `json:"allow_payment_frames,omitempty"`
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string `json:"dialogs,omitempty"`
@@ -1305,6 +1317,14 @@ type SandboxOutcome struct {
 type SandboxList struct {
 	Items      []Sandbox `json:"items"`
 	NextBefore string    `json:"next_before,omitempty"`
+}
+
+// ErrSandboxRegistryCredentialNotFound refuses a Docker session's registry
+// its project stores no credential for (ADR-20261207161113 §12).
+func ErrSandboxRegistryCredentialNotFound(registry string) *Problem {
+	return NewProblem(http.StatusBadRequest, CodeRegistryCredentialNotFound, "Registry credential not found",
+		fmt.Sprintf("the project stores no credential for registry %s; add one with gregale registry set --project <slug> --registry https://%s", registry, registry)).
+		WithDocs(SandboxCredentialsDocsURL)
 }
 
 // ErrSandboxUnsupported refuses a request field sessions do not offer yet.

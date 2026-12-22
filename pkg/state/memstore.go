@@ -1526,6 +1526,12 @@ type MemStore struct {
 	// platformTenantPlanChanges logs tenants' own plan changes
 	// (ADR-20261219084814).
 	platformTenantPlanChanges []PlatformTenantPlanChange
+	// platformTenantHealth (by tenant) and platformTenantHealthDays keep
+	// tenants' health scores (ADR-20261220191127).
+	platformTenantHealth     map[string]PlatformTenantHealth
+	platformTenantHealthDays map[memTenantHealthDayKey]memTenantHealthDay
+	// customerHealthLocked is the health pass lock.
+	customerHealthLocked bool
 	// apiConsumerUsageStatements is keyed by statement ID. statement keys
 	// enforce one immutable snapshot per (app, consumer, period).
 	apiConsumerUsageStatements map[string]APIConsumerUsageStatement

@@ -568,6 +568,24 @@ var routeExclude = map[string]bool{
 	"PATCH /v1/sandbox-volumes/{id}":          true,
 	"DELETE /v1/sandbox-volumes/{id}":         true,
 	"GET /v1/sandbox-storage":                 true,
+	// ADR-20261218142233, dark behind FAAS_SANDBOX_TOOLS.
+	"POST /v1/sandbox-tools":                        true,
+	"GET /v1/sandbox-tools":                         true,
+	"GET /v1/sandbox-tools-granted":                 true,
+	"GET /v1/sandbox-tools/{name}":                  true,
+	"DELETE /v1/sandbox-tools/{name}":               true,
+	"GET /v1/sandbox-tools/{name}/versions/{n}":     true,
+	"DELETE /v1/sandbox-tools/{name}/versions/{n}":  true,
+	"PUT /v1/sandbox-tools/{name}/price":            true,
+	"POST /v1/sandbox-tools/{name}/calls":           true,
+	"GET /v1/sandbox-tools/{name}/calls/{id}":       true,
+	"POST /v1/sandbox-tools/{name}/grants":          true,
+	"GET /v1/sandbox-tools/{name}/grants":           true,
+	"DELETE /v1/sandbox-tools/{name}/grants/{id}":   true,
+	"GET /v1/sandbox-tool-statements":               true,
+	"POST /v1/sandbox-tool-statements/finalize":     true,
+	"GET /v1/sandbox-tool-statements/{id}":          true,
+	"POST /v1/sandbox-tool-statements/{id}/invoice": true,
 	// ADR-20261027090013 §12 amendment 2026-12-17: beta SDK package files.
 	"GET /v1/sandbox-sdk":                                    true,
 	"GET /v1/sandbox-sdk/{file}":                             true,
@@ -2137,6 +2155,9 @@ func strconvUnescape(s string) (string, error) {
 // previewFieldExclude lists preview fields of public DTOs that stay out of
 // the spec until launch, by schema and JSON name.
 var previewFieldExclude = map[string]map[string]bool{
+	// ADR-20261220191127 §4: private marks owner-only reasons, which the
+	// tenant's own health route (the public schema) never returns.
+	"CustomerHealthReason": {"private": true},
 	// ADR-20261027090010 §9 and ADR-20261206154100: agent and sandbox
 	// stages are previews behind the agents capability. Sandbox pipelines
 	// additionally require an opt-in on apid and schedd.
@@ -3228,6 +3249,19 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 			}
 			dtos[schemaName] = found[goName]
 		}
+	}
+
+	// ADR-20261220191127: a tenant's own health score. The file's other
+	// types back internal routes and events, not public schemas.
+	healthDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "customer_health.go")})
+	if err != nil {
+		t.Fatalf("scan customer health DTOs: %v", err)
+	}
+	for _, name := range []string{"CustomerHealthReason", "PlatformTenantSelfHealthResponse"} {
+		if healthDTOs[name] == nil {
+			t.Fatalf("missing customer health DTO %s", name)
+		}
+		dtos[name] = healthDTOs[name]
 	}
 
 	var missingInSpec []string

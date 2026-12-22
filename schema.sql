@@ -21961,17 +21961,21 @@ END $$;
 CREATE FUNCTION public.guard_org_apps() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog'
-    AS $$
+    AS $_$
+DECLARE has_apps boolean;
 BEGIN
     IF (NEW.deleted_pending OR NEW.status = 'deleted_pending')
-       AND NOT (OLD.deleted_pending OR OLD.status = 'deleted_pending')
-       AND EXISTS (SELECT 1 FROM public.apps a
-                    WHERE a.org_id = NEW.id AND a.status <> 'deleted' AND NOT a.sandbox_template) THEN
-        RAISE EXCEPTION 'organization has apps' USING ERRCODE = '23514', CONSTRAINT = 'org_has_apps';
+       AND NOT (OLD.deleted_pending OR OLD.status = 'deleted_pending') THEN
+        EXECUTE format($q$SELECT EXISTS (SELECT 1 FROM %I.apps a
+                    WHERE a.org_id = $1 AND a.status <> 'deleted' AND NOT a.sandbox_template)$q$, TG_TABLE_SCHEMA)
+          INTO has_apps USING NEW.id;
+        IF has_apps THEN
+            RAISE EXCEPTION 'organization has apps' USING ERRCODE = '23514', CONSTRAINT = 'org_has_apps';
+        END IF;
     END IF;
     RETURN NEW;
 END;
-$$;
+$_$;
 
 
 --
@@ -28543,7 +28547,7 @@ CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS bool
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
                             'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai',
-                            'gregale.analytics', 'gregale.secrets') $$;
+                            'gregale.analytics', 'gregale.secrets', 'gregale.customers') $$;
 
 
 --
@@ -33615,7 +33619,7 @@ $_$;
 CREATE FUNCTION public.refuse_app_in_deleted_org() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog'
-    AS $$
+    AS $_$
 DECLARE closed boolean;
 BEGIN
     IF NEW.org_id IS NULL OR NEW.status = 'deleted'
@@ -33623,14 +33627,15 @@ BEGIN
            AND OLD.status <> 'deleted') THEN
         RETURN NEW;
     END IF;
-    SELECT o.deleted_pending OR o.status = 'deleted_pending' INTO closed
-      FROM public.orgs o WHERE o.id = NEW.org_id FOR SHARE;
+    EXECUTE format($q$SELECT o.deleted_pending OR o.status = 'deleted_pending'
+      FROM %I.orgs o WHERE o.id = $1 FOR SHARE$q$, TG_TABLE_SCHEMA)
+      INTO closed USING NEW.org_id;
     IF closed THEN
         RAISE EXCEPTION 'organization is deleted' USING ERRCODE = '23514', CONSTRAINT = 'app_org_deleted';
     END IF;
     RETURN NEW;
 END;
-$$;
+$_$;
 
 
 --
@@ -67933,7 +67938,7 @@ CREATE TABLE public.platform_tenant_access_tokens (
     CONSTRAINT platform_tenant_access_tokens_credhash_chk CHECK ((octet_length(token_hash) = ANY (ARRAY[32, 33]))),
     CONSTRAINT platform_tenant_access_tokens_name_check CHECK (((length(name) >= 1) AND (length(name) <= 64))),
     CONSTRAINT platform_tenant_access_tokens_prefix_check CHECK ((prefix ~ '^fp_tenant_[0-9a-f]{8}$'::text)),
-    CONSTRAINT platform_tenant_access_tokens_scopes_v2_chk CHECK (((cardinality(scopes) > 0) AND (scopes <@ ARRAY['platform_tenant:usage:read'::text, 'platform_tenant:statements:read'::text, 'platform_tenant:activation:read'::text, 'platform_tenant:hostnames:manage'::text, 'platform_tenant:credentials:read'::text, 'platform_tenant:credentials:manage'::text, 'platform_tenant:consumers:manage'::text, 'platform_tenant:invocations:read'::text, 'platform_tenant:invocations:manage'::text, 'platform_tenant:operations:read'::text, 'platform_tenant:operations:manage'::text, 'platform_tenant:events:read'::text, 'platform_tenant:events:manage'::text, 'platform_tenant:stored_workflows:read'::text, 'platform_tenant:stored_workflows:manage'::text, 'platform_tenant:plan:read'::text, 'platform_tenant:plan:manage'::text])))
+    CONSTRAINT platform_tenant_access_tokens_scopes_v3_chk CHECK (((cardinality(scopes) > 0) AND (scopes <@ ARRAY['platform_tenant:usage:read'::text, 'platform_tenant:statements:read'::text, 'platform_tenant:activation:read'::text, 'platform_tenant:hostnames:manage'::text, 'platform_tenant:credentials:read'::text, 'platform_tenant:credentials:manage'::text, 'platform_tenant:consumers:manage'::text, 'platform_tenant:invocations:read'::text, 'platform_tenant:invocations:manage'::text, 'platform_tenant:operations:read'::text, 'platform_tenant:operations:manage'::text, 'platform_tenant:events:read'::text, 'platform_tenant:events:manage'::text, 'platform_tenant:stored_workflows:read'::text, 'platform_tenant:stored_workflows:manage'::text, 'platform_tenant:plan:read'::text, 'platform_tenant:plan:manage'::text, 'platform_tenant:health:read'::text])))
 );
 
 
@@ -68062,6 +68067,48 @@ CREATE TABLE public.platform_tenant_credit_grants (
 --
 
 COMMENT ON TABLE public.platform_tenant_credit_grants IS 'Prepaid credit granted to a platform tenant; finalized tenant statements draw it down oldest-expiring first (ADR-20261019100331).';
+
+
+--
+-- Name: platform_tenant_health; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_health (
+    tenant_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    score integer NOT NULL,
+    band text NOT NULL,
+    reasons jsonb DEFAULT '[]'::jsonb NOT NULL,
+    tenant_score integer NOT NULL,
+    tenant_band text NOT NULL,
+    tenant_reasons jsonb DEFAULT '[]'::jsonb NOT NULL,
+    computed_at timestamp with time zone NOT NULL,
+    band_event_day date,
+    drop_event_day date,
+    published_band text,
+    CONSTRAINT platform_tenant_health_band_chk CHECK ((band = ANY (ARRAY['healthy'::text, 'at_risk'::text, 'critical'::text, 'unknown'::text]))),
+    CONSTRAINT platform_tenant_health_published_band_chk CHECK ((published_band = ANY (ARRAY['healthy'::text, 'at_risk'::text, 'critical'::text]))),
+    CONSTRAINT platform_tenant_health_reasons_chk CHECK ((jsonb_typeof(reasons) = 'array'::text)),
+    CONSTRAINT platform_tenant_health_score_chk CHECK (((score >= 0) AND (score <= 100))),
+    CONSTRAINT platform_tenant_health_tenant_band_chk CHECK ((tenant_band = ANY (ARRAY['healthy'::text, 'at_risk'::text, 'critical'::text, 'unknown'::text]))),
+    CONSTRAINT platform_tenant_health_tenant_reasons_chk CHECK ((jsonb_typeof(tenant_reasons) = 'array'::text)),
+    CONSTRAINT platform_tenant_health_tenant_score_chk CHECK (((tenant_score >= 0) AND (tenant_score <= 100)))
+);
+
+
+--
+-- Name: platform_tenant_health_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_health_days (
+    tenant_id uuid NOT NULL,
+    day date NOT NULL,
+    account_id uuid NOT NULL,
+    score integer NOT NULL,
+    band text NOT NULL,
+    CONSTRAINT platform_tenant_health_days_band_chk CHECK ((band = ANY (ARRAY['healthy'::text, 'at_risk'::text, 'critical'::text, 'unknown'::text]))),
+    CONSTRAINT platform_tenant_health_days_score_chk CHECK (((score >= 0) AND (score <= 100)))
+);
 
 
 --
@@ -77339,6 +77386,7 @@ CREATE TABLE public.sandbox_checkpoints (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     ready_at timestamp with time zone,
     deleted_at timestamp with time zone,
+    tool_version_id uuid,
     CONSTRAINT sandbox_checkpoints_check CHECK (((state <> 'failed'::text) OR (outcome_code IS NOT NULL))),
     CONSTRAINT sandbox_checkpoints_check1 CHECK (((state <> 'ready'::text) OR ((capture_id IS NOT NULL) AND (ready_at IS NOT NULL)))),
     CONSTRAINT sandbox_checkpoints_kind_check CHECK ((kind = ANY (ARRAY['ephemeral'::text, 'persistent'::text]))),
@@ -77357,6 +77405,13 @@ CREATE TABLE public.sandbox_checkpoints (
 --
 
 COMMENT ON TABLE public.sandbox_checkpoints IS 'ADR-20261209094558 §1: a running session captured (memory and disk) for many sessions to start from, until deleted.';
+
+
+--
+-- Name: COLUMN sandbox_checkpoints.tool_version_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_checkpoints.tool_version_id IS 'ADR-20261218142233 §4: the tool version that owns this checkpoint; NULL for the account''s own.';
 
 
 --
@@ -78010,6 +78065,37 @@ COMMENT ON COLUMN public.sandbox_ports.tcp_public_port IS 'ADR-20261027090013 it
 
 
 --
+-- Name: sandbox_registry_credential_seal_audit; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_registry_credential_seal_audit (
+    id bigint NOT NULL,
+    account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    registry text NOT NULL,
+    credential_set uuid NOT NULL,
+    created_by text NOT NULL,
+    sealed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_registry_credential_seal_audit_created_by_check CHECK ((created_by ~ '^(key|account):[0-9A-Za-z_-]{1,64}$'::text)),
+    CONSTRAINT sandbox_registry_credential_seal_audit_registry_check CHECK (((length(registry) >= 1) AND (length(registry) <= 255)))
+);
+
+
+--
+-- Name: sandbox_registry_credential_seal_audit_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_registry_credential_seal_audit ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_registry_credential_seal_audit_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: sandbox_running_billing_notices; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -78335,6 +78421,9 @@ CREATE TABLE public.sandbox_sessions (
     created_by_run_token_id uuid,
     network_ipv6 boolean DEFAULT false NOT NULL,
     static_egress text,
+    checkpoint_disk_only boolean DEFAULT false NOT NULL,
+    checkpoint_disk_only_booted boolean DEFAULT false NOT NULL,
+    browser_payment_frames boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -78544,6 +78633,20 @@ COMMENT ON COLUMN public.sandbox_sessions.static_egress IS 'ADR-20261220090000 s
 
 
 --
+-- Name: COLUMN sandbox_sessions.checkpoint_disk_only; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.checkpoint_disk_only IS 'ADR-20261218142233 §5: this session from a checkpoint boots its captured disk without its memory.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.checkpoint_disk_only_booted; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.checkpoint_disk_only_booted IS 'ADR-20261218142233 §5: an agentd that checks disk-only starts saw this session boot its disk only; an older one never sets it.';
+
+
+--
 -- Name: sandbox_storage_billing_periods; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -78651,6 +78754,226 @@ CREATE TABLE public.sandbox_templates (
 --
 
 COMMENT ON TABLE public.sandbox_templates IS 'ADR-20261027090013: named sandbox templates; each owns one apps row with sandbox_template = true that builds its image.';
+
+
+--
+-- Name: sandbox_tool_calls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_tool_calls (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    tool_id uuid NOT NULL,
+    version_id uuid NOT NULL,
+    caller_account_id uuid NOT NULL,
+    grant_id uuid,
+    price_millicents bigint DEFAULT 0 NOT NULL,
+    idempotency_key text,
+    state text DEFAULT 'queued'::text NOT NULL,
+    input jsonb NOT NULL,
+    progress jsonb DEFAULT '{}'::jsonb NOT NULL,
+    output jsonb,
+    files jsonb,
+    exit_code integer,
+    stderr_tail text,
+    error_code text,
+    error_message text,
+    lease_token text,
+    lease_until timestamp with time zone,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    CONSTRAINT sandbox_tool_calls_check CHECK (((grant_id IS NOT NULL) OR (price_millicents = 0))),
+    CONSTRAINT sandbox_tool_calls_check1 CHECK (((state <> 'failed'::text) OR (error_code IS NOT NULL))),
+    CONSTRAINT sandbox_tool_calls_check2 CHECK (((state <> 'succeeded'::text) OR (output IS NOT NULL))),
+    CONSTRAINT sandbox_tool_calls_check3 CHECK (((state = ANY (ARRAY['succeeded'::text, 'failed'::text])) = (finished_at IS NOT NULL))),
+    CONSTRAINT sandbox_tool_calls_error_code_check CHECK (((error_code IS NULL) OR ((char_length(error_code) >= 1) AND (char_length(error_code) <= 64)))),
+    CONSTRAINT sandbox_tool_calls_error_message_check CHECK (((error_message IS NULL) OR (char_length(error_message) <= 4096))),
+    CONSTRAINT sandbox_tool_calls_idempotency_key_check CHECK (((idempotency_key IS NULL) OR ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255)))),
+    CONSTRAINT sandbox_tool_calls_price_millicents_check CHECK ((price_millicents >= 0)),
+    CONSTRAINT sandbox_tool_calls_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text]))),
+    CONSTRAINT sandbox_tool_calls_stderr_tail_check CHECK (((stderr_tail IS NULL) OR (octet_length(stderr_tail) <= 4096)))
+);
+
+
+--
+-- Name: TABLE sandbox_tool_calls; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_tool_calls IS 'ADR-20261218142233 §6: one call of a ready tool version, run in a session from its ready checkpoint.';
+
+
+--
+-- Name: sandbox_tool_charges; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_tool_charges (
+    account_id uuid NOT NULL,
+    grantee_kind text NOT NULL,
+    grantee_id uuid NOT NULL,
+    period_start timestamp with time zone NOT NULL,
+    tool_name text NOT NULL,
+    version_n integer NOT NULL,
+    price_millicents bigint NOT NULL,
+    calls bigint NOT NULL,
+    grantee_label text NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_tool_charges_calls_check CHECK ((calls > 0)),
+    CONSTRAINT sandbox_tool_charges_grantee_kind_check CHECK ((grantee_kind = ANY (ARRAY['account'::text, 'org'::text]))),
+    CONSTRAINT sandbox_tool_charges_grantee_label_check CHECK (((char_length(grantee_label) >= 1) AND (char_length(grantee_label) <= 320))),
+    CONSTRAINT sandbox_tool_charges_period_start_check CHECK ((period_start = (date_trunc('month'::text, (period_start AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text))),
+    CONSTRAINT sandbox_tool_charges_price_millicents_check CHECK ((price_millicents > 0)),
+    CONSTRAINT sandbox_tool_charges_tool_name_check CHECK ((tool_name ~ '^[a-z][a-z0-9_-]{0,62}$'::text)),
+    CONSTRAINT sandbox_tool_charges_version_n_check CHECK ((version_n > 0))
+);
+
+
+--
+-- Name: TABLE sandbox_tool_charges; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_tool_charges IS 'ADR-20261218142233 §9: priced succeeded grantee calls, counted per owner, grantee, month, tool version and price.';
+
+
+--
+-- Name: sandbox_tool_grants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_tool_grants (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tool_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    grantee_kind text NOT NULL,
+    grantee_id uuid NOT NULL,
+    grantee_label text NOT NULL,
+    min_version integer DEFAULT 1 NOT NULL,
+    max_version integer,
+    calls_per_day integer NOT NULL,
+    price_millicents bigint,
+    expires_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    revoked_at timestamp with time zone,
+    CONSTRAINT sandbox_tool_grants_calls_per_day_check CHECK ((calls_per_day > 0)),
+    CONSTRAINT sandbox_tool_grants_check CHECK (((max_version IS NULL) OR (max_version >= min_version))),
+    CONSTRAINT sandbox_tool_grants_grantee_kind_check CHECK ((grantee_kind = ANY (ARRAY['account'::text, 'org'::text]))),
+    CONSTRAINT sandbox_tool_grants_grantee_label_check CHECK (((char_length(grantee_label) >= 1) AND (char_length(grantee_label) <= 320))),
+    CONSTRAINT sandbox_tool_grants_min_version_check CHECK ((min_version > 0)),
+    CONSTRAINT sandbox_tool_grants_price_millicents_check CHECK (((price_millicents IS NULL) OR (price_millicents >= 0)))
+);
+
+
+--
+-- Name: TABLE sandbox_tool_grants; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_tool_grants IS 'ADR-20261218142233 §7: an owner''s grant of one tool to another account or an org, with a version range, a daily call cap and an expiry.';
+
+
+--
+-- Name: sandbox_tool_statements; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_tool_statements (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    grantee_kind text NOT NULL,
+    grantee_id uuid NOT NULL,
+    grantee_label text NOT NULL,
+    period_start timestamp with time zone NOT NULL,
+    currency text DEFAULT 'usd'::text NOT NULL,
+    lines jsonb NOT NULL,
+    total_millicents bigint NOT NULL,
+    handoff_invoice_id text,
+    finalized_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_tool_statements_currency_check CHECK ((currency = 'usd'::text)),
+    CONSTRAINT sandbox_tool_statements_grantee_kind_check CHECK ((grantee_kind = ANY (ARRAY['account'::text, 'org'::text]))),
+    CONSTRAINT sandbox_tool_statements_grantee_label_check CHECK (((char_length(grantee_label) >= 1) AND (char_length(grantee_label) <= 320))),
+    CONSTRAINT sandbox_tool_statements_handoff_invoice_id_check CHECK (((handoff_invoice_id IS NULL) OR ((char_length(handoff_invoice_id) >= 1) AND (char_length(handoff_invoice_id) <= 255)))),
+    CONSTRAINT sandbox_tool_statements_lines_check CHECK ((jsonb_typeof(lines) = 'array'::text)),
+    CONSTRAINT sandbox_tool_statements_period_start_check CHECK ((period_start = (date_trunc('month'::text, (period_start AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text))),
+    CONSTRAINT sandbox_tool_statements_total_millicents_check CHECK ((total_millicents > 0))
+);
+
+
+--
+-- Name: TABLE sandbox_tool_statements; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_tool_statements IS 'ADR-20261218142233 §9: one grantee''s charges of one closed month, frozen at finalize and exported to the owner''s provider.';
+
+
+--
+-- Name: sandbox_tool_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_tool_versions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tool_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    n integer NOT NULL,
+    state text DEFAULT 'publishing'::text NOT NULL,
+    step text DEFAULT 'source_checkpoint'::text NOT NULL,
+    source_session_id uuid NOT NULL,
+    command text[] NOT NULL,
+    description text NOT NULL,
+    input_schema jsonb NOT NULL,
+    output_schema jsonb,
+    examples jsonb NOT NULL,
+    timeout_sec integer NOT NULL,
+    price_millicents bigint DEFAULT 0 NOT NULL,
+    progress jsonb DEFAULT '{}'::jsonb NOT NULL,
+    error_code text,
+    error_message text,
+    lease_token text,
+    lease_until timestamp with time zone,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    ready_at timestamp with time zone,
+    deleted_at timestamp with time zone,
+    CONSTRAINT sandbox_tool_versions_check CHECK (((state <> 'failed'::text) OR (error_code IS NOT NULL))),
+    CONSTRAINT sandbox_tool_versions_check1 CHECK (((state <> 'ready'::text) OR (ready_at IS NOT NULL))),
+    CONSTRAINT sandbox_tool_versions_command_check CHECK (((cardinality(command) >= 1) AND (cardinality(command) <= 64))),
+    CONSTRAINT sandbox_tool_versions_description_check CHECK (((char_length(description) >= 1) AND (char_length(description) <= 4096))),
+    CONSTRAINT sandbox_tool_versions_error_code_check CHECK (((error_code IS NULL) OR ((char_length(error_code) >= 1) AND (char_length(error_code) <= 64)))),
+    CONSTRAINT sandbox_tool_versions_error_message_check CHECK (((error_message IS NULL) OR (char_length(error_message) <= 4096))),
+    CONSTRAINT sandbox_tool_versions_n_check CHECK ((n > 0)),
+    CONSTRAINT sandbox_tool_versions_price_millicents_check CHECK ((price_millicents >= 0)),
+    CONSTRAINT sandbox_tool_versions_state_check CHECK ((state = ANY (ARRAY['publishing'::text, 'ready'::text, 'failed'::text]))),
+    CONSTRAINT sandbox_tool_versions_step_check CHECK ((step = ANY (ARRAY['source_checkpoint'::text, 'clean_boot'::text, 'ready_checkpoint'::text, 'examples'::text, 'cleanup'::text, 'done'::text]))),
+    CONSTRAINT sandbox_tool_versions_timeout_sec_check CHECK ((timeout_sec > 0))
+);
+
+
+--
+-- Name: TABLE sandbox_tool_versions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_tool_versions IS 'ADR-20261218142233 §1, §4: one immutable tool version and its publish pipeline.';
+
+
+--
+-- Name: sandbox_tools; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_tools (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
+    CONSTRAINT sandbox_tools_name_check CHECK ((name ~ '^[a-z][a-z0-9_-]{0,62}$'::text))
+);
+
+
+--
+-- Name: TABLE sandbox_tools; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_tools IS 'ADR-20261218142233 §1: an account-owned tool name whose versions are frozen sandbox sessions.';
 
 
 --
@@ -79606,6 +79929,7 @@ CREATE TABLE public.secret_syncs (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     secret_group_id uuid,
+    failure_notified_at timestamp with time zone,
     CONSTRAINT secret_syncs_applied_digest_shape CHECK (((applied_digest = ''::text) OR (applied_digest ~ '^[0-9a-f]{64}$'::text))),
     CONSTRAINT secret_syncs_failing_since_status CHECK (((status = 'failing'::text) = (failing_since IS NOT NULL))),
     CONSTRAINT secret_syncs_interval_range CHECK (((interval_seconds >= 300) AND (interval_seconds <= 3600))),
@@ -81562,7 +81886,7 @@ CREATE TABLE public.usage_statement_invoice_exports (
     CONSTRAINT usage_statement_invoice_exports_payment_status_chk CHECK (((payment_status IS NULL) OR (payment_status = ANY (ARRAY['draft'::text, 'open'::text, 'paid'::text, 'void'::text, 'uncollectible'::text, 'deleted'::text])))),
     CONSTRAINT usage_statement_invoice_exports_provider_chk CHECK ((provider = ANY (ARRAY['stripe'::text, 'paddle'::text, 'lago'::text]))),
     CONSTRAINT usage_statement_invoice_exports_rejected_chk CHECK (((rejected_at IS NULL) OR (provider_invoice_id IS NULL))),
-    CONSTRAINT usage_statement_invoice_exports_source_chk CHECK ((source_kind = ANY (ARRAY['app_consumer'::text, 'platform_tenant'::text, 'product_control'::text]))),
+    CONSTRAINT usage_statement_invoice_exports_source_chk CHECK ((source_kind = ANY (ARRAY['app_consumer'::text, 'platform_tenant'::text, 'product_control'::text, 'sandbox_tool'::text]))),
     CONSTRAINT usage_statement_invoice_exports_status_chk CHECK ((status = ANY (ARRAY['creating'::text, 'completed'::text])))
 );
 
@@ -95109,6 +95433,22 @@ ALTER TABLE ONLY public.platform_tenant_credit_grants
 
 
 --
+-- Name: platform_tenant_health_days platform_tenant_health_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_health_days
+    ADD CONSTRAINT platform_tenant_health_days_pkey PRIMARY KEY (tenant_id, day);
+
+
+--
+-- Name: platform_tenant_health platform_tenant_health_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_health
+    ADD CONSTRAINT platform_tenant_health_pkey PRIMARY KEY (tenant_id);
+
+
+--
 -- Name: platform_tenant_hostname_policies platform_tenant_hostname_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99533,6 +99873,14 @@ ALTER TABLE public.sandbox_ports
 
 
 --
+-- Name: sandbox_registry_credential_seal_audit sandbox_registry_credential_seal_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_registry_credential_seal_audit
+    ADD CONSTRAINT sandbox_registry_credential_seal_audit_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_running_billing_notices sandbox_running_billing_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99746,6 +100094,54 @@ ALTER TABLE ONLY public.sandbox_templates
 
 ALTER TABLE ONLY public.sandbox_templates
     ADD CONSTRAINT sandbox_templates_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_tool_calls sandbox_tool_calls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_calls
+    ADD CONSTRAINT sandbox_tool_calls_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_tool_charges sandbox_tool_charges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_charges
+    ADD CONSTRAINT sandbox_tool_charges_pkey PRIMARY KEY (account_id, period_start, grantee_kind, grantee_id, tool_name, version_n, price_millicents);
+
+
+--
+-- Name: sandbox_tool_grants sandbox_tool_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_grants
+    ADD CONSTRAINT sandbox_tool_grants_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_tool_statements sandbox_tool_statements_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_statements
+    ADD CONSTRAINT sandbox_tool_statements_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_tool_versions sandbox_tool_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_versions
+    ADD CONSTRAINT sandbox_tool_versions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_tools sandbox_tools_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tools
+    ADD CONSTRAINT sandbox_tools_pkey PRIMARY KEY (id);
 
 
 --
@@ -112335,6 +112731,34 @@ CREATE INDEX platform_tenant_credit_grants_tenant_idx ON public.platform_tenant_
 
 
 --
+-- Name: platform_tenant_health_account_computed_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_health_account_computed_idx ON public.platform_tenant_health USING btree (account_id, computed_at);
+
+
+--
+-- Name: platform_tenant_health_account_score_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_health_account_score_idx ON public.platform_tenant_health USING btree (account_id, score, tenant_id);
+
+
+--
+-- Name: platform_tenant_health_days_account_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_health_days_account_day_idx ON public.platform_tenant_health_days USING btree (account_id, day);
+
+
+--
+-- Name: platform_tenant_health_days_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_health_days_day_idx ON public.platform_tenant_health_days USING btree (day);
+
+
+--
 -- Name: platform_tenant_meter_usage_minutes_read_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -115303,6 +115727,13 @@ CREATE INDEX sandbox_checkpoints_source ON public.sandbox_checkpoints USING btre
 
 
 --
+-- Name: sandbox_checkpoints_tool_version; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_checkpoints_tool_version ON public.sandbox_checkpoints USING btree (tool_version_id) WHERE (tool_version_id IS NOT NULL);
+
+
+--
 -- Name: sandbox_cli_apps_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -115457,6 +115888,13 @@ CREATE UNIQUE INDEX sandbox_ports_tcp_public_port_uniq ON public.sandbox_ports U
 
 
 --
+-- Name: sandbox_registry_credential_seal_audit_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_registry_credential_seal_audit_account_idx ON public.sandbox_registry_credential_seal_audit USING btree (account_id, sealed_at);
+
+
+--
 -- Name: sandbox_session_captures_consumed; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -115510,6 +115948,13 @@ CREATE INDEX sandbox_sessions_account_created_idx ON public.sandbox_sessions USI
 --
 
 CREATE INDEX sandbox_sessions_browser_profile_idx ON public.sandbox_sessions USING btree (browser_profile_id) WHERE (browser_profile_id IS NOT NULL);
+
+
+--
+-- Name: sandbox_sessions_checkpoint_recent; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sessions_checkpoint_recent ON public.sandbox_sessions USING btree (checkpoint_id, created_at DESC) WHERE ((checkpoint_id IS NOT NULL) AND (node_id IS NOT NULL));
 
 
 --
@@ -115580,6 +116025,83 @@ CREATE INDEX sandbox_sessions_queue_idx ON public.sandbox_sessions USING btree (
 --
 
 CREATE INDEX sandbox_storage_billing_progress_account_period_idx ON public.sandbox_storage_billing_progress USING btree (account_id, period_start);
+
+
+--
+-- Name: sandbox_tool_calls_finished; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_tool_calls_finished ON public.sandbox_tool_calls USING btree (finished_at) WHERE (finished_at IS NOT NULL);
+
+
+--
+-- Name: sandbox_tool_calls_grant; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_tool_calls_grant ON public.sandbox_tool_calls USING btree (grant_id, created_at) WHERE (grant_id IS NOT NULL);
+
+
+--
+-- Name: sandbox_tool_calls_idempotency; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_tool_calls_idempotency ON public.sandbox_tool_calls USING btree (caller_account_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
+
+
+--
+-- Name: sandbox_tool_calls_tool; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_tool_calls_tool ON public.sandbox_tool_calls USING btree (tool_id, created_at DESC);
+
+
+--
+-- Name: sandbox_tool_calls_work; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_tool_calls_work ON public.sandbox_tool_calls USING btree (next_at) WHERE (state = ANY (ARRAY['queued'::text, 'running'::text]));
+
+
+--
+-- Name: sandbox_tool_grants_grantee; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_tool_grants_grantee ON public.sandbox_tool_grants USING btree (tool_id, grantee_kind, grantee_id) WHERE (revoked_at IS NULL);
+
+
+--
+-- Name: sandbox_tool_grants_lookup; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_tool_grants_lookup ON public.sandbox_tool_grants USING btree (grantee_id) WHERE (revoked_at IS NULL);
+
+
+--
+-- Name: sandbox_tool_statements_period; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_tool_statements_period ON public.sandbox_tool_statements USING btree (account_id, period_start, grantee_kind, grantee_id);
+
+
+--
+-- Name: sandbox_tool_versions_n; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_tool_versions_n ON public.sandbox_tool_versions USING btree (tool_id, n);
+
+
+--
+-- Name: sandbox_tool_versions_work; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_tool_versions_work ON public.sandbox_tool_versions USING btree (next_at) WHERE (step <> 'done'::text);
+
+
+--
+-- Name: sandbox_tools_name; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_tools_name ON public.sandbox_tools USING btree (account_id, name) WHERE (deleted_at IS NULL);
 
 
 --
@@ -141128,6 +141650,38 @@ ALTER TABLE ONLY public.platform_tenant_credit_grants
 
 
 --
+-- Name: platform_tenant_health platform_tenant_health_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_health
+    ADD CONSTRAINT platform_tenant_health_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_health_days platform_tenant_health_days_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_health_days
+    ADD CONSTRAINT platform_tenant_health_days_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_health_days platform_tenant_health_days_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_health_days
+    ADD CONSTRAINT platform_tenant_health_days_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_health platform_tenant_health_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_health
+    ADD CONSTRAINT platform_tenant_health_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: platform_tenant_hostname_policies platform_tenant_hostname_policies_account_id_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -146965,6 +147519,94 @@ ALTER TABLE ONLY public.sandbox_templates
 
 ALTER TABLE ONLY public.sandbox_templates
     ADD CONSTRAINT sandbox_templates_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tool_calls sandbox_tool_calls_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_calls
+    ADD CONSTRAINT sandbox_tool_calls_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tool_calls sandbox_tool_calls_caller_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_calls
+    ADD CONSTRAINT sandbox_tool_calls_caller_account_id_fkey FOREIGN KEY (caller_account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tool_calls sandbox_tool_calls_tool_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_calls
+    ADD CONSTRAINT sandbox_tool_calls_tool_id_fkey FOREIGN KEY (tool_id) REFERENCES public.sandbox_tools(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tool_calls sandbox_tool_calls_version_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_calls
+    ADD CONSTRAINT sandbox_tool_calls_version_id_fkey FOREIGN KEY (version_id) REFERENCES public.sandbox_tool_versions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tool_charges sandbox_tool_charges_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_charges
+    ADD CONSTRAINT sandbox_tool_charges_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tool_grants sandbox_tool_grants_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_grants
+    ADD CONSTRAINT sandbox_tool_grants_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tool_grants sandbox_tool_grants_tool_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_grants
+    ADD CONSTRAINT sandbox_tool_grants_tool_id_fkey FOREIGN KEY (tool_id) REFERENCES public.sandbox_tools(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tool_statements sandbox_tool_statements_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_statements
+    ADD CONSTRAINT sandbox_tool_statements_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tool_versions sandbox_tool_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_versions
+    ADD CONSTRAINT sandbox_tool_versions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tool_versions sandbox_tool_versions_tool_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_versions
+    ADD CONSTRAINT sandbox_tool_versions_tool_id_fkey FOREIGN KEY (tool_id) REFERENCES public.sandbox_tools(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tools sandbox_tools_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tools
+    ADD CONSTRAINT sandbox_tools_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

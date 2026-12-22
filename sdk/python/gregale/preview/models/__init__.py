@@ -1554,6 +1554,8 @@ from .custom_metric_series_response_range import CustomMetricSeriesResponseRange
 from .custom_metric_series_value import CustomMetricSeriesValue
 from .custom_metric_series_value_labels import CustomMetricSeriesValueLabels
 from .custom_stage import CustomStage
+from .customer_health_reason import CustomerHealthReason
+from .customer_health_reason_code import CustomerHealthReasonCode
 from .daily_usage_list_response import DailyUsageListResponse
 from .daily_usage_point import DailyUsagePoint
 from .daily_usage_response import DailyUsageResponse
@@ -6102,6 +6104,8 @@ from .platform_tenant_self_consumer_revocation_response import PlatformTenantSel
 from .platform_tenant_self_consumers_response import PlatformTenantSelfConsumersResponse
 from .platform_tenant_self_deployment_response import PlatformTenantSelfDeploymentResponse
 from .platform_tenant_self_deployment_response_status import PlatformTenantSelfDeploymentResponseStatus
+from .platform_tenant_self_health_response import PlatformTenantSelfHealthResponse
+from .platform_tenant_self_health_response_band import PlatformTenantSelfHealthResponseBand
 from .platform_tenant_self_hostname_response import PlatformTenantSelfHostnameResponse
 from .platform_tenant_self_hostname_response_action import PlatformTenantSelfHostnameResponseAction
 from .platform_tenant_self_plan import PlatformTenantSelfPlan
@@ -7338,6 +7342,9 @@ from .realtime_worker_heartbeat_request import RealtimeWorkerHeartbeatRequest
 from .rebind_environment_git_source_request import RebindEnvironmentGitSourceRequest
 from .rebind_environment_git_source_request_approval_policy import RebindEnvironmentGitSourceRequestApprovalPolicy
 from .receive_inbound_webhook_body import ReceiveInboundWebhookBody
+from .receive_secret_sync_webhook_body import ReceiveSecretSyncWebhookBody
+from .receive_secret_sync_webhook_response_202 import ReceiveSecretSyncWebhookResponse202
+from .receive_secret_sync_webhook_response_202_status import ReceiveSecretSyncWebhookResponse202Status
 from .reconcile_object_storage_compute_triggers_request import ReconcileObjectStorageComputeTriggersRequest
 from .record_dev_sync_request import RecordDevSyncRequest
 from .record_dev_sync_request_status import RecordDevSyncRequestStatus
@@ -8449,6 +8456,7 @@ from .secret_sync_response import SecretSyncResponse
 from .secret_sync_status import SecretSyncStatus
 from .secret_sync_target import SecretSyncTarget
 from .secret_sync_target_kind import SecretSyncTargetKind
+from .secret_sync_webhook import SecretSyncWebhook
 from .secret_syncs_response import SecretSyncsResponse
 from .security_activity_event import SecurityActivityEvent
 from .security_activity_response import SecurityActivityResponse
@@ -10966,6 +10974,8 @@ __all__ = (
     "CSRFTokenResponse",
     "CustomDomainHostsResponse",
     "CustomDomainResponse",
+    "CustomerHealthReason",
+    "CustomerHealthReasonCode",
     "CustomMetricListResponse",
     "CustomMetricRequest",
     "CustomMetricResponse",
@@ -15277,6 +15287,8 @@ __all__ = (
     "PlatformTenantSelfConsumersResponse",
     "PlatformTenantSelfDeploymentResponse",
     "PlatformTenantSelfDeploymentResponseStatus",
+    "PlatformTenantSelfHealthResponse",
+    "PlatformTenantSelfHealthResponseBand",
     "PlatformTenantSelfHostnameResponse",
     "PlatformTenantSelfHostnameResponseAction",
     "PlatformTenantSelfPlan",
@@ -16441,6 +16453,9 @@ __all__ = (
     "RebindEnvironmentGitSourceRequest",
     "RebindEnvironmentGitSourceRequestApprovalPolicy",
     "ReceiveInboundWebhookBody",
+    "ReceiveSecretSyncWebhookBody",
+    "ReceiveSecretSyncWebhookResponse202",
+    "ReceiveSecretSyncWebhookResponse202Status",
     "ReconcileObjectStorageComputeTriggersRequest",
     "RecordDevSyncRequest",
     "RecordDevSyncRequestStatus",
@@ -17505,6 +17520,7 @@ __all__ = (
     "SecretSyncStatus",
     "SecretSyncTarget",
     "SecretSyncTargetKind",
+    "SecretSyncWebhook",
     "SecurityActivityEvent",
     "SecurityActivityResponse",
     "SecurityQuarantineRecoveryRequest",
