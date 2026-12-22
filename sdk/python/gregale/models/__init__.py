@@ -1317,8 +1317,22 @@ from .event_subscription_spec_work_action import EventSubscriptionSpecWorkAction
 from .event_workflow_recovery_plan import EventWorkflowRecoveryPlan
 from .event_workflow_recovery_target import EventWorkflowRecoveryTarget
 from .execution_artifact_input import ExecutionArtifactInput
+from .execution_capabilities_response import ExecutionCapabilitiesResponse
+from .execution_capabilities_response_environment_runtimes_item import (
+    ExecutionCapabilitiesResponseEnvironmentRuntimesItem,
+)
+from .execution_capabilities_response_network_modes_item import ExecutionCapabilitiesResponseNetworkModesItem
+from .execution_capabilities_response_runtimes_item import ExecutionCapabilitiesResponseRuntimesItem
+from .execution_capabilities_response_unavailable_reasons_item import (
+    ExecutionCapabilitiesResponseUnavailableReasonsItem,
+)
+from .execution_capability_limits import ExecutionCapabilityLimits
+from .execution_class_capability import ExecutionClassCapability
+from .execution_class_capability_execution_class import ExecutionClassCapabilityExecutionClass
+from .execution_environment_limits import ExecutionEnvironmentLimits
 from .execution_file import ExecutionFile
 from .execution_file_input import ExecutionFileInput
+from .execution_file_limits import ExecutionFileLimits
 from .execution_finished_webhook_payload import ExecutionFinishedWebhookPayload
 from .execution_limit_request import ExecutionLimitRequest
 from .execution_limit_request_cpu_millicores import ExecutionLimitRequestCpuMillicores
@@ -1356,6 +1370,10 @@ from .execution_pipeline_step_progress import ExecutionPipelineStepProgress
 from .execution_pipeline_step_progress_reason import ExecutionPipelineStepProgressReason
 from .execution_pipeline_step_progress_state import ExecutionPipelineStepProgressState
 from .execution_pipeline_step_response import ExecutionPipelineStepResponse
+from .execution_profile_capability import ExecutionProfileCapability
+from .execution_profile_capability_packages import ExecutionProfileCapabilityPackages
+from .execution_profile_capability_profile import ExecutionProfileCapabilityProfile
+from .execution_profile_capability_runtimes_item import ExecutionProfileCapabilityRuntimesItem
 from .execution_retry_policy import ExecutionRetryPolicy
 from .execution_task_batch import ExecutionTaskBatch
 from .execution_task_batch_item import ExecutionTaskBatchItem
@@ -4107,6 +4125,7 @@ from .route_splits_response import RouteSplitsResponse
 from .run_budget_kind import RunBudgetKind
 from .run_budget_refusal import RunBudgetRefusal
 from .run_budget_refusal_metric import RunBudgetRefusalMetric
+from .run_control_capabilities import RunControlCapabilities
 from .run_managed_postgres_restore_drill_schedule_request import RunManagedPostgresRestoreDrillScheduleRequest
 from .run_project_saved_insight_format import RunProjectSavedInsightFormat
 from .run_secret_sync_request import RunSecretSyncRequest
@@ -6265,8 +6284,18 @@ __all__ = (
     "EventWorkflowRecoveryPlan",
     "EventWorkflowRecoveryTarget",
     "ExecutionArtifactInput",
+    "ExecutionCapabilitiesResponse",
+    "ExecutionCapabilitiesResponseEnvironmentRuntimesItem",
+    "ExecutionCapabilitiesResponseNetworkModesItem",
+    "ExecutionCapabilitiesResponseRuntimesItem",
+    "ExecutionCapabilitiesResponseUnavailableReasonsItem",
+    "ExecutionCapabilityLimits",
+    "ExecutionClassCapability",
+    "ExecutionClassCapabilityExecutionClass",
+    "ExecutionEnvironmentLimits",
     "ExecutionFile",
     "ExecutionFileInput",
+    "ExecutionFileLimits",
     "ExecutionFinishedWebhookPayload",
     "ExecutionLimitRequest",
     "ExecutionLimitRequestCpuMillicores",
@@ -6304,6 +6333,10 @@ __all__ = (
     "ExecutionPipelineStepProgressReason",
     "ExecutionPipelineStepProgressState",
     "ExecutionPipelineStepResponse",
+    "ExecutionProfileCapability",
+    "ExecutionProfileCapabilityPackages",
+    "ExecutionProfileCapabilityProfile",
+    "ExecutionProfileCapabilityRuntimesItem",
     "ExecutionRetryPolicy",
     "ExecutionTaskBatch",
     "ExecutionTaskBatchItem",
@@ -8855,6 +8888,7 @@ __all__ = (
     "RunBudgetKind",
     "RunBudgetRefusal",
     "RunBudgetRefusalMetric",
+    "RunControlCapabilities",
     "RunManagedPostgresRestoreDrillScheduleRequest",
     "RunProjectSavedInsightFormat",
     "RunSecretSyncRequest",

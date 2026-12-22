@@ -358,6 +358,7 @@ CREATE TABLE sandbox_sessions (
  viewport_mobile boolean,
  user_agent text,
  browser_capture_bodies boolean NOT NULL DEFAULT false,
+ browser_payment_frames boolean NOT NULL DEFAULT false,
  browser_dialogs text CHECK (browser_dialogs IS NULL OR browser_dialogs IN ('accept', 'dismiss', 'leave')),
  browser_request_rules jsonb,
  browser_request_rules_revision bigint NOT NULL DEFAULT 0,

@@ -227,3 +227,20 @@ test('DAPI026 invalidation cancels old probes and disqualifies old refresh reads
   assert.equal((await old).ready, false)
   assert.equal((await health.snapshot(() => ({}))).checks.refresh, 'active')
 })
+
+// Readiness says whether requests are batched (ADR-20261220183129); a
+// runtime started without the batching wiring says nothing.
+test('readiness reports engine batching when the runtime wires it', async t => {
+  const admin = http.createServer((req, res) => { res.writeHead(200); res.end() })
+  await new Promise(resolve => admin.listen(0, '127.0.0.1', resolve))
+  t.after(() => { admin.closeAllConnections(); admin.close() })
+  const base = { coordinatedRefresh: false, poolObservation: async () => ({ state: 'unknown' }) }
+  const without = await createHealth(base, admin.address().port, admin.address().port).snapshot(() => ({}))
+  assert.equal('engine_batching' in without, false)
+  let counts = { state: 'on', transactions: 0, background_ends: 0, background_end_errors: 0, passed_through: 0 }
+  const health = createHealth({ ...base, engineBatchingStatus: () => counts }, admin.address().port, admin.address().port)
+  assert.deepEqual((await health.snapshot(() => ({}))).engine_batching, counts)
+  counts = { state: 'direct', reason: 'unsupported_connection' }
+  health.invalidate()
+  assert.deepEqual((await health.snapshot(() => ({}))).engine_batching, counts)
+})

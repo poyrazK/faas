@@ -1286,6 +1286,7 @@ type SandboxSession struct {
 	ViewportMobile              pgtype.Bool
 	UserAgent                   pgtype.Text
 	BrowserCaptureBodies        bool
+	BrowserPaymentFrames        bool
 	BrowserDialogs              pgtype.Text
 	BrowserRequestRules         []byte
 	BrowserRequestRulesRevision int64
