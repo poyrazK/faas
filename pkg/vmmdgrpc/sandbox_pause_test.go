@@ -205,6 +205,10 @@ func TestRunSandboxRestoresOnlyItsAccountsSessionCapture(t *testing.T) {
 		{"its own capture", func(s *vmmdpb.RunSandboxStart) { s.Snapshot = snap(own) }, true, ""},
 		// adr: 20261122132055 §3 — a fork's guest learns its source.
 		{"a fork", func(s *vmmdpb.RunSandboxStart) { s.Snapshot, s.ForkedFrom = snap(own), "sbx-src" }, true, "sbx-src"},
+		// adr: 20261218142233 §5 — a tool version's clean boot takes the
+		// capture's disk, never its memory.
+		{"a disk-only fork", func(s *vmmdpb.RunSandboxStart) { s.Snapshot, s.ForkedFrom, s.DiskOnly = snap(own), "sbx-src", true }, true, "sbx-src"},
+		{"disk only without a capture", func(s *vmmdpb.RunSandboxStart) { s.SessionCapture, s.DiskOnly = false, true }, false, ""},
 		{"a fork of itself", func(s *vmmdpb.RunSandboxStart) { s.Snapshot, s.ForkedFrom = snap(own), "sbx-1" }, false, ""},
 		{"a bad fork source", func(s *vmmdpb.RunSandboxStart) { s.Snapshot, s.ForkedFrom = snap(own), "../x" }, false, ""},
 		{"a fork source without a capture", func(s *vmmdpb.RunSandboxStart) { s.SessionCapture, s.ForkedFrom = false, "sbx-src" }, false, ""},
@@ -241,7 +245,8 @@ func TestRunSandboxRestoresOnlyItsAccountsSessionCapture(t *testing.T) {
 			vmm.mu.Lock()
 			wake := vmm.woken[0]
 			vmm.mu.Unlock()
-			if !wake.SessionCapture || wake.Snapshot == nil || wake.Snapshot.StorageKey != own || wake.ForkedFrom != tc.forkedFrom {
+			if !wake.SessionCapture || wake.Snapshot == nil || wake.Snapshot.StorageKey != own || wake.ForkedFrom != tc.forkedFrom ||
+				wake.DiskOnly != start.GetStart().GetDiskOnly() {
 				t.Fatalf("wake = %+v", wake)
 			}
 		})

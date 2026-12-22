@@ -179,9 +179,9 @@ func (k *productKeysRun) customerSession(t *testing.T) {
 	}
 }
 
-// createKey makes a view_work key in the customer's workspace.
+// createKey makes a work:read key in the customer's workspace.
 func (k *productKeysRun) createKey(t *testing.T) {
-	body, _ := json.Marshal(map[string]any{"name": "journey", "permissions": []string{"view_work"}, "expires_in_days": 1})
+	body, _ := json.Marshal(map[string]any{"name": "journey", "permissions": []string{"work:read"}, "expires_in_days": 1})
 	k.keyID, k.secret = k.issued(t, "create key", send(http.MethodPost, k.customerURL("/keys"), k.portalHeaders(true), body))
 }
 

@@ -162,21 +162,33 @@ func (s *Service) customerKeys(w http.ResponseWriter, r *http.Request) (customer
 	return c, true
 }
 
-// customerKeyActor is the workspace member making the call, from the
-// product's Auth service.
+// customerKeyActor names the signed-in member for the key's record and
+// audit. It asks the Auth app's own user route: every Auth app serves it,
+// while the email-recipient route exists only where Product Control email is
+// on. Customer already verified this session's workspace and role; as that
+// route did, this one refuses a member who is anonymous or has not confirmed
+// an email address.
 func (s *Service) customerKeyActor(r *http.Request, c customerKeyContext) (string, error) {
 	cookie, err := r.Cookie(c.realm.cookieName("access"))
 	if err != nil {
 		return "", customerAuthFailure{http.StatusUnauthorized}
 	}
-	var self emailRecipient
-	if err = s.authCall(r.Context(), c.realm, http.MethodGet, "/authz/v1/orgs/"+c.id.OrganizationID+"/email-recipient", cookie.Value, nil, &self); err != nil {
+	var user struct {
+		ID               string `json:"id"`
+		Email            string `json:"email"`
+		EmailConfirmedAt string `json:"email_confirmed_at"`
+		IsAnonymous      bool   `json:"is_anonymous"`
+	}
+	if err = s.authCall(r.Context(), c.realm, http.MethodGet, "/auth/v1/user", cookie.Value, nil, &user); err != nil {
 		return "", err
 	}
-	if !emailSelfValid(self, c.id.OrganizationID, c.id.Access.Role) {
+	if !canonicalEmailID(user.ID) {
+		return "", customerAuthFailure{http.StatusServiceUnavailable}
+	}
+	if user.IsAnonymous || user.Email == "" || user.EmailConfirmedAt == "" {
 		return "", state.ErrProductAccess
 	}
-	return self.ActorID, nil
+	return user.ID, nil
 }
 
 func (s *Service) CustomerKeyList(w http.ResponseWriter, r *http.Request, acct state.Account) {
