@@ -169,8 +169,8 @@ On rc.417 one 512 MB instance served 146 reads a second to 32 closed-loop
 callers with batching (p50 193 ms from a Mac) and 55 without (p50 674 ms).
 Batching was not full at 32 callers, so its maximum is higher. The database
 transaction p50 was 16.9 ms against 63.8 ms, and batching held through two
-snapshot restores with no refused commit. Evidence:
-[load run](../ops/evidence/20261222-data-api-batching-load/README.md).
+snapshot restores with no refused commit (both measured by hand). Evidence:
+[load run and hand measurements](../ops/evidence/20261222-data-api-batching-load/README.md).
 
 ## Consequences
 

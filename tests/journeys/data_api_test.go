@@ -1,6 +1,8 @@
 package journeys
 
 import (
+	"bytes"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -131,13 +133,27 @@ func (j *dataAPIJourney) createAPI(t *testing.T) {
 		"--audience", "gregale-e2e", "--public-read", "api.journey_notes", "--migrations", dir)
 }
 
+// healthReport runs data-api health. The report is nil when the call failed
+// and printed only a problem, so a caller that polls can ask again.
+func (j *dataAPIJourney) healthReport(t *testing.T, args ...string) (cliResult, map[string]any) {
+	t.Helper()
+	res := j.tg.run(t, time.Minute, append([]string{"data-api", "health", j.app}, args...)...)
+	if len(bytes.TrimSpace(res.stdout)) == 0 {
+		return res, nil
+	}
+	return res, object(t, res.stdout)
+}
+
 // health asks for the API's readiness and, where the control plane serves
 // the runtime (ADR-20261031095954), that it runs the current one.
 func (j *dataAPIJourney) health(t *testing.T) {
 	var doc map[string]any
 	eventually(t, "Data API "+j.app+" healthy", 5*time.Minute, 10*time.Second, func() (bool, string) {
-		res := j.tg.run(t, time.Minute, "data-api", "health", j.app)
-		doc = object(t, res.stdout)
+		res, report := j.healthReport(t)
+		if report == nil {
+			return false, fmt.Sprintf("exit %d: %s", res.exit, res.problem())
+		}
+		doc = report
 		return res.exit == 0 && str(doc, "status") == "healthy", "status " + str(doc, "status") + " findings " + compact(field(doc, "current_findings")) + " partial " + compact(field(doc, "partial_reasons")) + " pool " + str(doc, "readiness.pool.state") + "/" + str(doc, "readiness.pool.reason")
 	})
 	if state := str(doc, "runtime.state"); state != "" && state != "current" && state != "unknown" {
@@ -167,7 +183,11 @@ func (j *dataAPIJourney) engineBatching(t *testing.T) {
 		if r := get(url); r.status != http.StatusOK {
 			return false, r.String()
 		}
-		batching := field(object(t, j.tg.run(t, time.Minute, "data-api", "health", j.app).stdout), "readiness.engine_batching")
+		res, report := j.healthReport(t)
+		if report == nil {
+			return false, fmt.Sprintf("exit %d: %s", res.exit, res.problem())
+		}
+		batching := field(report, "readiness.engine_batching")
 		transactions, _ := strconv.Atoi(str(batching, "transactions"))
 		return str(batching, "state") == "on" && transactions > 0 && str(batching, "background_end_errors") == "0", compact(batching)
 	})

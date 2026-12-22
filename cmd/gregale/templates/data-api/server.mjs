@@ -36,7 +36,8 @@ import { isAuthProxyRequest, proxyAuth } from './auth-proxy.mjs'
 
 // At each cold boot guest-init asks an app, on loopback and without a
 // credential, whether it serves an OpenAPI document (guest/init
-// characterize_linux.go). The answer is a 401 the customer never asked for.
+// characterize_linux.go). The answer is a 401 the customer never asked for,
+// so it is neither usage nor a failed sign-in in the request log.
 // Requests through the gateway never arrive from loopback.
 function isBootProbe(req) {
   return req.method === 'GET' && req.url === '/openapi.json' && !req.headers.authorization && !req.headers.apikey &&
@@ -71,7 +72,8 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
   const server = http.createServer(async (req, res) => {
     const guarded = /^\/__gregale\/contract\/([a-f0-9]{64})(\/rest\/v1\/.*)$/.exec(req.url)
     if (guarded) req.url = guarded[2]
-    traceRequest(req, res, log)
+    const bootProbe = isBootProbe(req)
+    traceRequest(req, res, bootProbe ? () => {} : log)
     normalizeCredentials(req, config.publishableKey); normalizeProfile(req, config.schemas)
     const origin = req.headers.origin
     if (config.publicReadMaxAge && req.headers.authorization === undefined && req.method !== 'OPTIONS' && !isAuthProxyRequest(req.url)) {
@@ -145,7 +147,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       return proxyAuth(req, res, config.authProxy, problem, fetch, config.authForwardSecret)
     }
     // Health checks, preflights and the platform's boot probe are not usage.
-    const counted = isBootProbe(req) ? undefined : usage?.start(res)
+    const counted = bootProbe ? undefined : usage?.start(res)
     // A storage-js signed URL carries its own authority to the bucket.
     if (!config.storageUnavailable && isSignedObjectRequest(req, config.storage)) return serveSignedObject(req, res, config.storage, problem, objectURL)
     // Keep the access gate current with the owner's migrations (amendment 1).

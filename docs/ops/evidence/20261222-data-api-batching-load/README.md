@@ -39,6 +39,24 @@ without a credential. The runtime answered 401 and counted it as the
 customer's rejected request. That matches the two extra here, and probably
 the one on 2026-12-17, which that page put down to a client retry. The change
 that adds this page stops counting the probe. Caps and served-request counts
-were never affected.
+were never affected. The same probe was logged as a failed sign-in, which
+`data-api health` counts; that stops too.
+
+`measurements.json` has no `usage_reported`, because the journey kept the
+report only when it matched. The last report in the run's log was user 4,248,
+anonymous 961, server 5, rejected 583, error 103. The journey now records it.
+
+## Measured by hand the same day
+
+On another disposable API on rc.417 (us-east-1, deleted), not part of
+`measurements.json`:
+
+- **Transaction time:** 40 sequential reads each with batching on and off.
+  Database transaction p50, from the runtime's request log, was 16.9 ms on
+  and 63.8 ms off; request p50 from the Mac was 170 ms and 221 ms.
+- **Snapshot restore:** the API idled until it parked, then served a request,
+  twice. Each first request answered 200 (2.5 s and 2.6 s) and `data-api
+  health` was healthy with batching on: 9, then 15 transactions batched, 0
+  read commits refused by the database.
 
 Cleanup: the journey deleted its app, Data API and database.

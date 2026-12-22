@@ -272,12 +272,11 @@ func (j *dataAPILoadJourney) setRateLimit(t *testing.T) {
 func (j *dataAPILoadJourney) healthy(t *testing.T) string {
 	var doc map[string]any
 	eventually(t, "Data API "+j.api.app+" healthy", 5*time.Minute, 10*time.Second, func() (bool, string) {
-		res := j.api.tg.run(t, time.Minute, "data-api", "health", j.api.app, "--since", "1m")
-		// A failed call prints a problem and no report: wait and ask again.
-		if len(strings.TrimSpace(string(res.stdout))) == 0 {
+		res, report := j.api.healthReport(t, "--since", "1m")
+		if report == nil {
 			return false, fmt.Sprintf("exit %d: %s", res.exit, res.problem())
 		}
-		doc = object(t, res.stdout)
+		doc = report
 		// The engine pool the run measured is the one the runtime reports
 		// (two, or four from 448 MiB, unless configured).
 		if readiness, _ := field(doc, "readiness").(map[string]any); readiness != nil {
@@ -640,6 +639,7 @@ func (j *dataAPILoadJourney) capacity(t *testing.T, batching string) {
 		j.api.tg.ok(t, 12*time.Minute, "data-api", "configure", j.api.app, "--engine-batching", "off")
 	}
 	j.healthy(t)
+	j.batchingState(t, batching)
 	for _, callers := range []int{4, 8, 16, 32} {
 		tokens := make([]string, 2*callers)
 		for i := range tokens {
@@ -663,6 +663,9 @@ func (j *dataAPILoadJourney) capacity(t *testing.T, batching string) {
 		wg.Wait()
 		phase := j.finish(t, fmt.Sprintf("capacity_batching_%s_%d_callers", batching, callers), tally)
 		t.Logf("batching %s, %d callers: %.1f served a second", batching, callers, float64(phase.Statuses["200"])/phase.Seconds)
+		if phase.LiveInstances > 1 {
+			t.Errorf("%d callers: %d instances served, so this is not what one instance serves", callers, phase.LiveInstances)
+		}
 		if phase.Statuses["200"] == 0 {
 			t.Errorf("%d callers: nothing served: %v %v", callers, phase.Statuses, phase.Codes)
 		}
@@ -672,6 +675,20 @@ func (j *dataAPILoadJourney) capacity(t *testing.T, batching string) {
 			t.Errorf("%d callers: %d calls failed other than 429 or 503: %v %v", callers, other, phase.Statuses, phase.Codes)
 		}
 	}
+}
+
+// batchingState waits until the runtime itself reports the state the ramp is
+// about to be recorded under.
+func (j *dataAPILoadJourney) batchingState(t *testing.T, want string) {
+	t.Helper()
+	eventually(t, "engine batching "+want, 2*time.Minute, 5*time.Second, func() (bool, string) {
+		res, report := j.api.healthReport(t, "--since", "1m")
+		if report == nil || field(report, "readiness") == nil {
+			return false, fmt.Sprintf("no readiness, exit %d: %s", res.exit, res.problem())
+		}
+		state := str(report, "readiness.engine_batching.state")
+		return state == want, fmt.Sprintf("the runtime reports %q", state)
+	})
 }
 
 // bulkImport writes a 1,000,000-row CSV, imports it with data-api import and
@@ -743,9 +760,10 @@ func (j *dataAPILoadJourney) usageMatches(t *testing.T) {
 				ok = false
 			}
 		}
+		// Kept on every poll: a mismatch must be in the evidence too.
+		j.result.UsageReported = totals
 		return ok, fmt.Sprintf("reported %s, sent %+v", compact(totals), want)
 	})
-	j.result.UsageReported = totals
 }
 
 func (j *dataAPILoadJourney) writeEvidence(t *testing.T) {
