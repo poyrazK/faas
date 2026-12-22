@@ -149,10 +149,10 @@ func IsBlob(s string) bool {
 			return true
 		}
 	}
-	return len(s) >= blobMinBytes && strings.IndexFunc(s, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("+/=-_", r))
-	}) < 0
+	return len(s) >= blobMinBytes && strings.Trim(s, base64Alphabet) == ""
 }
+
+const base64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=-_"
 
 // Blob names file data by its size in place of its bytes.
 func Blob(s string) string { return fmt.Sprintf("[%d bytes of data]", len(s)) }
