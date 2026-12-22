@@ -28,7 +28,7 @@ test('server symbolication sends immutable generated coordinates and rejects con
   const reportedCause=(events[0]?.causes as Array<{frames:Array<{column?:number}>}>)[0]!;
   assert.equal(reportedCause.frames[0]?.column,11);
   assert.throws(()=>createIssueReporter({baseURL:'https://api.gregale.dev',app:'exports',token:'g_issue_test',
-    symbolicationStrategy:'deployment-source-maps-v1'}),/Server symbolication requires/);
+    groupingStrategy:'legacy',symbolicationStrategy:'deployment-source-maps-v1'}),/Server symbolication requires/);
   assert.throws(()=>createIssueReporter({baseURL:'https://api.gregale.dev',app:'exports',token:'g_issue_test',
     groupingStrategy:'failure-site-v1',symbolicationStrategy:'deployment-source-maps-v1',sourceMaps:[registration]}),/without local source maps/);
 });
@@ -109,7 +109,7 @@ test('source-map capture keeps raw evidence, drops source content, and retries a
   assert.equal(reporter.stats().mappedFrames, 1);
   assert.equal(reporter.stats().unmappedFrames, 1);
   assert.throws(() => createIssueReporter({
-    baseURL: 'https://api.gregale.dev', app: 'exports', token: 'g_issue_test', sourceMaps,
+    baseURL: 'https://api.gregale.dev', app: 'exports', token: 'g_issue_test', groupingStrategy: 'legacy', sourceMaps,
   }), /require failure-site-v1/);
 });
 

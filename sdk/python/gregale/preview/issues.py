@@ -197,7 +197,7 @@ class IssueReporter:
         identity_endpoint: str | None = None,
         max_queue: int = 100,
         timeout: float = 2.0,
-        grouping_strategy: str = "legacy",
+        grouping_strategy: str = "cause-chain-v1",
         symbolication_strategy: str | None = None,
     ):
         parsed = urlsplit(base_url)
