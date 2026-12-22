@@ -13100,6 +13100,10 @@ var (
 	// UTC day.
 	AgentRunsPerDay = [4]int{0, 500, 10_000, 100_000}
 
+	// IssueExplanationsPerDay bounds the issue explanations an account starts
+	// per UTC day (ADR-20261223090000). Each also counts as an agent run.
+	IssueExplanationsPerDay = [4]int{0, 20, 100, 500}
+
 	// AgentRunTimeoutMaxSec caps a run's wall clock. Matches
 	// JobTaskTimeoutSec.
 	AgentRunTimeoutMaxSec = [4]int{0, 300, 1800, 3600}
@@ -18713,6 +18717,21 @@ const (
 	// IssueRuntimeLogDeadline is when an occurrence stops waiting and
 	// records that no lines were archived.
 	IssueRuntimeLogDeadline = 15 * time.Minute
+)
+
+// Issue explanations (ADR-20261223090000): one capped agent run per request.
+const (
+	// IssueExplanationAIBudgetMillicents caps one run's model spend at $0.50,
+	// billed by the customer's own model provider.
+	IssueExplanationAIBudgetMillicents = 50_000
+	// IssueExplanationTimeoutSec fits every paid plan's AgentRunTimeoutMaxSec.
+	IssueExplanationTimeoutSec = 300
+	// IssueExplanationListMax is how many explanations an issue shows.
+	IssueExplanationListMax = 10
+	// IssueExplanationIntegrationsMax bounds the integrations considered when
+	// a request names none.
+	IssueExplanationIntegrationsMax = 100
+	IssueExplanationRequestMaxBytes = 4 << 10
 )
 
 // Offline grouping evaluation and reviewed partition snapshots (ADR-1744).

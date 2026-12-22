@@ -7169,6 +7169,26 @@ END $$;
 
 
 --
+-- Name: blank_erased_agent_run_outputs(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.blank_erased_agent_run_outputs() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+    PERFORM set_config('search_path', format('pg_catalog, %I, pg_temp', TG_TABLE_SCHEMA), true);
+    IF EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id = NEW.run_id AND l.issue_id IS NULL) THEN
+        NEW.result := NULL;
+        NEW.files := '[]'::jsonb;
+        NEW.log_tail := '';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: build_export_publication_guard(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -14727,6 +14747,25 @@ SELECT CASE WHEN environment IS NULL OR app IS NULL OR
  WHEN revision ~ '^([a-f0-9]{40}|[a-f0-9]{64})$'
   THEN 'gregale-source://' || environment::text || '/' || app::text || '/' || revision END
 $_$;
+
+
+--
+-- Name: erase_agent_run_issue(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.erase_agent_run_issue() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+    PERFORM set_config('search_path', format('pg_catalog, %I, pg_temp', TG_TABLE_SCHEMA), true);
+    UPDATE agent_runs SET inputs = '{}'::jsonb, prompt = NULL, updated_at = now(),
+        cancel_requested_at = CASE WHEN finished_at IS NULL THEN coalesce(cancel_requested_at, now()) ELSE cancel_requested_at END
+     WHERE id = NEW.run_id;
+    UPDATE agent_run_outputs SET result = NULL, files = '[]'::jsonb, log_tail = '' WHERE run_id = NEW.run_id;
+    RETURN NULL;
+END;
+$$;
 
 
 --
@@ -41428,6 +41467,27 @@ CREATE TABLE public.agent_run_events (
 --
 
 COMMENT ON TABLE public.agent_run_events IS 'ADR-20261222121500: append-only metadata of an agent run; never a prompt, tool arguments, a result or output text.';
+
+
+--
+-- Name: agent_run_issues; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_issues (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid,
+    issue_id uuid,
+    deployment_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE agent_run_issues; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_issues IS 'ADR-20261223090000: the issue an agent run explains; a null issue_id means its evidence and answer were erased.';
 
 
 --
@@ -83540,6 +83600,14 @@ ALTER TABLE ONLY public.agent_run_events
 
 
 --
+-- Name: agent_run_issues agent_run_issues_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_issues
+    ADD CONSTRAINT agent_run_issues_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: agent_run_outputs agent_run_outputs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -102747,6 +102815,34 @@ CREATE INDEX agent_run_capability_decisions_run_idx ON public.agent_run_capabili
 
 
 --
+-- Name: agent_run_issues_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_issues_account_idx ON public.agent_run_issues USING btree (account_id, created_at);
+
+
+--
+-- Name: agent_run_issues_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_issues_app_idx ON public.agent_run_issues USING btree (app_id);
+
+
+--
+-- Name: agent_run_issues_issue_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_issues_issue_idx ON public.agent_run_issues USING btree (issue_id, created_at DESC) WHERE (issue_id IS NOT NULL);
+
+
+--
+-- Name: agent_run_issues_retention_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_issues_retention_idx ON public.agent_run_issues USING btree (created_at) WHERE (issue_id IS NOT NULL);
+
+
+--
 -- Name: agent_run_outputs_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -118372,6 +118468,20 @@ CREATE TRIGGER accounts_traffic_security_epoch AFTER INSERT OR DELETE OR UPDATE 
 
 
 --
+-- Name: agent_run_issues agent_run_issues_erase; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER agent_run_issues_erase AFTER UPDATE OF issue_id ON public.agent_run_issues FOR EACH ROW WHEN (((old.issue_id IS NOT NULL) AND (new.issue_id IS NULL))) EXECUTE FUNCTION public.erase_agent_run_issue();
+
+
+--
+-- Name: agent_run_outputs agent_run_outputs_blank_erased; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER agent_run_outputs_blank_erased BEFORE INSERT ON public.agent_run_outputs FOR EACH ROW EXECUTE FUNCTION public.blank_erased_agent_run_outputs();
+
+
+--
 -- Name: agent_runs agent_runs_record_change; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -128133,6 +128243,30 @@ ALTER TABLE ONLY public.agent_run_capability_summaries
 
 ALTER TABLE ONLY public.agent_run_events
     ADD CONSTRAINT agent_run_events_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_run_timelines(run_id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_issues agent_run_issues_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_issues
+    ADD CONSTRAINT agent_run_issues_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_run_issues agent_run_issues_issue_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_issues
+    ADD CONSTRAINT agent_run_issues_issue_id_fkey FOREIGN KEY (issue_id) REFERENCES public.app_issues(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_run_issues agent_run_issues_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_issues
+    ADD CONSTRAINT agent_run_issues_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --

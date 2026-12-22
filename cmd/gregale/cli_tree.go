@@ -618,6 +618,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"debug issue token create", "issues create-token"},
 	{"debug issue token revoke", "issues revoke-token"},
 	{"debug issue token list", "issues tokens"},
+	{"debug issue explanation list", "issues explanations"},
 	{"edge rule waf review", "edge-rules waf-review"},
 	{"environment release-sets stage cancel", "projects environments release-sets cancel-stage"},
 	{"environment release-sets deactivation prepare", "projects environments release-sets prepare-deactivation"},

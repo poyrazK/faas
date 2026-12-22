@@ -514,6 +514,7 @@ touch them. The tables below map each earlier name.
 | `gregale issues compound-alerts save` | `gregale debug issue compound-alert set` |
 | `gregale issues compound-alerts` | `gregale debug issue compound-alert` |
 | `gregale issues create-token` | `gregale debug issue token create` |
+| `gregale issues explanations` | `gregale debug issue explanation list` |
 | `gregale issues frequency-alerts` | `gregale debug issue frequency get` |
 | `gregale issues frequency-alerts` | `gregale debug issue frequency set` |
 | `gregale issues impact-alert` | `gregale debug issue impact-alert get` |

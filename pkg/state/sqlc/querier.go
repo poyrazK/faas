@@ -4480,6 +4480,9 @@ type Querier interface {
 	IssueDeploymentScope(ctx context.Context, db DBTX, arg IssueDeploymentScopeParams) (IssueDeploymentScopeRow, error)
 	IssueEmailVerificationToken(ctx context.Context, db DBTX, arg IssueEmailVerificationTokenParams) error
 	IssueEnrichAttribution(ctx context.Context, db DBTX, arg IssueEnrichAttributionParams) (int64, error)
+	// ADR-20261223090000: an explanation quotes occurrences, so it leaves with
+	// them. Clearing issue_id erases the run's evidence and answer.
+	IssueEraseExpiredExplanations(ctx context.Context, db DBTX, arg IssueEraseExpiredExplanationsParams) (int64, error)
 	// At the retained-events cap the oldest evidence makes room for new events,
 	// so a noisy issue can never stop the app from recording new failures.
 	IssueEvictOldestEvents(ctx context.Context, db DBTX, arg IssueEvictOldestEventsParams) (int64, error)

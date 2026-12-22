@@ -241,7 +241,9 @@ type Admission struct {
 	// Callback links a run gregale_run admitted to the thread and tool call
 	// it answers (ADR-20261030125501 §4).
 	Callback *RunCallback
-	Limits   AdmitLimits
+	// Issue links a run to the issue it explains (ADR-20261223090000).
+	Issue  *IssueLink
+	Limits AdmitLimits
 }
 
 // RunCallback is the stateless agent thread and tool call a run answers when
@@ -558,6 +560,16 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 				return fmt.Errorf("find deduped run: %w", err)
 			}
 		}
+		if a.Issue != nil {
+			active, err := s.checkIssueRun(ctx, tx, a)
+			if err != nil {
+				return err
+			}
+			if active != "" {
+				id, existing = active, true
+				return nil
+			}
+		}
 		number := a.Version
 		if number == 0 {
 			number = agent.LatestVersion
@@ -580,6 +592,9 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 			return err
 		}
 		if id, err = s.insertRun(ctx, tx, a, agent.ID, version); err != nil {
+			return err
+		}
+		if err := s.linkIssue(ctx, tx, a, id); err != nil {
 			return err
 		}
 		return s.linkCallback(ctx, tx, a, id)

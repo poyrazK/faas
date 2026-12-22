@@ -1079,6 +1079,16 @@ type AgentRunEvent struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+// ADR-20261223090000: the issue an agent run explains; a null issue_id means its evidence and answer were erased.
+type AgentRunIssue struct {
+	RunID        pgtype.UUID
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	IssueID      pgtype.UUID
+	DeploymentID pgtype.UUID
+	CreatedAt    pgtype.Timestamptz
+}
+
 // ADR-20261027090010 agent run outputs written by agentd: inline result.json, the output file manifest and the log tail.
 type AgentRunOutput struct {
 	RunID        pgtype.UUID

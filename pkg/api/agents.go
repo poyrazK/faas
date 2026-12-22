@@ -71,6 +71,11 @@ const (
 	// CodeAgentBucketNotFound: a bucket delivery names a bucket the account
 	// does not have.
 	CodeAgentBucketNotFound = "agent_bucket_not_found"
+	// CodeIssueExplanationIntegration: an explanation needs one usable model
+	// integration, and the account has none or did not say which.
+	CodeIssueExplanationIntegration = "issue_explanation_integration_required"
+	// CodeIssueExplanationNotFound: the issue has no such explanation.
+	CodeIssueExplanationNotFound = "issue_explanation_not_found"
 )
 
 // Agent delivery destinations (ADR-20261027090010 §8).
@@ -618,7 +623,7 @@ type AgentRunList struct {
 // limit names the pkg/api/limits.go entry.
 func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 	status := http.StatusForbidden
-	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" {
+	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "IssueExplanationsPerDay" {
 		status = http.StatusTooManyRequests
 	}
 	return NewProblem(status, CodeAgentLimit, "Agent limit reached",

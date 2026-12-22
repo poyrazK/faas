@@ -150,6 +150,35 @@ what a model call cost. They never hold prompts, tool arguments, results or
 output text. `GET /v1/agent-runs/{id}` also returns `usage`, the run's totals:
 model spend and cap, model and tool calls, boot time and peak memory.
 
+## Explain an issue
+
+A [Gregale issue](issues.md) can be explained by an agent run. The run gets the
+issue's evidence and, when the app is connected to a Git repository, the source
+at the commit that failed. It has no tools and changes nothing.
+
+```sh
+gregale debug issue explain ISSUE_ID --app my-api --wait
+gregale debug issue explanation list ISSUE_ID --app my-api
+```
+
+You need an OpenAI or Anthropic [AI integration](ai-gateway.md) with your own
+key. If you have several, name one with `--integration`. Your provider bills
+the model calls, at most $0.50 for each explanation, and Gregale bills the run
+like any other agent run. Pass `--no-source` to keep the repository out of it.
+
+The answer gives a cause, the evidence for it, a confidence level, next steps
+and what stays unknown. A model writes it after reading your app's error text,
+which your callers can influence, so check it before you act on it.
+
+- One explanation runs for an issue at a time. Asking again returns that one.
+- An account can start 20 a day on Hobby, 100 on Pro and 500 on Scale.
+- Gregale keeps an agent named `gregale-issue-explainer-…` for each
+  integration. It counts toward your agents.
+- Deleting the issue erases its explanations, and they expire with your plan's
+  issue retention.
+
+The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/explanations`.
+
 ## Limits
 
 | Limit | Free | Hobby | Pro | Scale |

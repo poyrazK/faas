@@ -43773,6 +43773,31 @@ func (q *Queries) IssueEnrichAttribution(ctx context.Context, db DBTX, arg Issue
 	return result.RowsAffected(), nil
 }
 
+const issueEraseExpiredExplanations = `-- name: IssueEraseExpiredExplanations :execrows
+WITH expired AS (
+ SELECT l.run_id FROM agent_run_issues l JOIN app_resource_accounts c ON c.app_id=l.app_id
+ WHERE l.issue_id IS NOT NULL AND c.plan=$1 AND l.created_at<$2
+ ORDER BY l.created_at LIMIT $3 FOR UPDATE OF l SKIP LOCKED
+)
+UPDATE agent_run_issues l SET issue_id=NULL FROM expired x WHERE l.run_id=x.run_id
+`
+
+type IssueEraseExpiredExplanationsParams struct {
+	Plan       string
+	Before     pgtype.Timestamptz
+	BatchLimit int32
+}
+
+// ADR-20261223090000: an explanation quotes occurrences, so it leaves with
+// them. Clearing issue_id erases the run's evidence and answer.
+func (q *Queries) IssueEraseExpiredExplanations(ctx context.Context, db DBTX, arg IssueEraseExpiredExplanationsParams) (int64, error) {
+	result, err := db.Exec(ctx, issueEraseExpiredExplanations, arg.Plan, arg.Before, arg.BatchLimit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const issueEvictOldestEvents = `-- name: IssueEvictOldestEvents :execrows
 WITH oldest AS (
  SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e

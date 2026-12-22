@@ -13237,6 +13237,15 @@ WITH candidate_apps AS (
  WHERE e.received_at<sqlc.arg(before) ORDER BY e.received_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF e SKIP LOCKED
 )
 DELETE FROM issue_events e USING expired x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id;
+-- name: IssueEraseExpiredExplanations :execrows
+-- ADR-20261223090000: an explanation quotes occurrences, so it leaves with
+-- them. Clearing issue_id erases the run's evidence and answer.
+WITH expired AS (
+ SELECT l.run_id FROM agent_run_issues l JOIN app_resource_accounts c ON c.app_id=l.app_id
+ WHERE l.issue_id IS NOT NULL AND c.plan=sqlc.arg(plan) AND l.created_at<sqlc.arg(before)
+ ORDER BY l.created_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF l SKIP LOCKED
+)
+UPDATE agent_run_issues l SET issue_id=NULL FROM expired x WHERE l.run_id=x.run_id;
 -- name: IssuePurgeExpiredTokens :execrows
 WITH expired AS (
  SELECT expired_token.id FROM issue_ingest_tokens expired_token WHERE expired_token.expires_at < sqlc.arg(now)

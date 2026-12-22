@@ -3224,6 +3224,24 @@
       ]
     },
     {
+      "id": "issue-explanations",
+      "name": "Issue explanations",
+      "category": "observability",
+      "description": "Ask a hosted agent run to explain an issue from its evidence and the failing commit, and show the answer on the issue.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223090000-explain-an-issue",
+      "acceptance_test": "pkg/apid/apidserver/issue_explanations_test.go::TestIssueExplanationsNeedTheAgentsCapability",
+      "parent": "agents",
+      "routes": [
+        "/v1/apps/{}/issues/{}/explanations"
+      ],
+      "cli": [
+        "issues explain",
+        "issues explanations"
+      ]
+    },
+    {
       "id": "issue-ingest",
       "name": "Issue ingest",
       "category": "observability",
