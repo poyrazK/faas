@@ -99,6 +99,7 @@ func (s *Store) Rollouts(ctx context.Context, account, app string) ([]Rollout, e
 
 // Always recheck account, binding, deployment, prompt, route and canary
 // state. Ordered OpenAI routes with explicit models have a fixed primary.
+// A production deployment's scope is stored as 'default'.
 func pins(ctx context.Context, tx pgx.Tx, account, app string, c RolloutConfig) (Rollout, error) {
 	var r Rollout
 	err := tx.QueryRow(ctx, `SELECT a.updated_at,b.updated_at,p.name
@@ -107,7 +108,7 @@ func pins(ctx context.Context, tx pgx.Tx, account, app string, c RolloutConfig) 
  JOIN outbound_ai_prompts p ON p.id=$5 AND p.account_id=a.account_id AND p.live_version=$6
  JOIN outbound_ai_prompt_versions v ON v.prompt_id=p.id AND v.version=p.live_version AND v.route_id=a.id
  JOIN apps x ON x.id=$2 AND x.account_id=a.account_id AND x.status='active'
- JOIN deployments d ON d.id=$7 AND d.app_id=x.id AND d.status='live' AND d.scope='prod'
+ JOIN deployments d ON d.id=$7 AND d.app_id=x.id AND d.status='live' AND d.scope IN ('','default','production')
  WHERE a.account_id=$1 AND a.id=$3 AND b.id=$4 AND a.format='openai' AND b.format=a.format
  AND a.strategy='ordered' AND b.strategy='ordered'
  AND NOT EXISTS (SELECT FROM outbound_ai_route_canaries WHERE route_id IN (a.id,b.id) AND state='active')

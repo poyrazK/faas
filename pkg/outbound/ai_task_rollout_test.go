@@ -61,7 +61,7 @@ func TestRolloutJourney(t *testing.T) {
 	}
 
 	dep, prompt, instance, node := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
-	exec(`INSERT INTO deployments(id,app_id,kind,status,scope,traffic_percent,image_digest) VALUES($1,$2,'image','live','prod',100,'sha256:test')`, dep, app)
+	exec(`INSERT INTO deployments(id,app_id,kind,status,scope,traffic_percent,image_digest) VALUES($1,$2,'image','live','default',100,'sha256:test')`, dep, app)
 	exec(`INSERT INTO compute_nodes(id,name,target_url,vpcpus,mem_mb,max_concurrency,admission_ceiling_mb) VALUES($1,'task-host','unix:///run/test.sock',2,1024,10,512)`, node)
 	exec(`INSERT INTO instances(id,app_id,deployment_id,state,ram_mb,node_id) VALUES($1,$2,$3,'cold_booting',128,$4)`, instance, app, dep, node)
 	exec(`UPDATE outbound_ai_routes SET format='openai' WHERE account_id=$1`, acct)
@@ -83,6 +83,11 @@ func TestRolloutJourney(t *testing.T) {
 	exec(`INSERT INTO outbound_ai_dev_suites(account_id,app_id,name,version,digest) VALUES($1,$2,'suite',1,$3)`, acct, app, c.CI.Digest)
 	margin := 1.5
 	c.MaxPassLossPP = &margin
+	exec(`UPDATE deployments SET scope='staging' WHERE id=$1`, dep)
+	if _, err := store.Launch(ctx, acct, app, c); !errors.Is(err, aitasks.ErrConflict) {
+		t.Fatalf("a non-production deployment: %v", err)
+	}
+	exec(`UPDATE deployments SET scope='default' WHERE id=$1`, dep)
 	r, err := store.Launch(ctx, acct, app, c)
 	if err != nil {
 		t.Fatal(err)
