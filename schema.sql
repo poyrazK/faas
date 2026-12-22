@@ -1748,6 +1748,31 @@ $$;
 
 
 --
+-- Name: append_agent_run_event(uuid, uuid, text, jsonb, bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.append_agent_run_event(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint) RETURNS bigint
+    LANGUAGE plpgsql
+    AS $$
+DECLARE v_seq bigint;
+BEGIN
+    INSERT INTO agent_run_timelines (run_id, account_id, finished_at)
+    SELECT r.id, r.account_id, r.finished_at FROM agent_runs r WHERE r.id = p_run AND r.account_id = p_account
+    ON CONFLICT (run_id) DO NOTHING;
+    UPDATE agent_run_timelines SET last_seq = last_seq + 1
+     WHERE run_id = p_run AND account_id = p_account AND (p_max IS NULL OR last_seq < p_max)
+     RETURNING last_seq INTO v_seq;
+    IF v_seq IS NULL THEN
+        UPDATE agent_run_timelines SET dropped = dropped + 1 WHERE run_id = p_run AND account_id = p_account;
+        RETURN NULL;
+    END IF;
+    INSERT INTO agent_run_events (run_id, seq, type, data) VALUES (p_run, v_seq, p_type, p_data);
+    RETURN v_seq;
+END;
+$$;
+
+
+--
 -- Name: append_initial_status_incident_update(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -32287,6 +32312,40 @@ END $$;
 
 
 --
+-- Name: record_agent_run_change(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_agent_run_change() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+    PERFORM set_config('search_path', format('pg_catalog, %I, pg_temp', TG_TABLE_SCHEMA), true);
+    IF TG_OP = 'INSERT' THEN
+        PERFORM append_agent_run_event(NEW.id, NEW.account_id, 'state', jsonb_build_object('state', NEW.state), NULL);
+        RETURN NULL;
+    END IF;
+    IF NEW.cancel_requested_at IS NOT NULL AND OLD.cancel_requested_at IS NULL THEN
+        PERFORM append_agent_run_event(NEW.id, NEW.account_id, 'cancel_requested', '{}'::jsonb, NULL);
+    END IF;
+    IF NEW.boot_ms IS NOT NULL AND NEW.boot_ms IS DISTINCT FROM OLD.boot_ms THEN
+        PERFORM append_agent_run_event(NEW.id, NEW.account_id, 'boot', jsonb_build_object('boot_ms', NEW.boot_ms), NULL);
+    END IF;
+    IF NEW.state IS DISTINCT FROM OLD.state AND NEW.state <> 'queued'
+       AND NOT (NEW.state = 'starting' AND EXISTS (SELECT 1 FROM agent_run_events e
+                 WHERE e.run_id = NEW.id AND e.type = 'state' AND e.data ->> 'state' = 'starting')) THEN
+        PERFORM append_agent_run_event(NEW.id, NEW.account_id, 'state', jsonb_strip_nulls(jsonb_build_object(
+            'state', NEW.state, 'outcome_code', NEW.outcome_code, 'exit_code', NEW.exit_code)), NULL);
+    END IF;
+    IF NEW.finished_at IS NOT NULL AND OLD.finished_at IS NULL THEN
+        UPDATE agent_run_timelines SET finished_at = NEW.finished_at WHERE run_id = NEW.id;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: record_app_secret_version(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -41350,6 +41409,29 @@ COMMENT ON COLUMN public.agent_run_capability_summaries.taint_source IS 'ADR-202
 
 
 --
+-- Name: agent_run_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_events (
+    run_id uuid NOT NULL,
+    seq bigint NOT NULL,
+    type text NOT NULL,
+    data jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT agent_run_events_data_check CHECK (((jsonb_typeof(data) = 'object'::text) AND (octet_length((data)::text) <= 4096))),
+    CONSTRAINT agent_run_events_seq_check CHECK ((seq >= 1)),
+    CONSTRAINT agent_run_events_type_check CHECK ((type = ANY (ARRAY['state'::text, 'boot'::text, 'cancel_requested'::text, 'output'::text, 'tool_started'::text, 'tool_finished'::text, 'tool_refused'::text, 'approval_requested'::text, 'approval_closed'::text, 'tainted'::text, 'model_call'::text])))
+);
+
+
+--
+-- Name: TABLE agent_run_events; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_events IS 'ADR-20261222121500: append-only metadata of an agent run; never a prompt, tool arguments, a result or output text.';
+
+
+--
 -- Name: agent_run_outputs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -41418,6 +41500,29 @@ CREATE TABLE public.agent_run_sandbox_task_calls (
 --
 
 COMMENT ON TABLE public.agent_run_sandbox_task_calls IS 'ADR-20261027090016 amendment 4 links written by apid: the agent run and gateway tool call a sandbox task answers.';
+
+
+--
+-- Name: agent_run_timelines; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_timelines (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    last_seq bigint DEFAULT 0 NOT NULL,
+    dropped bigint DEFAULT 0 NOT NULL,
+    finished_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_timelines_dropped_check CHECK ((dropped >= 0)),
+    CONSTRAINT agent_run_timelines_last_seq_check CHECK ((last_seq >= 0))
+);
+
+
+--
+-- Name: COLUMN agent_run_timelines.dropped; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_timelines.dropped IS 'ADR-20261222121500: events refused because the timeline was full.';
 
 
 --
@@ -83429,6 +83534,14 @@ ALTER TABLE public.agent_run_capability_summaries
 
 
 --
+-- Name: agent_run_events agent_run_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_events
+    ADD CONSTRAINT agent_run_events_pkey PRIMARY KEY (run_id, seq);
+
+
+--
 -- Name: agent_run_outputs agent_run_outputs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -83466,6 +83579,14 @@ ALTER TABLE ONLY public.agent_run_sandbox_task_calls
 
 ALTER TABLE ONLY public.agent_run_sandbox_task_calls
     ADD CONSTRAINT agent_run_sandbox_task_calls_run_id_call_id_key UNIQUE (run_id, call_id);
+
+
+--
+-- Name: agent_run_timelines agent_run_timelines_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_timelines
+    ADD CONSTRAINT agent_run_timelines_pkey PRIMARY KEY (run_id);
 
 
 --
@@ -102633,6 +102754,20 @@ CREATE INDEX agent_run_sandbox_task_calls_account_idx ON public.agent_run_sandbo
 
 
 --
+-- Name: agent_run_timelines_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_timelines_account_idx ON public.agent_run_timelines USING btree (account_id);
+
+
+--
+-- Name: agent_run_timelines_finished_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_timelines_finished_idx ON public.agent_run_timelines USING btree (finished_at) WHERE (finished_at IS NOT NULL);
+
+
+--
 -- Name: agent_run_usage_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -118223,6 +118358,20 @@ CREATE TRIGGER accounts_traffic_security_epoch AFTER INSERT OR DELETE OR UPDATE 
 
 
 --
+-- Name: agent_runs agent_runs_record_change; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER agent_runs_record_change AFTER UPDATE ON public.agent_runs FOR EACH ROW WHEN (((old.state IS DISTINCT FROM new.state) OR (old.boot_ms IS DISTINCT FROM new.boot_ms) OR (old.cancel_requested_at IS DISTINCT FROM new.cancel_requested_at))) EXECUTE FUNCTION public.record_agent_run_change();
+
+
+--
+-- Name: agent_runs agent_runs_record_insert; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER agent_runs_record_insert AFTER INSERT ON public.agent_runs FOR EACH ROW EXECUTE FUNCTION public.record_agent_run_change();
+
+
+--
 -- Name: alert_channel_resolve_retries alert_channel_resolve_keep_recovery; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -127965,6 +128114,14 @@ ALTER TABLE ONLY public.agent_run_capability_summaries
 
 
 --
+-- Name: agent_run_events agent_run_events_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_events
+    ADD CONSTRAINT agent_run_events_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_run_timelines(run_id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_run_outputs agent_run_outputs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -128026,6 +128183,22 @@ ALTER TABLE ONLY public.agent_run_sandbox_task_calls
 
 ALTER TABLE ONLY public.agent_run_sandbox_task_calls
     ADD CONSTRAINT agent_run_sandbox_task_calls_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_timelines agent_run_timelines_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_timelines
+    ADD CONSTRAINT agent_run_timelines_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_timelines agent_run_timelines_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_timelines
+    ADD CONSTRAINT agent_run_timelines_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --

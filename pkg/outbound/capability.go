@@ -441,15 +441,23 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		if !ok {
 			return g.budgetExhausted(ctx, cr.run, tool.Name(), budget, began), nil
 		}
+		finished := g.noteToolCall(ctx, cr.run, tool.Name())
 		text, isError, err := call.invoke(ctx)
 		if err != nil {
+			finished(toolCallFailed)
 			g.Metrics.observe(source, CapabilityFailed, began)
 			return errorResult(tool.Name() + " is unavailable; try again later"), nil
 		}
 		if err := g.taint(ctx, cr, tool.Name(), req.Params.Arguments); err != nil {
+			finished(toolCallWithheld)
 			g.Metrics.observe(source, CapabilityFailed, began)
 			return errorResult(tool.Name() + " ran, but its result is withheld: Gregale could not record that this run read outside content; try again later"), nil
 		}
+		status := toolCallOK
+		if isError {
+			status = toolCallError
+		}
+		finished(status)
 		g.Metrics.observe(source, CapabilityAllowed, began)
 		res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: isError}
 		if image != nil && len(image.Data) > 0 && len(image.Data) <= api.AgentCapabilityImageMaxBytes {
@@ -482,6 +490,7 @@ func (g *CapabilityGateway) chargeFailedCall(ctx context.Context, cr capabilityR
 		return g.budgetExhausted(ctx, cr.run, tool, budget, began), nil
 	}
 	g.Metrics.observe(g.source(tool), CapabilityFailed, began)
+	g.note(ctx, cr.run, api.AgentRunEventToolRefused, runEvent{Tool: tool, Reason: refusedUnavailable})
 	return capabilityErrorResult(tool, cause)
 }
 
@@ -529,6 +538,7 @@ func (g *CapabilityGateway) longestCall(caps AgentRunCapabilities) time.Duration
 // the call was refused either way.
 func (g *CapabilityGateway) record(ctx context.Context, run AgentRunIdentity, tool, decision string) {
 	_ = g.Store.RecordDecision(context.WithoutCancel(ctx), run, tool, decision)
+	g.note(ctx, run, api.AgentRunEventToolRefused, runEvent{Tool: tool, Reason: decision})
 }
 
 func errorResult(text string) *mcp.CallToolResult {

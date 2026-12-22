@@ -94,7 +94,7 @@ func (s *server) previousAppDeployment(ctx context.Context, appID string, curren
 		if err != nil {
 			return nil, err
 		}
-		return firstServedDeployment(rows, current.ID), nil
+		return firstServedDeployment(rows, current), nil
 	}
 	const page, maxPages = 20, 10
 	before := current.CreatedAt
@@ -103,7 +103,7 @@ func (s *server) previousAppDeployment(ctx context.Context, appID string, curren
 		if err != nil {
 			return nil, err
 		}
-		if found := firstServedDeployment(rows, current.ID); found != nil || len(rows) < page {
+		if found := firstServedDeployment(rows, current); found != nil || len(rows) < page {
 			return found, nil
 		}
 		before = rows[len(rows)-1].CreatedAt
@@ -111,9 +111,14 @@ func (s *server) previousAppDeployment(ctx context.Context, appID string, curren
 	return nil, nil
 }
 
-func firstServedDeployment(rows []state.Deployment, currentID string) *state.Deployment {
+// firstServedDeployment stays in current's environment: a staging release
+// deployed in between is not what a production release replaced.
+func firstServedDeployment(rows []state.Deployment, current state.Deployment) *state.Deployment {
+	sameEnvironment := func(scope string) bool {
+		return scope == current.Scope || state.ProductionDeploymentScope(scope) && state.ProductionDeploymentScope(current.Scope)
+	}
 	for i := range rows {
-		if rows[i].ID != currentID && deploymentServed(rows[i]) {
+		if rows[i].ID != current.ID && sameEnvironment(rows[i].Scope) && deploymentServed(rows[i]) {
 			return &rows[i]
 		}
 	}

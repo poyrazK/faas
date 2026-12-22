@@ -171,6 +171,7 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		CREATE TABLE projects (id uuid PRIMARY KEY);
 		CREATE TABLE project_release_sets (id uuid PRIMARY KEY, project_id uuid, environment_slug text, active boolean);
 		CREATE TABLE project_release_members (release_id uuid, app_id uuid, deployment_id uuid);
+		CREATE TABLE project_pending_members (app_id uuid PRIMARY KEY, project_id uuid);
 		CREATE TABLE deployments (id uuid PRIMARY KEY, app_id uuid, scope text, status text, traffic_percent integer, created_at timestamptz);
 		CREATE TABLE app_envs (app_id uuid, scope text);
 		CREATE TABLE app_secrets (app_id uuid, scope text);

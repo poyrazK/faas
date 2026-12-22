@@ -26,3 +26,9 @@
 - The adoption block can carry the key (`drive_base`, omitempty), and an adopting vmmd restores it, so an adopted guest's park uploads a delta too. Decision 4's "adopted after a vmmd restart" case then applies only to blocks without the field.
 - Release skew: every vmmd from this release on reads `drive_base`. An older vmmd decodes journal records strictly, and one unknown field fails the whole journal open, so that vmmd would not start. The field is therefore written only with `adoption_drive_base` (`FAAS_VMMD_ADOPTION_DRIVE_BASE`), which is off by default. Turn it on once every compute node, and any rollback target, runs a reader. Before rolling back below that release, turn it off and let blocks be rewritten.
 - A key the block cannot carry (over the adoption string limit, or a `snap/` key) is left out: that guest's park uploads its whole drive, but the guest stays adoptable.
+
+## Amendment 2 (2026-12-01): deltas on by default
+
+- Writing deltas is now the default; `FAAS_STORAGE_DRIVE_DELTA=0` turns it off. Decision 1's opt-in existed only until every node could decode deltas, and every release since 2026-11-15 does.
+- The opt-in never held in production. Each compute release rewrites `/etc/faas/storage.env` from the `COMPUTE_STORAGE_ENV` deploy secret, so a flag set by hand on 2026-11-27 was gone after the 2026-12-01 release. Captures there still published whole drives: `publish_drive_ms` 2.4–36 s, and one 512 MB capture took 54.8 s against schedd's 45 s budget.
+- Rollback: a vmmd from before 2026-11-15 cannot decode deltas. Rolling back that far needs `FAAS_STORAGE_DRIVE_DELTA=0` first, and it loses the delta snapshots already written; they rebuild by cold boot (ADR-005). Any release from 2026-11-15 on decodes them.
