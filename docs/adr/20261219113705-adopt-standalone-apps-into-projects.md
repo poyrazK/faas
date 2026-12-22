@@ -1,7 +1,7 @@
 # ADR-20261219113705: Adopt standalone apps into projects
 
 Date: 2026-12-19
-Status: Accepted (decisions taken 2026-12-19); slice 1 and amendment 1 done, slice 3 in progress
+Status: Accepted (decisions taken 2026-12-19); slices 1–3 done; amendment 4 corrects the routing of pending members
 
 ## Context
 
@@ -254,12 +254,64 @@ off) gates every managed addition. While it is off the store refuses one with
 `project_app_managed`, as before, so an apid of release N-1, which would
 refuse to publish around a member it does not know, never meets one. apid
 passes the key to the store through the request context
-(`state.WithManagedProjectAdditions`). Turn it on once every apid runs this
-release.
+(`state.WithManagedProjectAdditions`). Amendment 4 says when to turn it on.
 
-`deploy --project --adopt` still refuses a repository-linked deploy and an
-atomic release (`project_app_adoption_unsupported`). Both publish the
+In this slice `deploy --project --adopt` still refused a repository-linked
+deploy and an atomic release (`project_app_adoption_unsupported`). Both publish the
 project's whole membership from a source that does not know the moved app:
-the repository's workflow and the atomic plan. Lifting either is a later
-slice. Into an existing managed project, `deploy --project --adopt` without
+the repository's workflow and the atomic plan. Amendment 4
+lifts both. Into an existing managed project, `deploy --project --adopt` without
 `--atomic` moves the apps as pending members.
+
+## Amendment 4 (2026-12-22): routing of pending members, and `--adopt` in atomic and linked deploys (slice 3)
+
+**A pending member is routed on its own.** Amendment 3 said a pending app
+keeps serving its own deployment. As merged it did not: release resolution
+answers a conflict for any project app missing from the active release, so
+adding an app to a released project would have stopped its traffic and its
+wakes. The key was off, so no app was affected. Now an app with a
+`project_pending_members` row that the active production release does not
+include resolves to no release, and its weighted deployment serves. Public
+routing, the per-request and batched routing views, the public host policy,
+canaries, service calls, worker placement and admission, single-app
+rollback, and clone and branch capture all follow this rule. An app with no
+pending row that is missing from the active release is still a conflict. A
+request that names a release the app is not in gets "not found".
+
+**Pending means outside the active release.** An app is pending while the
+active production release does not include it, not only until its first
+release. After a rollback to a release from before it joined, it is pending
+again: it serves its own deployment, later releases may leave it out, and
+the next one that names it takes it in.
+
+**A deploy keeps added apps.** `project add-app` and app creation with
+`--project` mark the app (`added_to_project` in its manifest). A deploy whose
+source does not name a marked app leaves it alone. The first source that
+names it takes it over and clears the mark; dropping it from the source after
+that removes it, like any other service. An atomic release keeps the mark
+until a later deploy names the app again, so reverting the source after a
+failed first release does not remove the app. Apps added before this amendment
+carry no mark.
+
+**`--adopt` with `--atomic`.** An atomic deploy now takes in adopted apps and
+pending members its source names, and leaves out the pending ones it does not
+name. A joining service must be an HTTP service built from source, without a
+schedule, a release command or a new access declaration, because an atomic
+release changes only sources. Its settings come from the source, and its
+revision retention is raised to the release's. `--add-services`, paired
+configuration, `--migrate`, `--workers` and progressive releases still refuse
+a joining app. If the release fails or rolls back, the app stays in the
+project as a pending member and serves its old deployment, with the source's
+settings; a retry picks it up.
+
+**`--adopt` on a repository-linked project.** A reviewed deploy
+(`gregale deploy --project --adopt`) moves the apps. A GitHub push never
+adopts, because nobody reviews its plan.
+
+Both need `project_add_app_managed_enabled`. Turn it on only once apid,
+gatewayd-internal and schedd all run this amendment's release: an older
+gateway or scheduler still answers a conflict for a pending app.
+
+A contract migration (`--migrate`) waits while a pending app serves traffic,
+because the app may use the same database and the release does not replace its
+code. Name the app in the Compose file and deploy it first.

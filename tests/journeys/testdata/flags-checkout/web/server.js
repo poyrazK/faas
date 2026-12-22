@@ -7,6 +7,7 @@
 //   GET /debug               why the SDK has no configuration: the refresh
 //                            error and the identity and runtime statuses
 //   GET /checkout            checks the "checkout" variant flag, marks it used
+//   GET /checkout?peek=1     the same decision, without tracking an event
 //   GET /checkout?convert=1  also tracks an order_completed conversion
 //   POST /hooks/analytics    records an analytics export webhook delivery
 //   GET /hooks/analytics     {"deliveries": [...]}: the recorded deliveries,
@@ -130,7 +131,8 @@ http
         const convert = url.searchParams.get("convert") === "1";
         // A plain visit is a funnel's first step; the journey converts in a
         // later request, since a funnel step must come after the one before.
-        const tracked = convert ? flags.track("order_completed", { value: 1200 }) : flags.track("checkout_viewed");
+        const peek = url.searchParams.get("peek") === "1";
+        const tracked = peek ? false : convert ? flags.track("order_completed", { value: 1200 }) : flags.track("checkout_viewed");
         await flags.flush();
         send(
           res,
