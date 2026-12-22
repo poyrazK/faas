@@ -4279,7 +4279,7 @@ func (s *server) handler() http.Handler {
 	// ADR-20261027090013: sandbox session intents. Reading a session mints
 	// its data-plane token, so it needs the write scope; the list carries no
 	// tokens.
-	mux.HandleFunc("POST /v1/sandboxes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).Create))))))
+	mux.HandleFunc("POST /v1/sandboxes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).Create)))))))
 	mux.HandleFunc("GET /v1/sandboxes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).List)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).Get)))))
 	// ADR-20261214155209 §1: measured usage and its unbilled estimate.
@@ -4312,7 +4312,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/run", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(sandboxJobAdmissionDeadline(s.sandboxRoute((*sandboxes.Handler).RunJobDefinition)))))))
 	mux.HandleFunc("POST /v1/sandbox-pipelines/check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(sandboxJobAdmissionDeadline(s.sandboxRoute((*sandboxes.Handler).CheckPipeline)))))))
 	mux.HandleFunc("POST /v1/sandbox-jobs/check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(sandboxJobAdmissionDeadline(s.sandboxRoute((*sandboxes.Handler).CheckJob)))))))
-	mux.HandleFunc("POST /v1/sandbox-jobs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(sandboxJobAdmissionDeadline(s.sandboxRoute((*sandboxes.Handler).CreateJob)))))))
+	mux.HandleFunc("POST /v1/sandbox-jobs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(requireSandboxCheckoutGrant(sandboxJobAdmissionDeadline(s.sandboxRoute((*sandboxes.Handler).CreateJob))))))))
 	mux.HandleFunc("POST /v1/sandbox-jobs/replay-local-source", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).ReplayJobLocalSource))))))
 	mux.HandleFunc("GET /v1/sandbox-jobs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).ListJobs))))))
 	mux.HandleFunc("POST /v1/sandbox-jobs/{id}/rerun", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(sandboxJobAdmissionDeadline(s.sandboxRoute((*sandboxes.Handler).RerunJob)))))))
@@ -4341,8 +4341,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/sandbox-storage/cleanup-preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).StorageInsights))))))
 	mux.HandleFunc("PUT /v1/sandbox-storage/cache-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).CachePolicy))))))
 	mux.HandleFunc("DELETE /v1/sandbox-storage/cache-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).CachePolicy))))))
-	mux.HandleFunc("POST /v1/sandboxes:batch_create", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).BatchCreate))))))
-	mux.HandleFunc("POST /v1/sandboxes/{id}/fork", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).Fork)))))
+	mux.HandleFunc("POST /v1/sandboxes:batch_create", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).BatchCreate)))))))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/fork", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).Fork))))))
 	// Checkpoints (ADR-20261209094558 §1), dark behind FAAS_SANDBOX_CHECKPOINTS.
 	mux.HandleFunc("POST /v1/sandboxes/{id}/checkpoints", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateCheckpoint)))))))
 	mux.HandleFunc("GET /v1/sandbox-checkpoints", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListCheckpoints)))))
