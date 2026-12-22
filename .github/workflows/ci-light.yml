@@ -640,6 +640,10 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
+    # Both databases are thrown away with the job, so they skip crash safety.
+    # Suites here create and drop a database or schema per test, and with
+    # fsync on their time followed the runner's disk: pkg/apid/mailoutbox took
+    # 346 s on one runner and over 600 s on another.
     services:
       postgres:
         image: mirror.gcr.io/library/postgres:16
@@ -647,7 +651,7 @@ jobs:
           POSTGRES_USER: faas
           POSTGRES_PASSWORD: faas
           POSTGRES_DB: faas
-          POSTGRES_INITDB_ARGS: "-c max_locks_per_transaction=512"
+          POSTGRES_INITDB_ARGS: "-c max_locks_per_transaction=512 -c fsync=off -c full_page_writes=off"
         ports:
           - 5432:5432
         options: >-
@@ -664,7 +668,7 @@ jobs:
           POSTGRES_USER: faas
           POSTGRES_PASSWORD: faas
           POSTGRES_DB: faas
-          POSTGRES_INITDB_ARGS: "-c max_locks_per_transaction=512"
+          POSTGRES_INITDB_ARGS: "-c max_locks_per_transaction=512 -c fsync=off -c full_page_writes=off"
         ports:
           - 5433:5432
         options: >-
@@ -923,8 +927,12 @@ jobs:
             # Deadlines sized under -race (gatewayd-internal reached its 754th
             # test at 18m; mcpmanagement's protocol suite and financialfixture's
             # in-test meterd build exceeded 10m). Kept as upper bounds.
+            # pkg/apid/agents and pkg/apid/mailoutbox prepare a database or
+            # schema per test and exceeded 10m on a slow runner.
             package_timeout=10m
-            if [[ " $PKGS " == *" ./pkg/mcpmanagement "* || " $PKGS " == *" ./pkg/e2etest/financialfixture "* ]]; then package_timeout=18m; fi
+            for slow in ./pkg/mcpmanagement ./pkg/e2etest/financialfixture ./pkg/apid/agents ./pkg/apid/mailoutbox; do
+              if [[ " $PKGS " == *" $slow "* ]]; then package_timeout=18m; fi
+            done
             if [[ " $PKGS " == *" ./cmd/gatewayd-internal "* ]]; then package_timeout=24m; fi
             if (( ${#other_pkgs[@]} )); then
               GOMEMLIMIT=2GiB GOGC=50 GOMAXPROCS=2 go test -count=1 -p 4 -timeout="$package_timeout" "${other_pkgs[@]}" || status=1
