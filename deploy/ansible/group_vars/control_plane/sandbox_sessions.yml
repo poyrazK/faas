@@ -19,6 +19,12 @@ faas_sandbox_egress_address_rules: true
 faas_sandbox_egress_ipv6: true
 # ADR-20261210094342: change a live session's network (metal PASS 2026-12-10).
 faas_sandbox_network_update: true
+# ADR-20261220090000: network.static_egress "shared" (paid plans), sessions
+# that leave from the published sandbox egress pool. schedd and agentd must
+# carry the field (#9060, first in rc.416). The pool is empty until an operator
+# adds its addresses (docs/runbooks/SandboxSessionsSwitchOn.md). Dedicated
+# addresses (FAAS_SANDBOX_DEDICATED_EGRESS) stay off and are not rendered.
+faas_sandbox_static_egress: true
 # ADR-20261209094558: reusable checkpoints and named volumes. Owner OK
 # 2026-12-22 (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md); on by hand
 # on bhs-1 since then (zzz-sandbox-checkpoints-volumes.conf, which a converge

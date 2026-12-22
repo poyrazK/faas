@@ -25,6 +25,8 @@ type fakeCapabilityStore struct {
 	calls     int
 	budgets   []int
 	decisions []string
+	taints    []string
+	taintErr  error
 	search    searchTestState
 }
 
@@ -40,6 +42,17 @@ func (f *fakeCapabilityStore) ReserveToolCall(_ context.Context, _ AgentRunIdent
 		return false, nil
 	}
 	f.calls++
+	return true, nil
+}
+
+func (f *fakeCapabilityStore) MarkTainted(_ context.Context, _ AgentRunIdentity, tool string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.taintErr != nil {
+		return false, f.taintErr
+	}
+	f.taints = append(f.taints, tool)
+	f.caps.Taint = tool
 	return true, nil
 }
 

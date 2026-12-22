@@ -72,9 +72,35 @@ Give each tool a mode:
 }
 ```
 
-Until taint protection ships, use `approve` for a sensitive tool whenever a
-person should decide what the run sends. A run whose page text contains an
-injected instruction can still call a tool you allowed.
+## After a run reads outside content
+
+A web page can contain instructions aimed at your agent. Once a run has read
+content someone outside may have written, its sensitive tools stop acting on
+their own, even in `allow` mode:
+
+- it can still read: snapshots, screenshots, scrolling, files in a sandbox,
+  `web_fetch` and `gregale_browse`;
+- a call that acts, such as a click, typed text, a navigation or a sandbox
+  command, waits for your approval.
+
+A run counts as having read outside content after any web, browser or
+desktop result, or after it opens a sandbox with `network: web`. A run
+started on a GitHub issue or pull request counts from the start. So does
+one you create with `"input_untrusted": true`; set that when the prompt or
+inputs come from people you do not trust.
+
+Two policy fields change this:
+
+- `"taint_mode": "deny"` refuses those calls instead of asking you. Use it
+  when nobody is there to approve.
+- `"sensitive": ["web_fetch"]` puts more tools under the same rule, for every
+  call.
+
+An approval's `reason` says why it waits: `policy` for a tool in `approve`
+mode, `taint` for this rule.
+
+This limits what an injected instruction can do. It does not detect one, and
+a run can still put data in the address of a page it opens.
 
 ## Approve a call
 

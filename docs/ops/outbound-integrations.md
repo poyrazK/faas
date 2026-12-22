@@ -2087,7 +2087,9 @@ server itself. Nothing is written to the read-only agent-base drive.
   - `outbound_capability_calls_total{source,decision}`, where decision is
     `allowed`, `denied`, `budget`, `disabled` or `failed`;
   - `outbound_capability_call_seconds{source}`;
-  - `agent_budget_exhausted_total{kind}`.
+  - `agent_budget_exhausted_total{kind}`;
+  - `agent_run_tainted_total`: runs tainted by a tool result (ADR-20261027090016
+    amendment 5).
 
   A rising `failed` count means the ledger or a tool's upstream is failing.
   The agent sees "unavailable", never the internal error.

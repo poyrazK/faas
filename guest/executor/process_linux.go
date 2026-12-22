@@ -34,3 +34,13 @@ func terminateProcess(cmd *exec.Cmd) {
 		_ = cmd.Process.Kill()
 	}
 }
+
+// peakMemoryMBOf reads wait4's high-water resident set, which Linux reports in
+// KiB.
+func peakMemoryMBOf(state *os.ProcessState) int {
+	usage, ok := state.SysUsage().(*syscall.Rusage)
+	if !ok || usage == nil {
+		return 0
+	}
+	return int((max(int64(usage.Maxrss), 0) + 1023) / 1024)
+}

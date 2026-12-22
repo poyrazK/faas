@@ -12,7 +12,7 @@ process.env.GREGALE_BROWSER_PORT = '19222';
 process.env.GREGALE_BROWSER_MCP_PORT = '18931';
 process.env.GREGALE_BROWSER_STATE = mkdtempSync(join(tmpdir(), 'gb-state-'));
 const { MCP_TOOLS, mcpAct, mcpImage, mcpInlineSnapshot, mcpMessages, mcpResult, mcpServerArgs } = await import('./gregale-browser.mjs');
-const { CROSS_FRAMES_MAX, captureServer, crossRoot, frameIndex, frameSnapshot, mcpPaymentProblem, paymentFrame, paymentFramesSetting,
+const { CARD_FIELD, CROSS_FRAMES_MAX, redactPaymentSnapshot, captureServer, crossRoot, frameIndex, frameSnapshot, mcpPaymentProblem, paymentFrame, paymentFramesSetting,
   sessionPaymentFrames } = await import('./gregale-browser.mjs');
 const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay, pointScript, refQuery,
   rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
@@ -700,10 +700,9 @@ test('device settings become the window and default-context overrides', async ()
 });
 
 // A device user agent comes with matching client hints, never with a hole
-// where the version goes; a high-density screenshot is one pixel per CSS
-// pixel.
+// where the version goes; a viewport screenshot is captured with no clip.
 test('device user agents, client hints and screenshots', async () => {
-  const { deviceUserAgent, localePageCommands, screenshotParams, userAgentMetadata } = await import('./gregale-browser.mjs');
+  const { deviceUserAgent, localePageCommands, VIEWPORT_SCREENSHOT, userAgentMetadata } = await import('./gregale-browser.mjs');
   const desktop = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.85 Safari/537.36';
   // An unknown version leaves the override out rather than send "Chrome/ ".
   assert.equal(deviceUserAgent('Agent Chrome/{chrome} Mobile', ''), '');
@@ -722,10 +721,9 @@ test('device user agents, client hints and screenshots', async () => {
   assert.deepEqual(localePageCommands({ userAgent: android, userAgentMetadata: meta }), [
     ['Emulation.setUserAgentOverride', { userAgent: android, platform: 'Linux armv8l', userAgentMetadata: meta }],
   ]);
-  assert.deepEqual(screenshotParams({ x: 0, y: 120, width: 393, height: 852, dpr: 3 }),
-    { format: 'jpeg', quality: 70, captureBeyondViewport: true, clip: { x: 0, y: 120, width: 393, height: 852, scale: 1 / 3 } });
-  assert.deepEqual(screenshotParams({ x: 0, y: 0, width: 1280, height: 800, dpr: 1 }), { format: 'jpeg', quality: 70 });
-  assert.deepEqual(screenshotParams(null), { format: 'jpeg', quality: 70 });
+  // No clip, whatever the device: a clip from the action's DevTools session
+  // drops the page's device metrics.
+  assert.deepEqual(VIEWPORT_SCREENSHOT, { format: 'jpeg', quality: 70 });
 });
 
 // --- Network and console capture (ADR-20261206083500) ----------------------
@@ -1895,7 +1893,7 @@ test('snapshotScript numbers refs from start', () => {
 // fakeFrames is a CDP stand-in for a tab: frames are its frame trees by
 // session ('' the tab's), owners their owners' boxes by frame id, remotes
 // the out-of-process frames it attaches (frame id, session, parent).
-function fakeFrames({ trees, owners, remotes = [], snapshots = {}, focus = {} }) {
+function fakeFrames({ trees, owners, remotes = [], snapshots = {}, focus = {}, pageURL = 'https://shop.example/', cards = {} }) {
   const listeners = new Map();
   const sent = [];
   const cdp = {
@@ -1931,6 +1929,18 @@ function fakeFrames({ trees, owners, remotes = [], snapshots = {}, focus = {} })
         case 'Runtime.evaluate': {
           if (params.expression === 'document.hasFocus()') {
             return { result: { value: !!focus[s] } };
+          }
+          if (params.expression === 'location.href') {
+            return { result: { value: pageURL } };
+          }
+          if (params.expression.includes('document.activeElement')) {
+            return { result: { value: !!cards.focused } };
+          }
+          if (params.expression.includes("querySelectorAll('*')")) {
+            if (cards.throws) {
+              return { exceptionDetails: { text: 'context gone' } };
+            }
+            return { result: { value: !!cards.present } };
           }
           if (!/start = \d+/.test(params.expression)) {
             return { result: { value: true } };
@@ -2045,17 +2055,92 @@ test('frameSnapshot clears every frame first and hides payment field values', as
 test('mcpPaymentProblem refuses MCP typing into frames beside a payment frame', async () => {
   const tree = node('top', 'https://shop.example/', [node('pay', 'https://js.stripe.com/card')]);
   const withPay = () => fakeFrames({ trees: { '': tree }, owners: { pay: { x: 0, y: 0, w: 300, h: 100 } }, focus: { '': true } });
-  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { ref: 'f1e3', text: '4242' }), /payment frame on js\.stripe\.com/);
-  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_select_option', { ref: 'f2e1', values: ['US'] }), /allow_payment_frames/);
-  assert.equal(await mcpPaymentProblem(withPay().cdp, 'browser_type', { ref: 'e3', text: 'hi' }), '');
-  assert.equal(await mcpPaymentProblem(withPay().cdp, 'browser_click', { ref: 'f1e3' }), '');
+  // @playwright/mcp 0.0.83 names the element target, which apid passes.
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { target: 'f1e3', text: '4242' }), /payment frame on js\.stripe\.com/);
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_select_option', { target: 'f2e1', values: ['US'] }),
+    /allow_payment_frames/);
+  // A selector can enter frames.
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { target: "iframe >> internal:control=enter-frame >> input",
+    text: '4242' }), /frame or selector/);
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { ref: 'f1e3', text: '4242' }), /payment frame/);
+  assert.equal(await mcpPaymentProblem(withPay().cdp, 'browser_type', { target: 'e3', text: 'hi' }), '');
+  // Every element argument given must be a page ref.
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { target: 'e3', ref: 'f1e3', text: '4242' }), /payment frame/);
+  assert.equal(await mcpPaymentProblem(withPay().cdp, 'browser_click', { target: 'f1e3' }), '');
   // In-process frames share the tab's session, so focus there is the frame's.
   assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_press_key', { key: '4' }), /browser_press_key/);
   const unfocused = fakeFrames({ trees: { '': tree }, owners: { pay: { x: 0, y: 0, w: 300, h: 100 } } });
   assert.equal(await mcpPaymentProblem(unfocused.cdp, 'browser_press_key', { key: '4' }), '');
   const plain = fakeFrames({ trees: { '': node('top', 'https://shop.example/', [node('ads', 'https://ads.example/')]) },
     owners: { ads: { x: 0, y: 0, w: 300, h: 100 } } });
-  assert.equal(await mcpPaymentProblem(plain.cdp, 'browser_type', { ref: 'f1e3', text: 'hi' }), '');
+  assert.equal(await mcpPaymentProblem(plain.cdp, 'browser_type', { target: 'f1e3', text: 'hi' }), '');
+  assert.equal(await mcpPaymentProblem(plain.cdp, 'browser_type', { target: '#email', text: 'hi' }), '');
+});
+
+test('mcpPaymentProblem refuses MCP typing on a hosted checkout with card fields', async () => {
+  const checkout = (cards) => fakeFrames({ trees: { '': node('top', 'https://checkout.stripe.com/c/pay/cs_1') }, owners: {},
+    pageURL: 'https://checkout.stripe.com/c/pay/cs_1', cards }).cdp;
+  assert.match(await mcpPaymentProblem(checkout({ present: true }), 'browser_type', { target: 'e3', text: '4242' }),
+    /card fields on checkout\.stripe\.com/);
+  assert.match(await mcpPaymentProblem(checkout({ present: true }), 'browser_select_option', { target: 'e5', values: ['US'] }),
+    /allow_payment_frames/);
+  assert.match(await mcpPaymentProblem(checkout({ present: true, focused: true }), 'browser_press_key', { key: '4' }),
+    /goes to a card field/);
+  assert.equal(await mcpPaymentProblem(checkout({ present: true }), 'browser_press_key', { key: 'Tab' }), '');
+  // A check that cannot run on a provider's page counts as card fields.
+  assert.match(await mcpPaymentProblem(checkout({ throws: true }), 'browser_type', { target: 'e3', text: '4242' }), /card fields/);
+  // A provider's page with no card fields (a dashboard's search) is not a checkout.
+  assert.equal(await mcpPaymentProblem(checkout({}), 'browser_type', { target: 'e3', text: 'invoices' }), '');
+  assert.equal(await mcpPaymentProblem(checkout({ present: true }), 'browser_click', { target: 'e3' }), '');
+});
+
+test('CARD_FIELD tells card fields by autocomplete, name and label', () => {
+  const card = new Function('el', `return ${CARD_FIELD}(el);`);
+  const el = (attrs, extra = {}) => ({ getAttribute: (k) => attrs[k] ?? null, id: attrs.id || '', labels: extra.labels || [] });
+  assert.equal(card(el({ autocomplete: 'cc-number' })), true);
+  assert.equal(card(el({ autocomplete: 'billing cc-exp' })), true);
+  assert.equal(card(el({ name: 'cardnumber' })), true);
+  assert.equal(card(el({ placeholder: 'MM / YY' })), true);
+  for (const name of ['expMonth', 'exp_year', 'cardNo', 'card_no', 'pan', 'cc-exp-month', 'cardCode']) {
+    assert.equal(card(el({ name })), true, name);
+  }
+  for (const name of ['company', 'expected', 'panel', 'cardholder_email']) {
+    assert.equal(card(el({ name })), false, name);
+  }
+  assert.equal(card(el({ 'aria-label': 'CVC' })), true);
+  assert.equal(card(el({}, { labels: [{ innerText: 'Card number' }] })), true);
+  assert.equal(card(el({ name: 'email', autocomplete: 'email' })), false);
+  assert.equal(card(el({ placeholder: 'Search' })), false);
+  assert.equal(card(null), false);
+});
+
+test('redactPaymentSnapshot blanks payment frame fields and hosted checkout fields', () => {
+  const snap = [
+    '- iframe [ref=e5]:',
+    '  - textbox "Card number" [ref=f1e3]:',
+    '    - /placeholder: 1234 1234 1234 1234',
+    '    - text: 4242 4242 4242 4242',
+    '  - textbox "ZIP" [ref=f1e4]: "94107"',
+    '  - combobox "Expiry month" [ref=f1e6]:',
+    '    - option "07"',
+    '    - option "08" [selected]',
+    '- textbox "Kartennummer" [ref=e2]: 5555 4444',
+    "- 'textbox \"Expiry: MM / YY\" [ref=e7]': 12/30",
+    '- button "Pay" [ref=e9] [cursor=pointer]',
+  ].join('\n');
+  const frames = redactPaymentSnapshot(snap, { frames: true });
+  assert.doesNotMatch(frames, /4242|94107|"08"/);
+  assert.match(frames, /\/placeholder: 1234 1234 1234 1234/);
+  assert.match(frames, /option "07"/);
+  assert.match(frames, /- option "\[redacted\]" \[selected\]/);
+  assert.match(frames, /5555 4444/);
+  assert.match(frames, /12\/30/);
+  // A provider's page: every field, whatever its label's language.
+  const page = redactPaymentSnapshot(snap, { page: true });
+  assert.doesNotMatch(page, /4242|94107|5555|12\/30|"08"/);
+  assert.match(page, /button "Pay"/);
+  assert.equal(redactPaymentSnapshot(snap, { all: true }), page);
+  assert.equal(redactPaymentSnapshot(snap, {}), snap);
 });
 
 test('start answers act the session payment frames setting', async () => {
