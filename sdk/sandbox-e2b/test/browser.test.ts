@@ -169,6 +169,8 @@ test('screenshots and PDFs come back as the kept bytes', async () => {
 
   fake.answer = () => ({ result: { screenshot_too_large: true } });
   await assert.rejects(sbx.browserScreenshot({ fullPage: true }), /over 1 MiB; take the viewport/);
+  fake.answer = () => ({ result: { screenshot_withheld: true } });
+  await assert.rejects(sbx.browserScreenshot(), /card details/);
 });
 
 test('capture reads, dialogs and request rules use the actions API fields', async () => {
