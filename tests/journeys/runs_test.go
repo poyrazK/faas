@@ -255,6 +255,27 @@ func TestDisposableCodeRuns(t *testing.T) {
 		}
 	})
 
+	s.check("usage_reports_cpu_and_memory", func(t *testing.T) {
+		// ADR-171 amendment 9: a finished run records what its program used,
+		// whether it succeeds or fails. The program holds 64 MiB and computes
+		// for at least 200 ms of CPU time.
+		work := "import time\ndef main(input, context):\n" +
+			"    held = b'x' * (64 << 20)\n" +
+			"    while time.process_time() < 0.2:\n        sum(range(1000))\n"
+		for _, tc := range []struct{ name, src, status string }{
+			{"succeeded", work + "    return len(held)\n", "succeeded"},
+			{"failed", work + "    raise ValueError(len(held))\n", "failed"},
+		} {
+			res := tg.run(t, 3*time.Minute, "run", "--runtime", "python313", "--source", tc.src, "--wait")
+			doc := object(t, res.stdout)
+			cpu, _ := strconv.Atoi(str(doc, "usage.cpu_time_ms"))
+			peak, _ := strconv.Atoi(str(doc, "usage.peak_memory_mb"))
+			if str(doc, "status") != tc.status || cpu < 200 || peak < 64 {
+				t.Errorf("%s run = %s, want usage.cpu_time_ms >= 200 and usage.peak_memory_mb >= 64", tc.name, compact(doc))
+			}
+		}
+	})
+
 	s.check("usage_recorded", func(t *testing.T) {
 		// Each finished run settles one usage ledger row, which the month's
 		// usage summary counts. At least the five synchronous successful runs
