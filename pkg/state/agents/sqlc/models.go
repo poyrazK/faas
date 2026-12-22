@@ -1590,8 +1590,10 @@ type SandboxVolumeBackup struct {
 }
 
 type SandboxWarmSnapshot struct {
-	NodeID            pgtype.UUID
 	CaptureID         string
+	SlotID            string
+	State             string
+	NodeID            pgtype.UUID
 	AccountID         pgtype.UUID
 	BaseKey           string
 	DriveID           string
@@ -1601,11 +1603,13 @@ type SandboxWarmSnapshot struct {
 	CpuMillicores     int32
 	Network           string
 	Browser           bool
+	CpuPlatform       string
 	StorageKey        string
 	VmstateStorageKey string
 	FcVersion         string
 	MemBytes          int64
-	CapturedAt        pgtype.Timestamptz
+	ChangedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
 }
 
 type SandboxWorkflowStage struct {

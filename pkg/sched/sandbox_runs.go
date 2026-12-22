@@ -903,7 +903,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	// snapshot would read that cold boot as a failed restore and drop a
 	// good snapshot for every other session.
 	if !a.PinnedTemplateBuild && a.Volume.GB == 0 && len(a.NamedVolumes) == 0 {
-		spec.Snapshot = r.sandboxSnapshotFor(shape, spec)
+		spec.Snapshot = r.useSandboxSnapshot(shape, spec)
 	}
 	var method string
 	booted := hooks.Booted

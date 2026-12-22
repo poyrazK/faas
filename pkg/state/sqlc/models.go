@@ -21834,6 +21834,26 @@ type SandboxVolumeBackup struct {
 	DeletedAt     pgtype.Timestamptz
 }
 
+// ADR-20261128180407 amendment 3 warm sandbox snapshot slots, written by schedd and checked with the node before use.
+type SandboxWarmSnapshot struct {
+	NodeID            pgtype.UUID
+	CaptureID         string
+	AccountID         pgtype.UUID
+	BaseKey           string
+	DriveID           string
+	DriveKey          string
+	Vcpu              int32
+	RamMb             int32
+	CpuMillicores     int32
+	Network           string
+	Browser           bool
+	StorageKey        string
+	VmstateStorageKey string
+	FcVersion         string
+	MemBytes          int64
+	CapturedAt        pgtype.Timestamptz
+}
+
 type SandboxWorkflowStage struct {
 	EventName        string
 	RunID            pgtype.UUID

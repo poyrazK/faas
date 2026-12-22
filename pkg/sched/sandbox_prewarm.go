@@ -171,33 +171,49 @@ func prewarmHasHeadroom(residentMB, ceilingMB, ramMB int) bool {
 	return ceilingMB > 0 && (residentMB+api.BillableRAMMB(ramMB))*100 <= ceilingMB*api.SandboxPrewarmMaxResidencyPct
 }
 
-// RunSandboxPrewarm takes back the slots an earlier process recorded, then
-// keeps the listed shapes warm until ctx ends. Without a list it ends once
-// every recorded slot is settled.
+// prewarmShapes are the listed shapes' slots, with no node.
+func (r *AgentRunner) prewarmShapes() map[sandboxSnapshotShape]bool {
+	out := map[sandboxSnapshotShape]bool{}
+	for _, shape := range r.cfg.SandboxPrewarm {
+		if spec, ok := r.prewarmSpec(shape); ok {
+			out[r.sandboxShape("", spec)] = true
+		}
+	}
+	return out
+}
+
+func anyNode(shape sandboxSnapshotShape) sandboxSnapshotShape {
+	shape.node = ""
+	return shape
+}
+
+// sandboxSnapshotRetryEvery is how soon recorded slots a node did not check
+// are asked about again.
+const sandboxSnapshotRetryEvery = time.Minute
+
+// RunSandboxPrewarm settles the recorded slots, keeps the listed shapes warm,
+// and deletes retired captures, until ctx ends.
 func (r *AgentRunner) RunSandboxPrewarm(ctx context.Context) {
-	if !r.cfg.SandboxSnapshots {
+	if !r.cfg.SandboxSnapshots || r.cfg.SandboxSnapshotStore == nil && len(r.cfg.SandboxPrewarm) == 0 {
 		return
 	}
-	t := time.NewTicker(time.Duration(api.SandboxPrewarmEverySec) * time.Second)
-	defer t.Stop()
-	pending := true
 	for {
-		if pending {
-			var restored int
-			if restored, pending = r.RestoreSandboxSnapshotSlots(ctx); restored > 0 {
-				slog.Default().Info("sched: kept warm sandbox snapshots over a restart", "restored", restored)
-			}
+		restored, pending := r.SettleSandboxSnapshots(ctx)
+		if restored > 0 {
+			slog.Default().Info("sched: took back recorded sandbox snapshots", "restored", restored)
 		}
 		if n := r.PrewarmSandboxesOnce(ctx); n > 0 {
 			slog.Default().Info("sched: prewarmed sandbox snapshots", "captured", n)
 		}
-		if !pending && len(r.cfg.SandboxPrewarm) == 0 {
-			return
+		r.ReapSandboxSnapshots(ctx)
+		wait := time.Duration(api.SandboxPrewarmEverySec) * time.Second
+		if pending {
+			wait = sandboxSnapshotRetryEvery
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(wait):
 		}
 	}
 }

@@ -1,20 +1,23 @@
 -- filename: 20261222163109851_sandbox_warm_snapshots.sql
 -- migration-compat: expand
--- ADR-20261128180407 amendment 3: the warm sandbox snapshots schedd holds,
--- one row per slot (a node, drives, machine shape and network mode), so a
--- schedd that restarts keeps those its nodes can still restore. schedd is
--- the only writer. A row is a hint, never truth (ADR-005): schedd has the
--- node check the snapshot before it uses the row, and a missing row costs a
--- cold boot. account_id is set for a template's snapshot only.
+-- ADR-20261128180407 amendment 3: the warm sandbox snapshots schedd holds, so
+-- a schedd that restarts keeps those its nodes can still restore. A row is
+-- one capture, with object keys of its own. It is 'capturing' before vmmd
+-- writes an object, 'ready' once a session may restore it, and 'deleting'
+-- until its objects are gone. A slot (a node, drives, machine shape and
+-- network mode) has one live row, which is also the claim to capture it.
+-- node_id and account_id are not foreign keys: a row must outlive both, or
+-- nothing would know the objects left to delete. schedd is the only writer.
 
 -- +goose Up
 -- +goose StatementBegin
--- The foreign keys lock compute_nodes and accounts briefly.
 SET LOCAL lock_timeout = '5s';
 CREATE TABLE IF NOT EXISTS sandbox_warm_snapshots (
-    node_id             uuid NOT NULL REFERENCES compute_nodes(id) ON DELETE CASCADE,
-    capture_id          text NOT NULL CHECK (capture_id ~ '^[0-9a-f]{32}$'),
-    account_id          uuid REFERENCES accounts(id) ON DELETE CASCADE,
+    capture_id          text PRIMARY KEY CHECK (capture_id ~ '^[0-9a-f]{32}$'),
+    slot_id             text NOT NULL CHECK (slot_id ~ '^[0-9a-f]{32}$'),
+    state               text NOT NULL CHECK (state IN ('capturing', 'ready', 'deleting')),
+    node_id             uuid NOT NULL,
+    account_id          uuid,
     base_key            text NOT NULL CHECK (base_key <> ''),
     drive_id            text NOT NULL CHECK (drive_id <> ''),
     drive_key           text NOT NULL CHECK (drive_key <> ''),
@@ -23,17 +26,20 @@ CREATE TABLE IF NOT EXISTS sandbox_warm_snapshots (
     cpu_millicores      integer NOT NULL CHECK (cpu_millicores > 0),
     network             text NOT NULL CHECK (network IN ('none', 'registries', 'web')),
     browser             boolean NOT NULL,
+    cpu_platform        text NOT NULL,
     storage_key         text NOT NULL CHECK (storage_key <> ''),
     vmstate_storage_key text NOT NULL CHECK (vmstate_storage_key <> ''),
-    fc_version          text NOT NULL CHECK (fc_version <> ''),
-    mem_bytes           bigint NOT NULL CHECK (mem_bytes > 0),
-    captured_at         timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (node_id, capture_id)
+    fc_version          text NOT NULL DEFAULT '',
+    mem_bytes           bigint NOT NULL DEFAULT 0 CHECK (mem_bytes >= 0),
+    changed_at          timestamptz NOT NULL DEFAULT now(),
+    last_used_at        timestamptz NOT NULL DEFAULT now(),
+    CHECK (state <> 'ready' OR (fc_version <> '' AND mem_bytes > 0))
 );
 COMMENT ON TABLE sandbox_warm_snapshots IS
-    'ADR-20261128180407 amendment 3 warm sandbox snapshot slots, written by schedd and checked with the node before use.';
+    'ADR-20261128180407 amendment 3 warm sandbox snapshots, written by schedd and checked with the node before use.';
 -- +goose StatementEnd
-CREATE INDEX IF NOT EXISTS sandbox_warm_snapshots_account_idx ON sandbox_warm_snapshots (account_id) WHERE account_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS sandbox_warm_snapshots_live_slot ON sandbox_warm_snapshots (slot_id)
+    WHERE state IN ('capturing', 'ready');
 
 -- +goose Down
 DROP TABLE IF EXISTS sandbox_warm_snapshots;

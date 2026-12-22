@@ -1641,8 +1641,10 @@ CREATE TABLE sandbox_tool_statements (
 );
 CREATE UNIQUE INDEX sandbox_tool_statements_period ON sandbox_tool_statements (account_id, period_start, grantee_kind, grantee_id);
 CREATE TABLE sandbox_warm_snapshots (
+ capture_id text PRIMARY KEY,
+ slot_id text NOT NULL,
+ state text NOT NULL,
  node_id uuid NOT NULL,
- capture_id text NOT NULL,
  account_id uuid,
  base_key text NOT NULL,
  drive_id text NOT NULL,
@@ -1652,10 +1654,12 @@ CREATE TABLE sandbox_warm_snapshots (
  cpu_millicores integer NOT NULL,
  network text NOT NULL,
  browser boolean NOT NULL,
+ cpu_platform text NOT NULL,
  storage_key text NOT NULL,
  vmstate_storage_key text NOT NULL,
- fc_version text NOT NULL,
- mem_bytes bigint NOT NULL,
- captured_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY (node_id, capture_id)
+ fc_version text NOT NULL DEFAULT '',
+ mem_bytes bigint NOT NULL DEFAULT 0,
+ changed_at timestamptz NOT NULL DEFAULT now(),
+ last_used_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE UNIQUE INDEX sandbox_warm_snapshots_live_slot ON sandbox_warm_snapshots (slot_id) WHERE state IN ('capturing', 'ready');

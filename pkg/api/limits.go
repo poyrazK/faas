@@ -14106,6 +14106,13 @@ const (
 	// schedd keeps across nodes (ADR-20261027090013 §12); a shape past it
 	// cold-boots every session.
 	SandboxWarmSnapshotsMax = 512
+	// SandboxWarmSnapshotUnusedDays is how long a warm session snapshot that
+	// no session restores is kept, unless the operator's prewarm list names
+	// its shape. SandboxWarmSnapshotEvictIdleMin is how long the least
+	// recently used one must be idle before a new shape takes its place at
+	// SandboxWarmSnapshotsMax (ADR-20261128180407 amendment 3).
+	SandboxWarmSnapshotUnusedDays   = 7
+	SandboxWarmSnapshotEvictIdleMin = 60
 	// SandboxTemplateSnapshotSweepSec is how often schedd drops the warm
 	// snapshots of deleted templates and deletes their objects on the node
 	// (ADR-20261027090013 §12).
