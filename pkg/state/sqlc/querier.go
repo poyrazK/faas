@@ -10906,8 +10906,9 @@ type Querier interface {
 	StartReleaseEventRoutingReceiptWatch(ctx context.Context, db DBTX, arg StartReleaseEventRoutingReceiptWatchParams) (ReleaseEventRoutingReceiptWatch, error)
 	StartReleaseEventRoutingRetryBatchDelivery(ctx context.Context, db DBTX, arg StartReleaseEventRoutingRetryBatchDeliveryParams) error
 	StartScenarioRecorder(ctx context.Context, db DBTX, arg StartScenarioRecorderParams) error
-	// Whether the statement bills agent runs, and whether one of them was waived
-	// or is on another finalized statement.
+	// Whether a draft bills agent runs, and whether one of them was waived or is
+	// on another finalized statement. Both are false once it is finalized, so
+	// finalizing again returns it as it is.
 	StatementAgentRunsBilled(ctx context.Context, db DBTX, statementID pgtype.UUID) (StatementAgentRunsBilledRow, error)
 	StaticEgressAddressNodeIDs(ctx context.Context, db DBTX, arg StaticEgressAddressNodeIDsParams) ([]string, error)
 	StopAgentPoolChecks(ctx context.Context, db DBTX, id pgtype.UUID) error

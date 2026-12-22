@@ -70,6 +70,22 @@
       ]
     },
     {
+      "id": "agent-offers",
+      "name": "Agent offers",
+      "category": "runtime",
+      "description": "Offer a hosted agent to your own customers at a price per successful run, include runs in their plans, and bill them on their statements.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261222164500-agents-sold-to-customers",
+      "acceptance_test": "pkg/state/agent_charges_test.go::TestPgAgentRunCharges",
+      "parent": "agents",
+      "routes": [
+        "/v1/agent-offers",
+        "/v1/account/platform-tenant-plans/{}/agents",
+        "/v1/account/platform-tenants/{}/agent-charges"
+      ]
+    },
+    {
       "id": "agents",
       "name": "Agents",
       "category": "runtime",
@@ -1359,22 +1375,6 @@
         "platform-tenants overview",
         "platform-tenants ranking",
         "issues customers"
-      ]
-    },
-    {
-      "id": "agent-offers",
-      "name": "Agent offers",
-      "category": "runtime",
-      "description": "Offer a hosted agent to your own customers at a price per successful run, include runs in their plans, and bill them on their statements.",
-      "maturity": "internal",
-      "plans": [],
-      "docs_url": "/docs/adr/20261222164500-agents-sold-to-customers",
-      "acceptance_test": "pkg/state/agent_charges_test.go::TestPgAgentRunCharges",
-      "parent": "agents",
-      "routes": [
-        "/v1/agent-offers",
-        "/v1/account/platform-tenant-plans/{}/agents",
-        "/v1/account/platform-tenants/{}/agent-charges"
       ]
     },
     {

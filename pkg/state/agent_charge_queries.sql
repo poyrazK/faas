@@ -81,11 +81,13 @@ WHERE s.id = l.statement_id AND s.status = 'superseded' AND s.account_id = sqlc.
   AND s.platform_tenant_id = sqlc.arg(tenant_id);
 
 -- name: StatementAgentRunsBilled :one
--- Whether the statement bills agent runs, and whether one of them was waived
--- or is on another finalized statement.
-SELECT EXISTS (SELECT 1 FROM platform_tenant_statement_agent_runs l WHERE l.statement_id = sqlc.arg(statement_id))::boolean AS has_runs,
-       EXISTS (SELECT 1 FROM platform_tenant_statement_agent_runs l
-               WHERE l.statement_id = sqlc.arg(statement_id)
+-- Whether a draft bills agent runs, and whether one of them was waived or is
+-- on another finalized statement. Both are false once it is finalized, so
+-- finalizing again returns it as it is.
+SELECT EXISTS (SELECT 1 FROM platform_tenant_statement_agent_runs l JOIN platform_tenant_statements d ON d.id = l.statement_id
+               WHERE l.statement_id = sqlc.arg(statement_id) AND d.status = 'draft')::boolean AS has_runs,
+       EXISTS (SELECT 1 FROM platform_tenant_statement_agent_runs l JOIN platform_tenant_statements d ON d.id = l.statement_id
+               WHERE l.statement_id = sqlc.arg(statement_id) AND d.status = 'draft'
                  AND (EXISTS (SELECT 1 FROM agent_run_charge_waivers w WHERE w.run_id = l.run_id)
                       OR EXISTS (SELECT 1 FROM platform_tenant_statement_agent_runs other
                                  JOIN platform_tenant_statements s ON s.id = other.statement_id

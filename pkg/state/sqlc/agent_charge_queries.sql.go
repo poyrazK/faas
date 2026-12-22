@@ -442,9 +442,10 @@ func (q *Queries) PlanTenantAgentRunCharges(ctx context.Context, db DBTX, arg Pl
 }
 
 const statementAgentRunsBilled = `-- name: StatementAgentRunsBilled :one
-SELECT EXISTS (SELECT 1 FROM platform_tenant_statement_agent_runs l WHERE l.statement_id = $1)::boolean AS has_runs,
-       EXISTS (SELECT 1 FROM platform_tenant_statement_agent_runs l
-               WHERE l.statement_id = $1
+SELECT EXISTS (SELECT 1 FROM platform_tenant_statement_agent_runs l JOIN platform_tenant_statements d ON d.id = l.statement_id
+               WHERE l.statement_id = $1 AND d.status = 'draft')::boolean AS has_runs,
+       EXISTS (SELECT 1 FROM platform_tenant_statement_agent_runs l JOIN platform_tenant_statements d ON d.id = l.statement_id
+               WHERE l.statement_id = $1 AND d.status = 'draft'
                  AND (EXISTS (SELECT 1 FROM agent_run_charge_waivers w WHERE w.run_id = l.run_id)
                       OR EXISTS (SELECT 1 FROM platform_tenant_statement_agent_runs other
                                  JOIN platform_tenant_statements s ON s.id = other.statement_id
@@ -456,8 +457,9 @@ type StatementAgentRunsBilledRow struct {
 	Stale   bool
 }
 
-// Whether the statement bills agent runs, and whether one of them was waived
-// or is on another finalized statement.
+// Whether a draft bills agent runs, and whether one of them was waived or is
+// on another finalized statement. Both are false once it is finalized, so
+// finalizing again returns it as it is.
 func (q *Queries) StatementAgentRunsBilled(ctx context.Context, db DBTX, statementID pgtype.UUID) (StatementAgentRunsBilledRow, error) {
 	row := db.QueryRow(ctx, statementAgentRunsBilled, statementID)
 	var i StatementAgentRunsBilledRow

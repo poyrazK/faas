@@ -1,6 +1,7 @@
 # ADR-20261222164500 · A seller offers hosted agents to its own customers
 
-- **Status:** accepted (owner, 2026-12-22); slice 1 built, see Amendment 1
+- **Status:** accepted (owner, 2026-12-22); slices 1 and 2 built, see
+  Amendments 1 and 2
 - **Date:** 2026-12-22
 - **Builds:** ADR-20261027090010 §11 and rollout step 14 (tenant attribution,
   meters, seller API), which are not built
@@ -315,3 +316,39 @@ Slice 1 is useful alone: sellers see what each customer's runs cost.
   customer reads.
 - Slice 1 needs no `agent-offers` capability: it changes only accounts that run
   agents for platform tenants.
+
+## Amendment 2 (2026-12-23): slice 2 as built
+
+- **Only settings that work.** An offer has `title`, `description`, `version`
+  and `pricing` with the model `per_run`. `model_key`, `input_schema`,
+  `customer_start`, `max_runs_per_day`, `max_concurrent` and usage pricing
+  arrive with the slice that uses them, and a request naming one is refused.
+- **A failed delivery is charged.** The accepted text said a delivery that
+  fails does not change `succeeded`. It does: the run ends as `failed` with
+  `delivery_failed` or `delivery_outcome_unknown`. Such a run did its work and
+  kept its result, so it is charged like a succeeded one, and the seller can
+  waive it. The outcome code list for platform faults matters only to usage
+  pricing and moves to slice 6.
+- **A queue, not a scan.** Admission adds the run to `agent_run_charge_queue`
+  in its own transaction and meterd removes it with the charge, so no charge
+  is lost while meterd is down and meterd never searches finished runs. One
+  replica charges at a time, which also keeps the count of included runs exact.
+- **Admission.** A tenant's run of an offered agent uses the offer's version
+  unless the request names one. It is refused when that version uses the
+  `claude-code` preset (`agent_preset_not_offerable`) or when a rate card of
+  the tenant in effect is not in USD (`agent_tenant_currency`), because the
+  statement could not bill it.
+- **Included runs** have their own routes,
+  `/v1/account/platform-tenant-plans/{plan_id}/agents`, so the public plan
+  schema does not change while the capability is internal. A run uses the plan
+  the tenant had when the run finished.
+- **Statements.** Only runs with a price above 0 make a line; included runs do
+  not. `platform_tenant_statement_agent_runs` records which runs a revision
+  bills. Finalizing refuses a draft with a run that was waived or billed since.
+- **Waivers.** A waiver supersedes an open draft that bills the run. If a
+  finalized statement bills it, the statement stays and the tenant gets prepaid
+  credit for the amount, instead of the credit adjustment planned above.
+  Waiving again returns the first waiver.
+- **Not counted:** a tenant's spend cap does not include agent charges yet.
+  Slice 4 needs that for customer-started runs.
+- **No CLI yet.** Offers, plan agents, charges and waivers are API only.
