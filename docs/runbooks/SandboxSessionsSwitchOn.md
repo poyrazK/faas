@@ -267,8 +267,8 @@ asks a person through request_help. Open desktop sessions run to their idle time
 ## 7. Desktop runs
 
 Hosted computer-use runs (ADR-20261215080439): a desktop session works
-toward a goal with the account's Anthropic AI gateway integration choosing
-each step. They need section 6 done and the desktop image with help status
+toward a goal with the account's Anthropic (or OpenAI, ADR amendment 3) AI
+gateway integration choosing each step. They need section 6 done and the desktop image with help status
 (the `imaged_sandbox_desktop_base_ref` pin from main ea47699d38 or later, or
 the release's own `release.sandbox_desktop_digest`) staged on the agent-run
 nodes, and `faas_agent_desktop_help` on: a run asks a person through
@@ -303,6 +303,42 @@ Verify on the released account, which needs an Anthropic integration:
 
 Off: `faas_sandbox_desktop_runs: false` closes the routes at the next
 converge; then `faas_sandbox_desktop_run_workers: false` stops the workers.
+
+### Step grouping
+
+`faas_sandbox_desktop_run_steps: true` (ADR-20261215080439 amendment 1)
+renders `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS=1` in `50-faas-agentd.conf`,
+and only while `FAAS_AGENTD_SANDBOX_DESKTOP_RUNS` is on. agentd then runs a
+turn's consecutive clicks, typing and keys as one `desktop_steps` action and
+answers a turn that ends with an action with the screen after it.
+
+Converge only while no run is mid-turn. A group's idempotency key
+(`run:<id>:<step>:g<n>`) differs from a single block's (`…:<n>`), so a turn
+whose block acted before the old agentd saved its result would act again
+after the restart (a second click or a repeated text). Before the converge,
+on the control plane:
+
+```sql
+SELECT id, state FROM sandbox_desktop_runs
+WHERE state NOT IN ('succeeded', 'failed', 'cancelled');
+```
+
+It must return no rows (cancel any with `gregale sandbox desktop runs cancel`),
+and start no run until agentd has restarted. The same holds for turning the
+switch off.
+
+It needs a
+release with #9034 (runs ask vmmd for their screenshots), so check after the
+converge that:
+
+- agentd's drop-in has the switch on and agentd restarted active.
+- A run whose model types and presses keys in one turn shows one
+  `desktop_steps` action for them (`GET /v1/sandboxes/{id}/actions`) and every
+  block's tool result in the run's step; a turn ending in a click has an image
+  on its last block.
+
+Off: `faas_sandbox_desktop_run_steps: false`; runs go back to one action per
+block at the next converge.
 
 ## 8. Brokered credentials
 
@@ -421,6 +457,69 @@ empty, set `faas_sandbox_job_pipeline_workers: false` in both group_vars files
 and converge; schedd then fails any sandbox step at once instead of queueing
 it.
 
+## 11. Sandbox job secrets
+
+A sandbox job can name a sandbox-only credential, `PROJECT/ENVIRONMENT/KEY`
+in an existing project environment, and the worker passes its value to the
+command as an environment variable (ADR-20261206154100,
+[release compatibility](../release-compatibility.md#sandbox-job-secret-references)).
+`faas_sandbox_job_secrets` in `group_vars/control_plane/sandbox_sessions.yml`
+renders apid's `FAAS_SANDBOX_JOB_SECRETS`; it does not need steps. The switch
+gates provisioning (`PUT /v1/sandbox-job-secrets/...`) and admission of jobs
+with `secrets`. With it off, apid still runs admitted jobs, enforces output
+access and accepts revocation.
+
+Before turning it on: every apid replica runs rc.415 or later and the
+`sandbox_job_secrets` table exists (`SELECT to_regclass('sandbox_job_secrets')`).
+Values are sealed to the same account recipients as env secrets, so nothing
+else needs provisioning.
+
+Verify: `systemctl show faas-apid -p Environment` shows
+`FAAS_SANDBOX_JOB_SECRETS=1`. With an account-wide key holding
+`secrets:write`, `printf %s VALUE | gregale sandbox job secret set
+demo/test/TOKEN --from-stdin` answers `Stored demo/test/TOKEN (version 1)`;
+`gregale sandbox job run --secret TOKEN=demo/test/TOKEN -- sh -c 'test -n "$TOKEN"'`
+succeeds; a session-scoped or `secrets:read`-less key is refused (403). The
+`TestSandboxJobs` journey's `secret_reference` step checks all of this and
+revokes its credential.
+
+Commands can print the value: logs and reports of jobs with bindings need
+`secrets:read`, reports are download-only, and the job's session refuses data
+tokens and forks.
+
+Off: set `faas_sandbox_job_secrets: false` and converge; new provisioning and
+admission stop. Before rolling apid back to a release without these checks,
+also drain the jobs that carry bindings
+(`SELECT count(*) FROM sandbox_jobs WHERE request ? 'secret_bindings' AND state NOT IN ('succeeded', 'failed', 'cancelled')`
+reaches 0) and delete their reports or let them expire.
+
+## 12. Template-backed sandbox jobs
+
+`gregale sandbox job run --template NAME` (API `template`) boots the job in
+a sandbox template's newest ready build, pinned at admission, instead of the
+default image (ADR-20261206154100,
+[release compatibility](../release-compatibility.md#template-backed-sandbox-jobs)).
+`faas_sandbox_job_templates` in `group_vars/control_plane/sandbox_sessions.yml`
+renders apid's `FAAS_SANDBOX_JOB_TEMPLATES`. With it off a template job is
+refused with `sandbox_unsupported` (`template:`).
+
+Before turning it on: every sandbox agentd and schedd replica runs rc.415 or
+later (the pinned build shipped with #8561), and template sessions work:
+`gregale sandbox template publish DIR` reaches `ready`, and
+`gregale sandbox session create --template NAME` boots it.
+
+Verify: `systemctl show faas-apid -p Environment` shows
+`FAAS_SANDBOX_JOB_TEMPLATES=1`; `gregale sandbox job run --template NAME
+--source DIR -- CMD` succeeds and `gregale sandbox job get ID --json` shows
+`template` and `template_build_id`. The `TestSandboxJobs` journey's
+`template` step does this with a template it publishes and deletes.
+
+Off: set `faas_sandbox_job_templates: false` and converge; new template
+jobs are refused. Before rolling agentd or schedd back, also let the
+template jobs already admitted finish
+(`SELECT count(*) FROM sandbox_jobs WHERE request->>'template' <> '' AND state NOT IN ('succeeded', 'failed', 'cancelled')`
+reaches 0).
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions
@@ -434,6 +533,8 @@ to refuse new placements.
 - **Public TCP ports:** need tcpd on the edge (`faas_sandbox_tcpd_enabled`).
 - **Checkpoints and named volumes:** see
   [SandboxCheckpointsVolumesSwitchOn](SandboxCheckpointsVolumesSwitchOn.md).
+- **Sandbox tools** (sessions published as tools; need checkpoints): see
+  [SandboxToolsSwitchOn](SandboxToolsSwitchOn.md).
 - **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
   `faas_sandbox_ubuntu` in `group_vars/control_plane/sandbox_presets.yml`):
   each renders its digest-pinned image into apid's `zz-faas-environment.conf`

@@ -55,6 +55,11 @@ faas_require_host_firewall: true
 # control_plane_service's faas_code_runs_enabled, after the release-mode
 # template-clones evidence (ADR-171 am. 4, docs/ops/run-release-preflight.md).
 faas_code_runs_enabled: false
+# Code runs this node's schedd runs at once (1-32). Each reserves its memory
+# and CPU in the node ledger, so this bounds workers, not node memory (ADR-171
+# amendment 8). The fleet's total should stay above one Scale account's
+# ExecutionConcurrentPerAccount (20).
+faas_code_runs_concurrency: 16
 # A dedicated active Scale platform account turns on pristine template
 # capture for faas_execution_template_shapes, a list of api.ExecutionSnapshotShape
 # objects, e.g. [{runtime: node24, memory_mb: 512, ephemeral_disk_mb: 512}].

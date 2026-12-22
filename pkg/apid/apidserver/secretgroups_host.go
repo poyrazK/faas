@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -39,6 +40,33 @@ func (h secretGroupsHost) DisplayValueHash(ownerID, stored string) string {
 func (h secretGroupsHost) SealedKeyProblem(ctx context.Context, exists func(context.Context) (bool, error), key string) *api.Problem {
 	return h.s.sealedKeyCaseProblem(ctx, exists, key)
 }
+
+// SyncedKeyProblem refuses a hand edit of a key a secret sync owns in the
+// group (ADR-20261218082208 §4). A group that does not exist has no synced
+// keys; the caller answers its own 404.
+func (h secretGroupsHost) SyncedKeyProblem(ctx context.Context, ownerID, name, key string) *api.Problem {
+	groups, ok := h.s.store.(state.SecretGroupStore)
+	if !ok {
+		return nil
+	}
+	group, err := groups.GetSecretGroup(ctx, ownerID, name)
+	if errors.Is(err, state.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return api.ErrCapacity("could not read secret syncs")
+	}
+	return h.s.secretSyncedTargetProblem(ctx, state.SecretSyncGroupTarget(group.ID), key)
+}
+
+var _ secretgroups.SyncedKeyGuard = secretGroupsHost{}
+
+// SyncedKeys names the group's synced keys for synced_by.
+func (h secretGroupsHost) SyncedKeys(ctx context.Context, groupID string) map[string]string {
+	return h.s.secretSyncedTargetKeys(ctx, state.SecretSyncGroupTarget(groupID))
+}
+
+var _ secretgroups.SyncedKeyLister = secretGroupsHost{}
 
 // registerSecretGroupRoutes mounts the personal and organization secret group
 // routes; secretgroups.Access resolves the owner for both.

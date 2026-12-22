@@ -44,6 +44,34 @@ scenario tests turned off), `passing_run` (a warm real-VM run of the probe repor
 restored profiles, services, chaos, managed PostgreSQL and buckets, suites
 and the contained rehearsal features.
 
+Secret sync (ADR-20261218082208, preview behind `secret-sync`) has
+`TestSecretSync` (full tier; skips without a Doppler test config and its two
+service tokens): `wide_token_refused`, `other_config_refused`,
+`dry_run_writes_nothing`, `create`, `values_delivered`,
+`reads_name_source_and_hide_secrets`, `hand_edits_refused`
+(`secret_key_synced`), `manual_run_applies_change`, `forged_webhook_refused`,
+`webhook_applies_change` (before the next scheduled run),
+`rotated_webhook_secret_replaces_old`, `scheduled_run_applies_change`,
+`key_removed_at_source_goes`, `detached_key_is_ordinary`,
+`removing_every_key_is_held` (and clears when the key returns) and
+`delete_keeps_values`. `TestSecretSyncOnePassword` (skips without a 1Password
+item and service account token) covers `dry_run`, `create`,
+`group_names_source`, `no_webhook` and `delete_keeps_values` on a secret
+group. Not covered: a webhook sent by Doppler itself (the journey signs the
+call), project environment targets, organization syncs, `--adopt`,
+`--confirm-removals`, `set-token` and the 24-hour failure email; unit and
+store tests cover them.
+
+The customer health score (ADR-20261220191127, internal behind
+`customer-health`) has `TestCustomerHealth` (full tier; skips while
+`customer-360` or `customer-health` is hidden): `customer_exists` (a stable
+`e2e-customer-health` tenant), `overview_carries_health_score` (score 0..100,
+band, reasons, trend), `ranking_sorts_by_health` (`api tenant ranking list
+--sort health`: lowest first, unscored last), `tenant_token`
+(`platform_tenant:health:read`), `customer_reads_own_score` (no margin, no
+trend) and `other_scope_is_refused`. The hourly pass and its events are not
+driven by the journey; unit and store tests cover them.
+
 Customer 360 (ADR-20261209093623, internal behind `customer-360`) has
 `TestCustomer360` (full tier; skips while `customer-360`, `issues` or
 `issue-ingest` is hidden): `customer_added` (a stable `e2e-customer-360`
@@ -89,38 +117,42 @@ Not covered: captures from an app, JSON assertions, failing verdicts, cost
 and flagged-rate canary rollback.
 
 The same ADR's three app-level surfaces each have a full-tier journey on an
-app of their own with AI integrations on the shared probe (API only: none has
-CLI commands yet). `TestAITaskStudies` (dark behind
+app of their own with AI integrations on the shared probe, driven with
+`gregale ai studies`, `ai dev` and `ai task-canaries` (the integrations,
+bindings and prompt cleanup stay on the API). `TestAITaskStudies` (dark behind
 `ai_gateway_task_outcomes`): `deploy_app`, `task_studies_enabled`,
 `create_routes` (two routes, each over one integration bound to the app, and
-an AI access token), `create_study`, `unbound_route_refused` (400 for a route
+an AI access token), `create_study`, `unbound_route_refused` (`validation_failed` for a route
 the app is not bound to), `start_tasks` (until each arm has one),
 `replayed_start_keeps_assignment`, `call_with_task_trace` (the task's call on
 its assigned route through the public host, naming the study's trace),
 `report_outcomes` (one completed, one failed; the same event twice is
-accepted), `second_outcome_refused` (409) and
+accepted), `second_outcome_refused` (a conflict) and
 `report_shows_outcomes_and_spend` (each arm's task, call and settled spend).
 `TestAIDevelopmentCredentials` (dark behind
 `ai_gateway_dev_credentials_and_ci`): `deploy_app`, `development_enabled`,
 `issue_credential` (one model, development, USD 0.05, one hour),
 `call_with_credential` (public host), `other_environment_refused` and
 `other_model_refused` (403 `outbound_ai_development_scope`),
-`overview_counts_the_call`, `suite_verifies_only_its_digest` (approve, verify,
-409 for another digest or a replacement, 403 for an unapproved version),
+`overview_counts_the_call`, `suite_verifies_only_its_digest` (`ai dev approve`
+and `check` on a fixture file; a conflict for an edited file or a
+replacement, `outbound_ai_development_restricted` for an unapproved version),
 `revoke_credential` and `revoked_credential_refused` (401).
 `TestAITaskCanaries` (dark behind `ai_gateway_task_canaries`, with
 `ai_gateway_agent_rehearsals` off): `deploy_app`, `task_canaries_enabled`,
 `create_routes_and_prompt` (a managed prompt on the control route),
-`launch_canary`, `second_canary_on_prompt_refused` (409), `app_enrolls_tasks`
+`launch_canary`, `second_canary_on_prompt_refused` (a conflict), `app_enrolls_tasks`
 (the app, through the helper at `GREGALE_OUTBOUND_URL`, until each measured
 arm has one), `app_calls_through_canary`, `app_reports_outcomes`,
-`review_shows_both_arms`, `promotion_without_evidence_refused` (409),
+`review_shows_both_arms`, `promotion_without_evidence_refused` (`promote
+--revision`, a conflict),
 `stop_canary` and `stopped_canary_serves_normal_traffic`. Not covered: the
-Free pilot's own OpenAI key, preview credentials, budget exhaustion, a canary
+Free pilot's own OpenAI key, preview credentials, `--token-out`, budget
+exhaustion, `ai task-canaries plan`, a canary
 launched from a comparison, CI evidence or an agent rehearsal, the planner,
 agent trials, a promotion, quality-cost and fallback reviews.
 
-Gregale Flags (inventory row 154, internal behind `customer_flags`) has
+Gregale Flags (inventory row 154, beta on every plan) has
 `TestFeatureFlagsJourney`: a project app evaluating flags with the Node
 runtime SDK, a customer rule served to one verified customer (API key),
 an `app.plan` attribute rule, a kill delivered by the gateway's
@@ -128,6 +160,11 @@ an `app.plan` attribute rule, a kill delivered by the gateway's
 while Flags are off for the account.
 Not covered: gateway-verified attributes (`gregale.country`,
 `gregale.ua_family`), variants and progression plans.
+`TestFlagsFreePlan` (full tier, Free fixture account only) covers the Free
+part of the beta: a project deploy, flag create with variants, a rollout,
+a rule and `flag inspect` (`customer_missing`, Free has no verified
+customers), edge routing set and delete, and 402 `plan_feature_gated` for an
+experiment, an ingest key and a saved insight.
 
 Selling an MCP server (API monetization, dark behind the `api_monetization`
 flag) is not a GA row either. `TestMCPSeller` (full tier) skips while the
@@ -201,8 +238,9 @@ and deletes the route's app (`route_app_deleted`). Not covered: CPU splits,
 apps with bindings, the main app's resize, custom domains on the route's app,
 and the post-split rule guard.
 
-Flags, experiments and product analytics are not GA rows either: no
-capability registry entry lists them. `TestFlagsAndExperiments` skips when
+Flags, experiments and product analytics are a beta row (154), not GA:
+the capability registry lists them as `feature-flags`, `flag-notifications`,
+`product-analytics` and `saved-insights`. `TestFlagsAndExperiments` skips when
 Flags answer anything but 404 for a missing project. It deploys a one-service
 Compose project whose Node server uses the repository's flags SDK source
 (`sdk/node/src/flags.ts`, loaded with Node 24 type stripping), registers eight
@@ -338,8 +376,12 @@ iframe's button is in the snapshot and its ref clicks; `tab_open` lists the
 new tab with its url; a 100-entry network read past 64 KiB comes back whole; a
 viewport screenshot is the whole 393x852 CSS viewport; `gregale sandbox
 browser action run ... wait` exits 1 when its text never appears; and
-navigating to a closed port fails with `page_load_failed`. The guest fixes
-ship with the agent-base image, so an older image fails these checks.
+navigating to a closed port fails with `page_load_failed`. Its
+`cross_origin_frame` check (ADR-20261128180713 §4) loads a cross-site iframe
+(`localhost` inside a `127.0.0.1` page, out of process): its elements are in
+the snapshot with `frame` set to its origin, and their refs click and type.
+The guest fixes ship with the agent-base image, so an older image fails these
+checks.
 
 `TestSandboxBrowserRecording` (full tier) starts a browser session with
 `record: true` (ADR-20261201081510), loads a few pages it serves on the
@@ -360,14 +402,45 @@ carrying the session's label, and that the webhook payload's `event_id`
 equals the bus event's `id` (ADR-20261210083328 amendment 1). It skips where
 events, account webhooks or sessions are not offered.
 
+`TestSandboxTools` (full tier, ADR-20261218142233) checks that `gregale sandbox
+tool list` follows the account's capability view, then writes a small program
+into a session, publishes the session (`gregale sandbox tool publish`, one
+example) and closes it. It calls the version over the CLI: the result is right
+and lacks the session's `/tmp` (disk only), the same `--key` answers with the
+first call, a failing command is `tool_error` with its exit code, an input the
+schema refuses is `sandbox_tool_input_invalid`, and a file the command leaves
+downloads as an archive. An agent key lists the tool under its own name on
+`/mcp` (toolset `sandbox-tools`) and calls it. With a second account
+(`GREGALE_E2E_OTHER_TOKEN`) it grants the tool, calls it there as `OWNER.NAME`
+for the version's price, sees one charge on the owner's open statement and none
+for a failed call, and a call after the revoke is refused. Then it deletes the
+tool. It skips where the capability is hidden or the plan has none
+(`SandboxToolsMax`); it has not run against production yet, where the switch is
+off.
+
 `TestSandboxJobs` (full tier, ADR-20261206154100) runs multi-step sandbox
 jobs from a version 1 definition (`gregale sandbox job run --file`):
 `steps_outputs_cache_miss` (two steps share the source, the cache is a saved
 miss and `outputs.read` is `true`), `cache_hit` (a new sandbox restores the
 marker from the cache) and `fifo_queue_and_cancel_waiting` (three jobs in one
 `queue` group: the second waits at position 1 and ends `released` after the
-first, the third is cancelled while waiting with reason `cancelled`). It skips
-where jobs, steps or queueing are not offered (`sandbox_unsupported`).
+first, the third is cancelled while waiting with reason `cancelled`) and
+`secret_reference` (`gregale sandbox job secret set` in an existing
+unprotected non-production environment of a project no journey made; a job checks the value by its digest
+and its receipt names the reference at version 1; a key without
+`secrets:read` gets `insufficient_scope`; after `revoke` a new job gets
+`sandbox_job_secret_unavailable`) and `pipeline` (two saved definitions
+bound to the shared probe app, a stored workflow `build` → `verify`:
+`POST /v1/sandbox-pipelines/check` plans both stages, the run succeeds, build
+saves `dist` and `outputs.files`, verify starts from `dist`, reads
+`.gregale-inputs.json` and returns `verified`; deleting a definition the
+workflow names is `sandbox_job_definition_in_use`, and after the workflow is
+deleted both definitions delete and read 404) and `template` (publishes a
+one-layer sandbox template, runs a job with `template`, reads the template's
+file through `outputs.marker` and checks `template` and `template_build_id`,
+then deletes the template). It skips where jobs, steps, queueing, job secrets,
+pipelines or job templates are not offered (`sandbox_unsupported`),
+and the secret step also where the account has no such environment.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not
@@ -600,7 +673,7 @@ custom metric history, SLOs and synthetic checks were hidden for it.
 | — | Jobs over a bucket prefix (preview, `job-object-prefix-runs`) | `TestJobOverBucketPrefix`: `bucket_with_inputs` (S3 SDK puts `in/a.txt`, `in/b.txt`, `in/c.bin` and an existing `out/b.txt`), `create_job` (`amazon/aws-cli`, reads and writes through the run-scoped container credential), `run_over_prefix` (`job run --prefix --match '*.txt' --skip-if-exists 'out/{stem}.txt' --output-prefix out/ --wait`: one object selected, one skipped, one task), `task_wrote_its_output`, `credential_writes_only_under_output_prefix` (a write to `escaped/` is refused), `rerun_skips_done_outputs` (listing `empty`, no task) | `--per-task` batches, `--presign`, size and time filters, version pinning, incremental scheduled runs and checkpoints, cancelling while listing. It skips while the preview is not released to the account (`job_prefix_unavailable`) |
 | 181 | Environment branches (beta; ADR-20261031193635) | `TestEnvironmentBranches`: `deploy_project`, `branch_production`, `branch_lists_under_parent`, `first_request_starts_the_branch`, `status_names_the_branch`, `extend_moves_the_expiry`, `reset_keeps_the_url` (the workload serves at the same URL after a reset), `delete_branch`, `production_unchanged`. `TestEnvironmentBranchData` (needs managed PostgreSQL and release commands): `attach_and_migrate`, `write_in_production`, `branch_production` (database copy ready), `branch_reads_production_rows`, `writes_stay_on_their_side` (a branch write stays out of production; a later production write stays out of the branch), `reset_copies_production_again`, `delete_branch`, `production_rows_unchanged`. `TestEnvironmentBranchPRPreviews` (needs `--github-repo`; ADR-20261113121342): `base_branch` (a two-service project branch of the fixture: web depends on api, each in its own directory), `deploy_project_from_base`, `branch_previews_on` (`github setup --preview-mode branch`), `open_pull_request`, `branch_serves_the_pull_request` (the GitHub App makes `pr-<N>`; production keeps the base), `push_rebuilds_only_the_changed_service` (a web-only push reaches the same branch URL and leaves api's branch deployment in place), `close_starts_the_grace`. All skip while branches are off | object-storage overlays, contained and simulated egress, private networks, capture restore, company projects, branch-preview fallback to app previews at the branch limit (would fill the plan's branch allowance), branch deletion when previews are turned off |
 | 182 | Unfinished deploy work: `gregale resume` without a URL, `GET /v1/unfinished` (ADR-20261219224215) | `TestUnfinishedDeployWork`: `review_first_deploy` (an unsubmitted first deploy saved locally), `resume_lists_it` (`--json resume` lists it with `start --resume RUN_ID`; every item names a next step), `plain_list_prints_commands` | first Git previews, staged/split/rolling releases and `gregale_context` `unfinished` (covered by apid, CLI and MCP unit tests; no deployed fixture leaves them unfinished) |
-| — | Disposable runs: `gregale run` (code runs preview, ADR-171; image runs ADR-1161) | `TestDisposableCodeRuns` (full tier): `code_runs_enabled` (`runs capabilities`; skips when the plan has no runs), `python_run`, `node_run`, `default_runs_start_from_templates` (a default-shape run in each runtime reports `start_path: template` within 6 tries; skips when receipts have no `start_path`), `no_network` (an outbound connection fails), `failing_program` (exit 3 is not succeeded), `detached_run_listed_and_read` (`runs get`, `runs list`), `cancel` (`runs cancel` ends a sleeping run cancelled). `TestImageRuns` (full tier): `image_runs_enabled` (`run --image alpine:3.20 echo`: output and pinned digest; skips when the plan has no jobs), `exit_code_passes_through`, `env_user_workdir` (`-e`, `-u`, `-w`), `detached_cancel` (`run -d`, `job cancel`). `TestImageRunsPrivateRegistry` (full tier, needs the private-image fixture): `no_credential_refused` (runs first; a leftover runner job is deleted), `username_and_password_stdin`, `docker_config`; the password never appears in output and the runner job is deleted afterwards. `TestRunsFreePlanRefused` (Free accounts only, daily in `free-plan-journeys`): `image_run_refused` (402 `jobs_not_allowed` with a plans link), `code_runs_not_entitled`. `code_runs_enabled` is a known failure while code runs are off on production; image runs are on (TestImageRuns 4/4 on production 2026-12-10) | interactive `-it` (needs a terminal), `--dir` bundles, input/result schemas, artifacts |
+| — | Disposable runs: `gregale run` (code runs preview, ADR-171; image runs ADR-1161) | `TestDisposableCodeRuns` (full tier): `code_runs_enabled` (`runs capabilities`; skips when the plan has no runs), `python_run`, `node_run`, `runs_execute_concurrently` (4 runs overlap; skips on plans allowing fewer), `timed_out_run_is_billed` (nonzero `usage.wall_time_ms`), `default_runs_start_from_templates` (a default-shape run in each runtime reports `start_path: template` within 6 tries; skips when receipts have no `start_path`), `no_network` (an outbound connection fails), `failing_program` (exit 3 is not succeeded), `detached_run_listed_and_read` (`runs get`, `runs list`), `cancel` (`runs cancel` ends a sleeping run cancelled). `TestImageRuns` (full tier): `image_runs_enabled` (`run --image alpine:3.20 echo`: output and pinned digest; skips when the plan has no jobs), `exit_code_passes_through`, `env_user_workdir` (`-e`, `-u`, `-w`), `detached_cancel` (`run -d`, `job cancel`). `TestImageRunsPrivateRegistry` (full tier, needs the private-image fixture): `no_credential_refused` (runs first; a leftover runner job is deleted), `username_and_password_stdin`, `docker_config`; the password never appears in output and the runner job is deleted afterwards. `TestRunsFreePlanRefused` (Free accounts only, daily in `free-plan-journeys`): `image_run_refused` (402 `jobs_not_allowed` with a plans link), `code_runs_not_entitled`. `code_runs_enabled` is a known failure while code runs are off on production; image runs are on (TestImageRuns 4/4 on production 2026-12-10) | interactive `-it` (needs a terminal), `--dir` bundles, input/result schemas, artifacts |
 
 ## Regression journeys
 

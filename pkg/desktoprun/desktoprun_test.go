@@ -154,21 +154,15 @@ func TestParseResponse(t *testing.T) {
 	}
 }
 
-// adr: 20261215080439 amendment 1 §3 — the batch prompt asks for a turn's
-// actions together and says the screen comes back; the default keeps §3's.
-func TestSystemBatchPrompt(t *testing.T) {
-	plain, batch := desktoprun.System(nil, false), desktoprun.System(nil, true)
-	if !strings.Contains(plain, "End each group of actions with a screenshot") || strings.Contains(plain, "in one turn, send every action") {
-		t.Errorf("default prompt changed:\n%s", plain)
+// adr: 20261215080439 amendment 2 — one prompt, §3's, with typed
+// credentials appended by name.
+func TestSystemPrompt(t *testing.T) {
+	plain := desktoprun.System(nil)
+	if !strings.Contains(plain, "End each group of actions with a screenshot") || strings.Contains(plain, "%!") {
+		t.Errorf("prompt changed or misformatted:\n%s", plain)
 	}
-	if !strings.Contains(batch, "in one turn, send every action") || !strings.Contains(batch, "comes back with its result") {
-		t.Errorf("batch prompt lacks the ask:\n%s", batch)
-	}
-	if strings.Contains(plain, "%!") || strings.Contains(batch, "%!") {
-		t.Error("a prompt has a formatting error")
-	}
-	typed := desktoprun.System([]desktoprun.TypedCredential{{Name: "gh", Hosts: []string{"github.com"}}}, true)
-	if !strings.HasPrefix(typed, batch) || !strings.Contains(typed, "- gh: secret for github.com") {
-		t.Errorf("typed credentials lost with batch:\n%s", typed)
+	typed := desktoprun.System([]desktoprun.TypedCredential{{Name: "gh", Hosts: []string{"github.com"}}})
+	if !strings.HasPrefix(typed, plain) || !strings.Contains(typed, "- gh: secret for github.com") {
+		t.Errorf("typed credentials lost:\n%s", typed)
 	}
 }

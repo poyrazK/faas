@@ -3173,9 +3173,9 @@ func ValidateSandboxRunningBillingModeForTest(value json.RawMessage) error {
 // CapabilitiesWithSandboxSwitches runs GET /v1/capabilities for a Pro
 // account with apid's persistent-session, checkpoint and named-volume
 // switches set (ADR-20261209094558).
-func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes bool) *httptest.ResponseRecorder {
+func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes, tools bool) *httptest.ResponseRecorder {
 	recorder := httptest.NewRecorder()
-	s := &server{sandboxAPI: &sandboxes.Handler{Persistent: persistent, Checkpoints: checkpoints, NamedVolumes: volumes}}
+	s := &server{sandboxAPI: &sandboxes.Handler{Persistent: persistent, Checkpoints: checkpoints, NamedVolumes: volumes, Tools: tools}}
 	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
 	return recorder
 }
@@ -3216,3 +3216,7 @@ func EnvironmentBranchDataStatusForTest(err error, attempts int, failed bool) st
 // ErrEnvironmentBranchPreviewDatabaseLimitForTest is the preview database
 // limit a branch copy reports at once.
 var ErrEnvironmentBranchPreviewDatabaseLimitForTest = errEnvironmentBranchPreviewDatabaseLimit
+
+// DirectLoopback exposes directLoopback, the capability gateway's exemption
+// from the run-call routes' rate limit.
+var DirectLoopback = directLoopback

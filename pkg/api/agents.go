@@ -32,6 +32,9 @@ const (
 	CodeAgentBusy        = "agent_busy"
 	CodeAgentRunNotFound = "agent_run_not_found"
 	CodeAgentRunFinished = "agent_run_finished"
+	// CodeAgentToolDenied: the run's version policy does not let it call
+	// the tool (ADR-20261027090016 §3: a tool it does not name is denied).
+	CodeAgentToolDenied = "agent_tool_denied"
 	// CodeAgentRunApprovalNotFound: the run has no such approval;
 	// CodeAgentRunApprovalClosed: the tool request is no longer pending
 	// (ADR-20261027090016 amendment 2).
@@ -177,7 +180,10 @@ type AgentVersionSpec struct {
 	Deliveries            []AgentDelivery   `json:"deliveries,omitempty"`
 	PauseDuringModelCalls *bool             `json:"pause_during_model_calls,omitempty"`
 	// CapabilityPolicy is what a run may do over the capability gateway
-	// beyond its models (ADR-20261027090016 amendment 1). Without one, a run
+	// beyond its models (ADR-20261027090016 amendment 1). A preset version
+	// created without one gets the presets' reviewed default, read-only web
+	// (amendment 4 rollout step 7), stored in the version; an image version
+	// without one, or any version created with an empty policy ({}),
 	// reaches nothing but its models.
 	CapabilityPolicy *AgentCapabilityPolicy `json:"capability_policy,omitempty"`
 }
@@ -205,15 +211,51 @@ const (
 	AgentCapabilityMCPURLEnv = "GREGALE_CAPABILITY_MCP_URL"
 )
 
+// AgentCapabilityBrowse is the capability gateway's gregale_browse tool
+// (ADR-20261027090016 amendment 4): the agent tool catalog's browse, which
+// apid admits as a browser sandbox task for the run.
+const AgentCapabilityBrowse = "gregale_browse"
+
+// AgentCapabilityBrowser is the capability gateway's gregale_browser tool
+// (amendment 4, rollout step 5): the catalog's browser, one action per
+// call on a session the run opens. It can send and submit, so the catalog
+// marks it sensitive.
+const AgentCapabilityBrowser = "gregale_browser"
+
+// AgentCapabilitySandbox is the capability gateway's gregale_sandbox tool
+// (amendment 4, rollout step 5): the catalog's sandbox, a second microVM
+// the run opens for commands and files it wants apart from its own. The
+// catalog marks it sensitive.
+const AgentCapabilitySandbox = "gregale_sandbox"
+
+// AgentCapabilityDesktop is the capability gateway's gregale_desktop tool
+// (amendment 4, rollout step 5): the catalog's desktop, one mouse or
+// keyboard action per call on a Linux desktop the run opens. Its result
+// carries the screen as a picture. The catalog marks it sensitive.
+const AgentCapabilityDesktop = "gregale_desktop"
+
+// AgentRunToolCallsPath is apid's route that admits a run's catalog tool
+// call for the capability gateway (ADR-20261027090016 amendment 4). It is
+// host-to-host: the run's lease authenticates it.
+const AgentRunToolCallsPath = "/v1/agent-tools/run-calls"
+
+// AgentRunScreenshotsPath is apid's route that serves the gateway the
+// screenshot an action of a run's gregale_desktop session kept, as a JPEG.
+// It is host-to-host and authenticated as AgentRunToolCallsPath is.
+const AgentRunScreenshotsPath = "/v1/agent-tools/run-screenshots"
+
 // AgentCapabilityTools are the tools the capability gateway has. A policy
 // names only these, so a typo is refused rather than silently matching
 // nothing.
-var AgentCapabilityTools = []string{AgentCapabilityWebFetch}
+var AgentCapabilityTools = []string{AgentCapabilityWebFetch, AgentCapabilityBrowse, AgentCapabilityBrowser, AgentCapabilitySandbox,
+	AgentCapabilityDesktop}
 
 // AgentCapabilityPolicy is a version's capability policy (ADR-20261027090016
-// §3, amendment 1). Sensitive, TaintMode and Data are refused until
-// their rollout steps ship, so a seller never believes a rule is enforced
-// that is not.
+// §3, amendment 1). Sensitive names tools to treat as sensitive besides the
+// catalog's, and TaintMode is what happens to a sensitive call that acts
+// once the run is tainted: approve (the default) or deny (amendment 5). Data
+// is refused until its rollout step ships, so a seller never believes a rule
+// is enforced that is not.
 type AgentCapabilityPolicy struct {
 	Tools     []AgentCapabilityTool   `json:"tools,omitempty"`
 	Budgets   *AgentCapabilityBudgets `json:"budgets,omitempty"`
@@ -259,6 +301,63 @@ func (p *AgentCapabilityPolicy) Lists(tool string) bool {
 	return m == AgentCapabilityAllow || m == AgentCapabilityApprove
 }
 
+// AgentRunToolCallRequest asks apid to admit one tool call of an agent run
+// (ADR-20261027090016 amendment 4). It is host-to-host: the capability
+// gateway sends it after it has verified the run, applied the version's
+// policy and counted the call.
+type AgentRunToolCallRequest struct {
+	Run AgentRunToolCaller `json:"run"`
+	// Tool is a catalog tool of class call (pkg/agenttools).
+	Tool string `json:"tool"`
+	// CallID is the gateway's ID of the call, unique in the run: a retry
+	// with the same ID finds what the first attempt admitted.
+	CallID    string          `json:"call_id"`
+	Arguments json.RawMessage `json:"arguments"`
+	// ApprovalID is the seller's approval the gateway held the call for,
+	// when the version sets the tool to approve. apid admits such a call
+	// only with an approved approval of this run, tool and arguments.
+	ApprovalID string `json:"approval_id,omitempty"`
+}
+
+// AgentRunToolCaller is the run a gateway call belongs to, as the gateway
+// verified it. LeaseToken is agentd's lease on the run: internal capability
+// material that never reaches a guest and is never logged.
+type AgentRunToolCaller struct {
+	AccountID    string `json:"account_id"`
+	RunID        string `json:"run_id"`
+	LeaseToken   string `json:"lease_token"`
+	TenantID     string `json:"platform_tenant_id,omitempty"`
+	AgentID      string `json:"agent_id"`
+	AgentVersion int    `json:"agent_version"`
+}
+
+// AgentRunScreenshotRequest asks apid for the screenshot action Seq of
+// SandboxID kept, on behalf of Run, which must have opened the session with
+// gregale_desktop. Fit is WIDTHxHEIGHT, the box to scale it into, and Crop
+// X,Y,WIDTH,HEIGHT, a region of it in its own pixels; both may be empty.
+type AgentRunScreenshotRequest struct {
+	Run       AgentRunToolCaller `json:"run"`
+	SandboxID string             `json:"sandbox_id"`
+	Seq       int                `json:"seq"`
+	Fit       string             `json:"fit,omitempty"`
+	Crop      string             `json:"crop,omitempty"`
+}
+
+// AgentRunToolCall is what a run's tool call admitted: the sandbox session
+// whose end is the call's result, or, when ActionSeq is set, the session and
+// its action whose end is. Existing is set when a retried call found what
+// its first attempt admitted. Result, when set, is the call's whole answer:
+// apid answered at once and there is nothing to wait for.
+type AgentRunToolCall struct {
+	SandboxID string `json:"sandbox_id"`
+	Existing  bool   `json:"existing"`
+	ActionSeq int    `json:"action_seq,omitempty"`
+	Result    string `json:"result,omitempty"`
+	// Crop goes with Result: the answer shows this region, X,Y,WIDTH,HEIGHT,
+	// of the screenshot action ActionSeq kept (gregale_desktop's zoom).
+	Crop string `json:"crop,omitempty"`
+}
+
 // Agent run approval states and decisions (ADR-20261027090016 amendment 2).
 const (
 	AgentRunApprovalPending  = "pending"
@@ -269,21 +368,35 @@ const (
 
 	AgentRunApprovalDecisionApprove = "approve"
 	AgentRunApprovalDecisionDeny    = "deny"
+
+	// Why a call waits (amendment 5): its tool is in approve mode, or the
+	// run is tainted and the call acts.
+	AgentRunApprovalReasonPolicy = "policy"
+	AgentRunApprovalReasonTaint  = "taint"
+)
+
+// What taints a run before any tool does (amendment 5): input the seller
+// marked untrusted, or a GitHub issue or pull request, which others write.
+const (
+	AgentRunTaintInput  = "input"
+	AgentRunTaintGitHub = "github"
 )
 
 // AgentRunApproval is one call of a run waiting for, or holding, the
 // seller's decision. ArgumentsSummary is untrusted agent text.
 type AgentRunApproval struct {
-	ID               string     `json:"id"`
-	RunID            string     `json:"run_id"`
-	Tool             string     `json:"tool"`
-	ArgumentsSHA256  string     `json:"arguments_sha256"`
-	ArgumentsSummary string     `json:"arguments_summary"`
-	State            string     `json:"state"`
-	Note             string     `json:"note,omitempty"`
-	CreatedAt        time.Time  `json:"created_at"`
-	ExpiresAt        time.Time  `json:"expires_at"`
-	DecidedAt        *time.Time `json:"decided_at,omitempty"`
+	ID               string `json:"id"`
+	RunID            string `json:"run_id"`
+	Tool             string `json:"tool"`
+	ArgumentsSHA256  string `json:"arguments_sha256"`
+	ArgumentsSummary string `json:"arguments_summary"`
+	// Reason is why the call waits: policy or taint.
+	Reason    string     `json:"reason,omitempty"`
+	State     string     `json:"state"`
+	Note      string     `json:"note,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	DecidedAt *time.Time `json:"decided_at,omitempty"`
 }
 
 // AgentRunApprovalList is a run's approvals, oldest first.
@@ -307,6 +420,7 @@ type AgentRunApprovalRequestedWebhookPayload struct {
 	Tool             string    `json:"tool"`
 	ArgumentsSHA256  string    `json:"arguments_sha256"`
 	ArgumentsSummary string    `json:"arguments_summary"`
+	Reason           string    `json:"reason,omitempty"`
 	ExpiresAt        time.Time `json:"expires_at"`
 }
 
@@ -363,6 +477,9 @@ type CreateAgentRunRequest struct {
 	DedupeKey string             `json:"dedupe_key,omitempty"`
 	Checkout  *AgentCheckout     `json:"checkout,omitempty"`
 	GitHub    *AgentGitHubTarget `json:"github,omitempty"`
+	// InputUntrusted marks the prompt and inputs as text an outsider may
+	// have written: the run starts tainted (ADR-20261027090016 amendment 5).
+	InputUntrusted bool `json:"input_untrusted,omitempty"`
 }
 
 // AgentRunFinishedWebhookPayload is the agent_run.finished delivery body:

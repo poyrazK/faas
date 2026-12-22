@@ -987,6 +987,8 @@ type AgentRun struct {
 	WorkflowEvent          pgtype.Text
 	// ADR-20261027090016 amendment 3: approval-wait credit this run may add to its deadline, written by agentd at running.
 	DeadlineCreditMaxSec int32
+	// ADR-20261027090016 amendment 5: the seller marked the run's input untrusted, so the run starts tainted.
+	InputUntrusted bool
 }
 
 type AgentRunAiReservation struct {
@@ -1018,6 +1020,8 @@ type AgentRunApproval struct {
 	ExpiresAt        pgtype.Timestamptz
 	// ADR-20261027090016 amendment 3: when outboundd stopped holding the call; null while held or from an older outboundd.
 	ReleasedAt pgtype.Timestamptz
+	// ADR-20261027090016 amendment 5: why the call waits: the tool is in approve mode (policy), or the run is tainted (taint).
+	Reason string
 }
 
 // ADR-20261027090016 amendment 2: the seller's decision on an agent run approval, written once by apid; outboundd reads it.
@@ -1061,6 +1065,9 @@ type AgentRunCapabilitySummary struct {
 	RefusedCalls int32
 	FirstCallAt  pgtype.Timestamptz
 	LastCallAt   pgtype.Timestamptz
+	TaintedAt    pgtype.Timestamptz
+	// ADR-20261027090016 amendment 5: the tool whose result first tainted the run; null while no result has.
+	TaintSource pgtype.Text
 }
 
 // ADR-20261027090010 agent run outputs written by agentd: inline result.json, the output file manifest and the log tail.
@@ -1072,6 +1079,26 @@ type AgentRunOutput struct {
 	LogTail      string
 	LogTruncated bool
 	CreatedAt    pgtype.Timestamptz
+}
+
+// ADR-20261027090016 amendment 4 links written by apid: the agent run that opened a sandbox session through the capability gateway, and the call that opened it.
+type AgentRunSandboxSession struct {
+	SandboxID pgtype.UUID
+	AccountID pgtype.UUID
+	RunID     pgtype.UUID
+	CallID    string
+	Tool      string
+	CreatedAt pgtype.Timestamptz
+}
+
+// ADR-20261027090016 amendment 4 links written by apid: the agent run and gateway tool call a sandbox task answers.
+type AgentRunSandboxTaskCall struct {
+	SandboxID pgtype.UUID
+	AccountID pgtype.UUID
+	RunID     pgtype.UUID
+	CallID    string
+	Tool      string
+	CreatedAt pgtype.Timestamptz
 }
 
 // ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd's usage frame; not billed yet.
@@ -15967,6 +15994,29 @@ type PlatformTenantCreditGrant struct {
 	CreatedAt           pgtype.Timestamptz
 }
 
+type PlatformTenantHealth struct {
+	TenantID      pgtype.UUID
+	AccountID     pgtype.UUID
+	Score         int32
+	Band          string
+	Reasons       []byte
+	TenantScore   int32
+	TenantBand    string
+	TenantReasons []byte
+	ComputedAt    pgtype.Timestamptz
+	BandEventDay  pgtype.Date
+	DropEventDay  pgtype.Date
+	PublishedBand pgtype.Text
+}
+
+type PlatformTenantHealthDay struct {
+	TenantID  pgtype.UUID
+	Day       pgtype.Date
+	AccountID pgtype.UUID
+	Score     int32
+	Band      string
+}
+
 type PlatformTenantHostnamePolicy struct {
 	TenantID        pgtype.UUID
 	AccountID       pgtype.UUID
@@ -18448,6 +18498,14 @@ type ProjectMigrationRetiredDeployment struct {
 
 type ProjectMigrationTaskAdmission struct {
 	ID pgtype.UUID
+}
+
+type ProjectPendingMember struct {
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	ProjectID pgtype.UUID
+	Source    string
+	AddedAt   pgtype.Timestamptz
 }
 
 type ProjectPostgresCapturePolicy struct {
@@ -20993,6 +21051,8 @@ type SandboxCheckpoint struct {
 	UpdatedAt       pgtype.Timestamptz
 	ReadyAt         pgtype.Timestamptz
 	DeletedAt       pgtype.Timestamptz
+	// ADR-20261218142233 §4: the tool version that owns this checkpoint; NULL for the account's own.
+	ToolVersionID pgtype.UUID
 }
 
 // ADR-20261209094558 §2.5: the read-only named volume versions a checkpoint's sessions attach.
@@ -21336,6 +21396,16 @@ type SandboxPort struct {
 	TcpPublicPort pgtype.Int4
 }
 
+type SandboxRegistryCredentialSealAudit struct {
+	ID            int64
+	AccountID     pgtype.UUID
+	ProjectID     pgtype.UUID
+	Registry      string
+	CredentialSet pgtype.UUID
+	CreatedBy     string
+	SealedAt      pgtype.Timestamptz
+}
+
 // ADR-20261214155209 amendment 1: sandbox billing notices sent, one per account and live date; apid is the only writer.
 type SandboxRunningBillingNotice struct {
 	AccountID pgtype.UUID
@@ -21475,6 +21545,11 @@ type SandboxSession struct {
 	NetworkIpv6 bool
 	// ADR-20261220090000 shared or dedicated: the session runs only on the nodes holding its static egress address; NULL leaves from any node.
 	StaticEgress pgtype.Text
+	// ADR-20261218142233 §5: this session from a checkpoint boots its captured disk without its memory.
+	CheckpointDiskOnly bool
+	// ADR-20261218142233 §5: an agentd that checks disk-only starts saw this session boot its disk only; an older one never sets it.
+	CheckpointDiskOnlyBooted bool
+	BrowserPaymentFrames     bool
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
@@ -21620,6 +21695,118 @@ type SandboxTemplate struct {
 	ReadyTimeoutS int32
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+}
+
+// ADR-20261218142233 §1: an account-owned tool name whose versions are frozen sandbox sessions.
+type SandboxTool struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+	DeletedAt pgtype.Timestamptz
+}
+
+// ADR-20261218142233 §6: one call of a ready tool version, run in a session from its ready checkpoint.
+type SandboxToolCall struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	ToolID          pgtype.UUID
+	VersionID       pgtype.UUID
+	CallerAccountID pgtype.UUID
+	GrantID         pgtype.UUID
+	PriceMillicents int64
+	IdempotencyKey  pgtype.Text
+	State           string
+	Input           []byte
+	Progress        []byte
+	Output          []byte
+	Files           []byte
+	ExitCode        pgtype.Int4
+	StderrTail      pgtype.Text
+	ErrorCode       pgtype.Text
+	ErrorMessage    pgtype.Text
+	LeaseToken      pgtype.Text
+	LeaseUntil      pgtype.Timestamptz
+	NextAt          pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	StartedAt       pgtype.Timestamptz
+	FinishedAt      pgtype.Timestamptz
+}
+
+// ADR-20261218142233 §9: priced succeeded grantee calls, counted per owner, grantee, month, tool version and price.
+type SandboxToolCharge struct {
+	AccountID       pgtype.UUID
+	GranteeKind     string
+	GranteeID       pgtype.UUID
+	PeriodStart     pgtype.Timestamptz
+	ToolName        string
+	VersionN        int32
+	PriceMillicents int64
+	Calls           int64
+	GranteeLabel    string
+	UpdatedAt       pgtype.Timestamptz
+}
+
+// ADR-20261218142233 §7: an owner's grant of one tool to another account or an org, with a version range, a daily call cap and an expiry.
+type SandboxToolGrant struct {
+	ID              pgtype.UUID
+	ToolID          pgtype.UUID
+	AccountID       pgtype.UUID
+	GranteeKind     string
+	GranteeID       pgtype.UUID
+	GranteeLabel    string
+	MinVersion      int32
+	MaxVersion      pgtype.Int4
+	CallsPerDay     int32
+	PriceMillicents pgtype.Int8
+	ExpiresAt       pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	RevokedAt       pgtype.Timestamptz
+}
+
+// ADR-20261218142233 §9: one grantee's charges of one closed month, frozen at finalize and exported to the owner's provider.
+type SandboxToolStatement struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	GranteeKind      string
+	GranteeID        pgtype.UUID
+	GranteeLabel     string
+	PeriodStart      pgtype.Timestamptz
+	Currency         string
+	Lines            []byte
+	TotalMillicents  int64
+	HandoffInvoiceID pgtype.Text
+	FinalizedAt      pgtype.Timestamptz
+}
+
+// ADR-20261218142233 §1, §4: one immutable tool version and its publish pipeline.
+type SandboxToolVersion struct {
+	ID              pgtype.UUID
+	ToolID          pgtype.UUID
+	AccountID       pgtype.UUID
+	N               int32
+	State           string
+	Step            string
+	SourceSessionID pgtype.UUID
+	Command         []string
+	Description     string
+	InputSchema     []byte
+	OutputSchema    []byte
+	Examples        []byte
+	TimeoutSec      int32
+	PriceMillicents int64
+	Progress        []byte
+	ErrorCode       pgtype.Text
+	ErrorMessage    pgtype.Text
+	LeaseToken      pgtype.Text
+	LeaseUntil      pgtype.Timestamptz
+	NextAt          pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	ReadyAt         pgtype.Timestamptz
+	DeletedAt       pgtype.Timestamptz
 }
 
 type SandboxVolume struct {
@@ -22167,6 +22354,45 @@ type SecretRotationPolicy struct {
 	CreatedBy  pgtype.UUID
 	CreatedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+}
+
+type SecretSync struct {
+	ID                   pgtype.UUID
+	AccountID            pgtype.UUID
+	Provider             string
+	SourceRef            string
+	TargetKind           string
+	AppID                pgtype.UUID
+	Scope                pgtype.Text
+	ProjectEnvironmentID pgtype.UUID
+	KeyPrefix            string
+	OnlyKeys             []string
+	RestartOnChange      bool
+	TokenSealed          []byte
+	WebhookSecretSealed  []byte
+	IntervalSeconds      int32
+	Status               string
+	AppliedDigest        string
+	LastErrorCode        string
+	LastChangedKeys      []string
+	LastRunAt            pgtype.Timestamptz
+	LastSuccessAt        pgtype.Timestamptz
+	FailingSince         pgtype.Timestamptz
+	NextRunAt            pgtype.Timestamptz
+	LeaseOwner           pgtype.Text
+	LeaseUntil           pgtype.Timestamptz
+	CreatedBy            pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	SecretGroupID        pgtype.UUID
+	FailureNotifiedAt    pgtype.Timestamptz
+}
+
+type SecretSyncKey struct {
+	SyncID    pgtype.UUID
+	Target    string
+	Key       string
+	CreatedAt pgtype.Timestamptz
 }
 
 type SecretVerificationAudit struct {

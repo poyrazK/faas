@@ -152,6 +152,11 @@ func hasTypedCredential(have []api.SandboxCredentialView, asked []api.SandboxCre
 	return false
 }
 
+// hasRegistryCredential reports whether a session holds a registry login.
+func hasRegistryCredential(have []api.SandboxCredentialView) bool {
+	return slices.ContainsFunc(have, func(c api.SandboxCredentialView) bool { return c.Registry != "" })
+}
+
 // credentialsUpdatable refuses to give brokered credentials to a running
 // session whose VM is not registered with the agent egress gateway, which
 // brokers them; such a VM would end rather than take them.
@@ -198,6 +203,13 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 		// brokered ones; a replacement would drop them (ADR-20261124075005
 		// amendment 27 §2).
 		return change, a, api.ErrValidation("this session's typed credentials are set when it is created; " +
+			"a network update cannot change its credentials")
+	case body.Credentials != nil && hasRegistryCredential(sb.Credentials):
+		// A replacement would drop the registry logins from the sealed blob
+		// and change the CA under a running Docker Engine, while the
+		// guest's Docker config keeps the old placeholder
+		// (ADR-20261207161113 §12).
+		return change, a, api.ErrValidation("this session's registry credentials are set when it is created; " +
 			"a network update cannot change its credentials")
 	case body.Credentials != nil && len(*body.Credentials) > 0:
 		caller := credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r)}

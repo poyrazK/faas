@@ -101,6 +101,13 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    */
   docker?: boolean;
   /**
+   * With docker: pull private images with a project's stored registry
+   * credentials (`gregale registry set --project`). The session sees
+   * placeholders the egress proxy swaps on the registry's hosts, never the
+   * password. The key needs the registry_credentials:read scope.
+   */
+  registryCredentials?: { project: string; registries: string[] };
+  /**
    * Start the browser on a saved, account-scoped profile (needs browser).
    * read_write (default) saves it back at close, on saveBrowserProfile()
    * and when a person hands back control in the live view; one live session
@@ -159,6 +166,12 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * capture, for `browserNetworkBody` and HAR files (ADR-20261206083500).
    */
   captureBodies?: boolean;
+  /**
+   * Agents may type into payment providers' frames (Stripe, Adyen, PayPal
+   * and the like). Without it they read those frames, and type and select
+   * there are refused (ADR-20261128180713 §4).
+   */
+  allowPaymentFrames?: boolean;
   /**
    * How the browser answers pages' JavaScript dialogs (ADR-20261206152828
    * §2): `accept`, `dismiss` or `leave` (answer each with an action's
@@ -615,6 +628,9 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     snapshot_id: options.snapshotId,
     browser: options.browser || undefined,
     docker: options.docker || undefined,
+    registry_credentials: options.registryCredentials
+      ? { project: options.registryCredentials.project, registries: options.registryCredentials.registries }
+      : undefined,
     kind: options.kind,
     volume_gb: options.volumeGb,
     vcpu: options.vcpu,
@@ -629,6 +645,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     viewport: options.viewport,
     user_agent: options.userAgent || undefined,
     capture_bodies: options.captureBodies || undefined,
+    allow_payment_frames: options.allowPaymentFrames || undefined,
     dialogs: options.dialogs || undefined,
     request_rules: requestRulesWire(options.requestRules),
     block_resource_types: options.blockResourceTypes?.length ? options.blockResourceTypes : undefined,

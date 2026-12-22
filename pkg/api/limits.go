@@ -6696,6 +6696,9 @@ type Limits struct {
 	SecretGroupCountMax     int // (Free 2, Hobby 10, Pro 50, Scale 200)
 	SecretGroupKeyCountMax  int // = ProjectSecretCountMax (Free 8, Hobby 25, Pro 50, Scale 100)
 	SecretGroupLinkCountMax int // 100 on every plan
+	// SecretSyncCountMax bounds the ongoing provider syncs (Doppler,
+	// 1Password) one owner keeps (ADR-20261218082208).
+	SecretSyncCountMax int // (Free 0, Hobby 2, Pro 10, Scale 50)
 	// PostgresBindingsPerAppMax bounds the live managed PostgreSQL bindings
 	// one app holds across every scope. Each binding issues its own provider
 	// role, so the count is capped on its own now that managed values left
@@ -8205,10 +8208,10 @@ const UpstreamAffinityTTL = 30 * time.Second
 //
 // Plans (deployed/concurrent/RAM MB/GB-h):
 //
-//	Free  1 / 1  / 128  / 5
-//	Hobby 5 / 2  / 256  / 50
-//	Pro   25/ 5  / 512  / 250
-//	Scale 100/20 / 1024 / 1500
+//	Free  1 / 1  / 256  / 20
+//	Hobby 5 / 2  / 512  / 200
+//	Pro   25/ 5  / 1024 / 1000
+//	Scale 100/20 / 2048 / 3000
 var planLimits = map[Plan]Limits{
 	PlanFree: {
 		Plan:                      PlanFree,
@@ -8261,6 +8264,7 @@ var planLimits = map[Plan]Limits{
 		SecretGroupCountMax:            2,
 		SecretGroupKeyCountMax:         8,
 		SecretGroupLinkCountMax:        100,
+		SecretSyncCountMax:             0,
 		PostgresBindingsPerAppMax:      8,
 		SecretValueMaxBytes:            4 * 1024,
 		EnvVarsMax:                     16,
@@ -8692,6 +8696,7 @@ var planLimits = map[Plan]Limits{
 		SecretGroupCountMax:            10,
 		SecretGroupKeyCountMax:         25,
 		SecretGroupLinkCountMax:        100,
+		SecretSyncCountMax:             2,
 		PostgresBindingsPerAppMax:      25,
 		SecretValueMaxBytes:            8 * 1024,
 		EnvVarsMax:                     32,
@@ -9153,6 +9158,7 @@ var planLimits = map[Plan]Limits{
 		SecretGroupCountMax:            50,
 		SecretGroupKeyCountMax:         50,
 		SecretGroupLinkCountMax:        100,
+		SecretSyncCountMax:             10,
 		PostgresBindingsPerAppMax:      50,
 		SecretValueMaxBytes:            16 * 1024,
 		EnvVarsMax:                     64,
@@ -9580,6 +9586,7 @@ var planLimits = map[Plan]Limits{
 		SecretGroupCountMax:            200,
 		SecretGroupKeyCountMax:         100,
 		SecretGroupLinkCountMax:        100,
+		SecretSyncCountMax:             50,
 		PostgresBindingsPerAppMax:      100,
 		SecretValueMaxBytes:            32 * 1024,
 		EnvVarsMax:                     256,
@@ -13539,6 +13546,10 @@ var (
 	// value "42" would turn Content-Length: 1042 into garbage).
 	SandboxCredentialValueMinBytes = 8
 	SandboxCredentialFieldsMax     = 8
+	// SandboxRegistryCredentialsMax bounds the project registry
+	// credentials one Docker session brokers (ADR-20261207161113 §12);
+	// they count toward SandboxCredentialsMax too.
+	SandboxRegistryCredentialsMax = 5
 	// SandboxCredentialCAValidityDays is how long a session's broker CA is
 	// valid (ADR-20261208174206 §5).
 	SandboxCredentialCAValidityDays = 400
@@ -13688,6 +13699,77 @@ var (
 	SandboxCheckpointsMax       = [4]int{0, 3, 20, 100}
 	SandboxCheckpointCaptureSec = 600
 	SandboxCheckpointUploadSec  = 3600
+	// SandboxToolsMax bounds an account's sandbox tools and
+	// SandboxToolVersionsMax the live (publishing or ready) versions of one
+	// (ADR-20261218142233 §10). A version's checkpoints are not the
+	// account's: they never count toward SandboxCheckpointsMax.
+	SandboxToolsMax        = [4]int{0, 5, 50, 200}
+	SandboxToolVersionsMax = [4]int{0, 5, 20, 50}
+	// SandboxToolExamplesMax bounds a version's examples, each run at
+	// publish. SandboxToolSchemaMaxBytes bounds an input or output schema,
+	// SandboxToolInputMaxBytes one input and SandboxToolOutputMaxBytes one
+	// result. SandboxToolExampleLogMaxBytes is the stderr a failed example
+	// keeps. A version without a timeout_sec runs for
+	// SandboxToolTimeoutDefaultSec, and one not ready within
+	// SandboxToolPublishSec fails. Its examples must fit in that window:
+	// SandboxToolPublishSetupSec is left for the clean boot and the
+	// checkpoints, and each example gets SandboxToolExampleStartSec for its
+	// session's start plus its timeout_sec, so a version's timeout_sec is at
+	// most (SandboxToolPublishSec - SandboxToolPublishSetupSec) / examples
+	// - SandboxToolExampleStartSec (SandboxToolTimeoutMaxSec).
+	SandboxToolExamplesMax        = 5
+	SandboxToolSchemaMaxBytes     = 64 << 10
+	SandboxToolInputMaxBytes      = 256 << 10
+	SandboxToolOutputMaxBytes     = 1 << 20
+	SandboxToolExampleLogMaxBytes = 4 << 10
+	SandboxToolTimeoutDefaultSec  = 60
+	SandboxToolPublishSec         = 1800
+	SandboxToolPublishSetupSec    = 600
+	SandboxToolExampleStartSec    = 60
+	// SandboxToolCallsActiveMax bounds an account's queued and running
+	// sandbox tool calls (ADR-20261218142233 §6); each running call is one
+	// session, which the session limits bound as well. A finished call is
+	// kept SandboxToolCallRetentionDays for its result, then pruned.
+	// SandboxToolCallStartSec bounds the wait for a call's session before
+	// its command's own timeout starts, and SandboxToolCallWaitMaxSec a
+	// request's wait for the result.
+	SandboxToolCallsActiveMax = [4]int{0, 5, 20, 100}
+	// SandboxToolGrantCallsActiveMax bounds the queued and running calls
+	// grantees hold on the owner's account together, below
+	// SandboxToolCallsActiveMax, so grantees can never take every slot and
+	// lock the owner out of its own tools.
+	SandboxToolGrantCallsActiveMax = [4]int{0, 4, 15, 80}
+	SandboxToolCallRetentionDays   = 7
+	SandboxToolCallStartSec        = 300
+	// SandboxToolCallFilesSec bounds the archive of the files a call's
+	// command left under SandboxToolFilesDir.
+	SandboxToolCallFilesSec   = 600
+	SandboxToolCallWaitMaxSec = 60
+	// SandboxToolGrantsMax bounds a tool's live grants to other accounts
+	// and orgs (ADR-20261218142233 §7). A grant's daily call cap is 1 to
+	// SandboxToolGrantCallsPerDayMax, since the owner pays for every call;
+	// it lasts SandboxToolGrantDaysDefault days unless the owner says, at
+	// most SandboxToolGrantDaysMax.
+	SandboxToolGrantsMax           = [4]int{0, 10, 50, 200}
+	SandboxToolGrantCallsPerDayMax = 10_000
+	SandboxToolGrantDaysDefault    = 30
+	SandboxToolGrantDaysMax        = 365
+	// SandboxToolMCPListedMax bounds the sandbox tools the management MCP
+	// lists under their own names (ADR-20261218142233 §7), own tools
+	// before granted ones. Others are still called through
+	// gregale_call_sandbox_tool.
+	SandboxToolMCPListedMax = 50
+	// SandboxToolPriceMaxMillicents bounds the per-call price a publisher
+	// sets on a version or a grant (ADR-20261218142233 §9): US$100 in USD
+	// millicents (100,000 per dollar). Another account owes it per
+	// succeeded call, on the owner's monthly statement for that grantee.
+	SandboxToolPriceMaxMillicents int64 = 10_000_000
+	// A session started from a checkpoint prefers, after the capture's
+	// node, the SandboxCheckpointWarmNodesMax nodes that most recently
+	// started sessions from it within SandboxCheckpointWarmWindowSec: their
+	// node caches likely still hold the capture (ADR-20261218142233 §8).
+	SandboxCheckpointWarmNodesMax  = 3
+	SandboxCheckpointWarmWindowSec = 3600
 	// SandboxNamedVolumesMax bounds an account's named volumes and
 	// SandboxVolumeAttachMax the named volumes one session attaches
 	// (ADR-20261209094558 §2.6). A named volume's size is bounded by
@@ -13801,6 +13883,55 @@ var (
 	// AgentToolCallsPerRunMax is one run's tool-call ceiling over the
 	// capability gateway (ADR-20261027090016 Limits), by plan.
 	AgentToolCallsPerRunMax = [4]int{0, 1_000, 5_000, 20_000}
+
+	// AgentPresetDefaultToolCalls is the tool-call budget of the presets'
+	// default capability policy (ADR-20261027090016 amendment 4 rollout
+	// step 7): a run whose seller set no policy calls its read-only tools
+	// without approval, so the default bounds how many it may make, below
+	// AgentToolCallsPerRunMax. A seller's own policy sets its own budget.
+	AgentPresetDefaultToolCalls = 100
+
+	// AgentRunToolCallIDMaxBytes bounds the gateway's ID of one tool call
+	// that apid admits for a run (ADR-20261027090016 amendment 4), as a
+	// stateless agent's tool call ID is bounded.
+	AgentRunToolCallIDMaxBytes = 512
+
+	// AgentRunToolSessionsMax is how many sandbox sessions one agent run
+	// may hold open through the capability gateway's tools
+	// (ADR-20261027090016 amendment 4), by plan. Each also counts against
+	// AgentRunConcurrentPerAccount, as any session does.
+	AgentRunToolSessionsMax = [4]int{0, 1, 2, 4}
+
+	// AgentRunToolExecTimeoutSec is the longest one gregale_sandbox exec
+	// of an agent run may take through the capability gateway
+	// (ADR-20261027090016 amendment 4), by plan, and its default. It is at
+	// least 15 s under SandboxTaskTimeoutSec, so the session can take the
+	// action and the gateway read its end. A longer command belongs in the
+	// run's own VM.
+	AgentRunToolExecTimeoutSec = [4]int{0, 45, 100, 100}
+
+	// AgentCapabilitySessionStartSec is how long a capability gateway call
+	// of a session-backed catalog tool may take beyond the plan's
+	// SandboxTaskTimeoutSec (ADR-20261027090016 amendment 4): apid's
+	// admission, the session's wait in the queue and its boot, none of
+	// which the task's own timer counts. It equals
+	// SandboxStartChargeGraceSec, the time a session has to start before
+	// it is charged in full.
+	AgentCapabilitySessionStartSec = SandboxStartChargeGraceSec
+
+	// AgentCapabilityResultMaxBytes caps one capability gateway result of
+	// a catalog tool (ADR-20261027090016 amendment 4); it equals
+	// SandboxTaskOutputMaxBytes, the most a task can return. The gateway
+	// reads the ended action every AgentCapabilityResultPollMillis.
+	AgentCapabilityResultMaxBytes   = 256 << 10
+	AgentCapabilityResultPollMillis = 500
+
+	// AgentCapabilityImageMaxBytes caps the picture a capability gateway
+	// result may carry beside its text (ADR-20261027090016 amendment 4):
+	// gregale_desktop's screenshot. It equals SandboxScreenshotMaxBytes,
+	// the largest screenshot an action keeps; a larger picture is left
+	// out and the result says so.
+	AgentCapabilityImageMaxBytes = SandboxScreenshotMaxBytes
 
 	// AgentCheckoutArchiveMaxBytes caps a checkout's compressed archive
 	// (ADR-20261027090010 §3), matching the plans' SourceTarballMaxMB.
@@ -23888,6 +24019,43 @@ const (
 	Customer360ListMax                  = 200
 )
 
+// Customer health score (ADR-20261220191127). A score starts at 100 and loses
+// the points of each signal; bands split it at CustomerHealthAtRiskBelow and
+// CustomerHealthCriticalBelow. Usage compares the last
+// CustomerHealthWindow with the one before it. A drop event fires when a
+// score is CustomerHealthDropPoints below the highest daily point of the last
+// CustomerHealthDropWindow. The hourly pass scores at most
+// CustomerHealthTenantsPerPass tenants per account, a tenant counts as active
+// with requests in the last CustomerHealthActiveWindow, daily points are kept
+// CustomerHealthHistoryDays, and a view lists CustomerHealthMaxReasons.
+const (
+	CustomerHealthMax              = 100
+	CustomerHealthAtRiskBelow      = 70
+	CustomerHealthCriticalBelow    = 40
+	CustomerHealthWindow           = 7 * 24 * time.Hour
+	CustomerHealthActiveWindow     = 14 * 24 * time.Hour
+	CustomerHealthDropPoints       = 20
+	CustomerHealthDropWindow       = 7 * 24 * time.Hour
+	CustomerHealthTenantsPerPass   = 5000
+	CustomerHealthHistoryDays      = 30
+	CustomerHealthMaxReasons       = 5
+	CustomerHealthTrialEndingAhead = 3 * 24 * time.Hour
+	// CustomerHealthCheckInterval is how often apid's pass scores tenants (§2).
+	CustomerHealthCheckInterval = time.Hour
+
+	// Points each signal costs. Usage: down at least 25 %, 50 %, or to zero.
+	CustomerHealthUsageDown25Points  = 15
+	CustomerHealthUsageDown50Points  = 30
+	CustomerHealthUsageStoppedPoints = 40
+	CustomerHealthErrorsWorsePoints  = 20
+	CustomerHealthOpenIssuePoints    = 5
+	CustomerHealthOpenIssuesMax      = 15
+	CustomerHealthLimitsHitPoints    = 10
+	CustomerHealthNegMarginPoints    = 15
+	CustomerHealthOverduePoints      = 25
+	CustomerHealthTrialEndingPoints  = 10
+)
+
 // apid checks each account with a negative_margin_customers rule every
 // CustomerMarginCheckInterval, CustomerMarginChecksPerPass accounts at most
 // per pass; meterd treats a check older than two intervals as no data, and a
@@ -23942,3 +24110,13 @@ const (
 	AITaskMaxCallsPerTask = 64
 	AITaskOutcomeMaxBytes = 1024
 )
+
+// SandboxToolTimeoutMaxSec is the longest timeout_sec a version with
+// examples examples may have under a plan's command timeout planMaxSec:
+// every example must fit in the publish window (SandboxToolPublishSec).
+func SandboxToolTimeoutMaxSec(planMaxSec, examples int) int {
+	if examples <= 0 {
+		return planMaxSec
+	}
+	return min(planMaxSec, (SandboxToolPublishSec-SandboxToolPublishSetupSec)/examples-SandboxToolExampleStartSec)
+}

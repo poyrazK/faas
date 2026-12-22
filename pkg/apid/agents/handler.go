@@ -48,6 +48,9 @@ type Store interface {
 type Handler struct {
 	Store            Store
 	WebSearchEnabled bool
+	// PresetDefaultTools are the tools the presets' default capability
+	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
+	PresetDefaultTools []string
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
 	Files       storage.StorageBackend
@@ -107,6 +110,28 @@ type Handler struct {
 	// tool answers that browser sandboxes are off.
 	Browse       BrowseAdmitter
 	SandboxTasks SandboxTaskStore
+	// RunCalls checks the run behind a capability gateway tool call
+	// (run_calls.go, ADR-20261027090016 amendment 4) and RunAccount loads
+	// its account when the agents capability is on for it; without both the
+	// route answers capacity_unavailable. RunBrowse admits a run's
+	// gregale_browse task.
+	RunCalls   RunCallStore
+	RunAccount func(ctx context.Context, accountID string) (state.Account, bool)
+	RunBrowse  RunBrowseAdmitter
+	// RunBrowserOpen and RunSessionAct admit an agent run's gregale_browser
+	// session and record its actions (amendment 4, rollout step 5); the
+	// sandboxes handler's AdmitRunBrowserSession and RunSessionAction.
+	RunBrowserOpen RunBrowserOpener
+	RunSessionAct  RunSessionActor
+	// RunExecOpen admits an agent run's gregale_sandbox session; the
+	// sandboxes handler's AdmitRunExecSession, once exec sessions are on.
+	RunExecOpen RunExecOpener
+	// RunDesktopOpen admits an agent run's gregale_desktop session, and
+	// RunScreenshots reads its actions' screenshots for the gateway; the
+	// sandboxes handler's AdmitRunDesktopSession and RunActionScreenshot,
+	// once desktops are on.
+	RunDesktopOpen RunDesktopOpener
+	RunScreenshots RunScreenshotReader
 	// BrowserOpen admits gregale_browser's sessions (browser_tool.go) and
 	// BrowserSessions records their actions and settles the ended ones;
 	// without both the tool answers that browser sessions are off.
@@ -169,7 +194,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, prob)
 		return
 	}
-	spec, prob := h.versionSpec(body.AgentVersionSpec, acct.Plan)
+	spec, prob := h.versionSpec(body.AgentVersionSpec, acct.Plan, true)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -233,7 +258,15 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	if !httpkit.DecodeJSONLimit(w, r, &body, api.AgentRequestMaxBytes) {
 		return
 	}
-	spec, prob := h.versionSpec(body, acct.Plan)
+	if body.CapabilityPolicy == nil {
+		policy, err := h.latestPolicy(r.Context(), acct.ID, r.PathValue("agent"))
+		if err != nil {
+			api.WriteProblem(w, h.problem(acct, "agent.version_create", err))
+			return
+		}
+		body.CapabilityPolicy = policy
+	}
+	spec, prob := h.versionSpec(body, acct.Plan, false)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -246,6 +279,22 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	h.Audit(r.Context(), "agent.version_created", acct.ID, map[string]any{"agent_id": agent.ID, "name": agent.Name, "version": version.Version})
 	httpkit.WriteJSON(w, http.StatusCreated, versionJSON(version))
+}
+
+// latestPolicy is the capability policy of the agent's latest version, for
+// a new version that names none (ADR-20261027090016 amendment 4 rollout
+// step 7): changing a prompt never changes what a run may reach. A latest
+// version without a policy gives an empty one, which keeps models only.
+func (h *Handler) latestPolicy(ctx context.Context, accountID, name string) (*api.AgentCapabilityPolicy, error) {
+	_, latest, err := h.Store.Agent(ctx, accountID, name)
+	if err != nil {
+		return nil, err
+	}
+	if latest.CapabilityPolicy == nil {
+		return &api.AgentCapabilityPolicy{}, nil
+	}
+	p := *latest.CapabilityPolicy
+	return &p, nil
 }
 
 // GetVersion handles GET /v1/agents/{agent}/versions/{version}.

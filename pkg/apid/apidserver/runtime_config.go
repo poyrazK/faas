@@ -44,6 +44,7 @@ const (
 	runtimeConfigAppErrors                          = "app_errors_enabled"
 	runtimeConfigRekey                              = "rekey_enabled"
 	runtimeConfigMixedCaseSecretKeys                = "mixed_case_secret_keys_enabled"
+	runtimeConfigProjectAddAppManaged               = "project_add_app_managed_enabled"
 	runtimeConfigHSTS                               = "hsts_enabled"
 	runtimeConfigS3                                 = "s3_enabled"
 	runtimeConfigPrivateServiceTCP                  = "private_service_tcp_enabled"
@@ -226,12 +227,15 @@ var runtimeConfigCatalog = []runtimeConfigDefinition{
 	{Key: runtimeConfigUnclaimedPerAddress, Label: "Anonymous deploys per address a day", Description: "Anonymous-deploy accounts one IP address may create in 24 hours, counted across apids apart from sign-ups; 0 refuses every new anonymous deploy.", Category: "Operational policies", Kind: "integer", Default: json.RawMessage("3"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateIntSetting(0, api.UnclaimedAccountsPerDayBound, func(v int) bool { return v >= 0 && v <= api.UnclaimedAccountsPerDayBound })},
 	{Key: runtimeConfigUnclaimedPerNetwork, Label: "Anonymous deploys per network a day", Description: "Anonymous-deploy accounts one /24 (IPv6 /48) may create in 24 hours, counted across apids apart from sign-ups; 0 refuses every new anonymous deploy.", Category: "Operational policies", Kind: "integer", Default: json.RawMessage("10"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateIntSetting(0, api.UnclaimedAccountsPerDayBound, func(v int) bool { return v >= 0 && v <= api.UnclaimedAccountsPerDayBound })},
 	{Key: runtimeConfigAppNameBlocklist, Label: "App name blocklist", Description: "App names no account may newly take under the apps domain (brand and phishing names), separated by commas, spaces or newlines. An entry is an exact name (paypal) or a pattern where * matches any characters (*-login, *paypal*). A deploy asking for a blocked name gets a suffixed name instead (the CLI treats it like a taken name); rename, the dashboard and new project workloads refuse it. Existing apps keep their names: gregalectl accounts app-name-report lists the ones a list would match. Empty blocks nothing.", Category: "Security", Kind: "string", Default: json.RawMessage(`""`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateAppNameBlocklist},
+	{Key: runtimeConfigSecretSyncFailureEmail, Label: "Secret sync failure email", Description: "Mail a secret sync's owner once when the sync is disabled or has been failing for 24 hours (ADR-20261218082208 §6): a personal account, or an organization's owners, through the platform mailer. Names the sync, its target and the error code, never a value or token. A run that succeeds clears the notice, so the next failure mails again.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeConfigSecretSyncInterval, Label: "Secret sync interval", Description: "Seconds between runs of each ongoing secret sync from Doppler (ADR-20261218082208). Raise it to slow every sync during a provider incident; values are clamped to 300-3600.", Category: "Operational policies", Kind: "integer", Default: json.RawMessage("300"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateSecretSyncInterval},
 	{Key: runtimeConfigDomainDoctorTTL, Label: "Domain doctor TTL", Description: "Maximum age in seconds before a domain doctor result is stale.", Category: "Operational policies", Kind: "integer", Default: json.RawMessage("300"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigDataPlacement, Label: "Data placement", Description: "Enable customer data-upstream placement and affinity behavior.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigAppErrors, Label: "Automatic app errors", Description: "Accept and aggregate gateway error reports; enabling the socket is a graceful daemon change.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("true"), ApplyMode: state.RuntimeConfigApplyGraceful, ControllerEnabled: false, Mutable: true},
 	{Key: runtimeConfigPlatformReleasePause, Label: "Break glass: pause releases", Description: "Refuse every new deployment and scheduled release start on the platform, and stop builders claiming queued builds (ADR 20261022140000). Running apps keep serving and rollbacks still work. For incident containment; set with gregalectl break-glass pause.", Category: "Security", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigRekey, Label: "Background secret rekey", Description: "Run the background app-secret re-seal worker when host identities are ready; worker lifecycle is rolling.", Category: "Security", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyRolling, ControllerEnabled: false, Mutable: true},
 	{Key: runtimeConfigMixedCaseSecretKeys, Label: "Lower-case sealed keys", Description: "Accept lower-case letters in new sealed keys (ADR-20261128195037). Turn on only once every compute node runs a release whose vmmd and schedd accept them; older runtime units refuse to open such an envelope and the app fails to wake.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeConfigProjectAddAppManaged, Label: "Add apps to managed projects", Description: "Let project add-app, deploy --adopt and project app creation add an app to a repo-linked project or one with an active release set (ADR-20261219113705 amendment 3). The app joins as a pending member: production releases skip it until one includes it. Turn on only once every apid runs a release that knows pending members.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigHSTS, Label: "Strict transport security", Description: "Emit the HSTS response header on the customer-facing API.", Category: "Security", Kind: "boolean", Default: json.RawMessage("true"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: "request_read_timeout", Label: "Request read timeout", Description: "HTTP request body read timeout.", Category: "HTTP listener", Kind: "duration", Default: json.RawMessage(`"60s"`), ApplyMode: state.RuntimeConfigApplyGraceful, ControllerEnabled: false, Mutable: true},
 	{Key: "request_write_timeout", Label: "Request write timeout", Description: "HTTP response write timeout.", Category: "HTTP listener", Kind: "duration", Default: json.RawMessage(`"300s"`), ApplyMode: state.RuntimeConfigApplyGraceful, ControllerEnabled: false, Mutable: true},
@@ -1074,6 +1078,19 @@ func validateObjectStorageOverCeiling(value json.RawMessage) error {
 	}
 	if !api.ValidObjectStorageOverCeilingMode(mode) {
 		return fmt.Errorf("%q is not off, shadow, notify or on", mode)
+	}
+	return nil
+}
+
+// validateSecretSyncInterval keeps the secret sync interval between the
+// floor and the ceiling (ADR-20261218082208 §8).
+func validateSecretSyncInterval(value json.RawMessage) error {
+	var seconds int
+	if err := json.Unmarshal(value, &seconds); err != nil {
+		return errors.New("secret_sync_interval_seconds must be an integer")
+	}
+	if seconds < api.SecretSyncIntervalMinSeconds || seconds > api.SecretSyncIntervalMaxSeconds {
+		return fmt.Errorf("secret_sync_interval_seconds must be between %d and %d", api.SecretSyncIntervalMinSeconds, api.SecretSyncIntervalMaxSeconds)
 	}
 	return nil
 }

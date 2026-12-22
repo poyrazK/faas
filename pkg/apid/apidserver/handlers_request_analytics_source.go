@@ -23,8 +23,15 @@ func (s *server) requestAnalyticsTotals(ctx context.Context, app state.App, acct
 		ReceivedAt: params.ReceivedAt, ReceivedAt_2: params.ReceivedAt_2,
 		GroupBy: groupBy, Limit: requestAnalyticsGroupLimit,
 	}
-	if reader, ok := analyticsrollup.Covers(ctx, s.store, app.ID, window.From); ok {
-		q := analyticsrollup.Query{AppID: app.ID, AccountID: acct.ID, From: window.From, Until: window.Until, GroupBy: groupBy, Limit: requestAnalyticsGroupLimit}
+	reader, covered := analyticsrollup.Covers(ctx, s.store, app.ID, window.From)
+	if !covered && window.Status.Active() {
+		return sqlc.RequestTelemetryAnalyticsSummaryRow{}, nil, false, analyticsrollup.ErrStatusFilterUncovered
+	}
+	if covered {
+		q := analyticsrollup.Query{
+			AppID: app.ID, AccountID: acct.ID, From: window.From, Until: window.Until, GroupBy: groupBy, Limit: requestAnalyticsGroupLimit,
+			StatusMin: window.Status.Min, StatusMax: window.Status.Max,
+		}
 		groups, err := analyticsrollup.Read(ctx, reader, q)
 		if err != nil {
 			return sqlc.RequestTelemetryAnalyticsSummaryRow{}, nil, false, err
@@ -39,6 +46,10 @@ func (s *server) requestAnalyticsTotals(ctx context.Context, app state.App, acct
 			}
 		}
 		summary := analyticsrollup.Summary(totals)
+		if window.Status.Active() {
+			// The sampled measures are read over every status.
+			return summary, analyticsrollup.ByDimension(groups, nil), false, nil
+		}
 		raw, ok := s.requestAnalyticsSampledMeasures(ctx, byDimension)
 		return summary, analyticsrollup.ByDimension(groups, raw), ok, nil
 	}
@@ -95,16 +106,21 @@ func (s *server) requestAnalyticsTimeseriesRows(ctx context.Context, app state.A
 	if bucket < time.Hour {
 		bucketMinutes = int32(bucket / time.Minute)
 	}
-	if reader, ok := analyticsrollup.Covers(ctx, s.store, app.ID, window.From); ok {
+	reader, covered := analyticsrollup.Covers(ctx, s.store, app.ID, window.From)
+	if !covered && window.Status.Active() {
+		return nil, nil, analyticsrollup.ErrStatusFilterUncovered
+	}
+	if covered {
 		groups, err := analyticsrollup.Read(ctx, reader, analyticsrollup.Query{
 			AppID: app.ID, AccountID: acct.ID, From: window.From, Until: window.Until,
 			GroupBy: "route", Route: route, Method: method, Hourly: true, BucketMinutes: bucketMinutes,
+			StatusMin: window.Status.Min, StatusMax: window.Status.Max,
 		})
 		if err != nil {
 			return nil, nil, err
 		}
 		var total *sqlc.RequestTelemetryAnalyticsSummaryRow
-		if route != "" {
+		if route != "" || window.Status.Active() {
 			summary := analyticsrollup.Summary(groups)
 			total = &summary
 		}
@@ -138,12 +154,16 @@ func (s *server) requestAnalyticsGroupedTimeseriesRows(ctx context.Context, app 
 			groups, err := analyticsrollup.Read(ctx, reader, analyticsrollup.Query{
 				AppID: app.ID, AccountID: acct.ID, From: window.From, Until: window.Until,
 				GroupBy: groupBy, Route: route, Method: method, Limit: requestAnalyticsGroupLimit, Hourly: true,
+				StatusMin: window.Status.Min, StatusMax: window.Status.Max,
 			})
 			if err != nil {
 				return nil, err
 			}
 			return analyticsrollup.TimeseriesGrouped(groups, window.From, window.Until), nil
 		}
+	}
+	if window.Status.Active() {
+		return nil, analyticsrollup.ErrStatusFilterUncovered
 	}
 	return s.store.RequestTelemetryAnalyticsTimeseriesGrouped(ctx, sqlc.RequestTelemetryAnalyticsTimeseriesGroupedParams{
 		AppID:       stringToPgUUID(app.ID),

@@ -248,3 +248,70 @@ default Run had ever restored from a template, and no test had noticed.
 4. **Journey.** `TestDisposableCodeRuns` requires a default-shape Run in each
    runtime to report `template`, retrying while a node captures its template,
    and skips the check on a target that predates the field.
+
+## Amendment 7 (2026-12-21): a node's templates follow the base its vmmd boots
+
+schedd keyed template identity, for capture and for every Run's claim, by
+the runtime base's fleet-wide current producer
+(`base_image_producer_current`). That row names whichever node's imaged
+published or reused the base last. Each node's vmmd boots the base its own
+release pins (`FAAS_DEPLOY_BASE_REF_<RUNTIME>`, ADR-20261026181418), and the
+base embeds that release's guest-init. On production on 2026-12-21, with
+bhs-2 on rc.416 and bhs-3 on rc.415, the row named one node's node24 base:
+every minute the other node's capture failed vmmd's backing check
+(`snapshot backing images changed`), and its default Runs cold booted. The
+failing node swapped whenever the other imaged restarted. A phased rollout
+leaves the fleet mixed for hours.
+
+**Decision (owner, 2026-12-21).** A node's templates and claims use the base
+that node's vmmd boots.
+
+1. **RPC.** vmmd's `DescribeExecutionBase(base_key)` (schedd-only) adopts the
+   configured base generation as a code-run boot does, and returns the content
+   digest of the base file it attaches and the guest-init digest from the
+   base's digest sidecar.
+2. **schedd.** The standard-profile artifact catalog asks its own node's vmmd
+   and uses that answer for `BaseImageDigest` and `GuestExecutorDigest`; the
+   base, layer and kernel keys still come from the catalog. Answers, failures
+   included, are cached for 30 s, and one call waits at most 5 s.
+3. **Fallback.** When vmmd cannot answer (a release before this amendment, a
+   base not adopted yet, a malformed reply), the current producer's identity
+   stands, as before: capture may fail the backing check and Runs cold boot.
+   A Run never fails because its node could not name its base.
+4. **Unchanged.** vmmd's backing check at capture and restore still guards
+   every template (ADR-510); this changes only which identity schedd asks for.
+   Environment and non-standard-profile Runs keep their own pins.
+
+## Amendment 8 (2026-12-22): node concurrency, billing interrupted runs, unavailable profiles
+
+An end-to-end test of production (rc.416, 2026-12-21) found three gaps that
+the journeys did not cover:
+
+- Each compute node ran one code run at a time: schedd's worker pool defaults
+  to 1 and nothing set it. Two nodes gave every customer together two slots,
+  while Scale is offered 20 concurrent runs. Six 3 s runs submitted together
+  queued for 0.2, 3.5 and 6.8 s, and runs with a 4 s timeout expired queued.
+- Timed-out runs and runs cancelled while running recorded 0 ms, so they were
+  not billed, against amendment 1. The guest reports usage only when it ends
+  by itself.
+- `GET /v1/executions/capabilities` offered `python-data-v1`, but no node
+  stages its base, so every such run failed with `restore_failed`.
+
+**Decision.**
+
+1. **Concurrency.** `faas_code_runs_concurrency` (default 16) sets each
+   node's workers, 32 across two nodes. Idle workers take turns polling the
+   queue, so the pool size does not multiply the database's idle query rate.
+2. **Admission.** A run reserves its memory plus the VM overhead, its vCPUs
+   and its CPU quota in the node ledger (`KindExecution`) from before restore
+   until teardown, so invariant 2 covers code runs. They have no `instances`
+   row, so measured admission (ADR-909) charges the full reservation. A run
+   whose node has no memory free waits for it until its deadline.
+3. **Billing.** A run ended by its deadline or a cancellation bills from its
+   start until the deadline, the cancellation request or its last lease,
+   whichever came first. The time between a cancellation request and teardown
+   is not billed. A run whose scheduler died (`lease_expired`) bills nothing.
+4. **Profile.** `python-data-v1` is offered and admitted only with
+   `FAAS_EXECUTION_PYTHON_DATA_V1_ENABLED=1` on apid. Requests for it, for the
+   extended class and for custom environments answer 501 `not_implemented`
+   while each is off, instead of failing later or reporting full capacity.

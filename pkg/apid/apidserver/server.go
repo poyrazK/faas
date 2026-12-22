@@ -172,6 +172,10 @@ type server struct {
 	// sessions (ADR-20261208174206 §4); nil refuses group credentials. Set
 	// once at startup, after the sandbox handler is built.
 	sandboxGroupSealer atomic.Pointer[sandboxes.GroupCredentialSealer]
+	// sandboxRegistrySealer has secretd seal a project's registry
+	// credentials for Docker sessions (ADR-20261207161113 §12), over the
+	// same connection; nil refuses them.
+	sandboxRegistrySealer atomic.Pointer[sandboxes.RegistryCredentialSealer]
 	// sandboxStorageBilling closes months of paused sandbox storage when
 	// FAAS_SANDBOX_STORAGE_BILLING=record (ADR-20261122132055 §8
 	// amendment 2); nil while off.
@@ -864,6 +868,7 @@ type server struct {
 	executionTasksEnabled        bool
 	executionPipelinesEnabled    bool
 	executionExtendedEnabled     bool
+	executionPythonDataEnabled   bool
 	executionEnvironmentsEnabled bool
 	executionEnvironmentBases    map[api.ExecutionRuntime]string
 	executionFileStorage         artifactstorage.StorageBackend
@@ -3277,6 +3282,7 @@ func (s *server) handler() http.Handler {
 	// A tenant changes its own plan (ADR-20261219084814 §3).
 	mux.HandleFunc("GET /v1/platform-tenant-self/plan", s.authLimited(s.requireScope(api.ScopePlatformTenantPlanRead)(s.tenantPlans.SelfPlan)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/plan-changes", s.authLimited(s.requireScope(api.ScopePlatformTenantPlanManage)(s.tenantPlans.SelfChangePlan)))
+	mux.HandleFunc("GET /v1/platform-tenant-self/health", s.authLimited(s.requireScope(api.ScopePlatformTenantHealthRead)(s.customers.SelfHealth)))
 	mux.HandleFunc("GET /v1/platform-tenant-self/activation", s.authLimited(s.requireScope(api.ScopesPlatformTenantActivationReadSurface...)(s.getPlatformTenantSelfActivation)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/hostnames", s.authLimited(s.requireScope(api.ScopesPlatformTenantHostnamesManageSurface...)(s.createPlatformTenantSelfHostname)))
 	mux.HandleFunc("GET /v1/platform-tenant-self/usage-statements", s.authLimited(s.requireScope(api.ScopesPlatformTenantStatementsReadSurface...)(s.listPlatformTenantSelfStatements)))
@@ -4294,6 +4300,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/simulate-retries", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).SimulateJobRetries))))))
 	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/simulate-timeouts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).SimulateJobTimeouts))))))
 	mux.HandleFunc("PUT /v1/sandbox-job-definitions/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).PutJobDefinition))))))
+	mux.HandleFunc("DELETE /v1/sandbox-job-definitions/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).DeleteJobDefinition))))))
 	mux.HandleFunc("PUT /v1/sandbox-job-definitions/{name}/draft", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).PutJobDefinitionDraft))))))
 	mux.HandleFunc("GET /v1/sandbox-job-definitions/{name}/protection", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).JobDefinitionProtection))))))
 	mux.HandleFunc("PUT /v1/sandbox-job-definitions/{name}/protection", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireSameOrigin(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).JobDefinitionProtection)))))))
@@ -4342,6 +4349,24 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandbox-checkpoints/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetCheckpoint)))))
 	mux.HandleFunc("DELETE /v1/sandbox-checkpoints/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteCheckpoint)))))
 	mux.HandleFunc("POST /v1/sandbox-checkpoints/{id}/start", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).StartCheckpoint))))))
+	// Sandbox tools (ADR-20261218142233), dark behind FAAS_SANDBOX_TOOLS.
+	mux.HandleFunc("POST /v1/sandbox-tools", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PublishTool)))))))
+	mux.HandleFunc("GET /v1/sandbox-tools", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListTools)))))
+	mux.HandleFunc("GET /v1/sandbox-tools/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetTool)))))
+	mux.HandleFunc("GET /v1/sandbox-tools/{name}/versions/{n}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetToolVersion)))))
+	mux.HandleFunc("DELETE /v1/sandbox-tools/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteTool)))))
+	mux.HandleFunc("DELETE /v1/sandbox-tools/{name}/versions/{n}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteToolVersion)))))
+	mux.HandleFunc("POST /v1/sandbox-tools/{name}/calls", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).CallTool))))))
+	mux.HandleFunc("GET /v1/sandbox-tools/{name}/calls/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetToolCall)))))
+	mux.HandleFunc("GET /v1/sandbox-tool-statements", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListToolStatements)))))
+	mux.HandleFunc("POST /v1/sandbox-tool-statements/finalize", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).FinalizeToolStatements))))))
+	mux.HandleFunc("GET /v1/sandbox-tool-statements/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetToolStatement)))))
+	mux.HandleFunc("POST /v1/sandbox-tool-statements/{id}/invoice", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).InvoiceToolStatement))))))
+	mux.HandleFunc("PUT /v1/sandbox-tools/{name}/price", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).SetToolPrice))))))
+	mux.HandleFunc("POST /v1/sandbox-tools/{name}/grants", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).GrantTool))))))
+	mux.HandleFunc("GET /v1/sandbox-tools/{name}/grants", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListToolGrants)))))
+	mux.HandleFunc("DELETE /v1/sandbox-tools/{name}/grants/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).RevokeToolGrant)))))
+	mux.HandleFunc("GET /v1/sandbox-tools-granted", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListGrantedTools)))))
 	mux.HandleFunc("POST /v1/sandbox-volumes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateVolume)))))))
 	mux.HandleFunc("GET /v1/sandbox-volumes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListVolumes)))))
 	mux.HandleFunc("GET /v1/sandbox-volumes/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetVolume)))))
@@ -4472,6 +4497,11 @@ func (s *server) handler() http.Handler {
 		CountStatuses: []int{http.StatusNotFound},
 	})(s.agentToolInvokeRoute()))
 	mux.HandleFunc("POST /v1/agent-tools/close_thread", s.closeAgentToolThread)
+	// ADR-20261027090016 amendment 4: the capability gateway admits an agent
+	// run's tool call. Host-to-host: the run's lease backs it, and any other
+	// caller gets the 404 of an unknown route.
+	mux.Handle("POST /v1/agent-tools/run-calls", s.agentRunToolRoute(s.agentRunToolCall))         // api.AgentRunToolCallsPath; a literal for the route inventory
+	mux.Handle("POST /v1/agent-tools/run-screenshots", s.agentRunToolRoute(s.agentRunScreenshot)) // api.AgentRunScreenshotsPath; likewise
 	mux.HandleFunc("GET /v1/jobs/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getJob))))
 	mux.HandleFunc("PATCH /v1/jobs/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateJob))))
 	mux.HandleFunc("PATCH /v1/jobs/{name}/labels", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateJobLabels))))
@@ -4837,6 +4867,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/projects", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.projectApplySubmission)))))
 	s.registerOrganizationProjectRoutes(mux)
 	s.registerSecretGroupRoutes(mux)
+	s.registerSecretSyncRoutes(mux)
 	s.registerSecretRotationRoutes(mux)
 	mux.HandleFunc("GET /v1/projects", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listProjects))))
 	mux.HandleFunc("POST /v1/projects/{slug}/release-secrets", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.stageProjectReleaseSecrets))))
@@ -8260,6 +8291,15 @@ func (s *server) WithExtendedExecutionsEnabled(enabled bool) *server {
 	s.executionExtendedEnabled = enabled
 	return s
 }
+
+// WithPythonDataProfileEnabled offers the python-data-v1 profile. Compute
+// nodes must stage its base image and pin its artifacts first: without them
+// every such run fails before it starts (ADR-171 amendment 8).
+func (s *server) WithPythonDataProfileEnabled(enabled bool) *server {
+	s.executionPythonDataEnabled = enabled
+	return s
+}
+
 func (s *server) WithExecutionEnvironments(enabled bool, bases map[api.ExecutionRuntime]string) *server {
 	s.executionEnvironmentsEnabled = enabled
 	s.executionEnvironmentBases = bases

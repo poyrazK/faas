@@ -240,6 +240,7 @@ export type { AgentGitHubActionsTrustResponse } from './AgentGitHubActionsTrustR
 export type { AgentHumanAnswer } from './AgentHumanAnswer.js';
 export type { AgentHumanInput } from './AgentHumanInput.js';
 export type { AgentLimitValue } from './AgentLimitValue.js';
+export type { AgentMCPOAuthBinding } from './AgentMCPOAuthBinding.js';
 export type { AgentUndoItem } from './AgentUndoItem.js';
 export type { AgentUndoPlan } from './AgentUndoPlan.js';
 export type { AgentUndoRequest } from './AgentUndoRequest.js';
@@ -828,6 +829,7 @@ export type { CreateScenarioObjectsRequest } from './CreateScenarioObjectsReques
 export type { CreateScenarioPostgresRequest } from './CreateScenarioPostgresRequest.js';
 export type { CreateSecretGroupLinkRequest } from './CreateSecretGroupLinkRequest.js';
 export type { CreateSecretGroupRequest } from './CreateSecretGroupRequest.js';
+export type { CreateSecretSyncRequest } from './CreateSecretSyncRequest.js';
 export type { CreateStatementInvoiceRequest } from './CreateStatementInvoiceRequest.js';
 export type { CreateSupportTicketRequest } from './CreateSupportTicketRequest.js';
 export type { CreateSyntheticCheckRequest } from './CreateSyntheticCheckRequest.js';
@@ -850,6 +852,7 @@ export type { CustomMetricSeriesPoint } from './CustomMetricSeriesPoint.js';
 export type { CustomMetricSeriesResponse } from './CustomMetricSeriesResponse.js';
 export type { CustomMetricSeriesValue } from './CustomMetricSeriesValue.js';
 export type { CustomStage } from './CustomStage.js';
+export type { CustomerHealthReason } from './CustomerHealthReason.js';
 export type { DNSRecordInstruction } from './DNSRecordInstruction.js';
 export type { DailyUsageListResponse } from './DailyUsageListResponse.js';
 export type { DailyUsagePoint } from './DailyUsagePoint.js';
@@ -1126,6 +1129,7 @@ export type { DeploymentSubmissionReceipt } from './DeploymentSubmissionReceipt.
 export type { DeploymentSummaryResponse } from './DeploymentSummaryResponse.js';
 export type { DeploymentWorkerDrainStatus } from './DeploymentWorkerDrainStatus.js';
 export type { DetachEnvironmentGitSourceRequest } from './DetachEnvironmentGitSourceRequest.js';
+export type { DetachSecretSyncKeyRequest } from './DetachSecretSyncKeyRequest.js';
 export type { DevBridgeActivity } from './DevBridgeActivity.js';
 export type { DevBridgeCredentials } from './DevBridgeCredentials.js';
 export type { DevBridgeDependency } from './DevBridgeDependency.js';
@@ -3308,6 +3312,7 @@ export type { PlatformTenantSelfConsumerResponse } from './PlatformTenantSelfCon
 export type { PlatformTenantSelfConsumerRevocationResponse } from './PlatformTenantSelfConsumerRevocationResponse.js';
 export type { PlatformTenantSelfConsumersResponse } from './PlatformTenantSelfConsumersResponse.js';
 export type { PlatformTenantSelfDeploymentResponse } from './PlatformTenantSelfDeploymentResponse.js';
+export type { PlatformTenantSelfHealthResponse } from './PlatformTenantSelfHealthResponse.js';
 export type { PlatformTenantSelfHostnameResponse } from './PlatformTenantSelfHostnameResponse.js';
 export type { PlatformTenantSelfPlan } from './PlatformTenantSelfPlan.js';
 export type { PlatformTenantSelfPlanChange } from './PlatformTenantSelfPlanChange.js';
@@ -4214,6 +4219,8 @@ export type { RequestAnalyticsDependencyDeploymentObservation } from './RequestA
 export type { RequestAnalyticsDeploymentCost } from './RequestAnalyticsDeploymentCost.js';
 export type { RequestAnalyticsDeploymentCostBreakdown } from './RequestAnalyticsDeploymentCostBreakdown.js';
 export type { RequestAnalyticsGroup } from './RequestAnalyticsGroup.js';
+export type { RequestAnalyticsGroupPrevious } from './RequestAnalyticsGroupPrevious.js';
+export type { RequestAnalyticsPreviousPeriod } from './RequestAnalyticsPreviousPeriod.js';
 export type { RequestAnalyticsResponse } from './RequestAnalyticsResponse.js';
 export type { RequestAnalyticsRoute } from './RequestAnalyticsRoute.js';
 export type { RequestAnalyticsRouteDeploymentObservation } from './RequestAnalyticsRouteDeploymentObservation.js';
@@ -4490,6 +4497,7 @@ export type { RunControlCapabilities } from './RunControlCapabilities.js';
 export type { RunHistoryEntry } from './RunHistoryEntry.js';
 export type { RunHistoryResponse } from './RunHistoryResponse.js';
 export type { RunManagedPostgresRestoreDrillScheduleRequest } from './RunManagedPostgresRestoreDrillScheduleRequest.js';
+export type { RunSecretSyncRequest } from './RunSecretSyncRequest.js';
 export type { RunStoredWorkflowTestsRequest } from './RunStoredWorkflowTestsRequest.js';
 export type { RuntimeConfigRestartStatusResponse } from './RuntimeConfigRestartStatusResponse.js';
 export type { RuntimePolicyComponentStatus } from './RuntimePolicyComponentStatus.js';
@@ -4619,6 +4627,12 @@ export type { SecretRotationReportResponse } from './SecretRotationReportRespons
 export type { SecretRotationTarget } from './SecretRotationTarget.js';
 export type { SecretRuntimeReloadObservation } from './SecretRuntimeReloadObservation.js';
 export type { SecretScanResult } from './SecretScanResult.js';
+export type { SecretSync } from './SecretSync.js';
+export type { SecretSyncPlan } from './SecretSyncPlan.js';
+export type { SecretSyncResponse } from './SecretSyncResponse.js';
+export type { SecretSyncTarget } from './SecretSyncTarget.js';
+export type { SecretSyncWebhook } from './SecretSyncWebhook.js';
+export type { SecretSyncsResponse } from './SecretSyncsResponse.js';
 export type { SecurityActivityEvent } from './SecurityActivityEvent.js';
 export type { SecurityActivityResponse } from './SecurityActivityResponse.js';
 export type { SecurityQuarantineRecoveryRequest } from './SecurityQuarantineRecoveryRequest.js';
@@ -4714,6 +4728,7 @@ export type { SetRunAttributionBindingRequest } from './SetRunAttributionBinding
 export type { SetRunBudgetRequest } from './SetRunBudgetRequest.js';
 export type { SetSecretGroupValueRequest } from './SetSecretGroupValueRequest.js';
 export type { SetSecretRotationPolicyRequest } from './SetSecretRotationPolicyRequest.js';
+export type { SetSecretSyncTokenRequest } from './SetSecretSyncTokenRequest.js';
 export type { SetServiceWakeAheadRequest } from './SetServiceWakeAheadRequest.js';
 export type { SetStoredWorkflowEnabledRequest } from './SetStoredWorkflowEnabledRequest.js';
 export type { SetStoredWorkflowFailurePolicyRequest } from './SetStoredWorkflowFailurePolicyRequest.js';

@@ -119,6 +119,9 @@ func runSandboxBrowserAct(ctx context.Context, client *api.Client, id string, re
 		if p := pageLoadProblem("The page did not load", res.Output); p != nil && res.ExitCode != nil {
 			return printErr("The page did not load", p)
 		}
+		if p := humanControlProblem("A person holds the browser", res.Output, res.ExitCode); p != nil {
+			return printErr("A person holds the browser", p)
+		}
 		return printErr("The browser action failed", err)
 	}
 	if screenshot != "" {
@@ -167,6 +170,9 @@ type sandboxBrowserPage struct {
 		Ref  int    `json:"ref"`
 		Role string `json:"role"`
 		Name string `json:"name"`
+		// Frame is the origin of the cross-origin frame the element is in
+		// (ADR-20261128180713 §4); "" for the page's.
+		Frame string `json:"frame"`
 	} `json:"elements"`
 	MoreElements bool `json:"more_elements"`
 	Downloads    []struct {
@@ -193,6 +199,10 @@ func printSandboxBrowserPage(res api.SandboxActionResult) {
 		_, _ = fmt.Fprintln(osStdout, "The wait ended at the action's timeout without its condition.")
 	}
 	for _, e := range page.Elements {
+		if e.Frame != "" {
+			_, _ = fmt.Fprintf(osStdout, "  [%d] %s %s (in frame %s)\n", e.Ref, e.Role, e.Name, e.Frame)
+			continue
+		}
 		_, _ = fmt.Fprintf(osStdout, "  [%d] %s %s\n", e.Ref, e.Role, e.Name)
 	}
 	if page.MoreElements {

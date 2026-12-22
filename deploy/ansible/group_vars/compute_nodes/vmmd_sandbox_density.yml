@@ -33,9 +33,17 @@ vmmd_sandbox_reclaim_watermark_percent: 0
 # Measured on bhs-2 (2026-12-20, a 1 GB session with a 100 MB incompressible
 # file cached): 149-162 MB held against 38-51 MB, reclaim 2.1-2.3 s against
 # 0.45-0.55 s; after the thaw node started in 148-178 ms against 82-153 ms
-# and the file re-read took 46-49 ms against 9-24 ms. Off; turning it on is
+# and the file re-read took 46-49 ms against 9-24 ms. On by owner decision
+# 2026-12-21; measured live with the real switch on bhs-3 (same workload, five
+# freezes): 30-46 MB held, drop 105-110 ms + reclaim 0.15-0.77 s, node start
+# after the thaw 78-153 ms, re-read 45-49 ms.
+vmmd_sandbox_freeze_drop_caches: true
+
+# vmmd_prepared_sandbox_networks (ADR-149 amendment 2026-12-21): registries-
+# and web-mode sandbox sessions claim prepared networks rendered for their
+# mode instead of building one inline. Off until measured; turning it on is
 # the owner's call.
-vmmd_sandbox_freeze_drop_caches: false
+vmmd_prepared_sandbox_networks: false
 
 # vmmd_sandbox_cpu_slice (ADR-20261205174347 amendment 2): vmmd launches
 # sandbox session VMs in faas-tenant-sandbox.slice (cpu.weight 2 against 16

@@ -539,6 +539,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
+	"POST /v1/agent-tools/run-calls":                            true, // host-to-host: capability gateway
+	"POST /v1/agent-tools/run-screenshots":                      true, // host-to-host: capability gateway
 	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
 	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
 	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
@@ -566,6 +568,24 @@ var routeExclude = map[string]bool{
 	"PATCH /v1/sandbox-volumes/{id}":          true,
 	"DELETE /v1/sandbox-volumes/{id}":         true,
 	"GET /v1/sandbox-storage":                 true,
+	// ADR-20261218142233, dark behind FAAS_SANDBOX_TOOLS.
+	"POST /v1/sandbox-tools":                        true,
+	"GET /v1/sandbox-tools":                         true,
+	"GET /v1/sandbox-tools-granted":                 true,
+	"GET /v1/sandbox-tools/{name}":                  true,
+	"DELETE /v1/sandbox-tools/{name}":               true,
+	"GET /v1/sandbox-tools/{name}/versions/{n}":     true,
+	"DELETE /v1/sandbox-tools/{name}/versions/{n}":  true,
+	"PUT /v1/sandbox-tools/{name}/price":            true,
+	"POST /v1/sandbox-tools/{name}/calls":           true,
+	"GET /v1/sandbox-tools/{name}/calls/{id}":       true,
+	"POST /v1/sandbox-tools/{name}/grants":          true,
+	"GET /v1/sandbox-tools/{name}/grants":           true,
+	"DELETE /v1/sandbox-tools/{name}/grants/{id}":   true,
+	"GET /v1/sandbox-tool-statements":               true,
+	"POST /v1/sandbox-tool-statements/finalize":     true,
+	"GET /v1/sandbox-tool-statements/{id}":          true,
+	"POST /v1/sandbox-tool-statements/{id}/invoice": true,
 	// ADR-20261027090013 §12 amendment 2026-12-17: beta SDK package files.
 	"GET /v1/sandbox-sdk":                                    true,
 	"GET /v1/sandbox-sdk/{file}":                             true,
@@ -943,6 +963,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandbox-job-definitions/{name}/simulate-retries":     true,
 	"POST /v1/sandbox-job-definitions/{name}/simulate-timeouts":    true,
 	"PUT /v1/sandbox-job-definitions/{name}":                       true,
+	"DELETE /v1/sandbox-job-definitions/{name}":                    true,
 	"PUT /v1/sandbox-job-definitions/{name}/draft":                 true,
 	"GET /v1/sandbox-job-definitions/{name}/protection":            true,
 	"PUT /v1/sandbox-job-definitions/{name}/protection":            true,
@@ -1915,6 +1936,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "org_queue_routes.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "secretgroups_host.go"),   // ADR-20261130214124
 		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
+		filepath.Join(root, "pkg/apid/apidserver", "secretsync_host.go"),     // ADR-20261218082208
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
@@ -2133,6 +2155,9 @@ func strconvUnescape(s string) (string, error) {
 // previewFieldExclude lists preview fields of public DTOs that stay out of
 // the spec until launch, by schema and JSON name.
 var previewFieldExclude = map[string]map[string]bool{
+	// ADR-20261220191127 §4: private marks owner-only reasons, which the
+	// tenant's own health route (the public schema) never returns.
+	"CustomerHealthReason": {"private": true},
 	// ADR-20261027090010 §9 and ADR-20261206154100: agent and sandbox
 	// stages are previews behind the agents capability. Sandbox pipelines
 	// additionally require an opt-in on apid and schedd.
@@ -2647,6 +2672,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "customer_email.go"),              // ADR-20261209094951
 		filepath.Join(root, "pkg", "api", "secret_rotation.go"),             // ADR-20261205144951
 		filepath.Join(root, "pkg", "api", "secret_group_links.go"),          // ADR-20261130214124
+		filepath.Join(root, "pkg", "api", "secret_sync.go"),                 // ADR-20261218082208
 		filepath.Join(root, "pkg", "api", "secret_group_versions.go"),       // ADR-20261130214124
 		filepath.Join(root, "pkg", "api", "project_release_bindings.go"),
 		filepath.Join(root, "pkg", "api", "project_release_staging.go"),
@@ -3212,6 +3238,19 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 			}
 			dtos[schemaName] = found[goName]
 		}
+	}
+
+	// ADR-20261220191127: a tenant's own health score. The file's other
+	// types back internal routes and events, not public schemas.
+	healthDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "customer_health.go")})
+	if err != nil {
+		t.Fatalf("scan customer health DTOs: %v", err)
+	}
+	for _, name := range []string{"CustomerHealthReason", "PlatformTenantSelfHealthResponse"} {
+		if healthDTOs[name] == nil {
+			t.Fatalf("missing customer health DTO %s", name)
+		}
+		dtos[name] = healthDTOs[name]
 	}
 
 	var missingInSpec []string

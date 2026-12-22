@@ -293,6 +293,31 @@ func ProductControlStatementInvoice(doc api.ProductBillingDocument) (StatementIn
 	return finishStatementInvoice(inv, lines, doc.AmountMillicents)
 }
 
+// LabeledInvoiceLine is Units of one labeled item at one unit price, for
+// a statement priced without rate cards, such as a sandbox tool statement
+// (ADR-20261218142233 §9).
+type LabeledInvoiceLine struct {
+	Label                  string
+	Units                  int64
+	PriceMillicentsPerUnit int64
+}
+
+// LabeledStatementInvoice converts labeled lines that total
+// totalMillicents into invoice items.
+func LabeledStatementInvoice(currency string, lines []LabeledInvoiceLine, totalMillicents int64) (StatementInvoice, error) {
+	inv := StatementInvoice{Currency: currency}
+	if totalMillicents == 0 {
+		return inv, fmt.Errorf("%w: the statement charges nothing", ErrStatementNotInvoiceable)
+	}
+	items := map[invoiceLineKey]*StatementInvoiceLine{}
+	for _, line := range lines {
+		if err := inv.add(invoiceLineKey{price: line.PriceMillicentsPerUnit, label: line.Label}, line.Units, items); err != nil {
+			return inv, err
+		}
+	}
+	return finishStatementInvoice(inv, items, totalMillicents)
+}
+
 // addProductUnitLines invoices a usage-priced line's units
 // (ADR-20261216100339): those beyond the included ones at the admitted
 // usage price, and the included ones on a zero-price item of their own.

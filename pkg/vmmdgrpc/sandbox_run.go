@@ -1239,6 +1239,13 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		}
 		wake.CaptureBodies = true
 	}
+	if start.GetBrowserPaymentFrames() {
+		// ADR-20261128180713 §4.
+		if !wake.Browser {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_payment_frames goes with a browser session")
+		}
+		wake.PaymentFrames = true
+	}
 	if d := start.GetBrowserDialogs(); d != "" {
 		// ADR-20261206152828 §2: the policy reaches a shell, so it is checked
 		// again here.
@@ -1305,11 +1312,12 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 				return fcvm.SandboxWakeRequest{}, invalid("forked_from must be another session's id")
 			}
 			wake.ForkedFrom = from
+			wake.DiskOnly = start.GetDiskOnly()
 		}
 		return wake, nil
 	}
-	if start.GetForkedFrom() != "" {
-		return fcvm.SandboxWakeRequest{}, invalid("forked_from goes only with a session capture")
+	if start.GetForkedFrom() != "" || start.GetDiskOnly() {
+		return fcvm.SandboxWakeRequest{}, invalid("forked_from and disk_only go only with a session capture")
 	}
 	if snap := start.GetSnapshot(); snap != nil {
 		if !storagekey.IsSandboxSnapshotKey(snap.GetStorageKey(), wake.AccountID, wake.ImageKey != "") ||

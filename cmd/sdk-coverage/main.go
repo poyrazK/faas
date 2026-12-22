@@ -306,6 +306,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/jobs/{name}/runs/{id}/tasks/{idx}/attach":                       true, // ADR-1330 WebSocket attach; the CLI drives it directly
 	"POST /v1/webhooks/stripe":                                               true, // HMAC-signed webhook; outside the Bearer-auth surface
 	"POST /v1/webhooks/resend":                                               true, // Svix-signed webhook (issue #246 / ADR-115); outside the Bearer-auth surface
+	"POST /v1/secret-syncs/{id}/webhook":                                     true, // Doppler HMAC-signed webhook (ADR-20261218082208); outside the Bearer-auth surface
 	"POST /v1/hooks/{token}":                                                 true, // ADR-212 provider-signed ingress; outside the Bearer-auth SDK
 	"GET /v1/openapi.yaml":                                                   true, // metadata
 	"GET /v1/openapi.json":                                                   true, // metadata
@@ -373,6 +374,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
+	"POST /v1/agent-tools/run-calls":                            true, // host-to-host: capability gateway
+	"POST /v1/agent-tools/run-screenshots":                      true, // host-to-host: capability gateway
 	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
 	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
 	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
@@ -728,6 +731,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandbox-job-definitions/{name}/simulate-retries":     true,
 	"POST /v1/sandbox-job-definitions/{name}/simulate-timeouts":    true,
 	"PUT /v1/sandbox-job-definitions/{name}":                       true,
+	"DELETE /v1/sandbox-job-definitions/{name}":                    true,
 	"PUT /v1/sandbox-job-definitions/{name}/draft":                 true,
 	"GET /v1/sandbox-job-definitions/{name}/protection":            true,
 	"PUT /v1/sandbox-job-definitions/{name}/protection":            true,
@@ -971,6 +975,22 @@ var methodRouteMap = map[string]string{
 	"PUT /v1/apps/{slug}/replay-comparisons/{comparison}/draft/verification":                          "VerifyProductionReplayDraft",
 	// Secret groups (ADR-20261130214124): one client method serves the
 	// personal and organization routes; org selects the owner.
+	"GET /v1/secret-syncs":                                                      "ListSecretSyncs",
+	"POST /v1/secret-syncs":                                                     "CreateSecretSync",
+	"GET /v1/secret-syncs/{id}":                                                 "GetSecretSync",
+	"DELETE /v1/secret-syncs/{id}":                                              "DeleteSecretSync",
+	"POST /v1/secret-syncs/{id}/run":                                            "RunSecretSync",
+	"PUT /v1/secret-syncs/{id}/token":                                           "SetSecretSyncToken",
+	"POST /v1/secret-syncs/{id}/detach":                                         "DetachSecretSyncKey",
+	"POST /v1/secret-syncs/{id}/webhook-secret":                                 "RotateSecretSyncWebhook",
+	"GET /v1/orgs/{organization}/secret-syncs":                                  "ListSecretSyncs",
+	"POST /v1/orgs/{organization}/secret-syncs":                                 "CreateSecretSync",
+	"GET /v1/orgs/{organization}/secret-syncs/{id}":                             "GetSecretSync",
+	"DELETE /v1/orgs/{organization}/secret-syncs/{id}":                          "DeleteSecretSync",
+	"POST /v1/orgs/{organization}/secret-syncs/{id}/run":                        "RunSecretSync",
+	"PUT /v1/orgs/{organization}/secret-syncs/{id}/token":                       "SetSecretSyncToken",
+	"POST /v1/orgs/{organization}/secret-syncs/{id}/detach":                     "DetachSecretSyncKey",
+	"POST /v1/orgs/{organization}/secret-syncs/{id}/webhook-secret":             "RotateSecretSyncWebhook",
 	"GET /v1/secret-groups":                                                     "ListSecretGroups",
 	"POST /v1/secret-groups":                                                    "CreateSecretGroup",
 	"GET /v1/secret-groups/{name}":                                              "GetSecretGroup",
@@ -2979,6 +2999,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/account/platform-tenants/{id}/plan-assignments":                              "ListPlatformTenantPlanAssignments",
 	"POST /v1/account/platform-tenants/{id}/plan-assignments":                             "AssignPlatformTenantPlan",
 	"POST /v1/account/platform-tenants/{id}/upgrade-link":                                 "MintPlatformTenantUpgradeLink",
+	"GET /v1/platform-tenant-self/health":                                                 "GetPlatformTenantSelfHealth",
 	"GET /v1/platform-tenant-self/plan":                                                   "GetPlatformTenantSelfPlan",
 	"POST /v1/platform-tenant-self/plan-changes":                                          "ChangePlatformTenantSelfPlan",
 	"GET /v1/platform-tenant-upgrade/plans":                                               "GetPlatformTenantUpgrade",
