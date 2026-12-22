@@ -802,6 +802,8 @@ See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
 HTTP 422 Unprocessable Entity or 503 Service Unavailable · Deploy failed; Deployment artifact unavailable
 
+Gregale could not finish preparing this deployment
+
 See [Deploys](deploys.md).
 
 ### `deploy_rate_limited`
