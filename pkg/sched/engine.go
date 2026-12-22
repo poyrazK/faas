@@ -7699,18 +7699,32 @@ func (e *Engine) markPrimeFailed(ctx context.Context, deploymentID string, cause
 	if isServiceConflict {
 		observed = serviceConflict
 	}
-	_ = whycopy.Decorate(problem, code, observed)
 	// The fix names this app and deployment, not <slug> (ADR-20261123230000).
 	values := whycopy.Values{Deployment: deploymentID}
+	crash := whycopy.StartupCrash{Output: cause.Error()}
 	if app, appErr := e.store.AppByID(markCtx, dep.AppID); appErr == nil {
 		values.App = app.Slug
+		crash.App, crash.Scope, crash.Preview = startupCrashEnvironment(app, dep)
+		if code == api.CodeAppStartupCrash {
+			e.startupCrashSecrets(markCtx, app, dep, &crash)
+		}
 	}
+	if code == api.CodeAppStartupCrash {
+		observed = crash
+	}
+	_ = whycopy.Decorate(problem, code, observed)
 	_ = whycopy.Complete(problem, values)
 
 	message := "snapshot prime failed: " + cause.Error()
 	if capacity != nil {
 		// The node-budget refusal's own text names nodes and their ledgers.
 		message = "snapshot prime failed: " + capacity.Detail
+	}
+	if code == vmmdCatchAllCode && strings.Contains(cause.Error(), whycopy.ArtifactStorageFailedDetail) {
+		// vmmd withheld the store's own text (storageSafeProblem).
+		code = api.CodeDeployFailed
+		message = whycopy.ArtifactStorageFailedDetail
+		problem.Hint, problem.Why, problem.Fix = whycopy.ArtifactStorageFailure()
 	}
 	switch code {
 	case api.CodeStageSnapshotPrepareTimeout:
