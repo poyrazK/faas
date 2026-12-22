@@ -72,10 +72,30 @@ func (c *Client) GetSandboxToolCall(ctx context.Context, name, id string, waitSe
 	return out, c.do(ctx, "GET", target, nil, &out)
 }
 
+// ListSandboxToolCalls lists the calls of the account's own tool name,
+// newest first.
+func (c *Client) ListSandboxToolCalls(ctx context.Context, name string, q ListSandboxToolCallsQuery) (ListSandboxToolCallsResponse, error) {
+	var out ListSandboxToolCallsResponse
+	v := url.Values{}
+	for key, value := range map[string]string{"caller": q.Caller, "state": q.State, "cursor": q.Cursor} {
+		if value != "" {
+			v.Set(key, value)
+		}
+	}
+	if q.Limit > 0 {
+		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	target := "/v1/sandbox-tools/" + url.PathEscape(name) + "/calls"
+	if len(v) > 0 {
+		target += "?" + v.Encode()
+	}
+	return out, c.do(ctx, "GET", target, nil, &out)
+}
+
 // GrantSandboxTool grants tool name to another account or org.
 func (c *Client) GrantSandboxTool(ctx context.Context, name string, req GrantSandboxToolRequest) (SandboxToolGrant, error) {
 	var out SandboxToolGrant
-	return out, c.do(ctx, "POST", "/v1/sandbox-tools/"+url.PathEscape(name)+"/grants", req, &out)
+	return out, c.do(ctx, "POST", "/v1/sandbox-tools/"+url.PathEscape(name)+"/grants?"+req.Terms().Encode(), req, &out)
 }
 
 // ListSandboxToolGrants lists tool name's live grants.

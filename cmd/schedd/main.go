@@ -2850,15 +2850,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	var appTaskCoordinator *sched.AppTaskCoordinator
 	if appTaskEnabled {
-		owner := strings.TrimSpace(ownerNodeID)
-		if owner == "" {
-			owner = "schedd"
-		}
 		backend := sched.NewRoutedVmmdAppTaskBackend(vmmRouter, engine.ResolveAppTaskRuntime)
-		appTaskCoordinator = sched.NewAppTaskCoordinator(store, backend, sched.AppTaskCoordinatorConfig{
-			Enabled: true, Owner: owner, NodeID: strings.TrimSpace(ownerNodeID), MaxConcurrent: appTaskDispatchConcurrency, Metrics: appTaskMetrics,
-		}, log)
-		log.Info("schedd: app task dispatch enabled", "owner", owner, "max_concurrent", appTaskDispatchConcurrency)
+		config := appTaskCoordinatorConfig(engine, ownerNodeID, appTaskDispatchConcurrency, appTaskMetrics)
+		appTaskCoordinator = sched.NewAppTaskCoordinator(store, backend, config, log)
+		log.Info("schedd: app task dispatch enabled", "owner", config.Owner, "claim_node_id", config.NodeID, "max_concurrent", config.MaxConcurrent)
 	}
 	crashForkMetrics := wire.NewCrashForkMetrics(ops.Registry())
 	var forkCoordinator *sched.ForkCoordinator

@@ -135,7 +135,7 @@ func (s *server) listSecrets(w http.ResponseWriter, r *http.Request, acct state.
 			api.WriteProblem(w, api.ErrCapacity("could not list secret runtime status"))
 			return
 		}
-		writeSecretListAll(w, rows, limits.SecretCountMax, observations)
+		writeSecretListAll(w, rows, limits.SecretCountMax, observations, s.secretSyncedKeysByScope(r.Context(), app, rows))
 		return
 	}
 	s.listSecretsInScope(w, r, acct, app, scope, limits)
@@ -206,7 +206,7 @@ func (s *server) listSecretsInScope(w http.ResponseWriter, r *http.Request, acct
 // Mirror of writeEnvListAll (handlers_env.go:209) — the env route
 // already uses this discriminated-union shape (ADR-090 PR-B), and
 // secrets deliberately re-use the same rendering rule for symmetry.
-func writeSecretListAll(w http.ResponseWriter, rows []state.AppSecret, quota int, observations map[secretObservationKey][]api.SecretRuntimeReloadObservation) {
+func writeSecretListAll(w http.ResponseWriter, rows []state.AppSecret, quota int, observations map[secretObservationKey][]api.SecretRuntimeReloadObservation, synced map[string]map[string]string) {
 	bucket := map[string][]api.ScopedAppSecretResponse{}
 	for _, r := range rows {
 		bucket[r.Scope] = append(bucket[r.Scope], api.ScopedAppSecretResponse{
@@ -229,6 +229,7 @@ func writeSecretListAll(w http.ResponseWriter, rows []state.AppSecret, quota int
 			LastRuntimeReloadInstanceID:  r.LastRuntimeReloadInstanceID,
 			RuntimeReloadObservations:    observations[secretObservationKey{Scope: r.Scope, Key: r.Key}],
 			RuntimeReloadTargetsComplete: true,
+			SyncedBy:                     synced[r.Scope][r.Key],
 		})
 	}
 	for scope := range bucket {
