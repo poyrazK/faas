@@ -213,6 +213,12 @@ func TestCustomerFlagsReleasedPerAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := "/v1/projects/released/environments/production/flags"
+	// Beta (ADR-20261210122852 amendment 4): released until an operator writes
+	// the flag, whose kill switch and account rules still decide after that.
+	if res := e.Do(t, http.MethodGet, path, nil, nil); res.Code != http.StatusOK {
+		t.Fatalf("customer flags must boot on: %d %s", res.Code, res.Body.String())
+	}
+	(*e.S()).SeedPlatformFlag(platformflags.CustomerFlags, platformflags.Definition{})
 	off := e.Do(t, http.MethodGet, path, nil, nil)
 	apidserver.AssertProblem(t, off, http.StatusForbidden, api.CodeForbidden)
 	other := platformflags.Definition{Enabled: true, Rules: []platformflags.Rule{
