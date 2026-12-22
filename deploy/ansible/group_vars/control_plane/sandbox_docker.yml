@@ -15,6 +15,8 @@ faas_sandbox_docker: true
 # a create still fails: apid's sandbox-credentials leaf
 # (faas_sandbox_group_credentials_enabled, sandbox_sessions.yml), else
 # sandbox_unsupported; and secretd's build seal domain identity
-# (seal-domains-rollout.md stage 6), else 400 "secretd cannot seal sandbox
-# registry credentials". Production has no build domain yet (2026-12-22).
+# (seal-domains-rollout.md stage 6), else sandbox_unsupported too (a 400
+# "secretd cannot seal sandbox registry credentials" from rc.417's secretd).
+# Production has no build domain yet (2026-12-22); every production vmmd and
+# guest-init runs rc.417 since 2026-12-22.
 faas_sandbox_docker_registry_credentials: true
