@@ -108,10 +108,11 @@
         "agents",
         "sandbox-browser",
         "sandbox-desktop",
+        "sandbox-egress-policy",
         "sandbox-jobs",
+        "sandbox-sdk",
         "sandbox-sessions",
-        "sandbox-templates",
-        "sandbox-egress-policy"
+        "sandbox-templates"
       ],
       "consumers": [
         "schedd"
@@ -683,8 +684,9 @@
         "/v1/releases/rebuild-lookup"
       ],
       "cli": [
+        "app",
         "apps",
-        "app"
+        "release-stop"
       ]
     },
     {
