@@ -151,16 +151,24 @@ func liveRelease(d state.Deployment, app string) (api.UnfinishedItem, bool) {
 }
 
 // Assemble orders items newest first and caps the list at limit. It drops
-// a release a first Git preview item already covers (the preview's own
-// deployment, or a production stage of the app it is staging), and every
-// split or stage of an app but the newest.
+// a release another item already covers (a first Git preview's own
+// deployment or a production stage of the app it is staging, a release
+// waiting for approval, a scheduled release), and every split or stage of an
+// app but the newest.
 func Assemble(items []api.UnfinishedItem, limit int) api.UnfinishedWork {
 	covered, staging := map[string]bool{}, map[string]bool{}
 	for _, item := range items {
+		if item.Kind == api.UnfinishedKindRelease {
+			continue
+		}
+		// An approval, schedule or first Git item for a release says more
+		// than the bare release item does.
+		if item.DeploymentID != "" {
+			covered[item.DeploymentID] = true
+		}
 		if item.Kind != api.UnfinishedKindFirstGitPreview {
 			continue
 		}
-		covered[item.DeploymentID] = item.DeploymentID != ""
 		if item.Next.Action == api.UnfinishedActionStageProduction || item.Next.Action == api.UnfinishedActionActivateProduction {
 			staging[item.App] = true
 		}
