@@ -22,7 +22,9 @@ import (
 func TestConsumerTeams(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
-	j := &consumerTeamsJourney{tg: tg}
+	// The app is created here, not in a step: tg.app deletes it when the
+	// test it was given ends, and every step uses it.
+	j := &consumerTeamsJourney{tg: tg, app: tg.app(t, "teams")}
 	s := newStory(t)
 	s.step("api_deployed", j.apiDeployed)
 	s.step("plan_has_seats", j.planHasSeats)
@@ -61,7 +63,10 @@ func (j *consumerTeamsJourney) apiDeployed(t *testing.T) {
 	if strings.Contains(res.problem(), "no such API route") {
 		t.Skip("API monetization is not released to this account (platform flag api_monetization)")
 	}
-	j.app, j.base = j.tg.deployProbe(t, "teams")
+	receipt := j.tg.deployVersion(t, j.app, "v1")
+	if j.base = strings.TrimRight(str(receipt, "app_url"), "/"); j.base == "" {
+		j.base = j.tg.appURL(j.app)
+	}
 	j.tg.ok(t, time.Minute, "app", j.app, "--no-require-authn")
 	j.tg.ok(t, time.Minute, "app", j.app, "--consumer-auth-mode", "required")
 	eventually(t, "the gateway requires a consumer key", 3*time.Minute, 3*time.Second, func() (bool, string) {

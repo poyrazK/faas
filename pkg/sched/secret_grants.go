@@ -26,7 +26,14 @@ const (
 	secretGrantTimeout       = 3 * time.Second
 )
 
+// secretGrantFirstRenew is when the renew loop first runs: after schedd has
+// seeded its ledger, well before a grant its predecessor issued expires.
+const secretGrantFirstRenew = time.Minute
+
 type secretGrantKey struct{ appID, nodeID string }
+
+// AppPlacement is one app with at least one instance on a node.
+type AppPlacement struct{ AppID, NodeID string }
 
 // SecretGrantor issues and renews this owner's peer grants.
 type SecretGrantor struct {
@@ -35,10 +42,10 @@ type SecretGrantor struct {
 	// nodeName maps a compute_nodes.id to its name, the CN secretd knows
 	// the peer by.
 	nodeName func(nodeID string) (string, bool)
-	// live reports whether the app still has an instance on the node.
-	live func(appID, nodeID string) bool
-	now  func() time.Time
-	log  *slog.Logger
+	// placements lists where this owner's apps hold instances now.
+	placements func() []AppPlacement
+	now        func() time.Time
+	log        *slog.Logger
 
 	mu sync.Mutex
 	// expires is each granted pair's expiry as secretd reported it.
@@ -47,11 +54,11 @@ type SecretGrantor struct {
 
 // NewSecretGrantor returns a grantor for the owner node ownNodeID.
 func NewSecretGrantor(rpc SecretGrantRPC, ownNodeID string, nodeName func(string) (string, bool),
-	live func(appID, nodeID string) bool, log *slog.Logger) *SecretGrantor {
+	placements func() []AppPlacement, log *slog.Logger) *SecretGrantor {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &SecretGrantor{rpc: rpc, ownNodeID: ownNodeID, nodeName: nodeName, live: live,
+	return &SecretGrantor{rpc: rpc, ownNodeID: ownNodeID, nodeName: nodeName, placements: placements,
 		now: time.Now, log: log, expires: map[secretGrantKey]time.Time{}}
 }
 
@@ -91,27 +98,32 @@ func (g *SecretGrantor) grant(ctx context.Context, key secretGrantKey) {
 	g.mu.Unlock()
 }
 
-// Renew re-grants every pair whose app still runs on the peer and forgets
-// the rest; an unrenewed grant expires on its own within SecretGrantTTL.
+// Renew grants every peer this owner's apps hold an instance on, and forgets
+// the rest; an unrenewed grant expires on its own within SecretGrantTTL. It
+// reads the placements, not the grants issued so far: an instance outlives a
+// schedd restart, and its peer may open a value at any request (a consumer's
+// credential), not only at wake.
 func (g *SecretGrantor) Renew(ctx context.Context) {
-	if g == nil || g.rpc == nil {
+	if g == nil || g.rpc == nil || g.placements == nil {
 		return
 	}
+	live := map[secretGrantKey]bool{}
+	for _, p := range g.placements() {
+		if p.AppID == "" || p.NodeID == "" || p.NodeID == g.ownNodeID {
+			continue
+		}
+		live[secretGrantKey{p.AppID, p.NodeID}] = true
+	}
 	g.mu.Lock()
-	keys := make([]secretGrantKey, 0, len(g.expires))
 	for key := range g.expires {
-		keys = append(keys, key)
+		if !live[key] {
+			delete(g.expires, key)
+		}
 	}
 	g.mu.Unlock()
-	for _, key := range keys {
+	for key := range live {
 		if ctx.Err() != nil {
 			return
-		}
-		if g.live != nil && !g.live(key.appID, key.nodeID) {
-			g.mu.Lock()
-			delete(g.expires, key)
-			g.mu.Unlock()
-			continue
 		}
 		g.grant(ctx, key)
 	}
@@ -119,7 +131,7 @@ func (g *SecretGrantor) Renew(ctx context.Context) {
 
 // Run renews grants until ctx ends.
 func (g *SecretGrantor) Run(ctx context.Context) {
-	t := time.NewTicker(SecretGrantRenewInterval)
+	t := time.NewTimer(secretGrantFirstRenew)
 	defer t.Stop()
 	for {
 		select {
@@ -127,6 +139,7 @@ func (g *SecretGrantor) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			g.Renew(ctx)
+			t.Reset(SecretGrantRenewInterval)
 		}
 	}
 }

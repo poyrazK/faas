@@ -6,10 +6,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
 )
 
@@ -31,11 +33,11 @@ func (f *fakeGrantRPC) GrantPeer(_ context.Context, appID, nodeName string, _ ti
 	return time.Now().Add(f.ttl), nil
 }
 
-func newGrantor(rpc *fakeGrantRPC, live map[string]bool) *sched.SecretGrantor {
+func newGrantor(rpc *fakeGrantRPC, placements func() []sched.AppPlacement) *sched.SecretGrantor {
 	names := map[string]string{"n-own": "own.faas", "n-peer": "peer.faas", "n-other": "other.faas"}
 	return sched.NewSecretGrantor(rpc, "n-own",
 		func(id string) (string, bool) { n, ok := names[id]; return n, ok },
-		func(appID, nodeID string) bool { return live[appID+"/"+nodeID] },
+		placements,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
@@ -116,8 +118,8 @@ func TestVMMRouterGrantsPeerBeforeCreate(t *testing.T) {
 func TestSecretGrantorRenewKeepsOnlyLivePeers(t *testing.T) {
 	ctx := context.Background()
 	rpc := &fakeGrantRPC{ttl: time.Hour}
-	live := map[string]bool{"app-1/n-peer": true}
-	g := newGrantor(rpc, live)
+	placed := []sched.AppPlacement{{AppID: "app-1", NodeID: "n-peer"}, {AppID: "app-1", NodeID: "n-own"}}
+	g := newGrantor(rpc, func() []sched.AppPlacement { return placed })
 	g.Ensure(ctx, "n-peer", "app-1")
 	g.Ensure(ctx, "n-other", "app-2")
 	rpc.calls = nil
@@ -127,15 +129,48 @@ func TestSecretGrantorRenewKeepsOnlyLivePeers(t *testing.T) {
 		t.Fatalf("renew calls = %v", rpc.calls)
 	}
 	rpc.calls = nil
-	live["app-1/n-peer"] = false
+	placed = nil
 	g.Renew(ctx)
 	g.Renew(ctx)
 	if len(rpc.calls) != 0 {
 		t.Fatalf("calls after the app left = %v, want none", rpc.calls)
 	}
 
+	// Grants this process never issued are renewed too: the instance was
+	// placed before schedd restarted.
+	placed = []sched.AppPlacement{{AppID: "app-3", NodeID: "n-other"}}
+	newGrantor(rpc, func() []sched.AppPlacement { return placed }).Renew(ctx)
+	if strings.Join(rpc.calls, ",") != "app-3@other.faas" {
+		t.Fatalf("renew after a restart = %v, want app-3@other.faas", rpc.calls)
+	}
+
 	// A nil grantor (secretd off) is a no-op.
 	var off *sched.SecretGrantor
 	off.Ensure(ctx, "n-peer", "app-1")
 	off.Renew(ctx)
+}
+
+// The ledger names every node an app holds a reservation on, once.
+func TestNodeLedgerAppPlacements(t *testing.T) {
+	l := sched.NewNodeLedger()
+	for _, r := range []sched.Request{
+		{Instance: "i-1", AppID: "app-1", NodeID: "n-own"},
+		{Instance: "i-2", AppID: "app-1", NodeID: "n-peer"},
+		{Instance: "i-3", AppID: "app-1", NodeID: "n-peer"},
+		{Instance: "i-4", AppID: "app-2", NodeID: "n-peer", Kind: sched.KindWarmPool},
+	} {
+		r.Plan, r.RAMMB, r.VCPU, r.MaxConcurrency, r.NodeCeilingMB = api.PlanScale, 128, 1, 10, 65536
+		if err := l.Admit(r); err != nil {
+			t.Fatalf("admit %s: %v", r.Instance, err)
+		}
+	}
+	l.Release("i-2") // i-3 keeps the pair
+	got := map[string]int{}
+	for _, p := range l.AppPlacements() {
+		got[p.AppID+"@"+p.NodeID]++
+	}
+	want := map[string]int{"app-1@n-own": 1, "app-1@n-peer": 1, "app-2@n-peer": 1}
+	if !maps.Equal(got, want) {
+		t.Fatalf("placements = %v, want %v", got, want)
+	}
 }

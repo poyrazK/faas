@@ -796,7 +796,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		log.Info("delivery identity retired on this node: delivery values open through secretd")
 	}
 	if grantRPC != nil {
-		grantor := sched.NewSecretGrantor(grantRPC, ownerNodeID, vmmRouter.NodeName, appRunsOn(engine.Ledger()), log)
+		grantor := sched.NewSecretGrantor(grantRPC, ownerNodeID, vmmRouter.NodeName, engine.Ledger().AppPlacements, log)
 		vmmRouter.WithSecretGrantor(grantor)
 		go grantor.Run(ctx)
 	}
