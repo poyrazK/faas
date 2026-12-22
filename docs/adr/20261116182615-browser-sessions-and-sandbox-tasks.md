@@ -29,6 +29,7 @@ A warm snapshot cannot hold a running Chromium. Two sessions restored from one s
 - Before capturing a browser shape, vmmd runs `gregale-browser --prewarm` with the ordinary exec operation. It starts Chromium, waits for CDP, stops it, and deletes its profile, leaving Chromium's files in the guest page cache.
 - Nothing that runs is captured: Chromium is stopped, and `template_start` has not run in the captured VM, so a restore starts Chromium afresh after the resume reseed.
 - The snapshot is larger by the page cache Chromium touched. Restores map memory lazily, so the cost is mostly disk. The metal check measures both, plus the time to a ready browser, cold versus warm. If prewarm does not pay for itself, a follow-up drops it and the browser shape is captured like any other.
+- schedd can also capture the shape ahead of its first session (amendment 1).
 
 ### 3. Sandbox tasks
 
@@ -69,3 +70,17 @@ A warm snapshot cannot hold a running Chromium. Two sessions restored from one s
 - **Prewarming every preset snapshot.** Sessions that never browse would pay the larger snapshot.
 - **`gregale_browse` through agent runs.** Runs have no network, and adding one duplicates sandbox web mode's controls.
 - **Running browse commands from apid over the data plane.** apid would call the data plane, which bypasses the session's owner (agentd).
+
+## Amendment 1 (2026-12-22): browser shapes on the prewarm list
+
+`FAAS_SCHEDD_SANDBOX_PREWARM` (ADR-20261128180407 amendment 2 §5) could not name a browser shape, so the first browser session of a shape on each node, and after each schedd restart, cold-booted. The list now takes `browser` in the base position: `browser:2048:2:web` is the agent base's browser shape at that size. It is captured with the Chromium prewarm of §2, keeps its own slot, and only browser sessions restore it. `browser` is therefore not usable as a `FAAS_SCHEDD_SANDBOX_BASES` name on the list. Everything else about the list is unchanged, and it stays empty by default.
+
+Measured 2026-12-22 on the nested-KVM test host (production agent base, Firecracker 1.17, 2 vCPU, 2048 MB, `web`, 8 starts of each, `TestMetalSandboxPrewarmBench`). The time runs from the wake request to a ready browser. The memory is the VM's anonymous memory at that point.
+
+| Start | Ready p50 | Anonymous p50 |
+|---|---:|---:|
+| Cold | 2,774 ms | 620 MB |
+| From a plain snapshot | 2,537 ms | 533 MB |
+| From the browser snapshot | 2,239 ms | 236 MB |
+
+The prewarm pays for itself (§2's open question), mostly in memory: about 380 MB less per browser session than a cold start. These are nested-KVM times; production starts are faster.
