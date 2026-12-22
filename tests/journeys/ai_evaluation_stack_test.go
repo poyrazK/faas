@@ -28,6 +28,14 @@ type aiStack struct {
 	tokenID      string
 }
 
+// newAIStackWithApp makes a stack with an app of the journey's own. The shared
+// probe comes first, so the journey never waits for it while holding a slot.
+func newAIStackWithApp(t *testing.T, tg *target, key, app string) *aiStack {
+	t.Helper()
+	_, provider := tg.sharedProbe(t)
+	return &aiStack{tg: tg, key: tg.scopedKey(t, key), provider: provider, app: tg.app(t, app)}
+}
+
 // cleanup removes what the stack made, newest first.
 func (a *aiStack) cleanup(t *testing.T) {
 	if a.tokenID != "" {

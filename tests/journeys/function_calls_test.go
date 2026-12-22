@@ -94,7 +94,7 @@ func (tg *target) ownApp(t *testing.T, slug string) {
 	t.Helper()
 	tg.acquireAppSlot(t)
 	t.Cleanup(func() {
-		defer func() { <-tg.appSlots }()
+		defer tg.appSlots.release(t.Name())
 		if tg.keep && t.Failed() {
 			t.Logf("keeping %s for debugging (GREGALE_E2E_KEEP=1)", slug)
 			return
