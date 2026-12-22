@@ -122,11 +122,11 @@ func (r *AgentRunner) retireSandboxSnapshot(ctx context.Context, captureID strin
 	}
 }
 
-func (r *AgentRunner) touchSandboxSnapshot(captureID string) {
+func (r *AgentRunner) touchSandboxSnapshot(ctx context.Context, captureID string) {
 	if r.cfg.SandboxSnapshotStore == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), sandboxSnapshotStoreTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandboxSnapshotStoreTimeout)
 	defer cancel()
 	if err := r.cfg.SandboxSnapshotStore.TouchSandboxWarmSnapshot(ctx, captureID); err != nil {
 		slog.Default().Debug("sched: sandbox snapshot use not recorded", "capture", captureID, "err", err)
@@ -210,7 +210,7 @@ func (r *AgentRunner) SettleSandboxSnapshots(ctx context.Context) (restored int,
 // retiredSandboxSnapshotReason says why a recorded snapshot should go, or "".
 func (r *AgentRunner) retiredSandboxSnapshotReason(ctx context.Context, rec agentstore.SandboxWarmSnapshot, node state.ComputeNode, active bool, listed map[sandboxSnapshotShape]bool) (string, error) {
 	shape := recordedSandboxShape(rec)
-	if time.Since(rec.LastUsedAt) > api.SandboxWarmSnapshotUnusedDays*24*time.Hour && !(active && listed[anyNode(shape)]) {
+	if time.Since(rec.LastUsedAt) > api.SandboxWarmSnapshotUnusedDays*24*time.Hour && (!active || !listed[anyNode(shape)]) {
 		return "unused", nil
 	}
 	// The memory holds the CPU features the guest booted with, so another

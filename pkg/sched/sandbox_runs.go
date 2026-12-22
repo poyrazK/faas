@@ -903,7 +903,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	// snapshot would read that cold boot as a failed restore and drop a
 	// good snapshot for every other session.
 	if !a.PinnedTemplateBuild && a.Volume.GB == 0 && len(a.NamedVolumes) == 0 {
-		spec.Snapshot = r.useSandboxSnapshot(shape, spec)
+		spec.Snapshot = r.useSandboxSnapshot(ctx, shape, spec)
 	}
 	var method string
 	booted := hooks.Booted
@@ -923,7 +923,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	}
 	// A session that cold-booted and ended cleanly proves the shape boots;
 	// its capture runs under the session's reservation, which it releases.
-	if !a.PinnedTemplateBuild && method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() && r.claimSandboxCapture(shape, spec) {
+	if !a.PinnedTemplateBuild && method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() && r.claimSandboxCapture(ctx, shape, spec) {
 		capturing = true
 		go r.captureSandbox(context.WithoutCancel(ctx), placement, spec, shape, release)
 	}

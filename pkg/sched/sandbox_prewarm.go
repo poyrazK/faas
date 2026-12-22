@@ -143,7 +143,7 @@ func (r *AgentRunner) prewarmNode(ctx context.Context, node state.ComputeNode, s
 	// (sandbox measured charge): the admission figure counts their charge.
 	used := max(r.engine.Ledger().ResidentRAMForNode(node.ID), r.engine.Ledger().AdmissionUsedMB(node.ID))
 	if r.sandboxSnapshotFor(slot, spec) != nil || !prewarmHasHeadroom(used, node.AdmissionCeilingMB, spec.MemSizeMiB) ||
-		!r.claimSandboxCapture(slot, spec) {
+		!r.claimSandboxCapture(ctx, slot, spec) {
 		return false
 	}
 	req := Request{Instance: spec.Instance, Plan: spec.Plan, RAMMB: spec.MemSizeMiB, VCPU: spec.VCPU,

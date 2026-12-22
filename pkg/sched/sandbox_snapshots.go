@@ -99,7 +99,7 @@ func (r *AgentRunner) sandboxSnapshotFor(shape sandboxSnapshotShape, spec Sandbo
 
 // useSandboxSnapshot is sandboxSnapshotFor for a session about to restore: it
 // also marks the snapshot used.
-func (r *AgentRunner) useSandboxSnapshot(shape sandboxSnapshotShape, spec SandboxSpec) *AgentRunSnapshot {
+func (r *AgentRunner) useSandboxSnapshot(ctx context.Context, shape sandboxSnapshotShape, spec SandboxSpec) *AgentRunSnapshot {
 	snap := r.sandboxSnapshotFor(shape, spec)
 	if snap == nil {
 		return nil
@@ -111,7 +111,7 @@ func (r *AgentRunner) useSandboxSnapshot(shape sandboxSnapshotShape, spec Sandbo
 		s.lastUsed = now
 		if now.Sub(s.touched) >= sandboxSnapshotTouchEvery {
 			s.touched = now
-			go r.touchSandboxSnapshot(s.captureID)
+			go r.touchSandboxSnapshot(ctx, s.captureID)
 		}
 		r.sandboxSnaps[shape] = s
 	}
@@ -139,7 +139,7 @@ func (r *AgentRunner) dropSandboxSnapshot(ctx context.Context, shape sandboxSnap
 // capture of the same build ran finds that capture in the slot and leaves
 // it. The slots are bounded: at the bound a new shape takes the place of the
 // least recently used one, once that is idle.
-func (r *AgentRunner) claimSandboxCapture(shape sandboxSnapshotShape, spec SandboxSpec) bool {
+func (r *AgentRunner) claimSandboxCapture(ctx context.Context, shape sandboxSnapshotShape, spec SandboxSpec) bool {
 	if !r.cfg.SandboxSnapshots {
 		return false
 	}
@@ -166,7 +166,7 @@ func (r *AgentRunner) claimSandboxCapture(shape sandboxSnapshotShape, spec Sandb
 	r.sandboxCapturing[shape] = true
 	r.snapMu.Unlock()
 	if evicted != "" {
-		r.retireSandboxSnapshot(context.Background(), evicted)
+		r.retireSandboxSnapshot(ctx, evicted)
 	}
 	return true
 }
