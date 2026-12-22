@@ -70,15 +70,19 @@ func TestUnfinishedWaitingWork(t *testing.T) {
 	s := newStory(t)
 
 	var v2 string
+	scheduled := false
+	// On the test, not a step: a step's cleanup runs when the step ends.
+	t.Cleanup(func() {
+		if scheduled {
+			tg.run(t, time.Minute, "release", "schedule", "cancel", v2, "--app", slug)
+		}
+	})
 	s.step("stage_v2_without_traffic", func(t *testing.T) {
 		tg.deployVersion(t, slug, "v1")
 		v2 = str(tg.deployVersion(t, slug, "v2", "--no-traffic"), "id")
 	})
 	s.check("resume_lists_staged_release", func(t *testing.T) {
-		item := unfinishedFor(t, tg, v2, "release")
-		if item == nil {
-			t.Fatalf("the staged release %s is not listed", v2)
-		}
+		item := unfinishedFor(t, tg, v2, "release", true)
 		want := "release traffic promote --app " + slug + " --deployment " + v2
 		if str(item, "status") != "staged" || str(item, "next.action") != "promote" || !strings.HasSuffix(str(item, "command"), want) {
 			t.Fatalf("staged release item = %s, want status staged and command %q", compact(item), want)
@@ -86,39 +90,34 @@ func TestUnfinishedWaitingWork(t *testing.T) {
 	})
 	s.step("schedule_it", func(t *testing.T) {
 		tg.ok(t, time.Minute, "release", "schedule", "set", v2, "--app", slug, "--at", "+6h")
-		t.Cleanup(func() { tg.run(t, time.Minute, "release", "schedule", "cancel", v2, "--app", slug) })
+		scheduled = true
 	})
 	s.check("resume_lists_schedule_instead", func(t *testing.T) {
-		item := unfinishedFor(t, tg, v2, "scheduled_release")
-		if item == nil {
-			if unfinishedFor(t, tg, v2, "release") != nil {
-				t.Skip("this Gregale release does not list scheduled releases as unfinished work yet")
-			}
-			t.Fatalf("the scheduled release %s is not listed", v2)
-		}
+		item := unfinishedFor(t, tg, v2, "scheduled_release", true)
 		if str(item, "app") != slug || str(item, "next.action") != "wait" || !strings.HasSuffix(str(item, "command"), "release schedule list") {
 			t.Fatalf("scheduled release item = %s, want a wait step and the schedule list command", compact(item))
 		}
-		if covered := unfinishedFor(t, tg, v2, "release"); covered != nil {
+		if covered := unfinishedFor(t, tg, v2, "release", false); covered != nil {
 			t.Fatalf("the staged release is listed beside its schedule: %s", compact(covered))
 		}
 	})
 	s.step("cancel_schedule", func(t *testing.T) {
 		tg.ok(t, time.Minute, "release", "schedule", "cancel", v2, "--app", slug)
+		scheduled = false
 	})
 	s.check("resume_lists_staged_release_again", func(t *testing.T) {
-		if item := unfinishedFor(t, tg, v2, "scheduled_release"); item != nil {
+		if item := unfinishedFor(t, tg, v2, "scheduled_release", false); item != nil {
 			t.Fatalf("a cancelled schedule is still listed: %s", compact(item))
 		}
-		if unfinishedFor(t, tg, v2, "release") == nil {
-			t.Fatalf("the staged release %s is not listed after its schedule was cancelled", v2)
-		}
+		unfinishedFor(t, tg, v2, "release", true)
 	})
 }
 
 // unfinishedFor reads `gregale resume --json` and returns the item of that
-// kind for the deployment, or nil.
-func unfinishedFor(t *testing.T, tg *target, deployment, kind string) map[string]any {
+// kind for the deployment. With want it fails when the item is missing;
+// without, it returns nil for a missing one. The list holds only the newest
+// items, so a cut list proves neither: the check is then skipped.
+func unfinishedFor(t *testing.T, tg *target, deployment, kind string, want bool) map[string]any {
 	t.Helper()
 	list := object(t, tg.ok(t, time.Minute, "--json", "resume").stdout)
 	items, ok := list["items"].([]any)
@@ -130,6 +129,12 @@ func unfinishedFor(t *testing.T, tg *target, deployment, kind string) map[string
 		if str(item, "deployment_id") == deployment && str(item, "kind") == kind {
 			return item
 		}
+	}
+	if cut, _ := list["truncated"].(bool); cut {
+		t.Skipf("the account has more unfinished work than one list holds, so it cannot show whether the %s item for %s is listed", kind, deployment)
+	}
+	if want {
+		t.Fatalf("no %s item for deployment %s in %d unfinished items", kind, deployment, len(items))
 	}
 	return nil
 }
