@@ -2880,7 +2880,10 @@ const DatabaseSwitchRestoreTimeout = time.Hour
 // (prod 2026-12-20, migration credentials refused for an hour).
 const DatabaseSwitchCredentialRefusals = 3
 const DatabaseSwitchSettleTimeout = 2 * time.Minute
-const DatabaseSwitchDrainTimeout = 10 * time.Minute
+
+// DatabaseSwitchDrainTimeout and the settle timeout together keep a failed
+// switch inside the 5-minute unavailability target (ADR-20261222135238).
+const DatabaseSwitchDrainTimeout = 3 * time.Minute
 const DatabaseSwitchListMax = 50
 
 // DatabaseSwitchesActivePerAccount is how many unfinished database switches

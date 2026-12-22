@@ -59,6 +59,11 @@ func (s *Server) RetireManagedPostgresDrain(ctx context.Context, req *vmmdpb.Ret
 		return vmm.RetireManagedPostgresDrain(stopCtx, frame)
 	})
 	if err != nil {
+		// The status hides the cause from callers; without this line a refused
+		// drain left nothing to diagnose (prod 2026-12-22).
+		if s.log != nil {
+			s.log.Warn("cutover retirement refused", "instance", frame.InstanceID, "app", frame.AppID, "cutover", frame.CutoverID, "err", err)
+		}
 		return nil, managedPostgresDrainStatus(err)
 	}
 	encoded, err := postgresdrainwire.ProofToProto(proof, frame)

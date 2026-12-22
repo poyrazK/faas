@@ -175,6 +175,19 @@ func (w *Worker) fence(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 		}
 		return w.advanceTo(sw, state.DatabaseSwitchVerifying)
 	}
+	// The app stops serving at the fence, so a drain that cannot finish is
+	// refused before it (ADR-20261222135238).
+	preview, err := w.Drain.PreviewDrainBlockers(ctx, sw.AppID)
+	if err != nil {
+		return w.retry(sw, errorCode(err))
+	}
+	if preview.Overflow {
+		return w.beginAbort(sw, codeDrainBlocked, "The app has more instances than one drain can capture. The app keeps serving its current database.")
+	}
+	if preview.Unreachable > 0 {
+		return w.beginAbort(sw, codeDrainBlocked, fmt.Sprintf(
+			"%d instances are on a compute node that is not responding, so the switch could not stop them. The app keeps serving its current database; try again later.", preview.Unreachable))
+	}
 	f, err := w.Cutovers.Fence(ctx, sw.AccountID, sw.CutoverID)
 	if errors.Is(err, managedpostgres.ErrRestoreSwitchPlanChanged) {
 		return w.beginAbort(sw, "restore_switch_plan_changed", "The reviewed release, source or bindings changed. Preview the restore switch again.")

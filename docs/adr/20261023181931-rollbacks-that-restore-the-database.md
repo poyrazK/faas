@@ -98,7 +98,7 @@ A process that escaped the catalog, a standalone job holding a copied connection
 
 ### Limits and reporting
 
-`pkg/api/limits.go` holds the restore (60 minutes), settle (2 minutes) and drain (10 minutes) timeouts and the worker cadence (5 seconds).
+`pkg/api/limits.go` holds the restore (60 minutes), settle (2 minutes) and drain (3 minutes, was 10 until ADR-20261222135238) timeouts and the worker cadence (5 seconds).
 
 `GET /v1/apps/{slug}/database-switches` and `GET /v1/apps/{slug}/database-switches/{id}` report:
 - the phase, the restore point and both databases;

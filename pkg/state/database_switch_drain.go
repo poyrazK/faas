@@ -14,9 +14,11 @@ import (
 // treat them (ADR-20261023181931): Supported members retire with a native
 // receipt, Parked ones have no process, and Blocking ones would stop the
 // plan. Overflow means the app has more instances than one plan captures.
+// Unreachable counts the Supported members on a compute node that is inactive
+// or has stopped reporting, so cannot retire them now.
 type DrainPreview struct {
-	Supported, Parked, Blocking int
-	Overflow                    bool
+	Supported, Parked, Blocking, Unreachable int
+	Overflow                                 bool
 }
 
 // Settled reports whether a drain plan captured now could complete.
@@ -42,6 +44,14 @@ func (s *PgStore) PreviewDrainBlockers(ctx context.Context, appID string) (Drain
 	if err != nil {
 		return DrainPreview{}, mapErr(err)
 	}
+	nodes, err := s.ListComputeNodes(ctx, false)
+	if err != nil {
+		return DrainPreview{}, err
+	}
+	reachable := make(map[string]bool, len(nodes))
+	for _, node := range nodes {
+		reachable[node.ID] = node.Active && time.Since(node.LastHeartbeatAt) <= DefaultHeartbeatStaleness
+	}
 	var p DrainPreview
 	if len(rows) > api.ManagedPostgresCutoverDrainPlanMembersMax {
 		p.Overflow = true
@@ -50,6 +60,9 @@ func (s *PgStore) PreviewDrainBlockers(ctx context.Context, appID string) (Drain
 		switch drainPlanInventoryBlocker(sqlc.ListManagedPostgresDrainPlanInventoryRow(row)) {
 		case "":
 			p.Supported++
+			if !reachable[pgUUIDString(row.NodeID)] {
+				p.Unreachable++
+			}
 		case "parked_instance_unproven":
 			p.Parked++
 		default:

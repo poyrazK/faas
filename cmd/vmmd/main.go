@@ -1358,6 +1358,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return err
 	}
 	mgr.WithManagedPostgresDrainNodeID(nodeID)
+	if !cfg.NativeProcessRecovery {
+		// ADR-20261222135238: no journal, so the host itself is the evidence.
+		mgr.WithObservedManagedPostgresDrain()
+	}
 	// ADR-20261213134629 §6: IPv6 egress for VMs leaving from the node, when
 	// the uplink holds a global IPv6 address and the IPv6 default route.
 	// Decided before adoption, which takes IPv6 from survivors when it is off.

@@ -490,6 +490,20 @@ func TestDatabaseSwitchAbortsOnABlockedDrainOrATimeout(t *testing.T) {
 			t.Fatalf("got %+v", sw)
 		}
 	})
+	for name, preview := range map[string]state.DrainPreview{
+		"a node that is not responding":         {Supported: 2, Unreachable: 1},
+		"more instances than one plan captures": {Supported: 512, Overflow: true},
+	} {
+		t.Run(name+" is refused before the fence", func(t *testing.T) {
+			h := newHarness(t)
+			h.databases.target.State = managedpostgres.StateReady
+			h.drain.preview = preview
+			sw := h.runUntil(state.DatabaseSwitchFailed, 12)
+			if sw.FailureCode != "drain_blocked" || sw.FencedAt != nil || slices.Contains(h.cutovers.calls, "fence") {
+				t.Fatalf("got %+v calls %v", sw, h.cutovers.calls)
+			}
+		})
+	}
 	t.Run("a plan member the drain cannot retire", func(t *testing.T) {
 		h := newHarness(t)
 		h.databases.target.State = managedpostgres.StateReady

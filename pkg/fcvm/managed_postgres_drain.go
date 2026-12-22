@@ -15,7 +15,8 @@ func (m *Manager) WithManagedPostgresDrainNodeID(nodeID string) *Manager {
 }
 
 // RetireManagedPostgresDrain joins delayed boot/restore before stopping the
-// original physical generation. Journal absence and legacy VMMs fail closed.
+// original physical generation. Journal absence fails closed; a VMM without the
+// journal needs WithObservedManagedPostgresDrain.
 // The SQL authority must remain locked throughout this call.
 func (m *Manager) RetireManagedPostgresDrain(ctx context.Context, frame state.ManagedPostgresDrainFrame) (proof state.ManagedPostgresDrainProof, result error) {
 	if !frame.Valid() || frame.NodeID != m.managedPostgresDrainNodeID {
@@ -23,7 +24,10 @@ func (m *Manager) RetireManagedPostgresDrain(ctx context.Context, frame state.Ma
 	}
 	v := m.nativeVMM()
 	if v == nil {
-		return proof, state.ErrConflict
+		if m.observedDrain == nil {
+			return proof, state.ErrConflict
+		}
+		return m.retireObservedDrain(ctx, frame)
 	}
 	if err := m.RecoverNativeProcesses(ctx); err != nil {
 		return proof, err

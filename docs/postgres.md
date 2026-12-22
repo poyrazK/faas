@@ -850,7 +850,7 @@ limited. Writes after that second are not lost; the source database keeps
 them. The times are the recovery time (RTO) targets for 95% of switches,
 measured on production. Pick a point inside the reported restore bounds. The switch's own steps
 are bounded: the restore 1 hour, settling 2 minutes,
-draining 10 minutes; a step that runs over fails the switch and the app keeps
+draining 3 minutes; a step that runs over fails the switch and the app keeps
 serving.
 
 ## Branches
