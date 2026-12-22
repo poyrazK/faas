@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -156,7 +158,15 @@ func (h *Handler) toolSourceCheckpoint(ctx context.Context, store ToolStore, acc
 	if !ready {
 		return toolStepDelay, nil
 	}
-	id, refused, err := h.startToolSession(ctx, store, acct, versionRunSpec(v, k.ID), true)
+	if v.Progress.CleanSessionID == "" {
+		// Record the clean session's id before it starts, keeping the
+		// lease: whoever reclaims this step finds it, and cleanup closes it.
+		v.Progress.CleanSessionID = uuid.NewString()
+		if err := store.SaveSandboxToolVersion(ctx, *v, 0, false); err != nil {
+			return 0, err
+		}
+	}
+	refused, err := h.startToolSession(ctx, store, acct, versionRunSpec(v, k.ID), v.Progress.CleanSessionID, true)
 	switch {
 	case err != nil:
 		return 0, err
@@ -167,13 +177,7 @@ func (h *Handler) toolSourceCheckpoint(ctx context.Context, store ToolStore, acc
 		}
 		return 0, nil
 	}
-	v.Progress.CleanSessionID = id
 	v.Step = api.SandboxToolStepCleanBoot
-	// Record the clean session at once, keeping the lease: a step that lost
-	// it would boot a second one and leak this one until it expires.
-	if err := store.SaveSandboxToolVersion(ctx, *v, 0, false); err != nil {
-		return 0, errors.Join(err, h.abandonToolSession(ctx, store, v.AccountID, id))
-	}
 	return toolStepDelay, nil
 }
 

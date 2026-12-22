@@ -100,7 +100,7 @@ func TestAgentTrialJourney(t *testing.T) {
 		exec(`INSERT INTO outbound_ai_routes(id,account_id,name,format) VALUES($1,$2,$3,'openai')`, id, acct, "r-"+id[:8])
 		exec(`INSERT INTO outbound_ai_route_targets(route_id,position,integration_id,model) VALUES($1,1,$2,$3)`, id, integration, model)
 	}
-	exec(`INSERT INTO deployments(id,app_id,kind,status,scope,traffic_percent,image_digest) VALUES($1,$2,'image','live','prod',100,'sha256:test')`, c.Deployment, app)
+	exec(`INSERT INTO deployments(id,app_id,kind,status,scope,traffic_percent,image_digest) VALUES($1,$2,'image','live','default',100,'sha256:test')`, c.Deployment, app)
 	build := uuid.NewString()
 	exec(`INSERT INTO builds(id,deployment_id,kind,source_bytes,status) VALUES($1,$2,'github',1,'succeeded')`, build, c.Deployment)
 	exec(`UPDATE deployments SET build_id=$1,commit_sha=repeat('a',40) WHERE id=$2`, build, c.Deployment)

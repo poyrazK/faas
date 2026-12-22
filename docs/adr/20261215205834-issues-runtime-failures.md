@@ -1,6 +1,6 @@
 # ADR-20261215205834: Runtime failures open Gregale Issues
 
-- **Status:** proposed (owner decisions 2026-12-15: OOM kills, failed boots,
+- **Status:** accepted; on for every account since 2026-12-22 (owner decisions 2026-12-15: OOM kills, failed boots,
   liveness failures and restart-loop parks open issues; platform faults are
   filtered with the ADR-605 amendment 2 node rule; an occurrence carries the
   instance's last 20 log lines, redacted; issues group per app and failure

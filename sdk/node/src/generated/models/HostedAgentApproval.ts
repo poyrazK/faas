@@ -14,6 +14,10 @@ export type HostedAgentApproval = {
    * Untrusted text supplied by the agent.
    */
   arguments_summary: string;
+  /**
+   * Why the request waits: the agent version asks for approval (policy), or the run has read outside content (taint).
+   */
+  reason?: 'policy' | 'taint';
   state: 'pending' | 'approved' | 'denied' | 'expired' | 'closed';
   note?: string;
   created_at: string;
