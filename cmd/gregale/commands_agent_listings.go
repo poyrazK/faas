@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -40,9 +41,9 @@ func cmdAgentListings(args []string) int {
 	if err := parseInterspersed(fs, args[1:]); err != nil {
 		return 1
 	}
-	wantArgs := map[string]int{"create": 1, "list": 0, "revoke": 1, "pending": 0, "accept": 1, "reject": 1}
-	n, ok := wantArgs[verb]
-	if !ok || fs.NArg() != n || (verb != "create" && fs.NFlag() > 0) {
+	known := slices.Contains([]string{"create", "list", "revoke", "pending", "accept", "reject"}, verb)
+	noArgs := verb == "list" || verb == "pending"
+	if !known || (noArgs && fs.NArg() != 0) || (!noArgs && fs.NArg() != 1) || (verb != "create" && fs.NFlag() > 0) {
 		PrintUsage(os.Stderr, agentListingsUsage, "agents")
 		return 1
 	}
@@ -114,10 +115,9 @@ func cmdAgentAllowances(args []string) int {
 	if err := parseInterspersed(fs, args[1:]); err != nil {
 		return 1
 	}
-	wantArgs := map[string]int{"create": 1, "list": 0, "update": 1, "revoke": 1}
-	n, ok := wantArgs[verb]
+	known := slices.Contains([]string{"create", "list", "update", "revoke"}, verb)
 	changes := verb == "create" || verb == "update"
-	if !ok || fs.NArg() != n || *org == "" || (!changes && (flagWasSet(fs, "approval") || flagWasSet(fs, "monthly-limit"))) ||
+	if !known || (verb == "list" && fs.NArg() != 0) || (verb != "list" && fs.NArg() != 1) || *org == "" || (!changes && (flagWasSet(fs, "approval") || flagWasSet(fs, "monthly-limit"))) ||
 		(verb == "update" && !flagWasSet(fs, "approval") && !flagWasSet(fs, "monthly-limit")) {
 		PrintUsage(os.Stderr, agentAllowancesUsage, "agents")
 		return 1

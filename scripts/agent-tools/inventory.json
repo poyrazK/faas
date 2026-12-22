@@ -165,7 +165,25 @@
     "gregale_get_handoff",
     "gregale_accept_handoff",
     "gregale_complete_handoff",
-    "gregale_cancel_handoff"
+    "gregale_cancel_handoff",
+    "gregale_decline_handoff",
+    "gregale_request_input",
+    "gregale_answer_handoff"
+  ],
+  "missions": [
+    "gregale_start_mission",
+    "gregale_get_mission",
+    "gregale_get_mission_timeline",
+    "gregale_finish_mission",
+    "gregale_cancel_mission"
+  ],
+  "mission-channel": [
+    "gregale_mission_post",
+    "gregale_mission_read",
+    "gregale_mission_subscribe"
+  ],
+  "directory": [
+    "gregale_find_agent"
   ],
   "locks": [
     "gregale_acquire_lock",

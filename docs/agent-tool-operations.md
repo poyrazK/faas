@@ -71,6 +71,7 @@ status 1 means a mismatch. Exit status 2 means invalid input.
 | Desktop and sandbox | Respective session openers and compatible worker versions |
 | Artifacts and publications | Exec sessions, browser session store and object storage. Publications also require queues |
 | Schedules | Retained history and schedule delivery |
+| Missions, mission channel and directory | Upgrade every apid, then expect `missions`, `mission-channel` and `directory`. Discovery lists these tools on every host; the platform flags `agent_missions`, `agent_mission_channel` and `agent_directory` decide which accounts can use them. Verify a refusal with the flag off, then start and cancel a mission with it on. |
 | Events, handoffs, human input, locks and memory | Agent store, callback delivery, thread revocation and cleanup |
 | Queues and pools | PostgreSQL queue store, pull binding and configured worker endpoint |
 
