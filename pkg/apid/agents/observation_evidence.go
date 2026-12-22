@@ -208,14 +208,16 @@ func (o *Observations) issue(ctx context.Context, app state.App, id string, rete
 	}
 	previous := ""
 	if releases && first != nil && o.Previous != nil {
-		previous, err = o.previousReleaseID(ctx, app, first.DeploymentID)
-		if err != nil {
-			return nil, err
-		}
+		// The issue is worth answering without its baseline.
+		previous, _ = o.previousReleaseID(ctx, app, first.DeploymentID)
 	}
 	var out evidenceTiers
 	for _, limits := range issueEvidenceTiers {
-		out = append(out, hostedIssueEvidence{Evidence: issues.BuildEvidence(d, first, limits), PreviousReleaseID: previous})
+		e := issues.BuildEvidence(d, first, limits)
+		if previous == "" {
+			e.Omitted = append(e.Omitted, "previous_release")
+		}
+		out = append(out, hostedIssueEvidence{Evidence: e, PreviousReleaseID: previous})
 	}
 	return out, nil
 }
@@ -231,7 +233,8 @@ func (o *Observations) previousReleaseID(ctx context.Context, app state.App, id 
 		return "", err
 	}
 	prev, err := o.Previous(ctx, app.ID, d)
-	if err != nil || prev == nil || prev.AppID != app.ID || prev.ID == d.ID || prev.Scope != d.Scope {
+	if err != nil || prev == nil || prev.AppID != app.ID || prev.ID == d.ID ||
+		prev.Scope != d.Scope && !(state.ProductionDeploymentScope(prev.Scope) && state.ProductionDeploymentScope(d.Scope)) {
 		return "", err
 	}
 	return prev.ID, nil

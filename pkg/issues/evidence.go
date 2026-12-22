@@ -7,6 +7,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/redact"
+	"github.com/onebox-faas/faas/pkg/safetext"
 )
 
 // EvidenceLimits bounds one Evidence. Smaller limits fit narrower channels.
@@ -45,6 +46,11 @@ type EvidenceImpact struct {
 	WindowEnd           time.Time `json:"window_end"`
 	ObservedEvents      int64     `json:"observed_events"`
 	IdentifiedCustomers int64     `json:"identified_customers"`
+	// UnattributedEvents hit callers Gregale could not identify, so zero
+	// identified customers does not mean nobody was affected.
+	UnattributedEvents int64 `json:"unattributed_events"`
+	// UnknownHTTPBatches makes ObservedEvents a lower bound.
+	UnknownHTTPBatches int64 `json:"unknown_http_batches,omitempty"`
 }
 
 // EvidenceRelease is one deployment that had the issue.
@@ -62,7 +68,8 @@ type EvidenceRoute struct {
 	Events int64  `json:"events"`
 }
 
-// EvidenceFrame is one stack frame, newest call first when the order is known.
+// EvidenceFrame is one stack frame, innermost call first unless frame_order
+// is unknown.
 type EvidenceFrame struct {
 	File     string `json:"file"`
 	Function string `json:"function,omitempty"`
@@ -74,6 +81,7 @@ type EvidenceFrame struct {
 type EvidenceCause struct {
 	ExceptionType string          `json:"exception_type"`
 	Message       string          `json:"message"`
+	FrameOrder    string          `json:"frame_order,omitempty"`
 	Frames        []EvidenceFrame `json:"frames,omitempty"`
 }
 
@@ -104,6 +112,7 @@ type EvidenceOccurrence struct {
 	HTTPStatus     int                  `json:"http_status,omitempty"`
 	TraceID        string               `json:"trace_id,omitempty"`
 	DebugRequestID string               `json:"debug_request_id,omitempty"`
+	FrameOrder     string               `json:"frame_order,omitempty"`
 	Frames         []EvidenceFrame      `json:"frames,omitempty"`
 	StackTrace     string               `json:"stack_trace,omitempty"`
 	Causes         []EvidenceCause      `json:"causes,omitempty"`
@@ -141,7 +150,8 @@ func BuildEvidence(d api.IssueDetail, first *api.IssueRelease, l EvidenceLimits)
 	e := Evidence{ID: i.ID, State: i.State, Environment: i.Environment, FirstSeenAt: i.FirstSeenAt, LastSeenAt: i.LastSeenAt,
 		EventCount: i.EventCount, RegressionCount: i.RegressionCount, FixedIn: i.FixedDeploymentID, Untrusted: true,
 		Impact: EvidenceImpact{WindowStart: d.Impact.WindowStart, WindowEnd: d.Impact.WindowEnd,
-			ObservedEvents: d.Impact.ObservedEvents, IdentifiedCustomers: d.Impact.IdentifiedCustomers},
+			ObservedEvents: d.Impact.ObservedEvents, IdentifiedCustomers: d.Impact.IdentifiedCustomers,
+			UnattributedEvents: d.Impact.UnattributedEvents, UnknownHTTPBatches: d.Impact.UnknownHTTPBatches},
 		redactors: map[int]*redact.Redactor{}}
 	e.Title = e.text(i.Title, l.MessageBytes)
 	if first != nil {
@@ -171,17 +181,22 @@ func (e *Evidence) occurrence(o api.IssueOccurrence, l EvidenceLimits) *Evidence
 	out := &EvidenceOccurrence{OccurredAt: o.OccurredAt, DeploymentID: o.DeploymentID, SourceKind: o.SourceKind,
 		ExceptionType: e.text(o.ExceptionType, l.FrameBytes), Message: e.text(o.Message, l.MessageBytes), ErrorCode: e.text(o.ErrorCode, l.FrameBytes),
 		Route: e.text(o.Route, l.FrameBytes), HTTPStatus: o.HTTPStatus, TraceID: o.TraceID, DebugRequestID: o.DebugRequestID}
-	out.Frames = e.frames(o.Frames, o.FrameOrder, l.Frames, l.FrameBytes)
+	in, order := o.Frames, o.FrameOrder
+	if order == "" {
+		in, order = inferFrameOrder(in, o.StackTrace)
+	}
+	out.Frames, out.FrameOrder = e.frames(in, order, l.Frames, l.FrameBytes)
 	if len(out.Frames) == 0 && o.StackTrace != "" {
 		if l.StackBytes > 0 {
-			out.StackTrace = e.text(o.StackTrace, l.StackBytes)
+			out.StackTrace = e.ends(o.StackTrace, l.StackBytes)
 		} else {
 			e.omit("stack_trace")
 		}
 	}
 	for _, c := range o.Causes[:e.bound(len(o.Causes), l.Causes, "causes")] {
-		out.Causes = append(out.Causes, EvidenceCause{ExceptionType: e.text(c.ExceptionType, l.FrameBytes), Message: e.text(c.Message, l.MessageBytes),
-			Frames: e.frames(c.Frames, c.FrameOrder, l.CauseFrames, l.FrameBytes)})
+		cause := EvidenceCause{ExceptionType: e.text(c.ExceptionType, l.FrameBytes), Message: e.text(c.Message, l.MessageBytes)}
+		cause.Frames, cause.FrameOrder = e.frames(c.Frames, c.FrameOrder, l.CauseFrames, l.FrameBytes)
+		out.Causes = append(out.Causes, cause)
 	}
 	if o.CausesIncomplete {
 		e.omit("causes")
@@ -199,20 +214,60 @@ func (e *Evidence) occurrence(o api.IssueOccurrence, l EvidenceLimits) *Evidence
 	return out
 }
 
-// frames keeps the innermost frame and the app's own frames ahead of library
-// frames, then restores call order.
-func (e *Evidence) frames(in []api.IssueFrame, order string, limit, bytes int) []EvidenceFrame {
+// Frame orders an answer states.
+const (
+	evidenceNewestFirst  = "newest-first"
+	evidenceOrderUnknown = "unknown"
+)
+
+// inferFrameOrder recovers the order of frames stored without one by finding
+// them in the raw stack. Legacy grouping parses a Python traceback oldest
+// first, records no order and stops at the frame cap, so a full list may lack
+// the frame that raised. The stack still has it.
+func inferFrameOrder(in []api.IssueFrame, stack string) ([]api.IssueFrame, string) {
+	parsed, order := parseStack(stack, false, false)
+	if len(in) == 0 || len(parsed) == 0 {
+		return in, ""
+	}
+	same := func(a, b api.IssueFrame) bool { return a.File == b.File && a.Line == b.Line }
+	first, last := same(in[0], parsed[0]), same(in[len(in)-1], parsed[len(parsed)-1])
+	switch {
+	case first && last && len(in) == len(parsed):
+		if order == "oldest-first" && len(in) == api.IssueMaxFrames {
+			in, _ = parseFailureSiteStack(stack)
+		}
+		return in, order
+	case len(in) > 1 && same(in[0], parsed[len(parsed)-1]) && same(in[len(in)-1], parsed[0]):
+		if order == "oldest-first" {
+			return in, evidenceNewestFirst
+		}
+		return in, "oldest-first"
+	}
+	return in, ""
+}
+
+// frames returns the innermost call first. It keeps the innermost frame and
+// the app's own frames ahead of library frames. When the order is unknown it
+// says so, and keeps both ends because either may be the failing call.
+func (e *Evidence) frames(in []api.IssueFrame, order string, limit, bytes int) ([]EvidenceFrame, string) {
 	in = slices.Clone(in)
 	if order == "oldest-first" {
 		slices.Reverse(in)
+		order = evidenceNewestFirst
+	} else if order == "" {
+		order = evidenceOrderUnknown
 	}
 	n := e.bound(len(in), limit, "frames")
 	if n == 0 {
-		return nil
+		return nil, ""
 	}
 	keep := make([]bool, len(in))
 	keep[0] = true
 	n--
+	if order == evidenceOrderUnknown && n > 0 {
+		keep[len(in)-1] = true
+		n--
+	}
 	for _, inApp := range []bool{true, false} {
 		for i, f := range in {
 			if n > 0 && !keep[i] && f.InApp == inApp {
@@ -227,7 +282,18 @@ func (e *Evidence) frames(in []api.IssueFrame, order string, limit, bytes int) [
 			out = append(out, EvidenceFrame{File: e.text(f.File, bytes), Function: e.text(f.Function, bytes), Line: f.Line, InApp: f.InApp})
 		}
 	}
-	return out
+	return out, order
+}
+
+// ends keeps the start and the end of an unparsed stack: some runtimes print
+// the failing call and the error last. It redacts before cutting.
+func (e *Evidence) ends(s string, limit int) string {
+	s = e.text(s, api.IssueStackMaxBytes)
+	if len(s) <= limit {
+		return s
+	}
+	e.omit("long_text")
+	return safetext.Truncate(s, limit/2) + "\n[...]\n" + safetext.TruncateTail(s, limit/2)
 }
 
 func (e *Evidence) bound(n, limit int, kind string) int {

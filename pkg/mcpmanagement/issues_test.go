@@ -20,7 +20,7 @@ const (
 	issueBeforeID   = "44444444-4444-4444-8444-444444444444"
 )
 
-func issueBackend(t *testing.T, owner, previousScope string, reads *atomic.Int32) *httptest.Server {
+func issueBackend(t *testing.T, owner, previousScope, latestScope string, reads *atomic.Int32) *httptest.Server {
 	t.Helper()
 	b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -36,7 +36,7 @@ func issueBackend(t *testing.T, owner, previousScope string, reads *atomic.Int32
 			if q.Get("state") != "open" || q.Get("sort") != "impact" {
 				t.Errorf("list filters = %v", q)
 			}
-			out = api.ListIssuesResponse{NextCursor: "more", Items: []api.Issue{{ID: issueFixtureID, AppID: owner, Title: "Boom " + testToken, AssigneeAccountID: "excluded-assignee", EventCount: 3}}}
+			out = api.ListIssuesResponse{NextCursor: "more", Items: []api.Issue{{ID: "staging-issue", AppID: owner, Environment: "staging", Title: "staging-only"}, {ID: issueFixtureID, AppID: owner, Environment: "application", Impact24h: &api.IssueImpactSummary{UnattributedEvents: 3}, Title: "Boom " + testToken, AssigneeAccountID: "excluded-assignee", EventCount: 3}}}
 		case "/v1/apps/alpha/issues/" + issueFixtureID:
 			reads.Add(1)
 			d := api.IssueDetail{Issue: api.Issue{ID: issueFixtureID, AppID: owner, Title: "Boom"}, Releases: []api.IssueRelease{{DeploymentID: issueFirstID, CommitSHA: "first-commit"}}}
@@ -50,6 +50,8 @@ func issueBackend(t *testing.T, owner, previousScope string, reads *atomic.Int32
 					IssueEvent:  api.IssueEvent{ExceptionType: "TypeError", Message: "bad " + testToken, Frames: []api.IssueFrame{{File: "handler.js", Line: 7, InApp: true}}}}}
 			}
 			out = d
+		case "/v1/deployments/" + issueNewID:
+			out = api.DeploymentResponse{ID: issueNewID, AppID: "app-1", Scope: latestScope}
 		case "/v1/apps/alpha/deployments/" + issueFirstID + "/summary":
 			out = api.DeploymentSummaryResponse{Deployment: api.DeploymentResponse{ID: issueFirstID, AppID: "app-1"},
 				Previous: &api.DeploymentResponse{ID: issueBeforeID, AppID: "app-1", Scope: previousScope, CommitSHA: "before-commit"}}
@@ -69,7 +71,7 @@ func TestIssueToolsEvidenceAndConsent(t *testing.T) {
 	for _, mode := range []string{"local", "approved", "denied", "replaced"} {
 		t.Run(mode, func(t *testing.T) {
 			var reads atomic.Int32
-			b := issueBackend(t, "app-1", "", &reads)
+			b := issueBackend(t, "app-1", "", "", &reads)
 			opts := Options{APIBase: b.URL}
 			if mode != "local" {
 				opts.Environments = &EnvironmentConsent{RequestReadApps: map[string]string{}}
@@ -100,6 +102,12 @@ func TestIssueToolsEvidenceAndConsent(t *testing.T) {
 					t.Errorf("evidence missing %q in %s", want, raw)
 				}
 			}
+			if withheld := !strings.Contains(string(raw), "staging-only"); withheld != (mode == "approved") {
+				t.Errorf("staging issue withheld=%v with %s access", withheld, mode)
+			}
+			if !strings.Contains(string(raw), `"unattributed_events_24h":3`) {
+				t.Error("unattributed impact reads as zero customers")
+			}
 			var first struct {
 				DeploymentID string `json:"deployment_id"`
 			}
@@ -112,7 +120,7 @@ func TestIssueToolsEvidenceAndConsent(t *testing.T) {
 
 func TestIssueToolsRejectForeignAndMalformed(t *testing.T) {
 	var reads atomic.Int32
-	b := issueBackend(t, "app-2", "", &reads)
+	b := issueBackend(t, "app-2", "", "", &reads)
 	cs, ctx := connectConfiguredTestServer(t, b, Options{APIBase: b.URL}, "2026-07-28")
 	callTool(t, ctx, cs, getIssueTool, getIssueArgs{App: "alpha", IssueID: "../other"}, true)
 	callTool(t, ctx, cs, listIssuesTool, listIssuesArgs{App: "alpha", State: "closed"}, true)
@@ -125,10 +133,23 @@ func TestIssueToolsRejectForeignAndMalformed(t *testing.T) {
 
 func TestIssuePreviousReleaseStaysInEnvironment(t *testing.T) {
 	var reads atomic.Int32
-	b := issueBackend(t, "app-1", "staging", &reads)
+	b := issueBackend(t, "app-1", "staging", "", &reads)
 	cs, ctx := connectConfiguredTestServer(t, b, Options{APIBase: b.URL}, "2026-07-28")
 	got := callTool(t, ctx, cs, getIssueTool, getIssueArgs{App: "alpha", IssueID: issueFixtureID}, false)
 	if got["previous_release"] != nil || !strings.Contains(string(got["omitted"]), "previous_release") {
 		t.Fatalf("release from another environment offered as baseline: %s", got["previous_release"])
+	}
+}
+
+// Crash logs and exception text of an environment need the same consent as
+// that environment's logs.
+func TestIssueNeedsEnvironmentConsent(t *testing.T) {
+	var reads atomic.Int32
+	b := issueBackend(t, "app-1", "", "staging", &reads)
+	opts := Options{APIBase: b.URL, Environments: &EnvironmentConsent{RequestReadApps: map[string]string{"alpha": "app-1"}}}
+	cs, ctx := connectConfiguredTestServer(t, b, opts, "2026-07-28")
+	got := callTool(t, ctx, cs, getIssueTool, getIssueArgs{App: "alpha", IssueID: issueFixtureID}, true)
+	if raw, _ := json.Marshal(got); string(got["code"]) != `"environment_access_denied"` || strings.Contains(string(raw), "last words") {
+		t.Fatalf("staging issue readable without staging consent: %s", raw)
 	}
 }

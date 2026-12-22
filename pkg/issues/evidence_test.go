@@ -3,6 +3,7 @@ package issues
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -80,5 +81,35 @@ func TestFirstReleaseFollowsCursorAndStops(t *testing.T) {
 	})
 	if err != nil || got != nil || pages != evidenceReleasePages {
 		t.Fatalf("unbounded or guessed first release: %+v, %v after %d pages", got, err, pages)
+	}
+}
+
+func TestEvidenceRecoversPythonOrderAndRaisingFrame(t *testing.T) {
+	var stack strings.Builder
+	stack.WriteString("Traceback (most recent call last):\n")
+	for i := range api.IssueMaxFrames + 5 {
+		fmt.Fprintf(&stack, "  File \"app%d.py\", line %d, in f\n", i, i+1)
+	}
+	d := api.IssueDetail{Events: []api.IssueOccurrence{{IssueEvent: api.IssueEvent{StackTrace: stack.String(), Frames: ParseStack(stack.String())}}}}
+	got := BuildEvidence(d, nil, testEvidenceLimits).Latest
+	want := fmt.Sprintf("app%d.py", api.IssueMaxFrames+4)
+	if got.FrameOrder != "newest-first" || got.Frames[0].File != want {
+		t.Errorf("first frame = %+v (%s), want the raising %s", got.Frames[0], got.FrameOrder, want)
+	}
+	d.Events[0].StackTrace = ""
+	got = BuildEvidence(d, nil, testEvidenceLimits).Latest
+	if got.FrameOrder != "unknown" || got.Frames[0].File != "app0.py" || got.Frames[len(got.Frames)-1].File != fmt.Sprintf("app%d.py", api.IssueMaxFrames-1) {
+		t.Errorf("unknown order must be named and keep both ends: %+v", got)
+	}
+}
+
+func TestEvidenceKeepsBothEndsOfUnparsedStack(t *testing.T) {
+	d := api.IssueDetail{Impact: api.IssueImpact{UnattributedEvents: 9}, Events: []api.IssueOccurrence{{IssueEvent: api.IssueEvent{StackTrace: "outermost " + strings.Repeat("x", 5000) + " boom.rb:7 (NoMethodError)"}}}}
+	e := BuildEvidence(d, nil, testEvidenceLimits)
+	if s := e.Latest.StackTrace; !strings.HasPrefix(s, "outermost") || !strings.HasSuffix(s, "(NoMethodError)") || len(s) > 220 {
+		t.Errorf("stack ends lost: %q", s)
+	}
+	if !slices.Contains(e.Omitted, "long_text") || e.Impact.UnattributedEvents != 9 {
+		t.Errorf("cut or unattributed impact not reported: %+v", e)
 	}
 }

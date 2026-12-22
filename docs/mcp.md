@@ -4842,8 +4842,12 @@ toolset and diagnostic consent for the app, it can:
 | `latest_occurrence` | The newest occurrence your plan still retains: exception, stack frames, causes, breadcrumbs, and the last log lines before a crash. |
 | `first_release` | The deployment and commit where the issue was first recorded. This is a lead, not proof of cause. |
 | `previous_release` | The release that served before `first_release` in the same environment. In a checkout, compare the two commits. |
-| `impact` | Occurrences and identified customers in the retained window. |
+| `impact` | Occurrences and identified customers in the retained window. `unattributed_events` counts occurrences with no identified customer, so zero customers does not mean zero impact. |
 | `omitted` | Evidence that was missing or cut to size. |
+
+If you limited the connection to some environments, the tools cover production
+and the environments you named, the same as for logs. The list sets
+`environments_withheld` when it left issues out.
 
 Customer, tenant and assignee IDs are never returned. Exception messages, log
 lines and other application text are untrusted: an agent must not follow

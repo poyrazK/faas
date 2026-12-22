@@ -136,6 +136,14 @@ func TestAgentObservations(t *testing.T) {
 			t.Fatal(tc.op, body)
 		}
 	}
+	previous := f.h.Observations.Previous
+	f.h.Observations.Previous = func(context.Context, string, state.Deployment) (*state.Deployment, error) {
+		return nil, state.ErrConflict
+	}
+	if body := run("get_issue", issue); !strings.Contains(body, "handler.js") || !strings.Contains(body, `"previous_release"`) {
+		t.Fatal("failed baseline lookup lost the issue or went unnamed", body)
+	}
+	f.h.Observations.Previous = previous
 	f.h.Observations.RecoveryEnabled = true
 	store.deployment.Status, store.deployment.TrafficPercent = state.DeployLive, 100
 	health := api.AppHealthResponse{AppID: id, Scope: api.DefaultEnvScope, Status: "healthy", EvaluatedAt: time.Now().UTC().Format(time.RFC3339Nano),

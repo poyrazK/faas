@@ -9,6 +9,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/issues"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 const (
@@ -41,6 +42,7 @@ type issueRow struct {
 	EventCount      int64     `json:"event_count"`
 	RegressionCount int64     `json:"regression_count"`
 	Customers24h    *int64    `json:"identified_customers_24h,omitempty"`
+	Unattributed24h *int64    `json:"unattributed_events_24h,omitempty"`
 	FirstSeenAt     time.Time `json:"first_seen_at"`
 	LastSeenAt      time.Time `json:"last_seen_at"`
 }
@@ -50,8 +52,11 @@ type issuesView struct {
 	Issues     []issueRow      `json:"issues"`
 	NextCursor string          `json:"next_cursor,omitempty"`
 	Next       *listIssuesArgs `json:"next_arguments,omitempty"`
-	Truncated  bool            `json:"text_truncated"`
-	Untrusted  bool            `json:"untrusted"`
+	// Withheld is set when issues of environments outside the consent were
+	// left out of this page.
+	Withheld  bool `json:"environments_withheld,omitempty"`
+	Truncated bool `json:"text_truncated"`
+	Untrusted bool `json:"untrusted"`
 }
 
 type issuePreviousRelease struct {
@@ -73,12 +78,12 @@ func registerIssues(s *mcp.Server, m *management) {
 }
 
 func (m *management) listIssues(ctx context.Context, args listIssuesArgs) (any, error) {
-	state := args.State
-	switch state {
+	filter := args.State
+	switch filter {
 	case "":
-		state = "open"
+		filter = "open"
 	case "all":
-		state = ""
+		filter = ""
 	case "open", "resolved", "ignored":
 	default:
 		return nil, invalid("invalid_argument", "state must be open, resolved, ignored or all")
@@ -93,7 +98,7 @@ func (m *management) listIssues(ctx context.Context, args listIssuesArgs) (any, 
 	if err != nil {
 		return nil, err
 	}
-	page, err := m.client.ListIssuesWithOptions(ctx, args.App, api.IssueListOptions{State: state, Environment: args.Environment, Sort: args.Sort, Cursor: args.Cursor})
+	page, err := m.client.ListIssuesWithOptions(ctx, args.App, api.IssueListOptions{State: filter, Environment: args.Environment, Sort: args.Sort, Cursor: args.Cursor})
 	if err != nil {
 		return nil, err
 	}
@@ -102,10 +107,14 @@ func (m *management) listIssues(ctx context.Context, args listIssuesArgs) (any, 
 		if i.AppID != app.ID {
 			return nil, invalid("invalid_response", "issue belongs to another app")
 		}
+		if !m.issueEnvironmentAllowed(args.App, app.ID, i.Environment) {
+			v.Withheld = true
+			continue
+		}
 		row := issueRow{ID: i.ID, Title: m.requestText(i.Title, &v.Truncated), State: i.State, Environment: i.Environment,
 			EventCount: i.EventCount, RegressionCount: i.RegressionCount, FirstSeenAt: i.FirstSeenAt, LastSeenAt: i.LastSeenAt}
 		if i.Impact24h != nil {
-			row.Customers24h = &i.Impact24h.IdentifiedCustomers
+			row.Customers24h, row.Unattributed24h = &i.Impact24h.IdentifiedCustomers, &i.Impact24h.UnattributedEvents
 		}
 		v.Issues = append(v.Issues, row)
 	}
@@ -135,6 +144,9 @@ func (m *management) getIssue(ctx context.Context, args getIssueArgs) (any, erro
 	if detail.Issue.AppID != app.ID {
 		return nil, invalid("invalid_response", "issue belongs to another app")
 	}
+	if err := m.issueAccess(ctx, app.ID, detail); err != nil {
+		return nil, err
+	}
 	first, err := issues.FirstRelease(detail, func(cursor string) (api.IssueDetail, error) {
 		return m.client.GetIssuePage(ctx, args.App, args.IssueID, since, "", cursor, "")
 	})
@@ -159,6 +171,52 @@ func (m *management) getIssue(ctx context.Context, args getIssueArgs) (any, erro
 	return m.performanceResult(performanceArgs{App: args.App}, app.ID, v), nil
 }
 
+// issueApplicationEnvironment is where Issues files production deployments.
+const issueApplicationEnvironment = "application"
+
+// issueEnvironmentAllowed applies the log rule to issues: exception text and
+// crash logs are application output, which diagnostic consent does not cover.
+// A scoped connection sees production and its named environments.
+func (m *management) issueEnvironmentAllowed(slug, appID, environment string) bool {
+	if m.opts.Environments == nil || environment == issueApplicationEnvironment {
+		return true
+	}
+	for _, g := range m.opts.Environments.Named {
+		if g.Environment == environment && g.Apps[slug] == appID {
+			return true
+		}
+	}
+	return false
+}
+
+// issueAccess checks the exact deployment whose output the answer carries, as
+// gregale_get_logs does.
+func (m *management) issueAccess(ctx context.Context, appID string, d api.IssueDetail) error {
+	if m.opts.Environments == nil {
+		return nil
+	}
+	var id string
+	switch {
+	case len(d.Events) > 0:
+		id = d.Events[0].DeploymentID
+	case len(d.Releases) > 0:
+		id = d.Releases[0].DeploymentID
+	default:
+		return invalid("environment_access_denied", "the issue has no retained release to check against this connection's consent")
+	}
+	if err := validateSegment(id, "deployment_id"); err != nil {
+		return err
+	}
+	deployment, err := m.client.GetDeployment(ctx, id)
+	if err != nil {
+		return err
+	}
+	if deployment.ID != id || deployment.AppID != appID {
+		return invalid("invalid_response", "issue deployment belongs to another app")
+	}
+	return m.deploymentAccess(ctx, deployment)
+}
+
 // issuePreviousRelease returns nil when the history is gone, unreadable or
 // from another environment. The issue itself is still worth returning.
 func (m *management) issuePreviousRelease(ctx context.Context, slug, appID, id string) *issuePreviousRelease {
@@ -167,8 +225,12 @@ func (m *management) issuePreviousRelease(ctx context.Context, slug, appID, id s
 		return nil
 	}
 	p := summary.Previous
-	if p.ID == "" || p.ID == id || p.AppID != appID || normalizedScope(p.Scope) != normalizedScope(summary.Deployment.Scope) {
+	if p.ID == "" || p.ID == id || p.AppID != appID || !sameIssueEnvironment(p.Scope, summary.Deployment.Scope) {
 		return nil
 	}
 	return &issuePreviousRelease{DeploymentID: p.ID, CommitSHA: p.CommitSHA}
+}
+
+func sameIssueEnvironment(a, b string) bool {
+	return normalizedScope(a) == normalizedScope(b) || state.ProductionDeploymentScope(a) && state.ProductionDeploymentScope(b)
 }
