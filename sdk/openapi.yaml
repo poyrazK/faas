@@ -11775,7 +11775,8 @@ paths:
       description: |
         Joins each instance's per-minute memory and CPU with the routes that
         instance served in the same minutes. A memory peak is a minute whose
-        memory rose by at least high_memory_rise_mb above where it started; a
+        memory rose by at least high_memory_rise_mb above where it started, or
+        above where the instance's previous minute ended when that is lower; a
         CPU peak is a minute whose busiest second reached 80% of the CPU limit.
         For each route the response gives the share of peaks it was in flight
         for, how often it ran at all, and the p95 peak in minutes with and
@@ -11891,12 +11892,15 @@ paths:
       summary: Reverse a finished route split.
       description: |
         Gives the app its previous size back, removes the split's edge rules
-        and deletes the route's app. A split that is still in flight is
+        and deletes the route's app. While instances of the smaller size still
+        run, they are replaced first and the split is returned done with
+        undo_requested_at set; the route stays on its own app until then, and
+        the undo finishes on its own. A split that is still in flight is
         refused with route_split_in_flight; a rolled-back or undone split is
         returned as it is.
       responses:
         '200':
-          description: The undone split.
+          description: The undone split, or the done split whose undo is under way (undo_requested_at).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RouteSplit'}
@@ -80325,7 +80329,7 @@ components:
         mem_peak_p95_mb: {type: integer}
         mem_peak_max_mb: {type: integer}
         mem_limit_mb: {type: integer, description: "The app's memory limit; 0 when unknown."}
-        high_memory_rise_mb: {type: integer, description: "Rise above the minute's starting memory that counted as a memory peak in this window."}
+        high_memory_rise_mb: {type: integer, description: "Rise above the minute's starting memory (or the previous minute's last, when lower) that counted as a memory peak in this window."}
         high_memory_minutes: {type: integer}
         unattributed_high_memory_minutes: {type: integer, description: "Memory peaks with no request in flight, such as background work."}
         cpu_peak_p95_millicores: {type: integer}
@@ -80367,6 +80371,7 @@ components:
         phase: {type: string, enum: [creating, deploying, rule_live, done, rolled_back, undone]}
         warning: {type: string}
         error: {type: string}
+        undo_requested_at: {type: string, format: date-time, description: "Set on a done split whose undo is under way: the route stays on its own app until the app runs at previous_ram_mb again."}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
     RouteSplitsResponse:

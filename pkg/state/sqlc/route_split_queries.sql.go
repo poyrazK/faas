@@ -21,10 +21,11 @@ UPDATE route_splits
        phase = $6,
        warning = $7,
        error = $8,
+       undo_requested_at = $9,
        lease_until = NULL,
        updated_at = now()
- WHERE id = $9 AND account_id = $10 AND phase = $11
-RETURNING id, account_id, source_app_id, target_slug, target_app_id, target_deployment_id, kind, route, method, path_glob, route_ram_mb, main_ram_mb, previous_ram_mb, main_resized, edge_rule_ids, phase, warning, error, lease_until, created_at, updated_at
+ WHERE id = $10 AND account_id = $11 AND phase = $12
+RETURNING id, account_id, source_app_id, target_slug, target_app_id, target_deployment_id, kind, route, method, path_glob, route_ram_mb, main_ram_mb, previous_ram_mb, main_resized, edge_rule_ids, phase, warning, error, lease_until, created_at, updated_at, undo_requested_at
 `
 
 type AdvanceRouteSplitParams struct {
@@ -36,6 +37,7 @@ type AdvanceRouteSplitParams struct {
 	Phase              string
 	Warning            string
 	Error              string
+	UndoRequestedAt    pgtype.Timestamptz
 	ID                 pgtype.UUID
 	AccountID          pgtype.UUID
 	FromPhase          string
@@ -51,6 +53,7 @@ func (q *Queries) AdvanceRouteSplit(ctx context.Context, db DBTX, arg AdvanceRou
 		arg.Phase,
 		arg.Warning,
 		arg.Error,
+		arg.UndoRequestedAt,
 		arg.ID,
 		arg.AccountID,
 		arg.FromPhase,
@@ -78,6 +81,7 @@ func (q *Queries) AdvanceRouteSplit(ctx context.Context, db DBTX, arg AdvanceRou
 		&i.LeaseUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.UndoRequestedAt,
 	)
 	return i, err
 }
@@ -87,7 +91,7 @@ UPDATE route_splits
    SET lease_until = $1
  WHERE id = $2 AND account_id = $3 AND phase = $4
    AND (lease_until IS NULL OR lease_until < now())
-RETURNING id, account_id, source_app_id, target_slug, target_app_id, target_deployment_id, kind, route, method, path_glob, route_ram_mb, main_ram_mb, previous_ram_mb, main_resized, edge_rule_ids, phase, warning, error, lease_until, created_at, updated_at
+RETURNING id, account_id, source_app_id, target_slug, target_app_id, target_deployment_id, kind, route, method, path_glob, route_ram_mb, main_ram_mb, previous_ram_mb, main_resized, edge_rule_ids, phase, warning, error, lease_until, created_at, updated_at, undo_requested_at
 `
 
 type ClaimRouteSplitParams struct {
@@ -127,6 +131,7 @@ func (q *Queries) ClaimRouteSplit(ctx context.Context, db DBTX, arg ClaimRouteSp
 		&i.LeaseUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.UndoRequestedAt,
 	)
 	return i, err
 }
@@ -140,7 +145,7 @@ INSERT INTO route_splits (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10
 )
-RETURNING id, account_id, source_app_id, target_slug, target_app_id, target_deployment_id, kind, route, method, path_glob, route_ram_mb, main_ram_mb, previous_ram_mb, main_resized, edge_rule_ids, phase, warning, error, lease_until, created_at, updated_at
+RETURNING id, account_id, source_app_id, target_slug, target_app_id, target_deployment_id, kind, route, method, path_glob, route_ram_mb, main_ram_mb, previous_ram_mb, main_resized, edge_rule_ids, phase, warning, error, lease_until, created_at, updated_at, undo_requested_at
 `
 
 type InsertRouteSplitParams struct {
@@ -194,13 +199,14 @@ func (q *Queries) InsertRouteSplit(ctx context.Context, db DBTX, arg InsertRoute
 		&i.LeaseUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.UndoRequestedAt,
 	)
 	return i, err
 }
 
 const listInFlightRouteSplits = `-- name: ListInFlightRouteSplits :many
-SELECT id, account_id, source_app_id, target_slug, target_app_id, target_deployment_id, kind, route, method, path_glob, route_ram_mb, main_ram_mb, previous_ram_mb, main_resized, edge_rule_ids, phase, warning, error, lease_until, created_at, updated_at FROM route_splits
- WHERE phase IN ('creating', 'deploying', 'rule_live')
+SELECT id, account_id, source_app_id, target_slug, target_app_id, target_deployment_id, kind, route, method, path_glob, route_ram_mb, main_ram_mb, previous_ram_mb, main_resized, edge_rule_ids, phase, warning, error, lease_until, created_at, updated_at, undo_requested_at FROM route_splits
+ WHERE (phase IN ('creating', 'deploying', 'rule_live') OR (phase = 'done' AND undo_requested_at IS NOT NULL))
    AND (updated_at, id) > ($1::timestamptz, $2::uuid)
  ORDER BY updated_at, id
  LIMIT $3
@@ -243,6 +249,7 @@ func (q *Queries) ListInFlightRouteSplits(ctx context.Context, db DBTX, arg List
 			&i.LeaseUntil,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.UndoRequestedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -255,7 +262,7 @@ func (q *Queries) ListInFlightRouteSplits(ctx context.Context, db DBTX, arg List
 }
 
 const listRouteSplitsForApp = `-- name: ListRouteSplitsForApp :many
-SELECT id, account_id, source_app_id, target_slug, target_app_id, target_deployment_id, kind, route, method, path_glob, route_ram_mb, main_ram_mb, previous_ram_mb, main_resized, edge_rule_ids, phase, warning, error, lease_until, created_at, updated_at FROM route_splits
+SELECT id, account_id, source_app_id, target_slug, target_app_id, target_deployment_id, kind, route, method, path_glob, route_ram_mb, main_ram_mb, previous_ram_mb, main_resized, edge_rule_ids, phase, warning, error, lease_until, created_at, updated_at, undo_requested_at FROM route_splits
  WHERE account_id = $1 AND source_app_id = $2
  ORDER BY created_at DESC, id DESC
  LIMIT $3
@@ -298,6 +305,7 @@ func (q *Queries) ListRouteSplitsForApp(ctx context.Context, db DBTX, arg ListRo
 			&i.LeaseUntil,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.UndoRequestedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -332,7 +340,7 @@ func (q *Queries) MarkRouteApp(ctx context.Context, db DBTX, arg MarkRouteAppPar
 }
 
 const readRouteSplit = `-- name: ReadRouteSplit :one
-SELECT id, account_id, source_app_id, target_slug, target_app_id, target_deployment_id, kind, route, method, path_glob, route_ram_mb, main_ram_mb, previous_ram_mb, main_resized, edge_rule_ids, phase, warning, error, lease_until, created_at, updated_at FROM route_splits WHERE id = $1 AND account_id = $2
+SELECT id, account_id, source_app_id, target_slug, target_app_id, target_deployment_id, kind, route, method, path_glob, route_ram_mb, main_ram_mb, previous_ram_mb, main_resized, edge_rule_ids, phase, warning, error, lease_until, created_at, updated_at, undo_requested_at FROM route_splits WHERE id = $1 AND account_id = $2
 `
 
 type ReadRouteSplitParams struct {
@@ -365,6 +373,7 @@ func (q *Queries) ReadRouteSplit(ctx context.Context, db DBTX, arg ReadRouteSpli
 		&i.LeaseUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.UndoRequestedAt,
 	)
 	return i, err
 }
