@@ -1254,6 +1254,8 @@ type AgentRun struct {
 	WorkflowEvent          pgtype.Text
 	// ADR-20261027090016 amendment 3: approval-wait credit this run may add to its deadline, written by agentd at running.
 	DeadlineCreditMaxSec int32
+	// ADR-20261027090016 amendment 5: the seller marked the run's input untrusted, so the run starts tainted.
+	InputUntrusted bool
 }
 
 type AgentRunAiReservation struct {
@@ -1285,6 +1287,8 @@ type AgentRunApproval struct {
 	ExpiresAt        pgtype.Timestamptz
 	// ADR-20261027090016 amendment 3: when outboundd stopped holding the call; null while held or from an older outboundd.
 	ReleasedAt pgtype.Timestamptz
+	// ADR-20261027090016 amendment 5: why the call waits: the tool is in approve mode (policy), or the run is tainted (taint).
+	Reason string
 }
 
 // ADR-20261027090016 amendment 2: the seller's decision on an agent run approval, written once by apid; outboundd reads it.
@@ -1328,6 +1332,9 @@ type AgentRunCapabilitySummary struct {
 	RefusedCalls int32
 	FirstCallAt  pgtype.Timestamptz
 	LastCallAt   pgtype.Timestamptz
+	TaintedAt    pgtype.Timestamptz
+	// ADR-20261027090016 amendment 5: the tool whose result first tainted the run; null while no result has.
+	TaintSource pgtype.Text
 }
 
 // ADR-20261027090010 agent run outputs written by agentd: inline result.json, the output file manifest and the log tail.
@@ -21824,6 +21831,7 @@ type SandboxSession struct {
 	CheckpointDiskOnly bool
 	// ADR-20261218142233 §5: an agentd that checks disk-only starts saw this session boot its disk only; an older one never sets it.
 	CheckpointDiskOnlyBooted bool
+	BrowserPaymentFrames     bool
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

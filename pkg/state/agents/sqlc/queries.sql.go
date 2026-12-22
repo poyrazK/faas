@@ -9214,7 +9214,7 @@ func (q *Queries) GetAgentRun(ctx context.Context, db DBTX, arg GetAgentRunParam
 }
 
 const getAgentRunApproval = `-- name: GetAgentRunApproval :one
-SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.created_at, a.expires_at,
+SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.created_at, a.expires_at,
   coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
   (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
  FROM agent_run_approvals a JOIN agent_runs r ON r.id=a.run_id AND r.account_id=a.account_id
@@ -9234,6 +9234,7 @@ type GetAgentRunApprovalRow struct {
 	Tool             string
 	ArgumentsSha256  string
 	ArgumentsSummary string
+	Reason           string
 	CreatedAt        pgtype.Timestamptz
 	ExpiresAt        pgtype.Timestamptz
 	Decision         string
@@ -9251,6 +9252,7 @@ func (q *Queries) GetAgentRunApproval(ctx context.Context, db DBTX, arg GetAgent
 		&i.Tool,
 		&i.ArgumentsSha256,
 		&i.ArgumentsSummary,
+		&i.Reason,
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.Decision,
@@ -9944,7 +9946,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from, coalesce(checkpoint_id::text, '')::text AS checkpoint_id,
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
-  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
+  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, browser_payment_frames, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
@@ -10012,6 +10014,7 @@ type GetSandboxSessionRow struct {
 	ViewportMobile              pgtype.Bool
 	UserAgent                   string
 	BrowserCaptureBodies        bool
+	BrowserPaymentFrames        bool
 	BrowserDialogs              string
 	Docker                      bool
 	BrowserRequestRules         []byte
@@ -10078,6 +10081,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.ViewportMobile,
 		&i.UserAgent,
 		&i.BrowserCaptureBodies,
+		&i.BrowserPaymentFrames,
 		&i.BrowserDialogs,
 		&i.Docker,
 		&i.BrowserRequestRules,
@@ -10137,7 +10141,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(sb.credentials_set::text, '')::text AS credentials_set,
   coalesce(sb.locale, '')::text AS locale, coalesce(sb.timezone, '')::text AS timezone, sb.geo_latitude, sb.geo_longitude, sb.geo_accuracy_m,
   coalesce(sb.device, '')::text AS device, sb.viewport_width, sb.viewport_height, sb.viewport_scale, sb.viewport_mobile,
-  coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies,
+  coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies, sb.browser_payment_frames,
   coalesce(sb.browser_dialogs, '')::text AS browser_dialogs, sb.docker,
   sb.network_revision, sb.network_applied_revision,
   coalesce(sb.browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, sb.browser_request_rules_revision
@@ -10225,6 +10229,7 @@ type GetSandboxSessionClaimRow struct {
 	ViewportMobile              pgtype.Bool
 	UserAgent                   string
 	BrowserCaptureBodies        bool
+	BrowserPaymentFrames        bool
 	BrowserDialogs              string
 	Docker                      bool
 	NetworkRevision             int64
@@ -10304,6 +10309,7 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.ViewportMobile,
 		&i.UserAgent,
 		&i.BrowserCaptureBodies,
+		&i.BrowserPaymentFrames,
 		&i.BrowserDialogs,
 		&i.Docker,
 		&i.NetworkRevision,
@@ -12362,12 +12368,13 @@ func (q *Queries) InsertAgentPlatformSubscription(ctx context.Context, db DBTX, 
 const insertAgentRun = `-- name: InsertAgentRun :one
 INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedupe_key,prompt,inputs,ram_mb,timeout_sec,
   checkout_repository,checkout_commit,checkout_installation_id,github_repository,github_number,github_installation_id,
-  workflow_run_id,workflow_step,workflow_event)
+  workflow_run_id,workflow_step,workflow_event,input_untrusted)
  VALUES ($1::text::uuid,$2::text::uuid,$3::integer,$4::text::uuid,
   $5::text,$6::text,$7::text,$8::jsonb,$9::integer,$10::integer,
   $11::text,$12::text,$13::bigint,
   $14::text,$15::bigint,$16::bigint,
-  $17::text::uuid,$18::text,$19::text)
+  $17::text::uuid,$18::text,$19::text,
+  $20::boolean)
  RETURNING id::text AS id
 `
 
@@ -12391,6 +12398,7 @@ type InsertAgentRunParams struct {
 	WorkflowRunID          pgtype.Text
 	WorkflowStep           pgtype.Text
 	WorkflowEvent          pgtype.Text
+	InputUntrusted         bool
 }
 
 func (q *Queries) InsertAgentRun(ctx context.Context, db DBTX, arg InsertAgentRunParams) (string, error) {
@@ -12414,6 +12422,7 @@ func (q *Queries) InsertAgentRun(ctx context.Context, db DBTX, arg InsertAgentRu
 		arg.WorkflowRunID,
 		arg.WorkflowStep,
 		arg.WorkflowEvent,
+		arg.InputUntrusted,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -13241,14 +13250,14 @@ const insertSandboxFork = `-- name: InsertSandboxFork :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
   src.egress_proxy_id, src.static_egress, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
-  src.browser_capture_bodies,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
+  src.browser_capture_bodies,src.browser_payment_frames,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
   -- ADR-20261208174206 §6: the fork restores its source's memory, so it
   -- trusts the same CA and holds the same placeholders.
@@ -13296,7 +13305,7 @@ const insertSandboxFromCheckpoint = `-- name: InsertSandboxFromCheckpoint :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, k.ram_mb, src.network_mode,
   coalesce($2::integer, src.idle_timeout_sec),
@@ -13304,7 +13313,7 @@ SELECT src.account_id, src.tenant_id, $1::text, src.preset, k.ram_mb, src.networ
   src.egress_allow, src.egress_deny, k.vcpu, k.volume_gb, $5::text::uuid, $6::text::uuid,
   src.egress_proxy_id, src.static_egress, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
-  src.browser_capture_bodies,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
+  src.browser_capture_bodies,src.browser_payment_frames,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
   -- A tool version's checkpoint never passes credentials on (ADR-20261218142233 §1):
   -- calls, a grantee's too, must not run with the publisher's, even ones added
@@ -13468,7 +13477,7 @@ const insertSandboxSession = `-- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
   image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,static_egress,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
@@ -13480,17 +13489,17 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $25::integer,$26::text,$27::text,$28::double precision,
   $29::double precision,$30::integer,$31::text,
   $32::integer,$33::integer,$34::double precision,
-  $35::boolean,$36::text,$37::boolean,$38::text,$39::jsonb,
+  $35::boolean,$36::text,$37::boolean,$38::boolean,$39::text,$40::jsonb,
   -- Create-time rules are revision 1, and the guest runs them from its
   -- first page (ADR-20261214102716 §3).
-  (CASE WHEN $39::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,
-  (CASE WHEN $39::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,$40::boolean,$41::boolean,
-  $42::text,$43::text,
-  $44::text,$45::integer,$46::text,
-  $47::text::uuid,$48::text,
-  $49::text,$50::integer,
-  $51::bytea,$52::text::uuid,$53::jsonb,
-  $54::text::uuid,$55::text::uuid)
+  (CASE WHEN $40::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,
+  (CASE WHEN $40::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,$41::boolean,$42::boolean,
+  $43::text,$44::text,
+  $45::text,$46::integer,$47::text,
+  $48::text::uuid,$49::text,
+  $50::text,$51::integer,
+  $52::bytea,$53::text::uuid,$54::jsonb,
+  $55::text::uuid,$56::text::uuid)
 RETURNING id::text AS id
 `
 
@@ -13532,6 +13541,7 @@ type InsertSandboxSessionParams struct {
 	ViewportMobile              pgtype.Bool
 	UserAgent                   pgtype.Text
 	BrowserCaptureBodies        bool
+	BrowserPaymentFrames        bool
 	BrowserDialogs              pgtype.Text
 	BrowserRequestRules         []byte
 	Docker                      bool
@@ -13591,6 +13601,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.ViewportMobile,
 		arg.UserAgent,
 		arg.BrowserCaptureBodies,
+		arg.BrowserPaymentFrames,
 		arg.BrowserDialogs,
 		arg.BrowserRequestRules,
 		arg.Docker,
@@ -14703,7 +14714,7 @@ func (q *Queries) ListAgentRunApprovalWaits(ctx context.Context, db DBTX, arg Li
 }
 
 const listAgentRunApprovals = `-- name: ListAgentRunApprovals :many
-SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.created_at, a.expires_at,
+SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.created_at, a.expires_at,
   coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
   (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
  FROM agent_run_approvals a JOIN agent_runs r ON r.id=a.run_id AND r.account_id=a.account_id
@@ -14724,6 +14735,7 @@ type ListAgentRunApprovalsRow struct {
 	Tool             string
 	ArgumentsSha256  string
 	ArgumentsSummary string
+	Reason           string
 	CreatedAt        pgtype.Timestamptz
 	ExpiresAt        pgtype.Timestamptz
 	Decision         string
@@ -14748,6 +14760,7 @@ func (q *Queries) ListAgentRunApprovals(ctx context.Context, db DBTX, arg ListAg
 			&i.Tool,
 			&i.ArgumentsSha256,
 			&i.ArgumentsSummary,
+			&i.Reason,
 			&i.CreatedAt,
 			&i.ExpiresAt,
 			&i.Decision,
@@ -16231,7 +16244,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from, coalesce(checkpoint_id::text, '')::text AS checkpoint_id,
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
-  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
+  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, browser_payment_frames, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
@@ -16308,6 +16321,7 @@ type ListSandboxSessionsRow struct {
 	ViewportMobile              pgtype.Bool
 	UserAgent                   string
 	BrowserCaptureBodies        bool
+	BrowserPaymentFrames        bool
 	BrowserDialogs              string
 	Docker                      bool
 	BrowserRequestRules         []byte
@@ -16388,6 +16402,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.ViewportMobile,
 			&i.UserAgent,
 			&i.BrowserCaptureBodies,
+			&i.BrowserPaymentFrames,
 			&i.BrowserDialogs,
 			&i.Docker,
 			&i.BrowserRequestRules,
@@ -22521,6 +22536,27 @@ func (q *Queries) RunSandboxTaskCallByCall(ctx context.Context, db DBTX, arg Run
 	var sandbox_id string
 	err := row.Scan(&sandbox_id)
 	return sandbox_id, err
+}
+
+const runTainted = `-- name: RunTainted :one
+SELECT (r.input_untrusted OR r.github_repository IS NOT NULL OR s.taint_source IS NOT NULL)::boolean AS tainted
+  FROM agent_runs r LEFT JOIN agent_run_capability_summaries s ON s.run_id=r.id
+ WHERE r.id=$1::text::uuid AND r.account_id=$2::text::uuid
+`
+
+type RunTaintedParams struct {
+	RunID     string
+	AccountID string
+}
+
+// Whether the run has read content an outsider may have written
+// (ADR-20261027090016 amendment 5): the rule outboundd applies to each
+// gateway call, read again by apid before it admits one.
+func (q *Queries) RunTainted(ctx context.Context, db DBTX, arg RunTaintedParams) (bool, error) {
+	row := db.QueryRow(ctx, runTainted, arg.RunID, arg.AccountID)
+	var tainted bool
+	err := row.Scan(&tainted)
+	return tainted, err
 }
 
 const runToolCallApproved = `-- name: RunToolCallApproved :one

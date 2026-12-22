@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "10c066e911dd685c4a7aba9ef42240b7fe51d312a4f754b57d3da8da54042524",
+      "revision": "a14d05a38b86fece19f1ea3ac6d4d756a17714208615237fc23ff48f2fe2b102",
       "files": [
         "faas.rules.yml"
       ],
@@ -449,6 +449,19 @@
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
             "fingerprint": "96b465dc882eccf7764a1e823226d729a06e05f27eeed33a9cb28c0b407e5195"
+          }
+        },
+        {
+          "id": "0d35e3baf484ea245a1a7fabbc49344b0962c64510fb22048117eb3e8ef62b28",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_sandboxes",
+          "rule_name": "FaasSandboxToolWorkerErrors",
+          "definition": {
+            "expression_hash": "2a542a88aeba58d409dc3a21db67fe2de5182ce3811b13012bc50ff6e9eeb2c9",
+            "labels_hash": "eda10f583d51338789a6e865374a6cba455e316c540b001f4bfc9d3d1d700e2b",
+            "for_seconds": 600,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "18f84bf52b14334bd79b3e8996f31fbda5359cc7751776f34526e4800c69dfc1"
           }
         },
         {
@@ -3023,6 +3036,19 @@
             "for_seconds": 60,
             "keep_firing_for_seconds": 0,
             "fingerprint": "fa8d88e88f242e033b29d2ea9d4ee08e348526e9e9b009e67bbaa4d17069113a"
+          }
+        },
+        {
+          "id": "5a2ec35afe3c3c85cb94bc751bf66fb47f01fddf26b9be02c5e716211bfc02b8",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_sandboxes",
+          "rule_name": "FaasSandboxToolCallsFailing",
+          "definition": {
+            "expression_hash": "d4cf773185c85d01b588ac3d9f47acc2005fe3329734fc1c231f9eb13b3d9460",
+            "labels_hash": "eda10f583d51338789a6e865374a6cba455e316c540b001f4bfc9d3d1d700e2b",
+            "for_seconds": 300,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "d53a748106bc0fe7fd06f62b3bfeb7dc4d35bfe62a626cc085e46062786c9700"
           }
         },
         {
@@ -7550,6 +7576,19 @@
           }
         },
         {
+          "id": "efe48cd47f9f94265ffb7aac2d92aa62138b467f2b8df8ead06e82745341c0c8",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_sandboxes",
+          "rule_name": "FaasSandboxToolPublishesFailing",
+          "definition": {
+            "expression_hash": "5a0f15ef451857bec3437dc06455849bc367f291d854abae0b790be157b0032e",
+            "labels_hash": "eda10f583d51338789a6e865374a6cba455e316c540b001f4bfc9d3d1d700e2b",
+            "for_seconds": 300,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "1fa526673b4becc947cdf8d76923b26acb671a403c828d40fc7748346ee2c407"
+          }
+        },
+        {
           "id": "efff3f2d99d5a3e9e7734cff000dd168917714d2736e3c7b1577fe20fc9c8a58",
           "file_name": "faas.rules.yml",
           "group_name": "faas_billing",
@@ -7995,7 +8034,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "1a563174267a28b9c8126c7d5e92d67c9ecef4784819c15b83617c7c67816ecd",
+      "revision": "1215387ceb0c86c7252efa92a27e8d170e286bc3c39db069f534fe61af4beccd",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -8457,6 +8496,19 @@
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
             "fingerprint": "96b465dc882eccf7764a1e823226d729a06e05f27eeed33a9cb28c0b407e5195"
+          }
+        },
+        {
+          "id": "0d35e3baf484ea245a1a7fabbc49344b0962c64510fb22048117eb3e8ef62b28",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_sandboxes",
+          "rule_name": "FaasSandboxToolWorkerErrors",
+          "definition": {
+            "expression_hash": "2a542a88aeba58d409dc3a21db67fe2de5182ce3811b13012bc50ff6e9eeb2c9",
+            "labels_hash": "eda10f583d51338789a6e865374a6cba455e316c540b001f4bfc9d3d1d700e2b",
+            "for_seconds": 600,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "18f84bf52b14334bd79b3e8996f31fbda5359cc7751776f34526e4800c69dfc1"
           }
         },
         {
@@ -11135,6 +11187,19 @@
             "for_seconds": 60,
             "keep_firing_for_seconds": 0,
             "fingerprint": "fa8d88e88f242e033b29d2ea9d4ee08e348526e9e9b009e67bbaa4d17069113a"
+          }
+        },
+        {
+          "id": "5a2ec35afe3c3c85cb94bc751bf66fb47f01fddf26b9be02c5e716211bfc02b8",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_sandboxes",
+          "rule_name": "FaasSandboxToolCallsFailing",
+          "definition": {
+            "expression_hash": "d4cf773185c85d01b588ac3d9f47acc2005fe3329734fc1c231f9eb13b3d9460",
+            "labels_hash": "eda10f583d51338789a6e865374a6cba455e316c540b001f4bfc9d3d1d700e2b",
+            "for_seconds": 300,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "d53a748106bc0fe7fd06f62b3bfeb7dc4d35bfe62a626cc085e46062786c9700"
           }
         },
         {
@@ -15828,6 +15893,19 @@
             "for_seconds": 600,
             "keep_firing_for_seconds": 0,
             "fingerprint": "60c79ea303644f8db510b8048d378d64d312263a25be8d4a76f3304fdbb569e6"
+          }
+        },
+        {
+          "id": "efe48cd47f9f94265ffb7aac2d92aa62138b467f2b8df8ead06e82745341c0c8",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_sandboxes",
+          "rule_name": "FaasSandboxToolPublishesFailing",
+          "definition": {
+            "expression_hash": "5a0f15ef451857bec3437dc06455849bc367f291d854abae0b790be157b0032e",
+            "labels_hash": "eda10f583d51338789a6e865374a6cba455e316c540b001f4bfc9d3d1d700e2b",
+            "for_seconds": 300,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "1fa526673b4becc947cdf8d76923b26acb671a403c828d40fc7748346ee2c407"
           }
         },
         {

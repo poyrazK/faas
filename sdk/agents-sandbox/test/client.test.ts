@@ -756,8 +756,9 @@ test('browser actions, the live view and profiles', async () => {
 
 test('browser network and console capture', async () => {
   const { fake, client } = setup();
-  const session = await client.create({ options: { browser: true, captureBodies: true } });
+  const session = await client.create({ options: { browser: true, captureBodies: true, allowPaymentFrames: true } });
   assert.equal(fake.created?.capture_bodies, true);
+  assert.equal(fake.created?.allow_payment_frames, true);
   const entry = { seq: 7, state: 'failed', method: 'GET', url: 'https://api.test/x', error: 'net::ERR_FAILED', started_at: 't' };
   fake.actionResults.set(1, { exit_code: 0, result: { entries: [entry], next_after: 7, dropped: 2, pending: 1 } });
   fake.actionResults.set(2, { exit_code: 0, result: { entries: [], next_after: 0, dropped: 0 } });

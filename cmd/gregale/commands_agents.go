@@ -103,10 +103,10 @@ func cmdAgentRunApprovals(args []string) int {
 
 func printAgentRunApprovals(items []api.AgentRunApproval) {
 	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ID\tTOOL\tSTATE\tEXPIRES\tARGUMENTS")
+	_, _ = fmt.Fprintln(tw, "ID\tTOOL\tREASON\tSTATE\tEXPIRES\tARGUMENTS")
 	for _, a := range items {
 		// The summary and tool name are agent text: one line, no escapes.
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", terminalSafe(a.ID), terminalSafe(terminalSafeLine(a.Tool, 40)),
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", terminalSafe(a.ID), terminalSafe(terminalSafeLine(a.Tool, 40)), terminalSafe(a.Reason),
 			terminalSafe(a.State), a.ExpiresAt.UTC().Format(time.RFC3339),
 			terminalSafe(terminalSafeLine(a.ArgumentsSummary, agentRunArgumentsWidth)))
 	}

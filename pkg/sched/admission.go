@@ -157,6 +157,9 @@ type reservation struct {
 	// sandbox marks an agent run VM that is a sandbox session
 	// (Request.Sandbox).
 	sandbox bool
+	// execution marks a code run VM (KindExecution). Like an agent run it has
+	// no instances row, so no node measurement includes it.
+	execution bool
 }
 
 // NewNodeLedger returns an empty per-node ledger. Backwards-compat
@@ -246,6 +249,10 @@ const (
 	// no app; agentd enforces AgentRunConcurrentPerAccount before it asks.
 	// It is admitted only on agent-pool nodes.
 	KindAgentRun
+	// KindExecution is one disposable code run VM (ADR-171 amendment 8). It
+	// counts toward its node's RAM, vCPU and CPU and belongs to no app; apid
+	// enforces ExecutionConcurrentPerAccount before the run is queued.
+	KindExecution
 )
 
 // kindCountsConcurrency reports whether a reservation consumes the app's
@@ -253,7 +260,7 @@ const (
 // that must overlap the old live revision; migration destinations and jobs
 // have the same non-serving accounting semantics for different reasons.
 func kindCountsConcurrency(kind Kind) bool {
-	return kind != KindMigration && kind != KindJob && kind != KindSnapshotPrime && kind != KindWarmPool && kind != KindAppTask && kind != KindFrozen && kind != KindDataRepairRehearsal && kind != KindFork && kind != KindAgentRun
+	return kind != KindMigration && kind != KindJob && kind != KindSnapshotPrime && kind != KindWarmPool && kind != KindAppTask && kind != KindFrozen && kind != KindDataRepairRehearsal && kind != KindFork && kind != KindAgentRun && kind != KindExecution
 }
 
 // Request is an admission request for one instance (a wake or a build).
@@ -597,7 +604,8 @@ func (l *NodeLedger) Admit(r Request) error {
 		countsConc: kindCountsConcurrency(r.Kind),
 		admittedAt: l.clock(),
 		agentRun:   r.Kind == KindAgentRun, agentRAMMB: r.RAMMB, agentPeakMB: r.AgentPeakMB, agentDiscountMB: agentDiscount,
-		sandbox: r.Kind == KindAgentRun && r.Sandbox,
+		sandbox:   r.Kind == KindAgentRun && r.Sandbox,
+		execution: r.Kind == KindExecution,
 	})
 	node.residentRAM += book
 	node.agentDiscountMB += agentDiscount
@@ -1080,12 +1088,14 @@ func (l *NodeLedger) measuredUsed_locked(nodeID string) (int, bool) {
 		return 0, false
 	}
 	// The measurement cannot include instances admitted after it, nor agent
-	// run VMs at all: it sums instances rows, and agent runs have none.
+	// run or code run VMs at all: it sums instances rows, and they have none.
 	agents := l.agentSamples_locked(nodeID)
 	for id, e := range l.entriesOnNode_locked(nodeID) {
 		switch {
 		case e.agentRun:
 			used += agents.charge(id, e)
+		case e.execution:
+			used += e.admissionMB
 		case e.admittedAt.After(asOf):
 			used += e.admissionMB
 		}

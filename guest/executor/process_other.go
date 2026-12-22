@@ -2,7 +2,10 @@
 
 package executor
 
-import "os/exec"
+import (
+	"os"
+	"os/exec"
+)
 
 func configureProcess(_ *exec.Cmd) {}
 
@@ -11,3 +14,7 @@ func terminateProcess(cmd *exec.Cmd) {
 		_ = cmd.Process.Kill()
 	}
 }
+
+// peakMemoryMBOf is Linux-only: the guest is always Linux, and other systems
+// report the resident set in different units.
+func peakMemoryMBOf(_ *os.ProcessState) int { return 0 }

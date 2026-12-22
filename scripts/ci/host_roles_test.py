@@ -124,7 +124,7 @@ def selected(group, **changes):
     base = tree()
     head = tree(**changes)
     new = hr.group_hashes(head, group)
-    return hr.changed(hr.group_hashes(base, group), new, hr.notify_targets(head, new["order"]))
+    return hr.changed(hr.group_hashes(base, group), new, hr.dependencies(head, group))
 
 
 class ChangedTest(unittest.TestCase):
@@ -299,6 +299,71 @@ class ChangedTest(unittest.TestCase):
                 self.assertEqual(hr.group_hashes(hr.fs_tree(root), group), want)
 
 
+class FactProvidersTest(unittest.TestCase):
+    """A role selected without the role that sets a fact it reads fails or
+    renders its default: on the rc.416 roll (2026-12-21) a compute node
+    converged agent_egress_client without agent_egress_node_gateway."""
+    ROLE = "deploy/ansible/roles/"
+    PLAY = """\
+- name: Bootstrap compute
+  hosts: compute_nodes
+  roles:
+    - role: keys
+    - role: gateway
+    - role: client
+    - role: reader
+    - role: late
+"""
+    FILES = {
+        "deploy/ansible/bootstrap.yml": PLAY,
+        "deploy/ansible/group_vars/compute_nodes/x.yml": "peer_line: \"{{ gateway_key }}\"\n",
+        ROLE + "keys/tasks/main.yml": "- name: seed\n  set_fact:\n    seed: 1\n",
+        ROLE + "gateway/tasks/main.yml":
+            "- name: place\n  block:\n    - name: publish\n      ansible.builtin.set_fact:\n"
+            "        gateway_key: \"{{ seed }}\"\n        own_only: 1\n      no_log: true\n",
+        ROLE + "client/tasks/main.yml":
+            "- ansible.builtin.set_fact:\n    own_only: 2\n  when: own_only is defined\n"
+            "- ansible.builtin.template: {src: wg.conf.j2, dest: /etc/wg.conf}\n",
+        ROLE + "client/templates/wg.conf.j2": "PublicKey = {{ gateway_key }}\n",
+        ROLE + "reader/tasks/main.yml": "# {{ seed }} in a comment is not a read.\n- debug: {msg: \"{{ late_fact | default('') }}\"}\n",
+        ROLE + "late/tasks/main.yml": "- set_fact:\n    late_fact: \"{{ peer_line }}\"\n",
+    }
+
+    def test_facts_set(self):
+        cases = [
+            ("block", "- name: x\n  ansible.builtin.set_fact:\n    a: 1\n    b: >-\n      c: 2\n  when: d\n", {"a", "b"}),
+            ("unnamed task", "- set_fact:\n    a: 1\n    cacheable: true\n  when: b\n- debug: {msg: c}\n", {"a"}),
+            ("flow mapping", "- set_fact: {a: 1, 'b': 2}\n", {"a", "b"}),
+            ("key=value", "- set_fact: a=1 b=2\n", {"a", "b"}),
+            ("dict value", "- set_fact:\n    a:\n      b: 1\n    \"c\": 2\n", {"a", "c"}),
+            ("none", "- command: x\n  register: a\n", set()),
+        ]
+        for name, text, want in cases:
+            with self.subTest(name):
+                self.assertEqual(hr.facts_set(text), want)
+
+    def test_providers(self):
+        # reader names only a later role's fact, which is not set yet when it
+        # runs; late reads gateway_key through a group var; own_only is the
+        # client's own fact.
+        self.assertEqual(hr.fact_providers(hr.dict_tree(self.FILES), "compute_nodes"),
+                         {"gateway": {"keys"}, "client": {"gateway"}, "late": {"gateway"}})
+
+    def test_selection_follows_providers(self):
+        cases = [
+            ("a reader selects the setter, and the setter's own", "client/templates/wg.conf.j2", ["keys", "gateway", "client"]),
+            ("a setter does not select its readers", "gateway/tasks/main.yml", ["keys", "gateway"]),
+            ("a role that reads no fact is alone", "reader/tasks/main.yml", ["reader"]),
+        ]
+        old = hr.group_hashes(hr.dict_tree(self.FILES), "compute_nodes")
+        for name, path, want in cases:
+            with self.subTest(name):
+                path = self.ROLE + path
+                head = hr.dict_tree({**self.FILES, path: self.FILES[path] + "# {{ x }}\n"})
+                got = hr.changed(old, hr.group_hashes(head, "compute_nodes"), hr.dependencies(head, "compute_nodes"))
+                self.assertEqual(got, {"all": False, "roles": want})
+
+
 class RestartRolesTest(unittest.TestCase):
     def test_restart_roles_follow_tasks_handlers_and_notifies(self):
         files = dict(FILES)
@@ -463,6 +528,28 @@ class RepositoryTest(unittest.TestCase):
         refuse = capacity.index("postgres capacity — refuse a postmaster restart outside a full release")
         self.assertLess(refuse, capacity.index("- name: postgres capacity — set max_connections"),
                         "the lane must refuse before postgresql.conf changes")
+
+    def test_egress_tunnel_change_selects_the_gateway(self):
+        # The rc.416 roll: PR #9042 changed only the client's template.
+        path = f"{hr.ROLES}/agent_egress_client/templates/wg-agent.conf.j2"
+        head = hr.Tree(self.tree.paths, lambda p: self.tree.read(p) + (b"# x\n" if p == path else b""), "head")
+        got = hr.changed(hr.group_hashes(self.tree, "compute_nodes"), hr.group_hashes(head, "compute_nodes"),
+                         hr.dependencies(head, "compute_nodes"))
+        self.assertEqual(got, {"all": False, "roles": ["agent_egress_node_gateway", "agent_egress_client"]})
+
+    def test_vmmd_selects_the_role_that_loads_its_ingress_ranges(self):
+        # Without nftables the drop-in renders FAAS_PUBLIC_INGRESS_CIDRS
+        # empty; on a node with no public entry addresses vmmd then accepts
+        # 80/443 from every source.
+        self.assertIn("nftables", hr.dependencies(self.tree, "compute_nodes", self.roles)["vmmd_service"])
+
+    def test_no_control_plane_role_needs_a_stateful_one(self):
+        # plan_host_config drops stateful roles from a selection, so a role
+        # that needed one would converge without it.
+        stateful = set(hr.restart_roles(self.tree, "control_plane", ["postgresql", "pgbouncer"], self.roles))
+        for role, needed in hr.dependencies(self.tree, "control_plane", self.roles).items():
+            with self.subTest(role):
+                self.assertTrue(role in stateful or not needed & stateful, needed)
 
     def test_known_external_inputs_are_owned(self):
         cp = self.owners["control_plane"]

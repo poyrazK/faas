@@ -167,6 +167,12 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    */
   captureBodies?: boolean;
   /**
+   * Agents may type into payment providers' frames (Stripe, Adyen, PayPal
+   * and the like). Without it they read those frames, and type and select
+   * there are refused (ADR-20261128180713 §4).
+   */
+  allowPaymentFrames?: boolean;
+  /**
    * How the browser answers pages' JavaScript dialogs (ADR-20261206152828
    * §2): `accept`, `dismiss` or `leave` (answer each with an action's
    * `dialog`). Unset: OK on alerts, Cancel on questions.
@@ -639,6 +645,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     viewport: options.viewport,
     user_agent: options.userAgent || undefined,
     capture_bodies: options.captureBodies || undefined,
+    allow_payment_frames: options.allowPaymentFrames || undefined,
     dialogs: options.dialogs || undefined,
     request_rules: requestRulesWire(options.requestRules),
     block_resource_types: options.blockResourceTypes?.length ? options.blockResourceTypes : undefined,

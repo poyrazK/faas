@@ -88,6 +88,9 @@ type SandboxToolProgress struct {
 	Results []api.SandboxToolExampleResult `json:"results,omitempty"`
 	// FinalState is the state the version ends in once cleanup has run.
 	FinalState string `json:"final_state,omitempty"`
+	// FailureOutcome refines a failed version's error code in the metrics:
+	// what ended its example, or plan_limit.
+	FailureOutcome string `json:"failure_outcome,omitempty"`
 }
 
 // SandboxToolVersion is one version and, when claimed, the worker's lease.

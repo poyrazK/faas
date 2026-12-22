@@ -585,6 +585,8 @@ var catalog = []Spec{
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-06-30",
 		Parent:      "issues",
+		// On for every account since 2026-12-22, until an operator writes it.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:         AgentMissions,

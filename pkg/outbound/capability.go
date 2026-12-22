@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -96,6 +97,10 @@ func capabilitySource(tool CapabilityTool) string {
 type AgentRunCapabilities struct {
 	Policy *api.AgentCapabilityPolicy
 	Plan   api.Plan
+	// Taint is what first put content an outsider may have written in front
+	// of the run (amendment 5): a tool's name, api.AgentRunTaintInput or
+	// api.AgentRunTaintGitHub. Empty while the run is not tainted.
+	Taint string
 }
 
 // AgentCapabilityStore authorizes a run for the gateway and keeps its
@@ -109,6 +114,9 @@ type AgentCapabilityStore interface {
 	ReserveToolCall(ctx context.Context, run AgentRunIdentity, budget int) (bool, error)
 	// RecordDecision records a refused call: denied, budget or disabled.
 	RecordDecision(ctx context.Context, run AgentRunIdentity, tool, decision string) error
+	// MarkTainted records that the run is about to read a result of tool
+	// that an outsider may have written; first reports a new mark.
+	MarkTainted(ctx context.Context, run AgentRunIdentity, tool string) (first bool, err error)
 }
 
 // CapabilityMetrics are the gateway's §12 metrics.
@@ -117,6 +125,7 @@ type CapabilityMetrics struct {
 	seconds   *prometheus.HistogramVec
 	exhausted *prometheus.CounterVec
 	approvals *prometheus.CounterVec
+	tainted   prometheus.Counter
 }
 
 // NewCapabilityMetrics registers the gateway's metrics on reg.
@@ -130,8 +139,10 @@ func NewCapabilityMetrics(reg prometheus.Registerer) (*CapabilityMetrics, error)
 		exhausted: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "agent_budget_exhausted_total",
 			Help: "Agent run capability calls refused by an exhausted budget, by budget kind."}, []string{"kind"}),
 		approvals: newApprovalCounter(),
+		tainted: prometheus.NewCounter(prometheus.CounterOpts{Name: "agent_run_tainted_total",
+			Help: "Agent runs tainted by a tool result an outsider may have written (ADR-20261027090016 amendment 5)."}),
 	}
-	for _, c := range []prometheus.Collector{m.calls, m.seconds, m.exhausted, m.approvals} {
+	for _, c := range []prometheus.Collector{m.calls, m.seconds, m.exhausted, m.approvals, m.tainted} {
 		if err := reg.Register(c); err != nil {
 			return nil, fmt.Errorf("register capability metrics: %w", err)
 		}
@@ -277,6 +288,7 @@ func (g *CapabilityGateway) server(r *http.Request) *mcp.Server {
 			description += fmt.Sprintf(" Each call waits for the seller's approval, for at most %d minutes; a denied or expired call returns an error.",
 				api.AgentRunApprovalTimeoutSec/60)
 		}
+		description += taintNote(cr.caps.Policy, tool.Name())
 		schema := tool.InputSchema()
 		if t, ok := tool.(preflightTool); ok {
 			schema = t.inputSchemaFor(cr.caps)
@@ -366,13 +378,23 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 				return errorResult(problem.Error()), nil
 			}
 		}
-		if cr.caps.Policy.Mode(tool.Name()) == api.AgentCapabilityApprove {
+		mode, byTaint := agenttools.CallMode(cr.caps.Policy, tool.Name(), req.Params.Arguments, cr.caps.Taint != "")
+		reason := api.AgentRunApprovalReasonPolicy
+		if byTaint {
+			reason = api.AgentRunApprovalReasonTaint
+		}
+		if mode == api.AgentCapabilityDeny {
+			g.Metrics.observe(source, CapabilityDenied, time.Now())
+			g.record(ctx, cr.run, tool.Name(), CapabilityDenied)
+			return errorResult(taintRefusal(tool.Name(), cr.caps.Taint)), nil
+		}
+		if mode == api.AgentCapabilityApprove {
 			if checked {
 				if err := g.available(ctx, cr, preflight); err != nil {
 					return g.chargeFailedCall(ctx, cr, tool.Name(), time.Now(), err)
 				}
 			}
-			refused, approvalID, err := g.awaitApproval(ctx, cr, tool.Name(), req.Params.Arguments)
+			refused, approvalID, err := g.awaitApproval(ctx, cr, tool.Name(), reason, req.Params.Arguments)
 			if err != nil || refused != nil {
 				return refused, err
 			}
@@ -423,6 +445,10 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		if err != nil {
 			g.Metrics.observe(source, CapabilityFailed, began)
 			return errorResult(tool.Name() + " is unavailable; try again later"), nil
+		}
+		if err := g.taint(ctx, cr, tool.Name(), req.Params.Arguments); err != nil {
+			g.Metrics.observe(source, CapabilityFailed, began)
+			return errorResult(tool.Name() + " ran, but its result is withheld: Gregale could not record that this run read outside content; try again later"), nil
 		}
 		g.Metrics.observe(source, CapabilityAllowed, began)
 		res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: isError}
@@ -491,7 +517,7 @@ func (g *CapabilityGateway) longestCall(caps AgentRunCapabilities) time.Duration
 		longest = max(longest, g.callTimeout(tool, caps.Plan))
 	}
 	switch {
-	case holdsApprovals(caps.Policy):
+	case agenttools.HoldsApprovals(caps.Policy):
 		return g.approvalWait() - g.toolTimeout() + longest
 	case longest > g.toolTimeout():
 		return longest + time.Minute

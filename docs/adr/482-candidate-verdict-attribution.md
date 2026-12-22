@@ -114,3 +114,30 @@ ends at once:
 The same check runs when the recovery window expires. A failed read keeps the
 outage path. Infrastructure-correlated restarts never count toward the park
 (schedd excludes them), so a platform outage still ends as unavailable.
+
+## Amendment 2 (2026-12-20): a memory-starved candidate is the app's verdict
+
+A candidate can also stop answering without exiting: when its guest is out of
+memory, the probe gets no reply while requests are in flight. vmmd labelled
+that `liveness_infrastructure`, which never counts toward the park, so the
+deploy failed as `deployment_verification_unavailable` with a retry hint. On
+2026-12-20 a Free-plan Flask app created at 128 MB had 9 of 103 MiB free and
+failed twice this way.
+
+The guest's own memory-pressure report (ADR-1155, ADR-20261102124306) is the
+evidence that separates the two:
+- vmmd keeps the latest report on the live instance. A transport failure on an
+  instance that reported pressure in the last three minutes is
+  `liveness_memory_starved`, a budgeted reason. Without a report the failure
+  stays `liveness_infrastructure`.
+- schedd records the app's memory-pressure rollup even when another scheduler
+  owns the instance, as long as this node hosts it. Before, the report was
+  rejected and the rollup stayed empty.
+- When imaged finds the candidate parked for liveness exhaustion and the app's
+  rollup has a report at or after the deployment's creation, the deployment
+  fails with `app_runtime_oom`, the existing customer-caused code. The message
+  gives the free and total memory and the `gregale app <slug> --ram <MB>`
+  command. The receipt records `smoke_candidate_out_of_memory`.
+
+A missing rollup or a failed read keeps the crash-loop verdict. A platform
+outage without a guest pressure report still ends as unavailable.
