@@ -94,7 +94,7 @@ func (f *flow) worker() *tenantoauth.Worker {
 	return &tenantoauth.Worker{Store: f.store, Identities: []*age.X25519Identity{f.identity}, Recipients: []*age.X25519Recipient{f.identity.Recipient()},
 		Log: slog.New(slog.NewTextHandler(f.logs, nil)),
 		HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-			if u := r.URL.String(); u != "https://api.linear.app/oauth/token" && u != "https://api.linear.app/oauth/revoke" {
+			if u := r.URL.String(); u != "https://api.linear.app/oauth/token" && u != "https://api.linear.app/oauth/revoke" && u != "https://oauth2.googleapis.com/revoke" {
 				f.Errorf("a secret was sent to %s", r.URL)
 			}
 			_ = r.ParseForm()
@@ -191,7 +191,7 @@ func TestCustomerSignsIn(t *testing.T) {
 		!strings.Contains(html, "app.seller.example") || !strings.Contains(html, "Create and change issues") || strings.Contains(html, "<b>Acme") {
 		t.Fatalf("page %d %s", page.Code, html)
 	}
-	if csp := page.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") || !strings.Contains(csp, "form-action 'self' https://linear.app") {
+	if csp := page.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") || !strings.Contains(csp, "form-action 'self' https:") {
 		t.Errorf("CSP %q", csp)
 	}
 	to, browser := f.agree(link)

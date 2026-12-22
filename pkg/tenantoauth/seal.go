@@ -33,6 +33,9 @@ type Tokens struct {
 	Access       string     `json:"access"`
 	Refresh      string     `json:"refresh,omitempty"`
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+	// The client the grant was given to, for revoking it.
+	ClientID     string `json:"client_id,omitempty"`
+	ClientSecret string `json:"client_secret,omitempty"`
 }
 
 // SealClientSecret seals a seller's client secret for outboundd.

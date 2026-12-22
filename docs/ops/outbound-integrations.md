@@ -2357,9 +2357,20 @@ path.
 #### Customers' own sign-ins (ADR-20261027090017 amendment 1)
 
 Under the same switch, a seller registers its OAuth client at a provider and
-sends a customer a link to connect their account. Linear is the only provider
-so far. **Runs cannot use these connections yet**: a policy that names a
-`provider` is refused.
+sends a customer a link to connect their account. The providers are `linear`,
+`github`, `slack`, `google_drive`, `gmail` and `notion`. **None has been
+signed in to for real yet.** They follow the providers' documents; do not
+turn the switch on before each has passed a live check.
+
+A policy names the provider in place of an integration, and each run uses
+what its own tenant connected:
+
+```json
+{"data": {"connections": [
+  {"name": "tasks", "provider": "linear",
+   "tools": [{"name": "list_issues", "read_only": true}, {"name": "save_issue"}]}
+]}}
+```
 
 1. `POST /v1/oauth-clients` stores the client. `GET /v1/oauth-clients` also
    returns the `redirect_uri` to register with the provider.
@@ -2396,3 +2407,17 @@ from stdin or a variable, never from an argument.
   tokens are deleted either way: look for "did not revoke" in its log.
 - **Reconnecting** replaces the earlier grant without revoking it at the
   provider, because that could end the new one too.
+- **In a run.** Without a connection the provider's tools are not listed, and
+  a call says the customer has to connect. After a 401 outboundd renews the
+  grant once and calls again; concurrent runs share the refresh. A grant
+  connected or renewed within the last minute is not renewed again. The
+  provider gets the token only, not `Gregale-Tenant` or `Gregale-Run`.
+- **Limits.** Providers' calls have no integration to admit them. The run's
+  tool-call budget and the provider's own limits bound them.
+
+| Provider | What the seller has to know |
+|---|---|
+| `github` | For a GitHub App ask for the scope `app_permissions`; for an OAuth App name its scopes. An OAuth App's `repo` covers every repository, writes included |
+| `slack` | The app has to be internal or in the Marketplace |
+| `google_drive`, `gmail` | The OAuth client has to be marked for AI agents. Google ends both with one revocation, so ending one leaves the other's grant and only deletes the tokens here |
+| `notion` | Register the client once at `https://mcp.notion.com/register`; the scope is `default` |

@@ -26,6 +26,7 @@ type Store interface {
 	EndRefresh(ctx context.Context, r tenantconnections.Refresh, reason string) error
 	ExpireGrants(ctx context.Context) (int, error)
 	ClaimRevocation(ctx context.Context) (tenantconnections.Revocation, bool, error)
+	SharesGrant(ctx context.Context, connectionID, clientID string, providers []string) (bool, error)
 	FinishRevocation(ctx context.Context, id string) error
 	ExpireRevocations(ctx context.Context, keep time.Duration) (int, error)
 }
@@ -125,7 +126,7 @@ func (w *Worker) Step(ctx context.Context) bool {
 	switch err := w.Store.FinishExchange(ctx, e, sealed, tokens.ExpiresAt, tokens.Refresh != "", reason); {
 	case errors.Is(err, tenantconnections.ErrLinkUsed):
 		log.Warn("tenant connections: the sign-in was revoked during its exchange; the grant is dropped")
-		w.drop(ctx, e.Provider, tokens)
+		w.drop(ctx, e.Provider, e.ConnectionID, tokens)
 	case err != nil:
 		log.Error("tenant connections: record sign-in", "err", err)
 	default:
@@ -153,7 +154,7 @@ func (w *Worker) exchange(ctx context.Context, e tenantconnections.Exchange) (To
 		case errors.Is(err, errRejected):
 			return Tokens{}, nil, ReasonRejected
 		case errors.Is(err, errScopes):
-			w.drop(ctx, e.Provider, tokens)
+			w.drop(ctx, e.Provider, e.ConnectionID, tokens)
 			return Tokens{}, nil, ReasonScopes
 		case errors.Is(err, errNotTaken):
 			return Tokens{}, nil, ReasonUnreachable
@@ -165,7 +166,7 @@ func (w *Worker) exchange(ctx context.Context, e tenantconnections.Exchange) (To
 	sealed, err := SealTokens(w.Recipients, tokens)
 	if err != nil {
 		log.Error("tenant connections: seal tokens", "err", err)
-		w.drop(ctx, e.Provider, tokens)
+		w.drop(ctx, e.Provider, e.ConnectionID, tokens)
 		return Tokens{}, nil, ReasonInternal
 	}
 	return tokens, sealed, ""
@@ -185,14 +186,25 @@ func (w *Worker) client(provider string, sealed []byte) (Provider, string, error
 
 // drop revokes a grant that nothing stores. It is tried once: there is no
 // row to try it from again.
-func (w *Worker) drop(ctx context.Context, provider string, tokens Tokens) {
+func (w *Worker) drop(ctx context.Context, provider, connectionID string, tokens Tokens) {
 	p, ok := ByID(provider)
 	if !ok || tokens.Access == "" {
 		return
 	}
-	if err := revoke(ctx, w.HTTP, p, tokens); err != nil {
+	if _, err := w.end(ctx, p, connectionID, tokens); err != nil {
 		w.Log.Warn("tenant connections: a dropped grant was not revoked", "provider", provider, "err", err)
 	}
+}
+
+// end revokes a grant, unless that would also end another connection of the
+// same customer. Then it reports kept: the tokens are deleted here only.
+func (w *Worker) end(ctx context.Context, p Provider, connectionID string, tokens Tokens) (kept bool, err error) {
+	if len(p.family) > 0 {
+		if kept, err = w.Store.SharesGrant(ctx, connectionID, tokens.ClientID, p.family); err != nil || kept {
+			return kept, err
+		}
+	}
+	return false, revoke(ctx, w.HTTP, p, tokens)
 }
 
 // RefreshStep renews one grant that is about to expire and reports whether
@@ -247,7 +259,7 @@ func (w *Worker) refresh(ctx context.Context, r tenantconnections.Refresh, log *
 		return w.Store.PostponeRefresh(ctx, r, wait)
 	case errors.Is(err, errScopes):
 		log.Warn("tenant connections: the grant lost a scope")
-		w.drop(ctx, r.Provider, tokens)
+		w.drop(ctx, r.Provider, r.ConnectionID, tokens)
 		return w.Store.EndRefresh(ctx, r, ReasonScopes)
 	case err != nil:
 		log.Warn("tenant connections: refresh outcome unknown", "err", err)
@@ -257,11 +269,11 @@ func (w *Worker) refresh(ctx context.Context, r tenantconnections.Refresh, log *
 	sealed, err := SealTokens(w.Recipients, tokens)
 	if err != nil {
 		log.Error("tenant connections: seal refreshed tokens", "err", err)
-		w.drop(ctx, r.Provider, tokens)
+		w.drop(ctx, r.Provider, r.ConnectionID, tokens)
 		return w.Store.EndRefresh(ctx, r, ReasonInternal)
 	}
 	if err = w.Store.FinishRefresh(ctx, r, sealed, tokens.ExpiresAt); errors.Is(err, tenantconnections.ErrLinkUsed) {
-		w.drop(ctx, r.Provider, tokens)
+		w.drop(ctx, r.Provider, r.ConnectionID, tokens)
 	}
 	return err
 }
@@ -282,8 +294,9 @@ func (w *Worker) RevokeStep(ctx context.Context) bool {
 	if err == nil && !known {
 		err = errors.New("unknown provider")
 	}
+	kept := false
 	if err == nil {
-		err = revoke(ctx, w.HTTP, p, tokens)
+		kept, err = w.end(ctx, p, r.ConnectionID, tokens)
 	}
 	if err != nil {
 		log.Warn("tenant connections: revoke at the provider; it will be tried again", "err", err)
@@ -292,6 +305,6 @@ func (w *Worker) RevokeStep(ctx context.Context) bool {
 	if err := w.Store.FinishRevocation(ctx, r.ID); err != nil {
 		log.Error("tenant connections: record revocation", "err", err)
 	}
-	log.Info("tenant connections: grant revoked at the provider")
+	log.Info("tenant connections: grant over", "kept_at_provider_for_another_connection", kept)
 	return true
 }

@@ -107,6 +107,16 @@ func (s *Store) ClaimRevocation(ctx context.Context) (Revocation, bool, error) {
 	return Revocation{ID: r.ID, ConnectionID: r.ConnectionID, AccountID: r.AccountID, Provider: r.Provider, TokensSealed: r.TokensSealed}, true, nil
 }
 
+// SharesGrant reports whether the connection's tenant has another live one
+// through the same OAuth client at one of the providers.
+func (s *Store) SharesGrant(ctx context.Context, connectionID, clientID string, providers []string) (bool, error) {
+	shared, err := s.q.SharesGrant(ctx, s.pool, sqlc.SharesGrantParams{ConnectionID: connectionID, ClientID: clientID, Providers: providers})
+	if err != nil {
+		return false, fmt.Errorf("look for a shared grant: %w", err)
+	}
+	return shared, nil
+}
+
 // FinishRevocation deletes the tokens.
 func (s *Store) FinishRevocation(ctx context.Context, id string) error {
 	if err := s.q.DeleteRevocation(ctx, s.pool, id); err != nil {

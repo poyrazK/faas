@@ -100,3 +100,44 @@ func TestRefusedGrantThatCannotBeRenewed(t *testing.T) {
 		})
 	}
 }
+
+// Google ends every scope a person gave a client at once, so ending Gmail
+// must not end the same customer's Drive.
+func TestRevocationSparesAConnectionOfTheSameGrant(t *testing.T) {
+	f := newFlow(t)
+	seal := func(id string) []byte {
+		sealed, err := tenantoauth.SealTokens(f.worker().Recipients, tenantoauth.Tokens{ConnectionID: id, Access: "a", Refresh: "r-" + id, ClientID: "google-client"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sealed
+	}
+	ids := map[string]string{}
+	for _, provider := range []string{"gmail", "google_drive"} {
+		var id string
+		if err := f.pool.QueryRow(t.Context(), `WITH c AS (INSERT INTO tenant_oauth_clients (account_id,provider,display_name,client_id,return_origins)
+			VALUES ($1::uuid,$3,'Seller','google-client',ARRAY['https://a.example']) RETURNING id)
+			INSERT INTO tenant_connections (account_id,platform_tenant_id,oauth_client_id,provider,scopes) SELECT $1::uuid,$2::uuid,id,$3,ARRAY['x'] FROM c RETURNING id::text`,
+			accountID, tenantID, provider).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(t.Context(), "UPDATE tenant_connections SET state='active', connected_at=now(), tokens_sealed=$2 WHERE id=$1::uuid", id, seal(id)); err != nil {
+			t.Fatal(err)
+		}
+		ids[provider] = id
+	}
+	end := func(provider string) {
+		f.exec("UPDATE tenant_connections SET state='revoked', reason='seller', tokens_sealed=NULL WHERE provider='" + provider + "'")
+		if !f.worker().RevokeStep(t.Context()) || f.queued() != 0 {
+			t.Errorf("%s: the tokens stay queued", provider)
+		}
+	}
+	end("gmail")
+	if len(f.sent) != 0 {
+		t.Fatalf("ending Gmail was sent to Google: %v", f.sent)
+	}
+	end("google_drive")
+	if len(f.sent) != 1 || f.sent[0].Get("token") != "r-"+ids["google_drive"] {
+		t.Errorf("the last connection must end the grant: %v", f.sent)
+	}
+}

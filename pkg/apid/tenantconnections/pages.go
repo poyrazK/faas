@@ -63,7 +63,8 @@ type page struct {
 
 // render writes a page that cannot be framed, cached or run scripts.
 // formTo is where the form's redirect may lead, which browsers hold to the
-// form-action rule too.
+// form-action rule too. A provider may send a signed-out customer on to
+// another site at once, so any https site is allowed.
 func render(w http.ResponseWriter, status int, p page, formTo string) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
@@ -100,7 +101,7 @@ func (h *Handler) ConnectPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	render(w, http.StatusOK, page{Provider: provider.Name, Seller: in.SellerName, Site: host(in.ReturnURL), Tenant: in.TenantName,
-		Access: provider.Describe(in.Scopes), Link: r.URL.Query().Get("link"), Action: ConnectPath}, originOf(provider.AuthorizeURL))
+		Access: provider.Describe(in.Scopes), Link: r.URL.Query().Get("link"), Action: ConnectPath}, "https:")
 }
 
 func (h *Handler) signIn(w http.ResponseWriter, r *http.Request, link string) (store.SignIn, tenantoauth.Provider, bool) {
@@ -261,12 +262,4 @@ func host(raw string) string {
 		return ""
 	}
 	return u.Host
-}
-
-func originOf(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return ""
-	}
-	return origin(u)
 }

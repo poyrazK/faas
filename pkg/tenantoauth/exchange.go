@@ -52,40 +52,36 @@ func requestGrant(ctx context.Context, client *http.Client, p Provider, clientID
 	if secret != "" {
 		form.Set("client_secret", secret)
 	}
+	if p.resource != "" {
+		form.Set("resource", p.resource)
+	}
 	status, body, err := post(ctx, client, p.TokenURL, form)
 	if err != nil {
 		return Tokens{}, err
 	}
-	return grant(status, body, scopes)
-}
-
-// revoke tells the provider that a grant is over. Ending the refresh token
-// ends what came from it (RFC 7009 §2.1).
-func revoke(ctx context.Context, client *http.Client, p Provider, tokens Tokens) error {
-	form := url.Values{"token": {tokens.Access}, "token_type_hint": {"access_token"}}
-	if tokens.Refresh != "" {
-		form = url.Values{"token": {tokens.Refresh}, "token_type_hint": {"refresh_token"}}
+	got, err := p.read(status, body, scopes)
+	if got.Access != "" {
+		got.ClientID = clientID
+		if p.revokeWithClient {
+			got.ClientSecret = secret
+		}
 	}
-	status, body, err := post(ctx, client, p.RevokeURL, form)
-	if err != nil {
-		return err
-	}
-	// A token the provider no longer knows is revoked.
-	if status >= 200 && status < 300 || errorCode(body) == "invalid_token" || errorCode(body) == "invalid_grant" {
-		return nil
-	}
-	return fmt.Errorf("%w: HTTP %d", errRejected, status)
+	return got, err
 }
 
 // post sends one form. Its errors never hold the form.
 func post(ctx context.Context, client *http.Client, endpoint string, form url.Values) (int, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, api.TenantConnectionExchangeTimeoutSec*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	req, err := formRequest(ctx, endpoint, form)
 	if err != nil {
 		return 0, nil, fmt.Errorf("%w: build request", errNotTaken)
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return send(client, req)
+}
+
+// send makes a request once and reads its answer.
+func send(client *http.Client, req *http.Request) (int, []byte, error) {
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
@@ -114,12 +110,12 @@ func errorCode(body []byte) string {
 	return in.Error
 }
 
-// grant reads a token endpoint's answer.
-func grant(status int, body []byte, scopes []string) (Tokens, error) {
+// read reads the token endpoint's answer.
+func (p Provider) read(status int, body []byte, scopes []string) (Tokens, error) {
 	// Some providers answer an error with 200.
 	code := errorCode(body)
 	switch {
-	case code == "invalid_grant" && status < 500:
+	case (code == "invalid_grant" || slices.Contains(p.spent, code)) && status < 500:
 		return Tokens{}, errGrantOver
 	case status >= 400 && status < 500 && status != http.StatusRequestTimeout, status == http.StatusOK && code != "":
 		return Tokens{}, fmt.Errorf("%w: HTTP %d", errRejected, status)
@@ -144,8 +140,8 @@ func grant(status int, body []byte, scopes []string) (Tokens, error) {
 	}
 	// RFC 6749 §5.1: a grant without scope has the scopes asked for.
 	granted := scopeList(in.Scope)
-	for _, want := range scopes {
-		if len(granted) > 0 && !slices.Contains(granted, want) {
+	for _, want := range p.asked(scopes) {
+		if (len(granted) > 0 || p.namesScopes) && !slices.Contains(granted, want) {
 			return out, errScopes
 		}
 	}

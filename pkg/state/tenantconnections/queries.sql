@@ -188,6 +188,14 @@ UPDATE tenant_connection_revocations r SET attempts=r.attempts+1, next_at=now()+
  WHERE r.id=(SELECT n.id FROM tenant_connection_revocations n WHERE n.next_at<=now() ORDER BY n.next_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING r.id::text AS id, r.connection_id::text AS connection_id, r.account_id::text AS account_id, r.provider, r.tokens_sealed;
 
+-- name: SharesGrant :one
+-- Whether the connection's tenant is connected through the same client at a
+-- provider that would end both.
+SELECT EXISTS (SELECT 1 FROM tenant_connections ended JOIN tenant_connections c ON c.platform_tenant_id=ended.platform_tenant_id AND c.id<>ended.id
+ JOIN tenant_oauth_clients o ON o.id=c.oauth_client_id
+ WHERE ended.id=sqlc.arg(connection_id)::text::uuid AND o.client_id=sqlc.arg(client_id) AND c.provider=ANY(sqlc.arg(providers)::text[])
+ AND c.state IN ('active','refreshing'))::boolean;
+
 -- name: DeleteRevocation :exec
 DELETE FROM tenant_connection_revocations WHERE id=sqlc.arg(id)::text::uuid;
 

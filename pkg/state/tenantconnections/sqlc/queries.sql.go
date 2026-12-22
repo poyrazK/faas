@@ -918,6 +918,28 @@ func (q *Queries) Revoke(ctx context.Context, db DBTX, arg RevokeParams) (int64,
 	return result.RowsAffected(), nil
 }
 
+const sharesGrant = `-- name: SharesGrant :one
+SELECT EXISTS (SELECT 1 FROM tenant_connections ended JOIN tenant_connections c ON c.platform_tenant_id=ended.platform_tenant_id AND c.id<>ended.id
+ JOIN tenant_oauth_clients o ON o.id=c.oauth_client_id
+ WHERE ended.id=$1::text::uuid AND o.client_id=$2 AND c.provider=ANY($3::text[])
+ AND c.state IN ('active','refreshing'))::boolean
+`
+
+type SharesGrantParams struct {
+	ConnectionID string
+	ClientID     string
+	Providers    []string
+}
+
+// Whether the connection's tenant is connected through the same client at a
+// provider that would end both.
+func (q *Queries) SharesGrant(ctx context.Context, db DBTX, arg SharesGrantParams) (bool, error) {
+	row := db.QueryRow(ctx, sharesGrant, arg.ConnectionID, arg.ClientID, arg.Providers)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const tenantStatus = `-- name: TenantStatus :one
 SELECT status FROM platform_tenants WHERE id=$1::text::uuid AND account_id=$2::text::uuid
 `

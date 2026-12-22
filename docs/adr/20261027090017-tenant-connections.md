@@ -166,7 +166,7 @@ Neither existing kind records a tenant. The second supports only public clients 
 - Providers are presets in code: MCP URL, authorization, token and revocation endpoints, and client authentication. A seller cannot point a provider's token at another host. An integration keeps its registered origin and the public-destination guard.
 - A server of the seller's receives `Gregale-Tenant` and `Gregale-Run`, set by outboundd from the run's lease, so it knows which customer a call is for. A run cannot set them.
 - Results are cut at `TenantConnectionResultMaxBytes`. Exact echoes of the credential are removed.
-- Each call, and each read of a server's tool list, takes one admission from an integration, so its rate, concurrency and daily limits apply.
+- Each call, and each read of a server's tool list, takes one admission from an integration, so its rate, concurrency and daily limits apply. A provider's call has no integration: the run's tool-call budget bounds it.
 - **A lost reply is not retried.** The run is told the call may have happened. The one retry is after a 401, which the server answers before acting: refresh once, then call again.
 
 ### Sign-in
@@ -206,6 +206,8 @@ Those of §7, and:
 | `TenantConnectionExchangeTimeoutSec` | 20 |
 | `TenantConnectionRefreshAheadSec` | 1800, how early a grant is renewed |
 | `TenantConnectionRefreshWaitSec` | 300 between refused refreshes |
+| `TenantConnectionRenewWaitSec` | 25, how long a refused run waits for a renewed grant |
+| `TenantConnectionRenewQuietSec` | 60, the age below which a refused grant is not renewed |
 | `TenantConnectionRevocationKeepSec` | 86400, how long revoking at the provider is tried |
 | `TenantConnectionReturnWaitSec` | 8, how long the browser waits for the exchange |
 | `TenantConnectionCallTimeoutSec` | 60, connecting included |
@@ -221,7 +223,7 @@ The release is one; the pull requests are not. Everything stays behind the inter
 1. **Own MCP servers** (built 2026-12-22, switched off). The policy, the MCP client, modes, taint and approvals, using an integration's sealed credential.
 2. **OAuth clients and sign-in** (built 2026-12-22, switched off; not yet tried against Linear). Tables, sealing, the connect page and callback, the exchange in outboundd. Linear first, as the least restricted.
 3. **Lifecycle** (built 2026-12-22, switched off). Refresh, revocation, tenant suspension and offboarding, the CLI, and account webhooks. The events are `tenant_connection.connected` and `tenant_connection.reconnect_required`; they replace the `connection.created` and `connection.expired` named above.
-4. **Providers.** GitHub, Notion, Google, then Slack, each with a live check before its preset is enabled.
+4. **Providers** (built 2026-12-23, switched off). Runs use their tenant's grant, with one renewal after a 401. Presets for GitHub, Slack, Google Drive, Gmail and Notion join Linear. **The live check of each is still to come**; a preset that has not passed one is removed before the switch is turned on.
 5. **Release evidence.** A journey with a fixture MCP server and a fixture OAuth provider, metal acceptance, documentation.
 
 ### Limitations
