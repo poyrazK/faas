@@ -464,7 +464,7 @@ func (p *preparedNetworkPool) discard(e preparedNetworkEntry) {
 func (m *Manager) acquireWakeNetwork(ctx context.Context, req WakeRequest, strictEgress bool) (Lease, *preparedNetworkEntry, error) {
 	if p := m.preparedNetworks; p != nil && !strictEgress {
 		if policy, ok := m.preparedPolicy(ctx, req); ok {
-			if entry := p.claim(req.Instance, policy); entry != nil {
+			if entry := p.claim(req.Instance, policy); entry != nil { //nolint:contextcheck // Failed cache claims use bounded daemon-owned cleanup, independent of a canceled Wake RPC.
 				return entry.lease, entry, nil
 			}
 		}
