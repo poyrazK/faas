@@ -28,6 +28,9 @@ const (
 
 	sandboxKeyRevokedMessage = "the API key that created this sandbox was revoked or expired"
 	sandboxBudgetMessage     = "the agent key that created this sandbox reached its monthly budget"
+	// sandboxAllowanceMessage is the reason on a session stopped because
+	// its account used up its Free allowance.
+	sandboxAllowanceMessage = "the account used up its Free plan's included compute for this month; sandboxes start again next month or on a paid plan"
 )
 
 // sandboxKeyGuardStore is the sandbox store's part this file uses.
@@ -35,6 +38,8 @@ type sandboxKeyGuardStore interface {
 	CloseSandboxesCreatedByKey(ctx context.Context, keyID, code, message string) ([]agentstore.SandboxRef, error)
 	CloseAccountSandboxes(ctx context.Context, accountID, code, message string) ([]agentstore.SandboxRef, error)
 	DeadKeysWithOpenSandboxes(ctx context.Context, limit int) ([]string, error)
+	FreeQuotaSuspendedAccountsWithRunningSandboxes(ctx context.Context, limit int) ([]string, error)
+	StopAccountSandboxesForAllowance(ctx context.Context, accountID, message string) ([]agentstore.SandboxRef, error)
 	ChargeSandboxBudgets(ctx context.Context, rateMillicents int64, agentScope, loginLabel string) ([]agentstore.SandboxBudgetCharge, error)
 	MeterSandboxRunningUse(ctx context.Context, mode api.SandboxRunningBillingMode, batch int) (agentstore.SandboxRunningMetered, error)
 }
@@ -70,6 +75,7 @@ func (s *server) guardSandboxKeys(ctx context.Context) {
 		s.closeKeySandboxes(ctx, st, keyID, agentstore.SandboxOutcomeKeyRevoked, sandboxKeyRevokedMessage)
 	}
 	s.meterSandboxRunningUse(ctx, st)
+	s.stopSandboxesPastAllowance(ctx, st)
 	s.mailSandboxRunningBillingNotices(ctx)
 	charges, err := st.ChargeSandboxBudgets(ctx, api.OverageMillicentsPerGBHour, api.ScopeAgent, api.MCPLoginKeyLabel)
 	if err != nil {
@@ -78,6 +84,34 @@ func (s *server) guardSandboxKeys(ctx context.Context) {
 	}
 	for _, c := range charges {
 		s.enforceSandboxBudget(ctx, st, c)
+	}
+}
+
+// stopSandboxesPastAllowance stops the sessions of accounts meterd suspended
+// for a used-up Free allowance (ADR-20261214155209 amendment 1, decision 2):
+// meterd parks a suspended account's apps, and a sandbox session is not one.
+// Sessions that keep nothing close with allowance_exhausted; persistent ones
+// pause.
+func (s *server) stopSandboxesPastAllowance(ctx context.Context, st sandboxKeyGuardStore) {
+	accounts, err := st.FreeQuotaSuspendedAccountsWithRunningSandboxes(ctx, sandboxKeyGuardBatch)
+	if err != nil {
+		s.log.Warn("sandbox_key_guard.allowance_accounts", "err", err)
+		return
+	}
+	for _, accountID := range accounts {
+		refs, err := st.StopAccountSandboxesForAllowance(ctx, accountID, sandboxAllowanceMessage)
+		if err != nil {
+			s.log.Warn("sandbox_key_guard.allowance_stop", "account_id", accountID, "err", err)
+			continue
+		}
+		for _, ref := range refs {
+			s.audit.Emit(ctx, "sandbox.allowance_stopped", &ref.AccountID, map[string]any{
+				"sandbox_id": ref.ID, "reason": agentstore.SandboxOutcomeAllowanceExhausted,
+			})
+		}
+		if len(refs) > 0 {
+			s.log.Info("sandbox_key_guard.allowance_stopped", "account_id", accountID, "sessions", len(refs))
+		}
 	}
 }
 

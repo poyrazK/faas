@@ -663,6 +663,38 @@ UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=NULLIF(s
  AND state IN ('starting','ready','frozen','pausing','paused','resuming')
 RETURNING id::text AS id, account_id::text AS account_id;
 
+-- name: ListFreeQuotaSuspendedAccountsWithRunningSandboxSessions :many
+-- ADR-20261214155209 amendment 1, decision 2: accounts (or organizations)
+-- meterd suspended for a used-up Free allowance that still have a session
+-- StopAccountSandboxesForAllowance would act on.
+SELECT DISTINCT sb.account_id::text AS account_id FROM sandbox_sessions sb
+ WHERE sb.closed_at IS NULL AND sb.close_requested_at IS NULL
+ AND (sb.state='queued'
+   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','resuming'))
+   OR (sb.kind='persistent' AND sb.state IN ('ready','frozen') AND sb.pause_requested_at IS NULL))
+ AND (EXISTS (SELECT 1 FROM accounts a WHERE a.id=sb.account_id AND a.status='suspended' AND a.suspended_reason='free_quota')
+   OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sb.account_id AND NOT o.personal_org AND o.status='suspended' AND o.suspended_reason='free_quota'))
+ LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: RequestRunningSandboxSessionsCloseByAccount :many
+-- The account's running sessions that keep nothing (not persistent) are
+-- asked to close with the reason; a session already asked is not returned
+-- again. Persistent sessions are paused instead
+-- (RequestPersistentSandboxSessionsPauseByAccount).
+UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=NULLIF(sqlc.arg(outcome_code)::text, ''),
+  close_reason_message=NULLIF(sqlc.arg(outcome_message)::text, ''), updated_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND close_requested_at IS NULL
+ AND kind<>'persistent' AND state IN ('starting','ready','frozen','resuming')
+RETURNING id::text AS id, account_id::text AS account_id;
+
+-- name: RequestPersistentSandboxSessionsPauseByAccount :many
+-- The account's running persistent sessions are asked to pause, as
+-- RequestSandboxSessionPause: their disk and memory are kept.
+UPDATE sandbox_sessions SET pause_requested_at=now(), resume_requested_at=NULL, updated_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND kind='persistent' AND state IN ('ready','frozen')
+ AND pause_requested_at IS NULL AND close_requested_at IS NULL
+RETURNING id::text AS id, account_id::text AS account_id;
+
 -- name: RequestSandboxSessionsCloseByKey :many
 -- ADR-20261209153953 §2: the key's claimed sessions are agentd's, so apid
 -- asks for their close with the reason their end records (amendment 1); a
