@@ -56,7 +56,7 @@ func (m *MemStore) CaptureProjectEnvironmentCloneWorkloads(ctx context.Context, 
 	for appID := range apps {
 		app := m.apps[appID]
 		var source Deployment
-		if op.SourceReleaseSetID != "" {
+		if op.SourceReleaseSetID != "" && !(IsProductionScope(scopes[appID]) && m.outsideProductionReleaseLocked(appID)) {
 			source = m.deployments[releaseMemberForApp(m.projectReleaseSets[op.SourceReleaseSetID], appID)]
 		} else {
 			for _, d := range m.deployments {

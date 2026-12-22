@@ -500,7 +500,7 @@ func (m *MemStore) ProjectEnvironmentBranchWorkloads(_ context.Context, accountI
 // branchSourceDeploymentLocked mirrors ReadProjectEnvironmentCloneSelectedArtifact:
 // the active release set's member, else the newest live serving deployment.
 func (m *MemStore) branchSourceDeploymentLocked(projectID, parentSlug, appID, scope string) Deployment {
-	if release := m.activeProjectReleaseSets[releaseKey(projectID, parentSlug)]; release != "" {
+	if release := m.activeProjectReleaseSets[releaseKey(projectID, parentSlug)]; release != "" && !(IsProductionScope(scope) && m.outsideProductionReleaseLocked(appID)) {
 		d := m.deployments[releaseMemberForApp(m.projectReleaseSets[release], appID)]
 		if d.AppID != appID || d.Status != DeployLive {
 			return Deployment{}

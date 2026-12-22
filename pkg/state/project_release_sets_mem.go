@@ -746,6 +746,12 @@ func (m *MemStore) resolveProjectReleaseLocked(appID, scope, requestedID string)
 		return "", "", nil
 	}
 	depID := releaseMemberForApp(release, appID)
+	if _, pending := m.pendingMemberLocked(appID); depID == "" && pending && release.EnvironmentSlug == "production" {
+		if requestedID != "" {
+			return "", "", ErrNotFound
+		}
+		return "", "", nil
+	}
 	dep := m.deployments[depID]
 	if depID == "" || normalizedDeploymentScope(dep.Scope) != normalizedDeploymentScope(scope) || !m.releaseTargetLiveLocked(appID, depID) {
 		return "", "", ErrConflict
@@ -759,7 +765,8 @@ func (m *MemStore) ResolveServiceRelease(_ context.Context, callerAppID, callerD
 		defer m.mu.Unlock()
 		callerApp, callerOK := m.apps[callerAppID]
 		targetApp, targetOK := m.apps[targetAppID]
-		if callerOK && targetOK && callerApp.ProjectID != "" && callerApp.ProjectID == targetApp.ProjectID {
+		if callerOK && targetOK && callerApp.ProjectID != "" && callerApp.ProjectID == targetApp.ProjectID &&
+			!m.outsideProductionReleaseLocked(callerAppID) && !m.outsideProductionReleaseLocked(targetAppID) {
 			for _, release := range m.projectReleaseSets {
 				if release.ProjectID == callerApp.ProjectID && release.Active {
 					return "", "", ErrConflict
@@ -798,7 +805,8 @@ func (m *MemStore) ResolveServiceRelease(_ context.Context, callerAppID, callerD
 		}
 		callerApp, callerOK := m.apps[callerAppID]
 		targetApp, targetOK := m.apps[targetAppID]
-		if callerOK && targetOK && callerApp.ProjectID != "" && callerApp.ProjectID == targetApp.ProjectID {
+		if callerOK && targetOK && callerApp.ProjectID != "" && callerApp.ProjectID == targetApp.ProjectID &&
+			!m.outsideProductionReleaseLocked(callerAppID) && !m.outsideProductionReleaseLocked(targetAppID) {
 			for _, release := range m.projectReleaseSets {
 				if release.ProjectID == callerApp.ProjectID && release.Active {
 					return "", "", ErrConflict

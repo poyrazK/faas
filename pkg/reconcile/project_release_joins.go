@@ -25,6 +25,9 @@ func JoinProjectRelease(app state.App, w reposcan.Workload, workloads []reposcan
 	if mode := joined.Manifest.ExecutionMode; mode == api.ExecutionModeWorker || mode == api.ExecutionModeService {
 		return state.App{}, fmt.Errorf("service %q runs as a %s; it cannot join the project in an atomic release, so deploy it once without --atomic", w.Name, mode)
 	}
+	// The mark stays until the release is active: if it fails, a deploy of the
+	// previous source must not remove the app.
+	joined.Manifest.AddedToProject = app.Manifest.AddedToProject
 	joined.Manifest.RevisionPinTTLSeconds = max(joined.Manifest.RevisionPinTTLSeconds, ttlSeconds)
 	return joined, nil
 }

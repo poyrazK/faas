@@ -76,14 +76,14 @@ func TestProjectDeployAdoptsStandaloneApp(t *testing.T) {
 	}
 }
 
-func TestProjectDeployAdoptRefusedForAtomicAndEnvironments(t *testing.T) {
+func TestProjectDeployAdoptByDeployKind(t *testing.T) {
 	apps := []state.App{{ID: "1", AccountID: "a", Slug: "web"}}
 	workloads := []reposcan.Workload{{Name: "web"}}
 	for _, tc := range []struct {
 		name        string
 		environment string
 		repo        string
-		atomic      bool
+		safe        *api.ProjectSafeRelease
 		adopt       bool
 		notSent     bool
 		wantCode    string
@@ -92,12 +92,14 @@ func TestProjectDeployAdoptRefusedForAtomicAndEnvironments(t *testing.T) {
 		{name: "production adopts", adopt: true, wantAdopted: true},
 		{name: "without adopt refuses", wantCode: projectapps.CodeAdoptionRequired},
 		{name: "a client without the field keeps the suffixed name", notSent: true},
-		{name: "atomic release", atomic: true, adopt: true, wantCode: projectapps.CodeAdoptionUnsupported},
+		{name: "atomic release", safe: &api.ProjectSafeRelease{}, adopt: true, wantAdopted: true},
+		{name: "atomic release adding services", safe: &api.ProjectSafeRelease{AddServices: true}, adopt: true, wantCode: projectapps.CodeAdoptionUnsupported},
+		{name: "atomic release with a migration", safe: &api.ProjectSafeRelease{ReleaseCommand: &api.ProjectReleaseCommand{}}, adopt: true, wantCode: projectapps.CodeAdoptionUnsupported},
 		{name: "environment", environment: "staging", adopt: true, wantCode: projectapps.CodeAdoptionUnsupported},
-		{name: "repository-linked project", repo: "acme/shop", adopt: true, wantCode: projectapps.CodeAdoptionUnsupported},
+		{name: "repository-linked project", repo: "acme/shop", adopt: true, wantAdopted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			adopted, problem := apidserver.ResolveProjectAdoptions("shop", tc.environment, tc.repo, tc.atomic, tc.adopt, !tc.notSent, workloads, apps, "a")
+			adopted, problem := apidserver.ResolveProjectAdoptions("shop", tc.environment, tc.repo, tc.safe, tc.adopt, !tc.notSent, workloads, apps, "a")
 			if code := adoptProblemCode(problem); code != tc.wantCode {
 				t.Fatalf("problem = %+v, want code %q", problem, tc.wantCode)
 			}

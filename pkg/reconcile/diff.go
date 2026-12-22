@@ -135,6 +135,11 @@ func workloadDiff(
 		w = keepServingClass(w, a)
 		desired := resolveStartCommand(w)
 		changed := diffFieldsChanged(a, w, desired, availableServices)
+		if len(changed) == 0 && JoinedOutsideSource(a) {
+			// The first source to name an added app takes it over, which
+			// clears the marker even when nothing else changes.
+			changed = []string{"source"}
+		}
 		if len(changed) == 0 {
 			// No-op: same key, same columns. Skip.
 			continue

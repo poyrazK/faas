@@ -171,6 +171,18 @@ func (s *server) joinSafeProjectRelease(r *http.Request, acct state.Account, req
 	if err != nil {
 		return api.ErrValidation(err.Error())
 	}
+	// A marked app the active release already includes, and this source names,
+	// now belongs to the source.
+	named := map[string]bool{}
+	for _, w := range scan.Workloads {
+		named[w.Name] = true
+	}
+	for _, app := range apps {
+		if _, joins := joining[app.ID]; !joins && named[app.WorkloadName] && app.Manifest.AddedToProject {
+			app.Manifest.AddedToProject = false
+			joining[app.ID] = app
+		}
+	}
 	for id, app := range joining {
 		if _, err := s.store.UpdateApp(r.Context(), id, state.UpdateAppParams{
 			RootDir: &app.RootDir, WorkloadClass: &app.WorkloadClass, StartCommand: &app.StartCommand, Manifest: &app.Manifest,

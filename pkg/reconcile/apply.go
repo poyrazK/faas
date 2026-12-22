@@ -324,6 +324,7 @@ func (s *Service) applyUpdate(
 	manifest.PreviewServiceCallsPolicy = previewServiceCallsPolicyForWorkload(a.Workload)
 	manifest.AllowedServiceCallers = a.Workload.AllowedServiceCallers
 	manifest.AllowedServiceCallScopes = a.Workload.AllowedServiceCallScopes
+	manifest.AddedToProject = false
 	manifest.Uses = a.Workload.Uses.Clone()
 	manifest.Ports = portsWithInternal(manifest.Ports, a.Workload.InternalPorts)
 	manifest.BuildDockerfile = a.Workload.Dockerfile
