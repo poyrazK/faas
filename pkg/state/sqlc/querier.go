@@ -1563,6 +1563,9 @@ type Querier interface {
 	// Every tenant's AI gateway tokens and cost over the window, for the
 	// ranked list.
 	Customer360AccountAIUsage(ctx context.Context, db DBTX, arg Customer360AccountAIUsageParams) ([]Customer360AccountAIUsageRow, error)
+	// Every tenant's finished hosted agent runs and their model spend over the
+	// window, for the ranked list (ADR-20261222164500).
+	Customer360AccountAgentRuns(ctx context.Context, db DBTX, arg Customer360AccountAgentRunsParams) ([]Customer360AccountAgentRunsRow, error)
 	// How many distinct canonical issues reached each tenant in the window,
 	// and how many of them are still open.
 	Customer360AccountIssueCounts(ctx context.Context, db DBTX, arg Customer360AccountIssueCountsParams) ([]Customer360AccountIssueCountsRow, error)
@@ -1597,6 +1600,10 @@ type Querier interface {
 	// The tenant's AI gateway usage per integration and calling app over the
 	// window (ADR-20261212122309); an external caller has no app.
 	Customer360TenantAIUsage(ctx context.Context, db DBTX, arg Customer360TenantAIUsageParams) ([]Customer360TenantAIUsageRow, error)
+	// The tenant's hosted agent runs that finished in the window, per agent
+	// (ADR-20261222164500). A run's cost counts when it finishes. Model spend is
+	// the run's own ledger, which platform_tenant_ai_usage_minutes leaves out.
+	Customer360TenantAgentRuns(ctx context.Context, db DBTX, arg Customer360TenantAgentRunsParams) ([]Customer360TenantAgentRunsRow, error)
 	// The tenant's usage per app over the window.
 	// compute_ms counts unbilled requests' execution time too
 	// (ADR-20261209093623 amendment 1); billing reads compute_ms alone.

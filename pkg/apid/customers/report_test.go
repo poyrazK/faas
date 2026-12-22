@@ -265,3 +265,31 @@ func TestBuildAISpendInCostAndMargin(t *testing.T) {
 		t.Fatalf("no AI = %+v %+v", out.AI, out.Cost)
 	}
 }
+
+// adr: 20261222164500 — a customer's agent runs add their model spend to a
+// USD cost, failed runs included, and a customer without runs has no part.
+func TestBuildAgentRuns(t *testing.T) {
+	in := customers.Inputs{Tenant: state.PlatformTenant{ID: "t1"}, CostCurrency: api.BillingCurrency,
+		Statements: []state.PlatformTenantStatement{{ID: "s1", Status: "finalized", Currency: "USD", AmountMillicents: 50_000}}}
+	if out := customers.Build(in); out.Agents != nil || out.Cost.AgentAICostMillicents != 0 {
+		t.Fatalf("no runs: agents %+v cost %+v", out.Agents, out.Cost)
+	}
+	in.Agents = []state.Customer360AgentRuns{
+		{AgentID: "g1", AgentName: "triage", Runs: 5, Succeeded: 3, Cancelled: 1, ModelCalls: 9, AICostMillicents: 7_000,
+			UnsuccessfulAICostMillicents: 2_000, BillableMBMS: 600},
+		{AgentID: "g2", AgentName: "report", Runs: 1, Succeeded: 1, AICostMillicents: 1_000},
+	}
+	out := customers.Build(in)
+	if a := out.Agents; a == nil || a.Runs != 6 || a.Succeeded != 4 || a.Failed != 1 || a.Cancelled != 1 || a.AICostMillicents != 8_000 ||
+		len(a.Usage) != 2 || a.Usage[0].Failed != 1 || a.Usage[0].UnsuccessfulAICostMillicents != 2_000 || a.Usage[0].ComputeMBMS != 600 {
+		t.Fatalf("agents = %+v", out.Agents)
+	}
+	if out.Cost.CostMillicents != 8_000 || out.Cost.AgentAICostMillicents != 8_000 || out.Cost.MarginMillicents == nil ||
+		*out.Cost.MarginMillicents != out.Billing.RevenueMillicents-8_000 {
+		t.Fatalf("cost = %+v, revenue %d", out.Cost, out.Billing.RevenueMillicents)
+	}
+	in.CostCurrency = "EUR"
+	if out := customers.Build(in); out.Cost.CostMillicents != 0 || out.Cost.AgentAICostMillicents != 8_000 {
+		t.Fatalf("EUR cost = %+v", out.Cost)
+	}
+}

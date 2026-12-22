@@ -442,7 +442,7 @@ func scanAIUsageRows(results pgx.BatchResults, record AIUsageRecord, opened open
 		}
 	}
 	if plan.customer {
-		for range 2 {
+		for range aiCustomerRollupStatements(record) {
 			if _, err := results.Exec(); err != nil {
 				return nil, err
 			}

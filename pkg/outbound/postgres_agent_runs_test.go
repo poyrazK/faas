@@ -119,6 +119,22 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 		}
 	}
 
+	// adr: 20261222164500 — suspending the tenant stops its run's next call.
+	setTenant := func(status string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE platform_tenants SET status = $2 WHERE id = $1`, tenant, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setTenant("suspended")
+	if _, ok, err := a.AuthorizeAgentRun(ctx, identity, integration); err != nil || ok {
+		t.Fatalf("a suspended tenant's run was authorized: %v %v", ok, err)
+	}
+	setTenant("active")
+	if _, ok, err := a.AuthorizeAgentRun(ctx, identity, integration); err != nil || !ok {
+		t.Fatalf("a reactivated tenant's run was refused: %v %v", ok, err)
+	}
+
 	expires := time.Now().Add(time.Minute)
 	reserve := func(lease string, cost int64, until time.Time) bool {
 		t.Helper()

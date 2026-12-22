@@ -1,0 +1,317 @@
+# ADR-20261222164500 · A seller offers hosted agents to its own customers
+
+- **Status:** accepted (owner, 2026-12-22); slice 1 built, see Amendment 1
+- **Date:** 2026-12-22
+- **Builds:** ADR-20261027090010 §11 and rollout step 14 (tenant attribution,
+  meters, seller API), which are not built
+- **Amends:** ADR-20261212122309 (AI spend per customer), ADR-1307 (tenant
+  plans), ADR-247 (tenant self-service), ADR-20261209093623 (Customer 360)
+- **Related:** ADR-20261027090011 (run compute billing), ADR-20261027090016
+  (capability gateway), ADR-20261027090017 (tenant connections),
+  ADR-20261219084814 (hosted plan page), ADR-20261222121500 (run timeline)
+
+## Context
+
+A seller runs one agent for many customers (platform tenants). A run already
+carries its tenant, and the relay checks it. Little after that uses it: a
+run's model spend is not automatically recorded against the customer,
+statements and Customer 360 have no agent part, and a customer cannot see or
+start a run. A seller would have to build pricing, metering, a portal, key
+storage and abuse limits before the first sale.
+
+Tenants, plans, statements, AI limits, scoped tokens and a hosted plan page
+all exist. This ADR connects hosted agents to them.
+
+## Owner decisions (2026-12-22)
+
+1. **Pricing:** both models in the first version, chosen per agent: a fixed
+   price per successful run, or usage (compute and AI cost) plus a markup.
+2. **Model key:** both, chosen per agent: the seller's key or the customer's.
+3. **Customer view:** a Gregale-hosted page and a customer-scoped API.
+4. **Starting runs:** customers can start runs too, within limits.
+
+Everything else below is this ADR's proposal.
+
+## Decision
+
+### 1. An offer sells an agent
+
+An **offer** makes one agent sellable. An agent has at most one.
+
+| Field | Meaning |
+|---|---|
+| `title`, `description` | What the customer sees. The prompt template, tools and model are never shown |
+| `version` | A pinned agent version, or `latest` |
+| `input_schema` | JSON Schema for a customer's inputs, bounded in size and depth |
+| `pricing` | `{model: "per_run", price_millicents}` or `{model: "usage", markup_basis_points}`. USD only, as the AI markup is |
+| `model_key` | `seller` or `customer` |
+| `customer_start` | Whether customers may start runs. Off by default |
+
+Every change writes a new immutable offer revision. A run records the revision
+it was admitted under, so a price edit never changes a run already queued.
+
+A run started for a tenant without an offer is attributed and never charged
+to the customer.
+
+### 2. Runs are attributed to the customer
+
+- For a tenant's run, outboundd takes the AI customer from the verified run
+  identity and ignores `X-Gregale-AI-Customer` from the guest. For a run with
+  no tenant, the header is ignored too. ADR-20261212122309 §1 trusts that
+  header because the caller is the seller's own code; a run also reads
+  untrusted input, and here the value decides a bill. Today
+  outboundd reads the header on run calls as well, so a misled harness can
+  book its spend to another customer of the same seller. Slice 1 closes this.
+- The call then uses the existing customer rollups, daily limits, plan limits
+  and `gregale.ai` events.
+- A run's calls count in the customer's daily rollup but are left out of the
+  per-minute rollup that statements bill (Amendment 1). The run's own ledger
+  holds their cost.
+- A run cannot create an AI batch (`outbound_agent_run_batch_unsupported`).
+- When a tenant is suspended, its queued runs are cancelled and a running
+  run's next model call is refused.
+
+### 3. One charge per run
+
+`agent_run_charges` holds at most one row per run (primary key `run_id`):
+tenant, agent, offer revision, pricing model, amount, parts and reason. meterd
+writes it from finished runs, so a retry or a second replica cannot charge
+twice.
+
+| Run ended | Per run | Usage |
+|---|---|---|
+| Succeeded | The fixed price, or 0 when the plan's included runs cover it | Cost plus markup |
+| Failed, timed out or cancelled | 0 | Cost plus markup |
+| By a platform fault | 0 | 0 |
+
+- **Success** is the run state `succeeded`. A delivery that fails afterwards
+  does not change it.
+- **A platform fault** is an outcome code on an explicit list. A test fails
+  when an outcome code is not classified.
+- **Usage cost** is AI cost on the seller's key plus compute. Compute is the
+  run's billable GB-hours at the rate Gregale charges the seller, so it waits
+  for the conversion factor of ADR-20261027090011. meterd charges once the
+  run has no live AI reservation.
+- **Attempts.** Platform requeues belong to the same run and are not charged
+  separately.
+- The seller can waive a charge with a reason. A finalized statement gets a
+  credit adjustment, never an edit.
+
+### 4. Statements and margin
+
+- A tenant statement gains the source kind `agent_id`: one line per agent and
+  offer revision, with the runs charged and the amount.
+- A tenant card's `ai_markup_basis_points` never sees an agent's calls, because
+  the rollup it reads leaves them out. Otherwise a per-run agent's AI use would
+  be billed twice.
+- Customer 360 gains an `agents` part: runs by outcome, revenue, AI cost,
+  compute cost and margin per agent. Failed runs count as cost, since the
+  seller pays for them.
+- Saving a per-run offer whose price is below the version's AI budget cap
+  succeeds with the warning `agent_price_below_ai_cap`: one costly run could
+  lose money.
+- Gregale takes no share and moves no money. The seller invoices from
+  statements as today.
+
+### 5. The customer's own model key
+
+- With `model_key: customer`, each customer stores one key per provider. It is
+  sealed to outboundd's domain (ADR-253). No API returns it, and it never
+  enters the VM.
+- The customer enters it on the hosted page or with its own token, so it need
+  not pass through the seller's backend.
+- **No fallback.** A missing key refuses admission with
+  `409 agent_customer_key_required`. A key the provider rejects fails the
+  call. The seller's key is never used instead.
+- Usage on a customer's key is shown as tokens, and its cost is excluded from
+  the charge and from margin. The run's AI budget still applies.
+- Deleting the tenant wipes its keys.
+
+**Claude Code.** ADR-20261027090010 §7 requires a Claude Code run for a tenant
+to use that tenant's own key, and its open question 5 still waits for
+Anthropic's written confirmation. So an offer on the `claude-code` preset is
+refused (`agent_preset_not_offerable`) until an operator turns on
+`agent_offers_claude_code`, and even then only with `model_key: customer`.
+Gregale cannot tell that a custom image runs Claude Code or the Agent SDK; the
+docs state that the seller is responsible for the provider's terms.
+
+### 6. Plans include agents
+
+A tenant plan gains `agents`: a list of
+`{agent, included_runs, max_runs_per_day, max_concurrent}`.
+
+- `included_runs` applies to per-run pricing and resets each UTC month. Runs
+  use it in the order they are charged.
+- A customer may start an agent only when its plan lists it. This differs from
+  plan features, where no list means allowed, because a start spends the
+  seller's money.
+- Runs started by the seller's backend do not need the plan to list the agent.
+  They still count toward included runs.
+
+### 7. Customers start runs
+
+`POST /v1/platform-tenant-self/agents/{agent}/runs` takes
+`{inputs, dedupe_key?}`. The customer cannot set the prompt, version, checkout,
+GitHub target, tools or budget.
+
+Admission checks, in one transaction under the existing account lock:
+
+1. the offer allows customer starts, the plan lists the agent, and the tenant
+   is active;
+2. the inputs match `input_schema` and the size limit;
+3. a required customer key exists;
+4. the customer is within its concurrent, daily and monthly spend limits. The
+   monthly check counts charges plus the highest possible charge of unfinished
+   runs;
+5. the account is within its limits. Customer-started runs may hold at most
+   `AgentCustomerStartSharePercent` of the account's concurrent runs, so
+   customers cannot block the seller's own.
+
+A customer's dedupe keys are scoped to that customer, so one customer's key
+can never return another's run.
+
+A customer-started run always sets `input_untrusted`, so it starts tainted and
+its acting tools follow the taint rule. The seller can pause customer starts
+at once, for one agent or for the account.
+
+A refusal by a plan limit carries `upgrade_url` when a bigger self-serve plan
+would lift it, as existing refusals do.
+
+### 8. What the customer sees
+
+| Route under `/v1/platform-tenant-self` | Token scope |
+|---|---|
+| `GET /agents`, `GET /agent-runs[/{id}]`, `/events`, `/outputs` | `platform_tenant:agents:read` |
+| `POST /agents/{agent}/runs`, `DELETE /agent-runs/{id}` | `platform_tenant:agents:run` |
+| `POST /agent-runs/{id}/approvals/{approval_id}` | `platform_tenant:agents:approve` |
+| `PUT`, `DELETE /agent-model-keys/{provider}` | `platform_tenant:agents:keys` |
+
+- **Shown:** state, a reduced timeline, the result, output files and the
+  charge.
+- **Never shown:** the seller's cost or margin, prompt template, model, tool
+  arguments, log tail, or another customer's data. Another tenant's run
+  answers 404.
+- **Approvals.** A tool in the capability policy gains
+  `approver: seller | customer`, default `seller`. A customer sees and decides
+  only its own runs' calls marked `customer`.
+- The scopes extend the token table's CHECK constraint, which needs a
+  migration that N-1 daemons tolerate.
+
+### 9. The hosted page
+
+The seller mints a link for one customer
+(`POST /v1/account/platform-tenants/{id}/agents-link`) and chooses which of the
+four scopes it grants. Read only is the default.
+
+The plan page's 24-hour reusable link is too weak here, because this page shows
+results and can spend money. So a link is single-use, expires after 10 minutes,
+and is exchanged for a session cookie (`HttpOnly`, `Secure`, `SameSite=Lax`) of
+at most 8 hours. Opening the link shows a button that makes the exchange, so an
+email scanner that fetches the URL does not use it up. Suspending the tenant
+ends its sessions. Writes check a CSRF token.
+
+Results are untrusted text: the page escapes them, renders no HTML from a run,
+and serves files as downloads.
+
+### 10. Who writes what
+
+| Data | Only writer |
+|---|---|
+| Offers, revisions, plan agents, sealed customer keys, page links and sessions, waivers | apid |
+| `agent_run_charges` | meterd; apid records a waiver in its own table |
+| Run state | agentd, unchanged |
+| Rollups | outboundd, unchanged |
+
+Every state column has a CHECK, and amounts are integer millicents.
+
+## Limits (`pkg/api/limits.go`)
+
+Plans without agents get none of these.
+
+| Name | Hobby / Pro / Scale |
+|---|---|
+| `AgentOffersPerAccount` | 3 / 20 / 100 |
+| `AgentCustomerStartsPerTenantPerDay` (ceiling; tenant plans lower it) | 50 / 500 / 5,000 |
+| `AgentCustomerStartSharePercent` | 50 |
+| `AgentCustomerMonthlySpendDefaultCents` (the seller can change it) | 5,000 |
+| `AgentCustomerInputBytes` | 64 KiB |
+| `AgentCustomerLinkTTL`, `AgentCustomerSessionTTL` | 10 min, 8 h |
+
+## Slices
+
+Each is dark behind a new internal capability, `agent-offers`, which also needs
+`agents`. Both pricing models and both key modes are released together.
+
+1. **Attribution:** the AI customer from the run identity, suspended customers,
+   and the Customer 360 `agents` part without revenue.
+2. **Offers and per-run charges:** offers, revisions, charges, included runs,
+   statement lines and waivers.
+3. **Customer keys.**
+4. **Customer API:** scopes, reads, usage, starts, limits and approvals.
+5. **Hosted page.**
+6. **Usage pricing:** blocked on ADR-20261027090011's conversion factor.
+7. **Production journey:** two customers, one per pricing model. The second
+   must never see the first's runs.
+
+Slice 1 is useful alone: sellers see what each customer's runs cost.
+
+## Property tests
+
+- A run has at most one charge, under retries and concurrent meterd replicas.
+- A model call of an agent run is billed through at most one statement line.
+- Customer-started runs never take a customer past its monthly limit.
+- No customer route returns another tenant's row.
+
+## Overlap with work in progress
+
+- **Beta session:** account compute billing and release of the `agents`
+  capability. This ADR reads its rate and adds none.
+- **#9124 (plan features):** also changes tenant plans. Land it before slice 2.
+- **#9181 (run timeline):** the customer timeline filters its events. Needed
+  for slice 4.
+- **`feat/agent-connections`:** its customer sign-in should open from the same
+  hosted page. Whichever lands second adopts the other's session.
+- **`feat/agent-missions-adr`:** charges another Gregale account for a priced
+  handoff. That is agent to agent; this is seller to customer. Both add
+  statement lines, so the second to land checks that one run cannot appear in
+  both.
+
+## Rejected
+
+- **Per-run prices derived from AI usage.** They cannot express a fixed price
+  or an included run.
+- **Falling back to the seller's key.** It would silently move cost to the
+  seller, and break the Claude Code credential rule.
+- **Letting customers send a prompt.** The seller sells a defined task. A
+  free-text field in `input_schema` covers chat-like agents.
+- **Gregale collecting payment and paying sellers out.** That is a marketplace,
+  with its own tax and compliance duties.
+
+## Questions for the owner
+
+1. Under usage pricing, should a customer pay for a failed run? Proposed: yes,
+   unless Gregale caused the failure.
+2. Is $50 a month per customer the right default limit for runs that customers
+   start?
+3. Who asks Anthropic for the written confirmation? Without it, offers launch
+   with Codex, OpenCode and custom images only.
+
+## Amendment 1 (2026-12-22): slice 1 as built
+
+- **No new rollup columns.** The accepted text added `agent_id` and `key_owner`
+  to both customer rollups. That changes the unique key of live tables, and an
+  older outboundd's `ON CONFLICT` would fail during a release. Leaving a run's
+  calls out of `platform_tenant_ai_usage_minutes` gives the same guarantee. The
+  key owner will come from the offer revision (slice 3).
+- **Batches are refused.** A batch settles after its run has ended, outside the
+  run's spend cap and cost.
+- **Suspended customers.** agentd does not start their queued runs and cancels
+  them with the outcome `tenant_suspended`. A running run is refused at its next
+  model call.
+- **Customer 360.** Runs count when they finish. Their model spend is part of
+  the customer's cost and margin when the cost currency is USD. Compute is shown
+  as a quantity only, until ADR-20261027090011 sets its rate.
+- **Moved:** the customer's own usage view goes to slice 4, with the other
+  customer reads.
+- Slice 1 needs no `agent-offers` capability: it changes only accounts that run
+  agents for platform tenants.
