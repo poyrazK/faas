@@ -380,6 +380,22 @@ carrying the session's label, and that the webhook payload's `event_id`
 equals the bus event's `id` (ADR-20261210083328 amendment 1). It skips where
 events, account webhooks or sessions are not offered.
 
+`TestSandboxTools` (full tier, ADR-20261218142233) checks that `gregale sandbox
+tool list` follows the account's capability view, then writes a small program
+into a session, publishes the session (`gregale sandbox tool publish`, one
+example) and closes it. It calls the version over the CLI: the result is right
+and lacks the session's `/tmp` (disk only), the same `--key` answers with the
+first call, a failing command is `tool_error` with its exit code, an input the
+schema refuses is `sandbox_tool_input_invalid`, and a file the command leaves
+downloads as an archive. An agent key lists the tool under its own name on
+`/mcp` (toolset `sandbox-tools`) and calls it. With a second account
+(`GREGALE_E2E_OTHER_TOKEN`) it grants the tool, calls it there as `OWNER.NAME`
+for the version's price, sees one charge on the owner's open statement and none
+for a failed call, and a call after the revoke is refused. Then it deletes the
+tool. It skips where the capability is hidden or the plan has none
+(`SandboxToolsMax`); it has not run against production yet, where the switch is
+off.
+
 `TestSandboxJobs` (full tier, ADR-20261206154100) runs multi-step sandbox
 jobs from a version 1 definition (`gregale sandbox job run --file`):
 `steps_outputs_cache_miss` (two steps share the source, the cache is a saved

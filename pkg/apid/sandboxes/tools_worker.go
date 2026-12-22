@@ -40,8 +40,11 @@ func (h *Handler) RunTools(ctx context.Context) {
 	for ctx.Err() == nil {
 		err := h.ProcessToolVersion(ctx, store)
 		if err != nil && !errors.Is(err, agentstore.ErrNotFound) && !errors.Is(err, agentstore.ErrSandboxToolVersionLeaseLost) &&
-			ctx.Err() == nil && h.Log != nil {
-			h.Log.WarnContext(ctx, "process sandbox tool version", "err", err)
+			ctx.Err() == nil {
+			h.ToolMetrics.workerFailed(toolWorkerPublish)
+			if h.Log != nil {
+				h.Log.WarnContext(ctx, "process sandbox tool version", "err", err)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -60,6 +63,7 @@ func (h *Handler) ProcessToolVersion(ctx context.Context, store ToolStore) error
 	if err != nil {
 		return err
 	}
+	before := v.State
 	stepCtx, cancel := context.WithTimeout(ctx, toolStepTimeout)
 	delay, err := h.stepTool(stepCtx, store, &v)
 	cancel()
@@ -68,7 +72,11 @@ func (h *Handler) ProcessToolVersion(ctx context.Context, store ToolStore) error
 	}
 	saveCtx, stopSave := context.WithTimeout(ctx, 3*time.Second)
 	defer stopSave()
-	return store.SaveSandboxToolVersion(saveCtx, v, delay, true)
+	if err := store.SaveSandboxToolVersion(saveCtx, v, delay, true); err != nil {
+		return err
+	}
+	h.ToolMetrics.published(v, before, h.now())
+	return nil
 }
 
 // stepTool advances v by one step and returns how long until its next.

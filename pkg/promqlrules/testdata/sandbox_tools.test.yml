@@ -1,0 +1,88 @@
+# ADR-20261218142233 amendment 1: sandbox tool alerts count only failures
+# that are the platform's.
+rule_files:
+  - ../../../deploy/ansible/roles/prometheus/files/faas.rules.yml
+evaluation_interval: 1m
+tests:
+  - name: platform call failures fire; tool errors and plan limits do not
+    interval: 1m
+    input_series:
+      - series: 'sandbox_tool_calls_total{job="apid",instance="a",outcome="succeeded"}'
+        values: '0+1x90'
+      - series: 'sandbox_tool_calls_total{job="apid",instance="a",outcome="tool_error"}'
+        values: '0+5x90'
+      - series: 'sandbox_tool_calls_total{job="apid",instance="a",outcome="start_failed"}'
+        values: '0+1x90'
+      - series: 'sandbox_tool_limit_refusals_total{job="apid",instance="a",start="call"}'
+        values: '0+1x40 40x50'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: FaasSandboxToolCallsFailing
+        exp_alerts: []
+      - eval_time: 85m
+        alertname: FaasSandboxToolCallsFailing
+        exp_alerts:
+          - exp_labels: &labels
+              severity: warn
+              component: apid
+              family: sandboxes
+              public_status: internal
+            exp_annotations:
+              summary: "30 sandbox tool calls failed on our side in 30 minutes"
+              description: "More than a tenth of sandbox tool calls failed before or around their command: the session did not start, the command could not be sent or read, the call ran out of time, or its files were not saved. Callers are not charged. The dashboard panel Sandbox tool calls shows which outcome."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxToolsFailing.md"
+  - name: a few failures among many calls stay quiet
+    interval: 1m
+    input_series:
+      - series: 'sandbox_tool_calls_total{job="apid",instance="a",outcome="succeeded"}'
+        values: '0+20x60'
+      - series: 'sandbox_tool_calls_total{job="apid",instance="a",outcome="call_timeout"}'
+        values: '0+1x60'
+      - series: 'sandbox_tool_limit_refusals_total{job="apid",instance="a",start="call"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: FaasSandboxToolCallsFailing
+        exp_alerts: []
+  - name: failed disk-only boots fire; publishers' own failures do not
+    interval: 1m
+    input_series:
+      - series: 'sandbox_tool_publishes_total{job="apid",instance="a",outcome="example_failed"}'
+        values: '0+1x120'
+      - series: 'sandbox_tool_publishes_total{job="apid",instance="a",outcome="clean_boot_failed"}'
+        values: '0x60 0+1x60'
+      - series: 'sandbox_tool_limit_refusals_total{job="apid",instance="a",start="clean_boot"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: FaasSandboxToolPublishesFailing
+        exp_alerts: []
+      - eval_time: 121m
+        alertname: FaasSandboxToolPublishesFailing
+        exp_alerts:
+          - exp_labels: *labels
+            exp_annotations:
+              summary: "60 sandbox tool publishes failed on our side in an hour"
+              description: "More than a fifth of sandbox tool publishes failed in the pipeline: the disk-only boot, the ready checkpoint, or the 30 minute window. Tools already published keep working."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxToolsFailing.md"
+  - name: a worker that keeps failing fires; one stray error does not
+    interval: 1m
+    input_series:
+      - series: 'sandbox_tool_worker_errors_total{job="apid",instance="a",worker="call"}'
+        values: '0+1x60'
+      - series: 'sandbox_tool_worker_errors_total{job="apid",instance="a",worker="publish"}'
+        values: '0x20 1x40'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: FaasSandboxToolWorkerErrors
+        exp_alerts:
+          - exp_labels:
+              worker: call
+              severity: warn
+              component: apid
+              family: sandboxes
+              public_status: internal
+            exp_annotations:
+              summary: "apid's sandbox tool call worker keeps failing"
+              description: "Steps of the sandbox tool call worker fail and are retried, so publishes or calls wait or time out. apid's journal says why (process sandbox tool version, process sandbox tool call)."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxToolsFailing.md"

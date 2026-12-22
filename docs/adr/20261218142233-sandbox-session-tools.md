@@ -116,7 +116,7 @@ The previous release never writes the new columns, so it runs beside this one.
 
 ### Metrics
 
-`sandbox_tool_publishes_total{outcome}` (`ready`, or the failure code), `sandbox_tool_publish_seconds`.
+`sandbox_tool_publishes_total{outcome}` (`ready`, or the failure code), `sandbox_tool_publish_seconds`. Amendment 1 adds the calls' metrics, the alerts and the switch-on.
 
 ## Slices
 
@@ -154,7 +154,7 @@ The previous release never writes the new columns, so it runs beside this one.
 Known gaps in slice 1:
 
 - **Orphaned pipeline session.** A worker that dies between starting a pipeline session and saving its id leaves that session running until its expiry: the publish window plus a minute.
-- **Metrics.** The ADR's metrics are not emitted yet.
+- **Metrics.** ~~The ADR's metrics are not emitted yet.~~ Built, see amendment 1.
 - **Metal run.** The disk-only cold boot fetches the capture's drive1 from the snapshot store when no restore ran first; only a metal run proves it. Done 2026-12-20 on the nested-KVM test box: `TestMetalSandboxDiskOnlyStart` passes (a fork capture of a session without a volume, published to the shared store, starts disk-only by cold boot in 643 ms; its workspace file is there, its /tmp, its background process and the fork marker are not; the source runs on), `TestMetalSandboxFork` still passes, and leakcheck is clean before and after.
 
 ## As built (slice 2, calls)
@@ -228,3 +228,15 @@ Known gaps in slice 5:
 - **USD only.** Prices are in USD; an owner whose provider bills in another currency converts there.
 - **The grantee's view.** A grantee sees what each call charged, not a monthly total; the owner's statement is the record.
 - **A revoked grant's calls stay billable.** Charges belong to the month they were made in, whatever happens to the grant later.
+
+## Amendment 1 (2026-12-22): metrics, alerts and switch-on
+
+- **Metrics**, on apid (`pkg/apid/sandboxes/tools_metrics.go`), counted once a step is saved, so a retried step is not counted twice. None names a tool or an account.
+  - `sandbox_tool_publishes_total{outcome}`: `ready`, or the version's error code. `sandbox_tool_publish_seconds`: publish to ready.
+  - `sandbox_tool_calls_total{outcome}`: `succeeded`, or the call's error code. `sandbox_tool_call_seconds`: call to result, succeeded calls only. `sandbox_tool_call_queue_seconds`: how long a call waited for a worker to start its session.
+  - `sandbox_tool_limit_refusals_total{start}`: sessions the owner's plan limits refused (`clean_boot`, `example`, `call`). Each also counts as its publish's or call's failure, so the alerts subtract it.
+  - `sandbox_tool_worker_errors_total{worker}`: steps that failed and are retried (`publish`, `call`).
+- **Alerts** (`warn`, runbook `FaasSandboxToolsFailing`): `FaasSandboxToolCallsFailing`, `FaasSandboxToolPublishesFailing` and `FaasSandboxToolWorkerErrors`. The first two count only failures that are ours: `tool_error`, `example_failed` and `source_checkpoint_failed` are usually the tool's or its publisher's.
+- **Dashboard.** Three panels on the agent runs dashboard: publishes, calls, times.
+- **Switch.** `faas_sandbox_tools` (`group_vars/control_plane/sandbox_sessions.yml`, default false) renders `FAAS_SANDBOX_TOOLS=1` into apid's production drop-in, only with `faas_sandbox_checkpoints` on. Runbook `SandboxToolsSwitchOn`.
+- **Journey.** `TestSandboxTools` (`tests/journeys/sandboxes_tools_test.go`) publishes a tool, calls it over the CLI and MCP, calls it from a second account through a priced grant, reads the charge on the owner's statement, revokes and deletes. It has not run yet: the feature is off on production.

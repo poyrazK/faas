@@ -147,6 +147,7 @@ func (h *Handler) startToolSession(ctx context.Context, store ToolStore, acct st
 	var limit *agentstore.LimitError
 	switch {
 	case errors.As(err, &limit):
+		h.ToolMetrics.limitRefused(toolStartKind(spec, diskOnly))
 		return "", h.problem(acct, "sandbox.tool.run", err).Detail, nil
 	case errors.Is(err, agentstore.ErrNotFound):
 		return "", "the version's ready checkpoint is gone", nil
@@ -156,6 +157,17 @@ func (h *Handler) startToolSession(ctx context.Context, store ToolStore, acct st
 		return "", "", errors.New("sandbox tool: checkpoint start returned no session")
 	}
 	return sessions[0].ID, "", nil
+}
+
+// toolStartKind names what a tool session is for, in the metrics.
+func toolStartKind(spec toolRunSpec, diskOnly bool) string {
+	switch {
+	case diskOnly:
+		return toolStartCleanBoot
+	case spec.Files:
+		return toolStartCall
+	}
+	return toolStartExample
 }
 
 // toolSession reads a run's session: ready when it runs (ready or frozen),

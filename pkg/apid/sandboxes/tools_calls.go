@@ -378,8 +378,11 @@ func (h *Handler) runToolCallWorker(ctx context.Context, store ToolStore, prunes
 		}
 		err := h.ProcessToolCall(ctx, store)
 		if err != nil && !errors.Is(err, agentstore.ErrNotFound) && !errors.Is(err, agentstore.ErrSandboxToolCallLeaseLost) &&
-			ctx.Err() == nil && h.Log != nil {
-			h.Log.WarnContext(ctx, "process sandbox tool call", "err", err)
+			ctx.Err() == nil {
+			h.ToolMetrics.workerFailed(toolWorkerCall)
+			if h.Log != nil {
+				h.Log.WarnContext(ctx, "process sandbox tool call", "err", err)
+			}
 		}
 		// A processed step goes straight on to the next due one; nothing due
 		// or a failure (the database down) waits a tick, so it never spins.
@@ -402,6 +405,7 @@ func (h *Handler) ProcessToolCall(ctx context.Context, store ToolStore) error {
 	if err != nil {
 		return err
 	}
+	before := c.State
 	stepCtx, cancel := context.WithTimeout(ctx, toolStepTimeout)
 	var renewed chan error
 	if c.Run.Exited && c.Run.FilesAttempt == "" {
@@ -422,7 +426,11 @@ func (h *Handler) ProcessToolCall(ctx context.Context, store ToolStore) error {
 	}
 	saveCtx, stopSave := context.WithTimeout(ctx, 3*time.Second)
 	defer stopSave()
-	return store.SaveSandboxToolCall(saveCtx, c, delay, true)
+	if err := store.SaveSandboxToolCall(saveCtx, c, delay, true); err != nil {
+		return err
+	}
+	h.ToolMetrics.called(c, before, h.now())
+	return nil
 }
 
 // keepToolCallLease renews the worker's lease on a call until ctx ends,
