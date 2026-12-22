@@ -34,6 +34,15 @@ import { createJobs, jobRequest } from './jobs.mjs'
 import { uploadTable } from './storage-sessions.mjs'
 import { isAuthProxyRequest, proxyAuth } from './auth-proxy.mjs'
 
+// At each cold boot guest-init asks an app, on loopback and without a
+// credential, whether it serves an OpenAPI document (guest/init
+// characterize_linux.go). The answer is a 401 the customer never asked for.
+// Requests through the gateway never arrive from loopback.
+function isBootProbe(req) {
+  return req.method === 'GET' && req.url === '/openapi.json' && !req.headers.authorization && !req.headers.apikey &&
+    ['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(req.socket.remoteAddress)
+}
+
 export function createServer(config, verify, upstreamPort = 3000, readyPort = 3001, log) {
   const servingFingerprint = config.fingerprint
   const acceptedFingerprints = servingContracts(config)
@@ -135,8 +144,8 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       if (!config.authProxy) return problem(res, 404, 'not_found')
       return proxyAuth(req, res, config.authProxy, problem, fetch, config.authForwardSecret)
     }
-    // Health checks and preflights are not usage.
-    const counted = usage?.start(res)
+    // Health checks, preflights and the platform's boot probe are not usage.
+    const counted = isBootProbe(req) ? undefined : usage?.start(res)
     // A storage-js signed URL carries its own authority to the bucket.
     if (!config.storageUnavailable && isSignedObjectRequest(req, config.storage)) return serveSignedObject(req, res, config.storage, problem, objectURL)
     // Keep the access gate current with the owner's migrations (amendment 1).
@@ -211,7 +220,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     // Owner caps are checked before admission, against month-to-date totals.
     const cap = usage?.capReached(access)
     if (cap) {
-      counted.capped = true
+      if (counted) counted.capped = true
       res.setHeader('Retry-After', String(cap.retryAfter))
       return problem(res, 429, 'data_api_monthly_cap_reached', { cap: cap.name, limit: cap.limit, observed: cap.observed, docs: 'https://gregale.dev/docs/data-api-reference#usage-and-monthly-caps' })
     }

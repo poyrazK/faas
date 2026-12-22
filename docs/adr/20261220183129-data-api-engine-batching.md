@@ -163,6 +163,15 @@ pre-request check, a 1,000-row read) answered the same both ways, 40 callers
 at once each saw only their own claims and rows, and none of 2,235 background
 commits failed.
 
+### Amendment 2 (2026-12-22): measured on production
+
+On rc.417 one 512 MB instance served 146 reads a second to 32 closed-loop
+callers with batching (p50 193 ms from a Mac) and 55 without (p50 674 ms).
+Batching was not full at 32 callers, so its maximum is higher. The database
+transaction p50 was 16.9 ms against 63.8 ms, and batching held through two
+snapshot restores with no refused commit. Evidence:
+[load run](../ops/evidence/20261222-data-api-batching-load/README.md).
+
 ## Consequences
 
 - One more component in the request path of every API that has not turned it off. It is a

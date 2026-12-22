@@ -198,7 +198,7 @@ test('a new month starts the caps afresh', async () => {
   h.usage.stop()
 })
 
-async function gateway(t, extraEnv) {
+async function gateway(t, extraEnv, onServer = () => {}) {
   const config = runtimeConfig({ ...baseEnv, ...env, DATA_API_PUBLIC_READ: 'api.products', ...extraEnv })
   config.functions = []
   const upstream = http.createServer((req, res) => { req.resume(); res.writeHead(200, { 'Content-Range': '0-1/*', 'Content-Type': 'application/json' }); res.end('[{},{}]') })
@@ -207,6 +207,7 @@ async function gateway(t, extraEnv) {
     if (token === 'invalid') throw new Error('invalid token')
     return { sub: token === 'valid' ? 'alice' : token, exp: 9999999999 }
   }, upstream.address().port, undefined, () => {})
+  onServer(gw)
   await new Promise(resolve => gw.listen(0, '127.0.0.1', resolve))
   t.after(() => { gw.closeAllConnections(); gw.close(); upstream.closeAllConnections(); upstream.close() })
   return `http://127.0.0.1:${gw.address().port}`
@@ -228,6 +229,26 @@ test('a reached cap answers 429 before admission with the limit, observed value 
   assert.ok(Number(refused.headers.get('retry-after')) >= 1)
   assert.equal((await fetch(`${base}/rest/v1/products`, { headers: { Authorization: 'Bearer valid' } })).status, 200, 'signed-in users are not anonymous traffic')
   assert.equal((await fetch(`${base}/healthz`)).status !== 429, true, 'health checks are never capped')
+})
+
+// guest-init asks every app for /openapi.json on loopback at each cold boot;
+// customers saw the refusal as a rejected request of theirs (load run 2026-12-22).
+test('the platform boot probe is refused but is not usage', async t => {
+  const real = globalThis.fetch, reported = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (String(url).startsWith(identityEndpoint)) return Response.json({ token_type: 'Bearer', access_token: token('instance-a') })
+    if (String(url) !== 'https://api.gregale.example/v1/runtime/data-api/usage') return real(url, init)
+    reported.push(...JSON.parse(init.body).hours)
+    return Response.json({})
+  })
+  let server
+  const base = await gateway(t, {}, gw => { server = gw })
+  const status = async (path, headers) => { const r = await real(base + path, { headers }); await r.arrayBuffer(); return r.status }
+  assert.equal(await status('/openapi.json'), 401)
+  assert.equal(await status('/openapi.json', { Authorization: 'Bearer invalid' }), 401)
+  assert.equal(await status('/rest/v1/notes'), 401)
+  await server.usage.report()
+  assert.equal(reported.reduce((sum, hour) => sum + hour.rejected_requests, 0), 2, 'a caller with a credential, or of another path, still counts')
 })
 
 test('only admitted requests count toward caps: invalid tokens and throttled floods do not', async t => {
