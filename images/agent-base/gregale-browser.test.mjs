@@ -700,10 +700,9 @@ test('device settings become the window and default-context overrides', async ()
 });
 
 // A device user agent comes with matching client hints, never with a hole
-// where the version goes; a high-density screenshot is one pixel per CSS
-// pixel.
+// where the version goes; a viewport screenshot is captured with no clip.
 test('device user agents, client hints and screenshots', async () => {
-  const { deviceUserAgent, localePageCommands, screenshotParams, userAgentMetadata } = await import('./gregale-browser.mjs');
+  const { deviceUserAgent, localePageCommands, VIEWPORT_SCREENSHOT, userAgentMetadata } = await import('./gregale-browser.mjs');
   const desktop = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.85 Safari/537.36';
   // An unknown version leaves the override out rather than send "Chrome/ ".
   assert.equal(deviceUserAgent('Agent Chrome/{chrome} Mobile', ''), '');
@@ -722,10 +721,9 @@ test('device user agents, client hints and screenshots', async () => {
   assert.deepEqual(localePageCommands({ userAgent: android, userAgentMetadata: meta }), [
     ['Emulation.setUserAgentOverride', { userAgent: android, platform: 'Linux armv8l', userAgentMetadata: meta }],
   ]);
-  assert.deepEqual(screenshotParams({ x: 0, y: 120, width: 393, height: 852, dpr: 3 }),
-    { format: 'jpeg', quality: 70, captureBeyondViewport: true, clip: { x: 0, y: 120, width: 393, height: 852, scale: 1 / 3 } });
-  assert.deepEqual(screenshotParams({ x: 0, y: 0, width: 1280, height: 800, dpr: 1 }), { format: 'jpeg', quality: 70 });
-  assert.deepEqual(screenshotParams(null), { format: 'jpeg', quality: 70 });
+  // No clip, whatever the device: a clip from the action's DevTools session
+  // drops the page's device metrics.
+  assert.deepEqual(VIEWPORT_SCREENSHOT, { format: 'jpeg', quality: 70 });
 });
 
 // --- Network and console capture (ADR-20261206083500) ----------------------
