@@ -381,6 +381,7 @@ export type { CreateDeployTokenRequest } from './models/CreateDeployTokenRequest
 export type { CreatedOutboundAIAccessToken } from './models/CreatedOutboundAIAccessToken.js';
 export type { CreateEdgeRuleListRequest } from './models/CreateEdgeRuleListRequest.js';
 export type { CreateEdgeRuleRequest } from './models/CreateEdgeRuleRequest.js';
+export type { CreateExecutionArtifactGrantRequest } from './models/CreateExecutionArtifactGrantRequest.js';
 export type { CreateExecutionRequest } from './models/CreateExecutionRequest.js';
 export type { CreateFinancialBudgetRequest } from './models/CreateFinancialBudgetRequest.js';
 export type { CreateInboundWebhookEndpointRequest } from './models/CreateInboundWebhookEndpointRequest.js';
@@ -418,7 +419,6 @@ export type { CreateScenarioObjectsRequest } from './models/CreateScenarioObject
 export type { CreateScenarioPostgresRequest } from './models/CreateScenarioPostgresRequest.js';
 export type { CreateSecretGroupLinkRequest } from './models/CreateSecretGroupLinkRequest.js';
 export type { CreateSecretGroupRequest } from './models/CreateSecretGroupRequest.js';
-export type { CreateSecretSyncRequest } from './models/CreateSecretSyncRequest.js';
 export type { CreateWorkflowCallbackWebhookBindingRequest } from './models/CreateWorkflowCallbackWebhookBindingRequest.js';
 export type { CronResponse } from './models/CronResponse.js';
 export type { CronRun } from './models/CronRun.js';
@@ -571,7 +571,6 @@ export type { DeploymentSubmissionReceipt } from './models/DeploymentSubmissionR
 export type { DeploymentSummaryResponse } from './models/DeploymentSummaryResponse.js';
 export type { DeploymentWorkerDrainStatus } from './models/DeploymentWorkerDrainStatus.js';
 export type { DeployTokenResponse } from './models/DeployTokenResponse.js';
-export type { DetachSecretSyncKeyRequest } from './models/DetachSecretSyncKeyRequest.js';
 export type { DevPatchPreview } from './models/DevPatchPreview.js';
 export type { DiffAppConfigPatch } from './models/DiffAppConfigPatch.js';
 export type { DiffBreak } from './models/DiffBreak.js';
@@ -683,16 +682,22 @@ export type { EventRoutingRetryPolicy } from './models/EventRoutingRetryPolicy.j
 export type { EventSubscriptionSpec } from './models/EventSubscriptionSpec.js';
 export type { EventWorkflowRecoveryPlan } from './models/EventWorkflowRecoveryPlan.js';
 export type { EventWorkflowRecoveryTarget } from './models/EventWorkflowRecoveryTarget.js';
+export type { ExecutionArtifact } from './models/ExecutionArtifact.js';
+export type { ExecutionArtifactGrantID } from './models/ExecutionArtifactGrantID.js';
+export type { ExecutionArtifactGrantResponse } from './models/ExecutionArtifactGrantResponse.js';
 export type { ExecutionArtifactInput } from './models/ExecutionArtifactInput.js';
 export type { ExecutionCapabilitiesResponse } from './models/ExecutionCapabilitiesResponse.js';
 export type { ExecutionCapabilityLimits } from './models/ExecutionCapabilityLimits.js';
 export type { ExecutionClassCapability } from './models/ExecutionClassCapability.js';
 export type { ExecutionEnvironmentLimits } from './models/ExecutionEnvironmentLimits.js';
+export type { ExecutionFailure } from './models/ExecutionFailure.js';
 export type { ExecutionFile } from './models/ExecutionFile.js';
 export type { ExecutionFileInput } from './models/ExecutionFileInput.js';
 export type { ExecutionFileLimits } from './models/ExecutionFileLimits.js';
 export type { ExecutionFinishedWebhookPayload } from './models/ExecutionFinishedWebhookPayload.js';
+export type { ExecutionID } from './models/ExecutionID.js';
 export type { ExecutionLimitRequest } from './models/ExecutionLimitRequest.js';
+export type { ExecutionListResponse } from './models/ExecutionListResponse.js';
 export type { ExecutionNetworkPolicy } from './models/ExecutionNetworkPolicy.js';
 export type { ExecutionPathHistoryCohort } from './models/ExecutionPathHistoryCohort.js';
 export type { ExecutionPathHistoryResponse } from './models/ExecutionPathHistoryResponse.js';
@@ -713,6 +718,8 @@ export type { ExecutionPipelineReusedStep } from './models/ExecutionPipelineReus
 export type { ExecutionPipelineStepProgress } from './models/ExecutionPipelineStepProgress.js';
 export type { ExecutionPipelineStepResponse } from './models/ExecutionPipelineStepResponse.js';
 export type { ExecutionProfileCapability } from './models/ExecutionProfileCapability.js';
+export type { ExecutionResponse } from './models/ExecutionResponse.js';
+export type { ExecutionResultValidation } from './models/ExecutionResultValidation.js';
 export type { ExecutionRetryPolicy } from './models/ExecutionRetryPolicy.js';
 export type { ExecutionTaskBatch } from './models/ExecutionTaskBatch.js';
 export type { ExecutionTaskBatchItem } from './models/ExecutionTaskBatchItem.js';
@@ -2162,6 +2169,7 @@ export type { RequestExecutionCohort } from './models/RequestExecutionCohort.js'
 export type { RequestExecutionPathsResponse } from './models/RequestExecutionPathsResponse.js';
 export type { RequestExecutionTiming } from './models/RequestExecutionTiming.js';
 export type { ResizeManagedPostgresDatabaseRequest } from './models/ResizeManagedPostgresDatabaseRequest.js';
+export type { ResolvedExecutionLimits } from './models/ResolvedExecutionLimits.js';
 export type { ResourceProfile } from './models/ResourceProfile.js';
 export type { RestoredObjectProbe } from './models/RestoredObjectProbe.js';
 export type { RestoreDrillCursor } from './models/RestoreDrillCursor.js';
@@ -2192,6 +2200,7 @@ export type { RetryDeploymentCacheRefreshRequest } from './models/RetryDeploymen
 export type { RetryDeploymentRequest } from './models/RetryDeploymentRequest.js';
 export type { RetryPolicyDTO } from './models/RetryPolicyDTO.js';
 export type { ReviewBindingVerificationRequest } from './models/ReviewBindingVerificationRequest.js';
+export type { RevokeExecutionArtifactGrantResponse } from './models/RevokeExecutionArtifactGrantResponse.js';
 export type { RollbackCacheStatus } from './models/RollbackCacheStatus.js';
 export type { RollbackComparisonMetrics } from './models/RollbackComparisonMetrics.js';
 export type { RollbackComparisonWindow } from './models/RollbackComparisonWindow.js';
@@ -2250,11 +2259,11 @@ export type { RouteResourcesResponse } from './models/RouteResourcesResponse.js'
 export type { RouteRow } from './models/RouteRow.js';
 export type { RouteSplit } from './models/RouteSplit.js';
 export type { RouteSplitsResponse } from './models/RouteSplitsResponse.js';
+export type { RunAttribution } from './models/RunAttribution.js';
 export type { RunBudgetKind } from './models/RunBudgetKind.js';
 export type { RunBudgetRefusal } from './models/RunBudgetRefusal.js';
 export type { RunControlCapabilities } from './models/RunControlCapabilities.js';
 export type { RunManagedPostgresRestoreDrillScheduleRequest } from './models/RunManagedPostgresRestoreDrillScheduleRequest.js';
-export type { RunSecretSyncRequest } from './models/RunSecretSyncRequest.js';
 export type { RunStoredWorkflowTestsRequest } from './models/RunStoredWorkflowTestsRequest.js';
 export type { RuntimeConfigRestartStatusResponse } from './models/RuntimeConfigRestartStatusResponse.js';
 export type { RuntimePolicyComponentStatus } from './models/RuntimePolicyComponentStatus.js';
@@ -2366,12 +2375,6 @@ export type { SecretRotationReportResponse } from './models/SecretRotationReport
 export type { SecretRotationTarget } from './models/SecretRotationTarget.js';
 export type { SecretRuntimeReloadObservation } from './models/SecretRuntimeReloadObservation.js';
 export type { SecretScanResult } from './models/SecretScanResult.js';
-export type { SecretSync } from './models/SecretSync.js';
-export type { SecretSyncPlan } from './models/SecretSyncPlan.js';
-export type { SecretSyncResponse } from './models/SecretSyncResponse.js';
-export type { SecretSyncsResponse } from './models/SecretSyncsResponse.js';
-export type { SecretSyncTarget } from './models/SecretSyncTarget.js';
-export type { SecretSyncWebhook } from './models/SecretSyncWebhook.js';
 export type { SecurityActivityEvent } from './models/SecurityActivityEvent.js';
 export type { SecurityActivityResponse } from './models/SecurityActivityResponse.js';
 export type { ServiceAbortReceipt } from './models/ServiceAbortReceipt.js';
@@ -2420,7 +2423,6 @@ export type { SetReleaseAutomationRequest } from './models/SetReleaseAutomationR
 export type { SetReleaseRecoveryFixRequest } from './models/SetReleaseRecoveryFixRequest.js';
 export type { SetSecretGroupValueRequest } from './models/SetSecretGroupValueRequest.js';
 export type { SetSecretRotationPolicyRequest } from './models/SetSecretRotationPolicyRequest.js';
-export type { SetSecretSyncTokenRequest } from './models/SetSecretSyncTokenRequest.js';
 export type { SetServiceWakeAheadRequest } from './models/SetServiceWakeAheadRequest.js';
 export type { SetStoredWorkflowEnabledRequest } from './models/SetStoredWorkflowEnabledRequest.js';
 export type { SetStoredWorkflowFailurePolicyRequest } from './models/SetStoredWorkflowFailurePolicyRequest.js';
