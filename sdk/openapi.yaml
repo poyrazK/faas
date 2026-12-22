@@ -24412,11 +24412,14 @@ paths:
         409 when the app is already in a project
         (project_app_already_in_project), has deployments outside production
         (project_app_has_scoped_deployments), its name is taken in the project
-        (project_workload_name_taken), the project is linked to a repository
-        or has published a release (project_app_managed), or the app and the
-        project have different owners (project_app_owner_mismatch). Previews,
-        sandboxes, developer copies and functions are refused with 422
-        (project_app_not_movable). A move cannot be undone yet. With
+        (project_workload_name_taken), or the app and the project have
+        different owners (project_app_owner_mismatch). Previews, sandboxes,
+        developer copies and functions are refused with 422
+        (project_app_not_movable). In a project that is linked to a
+        repository or has published a release, the app keeps serving its own
+        deployment until a production release includes it; an installation
+        that does not allow this yet refuses the move with 409
+        (project_app_managed). A move cannot be undone yet. With
         stop_scopes the app's non-production scopes stop serving in the same
         step instead of refusing the move; their settings stay.
       requestBody:
