@@ -405,3 +405,18 @@ split creates a second app, which the Free plan's one-app limit cannot hold.
   the other paths kept, the split undone and the route's app deleted.
   Amendment 7's blocks (raw ports, service calls) are covered by unit tests
   and ship in the same or a later release.
+
+## Amendment 9 (2026-12-22): a rise across a pause
+
+A slot's start memory is now the lower of its first sample and the last sample
+of the slot before it. An idle app is paused between requests, and the sampler
+takes its first sample up to a second after the request that woke the guest.
+Memory that request had already added counted as the starting level, so the
+minute showed no rise and the route no peak. The prod journey found it on
+rc.417 (2026-12-22): 65 MB before the pause, 323 MB at the next minute's first
+sample, no peak counted, no split suggested. rc.406 passed the same journey
+because its samples happened to land before the growth.
+
+The change is in guest-init, so an app gets it with its next deploy on a base
+that carries it. Until then its rises across a pause stay uncounted. The error
+only hides peaks; it never invents one.

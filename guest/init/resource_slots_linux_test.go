@@ -38,6 +38,27 @@ func TestResourceSlotFoldsSamples(t *testing.T) {
 	}
 }
 
+// A request that wakes a paused guest can grow memory before the slot's first
+// sample; the rise is measured from the last sample before the pause.
+func TestResourceSlotCountsRiseAcrossPause(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	var s resourceSlot
+	s.observe(t0, 65<<20, 10)
+	s.take(t0)
+	resumed := t0.Add(time.Minute)
+	s.observe(resumed, 323<<20, 200_010)
+	w, ok := s.take(resumed)
+	if !ok || w.MemStartMB != 65 || w.MemPeakMB != 323 || w.MemEndMB != 323 || w.PeakAgeMS != 0 {
+		t.Fatalf("slot after the pause = %+v ok=%v", w, ok)
+	}
+	// Memory freed across a pause is no rise, and the old level no peak.
+	s.observe(resumed.Add(time.Minute), 66<<20, 200_020)
+	w, ok = s.take(resumed.Add(time.Minute))
+	if !ok || w.MemStartMB != 66 || w.MemPeakMB != 66 || w.MemEndMB != 66 {
+		t.Fatalf("slot after the release = %+v ok=%v", w, ok)
+	}
+}
+
 func TestResourceSlotSkipsIdleAndEmpty(t *testing.T) {
 	var s resourceSlot
 	if _, ok := s.take(time.Now()); ok {
