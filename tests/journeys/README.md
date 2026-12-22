@@ -40,7 +40,8 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   The Hobby fixture is complimentary (spend cap $0), so it is never billed
   and stops at Hobby's included amounts. The `free-plan-journeys` workflow does this daily for
   `TestJSFrameworkSourceDeploys` and also requires
-  `nextjs_standalone=true`.
+  `nextjs_standalone=true`, and on Hobby for `TestSandboxJobs`, where the
+  fixture needs the `agents` capability (`docs/runbooks/SandboxBeta.md`).
 - **Session** (optional): steps only a person may take, such as approving an
   agent's request, need a signed-in dashboard session. Set
   `GREGALE_E2E_SESSION` to the value of the browser's `__Host-faas_sid`
@@ -291,7 +292,10 @@ that safe on a shared production fleet:
 - **App slots.** Before the first app is created the suite reads the
   account's deployed-app limit and current count, and holds at most that
   many test apps at once (`--max-apps` caps it lower). A journey waits for a
-  slot instead of failing on `plan_limit_apps`.
+  slot instead of failing on `plan_limit_apps`. A journey
+  that already holds a slot may wait for another; when every slot is held by
+  a journey that is itself waiting, one of them fails and says so instead of
+  all of them hanging.
 - **Deploy slots.** At most four deploys run at once (`--max-deploys`). The
   probe app's sources are fixed, so after the first run every deploy is a
   build-cache hit that skips the builder VM; a cache-miss build reserves a
@@ -349,6 +353,32 @@ unless all three are set:
 
 `TestRunsFreePlanRefused` runs only on a Free account; the
 `free-plan-journeys` workflow runs it daily on the Free fixture.
+
+### Secret sync
+
+`TestSecretSync` edits a Doppler config and checks that the changes reach an
+app. It skips unless all three are set:
+
+- `GREGALE_E2E_DOPPLER_SOURCE`: a config made only for tests, as
+  `doppler:<project>/<config>`.
+- `GREGALE_E2E_DOPPLER_TOKEN`: a **read** service token (`dp.st.…`) for that
+  config. This is the only token Gregale gets.
+- `GREGALE_E2E_DOPPLER_WRITE_TOKEN`: a **read/write** service token for the
+  same config, used by the journey to change values in Doppler.
+
+Each run writes and deletes only its own `E2E_SYNC_<run>_*` keys, so runs can
+share the config. The journey signs the webhook call itself; no webhook has to
+be set up in Doppler. It waits for one scheduled run, about 5 minutes.
+
+`TestSecretSyncOnePassword` reads one 1Password item into a secret group. It
+skips unless both are set:
+
+- `GREGALE_E2E_ONEPASSWORD_SOURCE`: `op://<vault>/<item>`, an item with at
+  least one labelled field that has a value.
+- `GREGALE_E2E_ONEPASSWORD_TOKEN`: a service account token (`ops_…`) with read
+  access to that one vault.
+
+Each uses one of the plan's secret syncs (Hobby has 2); Free has none.
 
 ### Payment journeys
 

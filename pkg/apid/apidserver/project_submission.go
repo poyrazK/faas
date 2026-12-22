@@ -60,6 +60,9 @@ func (s *server) beginProjectSubmission(ctx context.Context, req *scanPlanReques
 	if len(req.AppSlugs) > 0 || req.Migration {
 		semantics = append(semantics, map[string]any{"app_slugs": req.AppSlugs, "migration": req.Migration})
 	}
+	if req.Adopt {
+		semantics = append(semantics, map[string]any{"adopt": true})
+	}
 	if len(req.LocalImages) > 0 {
 		// New uploads of the same source are a different submission: the
 		// images, not the tarball, carry the change (ADR-20261130140000).

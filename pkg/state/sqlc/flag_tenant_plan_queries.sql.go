@@ -71,6 +71,41 @@ func (q *Queries) FeatureFlagLatestConfigsForAccount(ctx context.Context, db DBT
 	return items, nil
 }
 
+const flagCohortsForCustomer = `-- name: FlagCohortsForCustomer :many
+SELECT c.key
+FROM analytics_cohorts c
+JOIN analytics_cohort_members m ON m.cohort_id = c.id AND m.customer_id = $1::uuid
+WHERE c.environment_id = $2::uuid
+ORDER BY c.key
+`
+
+type FlagCohortsForCustomerParams struct {
+	CustomerID    pgtype.UUID
+	EnvironmentID pgtype.UUID
+}
+
+// The keys of an environment's analytics cohorts that contain the customer,
+// for `flag inspect` (ADR-20261217171317 amendment 1).
+func (q *Queries) FlagCohortsForCustomer(ctx context.Context, db DBTX, arg FlagCohortsForCustomerParams) ([]string, error) {
+	rows, err := db.Query(ctx, flagCohortsForCustomer, arg.CustomerID, arg.EnvironmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		items = append(items, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const flagExperimentPlanSegmentArms = `-- name: FlagExperimentPlanSegmentArms :many
 SELECT u.variant,
        (COALESCE((SELECT p.name FROM platform_tenant_plan_assignments a

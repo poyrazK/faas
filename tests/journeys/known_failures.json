@@ -60,23 +60,8 @@
     "since": "2026-11-14"
   },
   {
-    "step": "TestAIModelComparisons/comparisons_enabled",
-    "bug": "model comparisons (ai_gateway_model_comparisons, ADR 20261217151500) are off for the e2e account on production; remove once the owner allows the flag for it",
-    "since": "2026-12-20"
-  },
-  {
-    "step": "TestAITaskStudies/task_studies_enabled",
-    "bug": "AI task studies (ai_gateway_task_outcomes, ADR 20261217151500) are off for the e2e account on production; remove once the owner allows the flag for it",
-    "since": "2026-12-20"
-  },
-  {
-    "step": "TestAIDevelopmentCredentials/development_enabled",
-    "bug": "AI development credentials (ai_gateway_dev_credentials_and_ci, ADR 20261217151500) are off for the e2e account on production; remove once the owner allows the flag for it",
-    "since": "2026-12-20"
-  },
-  {
-    "step": "TestAITaskCanaries/task_canaries_enabled",
-    "bug": "AI task canaries (ai_gateway_task_canaries, ADR 20261217151500) are off for the e2e account on production; remove once the owner allows the flag for it",
-    "since": "2026-12-20"
+    "step": "TestAITaskCanaries/launch_canary",
+    "bug": "rc.417 matches only deployments with scope 'prod' while a production deploy is stored as 'default', so every task canary launch is refused 409 conflict; fixed in pkg/aitasks, remove once that is released",
+    "since": "2026-12-22"
   }
 ]
