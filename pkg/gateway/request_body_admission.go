@@ -73,6 +73,25 @@ func nativeGRPCBody(r *http.Request, app App) bool {
 		(mediaType == "application/grpc" || strings.HasPrefix(mediaType, "application/grpc+"))
 }
 
+// writeRequestBodyReadError answers a request whose body could not be read:
+// too large, over the request budget, too slow, or cut short.
+func writeRequestBodyReadError(w http.ResponseWriter, r *http.Request, readErr error, timedOut bool, allowance time.Duration) {
+	var maxErr *http.MaxBytesError
+	var netErr net.Error
+	switch {
+	case trafficRevocationCause(r.Context()) != nil:
+		writeTrafficRevocationError(w, r, trafficRevocationCause(r.Context()))
+	case errors.As(readErr, &maxErr):
+		api.WriteProblem(w, api.ErrRequestBodyTooLarge(maxErr.Limit, maxErr.Limit+1))
+	case requestBudgetExpired(r.Context()):
+		writeRequestBudgetExceededForRequest(w, r)
+	case timedOut || (errors.As(readErr, &netErr) && netErr.Timeout()):
+		api.WriteProblem(w, api.ErrRequestUploadTimeout(allowance))
+	default:
+		api.WriteProblem(w, api.ErrRequestBodyReadFailed())
+	}
+}
+
 func admitRequestBodyWithin(w http.ResponseWriter, r *http.Request, limit int64, allowance time.Duration) bool {
 	return admitRequestBodyBudgeted(w, r, limit, allowance, nil, "")
 }
@@ -190,21 +209,7 @@ func admitRequestBodyBudgeted(w http.ResponseWriter, r *http.Request, limit int6
 
 		cleanupSpool()
 		_ = original.Close()
-		var maxErr *http.MaxBytesError
-		if errors.As(readErr, &maxErr) {
-			api.WriteProblem(w, api.ErrRequestBodyTooLarge(maxErr.Limit, maxErr.Limit+1))
-			return true
-		}
-		var netErr net.Error
-		if requestBudgetExpired(r.Context()) {
-			writeRequestBudgetExceededForRequest(w, r)
-			return true
-		}
-		if errors.Is(uploadCtx.Err(), context.DeadlineExceeded) || (errors.As(readErr, &netErr) && netErr.Timeout()) {
-			api.WriteProblem(w, api.ErrRequestUploadTimeout(allowance))
-			return true
-		}
-		api.WriteProblem(w, api.ErrRequestBodyReadFailed())
+		writeRequestBodyReadError(w, r, readErr, errors.Is(uploadCtx.Err(), context.DeadlineExceeded), allowance)
 		return true
 	}
 

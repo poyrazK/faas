@@ -1926,24 +1926,36 @@ reported ordinary compressed, resumable and large curl uploads as attacks.
 1. An upgrade request that declares a body has it read and sampled like any
    other, under the same deadlines and bounds, and put back. A handshake has
    no body, so WebSocket connections are not affected. Native gRPC to a gRPC
-   app is still not read.
+   app is still not read. Admission passes upgrades on, so one whose body
+   fails to read in-path is answered there (upload timeout or read error).
+   A chunked body on an upgrade request is refused with 411: the raw bridge
+   sends the guest the bytes without their framing, and the guest would
+   parse other content than the rules scored.
 2. The sampled check decodes the body as the in-path check does, up to the
    rule's `inspect_body_bytes`, and scores it as sent when the decoded form
    is clean. The inspector's worker decodes, so the time is charged to the
-   app's sampling budget and never to the request.
+   app's sampling budget and never to the request. A compressed sample is
+   admitted at the estimate for the size it may inflate to, and the workers
+   have brotli slots of their own.
 3. Multipart parts are decoded by their own charset (the charsets of
    amendment 9, and `base64`, which busboy takes as one) and transfer
-   encoding (`base64`, `quoted-printable`). Text that decodes into the
-   body's delimiter has it removed, so it cannot end the part early for the
-   WAF alone. As before, the bytes as sent are scored too.
-4. Those three headers leave `tx.restricted_headers_basic`. The headers with
+   encoding (`base64`, `quoted-printable`). Parsers disagree on repeated,
+   folded or malformed declarations and on stray base64 padding, so a value
+   is scored as every distinct reading of it, of the first and the last
+   declaration. Delimiters are recognised as Go's `mime/multipart` (the
+   engine's parser) does. Text that decodes into the body's delimiter has it
+   replaced, so it cannot end the part early for the WAF alone. A charset on
+   the multipart body itself is ignored, as multipart parsers do. As before,
+   the bytes as sent are scored too.
+4. `Content-Range`, `Expect` and a `Content-Encoding` the checks decode are
+   not restricted headers. Any other `Content-Encoding` still is. The headers with
    a known abuse stay: `Proxy`, the method overrides,
    `x-middleware-subrequest`, `Lock-Token` and `If`.
 
 **Consequences.** Observe and warn rules may report detections in compressed
-bodies they did not before. A client that sends an upgrade request with a
-chunked body and waits for a reply before finishing it waits for the bound,
-the end of the body or the idle deadline. Zstandard bodies are still scored
+bodies they did not before. Readings can
+make a part longer, and what passes a check's bound is left out like the rest
+of a long body. Zstandard bodies are still scored
 as sent only. Tests: `TestApplyEdgeRuleWAFInlineBody`,
 `TestSampledWAFBodyDecodes`, `TestDecodeWAFMultipart` (pkg/gateway),
 `TestSampledCheckDecodesBody`, `TestRestrictedHeaders` (pkg/edgewaf).

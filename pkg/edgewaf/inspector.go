@@ -155,7 +155,7 @@ func (i *Inspector) Run(ctx context.Context) {
 
 // Submit implements gateway.WAFInspector.
 func (i *Inspector) Submit(s gateway.WAFSample) {
-	j := job{sample: s, estimateMs: estimateMs(s.ParanoiaLevel, len(s.Body))}
+	j := job{sample: s, estimateMs: estimateMs(s.ParanoiaLevel, s.ScoredBodyBytes())}
 	if !i.admit(s.AppID, j.estimateMs) {
 		i.obs.ObserveWAFInspection(s.AppID, OutcomeSampledOut, 0)
 		return

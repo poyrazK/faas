@@ -50,6 +50,12 @@ func TestRestrictedHeaders(t *testing.T) {
 		want          bool
 	}{
 		{"Content-Encoding", "br", false},
+		{"Content-Encoding", " GZIP , Deflate", false},
+		{"Content-Encoding", "identity, x-gzip", false},
+		// The checks cannot undo these, so the header still counts.
+		{"Content-Encoding", "zstd", true},
+		{"Content-Encoding", "gzip, zstd", true},
+		{"Content-Encoding", "gzip, gzip, gzip", true},
 		{"Content-Range", "bytes 0-10/20", false},
 		{"Expect", "100-continue", false},
 		{"Proxy", "http://e2e.invalid", true},

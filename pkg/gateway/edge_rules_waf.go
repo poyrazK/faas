@@ -319,12 +319,12 @@ type wafInlineBody struct {
 	// rest is the body after buf; total is the admission-like deadline.
 	rest  io.ReadCloser
 	total time.Time
+	// err is what ended an in-path read early.
+	err error
 	// The decoding of buf, made once per request at the largest limit
 	// inspected (decodedLimit; 0 before the first).
-	decoded        []byte
-	decodedLimit   int
-	decodedTrunc   bool
-	decodedChanged bool
+	decoded      wafBodyView
+	decodedLimit int
 }
 
 // wafBodyView is a body as the in-path checks score it.
@@ -425,20 +425,20 @@ func (b *wafInlineBody) inspect(w http.ResponseWriter, r *http.Request, app App,
 		}
 		if ok {
 			start := time.Now()
-			b.decoded, b.decodedTrunc, b.decodedChanged = decodeWAFBody(raw, truncated, r.Header.Get("Content-Encoding"), r.Header.Get("Content-Type"), limit)
+			b.decoded = decodeWAFBody(wafBrotliDecodes, raw, truncated, r.Header.Get("Content-Encoding"), r.Header.Get("Content-Type"), limit)
 			if charge != nil {
 				charge(time.Since(start))
 			}
 		} else {
-			b.decoded, b.decodedTrunc, b.decodedChanged = raw, truncated, false
+			b.decoded = wafBodyView{Body: raw, Truncated: truncated}
 		}
 	}
-	v := wafBodyView{Body: b.decoded, Truncated: b.decodedTrunc}
+	v := b.decoded
 	if len(v.Body) > limit {
 		v.Body, v.Truncated = v.Body[:limit], true
 	}
-	if b.decodedChanged {
-		v.Sent, v.SentTruncated = raw, truncated
+	if len(v.Sent) > limit {
+		v.Sent, v.SentTruncated = v.Sent[:limit], true
 	}
 	return v
 }
@@ -468,11 +468,24 @@ func (b *wafInlineBody) fill(w http.ResponseWriter, r *http.Request, want int) b
 	b.buf = buf[:n]
 	if err != nil && !errors.Is(err, io.EOF) {
 		r.Body = &wafReplayedBody{Reader: io.MultiReader(bytes.NewReader(b.buf), wafErrReader{err}), Closer: b.rest}
-		b.skip = true
+		b.skip, b.err = true, err
 		return false
 	}
 	b.eof = errors.Is(err, io.EOF) || (r.ContentLength >= 0 && int64(n) >= r.ContentLength)
 	r.Body = &wafReplayedBody{Reader: io.MultiReader(bytes.NewReader(b.buf), b.rest), Closer: b.rest}
+	return true
+}
+
+// refuseUpgradeReadError answers an upgrade request whose body failed to
+// read in-path, reporting whether it did. Upload admission answers the error
+// put back for any other request, but passes upgrades on, so the bytes that
+// did arrive would reach the app unscored (ADR-831 amendment 28).
+func (b *wafInlineBody) refuseUpgradeReadError(w http.ResponseWriter, r *http.Request) bool {
+	if b.err == nil || !isUpgradeRequest(r) {
+		return false
+	}
+	_ = b.rest.Close()
+	writeRequestBodyReadError(w, r, b.err, !time.Now().Before(b.total), api.RequestUploadTimeoutForBytes(max(r.ContentLength, 0)))
 	return true
 }
 
