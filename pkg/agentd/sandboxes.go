@@ -584,6 +584,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		CredentialsSealed: claim.CredentialsSealed, CredentialsSet: claim.CredentialsSet,
 		Locale: sandboxLocaleToProto(claim), Device: sandboxDeviceToProto(claim),
 		BrowserCaptureBodies: claim.Browser && claim.CaptureBodies,
+		BrowserPaymentFrames: claim.Browser && claim.PaymentFrames,
 		BrowserDialogs:       sandboxDialogs(claim),
 		BrowserRequestRules:  sandboxRequestRules(claim),
 		Docker:               claim.Docker,

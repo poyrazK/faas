@@ -4234,6 +4234,9 @@ type SandboxRunStart struct {
 	// ADR-20261206083500 §3: the browser keeps bodies in its network
 	// capture.
 	BrowserCaptureBodies bool `protobuf:"varint,34,opt,name=browser_capture_bodies,json=browserCaptureBodies,proto3" json:"browser_capture_bodies,omitempty"`
+	// ADR-20261128180713 §4: the browser's agents may type into payment
+	// providers' frames.
+	BrowserPaymentFrames bool `protobuf:"varint,49,opt,name=browser_payment_frames,json=browserPaymentFrames,proto3" json:"browser_payment_frames,omitempty"`
 	// ADR-20261206152828 §2: how the browser answers its pages' JavaScript
 	// dialogs: accept, dismiss or leave; empty is auto.
 	BrowserDialogs string `protobuf:"bytes,35,opt,name=browser_dialogs,json=browserDialogs,proto3" json:"browser_dialogs,omitempty"`
@@ -4524,6 +4527,13 @@ func (x *SandboxRunStart) GetDevice() *SandboxDevice {
 func (x *SandboxRunStart) GetBrowserCaptureBodies() bool {
 	if x != nil {
 		return x.BrowserCaptureBodies
+	}
+	return false
+}
+
+func (x *SandboxRunStart) GetBrowserPaymentFrames() bool {
+	if x != nil {
+		return x.BrowserPaymentFrames
 	}
 	return false
 }
@@ -13348,7 +13358,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xc8\x0e\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xfe\x0e\n" +
 	"\x0fSandboxRunStart\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1d\n" +
@@ -13389,7 +13399,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x13egress_proxy_sealed\x18\x1f \x01(\fR\x11egressProxySealed\x12<\n" +
 	"\x06locale\x18  \x01(\v2$.onebox.faas.schedd.v1.SandboxLocaleR\x06locale\x12<\n" +
 	"\x06device\x18! \x01(\v2$.onebox.faas.schedd.v1.SandboxDeviceR\x06device\x124\n" +
-	"\x16browser_capture_bodies\x18\" \x01(\bR\x14browserCaptureBodies\x12'\n" +
+	"\x16browser_capture_bodies\x18\" \x01(\bR\x14browserCaptureBodies\x124\n" +
+	"\x16browser_payment_frames\x181 \x01(\bR\x14browserPaymentFrames\x12'\n" +
 	"\x0fbrowser_dialogs\x18# \x01(\tR\x0ebrowserDialogs\x122\n" +
 	"\x15pinned_template_build\x18$ \x01(\bR\x13pinnedTemplateBuild\x12-\n" +
 	"\x12credentials_sealed\x18- \x01(\fR\x11credentialsSealed\x12'\n" +

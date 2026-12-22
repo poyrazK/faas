@@ -234,6 +234,8 @@ type Admission struct {
 	Inputs    json.RawMessage
 	Checkout  *Checkout
 	GitHub    *GitHubTarget
+	// InputUntrusted starts the run tainted (ADR-20261027090016 amendment 5).
+	InputUntrusted bool
 	// Workflow links a run an automation's agent step admitted to its step.
 	Workflow *WorkflowLink
 	// Callback links a run gregale_run admitted to the thread and tool call
@@ -661,7 +663,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	params := sqlc.InsertAgentRunParams{
 		AccountID: a.AccountID, AgentID: agentID, AgentVersion: int32(version.Version), TenantID: optText(a.TenantID),
 		Trigger: a.Trigger, DedupeKey: optText(a.DedupeKey), Prompt: prompt, Inputs: inputs,
-		RamMb: optInt(version.RAMMB), TimeoutSec: int32(version.TimeoutSec),
+		RamMb: optInt(version.RAMMB), TimeoutSec: int32(version.TimeoutSec), InputUntrusted: a.InputUntrusted,
 	}
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)

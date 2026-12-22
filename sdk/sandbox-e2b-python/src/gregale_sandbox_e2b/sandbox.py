@@ -249,6 +249,7 @@ class Sandbox:
         mobile: bool = False,
         user_agent: Optional[str] = None,
         capture_bodies: bool = False,
+        allow_payment_frames: bool = False,
         dialogs: Optional[str] = None,
         request_rules: Optional[List[Dict[str, Any]]] = None,
         block_resource_types: Optional[List[str]] = None,
@@ -291,6 +292,10 @@ class Sandbox:
         if capture_bodies and not browser:
             raise InvalidArgumentException("capture_bodies needs browser=True")
         body["capture_bodies"] = True if capture_bodies else None
+        # ADR-20261128180713 §4: agents may type into payment providers' frames.
+        if allow_payment_frames and not browser:
+            raise InvalidArgumentException("allow_payment_frames needs browser=True")
+        body["allow_payment_frames"] = True if allow_payment_frames else None
         # ADR-20261206152828 §2: how the browser answers pages' JavaScript
         # dialogs; unset is OK on alerts and Cancel on questions. A
         # Playwright script that answers its own dialogs wants "leave".

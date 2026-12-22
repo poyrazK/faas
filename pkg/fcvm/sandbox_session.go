@@ -176,6 +176,9 @@ type SandboxWakeRequest struct {
 	// CaptureBodies keeps bodies in the browser's network capture
 	// (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// PaymentFrames lets the browser's agents type into payment providers'
+	// frames (ADR-20261128180713 §4); its start command carries it.
+	PaymentFrames bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2): accept, dismiss or leave; "" is auto.
 	Dialogs string
@@ -462,10 +465,21 @@ const (
 // which guest-init's /bin/sh -c reads: a guest from before downloads
 // ignores it, where it would refuse an unknown flag.
 func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
-	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxDialogsEnv(req.Dialogs) + sandboxRequestRulesEnv(req.RequestRules) +
+	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxPaymentFramesEnv(req.PaymentFrames) + sandboxDialogsEnv(req.Dialogs) + sandboxRequestRulesEnv(req.RequestRules) +
 		sandboxBrowserStartCommand(req.Plan, req.Locale, req.Device)
 	req.ReadyCmd, req.ReadyTimeout = sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
 	return req
+}
+
+// sandboxPaymentFramesEnv is the environment that lets the browser's agents
+// type into payment providers' frames (ADR-20261128180713 §4), or "" when
+// the session does not allow it. Its act processes ask start for it; a
+// guest from before frames ignores it.
+func sandboxPaymentFramesEnv(allow bool) string {
+	if !allow {
+		return ""
+	}
+	return "GREGALE_BROWSER_PAYMENT_FRAMES=1 "
 }
 
 // sandboxCaptureEnv is the environment that keeps bodies in the browser's

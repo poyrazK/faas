@@ -47,6 +47,7 @@ type ToolStore interface {
 	RenewSandboxToolCallLease(ctx context.Context, id, token string) error
 	SandboxDiskOnlyBooted(ctx context.Context, accountID, sessionID string) (bool, error)
 	PruneSandboxToolCalls(ctx context.Context) error
+	SandboxConcurrencyFull(ctx context.Context, accountID string) (bool, error)
 }
 
 // toolsCapability is the product capability of the sandbox tool routes.

@@ -62,6 +62,11 @@ func TestMetalSandboxBootBreakdownBench(t *testing.T) {
 	wakeMS := map[string][]int64{}
 	guestUpMS := map[string][]int64{}
 	initMS := map[string][]int64{}
+	// Each baseline boot's kernel-log milestones, in guest uptime ms: when
+	// the kernel ran guest-init, each of guest-init's stage marks, and the
+	// workspace filesystem's online resize.
+	stageMS := map[string][]int64{}
+	var stageOrder []string
 	var kernelLog, loopCheck string
 	baseProfile := guestTimerProfile
 	defer func() { guestTimerProfile = baseProfile }()
@@ -101,6 +106,23 @@ func TestMetalSandboxBootBreakdownBench(t *testing.T) {
 					initMS[v.name] = append(initMS[v.name], int64(sec*1000))
 				}
 			}
+			if v.name == "baseline" {
+				out, _ := rootExec(t, m, id, req.SandboxID, `dmesg | sed -n -e 's/^\[ *\([0-9.]*\)\] Run \/sbin\/init.*/\1 run-init/p' -e 's/^\[ *\([0-9.]*\)\] guest-init: stage \([a-z0-9-]*\).*/\1 \2/p' -e 's/^\[ *\([0-9.]*\)\] EXT4-fs (vdb): resizing filesystem from \([0-9]*\) to \([0-9]*\) .*/\1 resize-\2-\3/p' -e 's/^\[ *\([0-9.]*\)\] EXT4-fs (vdb): resized filesystem.*/\1 resized/p'`)
+				for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+					at, name, ok := strings.Cut(line, " ")
+					sec, err := strconv.ParseFloat(at, 64)
+					if !ok || err != nil {
+						continue
+					}
+					if strings.HasPrefix(name, "resize-") {
+						name = "resize-start"
+					}
+					if _, seen := stageMS[name]; !seen {
+						stageOrder = append(stageOrder, name)
+					}
+					stageMS[name] = append(stageMS[name], int64(sec*1000))
+				}
+			}
 			if v.name == "baseline" && kernelLog == "" {
 				kernelLog, _ = rootExec(t, m, id, req.SandboxID, "dmesg | grep -E 'guest-init:|EXT4-fs|Run /sbin/init|Freeing unused kernel image \\(initmem|clk: Disabling|virtio_blk.*blocks|Linux version|vsock'")
 			}
@@ -129,6 +151,10 @@ func TestMetalSandboxBootBreakdownBench(t *testing.T) {
 	t.Logf("cold sandbox start, %d boots per variant, median (min–max) ms:", n)
 	for _, v := range variants {
 		t.Logf("  %-22s WakeSandbox on the host %s | guest uptime when it returned %s | guest uptime at sandbox-ready %s", v.name, col(wakeMS[v.name]), col(guestUpMS[v.name]), col(initMS[v.name]))
+	}
+	t.Logf("baseline boots, guest uptime at each milestone, median (min–max) ms:")
+	for _, name := range stageOrder {
+		t.Logf("  %-22s %s (n=%d)", name, col(stageMS[name]), len(stageMS[name]))
 	}
 	t.Logf("guest kernel log (first baseline boot):\n%s", kernelLog)
 	t.Logf("loop devices with %q:\n%s", extra, loopCheck)

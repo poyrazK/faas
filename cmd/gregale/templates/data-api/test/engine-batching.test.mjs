@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import { once } from 'node:events'
-import { createEngineBatching, engineBatchingSupported, engineBatchingTarget, engineBatchingURL, withoutChannelBinding } from '../engine-batching.mjs'
+import { createEngineBatching, engineBatchingReport, engineBatchingSupported, engineBatchingTarget, engineBatchingURL, withoutChannelBinding } from '../engine-batching.mjs'
 import { runtimeConfig } from '../config.mjs'
 
 // Engine batching (ADR-20261220183129) against a scripted database: which
@@ -91,6 +91,7 @@ test('a read reaches the database as one batch and does not wait for its COMMIT'
   assert.deepEqual(await ask('ROLLBACK'), { types: '12nCZ', status: 'I', tag: 'ROLLBACK' })
   const counts = proxy.counts()
   assert.deepEqual([counts.transactions, counts.heldStatements, counts.backgroundEnds, counts.backgroundEndErrors], [2, 4, 2, 0])
+  assert.deepEqual(engineBatchingReport(counts), { state: 'on', transactions: 2, background_ends: 2, background_end_errors: 0, passed_through: 0 })
 })
 
 test('a write waits for the database to answer its COMMIT', async t => {

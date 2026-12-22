@@ -206,6 +206,7 @@ var adoptionInstanceInventory = map[string]string{
 	"resolvedEgress":           "rebuilt", // surviving nft entries retain their remaining lifetimes
 	"resolvedEgressGeneration": "reset",   // restart invalidates outstanding DNS grants
 	"booting":                  "reset",   // only set on a booting network owner, which is never adopted
+	"memoryPressure":           "reset",   // the guest reports again on its next episode; until then a miss stays liveness_infrastructure
 	"awaitingExit":             "reset",   // only set while a teardown call waits on the guest
 	"egressAllowlistUncertain": "reset",   // adopted guests re-prove their journaled allowlist
 	"egressPortsUncertain":     "reset",   // adopted guests read the surviving port sets

@@ -21413,6 +21413,7 @@
       "browser",
       "browser_capture_bodies",
       "browser_dialogs",
+      "browser_payment_frames",
       "browser_profile_id",
       "browser_profile_mode",
       "browser_request_rules",
@@ -25866,6 +25867,7 @@
       "github_number",
       "github_repository",
       "id",
+      "input_untrusted",
       "inputs",
       "instance_id",
       "lease_expires_at",
@@ -26654,6 +26656,8 @@
       "last_call_at",
       "refused_calls",
       "run_id",
+      "taint_source",
+      "tainted_at",
       "tool_calls"
     ],
     "kind": "operational"
@@ -26679,6 +26683,7 @@
       "created_at",
       "expires_at",
       "id",
+      "reason",
       "released_at",
       "run_id",
       "tool"

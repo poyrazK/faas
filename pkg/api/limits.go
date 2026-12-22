@@ -8231,10 +8231,10 @@ const UpstreamAffinityTTL = 30 * time.Second
 //
 // Plans (deployed/concurrent/RAM MB/GB-h):
 //
-//	Free  1 / 1  / 128  / 5
-//	Hobby 5 / 2  / 256  / 50
-//	Pro   25/ 5  / 512  / 250
-//	Scale 100/20 / 1024 / 1500
+//	Free  1 / 1  / 256  / 20
+//	Hobby 5 / 2  / 512  / 200
+//	Pro   25/ 5  / 1024 / 1000
+//	Scale 100/20 / 2048 / 3000
 var planLimits = map[Plan]Limits{
 	PlanFree: {
 		Plan:                      PlanFree,
