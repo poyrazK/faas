@@ -7880,6 +7880,11 @@ type Querier interface {
 	// A key's month at admission, counted like the plan's caps: every start, and
 	// units as ProductControlUnitsInUse holds them (ADR-20261216185411).
 	ProductCustomerKeyUsage(ctx context.Context, db DBTX, arg ProductCustomerKeyUsageParams) (ProductCustomerKeyUsageRow, error)
+	// What each listed key of a customer started in a month, with the charge and
+	// units the month's billing review counts (ProductBillingLines). It reads
+	// only those keys' receipts (product_control_receipts_customer_key), never
+	// the customer's whole month.
+	ProductCustomerKeyUsageTotals(ctx context.Context, db DBTX, arg ProductCustomerKeyUsageTotalsParams) ([]ProductCustomerKeyUsageTotalsRow, error)
 	ProductCustomerWorkSummary(ctx context.Context, db DBTX, arg ProductCustomerWorkSummaryParams) (ProductCustomerWorkSummaryRow, error)
 	ProductHelpCount(ctx context.Context, db DBTX, arg ProductHelpCountParams) (ProductHelpCountRow, error)
 	ProductHelpGet(ctx context.Context, db DBTX, arg ProductHelpGetParams) (ProductControlHelpRequest, error)
