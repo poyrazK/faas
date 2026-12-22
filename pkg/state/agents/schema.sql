@@ -1605,7 +1605,7 @@ CREATE TABLE usage_minutes (
  PRIMARY KEY (instance_id, minute)
 );
 -- ADR-20261027090019 §3: a run may name an agent context (migration
--- 20261222111616100). Only the columns admission and claims read.
+-- 20261222163518100). Only the columns admission and claims read.
 CREATE TABLE agent_contexts (
  id uuid PRIMARY KEY,
  account_id uuid NOT NULL,

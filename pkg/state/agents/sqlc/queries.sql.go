@@ -12022,6 +12022,93 @@ func (q *Queries) ListSandboxTemplates(ctx context.Context, db DBTX, arg ListSan
 	return items, nil
 }
 
+const listSandboxToolCalls = `-- name: ListSandboxToolCalls :many
+SELECT c.id::text AS id, v.n, c.state, coalesce(g.grantee_kind, '')::text AS grantee_kind,
+  coalesce(g.grantee_label, '')::text AS grantee_label, c.exit_code, coalesce(c.error_code, '')::text AS error_code,
+  coalesce(c.error_message, '')::text AS error_message, c.created_at, c.started_at, c.finished_at, c.price_millicents
+  FROM sandbox_tool_calls c
+  JOIN sandbox_tool_versions v ON v.id=c.version_id
+  LEFT JOIN sandbox_tool_grants g ON g.id=c.grant_id
+ WHERE c.tool_id=$1::text::uuid AND c.account_id=$2::text::uuid
+   AND ($3::text='' OR c.state=$3::text)
+   AND ($4::text='' OR g.grantee_label=$4::text)
+   AND (NOT $5::boolean OR c.grant_id IS NULL)
+   AND ($6::text='' OR (c.created_at, c.id) < (
+     SELECT b.created_at, b.id FROM sandbox_tool_calls b
+      WHERE b.id=NULLIF($6::text, '')::uuid AND b.tool_id=c.tool_id))
+ ORDER BY c.created_at DESC, c.id DESC
+ LIMIT $7::int
+`
+
+type ListSandboxToolCallsParams struct {
+	ToolID    string
+	AccountID string
+	State     string
+	Caller    string
+	Own       bool
+	BeforeID  string
+	MaxRows   int32
+}
+
+type ListSandboxToolCallsRow struct {
+	ID              string
+	N               int32
+	State           string
+	GranteeKind     string
+	GranteeLabel    string
+	ExitCode        pgtype.Int4
+	ErrorCode       string
+	ErrorMessage    string
+	CreatedAt       pgtype.Timestamptz
+	StartedAt       pgtype.Timestamptz
+	FinishedAt      pgtype.Timestamptz
+	PriceMillicents int64
+}
+
+// The owner's history of one tool's calls, newest first, by who made them:
+// the grantee as the owner named it, or the owner itself (no grant).
+// before_id is the last call of the page before.
+func (q *Queries) ListSandboxToolCalls(ctx context.Context, db DBTX, arg ListSandboxToolCallsParams) ([]ListSandboxToolCallsRow, error) {
+	rows, err := db.Query(ctx, listSandboxToolCalls,
+		arg.ToolID,
+		arg.AccountID,
+		arg.State,
+		arg.Caller,
+		arg.Own,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxToolCallsRow{}
+	for rows.Next() {
+		var i ListSandboxToolCallsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.N,
+			&i.State,
+			&i.GranteeKind,
+			&i.GranteeLabel,
+			&i.ExitCode,
+			&i.ErrorCode,
+			&i.ErrorMessage,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.PriceMillicents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxToolGrants = `-- name: ListSandboxToolGrants :many
 SELECT g.id::text AS id, g.tool_id::text AS tool_id, g.account_id::text AS account_id, g.grantee_kind,
   g.grantee_id::text AS grantee_id, g.grantee_label, g.min_version, coalesce(g.max_version, 0)::int AS max_version,
@@ -19048,6 +19135,56 @@ func (q *Queries) SandboxToolCallStateForUpdate(ctx context.Context, db DBTX, id
 	var state string
 	err := row.Scan(&state)
 	return state, err
+}
+
+const sandboxToolCallTotals = `-- name: SandboxToolCallTotals :one
+SELECT count(*)::bigint AS calls, (count(*) FILTER (WHERE c.state='succeeded'))::bigint AS succeeded,
+  (count(*) FILTER (WHERE c.state='failed'))::bigint AS failed,
+  (count(*) FILTER (WHERE c.state IN ('queued','running')))::bigint AS active,
+  coalesce(sum(c.price_millicents) FILTER (WHERE c.state='succeeded'), 0)::bigint AS charged_millicents,
+  coalesce(avg(extract(epoch FROM c.finished_at - c.started_at) * 1000) FILTER (WHERE c.state='succeeded'), 0)::bigint AS average_ms
+  FROM sandbox_tool_calls c
+  LEFT JOIN sandbox_tool_grants g ON g.id=c.grant_id
+ WHERE c.tool_id=$1::text::uuid AND c.account_id=$2::text::uuid
+   AND ($3::text='' OR g.grantee_label=$3::text)
+   AND (NOT $4::boolean OR c.grant_id IS NULL)
+`
+
+type SandboxToolCallTotalsParams struct {
+	ToolID    string
+	AccountID string
+	Caller    string
+	Own       bool
+}
+
+type SandboxToolCallTotalsRow struct {
+	Calls             int64
+	Succeeded         int64
+	Failed            int64
+	Active            int64
+	ChargedMillicents int64
+	AverageMs         int64
+}
+
+// What ListSandboxToolCalls covers in every state, added up. charged is
+// what grantees owe: only succeeded calls cost their price.
+func (q *Queries) SandboxToolCallTotals(ctx context.Context, db DBTX, arg SandboxToolCallTotalsParams) (SandboxToolCallTotalsRow, error) {
+	row := db.QueryRow(ctx, sandboxToolCallTotals,
+		arg.ToolID,
+		arg.AccountID,
+		arg.Caller,
+		arg.Own,
+	)
+	var i SandboxToolCallTotalsRow
+	err := row.Scan(
+		&i.Calls,
+		&i.Succeeded,
+		&i.Failed,
+		&i.Active,
+		&i.ChargedMillicents,
+		&i.AverageMs,
+	)
+	return i, err
 }
 
 const sandboxToolCharges = `-- name: SandboxToolCharges :many
