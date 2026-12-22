@@ -32,9 +32,9 @@ func TestReleaseTaskFailureNamesWhoFailed(t *testing.T) {
 		{name: "result channel closed", status: state.AppTaskFailed, code: "execution_transport_failed",
 			message: "app task result channel closed unexpectedly", wantCode: api.CodeReleaseInfrastructure, wantHint: "platform problem"},
 		{name: "command exited non-zero", status: state.AppTaskFailed, code: "command_failed",
-			message: "command exited unsuccessfully", exitCode: &exitOne, wantCode: api.CodeReleaseCommandFailed, wantHint: "your release command"},
+			message: "command exited unsuccessfully", exitCode: &exitOne, wantCode: api.CodeReleaseCommandFailed, wantHint: "your release command exited"},
 		{name: "command timed out", status: state.AppTaskTimedOut, code: "timeout",
-			message: "app task command timed out", wantCode: api.CodeReleaseCommandFailed, wantHint: "your release command"},
+			message: "app task command timed out", wantCode: api.CodeReleaseCommandFailed, wantHint: "your release command exited"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
