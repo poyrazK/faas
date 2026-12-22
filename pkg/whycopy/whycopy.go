@@ -500,6 +500,13 @@ func Explain(code, detail, hint, why, fix string, v Values) (string, string, str
 	return Fill(hint, v), Fill(why, v), Fill(fix, v)
 }
 
+// IsGeneral reports whether why is the catalog's copy for code, which knows
+// nothing of this failure: the error itself has to be shown beside it.
+func IsGeneral(code, why string) bool {
+	row, ok := catalog[code]
+	return ok && row.Why != "" && why == row.Why
+}
+
 // Lookup returns the catalog row for code (used by tests + the
 // cmd/gregale lint tripwire). Returns (Render{}, false) when the
 // code has no row.

@@ -172,13 +172,16 @@ func TestMarkPrimeFailedRefinesTheWatchdogTimeout(t *testing.T) {
 func TestMarkPrimeFailedNamesTheMissingVariable(t *testing.T) {
 	ctx := context.Background()
 	for name, tc := range map[string]struct {
-		app   state.App
-		scope string
-		kind  state.DeploymentKind
-		want  string
+		app    state.App
+		scope  string
+		kind   state.DeploymentKind
+		grants string
+		want   string
 	}{
 		"environment": {app: state.App{Slug: "shop"}, scope: "staging", want: "gregale env set --app shop --env staging SUPABASE_URL=<value>"},
 		"PR branch":   {app: state.App{Slug: "shop"}, scope: "pr-12", kind: state.DeploymentKindPreview, want: "gregale env set --app shop --env pr-preview SUPABASE_URL=<value>"},
+		"not granted": {app: state.App{Slug: "shop"}, grants: `{"DATABASE_URL":"secret:DATABASE_URL"}`, want: "add `SUPABASE_URL: secret:SUPABASE_URL` to env_secrets"},
+		"alias":       {app: state.App{Slug: "shop"}, grants: `{"SUPABASE_URL":"secret:SUPA_LIVE"}`, want: "gregale env set --app shop SUPA_LIVE=<value>"},
 		"production":  {app: state.App{Slug: "shop"}, want: "gregale env set --app shop SUPABASE_URL=<value>"},
 		"preview":     {app: state.App{Slug: "pr-7-shop", PreviewOfSlug: "shop", PreviewPrNumber: 7}, want: "gregale env set --app shop --env pr-preview SUPABASE_URL=<value>"},
 	} {
@@ -194,7 +197,7 @@ func TestMarkPrimeFailedNamesTheMissingVariable(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: cmp.Or(tc.kind, state.DeploymentKindImage), Scope: tc.scope, ImageDigest: "sha256:env", Status: state.DeploySnapshotting})
+			dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: cmp.Or(tc.kind, state.DeploymentKindImage), Scope: tc.scope, ImageDigest: "sha256:env", Status: state.DeploySnapshotting, OverrideEnvSecrets: []byte(tc.grants)})
 			if err != nil {
 				t.Fatal(err)
 			}

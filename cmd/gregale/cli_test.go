@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/whycopy"
 )
 
 // --- apiBase / tokenPath / saveToken / loadToken ----------------------------
@@ -1292,6 +1293,35 @@ func TestMapFailureProblemIncludesWhyAndFix(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("deploy failure copy = %q, want %q", got, want)
 		}
+	}
+}
+
+// The stores give every coded failure at least the catalog's copy, which
+// knows no status or exit code: the error itself is shown beside it.
+func TestGeneralExplanationKeepsTheError(t *testing.T) {
+	const detail = "sidecar \"db\" image refused: stateful pattern"
+	_, why, _ := whycopy.Explain(api.CodeDeployFailed, detail, "", "", "", whycopy.Values{})
+	dep := api.DeploymentResponse{ID: "d1", Status: "failed", ErrorCode: api.CodeDeployFailed, Error: detail, ErrorWhy: why}
+	for _, stored := range []string{why, ""} {
+		dep.ErrorWhy = stored
+		var out bytes.Buffer
+		old := osStderr
+		osStderr = &out
+		renderDeployFailure(dep)
+		osStderr = old
+		if !strings.Contains(out.String(), detail) {
+			t.Fatalf("deploy output lost the error: %q", out.String())
+		}
+	}
+	dep.ErrorWhy = why
+	var out bytes.Buffer
+	renderInspectFailureOverview(&out, inspectPersistedFailure(&dep, nil))
+	if !strings.Contains(out.String(), detail) {
+		t.Fatalf("inspect lost the error: %q", out.String())
+	}
+	dep.ErrorWhy = "the image runs a database"
+	if got := inspectPersistedFailure(&dep, nil); got.Error != "" || got.Cause != dep.ErrorWhy {
+		t.Fatalf("specific cause = %+v, want it alone", got)
 	}
 }
 

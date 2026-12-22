@@ -26,6 +26,10 @@ type StartupCrash struct {
 	// Preview marks a pull request's deployment, which reads its values from
 	// the production app's pr-preview scope and never from production.
 	Preview bool
+	// Grants is the deployment's env_secrets, each name with the secret it
+	// reads. When it is set the deployment receives no other secret, so
+	// setting an unlisted one changes nothing.
+	Grants map[string]string
 }
 
 // The cause patterns below match one output line. What they capture reaches
@@ -38,9 +42,8 @@ var (
 
 	missingEnvPatterns = []*regexp.Regexp{
 		// "SUPABASE_URL is required in production", "DATABASE_URL is not set",
-		// "SECRET_KEY environment variable must be set",
-		// "DEBUG_MODE not found. Declare it as envvar" (decouple).
-		regexp.MustCompile(envName + `:? (?:(?:environment|env) (?:variable|var) )?(?:must be (?:set|defined|configured|provided|specified)\b|(?:(?:is|was|are|has) )?(?:not (?:been )?(?:set|defined|configured|provided|specified)\b|required\b|missing\b|undefined\b|unset\b)|not found\. Declare it as envvar)`),
+		// "SECRET_KEY environment variable must be set".
+		regexp.MustCompile(envName + `:? (?:(?:environment|env) (?:variable|var) )?(?:must be (?:set|defined|configured|provided|specified)\b|(?:(?:is|was|are|has) )?(?:not (?:been )?(?:set|defined|configured|provided|specified)\b|required\b|missing\b|undefined\b|unset\b))`),
 		// "Missing required environment variable: DATABASE_URL".
 		regexp.MustCompile(`\b(?i:missing|required|undefined|unset)(?: (?i:the|required|env|environment|variable|variables|var|vars|secret|setting))*:? ` + envName),
 		// "Set the DATABASE_URL environment variable", as an instruction: at
@@ -48,18 +51,26 @@ var (
 		regexp.MustCompile(`(?:^|[.:;!?] |\b[Pp]lease )(?i:set|define|provide) (?:the )?` + envName),
 		// "Production requires AUTH_PUBLIC_BASE_URL to be the public origin".
 		regexp.MustCompile(`\b(?:requires|must set|must define|needs) ` + envName),
-		// Python os.environ["DATABASE_URL"].
-		regexp.MustCompile(`^KeyError: '([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)'$`),
 		// A shell's ${UUID:?} and `set -u`.
 		regexp.MustCompile(`: ([A-Z][A-Z0-9_]{2,}): (?:parameter (?:null or )?not set|unbound variable|[A-Z0-9_]+ (?:is )?not set)`),
 	}
+	// decouple's own message, which names a default the app does not have.
+	decouplePattern = regexp.MustCompile(`\b([A-Z][A-Z0-9_]*) not found\. Declare it as envvar`)
+
+	// Python os.environ["DATABASE_URL"]. A dict or a DataFrame column raises
+	// the same line, so the traceback above it has to show os.environ.
+	keyErrorPattern = regexp.MustCompile(`^KeyError: '([A-Z][A-Z0-9_]*)'$`)
+	environRead     = regexp.MustCompile(`\benviron\b|File "(?:<frozen os>|[^"]*/os\.py)"`)
+
 	// A line that reports a variable and carries on is not the cause:
 	// "WEBAPP_URL not set: opening a free https tunnel...".
 	carriedOn = regexp.MustCompile(`(?i)\b(?:warn|warning|default|defaults|defaulting|optional|skipping|disabled|disabling|fallback|falling back|using|opening|ignoring|continuing)\b`)
 
 	// A line that reports a variable is there: "NODE_ENV is set to
-	// production", "set NODE_ENV=production".
-	alreadySet = regexp.MustCompile(`(?i)\b(?:successfully|loaded|found)\b|\b(?:is|was|are) (?:already |now )?set\b|: (?:set|ok|present|yes)\b|_?[A-Z0-9]+=\S|\bset [A-Z0-9_]+ to\b`)
+	// production", "DATABASE_URL: set".
+	alreadySet = regexp.MustCompile(`(?i)\b(?:successfully|loaded|found)\b|\b(?:is|was|are) (?:already |now )?set\b|: (?:set|ok|present|yes)(?:[,;.)]|\s*$)|\bset [A-Z0-9_]+ to\b`)
+	notFound   = regexp.MustCompile(`(?i)\bnot found\b`)
+	assignment = regexp.MustCompile(`\b([A-Z][A-Z0-9_]*)=\S`)
 
 	// A client given no address at all: the variable was read without a
 	// check, so the output has no name to give.
@@ -89,7 +100,9 @@ var (
 
 	// raisedError is a line that states why the process stopped. The search
 	// ends there: an earlier line is about something the app survived.
-	raisedError = regexp.MustCompile(`^(?:Uncaught )?[\w.]*(?:Error|Exception)(?: \[[A-Z_]+\])?: `)
+	// Python prints a library's own exception with its module
+	// ("psycopg2.errors.UndefinedTable: ..."), whatever the class is called.
+	raisedError = regexp.MustCompile(`^(?:Uncaught )?[\w.]*(?:Error|Exception)(?: \[[A-Z_]+\])?: |^(?:[A-Za-z_]\w*\.)+[A-Z]\w*(?:: |$)|^(?:panic|fatal error): |^thread '[^']*' (?:\(\d+\) )?panicked at|^Traceback \(most recent call last\)`)
 )
 
 // StartupCrashCause returns the why and fix for a startup crash whose output
@@ -116,6 +129,9 @@ func StartupCrashCause(c StartupCrash) (why, fix string) {
 		if why, fix := startupLineCause(line, c); why != "" {
 			return why, fix
 		}
+		if m := keyErrorPattern.FindStringSubmatch(line); m != nil && readFromEnviron(lines[:i]) {
+			return missingEnvCause(shortPartName(m[1]), c)
+		}
 		if raisedError.MatchString(line) {
 			break
 		}
@@ -137,14 +153,7 @@ func startupLineCause(line string, c StartupCrash) (why, fix string) {
 			"• find the variable your code passes to that client, and set it: " + c.setEnvCommand("<NAME>") + "\n• see which names are set: " + c.listEnvCommand() + "\n• deploy again"
 	}
 	if name := missingEnvName(line); name != "" {
-		where := "on this app"
-		if c.Preview {
-			where = "for previews, which never get production's values"
-		} else if c.Scope != "" && c.Scope != api.DefaultEnvScope {
-			where = "in its " + c.Scope + " environment"
-		}
-		return fmt.Sprintf("your app stopped because it requires %s, and no usable value is set %s", name, where),
-			fmt.Sprintf("• set it, then deploy again: %s\n• startup stops at the first missing name, so check the others your app requires too: %s", c.setEnvCommand(name), c.listEnvCommand())
+		return missingEnvCause(name, c)
 	}
 	for _, pattern := range permissionPatterns {
 		if m := pattern.FindStringSubmatch(line); m != nil {
@@ -163,17 +172,75 @@ func startupLineCause(line string, c StartupCrash) (why, fix string) {
 	return "", ""
 }
 
+// missingEnvCause explains a crash on the unset variable name.
+func missingEnvCause(name string, c StartupCrash) (why, fix string) {
+	secret, granted := c.Grants[name]
+	if len(c.Grants) > 0 && !granted {
+		return fmt.Sprintf("your app stopped because it requires %s, and this deployment's env_secrets does not list it: a deployment with env_secrets receives only the secrets it lists", name),
+			fmt.Sprintf("• add `%s: %s%s` to env_secrets, then deploy again\n• if the app has no secret by that name yet, set it first: %s", name, api.SecretRefPrefix, name, c.setEnvCommand(name))
+	}
+	if secret == "" {
+		secret = name
+	}
+	where := "on this app"
+	if c.Preview {
+		where = "for previews, which never get production's values"
+	} else if c.Scope != "" && c.Scope != api.DefaultEnvScope {
+		where = "in its " + c.Scope + " environment"
+	}
+	if secret != name {
+		where += fmt.Sprintf(" (env_secrets reads it from %s)", secret)
+	}
+	return fmt.Sprintf("your app stopped because it requires %s, and no usable value is set %s", name, where),
+		fmt.Sprintf("• set it, then deploy again: %s\n• startup stops at the first missing name, so check the others your app requires too: %s", c.setEnvCommand(secret), c.listEnvCommand())
+}
+
+// readFromEnviron reports whether the traceback that ends after lines read
+// os.environ.
+func readFromEnviron(lines []string) bool {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if environRead.MatchString(lines[i]) {
+			return true
+		}
+		if strings.Contains(lines[i], "Traceback (most recent call last)") {
+			return false
+		}
+	}
+	return false
+}
+
 // missingEnvName returns the variable line says is not set, or "".
 func missingEnvName(line string) string {
-	if carriedOn.MatchString(line) || alreadySet.MatchString(line) {
+	if m := decouplePattern.FindStringSubmatch(line); m != nil {
+		return shortPartName(m[1])
+	}
+	if carriedOn.MatchString(line) || alreadySet.MatchString(notFound.ReplaceAllString(line, "")) {
 		return ""
 	}
 	for _, pattern := range missingEnvPatterns {
-		if m := pattern.FindStringSubmatch(line); m != nil && !strings.HasPrefix(m[1], "ERR_") {
-			return shortPartName(m[1])
+		m := pattern.FindStringSubmatchIndex(line)
+		if m == nil {
+			continue
 		}
+		name := line[m[2]:m[3]]
+		if strings.HasPrefix(name, "ERR_") || strings.HasPrefix(line[m[1]:], "=") || assignsAnother(line, name) {
+			continue
+		}
+		return shortPartName(name)
 	}
 	return ""
+}
+
+// assignsAnother reports whether line gives a value to a variable other than
+// name: a line that lists settings is not the one that stopped the app. An
+// example value for name itself is part of an instruction.
+func assignsAnother(line, name string) bool {
+	for _, m := range assignment.FindAllStringSubmatch(line, -1) {
+		if m[1] != name {
+			return true
+		}
+	}
+	return false
 }
 
 func (c StartupCrash) setEnvCommand(name string) string {

@@ -564,7 +564,7 @@ func TestIsBackendErrorSeparatesTheStoreFromTheArtifact(t *testing.T) {
 	if !IsBackendError(fmt.Errorf("rootfs: publish: %w", err)) {
 		t.Fatalf("a refused part is not a backend error: %v", err)
 	}
-	reset := &s3Body{io.NopCloser(iotest.ErrReader(errors.New("read tcp 10.0.0.1: connection reset by peer")))}
+	reset := &storeBody{io.NopCloser(iotest.ErrReader(errors.New("read tcp 10.0.0.1: connection reset by peer")))}
 	if _, err := io.ReadAll(reset); !IsBackendError(fmt.Errorf("stage: %w", err)) {
 		t.Fatalf("a download that broke off is not a backend error: %v", err)
 	}

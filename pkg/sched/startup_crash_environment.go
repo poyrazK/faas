@@ -2,6 +2,7 @@
 package sched
 
 import (
+	"context"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -22,4 +23,26 @@ func startupCrashEnvironment(app state.App, dep state.Deployment) (slug, scope s
 		return "", api.PreviewEnvScope, true
 	}
 	return "", dep.Scope, false
+}
+
+// startupCrashGrants maps each variable dep's env_secrets lists to the secret
+// it reads, with the environment's own references applied. Nil means dep
+// receives every secret of its app, or that its grants could not be read.
+func (e *Engine) startupCrashGrants(ctx context.Context, app state.App, dep state.Deployment) map[string]string {
+	refs, err := envSecretsFromDep(dep)
+	if err != nil || len(refs) == 0 {
+		return nil
+	}
+	if reader, ok := e.store.(state.AppEnvironmentSecretIntentReader); ok {
+		intent, err := reader.AppEnvironmentSecretIntent(ctx, app.AccountID, app.ID, normalizedDeploymentScope(dep.Scope))
+		if err != nil {
+			return nil
+		}
+		refs = intent.EffectiveReferences(refs)
+	}
+	grants := make(map[string]string, len(refs))
+	for name, ref := range refs {
+		grants[name] = strings.TrimPrefix(ref, api.SecretRefPrefix)
+	}
+	return grants
 }

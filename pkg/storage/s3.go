@@ -24,6 +24,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
+	"google.golang.org/api/googleapi"
 )
 
 const (
@@ -244,7 +245,7 @@ func (b *S3StorageBackend) Get(ctx context.Context, key string) (io.ReadCloser, 
 	if err != nil {
 		return nil, fmt.Errorf("storage: s3 get %q: %w", key, err)
 	}
-	body, err := decodeRemoteArtifact("s3", key, &s3Body{artifact.body}, artifact.metadata)
+	body, err := decodeRemoteArtifact("s3", key, &storeBody{artifact.body}, artifact.metadata)
 	if err != nil {
 		return nil, &backendError{err}
 	}
@@ -392,21 +393,25 @@ func IsBackendError(err error) bool {
 	if errors.As(err, &backend) {
 		return true
 	}
+	var google *googleapi.Error
+	if errors.As(err, &google) {
+		return true
+	}
 	var operation *smithy.OperationError
 	return errors.As(err, &operation) && operation.Service() == s3.ServiceID
 }
 
-// backendError marks a failure of an object's download after the request
-// succeeded, which carries no SDK operation.
+// backendError marks a store failure that carries no SDK operation: a
+// download that broke after the request succeeded, or a granted request.
 type backendError struct{ err error }
 
 func (e *backendError) Error() string { return e.err.Error() }
 func (e *backendError) Unwrap() error { return e.err }
 
-// s3Body marks errors from reading a downloaded object as the store's.
-type s3Body struct{ io.ReadCloser }
+// storeBody marks errors from reading a downloaded object as the store's.
+type storeBody struct{ io.ReadCloser }
 
-func (b *s3Body) Read(p []byte) (int, error) {
+func (b *storeBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if err != nil && !errors.Is(err, io.EOF) {
 		err = &backendError{err}

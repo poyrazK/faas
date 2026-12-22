@@ -9585,7 +9585,11 @@ func renderDeployFailure(d api.DeploymentResponse) int {
 			// detail" but never showed it; on prod the real cause
 			// ("Error: X is not set", nginx's [emerg] line) was only
 			// reachable through a second command (H10-21).
-			if excerpt := startupCrashExcerpt(d.Error); len(excerpt) > 0 {
+			excerpt := startupCrashExcerpt(d.Error)
+			if len(excerpt) == 0 && whycopy.IsGeneral(d.ErrorCode, problem.Why) {
+				_, _ = fmt.Fprintf(osStderr, "  error: %s\n", firstInspectFailureText(d.Error))
+			}
+			if len(excerpt) > 0 {
 				_, _ = fmt.Fprintln(osStderr, "  last output from your app:")
 				for _, line := range excerpt {
 					_, _ = fmt.Fprintf(osStderr, "    %s\n", line)

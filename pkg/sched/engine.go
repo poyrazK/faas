@@ -7705,6 +7705,9 @@ func (e *Engine) markPrimeFailed(ctx context.Context, deploymentID string, cause
 	if app, appErr := e.store.AppByID(markCtx, dep.AppID); appErr == nil {
 		values.App = app.Slug
 		crash.App, crash.Scope, crash.Preview = startupCrashEnvironment(app, dep)
+		if code == api.CodeAppStartupCrash {
+			crash.Grants = e.startupCrashGrants(markCtx, app, dep)
+		}
 	}
 	if code == api.CodeAppStartupCrash {
 		observed = crash
