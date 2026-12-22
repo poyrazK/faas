@@ -15,6 +15,10 @@ import type { SecretRuntimeReloadObservation } from './SecretRuntimeReloadObserv
  */
 export type ScopedAppSecretResponse = {
   value_changed_at?: string;
+  /**
+   * Source of the provider sync that owns this key in this scope, such as doppler:shop/prd. Absent for a key set by hand.
+   */
+  synced_by?: string;
   scope: string;
   key: string;
   /**
