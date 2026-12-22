@@ -8,12 +8,12 @@ import type { SecretSyncTarget } from './SecretSyncTarget.js';
  */
 export type CreateSecretSyncRequest = {
   /**
-   * doppler:<project>/<config>
+   * doppler:<project>/<config> or op://<vault>/<item>
    */
   source: string;
   target: SecretSyncTarget;
   /**
-   * A Doppler service token for that config. Sealed at once and never returned.
+   * A Doppler service token for that config, or a 1Password service account token that reads only that vault. Sealed at once and never returned.
    */
   token: string;
   /**

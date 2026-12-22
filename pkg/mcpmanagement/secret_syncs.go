@@ -24,7 +24,7 @@ type secretSyncArgs struct {
 }
 
 func registerSecretSyncTools(s *mcp.Server, m *management) {
-	register(s, m, "gregale_list_secret_syncs", "List the provider syncs (such as doppler:<project>/<config>) that keep the selected app's sealed secrets in step: status, last run, error code and key names. Never returns a value or token.", m.listSecretSyncs)
+	register(s, m, "gregale_list_secret_syncs", "List the provider syncs (doppler:<project>/<config> or op://<vault>/<item>) that keep the selected app's sealed secrets in step: status, last run, error code and key names. Never returns a value or token.", m.listSecretSyncs)
 	register(s, m, "gregale_get_secret_sync", "Read one provider sync of the selected app: status, owned key names, the last run's changed keys and error code. Never returns a value or token.", m.getSecretSync)
 	if m.opts.AllowWrites && m.hasCapability(api.ScopeSecretsWrite) {
 		registerTool(s, m, "gregale_run_secret_sync", "Run one provider sync of the selected app now and return what changed (key names only). A run that would remove most of the sync's keys stays paused: only a person can apply it with `gregale env sync run <id> --confirm-removals`.", false, m.runSecretSync)
@@ -35,7 +35,7 @@ func (m *management) listSecretSyncs(ctx context.Context, a secretSyncListArgs) 
 	if a.App == "" {
 		return nil, invalid("invalid_argument", "app is required")
 	}
-	out, err := m.client.ListSecretSyncs(ctx)
+	out, err := m.client.ListSecretSyncs(ctx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func (m *management) runSecretSync(ctx context.Context, a secretSyncArgs) (any, 
 	if _, err := m.secretSyncOfApp(ctx, a); err != nil {
 		return nil, err
 	}
-	return m.client.RunSecretSync(ctx, a.SyncID, api.RunSecretSyncRequest{})
+	return m.client.RunSecretSync(ctx, "", a.SyncID, api.RunSecretSyncRequest{})
 }
 
 // secretSyncOfApp reads a sync and refuses one that writes to another app,
@@ -69,7 +69,7 @@ func (m *management) secretSyncOfApp(ctx context.Context, a secretSyncArgs) (api
 	if a.App == "" || a.SyncID == "" {
 		return api.SecretSyncResponse{}, invalid("invalid_argument", "app and sync_id are required")
 	}
-	out, err := m.client.GetSecretSync(ctx, a.SyncID)
+	out, err := m.client.GetSecretSync(ctx, "", a.SyncID)
 	if err != nil {
 		return api.SecretSyncResponse{}, err
 	}
