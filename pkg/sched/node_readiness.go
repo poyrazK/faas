@@ -27,8 +27,11 @@ type BaseGenerationReadiness struct {
 
 // evaluateNodeReadiness decides a probed node's readiness. ping is the
 // successful probe's outcome; nil means the node did not answer. Lifecycle
-// wins over everything this schedd proved.
+// wins over everything this schedd proved. The stored readiness is the last
+// verdict and has no say: EffectiveReadiness falls back to it, so a node that
+// once read draining or unavailable would read so for good.
 func evaluateNodeReadiness(n state.ComputeNode, ping *PingOutcome) (state.NodeReadiness, string) {
+	n.Readiness = ""
 	lifecycleReadiness := n.EffectiveReadiness()
 	switch {
 	case lifecycleReadiness == state.NodeReadinessDraining:
