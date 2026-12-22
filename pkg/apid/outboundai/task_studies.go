@@ -31,6 +31,15 @@ func (s *Service) taskApp(w http.ResponseWriter, r *http.Request, a state.Accoun
 	}
 	return s.Host.LoadApp(w, r, a, r.PathValue("slug"))
 }
+
+func writeRefusal(w http.ResponseWriter, refusal *aitasks.Refusal) {
+	p := api.NewProblem(http.StatusConflict, api.CodeConflict, http.StatusText(http.StatusConflict), refusal.Reason)
+	if refusal.Limit > 0 {
+		p = p.WithLimit(int64(refusal.Limit), int64(refusal.Observed))
+	}
+	api.WriteProblem(w, p)
+}
+
 func writeTask(w http.ResponseWriter, status int, body any, err error) {
 	var refusal *aitasks.Refusal
 	switch {
@@ -46,11 +55,7 @@ func writeTask(w http.ResponseWriter, status int, body any, err error) {
 		errors.Is(err, agentcheck.ErrPrompt), errors.Is(err, agentcheck.ErrRoutes), errors.Is(err, agentcheck.ErrScope):
 		problem(w, 409, api.CodeConflict, err.Error())
 	case errors.As(err, &refusal):
-		p := api.NewProblem(http.StatusConflict, api.CodeConflict, http.StatusText(http.StatusConflict), refusal.Reason)
-		if refusal.Limit > 0 {
-			p = p.WithLimit(int64(refusal.Limit), int64(refusal.Observed))
-		}
-		api.WriteProblem(w, p)
+		writeRefusal(w, refusal)
 	case errors.Is(err, aitasks.ErrConflict):
 		problem(w, 409, api.CodeConflict, "A study limit or route revision changed, or this task or event has already been used.")
 	case errors.Is(err, aitasks.ErrNotFound):
