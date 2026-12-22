@@ -11,5 +11,10 @@ faas_sandbox_docker: true
 # (registry_credentials), brokered like sandbox credentials. Turn on only
 # after every vmmd and guest-init carries docker_auths (rc.417 or later);
 # needs faas_sandbox_docker and faas_sandbox_credentials. Off,
-# registry_credentials is sandbox_unsupported.
+# registry_credentials is sandbox_unsupported. Two more things must hold or
+# a create still fails: apid's sandbox-credentials leaf
+# (faas_sandbox_group_credentials_enabled, sandbox_sessions.yml), else
+# sandbox_unsupported; and secretd's build seal domain identity
+# (seal-domains-rollout.md stage 6), else 400 "secretd cannot seal sandbox
+# registry credentials". Production has no build domain yet (2026-12-22).
 faas_sandbox_docker_registry_credentials: true

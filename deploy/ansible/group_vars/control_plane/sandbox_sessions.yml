@@ -69,6 +69,12 @@ faas_sandbox_browser_request_rules: true
 # agent-run node's vmmd has it. Secret-group values stay off until
 # faas_sandbox_group_credentials_enabled gives apid its secretd leaf.
 faas_sandbox_credentials: true
+# apid's sandbox-credentials leaf to secretd (54-faas-sandbox-credentials.conf):
+# secret-group values as session credentials, and the seals behind a Docker
+# session's registry credentials (ADR-20261207161113 §12). On by hand on
+# bhs-1 since 2026-12-22 (owner decision); this keeps the drop-in across
+# converges.
+faas_sandbox_group_credentials_enabled: true
 # ADR-20261206154100 (Rollout): multi-step sandbox jobs, saved definitions and
 # structured outputs (FAAS_SANDBOX_JOB_STEPS), and concurrency groups that wait
 # for their turn (FAAS_SANDBOX_JOB_QUEUE, rendered only with steps). #8981
