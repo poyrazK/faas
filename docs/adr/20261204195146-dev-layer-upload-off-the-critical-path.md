@@ -132,3 +132,16 @@ are live.
 - **Smaller uploads (block deltas between layers).** Each layer is a fresh
   mkfs, so a dependency change likely moves blocks throughout the image;
   not pursued without a measurement.
+
+## Amendment 1 (2026-12-22): app tasks run on the schedd that owns the app
+
+§1 relies on the owner's schedd verifying a pending layer. App tasks did not
+follow it: the control plane's schedd has no owner node, so it claimed any
+app's task and verified the layer from the shared store, which did not have it
+yet. On 2026-12-22, 7 of 14 developer deploys with a release command failed
+with `release_infrastructure` this way; compute nodes' own schedds failed none.
+
+A schedd now claims app tasks only for the apps it owns (`Engine.ClaimNodeID`,
+the scope wakes and primes already use), and refuses one whose owner changed
+after the claim. A schedd that is not on the pending node waits for the upload,
+also when it has no owner node.
