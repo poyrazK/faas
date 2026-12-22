@@ -663,8 +663,7 @@ from an earlier `--env-file` run: remove it with
 `--postgres-from orders` (or `dev.postgres_from`) starts the developer database
 as a copy of the managed database `orders` instead of an empty one, with its
 schema and rows. It implies `--postgres`, and the bindings, seed and cleanup
-work the same. This is a preview capability
-([ADR-20261222125255](adr/20261222125255-dev-session-database-copies.md)).
+work the same. This is a preview capability.
 
 The database's own setting decides whether it may be copied, and how, the same
 setting [PR preview databases](preview-databases.md) use:

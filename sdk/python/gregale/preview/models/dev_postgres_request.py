@@ -17,11 +17,11 @@ class DevPostgresRequest:
     """Opts the developer environment into an isolated managed PostgreSQL database."""
 
     region: str | Unset = UNSET
-    """Optional placement region; omitted uses the platform default. Refused with source_database_id, because a copy
-    lives in its source's region."""
+    """Optional placement region; omitted uses the platform default. Refused with source_database_id, because a
+    copy lives in its source's region."""
     source_database_id: UUID | Unset = UNSET
-    """Starts the developer database as a copy of this managed PostgreSQL database, whose previews setting must be copy
-    or masked. The copy is taken once and is purged with the environment."""
+    """Starts the developer database as a copy of this managed PostgreSQL database, whose previews setting must be
+    copy or masked. The copy is taken once and is purged with the environment."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

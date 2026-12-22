@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 )
 
 // copyingProvider restores a database to a point in time and reports each
@@ -229,6 +230,8 @@ func TestDevPostgresCopyNeedsItsCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { (*f.e.S()).WithCapabilityGate(nil) })
+	// Developer environments are a preview themselves: release those only.
+	(*f.e.S()).SeedPlatformFlag(capabilityFlag(t, "developer-environments"), platformflags.FromAccountList(true, false, []string{(*f.e.Acct()).ID}))
 	if kept := f.upsert(t, "shop", request).Postgres; kept == nil || kept.DatabaseID != made.DatabaseID {
 		t.Fatalf("renewal with the capability off = %+v", kept)
 	}
