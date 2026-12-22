@@ -316,6 +316,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerInspection(s, m)
 	registerRequestDiagnostics(s, m)
 	registerPerformanceDiagnostics(s, m)
+	registerIssues(s, m)
 	registerResidencyDiagnostics(s, m)
 	registerReleases(s, m)
 	registerApplicationResponse(s, m)
