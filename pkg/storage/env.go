@@ -94,11 +94,11 @@ import (
 //	                                rootfs images and snapshot memory in the
 //	                                extent encoding (ADR-1135). Readers always
 //	                                accept it; enable after every node reads it.
-//	FAAS_STORAGE_DRIVE_DELTA      cache — "1" uploads snapshot drives as
+//	FAAS_STORAGE_DRIVE_DELTA      cache — uploads snapshot drives as
 //	                                deltas against their app layer
-//	                                (ADR-20261115213230). Every cache decodes
-//	                                deltas; enable only after every node runs
-//	                                a release that does. Default off.
+//	                                (ADR-20261115213230 amendment 2). Default
+//	                                on; "0" uploads whole drives. Every cache
+//	                                decodes deltas either way.
 //	FAAS_REQUIRE_SHARED_ARTIFACTS  when "1"/"true", require a remote backend
 //	                                with FAAS_STORAGE_LOCAL_PREFIXES=none.
 //	                                This is the production split-node gate:
@@ -222,6 +222,10 @@ func wrapWithCache(parent StorageBackend, kind string) (StorageBackend, error) {
 	cache.SetMinFreeBytes(minFree)
 	ownerMinFree := OwnerMinFreeBytes(fsTotal, minFree)
 	cache.SetOwnerMinFreeBytes(ownerMinFree)
+	// Deltas are on unless the env turns them off: every release since
+	// ADR-20261115213230 decodes them, and a whole drive per capture ran
+	// 512 MB parks past schedd's budget (amendment 2).
+	cache.SetDriveDeltas(true)
 	if raw := strings.TrimSpace(os.Getenv("FAAS_STORAGE_DRIVE_DELTA")); raw != "" {
 		on, err := strconv.ParseBool(raw)
 		if err != nil {
