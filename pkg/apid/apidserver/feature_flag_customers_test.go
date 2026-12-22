@@ -73,6 +73,24 @@ func TestFeatureFlagCustomerRefsAndTenantPlans(t *testing.T) {
 		t.Fatalf("inspect by ref: %d %s", res.Code, res.Body.String())
 	}
 
+	// inspect knows the customer's plan and cohorts, as the gateway stamps
+	// them, and a supplied attribute wins (amendment 1).
+	inspect := func(key string, attrs map[string]string) flags.Decision {
+		t.Helper()
+		res := e.Do(t, http.MethodPost, path+"/"+key+"/inspect", apidserver.InspectFeatureFlagRequest{CustomerID: acme.ID, Attributes: attrs}, nil)
+		var d flags.Decision
+		if err := json.Unmarshal(res.Body.Bytes(), &d); res.Code != http.StatusOK || err != nil {
+			t.Fatalf("inspect %s: %d %s", key, res.Code, res.Body.String())
+		}
+		return d
+	}
+	if d := inspect("plan-tools", nil); d.RuleID != "paid" { // the rule names "-", no plan
+		t.Fatalf("inspect without a plan: %+v", d)
+	}
+	if d := inspect("plan-tools", map[string]string{flags.AttributeTenantPlan: "other"}); d.Reason != "default" {
+		t.Fatalf("a supplied plan must win: %+v", d)
+	}
+
 	// Request evidence and outcomes take ref: too; an unknown one is a 404
 	// before any telemetry is read.
 	for _, sub := range []string{"/export/requests", "/export/outcomes"} {
