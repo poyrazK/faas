@@ -65,7 +65,7 @@ func TestEnvironmentBranchFreePlan(t *testing.T) {
 		t.Fatalf("pull request branch = %+v, %v; want a plain app preview", out, err)
 	}
 	// A permanent environment has its own concurrency and no count limit.
-	refused(t, "", api.CreateProjectEnvironmentRequest{Slug: "staging"}, http.StatusForbidden, api.CodePlanFeatureGated)
+	refused(t, "", api.CreateProjectEnvironmentRequest{Slug: "staging"}, http.StatusPaymentRequired, api.CodePlanFeatureGated)
 
 	day := int64(24 * time.Hour / time.Second)
 	problem := refused(t, "/production/branches", api.CreateProjectEnvironmentBranchRequest{Slug: "try", TTL: "48h"}, http.StatusConflict, api.CodeEnvironmentBranchLifetime)

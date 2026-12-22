@@ -1218,11 +1218,13 @@ HTTP 409 Conflict · Environment branch lifetime exceeded
 
 Reset the branch (`gregale environment branch <project> <branch> --reset`) to start a new lifetime.
 
-See [Environment branches](environment-branches.md#status-extend-and-reset).
+See [Environment branches](environment-branches.md#plans-and-limits).
 
 ### `environment_branch_managed_data_unsupported`
 
 HTTP 409 Conflict · Environment branch cannot copy the parent's managed data
+
+See [Environment branches](environment-branches.md#plans-and-limits).
 
 ### `environment_branch_not_simulated`
 
@@ -3196,7 +3198,7 @@ See [Plans and pricing](plans.md).
 
 ### `plan_cron_quota`
 
-HTTP 403 Forbidden · Cron limit reached; Cron over plan limit
+HTTP 403 Forbidden · Cron limit reached; Cron over plan limit; Environment branch exceeds the cron limit
 
 See [Crons](crons.md).
 

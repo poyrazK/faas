@@ -225,7 +225,7 @@ request.
   copies them paused, and they count against the plan's cron limit.
 - A branch cannot be protected, because it is always deleted at its expiry.
 - The Free plan adds environments only as branches: creating a permanent one
-  with `gregale environment create` is refused (`403 plan_feature_gated`).
+  with `gregale environment create` is refused (`402 plan_feature_gated`).
 
 - A database copy needs point-in-time restore on the parent's database. A
   branch that lives 7 days or less puts its copies in the plan's

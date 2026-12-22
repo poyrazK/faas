@@ -321,7 +321,7 @@ func ErrPlanEnvironmentBranchData(l Limits, parent string) *Problem {
 // ErrPlanProjectEnvironments refuses a new project environment that is not a
 // branch on a plan without them.
 func ErrPlanProjectEnvironments(l Limits) *Problem {
-	return NewProblem(http.StatusForbidden, CodePlanFeatureGated, "Project environments are not included",
+	return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated, "Project environments are not included",
 		fmt.Sprintf("the %s plan can branch an environment but not add a permanent one; use `gregale environment branch`, or upgrade", l.Plan)).
 		WithDocs("https://gregale.dev/docs/environment-branches#plans-and-limits")
 }
