@@ -31,6 +31,7 @@ type fakeSandboxToolsAPI struct {
 	callReads int
 	callFails bool
 	grants    []api.GrantSandboxToolRequest
+	history   string
 	prices    []api.SetSandboxToolPriceRequest
 }
 
@@ -79,6 +80,12 @@ func (f *fakeSandboxToolsAPI) serve(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(api.SandboxToolGrant{ID: "grant-1", Tool: "analyze-report",
 				Grantee: api.SandboxToolGrantee{Kind: api.SandboxToolGranteeAccount, Label: req.Grantee}, MinVersion: 1,
 				CallsPerDay: req.CallsPerDay})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/sandbox-tools/analyze-report/calls":
+			f.history = r.URL.RawQuery
+			_ = json.NewEncoder(w).Encode(api.ListSandboxToolCallsResponse{NextCursor: "call-9", Calls: []api.SandboxToolCallSummary{{ID: "call-9",
+				Version: 2, State: api.SandboxToolCallFailed, Caller: api.SandboxToolGrantee{Kind: api.SandboxToolGranteeAccount, Label: "b@example.com"},
+				Error: &api.SandboxToolError{Code: api.SandboxToolCallErrTool}}},
+				Totals: &api.SandboxToolCallTotals{Calls: 3, Failed: 1, RetentionDays: 7}})
 		case r.Method == http.MethodPut && r.URL.Path == "/v1/sandbox-tools/analyze-report/price":
 			var req api.SetSandboxToolPriceRequest
 			_ = json.NewDecoder(r.Body).Decode(&req)
@@ -258,5 +265,25 @@ func TestSandboxToolPriceSendsDollarsAsMillicents(t *testing.T) {
 	}
 	if len(f.prices) != 1 {
 		t.Fatalf("refused prices were sent: %+v", f.prices)
+	}
+}
+
+// adr: 20261218142233 amendment 3
+func TestSandboxToolHistory(t *testing.T) {
+	f := &fakeSandboxToolsAPI{}
+	f.serve(t)
+	stdout, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"sandbox", "tool", "history", "analyze-report", "--caller", "b@example.com", "--state", "failed", "--limit", "1"})
+	restore()
+	if code != 0 || f.history != "caller=b%40example.com&limit=1&state=failed" {
+		t.Fatalf("history = %d for %q", code, f.history)
+	}
+	for _, want := range []string{"3 calls", "1 failed", "call-9", "b@example.com", "tool_error", "--cursor call-9"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("history does not show %q:\n%s", want, stdout)
+		}
+	}
+	if code := main.Run([]string{"sandbox", "tool", "history"}); code != 1 {
+		t.Errorf("history without a tool = %d", code)
 	}
 }

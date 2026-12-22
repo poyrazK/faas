@@ -19,6 +19,12 @@ faas_sandbox_egress_address_rules: true
 faas_sandbox_egress_ipv6: true
 # ADR-20261210094342: change a live session's network (metal PASS 2026-12-10).
 faas_sandbox_network_update: true
+# ADR-20261220090000: network.static_egress "shared" (paid plans), sessions
+# that leave from the published sandbox egress pool. schedd and agentd must
+# carry the field (#9060, first in rc.416). The pool is empty until an operator
+# adds its addresses (docs/runbooks/SandboxSessionsSwitchOn.md). Dedicated
+# addresses (FAAS_SANDBOX_DEDICATED_EGRESS) stay off and are not rendered.
+faas_sandbox_static_egress: true
 # ADR-20261209094558: reusable checkpoints and named volumes. Off until the
 # switch-on runbook (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md).
 faas_sandbox_checkpoints: false
@@ -63,6 +69,13 @@ faas_sandbox_browser_request_rules: true
 # agent-run node's vmmd has it. Secret-group values stay off until
 # faas_sandbox_group_credentials_enabled gives apid its secretd leaf.
 faas_sandbox_credentials: true
+# apid's sandbox-credentials leaf to secretd (54-faas-sandbox-credentials.conf):
+# secret-group values as session credentials, and the seals behind a Docker
+# session's registry credentials (ADR-20261207161113 §12). On by hand on
+# bhs-1 since 2026-12-22 (owner decision); this keeps the drop-in across
+# converges. Production only: elsewhere secretd may hold no fleet recipient,
+# and apid would stop answering sandbox_unsupported for group values.
+faas_sandbox_group_credentials_enabled: "{{ faas_environment == 'production' }}"
 # ADR-20261206154100 (Rollout): multi-step sandbox jobs, saved definitions and
 # structured outputs (FAAS_SANDBOX_JOB_STEPS), and concurrency groups that wait
 # for their turn (FAAS_SANDBOX_JOB_QUEUE, rendered only with steps). #8981

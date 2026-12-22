@@ -132,6 +132,40 @@ func TestOperatorHTTPErrorExplainsStepUp(t *testing.T) {
 	}
 }
 
+// The platform flag list passed 1 MiB; a reply cut at the read limit must
+// neither fail as bad JSON nor go unnoticed.
+func TestOperatorHTTPReadsLargeReplies(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		size    int
+		wantErr string
+	}{
+		{"past 1 MiB", 3 << 20, ""},
+		{"past the limit", operatorResponseMaxBytes, "larger than 16 MiB"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				writeTestJSON(w, http.StatusOK, map[string]string{"value": strings.Repeat("x", tc.size)})
+			}))
+			defer server.Close()
+			sess := operatorSession{BaseURL: server.URL, Cookie: "opaque-session"}
+			var got struct {
+				Value string `json:"value"`
+			}
+			err := newOperatorHTTPClient(&sess).doJSON(t.Context(), http.MethodGet, "/v1/admin/flags", nil, &got, false, nil)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || len(got.Value) != tc.size {
+				t.Fatalf("read %d bytes, error %v; want %d", len(got.Value), err, tc.size)
+			}
+		})
+	}
+}
+
 // A new operator's session is mfa_pending but the account has no confirmed
 // authenticator: /verify answers 409 mfa_required, and the CLI must send them
 // to browser setup instead of echoing the raw problem.
