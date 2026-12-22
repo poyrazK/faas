@@ -1605,7 +1605,7 @@ CREATE TABLE usage_minutes (
  PRIMARY KEY (instance_id, minute)
 );
 -- ADR-20261027090019 §3: a run may name an agent context (migration
--- 20261222163518100). Only the columns admission and claims read.
+-- 20261222214633100). Only the columns admission and claims read.
 CREATE TABLE agent_contexts (
  id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
@@ -1657,3 +1657,29 @@ CREATE TABLE sandbox_tool_statements (
  finalized_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX sandbox_tool_statements_period ON sandbox_tool_statements (account_id, period_start, grantee_kind, grantee_id);
+
+CREATE TABLE agent_run_ai_spend (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ spent_millicents bigint NOT NULL DEFAULT 0,
+ calls bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_run_timelines (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ last_seq bigint NOT NULL DEFAULT 0,
+ dropped bigint NOT NULL DEFAULT 0,
+ finished_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_run_events (
+ run_id uuid NOT NULL,
+ seq bigint NOT NULL,
+ type text NOT NULL,
+ data jsonb NOT NULL DEFAULT '{}',
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY (run_id, seq)
+);
+CREATE FUNCTION append_agent_run_event(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint)
+RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$;

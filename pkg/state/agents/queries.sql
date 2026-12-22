@@ -5902,3 +5902,62 @@ SELECT id::text AS id, account_id::text AS account_id, grantee_kind, grantee_id:
 UPDATE sandbox_tool_statements SET handoff_invoice_id=sqlc.arg(invoice_id)::text
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND id=sqlc.arg(id)::text::uuid
    AND (handoff_invoice_id IS NULL OR handoff_invoice_id=sqlc.arg(invoice_id)::text);
+
+-- Run timelines (ADR-20261222121500).
+
+-- name: AppendAgentRunOutputEvent :execrows
+-- Only the replica holding the run's lease records its output. The lock
+-- keeps the event ahead of the run's end.
+WITH held AS MATERIALIZED (
+ SELECT r.id, r.account_id FROM agent_runs r
+  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+    AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running'
+  FOR SHARE)
+SELECT append_agent_run_event(held.id, held.account_id, 'output', sqlc.arg(data)::jsonb, sqlc.arg(max_events)::bigint) FROM held;
+
+-- name: ListAgentRunEvents :many
+SELECT e.seq, e.type, e.data, e.created_at
+  FROM agent_run_events e JOIN agent_run_timelines t ON t.run_id=e.run_id
+ WHERE e.run_id=sqlc.arg(run_id)::text::uuid AND t.account_id=sqlc.arg(account_id)::text::uuid
+   AND e.seq > sqlc.arg(after_seq)::bigint
+ ORDER BY e.seq LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: GetAgentRunEventsDropped :one
+SELECT dropped FROM agent_run_timelines
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: TryLockAgentRunTimelinePrune :one
+-- One replica prunes at a time.
+SELECT pg_try_advisory_xact_lock(hashtextextended('agent-run-timeline-prune', 0))::boolean;
+
+-- name: PruneAgentRunEvents :execrows
+-- A plan without a retention (an account that downgraded) keeps a day, so a
+-- reader still sees the run end. Bounded by events: one run may hold
+-- thousands.
+DELETE FROM agent_run_events WHERE (run_id, seq) IN (
+ SELECT e.run_id, e.seq FROM agent_run_timelines t JOIN accounts a ON a.id=t.account_id
+   JOIN agent_run_events e ON e.run_id=t.run_id
+  WHERE t.finished_at < now() - interval '1 day'
+    AND t.finished_at < now() - make_interval(days=>greatest(1,
+      coalesce((sqlc.arg(retention_days)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)], 1)))
+  ORDER BY t.finished_at, e.run_id, e.seq LIMIT sqlc.arg(max_rows)::integer);
+
+-- name: PruneAgentRunTimelines :execrows
+-- Only timelines with no events left, so the cascade has nothing to delete.
+DELETE FROM agent_run_timelines WHERE run_id IN (
+ SELECT t.run_id FROM agent_run_timelines t JOIN accounts a ON a.id=t.account_id
+  WHERE t.finished_at < now() - interval '1 day'
+    AND t.finished_at < now() - make_interval(days=>greatest(1,
+      coalesce((sqlc.arg(retention_days)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)], 1)))
+    AND NOT EXISTS (SELECT 1 FROM agent_run_events e WHERE e.run_id=t.run_id)
+  ORDER BY t.finished_at LIMIT sqlc.arg(max_rows)::integer);
+
+-- name: GetAgentRunTotals :one
+SELECT coalesce(s.spent_millicents, 0)::bigint AS spent_millicents, coalesce(s.calls, 0)::bigint AS model_calls,
+  coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents, coalesce(c.tool_calls, 0)::integer AS tool_calls,
+  coalesce(c.refused_calls, 0)::integer AS refused_calls, r.boot_ms, u.peak_private_mb
+  FROM agent_runs r
+  LEFT JOIN agent_run_ai_spend s ON s.run_id=r.id
+  LEFT JOIN agent_run_capability_summaries c ON c.run_id=r.id
+  LEFT JOIN agent_run_usage u ON u.run_id=r.id
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;

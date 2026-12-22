@@ -348,6 +348,7 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	}()
 	h.Metrics.ObserveAIUsage(metricIntegrationID, outcome, usage, timeToFirstByte)
 	h.settleAgentRunSpend(ctx, settlement.leaseID, cost, metricIntegrationID)
+	h.noteModelCall(ctx, integration, usage, outcome, cost)
 	span.SetAttributes(aiSpanAttributes(integration.AIProvider, outcome, usage, timeToFirstByte)...)
 	if settlement.response != nil && settlement.response.result != "" {
 		span.SetAttributes(attribute.String("gregale.ai.response_check", settlement.response.result))

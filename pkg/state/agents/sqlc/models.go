@@ -461,6 +461,14 @@ type AgentRun struct {
 	InputUntrusted         bool
 }
 
+type AgentRunAiSpend struct {
+	RunID           pgtype.UUID
+	AccountID       pgtype.UUID
+	SpentMillicents int64
+	Calls           int64
+	UpdatedAt       pgtype.Timestamptz
+}
+
 type AgentRunApproval struct {
 	ID               pgtype.UUID
 	RunID            pgtype.UUID
@@ -516,6 +524,14 @@ type AgentRunContext struct {
 	CreatedAt        pgtype.Timestamptz
 }
 
+type AgentRunEvent struct {
+	RunID     pgtype.UUID
+	Seq       int64
+	Type      string
+	Data      []byte
+	CreatedAt pgtype.Timestamptz
+}
+
 type AgentRunOutput struct {
 	RunID        pgtype.UUID
 	AccountID    pgtype.UUID
@@ -542,6 +558,15 @@ type AgentRunSandboxTaskCall struct {
 	CallID    string
 	Tool      string
 	CreatedAt pgtype.Timestamptz
+}
+
+type AgentRunTimeline struct {
+	RunID      pgtype.UUID
+	AccountID  pgtype.UUID
+	LastSeq    int64
+	Dropped    int64
+	FinishedAt pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
 }
 
 type AgentRunUsage struct {

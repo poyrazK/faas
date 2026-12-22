@@ -40,6 +40,8 @@ type Store interface {
 	Runs(ctx context.Context, accountID string, f agentstore.RunFilter) ([]agentstore.Run, error)
 	CancelRun(ctx context.Context, accountID, id string) (agentstore.Run, error)
 	RunOutputs(ctx context.Context, accountID, id string) (agentstore.Outputs, error)
+	RunEvents(ctx context.Context, accountID, runID string, after int64, limit int) (agentstore.RunEvents, error)
+	RunTotals(ctx context.Context, accountID, runID string) (agentstore.RunTotals, error)
 	RunApprovals(ctx context.Context, accountID, runID string) ([]agentstore.Approval, error)
 	DecideRunApproval(ctx context.Context, accountID, runID, approvalID, decision, note, decidedBy string) (agentstore.Approval, error)
 }
@@ -57,6 +59,10 @@ type Handler struct {
 	Audit       func(ctx context.Context, action, accountID string, fields map[string]any)
 	Log         *slog.Logger
 	ToolMetrics *ToolMetrics
+	// StartStream opens a server-sent event response that outlives the
+	// request budget; without it a run's timeline is only read as pages.
+	StartStream  func(w http.ResponseWriter, r *http.Request) (http.ResponseWriter, context.Context, context.CancelFunc)
+	eventStreams streamCounter
 	// Agent callbacks (ADR-20261030125501 §3, callbacks.go). Callbacks signs
 	// tokens and Inbox publishes them; without both the callback routes
 	// answer capacity_unavailable. CallbackBaseURL is the public API origin
@@ -379,7 +385,14 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, runJSON(run))
+	out := runJSON(run)
+	totals, err := h.Store.RunTotals(r.Context(), acct.ID, run.ID)
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
+		return
+	}
+	out.Usage = usageJSON(totals)
+	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
 // GetRunOutputs handles GET /v1/agent-runs/{id}/outputs: a finished run's
@@ -554,7 +567,7 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 // notFound names what was missing: a run, or an agent or its version.
 func notFound(operation string) *api.Problem {
 	switch operation {
-	case "agent_run.get", "agent_run.cancel", "agent_run.list":
+	case "agent_run.get", "agent_run.cancel", "agent_run.list", "agent_run.events":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunNotFound, "Agent run not found", "the account has no such agent run")
 	case "agent_run.approval":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunApprovalNotFound, "Approval not found",
