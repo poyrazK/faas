@@ -31,9 +31,9 @@ captures it beyond the viewport, at one image pixel per CSS pixel as
 today's screenshots are (§5 of ADR-20261117065818, ADR-20261205144118).
 
 - Each side is at most `SandboxScreenshotFullPageMaxPx` (16,384) device
-  pixels, Chromium's largest capture: Chromium renders the page at the
-  session's device scale before scaling the image down, so on a DPR 3
-  phone preset a side is at most 5,461 CSS px. A larger page is captured
+  pixels, Chromium's largest capture, counted at the session's device
+  scale, so on a DPR 3 phone preset a side is at most 5,461 CSS px. The
+  image itself is not scaled (ADR-20261205144118). A larger page is captured
   from its top-left corner and the result says `screenshot_clipped: true`.
 - The image is a JPEG within the same `SandboxScreenshotMaxBytes` as any
   screenshot. A full page that is over it at quality 70 is captured again

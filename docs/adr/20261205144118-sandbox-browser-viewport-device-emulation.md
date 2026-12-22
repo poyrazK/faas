@@ -100,6 +100,9 @@ this ADR ignores the variables and starts at 1280×800.
 Screenshots (`--screenshot`, `gregale_browser`'s `screenshot: true`)
 capture the emulated viewport at one image pixel per CSS pixel, so a
 high-density device's screenshot stays within the action's size cap. The
+override and the capture are on different DevTools sessions, where Chromium
+already captures one image pixel per CSS pixel: the capture is not scaled by
+the density (2026-12-22; scaling shrank a phone's screenshot threefold). The
 live viewer takes each frame's shape.
 
 An Android device's user agent override carries matching client hints

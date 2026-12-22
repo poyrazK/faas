@@ -403,21 +403,13 @@ export function userAgentMetadata(ua, desktopUA) {
   };
 }
 
-// screenshotParams are Page.captureScreenshot's for a page whose viewport
-// is view: a high-density device is captured at one image pixel per CSS
-// pixel, so a phone's screenshot stays the size of its viewport rather than
-// three times it, and within the action's size cap. The clip is rendered
-// beyond the viewport, as fullPageParams: only then does Chromium render it
-// at device pixels before the 1/dpr scale; without it the clip is already in
-// CSS pixels and the scale shrank an iPhone's 393x852 viewport to 131x284.
-export function screenshotParams(view) {
-  const params = { format: 'jpeg', quality: 70 };
-  if (view && view.dpr > 1 && view.width > 0 && view.height > 0) {
-    params.captureBeyondViewport = true;
-    params.clip = { x: view.x, y: view.y, width: view.width, height: view.height, scale: 1 / view.dpr };
-  }
-  return params;
-}
+// VIEWPORT_SCREENSHOT is Page.captureScreenshot's for the page's viewport.
+// The device's density is watchLocale's override, on another DevTools
+// session than the capture's, and Chromium captures such a page at one image
+// pixel per CSS pixel of the device's screen: a phone's screenshot is
+// 393x852 whether the page fits the screen or is laid out 980 pixels wide.
+// A clip scaled by 1/dpr shrinks it again, to 131x284.
+export const VIEWPORT_SCREENSHOT = { format: 'jpeg', quality: 70 };
 
 // writeScreenshot writes a Page.captureScreenshot answer's JPEG to path and
 // answers the snapshot's screenshot fields.
@@ -438,18 +430,17 @@ export const FULL_PAGE_QUALITIES = [70, 55, 40];
 
 // fullPageParams are Page.captureScreenshot's for the whole of a page whose
 // content is size CSS pixels, at quality, one image pixel per CSS pixel as
-// screenshotParams; clipped says whether a side was cut. Chromium renders
-// the clip at device pixels before scaling it down, so a side is at most
-// max device pixels: max / dpr CSS pixels on a high-DPR device.
+// VIEWPORT_SCREENSHOT, so unscaled at any dpr; clipped says whether a side
+// was cut. A side is at most max device pixels: max / dpr CSS pixels on a
+// high-DPR device.
 export function fullPageParams(size, dpr, quality, max = FULL_PAGE_MAX_PX) {
-  const scale = dpr > 1 ? dpr : 1;
-  const cap = Math.max(1, Math.floor(max / scale));
+  const cap = Math.max(1, Math.floor(max / (dpr > 1 ? dpr : 1)));
   const side = (v) => Math.max(1, Math.min(Math.ceil(Number(v) || 0), cap));
   const width = side(size && size.width);
   const height = side(size && size.height);
   return {
     params: { format: 'jpeg', quality, captureBeyondViewport: true,
-      clip: { x: 0, y: 0, width, height, scale: 1 / scale } },
+      clip: { x: 0, y: 0, width, height, scale: 1 } },
     clipped: !!size && (size.width > cap || size.height > cap),
   };
 }
@@ -457,12 +448,12 @@ export function fullPageParams(size, dpr, quality, max = FULL_PAGE_MAX_PX) {
 // fullPageScreenshot captures the whole page on cdp into path, lowering the
 // JPEG quality until it fits, and answers the snapshot's screenshot fields:
 // screenshot_too_large (and no file) when it never does.
-async function fullPageScreenshot(cdp, view, path) {
+async function fullPageScreenshot(cdp, dpr, path) {
   const metrics = await cdp.send('Page.getLayoutMetrics');
   const size = metrics.cssContentSize || metrics.contentSize;
   const out = {};
   for (const quality of FULL_PAGE_QUALITIES) {
-    const { params, clipped } = fullPageParams(size, view ? view.dpr : 1, quality);
+    const { params, clipped } = fullPageParams(size, dpr, quality);
     if (clipped) {
       out.screenshot_clipped = true;
     }
@@ -2599,9 +2590,9 @@ export async function actOn(port, args, dialogs = null) {
         page.challenge = challenge;
       }
       if (args.screenshot) {
-        const view = await evaluate('({x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, dpr: devicePixelRatio})').catch(() => null);
-        Object.assign(page, args.fullPage ? await fullPageScreenshot(cdp, view, args.screenshot)
-          : writeScreenshot(args.screenshot, await cdp.send('Page.captureScreenshot', screenshotParams(view))));
+        Object.assign(page, args.fullPage
+          ? await fullPageScreenshot(cdp, await evaluate('devicePixelRatio').catch(() => 1), args.screenshot)
+          : writeScreenshot(args.screenshot, await cdp.send('Page.captureScreenshot', VIEWPORT_SCREENSHOT)));
       }
       return page;
     })();
