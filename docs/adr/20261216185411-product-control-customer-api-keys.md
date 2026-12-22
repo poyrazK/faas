@@ -20,3 +20,4 @@
   - **Reuse platform-tenant tokens.** Their scopes are platform-wide and only the platform owner can mint them; adding product features and customer self-service to them would blur two boundaries.
   - **Keys owned by a person.** Keys of a member who leaves would silently stop or keep working; workspace keys attributed to their creator make the owner explicit and revocable by any key manager.
   - **Keys that never expire.** The owner chose required expiry with rotation.
+- **Amendment 1 (2026-12-21):** key creation and rotation name the acting member from the Auth app's user route (`/auth/v1/user`), not its `email-recipient` route. That route exists only on Auth apps with Product Control email on, so on any other Auth app key creation answered 503 (found by `TestProductControlKeys` on prod). The session's workspace and role are still verified on every request.
