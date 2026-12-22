@@ -130,12 +130,34 @@ the hosted MCP server:
 - no extract or form actions in the browser, and no `request_help`, `steps`,
   `find_text` or `choose_file` on the desktop.
 
+## Follow a run
+
+`GET /v1/agent-runs/{id}/events` returns what the run has done so far, oldest
+first: state changes, tool calls, approvals, model calls and how much output it
+wrote. Continue with `after` set to the last page's `next_after`, until
+`finished` is true. To follow a run live, ask for server-sent events:
+
+```bash
+curl -N -H "Authorization: Bearer $GREGALE_TOKEN" -H "Accept: text/event-stream" \
+  https://api.gregale.dev/v1/agent-runs/$RUN_ID/events
+```
+
+An `end` event means the run is over. A stream closes after 5 minutes;
+reconnect with the last event's ID in `Last-Event-ID` and nothing is missed.
+
+Events hold metadata only, such as the tool's name, how long a call took and
+what a model call cost. They never hold prompts, tool arguments, results or
+output text. `GET /v1/agent-runs/{id}` also returns `usage`, the run's totals:
+model spend and cap, model and tool calls, boot time and peak memory.
+
 ## Limits
 
 | Limit | Free | Hobby | Pro | Scale |
 |---|---|---|---|---|
 | Tool calls per run (`AgentToolCallsPerRunMax`) | 0 | 1,000 | 5,000 | 20,000 |
 | Sessions one run holds open (`AgentRunToolSessionsMax`) | 0 | 1 | 2 | 4 |
+| Runs followed live at once (`AgentRunEventStreamsPerAccount`) | 0 | 5 | 20 | 50 |
+| Days a run's events are kept after it ends (`AgentOutputRetentionDays`) | 0 | 7 | 30 | 90 |
 | Longest `gregale_sandbox` command, in seconds (`AgentRunToolExecTimeoutSec`) | 0 | 45 | 100 | 100 |
 
 One tool result is at most 256 KiB, and longer results are shortened. A
