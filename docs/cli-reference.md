@@ -16933,7 +16933,9 @@ Count product events, funnels and retention, by flag variant
 
 `gregale insight [<subcommand>]`
 
-Events come from the Flags SDK&#39;s track(). Breakdowns take flag:KEY or property:KEY; a unit&#39;s flag value is the one on its anchor event, else its earliest event that carries the flag.
+Events come from the Flags SDK&#39;s track(). Breakdowns take flag:KEY, property:KEY or profile:KEY; a unit&#39;s flag value is the one on its anchor event, else its earliest event that carries the flag.
+
+With --unit subject, --by profile:KEY and --where profile.KEY:VALUE use each user&#39;s current profile.
 
 ### insight event
 
@@ -16952,7 +16954,7 @@ Count an event per day or hour
 | `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
 | `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
 | `--unit <UNIT>` | customer (default) or subject |  |
-| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY, property:KEY or profile:KEY |  |
 | `--interval <INTERVAL>` | day (default) or hour |  |
 | `--where <KEY:VALUE>` | property filter KEY:VALUE (repeatable) |  |
 
@@ -16969,7 +16971,7 @@ Count units that complete steps in order within a window
 | `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
 | `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
 | `--unit <UNIT>` | customer (default) or subject |  |
-| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY, property:KEY or profile:KEY |  |
 | `--window <DURATION>` | conversion window, 1h to 720h (default 168h) |  |
 
 #### insight funnel get
@@ -16985,7 +16987,7 @@ Count units that complete steps in order within a window
 | `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
 | `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
 | `--unit <UNIT>` | customer (default) or subject |  |
-| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY, property:KEY or profile:KEY |  |
 | `--window <DURATION>` | conversion window, 1h to 720h (default 168h) |  |
 
 ### insight retention
@@ -17001,7 +17003,7 @@ Show how many units come back after their first start event
 | `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
 | `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
 | `--unit <UNIT>` | customer (default) or subject |  |
-| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY, property:KEY or profile:KEY |  |
 | `--period <PERIOD>` | day (default) or week |  |
 | `--periods <N>` | periods after the cohort, 1 to 12 (default 7) |  |
 
@@ -17018,7 +17020,7 @@ Show how many units come back after their first start event
 | `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
 | `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
 | `--unit <UNIT>` | customer (default) or subject |  |
-| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY, property:KEY or profile:KEY |  |
 | `--period <PERIOD>` | day (default) or week |  |
 | `--periods <N>` | periods after the cohort, 1 to 12 (default 7) |  |
 
@@ -17172,7 +17174,7 @@ Save an events, funnel or retention query
 | `--period <PERIOD>` | retention: day (default) or week |  |
 | `--periods <N>` | retention: periods after the cohort, 1 to 12 |  |
 | `--unit <UNIT>` | customer (default) or subject |  |
-| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY, property:KEY or profile:KEY |  |
 | `--digest <SCHEDULE>` | send a daily or weekly digest |  |
 | `--alert <OP:THRESHOLD>` | alert when the value crosses OP:THRESHOLD (gt, gte, lt, lte); funnel and retention values are fractions |  |
 | `--channel <ID>` | notification channel ID for digests and alerts (repeatable) |  |

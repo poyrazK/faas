@@ -32,6 +32,7 @@ func createIngestKey(t *testing.T, e apidserver.TestEnv, req api.CreateAnalytics
 // authenticate POST /v1/events with the kind's origin rule.
 func TestAnalyticsIngestKeysAndEvents(t *testing.T) {
 	e, _, customer := flagEventsRuntime(t, api.PlanPro)
+	(*e.S()).SeedPlatformFlag(platformflags.ProductAnalytics, platformflags.Definition{})
 	if res := e.Do(t, http.MethodGet, analyticsSourcesBase+"/keys", nil, nil); res.Code != http.StatusForbidden {
 		t.Fatalf("keys with analytics off = %d %s; want 403", res.Code, res.Body.String())
 	}
