@@ -88,6 +88,11 @@ func TestRolloutJourney(t *testing.T) {
 		t.Fatalf("a non-production deployment: %v", err)
 	}
 	exec(`UPDATE deployments SET scope='default' WHERE id=$1`, dep)
+	exec(`UPDATE apps SET preview_of_slug='parent' WHERE id=$1`, app)
+	if _, err := store.Launch(ctx, acct, app, c); !errors.Is(err, aitasks.ErrConflict) {
+		t.Fatalf("a preview app's deployment: %v", err)
+	}
+	exec(`UPDATE apps SET preview_of_slug=NULL WHERE id=$1`, app)
 	r, err := store.Launch(ctx, acct, app, c)
 	if err != nil {
 		t.Fatal(err)
