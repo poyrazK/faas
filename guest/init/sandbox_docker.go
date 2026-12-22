@@ -48,7 +48,7 @@ const (
 	dockerRestarts      = 5
 	dockerRestartWindow = 5 * time.Minute
 	// dockerPingStep is how often docker_start asks dockerd whether it is up.
-	dockerPingStep = 100 * time.Millisecond
+	dockerPingStep = 20 * time.Millisecond
 	// dockerLogTail is how much of dockerd's log a failed start reports.
 	dockerLogTail = 1200
 )
