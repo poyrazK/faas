@@ -36,6 +36,8 @@ type fakeStore struct {
 	audits    []string
 	approvals []agentstore.Approval
 	decided   []string
+	// latest is the agent's latest version, as Agent answers it.
+	latest agentstore.VersionSpec
 }
 
 func (f *fakeStore) RunApprovals(context.Context, string, string) ([]agentstore.Approval, error) {
@@ -63,7 +65,7 @@ func (f *fakeStore) AddVersion(_ context.Context, _, name string, spec agentstor
 }
 
 func (f *fakeStore) Agent(_ context.Context, _, name string) (agentstore.Agent, agentstore.Version, error) {
-	return agentstore.Agent{ID: "a1", Name: name, LatestVersion: 1}, agentstore.Version{Version: 1}, f.err
+	return agentstore.Agent{ID: "a1", Name: name, LatestVersion: 1}, agentstore.Version{Version: 1, VersionSpec: f.latest}, f.err
 }
 
 func (f *fakeStore) Version(_ context.Context, _, _ string, version int) (agentstore.Version, error) {

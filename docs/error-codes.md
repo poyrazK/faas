@@ -4402,9 +4402,9 @@ See [Redis-compatible caches (Valkey)](redis.md).
 
 ### `registry_credential_not_found`
 
-HTTP 400 Bad Request · Registry credential not set
+HTTP 400 Bad Request · Registry credential not found; Registry credential not set
 
-See [Registry credentials](registry-credentials.md).
+See [Registry credentials](registry-credentials.md), [Run Docker in a sandbox](sandbox-docker.md).
 
 ### `registry_image_unavailable`
 
@@ -5126,7 +5126,7 @@ HTTP 409 Conflict · Secret group is linked
 
 ### `secret_group_ownership_required`
 
-HTTP 409 Conflict · Organization billing adoption required
+The response's `title` and `detail` describe the failure.
 
 ### `secret_group_value_not_found`
 
