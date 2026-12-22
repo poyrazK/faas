@@ -88,14 +88,15 @@ def tag_key(tag: str) -> tuple | None:
     return int(major), int(minor), int(patch), float("inf") if rc is None else int(rc)
 
 
-def superseded_by(tag: str, tags: list[str]) -> str | None:
-    """A release tag newer than tag, or None. A rerun of an old release must
-    not publish its older SDK as the newest version."""
+def not_publishing(tag: str, tags: list[str]) -> str | None:
+    """Why this tag must not publish, or None. A rerun of an old release must
+    not publish its older SDK as the newest version, and a special tag such as
+    v0.1.18-ovh.1 has no place in that order."""
     mine = tag_key(tag)
     if mine is None:
-        raise ReleaseError(f"{tag!r} is not a release tag")
+        return f"{tag} is not a vX.Y.Z or vX.Y.Z-rc.N release"
     newer = [t for t in tags if (tag_key(t) or (0,)) > mine]
-    return max(newer, key=tag_key) if newer else None
+    return f"{max(newer, key=tag_key)} is newer than {tag}" if newer else None
 
 
 def remote_tags() -> list[str]:
@@ -126,7 +127,10 @@ def fetch_json(url: str, attempts: int = 4) -> dict | None:
 def published_digests(repo: str) -> dict[str, set[str]]:
     """Every version the registry has, with the digests of its files."""
     if repo == "gregale-js":
-        doc = fetch_json("https://registry.npmjs.org/@gregale%2Fsdk-node") or {}
+        # npm's CDN keeps this document for 5 minutes, which would hide a version
+        # published just before. A unique query is never in that cache. PyPI
+        # clears its own cache on every upload.
+        doc = fetch_json(f"https://registry.npmjs.org/@gregale%2Fsdk-node?fresh={time.time_ns()}") or {}
         return {v: {m["dist"]["integrity"]} for v, m in doc.get("versions", {}).items()}
     doc = fetch_json("https://pypi.org/pypi/gregale-sdk/json") or {}
     return {v: {f["digests"]["sha256"] for f in files} for v, files in doc.get("releases", {}).items()}
@@ -205,10 +209,10 @@ def main(argv: list[str]) -> int:
     out.mkdir(parents=True, exist_ok=True)
     name = PACKAGES[args.repo]
     try:
-        newer = superseded_by(args.tag, remote_tags()) if args.tag else None
-        if newer:
+        reason = not_publishing(args.tag, remote_tags()) if args.tag else None
+        if reason:
             result = {"publish": False, "version": "", "artifact": ""}
-            print(f"::notice::{newer} is newer than {args.tag}; {name} is left to that release.")
+            print(f"::notice::{reason}; {name} is not published.")
         else:
             result = release(args.repo, tree, out, published_digests(args.repo))
             state = "will be published" if result["publish"] else "is already published with these bytes"

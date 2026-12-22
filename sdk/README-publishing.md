@@ -117,7 +117,8 @@ The Node and Python SDKs do not need a version bump before a release.
 
 So the version in the source, and in `gregale-js` and `gregale-python` on
 GitHub, can be older than the newest one on npm and PyPI. The registry is the
-authority. Rerunning an older release tag publishes nothing.
+authority. Rerunning an older release tag publishes nothing, and
+neither does a tag that is not `vX.Y.Z` or `vX.Y.Z-rc.N`.
 
 `@gregale/data` and `@gregale/auth` still need a bump: the CLI and the auth
 helper pin their versions.

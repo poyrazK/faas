@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("sdk_release", Path(__file__).with_name("sdk_release.py"))
 sdk = importlib.util.module_from_spec(spec)
@@ -88,16 +89,25 @@ class ReleaseTest(unittest.TestCase):
 class TagTest(unittest.TestCase):
     def test_a_rerun_of_an_older_release_publishes_nothing(self):
         tags = ["v0.1.18-rc.99", "v0.1.18-rc.417", "v0.1.18-rc.418", "v0", "cli-channel", "v0.1.18-ovh.1"]
-        self.assertEqual(sdk.superseded_by("v0.1.18-rc.417", tags), "v0.1.18-rc.418")
-        self.assertIsNone(sdk.superseded_by("v0.1.18-rc.418", tags))
+        self.assertEqual(sdk.not_publishing("v0.1.18-rc.417", tags), "v0.1.18-rc.418 is newer than v0.1.18-rc.417")
+        self.assertIsNone(sdk.not_publishing("v0.1.18-rc.418", tags))
 
     def test_a_final_release_is_newer_than_its_candidates(self):
-        self.assertEqual(sdk.superseded_by("v0.1.18-rc.418", ["v0.1.18"]), "v0.1.18")
-        self.assertIsNone(sdk.superseded_by("v0.1.18", ["v0.1.18-rc.418", "v0.1.18"]))
+        self.assertEqual(sdk.not_publishing("v0.1.18-rc.418", ["v0.1.18"]), "v0.1.18 is newer than v0.1.18-rc.418")
+        self.assertIsNone(sdk.not_publishing("v0.1.18", ["v0.1.18-rc.418", "v0.1.18"]))
 
-    def test_an_unknown_tag_fails(self):
-        with self.assertRaises(sdk.ReleaseError):
-            sdk.superseded_by("main", [])
+    def test_a_special_tag_publishes_nothing(self):
+        # release.yml runs on every v*.*.* tag.
+        self.assertIn("v0.1.18-ovh.1 is not", sdk.not_publishing("v0.1.18-ovh.1", ["v0.1.18-rc.1"]))
+
+
+class RegistryTest(unittest.TestCase):
+    def test_every_npm_read_misses_the_cdn_cache(self):
+        urls = []
+        with mock.patch.object(sdk, "fetch_json", lambda url: urls.append(url)):
+            self.assertEqual(sdk.published_digests("gregale-js"), {})
+            sdk.published_digests("gregale-js")
+        self.assertEqual(len(set(urls)), 2, urls)
 
 
 class SourceTest(unittest.TestCase):
