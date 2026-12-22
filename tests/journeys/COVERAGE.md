@@ -44,6 +44,24 @@ scenario tests turned off), `passing_run` (a warm real-VM run of the probe repor
 restored profiles, services, chaos, managed PostgreSQL and buckets, suites
 and the contained rehearsal features.
 
+Secret sync (ADR-20261218082208, preview behind `secret-sync`) has
+`TestSecretSync` (full tier; skips without a Doppler test config and its two
+service tokens): `wide_token_refused`, `other_config_refused`,
+`dry_run_writes_nothing`, `create`, `values_delivered`,
+`reads_name_source_and_hide_secrets`, `hand_edits_refused`
+(`secret_key_synced`), `manual_run_applies_change`, `forged_webhook_refused`,
+`webhook_applies_change` (before the next scheduled run),
+`rotated_webhook_secret_replaces_old`, `scheduled_run_applies_change`,
+`key_removed_at_source_goes`, `detached_key_is_ordinary`,
+`removing_every_key_is_held` (and clears when the key returns) and
+`delete_keeps_values`. `TestSecretSyncOnePassword` (skips without a 1Password
+item and service account token) covers `dry_run`, `create`,
+`group_names_source`, `no_webhook` and `delete_keeps_values` on a secret
+group. Not covered: a webhook sent by Doppler itself (the journey signs the
+call), project environment targets, organization syncs, `--adopt`,
+`--confirm-removals`, `set-token` and the 24-hour failure email; unit and
+store tests cover them.
+
 The customer health score (ADR-20261220191127, internal behind
 `customer-health`) has `TestCustomerHealth` (full tier; skips while
 `customer-360` or `customer-health` is hidden): `customer_exists` (a stable
