@@ -14,13 +14,14 @@ import (
 const productWebhookPath = "/journey/product-events"
 
 // ownerWebhook registers a webhook on the product app that names the
-// customer and run events. Product Control events are refused while Product
+// customer, run and billing document events. Product Control events are refused while Product
 // Control is off for the account; the catalog step has already skipped then.
 func (r *productControlRun) ownerWebhook(t *testing.T) {
 	tg := r.ops.tg
 	doc := object(t, tg.ok(t, time.Minute, "webhook", "create", "--app", r.ops.slug,
 		"--target-url", tg.appURL(r.ops.slug)+productWebhookPath,
-		"--event", "product.customer.created", "--event", "product.run.finished", "--retry-policy", "none").stdout)
+		"--event", "product.customer.created", "--event", "product.run.finished",
+		"--event", "product.statement.issued", "--event", "product.credit.issued", "--retry-policy", "none").stdout)
 	if r.webhookID = str(doc, "id"); r.webhookID == "" {
 		t.Fatalf("webhook create printed no id: %s", compact(doc))
 	}

@@ -66,7 +66,7 @@ func (m *MemStore) projectCloneValueScopesLocked(apps map[string]string, clone P
 	for appID := range apps {
 		scope := clone.SourceSlug
 		if scope == "production" {
-			if id := m.activeProjectReleaseSets[releaseKey(clone.ProjectID, scope)]; id != "" {
+			if id := m.activeProjectReleaseSets[releaseKey(clone.ProjectID, scope)]; id != "" && !m.outsideProductionReleaseLocked(appID) {
 				release := m.projectReleaseSets[id]
 				deployment, ok := m.deployments[releaseMemberForApp(release, appID)]
 				if !ok || deployment.AppID != appID || deployment.Scope != scope || deployment.Status != DeployLive {
