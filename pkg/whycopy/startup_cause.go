@@ -40,15 +40,17 @@ var (
 	// are about data, not configuration.
 	envName = `['"\x60$]?\$?\{?([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\}?['"\x60]?`
 
+	// "Set the DATABASE_URL environment variable", as an instruction: at the
+	// start of a sentence, so "Successfully set NODE_ENV" is not one.
+	setInstruction = regexp.MustCompile(`(?:^|[.:;!?] |\b[Pp]lease )(?i:set|define|provide) (?:the )?` + envName)
+
 	missingEnvPatterns = []*regexp.Regexp{
 		// "SUPABASE_URL is required in production", "DATABASE_URL is not set",
 		// "SECRET_KEY environment variable must be set".
 		regexp.MustCompile(envName + `:? (?:(?:environment|env) (?:variable|var) )?(?:must be (?:set|defined|configured|provided|specified)\b|(?:(?:is|was|are|has) )?(?:not (?:been )?(?:set|defined|configured|provided|specified)\b|required\b|missing\b|undefined\b|unset\b))`),
 		// "Missing required environment variable: DATABASE_URL".
 		regexp.MustCompile(`\b(?i:missing|required|undefined|unset)(?: (?i:the|required|env|environment|variable|variables|var|vars|secret|setting))*:? ` + envName),
-		// "Set the DATABASE_URL environment variable", as an instruction: at
-		// the start of a sentence, so "Successfully set NODE_ENV" is not one.
-		regexp.MustCompile(`(?:^|[.:;!?] |\b[Pp]lease )(?i:set|define|provide) (?:the )?` + envName),
+		setInstruction,
 		// "Production requires AUTH_PUBLIC_BASE_URL to be the public origin".
 		regexp.MustCompile(`\b(?:requires|must set|must define|needs) ` + envName),
 		// A shell's ${UUID:?} and `set -u`.
@@ -68,9 +70,23 @@ var (
 
 	// A line that reports a variable is there: "NODE_ENV is set to
 	// production", "DATABASE_URL: set".
-	alreadySet = regexp.MustCompile(`(?i)\b(?:successfully|loaded|found)\b|\b(?:is|was|are) (?:already |now )?set\b|: (?:set|ok|present|yes)(?:[,;.)]|\s*$)|\bset [A-Z0-9_]+ to\b`)
+	alreadySet = regexp.MustCompile(`(?i)\b(?:successfully|loaded|found)\b|\b(?:is|was|are) (?:already |now )?set\b|: (?:set|ok|present|yes)(?:[,;.)]|\s*$)`)
 	notFound   = regexp.MustCompile(`(?i)\bnot found\b`)
 	assignment = regexp.MustCompile(`\b([A-Z][A-Z0-9_]*)=\S`)
+
+	// "Set NODE_ENV to production" reports a value or asks for one; only
+	// "Set DATABASE_URL to your connection string" is surely an instruction.
+	setToValue = regexp.MustCompile(`^ to `)
+	setToYours = regexp.MustCompile(`^ to (?:your|an?|the|point)\b`)
+
+	// An undeclared identifier or a refused row names code or data, though
+	// its wording is a missing variable's: "API_URL is not defined".
+	codeOrData = regexp.MustCompile(`\b(?:ReferenceError|NameError|UnboundLocalError|AttributeError|\w*Violation|IntegrityError|ProgrammingError|OperationalError|DataError)\b|\bpsycopg\d?\.|\bsqlalchemy\.exc\.`)
+
+	// errorMarked is a line its writer called an error, and trailer one that
+	// follows the last message: a stack frame or the runtime's sign-off.
+	errorMarked = regexp.MustCompile(`(?i:error|exception|fatal|panic|critical)(?: \[[A-Z_]+\])?(?:[\]:"]| - )|\b(?:ERROR|FATAL|CRITICAL)\b`)
+	trailer     = regexp.MustCompile(`^(?:at |\.\.\. |goroutine |File "|note: |exit status |Node\.js v|[}^\]]+$)`)
 
 	// A client given no address at all: the variable was read without a
 	// check, so the output has no name to give.
@@ -82,7 +98,7 @@ var (
 		regexp.MustCompile(`mkdir\(\) "(/[^"\n]{1,200})" failed \(13: Permission denied\)`),                // nginx
 		regexp.MustCompile(`(?:create|open|touch)(?: directory)? '?([^\s':]{1,200})'?: Permission denied`), // sh
 	}
-	notExecutablePattern = regexp.MustCompile(`fork/exec (/\S{1,200}): permission denied`)
+	notExecutablePattern = regexp.MustCompile(`guest-init: [^\n]*fork/exec (/\S{1,200}): permission denied`)
 	systemBinary         = regexp.MustCompile(`^/(?:usr/)?s?bin/`)
 
 	pythonModulePattern = regexp.MustCompile(`ModuleNotFoundError: No module named '([A-Za-z0-9_.]{1,100})'`)
@@ -109,6 +125,8 @@ var (
 // names its cause, or empty strings when it does not. It reads the output
 // from the end, where the error that stopped the process is.
 func StartupCrashCause(c StartupCrash) (why, fix string) {
+	// Only guest-init's own line is about the start command; the app may log a
+	// helper it could not run and carry on.
 	// A refused system binary (/bin/busybox) is not a missing mode bit in the
 	// customer's own files, and its cause is not known here.
 	if m := notExecutablePattern.FindStringSubmatch(c.Output); m != nil && !systemBinary.MatchString(m[1]) {
@@ -117,6 +135,7 @@ func StartupCrashCause(c StartupCrash) (why, fix string) {
 				copyValue(m[1]), copyValue(m[1]), path.Base(copyValue(m[1])))
 	}
 	lines := strings.Split(c.Output, "\n")
+	last := true // no message below this line
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
 		// The first line of a detail carries vmmd's prefix before the output.
@@ -126,7 +145,7 @@ func StartupCrashCause(c StartupCrash) (why, fix string) {
 		if line == "" || strings.HasPrefix(line, "guest-init: ") {
 			continue
 		}
-		if why, fix := startupLineCause(line, c); why != "" {
+		if why, fix := startupLineCause(line, last, c); why != "" {
 			return why, fix
 		}
 		if m := keyErrorPattern.FindStringSubmatch(line); m != nil && readFromEnviron(lines[:i]) {
@@ -135,6 +154,7 @@ func StartupCrashCause(c StartupCrash) (why, fix string) {
 		if raisedError.MatchString(line) {
 			break
 		}
+		last = last && trailer.MatchString(line)
 	}
 	if strings.Contains(c.Output, api.StartupCleanExitMarker) {
 		return "your start command finished with exit status 0 instead of staying up to serve requests; nothing crashed, it ran to completion",
@@ -143,7 +163,10 @@ func StartupCrashCause(c StartupCrash) (why, fix string) {
 	return "", ""
 }
 
-func startupLineCause(line string, c StartupCrash) (why, fix string) {
+// startupLineCause explains line. Apps log an unset optional variable and
+// carry on, so a missing variable is the cause only when the line is marked
+// as an error or is the last thing the app said.
+func startupLineCause(line string, last bool, c StartupCrash) (why, fix string) {
 	if schemaDeniedPattern.MatchString(line) {
 		return "PostgreSQL refused a schema change: the serving DATABASE_URL cannot create or alter tables",
 			"• attach the database for migrations: `gregale postgres attach <db> <slug> --env MIGRATION_DATABASE_URL --access migration`\n• run the change in release.command (gregale.yaml), which receives that credential, then deploy again"
@@ -152,7 +175,7 @@ func startupLineCause(line string, c StartupCrash) (why, fix string) {
 		return "your app opened a database or API client with no address: the environment variable it reads the URL or key from is not set here",
 			"• find the variable your code passes to that client, and set it: " + c.setEnvCommand("<NAME>") + "\n• see which names are set: " + c.listEnvCommand() + "\n• deploy again"
 	}
-	if name := missingEnvName(line); name != "" {
+	if name := missingEnvName(line); name != "" && (last || errorMarked.MatchString(line)) {
 		return missingEnvCause(name, c)
 	}
 	for _, pattern := range permissionPatterns {
@@ -214,7 +237,7 @@ func missingEnvName(line string) string {
 	if m := decouplePattern.FindStringSubmatch(line); m != nil {
 		return shortPartName(m[1])
 	}
-	if carriedOn.MatchString(line) || alreadySet.MatchString(notFound.ReplaceAllString(line, "")) {
+	if codeOrData.MatchString(line) || carriedOn.MatchString(line) || alreadySet.MatchString(notFound.ReplaceAllString(line, "")) {
 		return ""
 	}
 	for _, pattern := range missingEnvPatterns {
@@ -223,7 +246,8 @@ func missingEnvName(line string) string {
 			continue
 		}
 		name := line[m[2]:m[3]]
-		if strings.HasPrefix(name, "ERR_") || strings.HasPrefix(line[m[1]:], "=") || assignsAnother(line, name) {
+		if strings.HasPrefix(name, "ERR_") || strings.HasPrefix(line[m[1]:], "=") || assignsAnother(line, name) ||
+			(pattern == setInstruction && setToValue.MatchString(line[m[1]:]) && !setToYours.MatchString(line[m[1]:])) {
 			continue
 		}
 		return shortPartName(name)
