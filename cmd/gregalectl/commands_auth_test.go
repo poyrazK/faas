@@ -380,3 +380,37 @@ func writeTestJSON(w http.ResponseWriter, status int, value any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
 }
+
+// The platform flag list outgrew the client's old 1 MiB cap in production
+// (2026-12-22): the cut body failed every flag change as broken JSON.
+func TestOperatorClientReadsLargeResponses(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		size    int
+		wantErr string
+	}{
+		{"over the old 1 MiB cap", 2 << 20, ""},
+		{"over the cap", operatorResponseMaxBytes, "is over"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"value":"` + strings.Repeat("a", tc.size) + `"}`))
+			}))
+			defer srv.Close()
+			sess := operatorSession{BaseURL: srv.URL}
+			var out struct {
+				Value string `json:"value"`
+			}
+			err := newOperatorHTTPClient(&sess).doJSON(t.Context(), http.MethodGet, "/v1/admin/flags", nil, &out, false, nil)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want it to say %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || len(out.Value) != tc.size {
+				t.Fatalf("read %d bytes, err = %v; want %d", len(out.Value), err, tc.size)
+			}
+		})
+	}
+}
