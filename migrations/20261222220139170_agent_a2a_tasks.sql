@@ -13,7 +13,7 @@
 -- is replaced by agent_handoffs_distinct_apps_check, which exempts A2A
 -- tasks. 20261222220139180 validates both checks, drops the old one and
 -- builds the list index.
---
+-- +goose Up
 -- Slice 5c (outbound): agent_a2a_remotes is a calling organization's
 -- allowance for an outside A2A agent, found by card URL. It pins the card
 -- (card_digest is the SHA-256 of its canonical JSON) and holds the
@@ -24,7 +24,6 @@
 -- 'a2a:<name>' and recipient_call, once the outside agent answers, is its
 -- task id. a2a_remote_state is the outside task's last A2A state and
 -- a2a_poll_at when apid next asks for it.
--- +goose Up
 SET LOCAL lock_timeout = '5s';
 CREATE TABLE IF NOT EXISTS agent_a2a_remotes (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
