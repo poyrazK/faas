@@ -1296,6 +1296,9 @@ export function uploadPath(p) {
 export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX, start = 1) {
   return `(() => {
   const maxChars = ${Number(maxChars)}, limit = ${Number(limit)}, start = ${Number(start)};
+  // A hosted checkout's card fields keep their values (ADR-20261128180713 §4).
+  const payHosts = ${PAYMENT_HOSTS()};
+  const payHost = (h) => payHosts.some((n) => h === n || h.endsWith('.' + n));
   // The page and its rendered same-origin iframes, to FRAME_DEPTH: refs are
   // stamped in each, and a frame's text follows the page's under its URL.
   const docs = [];
@@ -1343,7 +1346,8 @@ export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX, start = 1) {
     const name = clean(el.getAttribute('aria-label') || label || el.getAttribute('placeholder') || el.innerText ||
       (el.type === 'submit' || el.type === 'button' ? el.value : '') || el.getAttribute('title') || el.getAttribute('alt'));
     const e = { ref, role, name };
-    if ((role === 'textbox' || role === 'searchbox' || role === 'combobox') && el.type !== 'password' && 'value' in el) {
+    if ((role === 'textbox' || role === 'searchbox' || role === 'combobox') && el.type !== 'password' && 'value' in el &&
+      !(payHost(el.ownerDocument.location.hostname) && ${CARD_FIELD}(el))) {
       e.value = clean(el.value);
     }
     if (role === 'checkbox' || role === 'radio') e.checked = !!el.checked;
@@ -1429,6 +1433,77 @@ export function paymentFrame(url) {
   return '';
 }
 
+// PAYMENT_HOSTS is PAYMENT_FRAME_SITES' names, for page scripts.
+const PAYMENT_HOSTS = () => JSON.stringify(PAYMENT_FRAME_SITES.map((site) => site.slice(2)));
+
+// CARD_FIELD is a page function: whether a form field takes card details,
+// by its autocomplete token (cc-*) or its name, id, label or placeholder.
+// On a page on a payment provider's host (a hosted checkout) agents read
+// such fields but do not type into them, and their values never reach the
+// agent (ADR-20261128180713 §4).
+export const CARD_FIELD = `((el) => {
+  if (!el || !el.getAttribute) return false;
+  if (/(^|\\s)cc-/i.test(el.getAttribute('autocomplete') || '')) return true;
+  const words = [el.getAttribute('name'), el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'),
+    el.labels && el.labels[0] ? el.labels[0].innerText : ''].join(' ');
+  return /card.?num|card number|cc.?num|cvc|cvv|csc|security.?code|expir|exp.?date|mm ?\\/ ?yy/i.test(words);
+})`;
+
+// CARD_NAME is CARD_FIELD's name test, for a Playwright snapshot's lines.
+export const CARD_NAME = /card.?num|card number|cc.?num|cvc|cvv|csc|security.?code|expir|exp.?date|mm ?\/ ?yy/i;
+
+// cardFieldScript answers the host of the page a query's element is on when
+// the element is a card field, else ''.
+export function cardFieldScript(q) {
+  return `(() => { const r = ${FRAME_FIND}('${q}'); if (!r || !${CARD_FIELD}(r.el)) return '';
+  return r.el.ownerDocument.location.hostname; })()`;
+}
+
+// CARD_FIELDS_PRESENT answers whether the page has a card field.
+const CARD_FIELDS_PRESENT = `Array.from(document.querySelectorAll('input,select,textarea')).some((el) => ${CARD_FIELD}(el))`;
+
+// CARD_FIELD_FOCUSED answers whether the page's focused element is a card
+// field.
+const CARD_FIELD_FOCUSED = `${CARD_FIELD}(document.activeElement)`;
+
+// redactPaymentSnapshot blanks field values in a Playwright MCP snapshot
+// that may be card details: every field's in a cross-origin frame (refs
+// f<N>e<M>) when the tab has a payment frame, and card fields' when the
+// page is on a payment provider's host (ADR-20261128180713 §4). A field's
+// value follows its key on the line, or, when it has a placeholder, is its
+// "- text:" child.
+export function redactPaymentSnapshot(text, { frames = false, page = false } = {}) {
+  if ((!frames && !page) || typeof text !== 'string') {
+    return text;
+  }
+  const field = /^(\s*)- '?(?:textbox|combobox|searchbox|spinbutton)\b(.*?)\[ref=(f\d+)?e\d+\]/;
+  let child = null;
+  return text.split('\n').map((line) => {
+    if (child !== null) {
+      const indent = line.match(/^\s*/)[0];
+      if (line.trim() && indent.length > child.length) {
+        return indent.length === child.length + 2 && /^\s*- text: /.test(line) ? indent + '- text: [redacted]' : line;
+      }
+      child = null;
+    }
+    const m = line.match(field);
+    if (!m || !((frames && m[3]) || (page && CARD_NAME.test(m[2])))) {
+      return line;
+    }
+    const rest = line.slice(m[0].length);
+    const colon = rest.search(/'?:( |$)/);
+    if (colon < 0) {
+      return line;
+    }
+    const sep = rest.slice(colon).match(/^'?:/)[0];
+    if (rest.slice(colon + sep.length).trim() === '') {
+      child = m[1];
+      return line;
+    }
+    return m[0] + rest.slice(0, colon) + sep + ' [redacted]';
+  }).join('\n');
+}
+
 // paymentFramesSetting is start's GREGALE_BROWSER_PAYMENT_FRAMES=1, which
 // vmmd puts in its command for a session created with allow_payment_frames
 // (ADR-20261128180713 §4).
@@ -1451,31 +1526,61 @@ export async function sessionPaymentFrames(socket = captureSocket()) {
 // choice into a page (ADR-20261128180713 §4).
 const PAYMENT_TYPING_TOOLS = new Set(['browser_type', 'browser_select_option', 'browser_press_key']);
 
-// mcpPaymentProblem is why an MCP typing tool is refused on the tab: its
-// ref is in a frame (Playwright numbers frame refs f<N>e<M>) while the tab
-// has a payment provider's frame, or, for a key, a payment frame has the
-// focus. '' when it may go ahead.
+// mcpPaymentProblem is why an MCP typing tool is refused on the tab, or ''
+// when it may go ahead (ADR-20261128180713 §4). With a payment provider's
+// frame on the tab, its target may not be in a frame: a frame ref
+// (f<N>e<M>), or a selector, which can enter frames; a key may not go to a
+// focused payment frame. On a page on a provider's host (a hosted
+// checkout) that has card fields, typing and choosing are refused, since a
+// Playwright ref cannot be checked here, and a key may not go to a focused
+// card field.
 export async function mcpPaymentProblem(cdp, tool, toolArgs) {
   if (!PAYMENT_TYPING_TOOLS.has(tool)) {
     return '';
+  }
+  const refused = (where, host) => `${tool} ${where} on ${host}; agents do not type into payment providers' frames or card ` +
+    'fields unless the session allows them (allow_payment_frames); a person can fill it in the live view';
+  const key = tool === 'browser_press_key';
+  const pageHost = paymentFrame(await evalIn(cdp, null, 'location.href').catch(() => ''));
+  if (pageHost && await evalIn(cdp, null, key ? CARD_FIELD_FOCUSED : CARD_FIELDS_PRESENT).catch(() => false)) {
+    return refused(key ? 'goes to a card field' : 'targets a page with card fields', pageHost);
   }
   const pay = (await frameIndex(cdp).list().catch(() => [])).filter((f) => paymentFrame(f.url));
   if (!pay.length) {
     return '';
   }
-  let host = '';
-  if (tool === 'browser_press_key') {
+  if (key) {
     for (const f of pay) {
       if (await evalIn(cdp, f, 'document.hasFocus()').catch(() => false)) {
-        host = paymentFrame(f.url);
-        break;
+        return refused('goes to a payment frame', paymentFrame(f.url));
       }
     }
-  } else if (typeof toolArgs?.ref === 'string' && /^f\d+e\d+$/.test(toolArgs.ref)) {
-    host = paymentFrame(pay[0].url);
+    return '';
   }
-  return host ? `${tool} targets a frame on a page with a payment frame on ${host}; agents do not type into payment frames ` +
-    'unless the session allows them (allow_payment_frames); a person can fill it in the live view' : '';
+  // Playwright 0.0.83 names the element target; ref is older clients'.
+  const target = typeof toolArgs?.target === 'string' ? toolArgs.target : typeof toolArgs?.ref === 'string' ? toolArgs.ref : '';
+  if (target && !/^e\d+$/.test(target)) {
+    return refused('targets a frame or selector on a page with a payment frame', paymentFrame(pay[0].url));
+  }
+  return '';
+}
+
+// mcpPaymentContext is what redactPaymentSnapshot blanks on the session's
+// most recently active tab.
+async function mcpPaymentContext(port) {
+  const page = (await pageTargets(port).catch(() => []))[0];
+  const ws = page ? await connect(page).catch(() => null) : null;
+  if (!ws) {
+    return { frames: false, page: false };
+  }
+  try {
+    const cdp = cdpSession(ws);
+    const onHost = !!paymentFrame(await evalIn(cdp, null, 'location.href').catch(() => page.url || ''));
+    const frames = (await frameIndex(cdp).list().catch(() => [])).some((f) => paymentFrame(f.url));
+    return { frames, page: onHost };
+  } finally {
+    ws.close();
+  }
 }
 
 // CLEAR_REFS removes a snapshot's refs from a document and its rendered
@@ -2085,11 +2190,15 @@ export async function actOn(port, args, dialogs = null) {
     };
     // noPayment refuses typing into a payment provider's frame unless the
     // session allows it; a person can still type there in the live view.
+    // A card field on a provider's own page (a hosted checkout) is refused
+    // the same way.
     const noPayment = async () => {
       const host = frame ? paymentFrame(frame.url) : '';
-      if (host && !(await sessionPaymentFrames())) {
-        throw new Error(`${what()} is in a payment frame on ${host}; agents do not type into payment frames unless the ` +
-          'session allows them (allow_payment_frames); a person can fill it in the live view');
+      const card = host ? '' : paymentFrame('https://' + (await evaluate(cardFieldScript(query)).catch(() => '') || 'invalid.') + '/');
+      if ((host || card) && !(await sessionPaymentFrames())) {
+        throw new Error(`${what()} is ${host ? `in a payment frame on ${host}` : `a card field on ${card}`}; agents do not type ` +
+          'into payment providers\' frames or card fields unless the session allows them (allow_payment_frames); a person can ' +
+          'fill it in the live view');
       }
     };
     // query finds the action's element: its ref's, or the attribute act
@@ -2718,9 +2827,15 @@ export async function mcpAct(port, args, deadline) {
   let result;
   try {
     result = await mcpCallTool(args.tool, callArgs, deadline);
-    for (const c of Array.isArray(result?.content) ? result.content : []) {
-      if (c.type === 'text' && typeof c.text === 'string') {
-        c.text = mcpInlineSnapshot(c.text);
+    const texts = (Array.isArray(result?.content) ? result.content : []).filter((c) => c.type === 'text' && typeof c.text === 'string');
+    for (const c of texts) {
+      c.text = mcpInlineSnapshot(c.text);
+    }
+    // Card details a person typed never reach the agent (ADR-20261128180713 §4).
+    if (texts.some((c) => c.text.includes('[ref='))) {
+      const pay = await mcpPaymentContext(port);
+      for (const c of texts) {
+        c.text = redactPaymentSnapshot(c.text, pay);
       }
     }
   } finally {
