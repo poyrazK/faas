@@ -544,8 +544,14 @@ func TestS3PutSurvivesRepeatedPartTimeouts(t *testing.T) {
 	be := newTestS3Backend(t, srv.URL, "")
 	fake.timeoutParts = 3
 	want := bytes.Repeat([]byte("x"), s3PartSize+1)
-	if err := be.Put(t.Context(), "apps/a.ext4", bytes.NewReader(want)); err != nil {
+	if err := be.Put(t.Context(), "layers/a", bytes.NewReader(want)); err != nil {
 		t.Fatalf("Put after three part timeouts: %v", err)
+	}
+	if fake.timeoutParts != 0 {
+		t.Fatalf("%d part timeouts were never served", fake.timeoutParts)
+	}
+	if got := readAllAndClose(t, mustGet(t, be, "layers/a")); !bytes.Equal(got, want) {
+		t.Fatal("object differs after the retries")
 	}
 }
 
@@ -553,7 +559,7 @@ func TestIsBackendErrorSeparatesTheStoreFromTheArtifact(t *testing.T) {
 	fake, srv := newFakeS3(t)
 	be := newTestS3Backend(t, srv.URL, "")
 	fake.failPart = 1
-	err := be.Put(t.Context(), "apps/a.ext4", bytes.NewReader(make([]byte, s3PartSize+1)))
+	err := be.Put(t.Context(), "layers/a", bytes.NewReader(make([]byte, s3PartSize+1)))
 	if !IsBackendError(fmt.Errorf("rootfs: publish: %w", err)) {
 		t.Fatalf("a refused part is not a backend error: %v", err)
 	}
