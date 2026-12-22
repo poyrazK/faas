@@ -109,8 +109,8 @@ func TestSealSandboxRegistryCredential(t *testing.T) {
 		WithPeerNode(func(context.Context) (string, error) { return pki.ApidSandboxCredentialsClient, nil }).
 		WithSandboxCredentialRecipient(fleet.Recipient())
 	if _, err := off.SealSandboxRegistryCredential(f.ctx, &secretdpb.SealSandboxRegistryCredentialRequest{AccountId: sandboxAccount,
-		ProjectId: sandboxProject, Registry: "ghcr.io", CredentialSet: credentialSet, CreatedBy: "key:k1"}); status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("without build identities = %v", err)
+		ProjectId: sandboxProject, Registry: "ghcr.io", CredentialSet: credentialSet, CreatedBy: "key:k1"}); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("without build identities = %v, want Unimplemented (apid answers sandbox_unsupported)", err)
 	}
 }
 
