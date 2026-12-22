@@ -112,7 +112,13 @@ func (j *consumerTeamsJourney) ownerSubscribed(t *testing.T) {
 // gets the join URL to share.
 func (j *consumerTeamsJourney) memberInvited(t *testing.T) {
 	j.memberAt = j.tg.slug("ada") + "@e2e.gregale.invalid"
-	res := j.memberCLI(t, "mcp", "server", "team", "invite", "--app", j.app, j.memberAt)
+	// set-plan moves the consumer from the next minute; until then the default
+	// plan's single seat is the owner's.
+	var res cliResult
+	eventually(t, "the team plan's seats are in effect", 90*time.Second, 5*time.Second, func() (bool, string) {
+		res = j.memberCLI(t, "mcp", "server", "team", "invite", "--app", j.app, j.memberAt)
+		return res.problemCode() != "consumer_team_member_cap", res.problem()
+	})
 	if res.exit != 0 {
 		t.Fatalf("team invite: exit %d: %s", res.exit, res.problem())
 	}
