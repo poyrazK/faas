@@ -20,12 +20,13 @@ class CreateSecretSyncRequest:
     """Creates a sync from a provider source into an app scope, a project environment or a secret group."""
 
     source: str
-    """doppler:<project>/<config>"""
+    """doppler:<project>/<config> or op://<vault>/<item>"""
     target: SecretSyncTarget
     """Where a sync writes. An app scope (app, scope), a project environment (project, environment) or a personal
     secret group (group)."""
     token: str
-    """A Doppler service token for that config. Sealed at once and never returned."""
+    """A Doppler service token for that config, or a 1Password service account token that reads only that vault.
+    Sealed at once and never returned."""
     only: list[str] | Unset = UNSET
     """Sync only these keys (after the prefix)."""
     prefix: str | Unset = UNSET

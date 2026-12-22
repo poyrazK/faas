@@ -153,6 +153,7 @@ func (s *server) accountHiddenCapabilities(r *http.Request, acct state.Account) 
 const (
 	sandboxCheckpointsCapability  = "sandbox-checkpoints"
 	sandboxNamedVolumesCapability = "sandbox-named-volumes"
+	sandboxToolsCapability        = "sandbox-tools"
 )
 
 func (s *server) sandboxSwitchesHidden() []string {
@@ -163,6 +164,10 @@ func (s *server) sandboxSwitchesHidden() []string {
 	}
 	if h == nil || !h.Persistent || !h.NamedVolumes {
 		hidden = append(hidden, sandboxNamedVolumesCapability)
+	}
+	// ADR-20261218142233: tools ride on checkpoints.
+	if h == nil || !h.Persistent || !h.Checkpoints || !h.Tools {
+		hidden = append(hidden, sandboxToolsCapability)
 	}
 	return hidden
 }

@@ -11,6 +11,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.secret_sync import SecretSync
     from ..models.secret_sync_plan import SecretSyncPlan
+    from ..models.secret_sync_webhook import SecretSyncWebhook
 
 
 T = TypeVar("T", bound="SecretSyncResponse")
@@ -25,6 +26,9 @@ class SecretSyncResponse:
     plan: SecretSyncPlan | Unset = UNSET
     """A run's plan, key names only."""
     dry_run: bool | Unset = UNSET
+    webhook: SecretSyncWebhook | Unset = UNSET
+    """Where Doppler calls when the config changes, and the secret it signs the call with. Returned only by a
+    create of a Doppler sync and by a webhook rotate."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -38,6 +42,10 @@ class SecretSyncResponse:
 
         dry_run = self.dry_run
 
+        webhook: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.webhook, Unset):
+            webhook = self.webhook.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -47,6 +55,8 @@ class SecretSyncResponse:
             field_dict["plan"] = plan
         if dry_run is not UNSET:
             field_dict["dry_run"] = dry_run
+        if webhook is not UNSET:
+            field_dict["webhook"] = webhook
 
         return field_dict
 
@@ -54,6 +64,7 @@ class SecretSyncResponse:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.secret_sync import SecretSync
         from ..models.secret_sync_plan import SecretSyncPlan
+        from ..models.secret_sync_webhook import SecretSyncWebhook
 
         d = dict(src_dict)
         _sync = d.pop("sync", UNSET)
@@ -72,10 +83,18 @@ class SecretSyncResponse:
 
         dry_run = d.pop("dry_run", UNSET)
 
+        _webhook = d.pop("webhook", UNSET)
+        webhook: SecretSyncWebhook | Unset
+        if isinstance(_webhook, Unset):
+            webhook = UNSET
+        else:
+            webhook = SecretSyncWebhook.from_dict(_webhook)
+
         secret_sync_response = cls(
             sync=sync,
             plan=plan,
             dry_run=dry_run,
+            webhook=webhook,
         )
 
         secret_sync_response.additional_properties = d

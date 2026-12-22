@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
 // adr: 20261027090013 step 10 — an image session's sandbox.json is the
@@ -65,5 +67,15 @@ func TestSandboxEgressTrustBoot(t *testing.T) {
 	got, _ := sandboxEgressTrustBoot(creds, true)
 	if !strings.Contains(got, `"egress_ca":`) || !strings.Contains(got, `"GH_TOKEN":"gregale_ph_`) {
 		t.Fatalf("trust boot = %s", got)
+	}
+	// A start command's pulls need the registry logins before Docker starts.
+	if strings.Contains(got, "docker_auths") {
+		t.Fatalf("trust boot without registry logins = %s", got)
+	}
+	creds.dockerAuths = []sandboxproto.DockerAuth{{Registry: "ghcr.io", Username: "octo",
+		Placeholder: "gregale_ph_234567abcdefghijklmnopqrstuvwxyz", Hosts: []string{"ghcr.io"}}}
+	got, _ = sandboxEgressTrustBoot(creds, true)
+	if !strings.Contains(got, `"docker_auths":[{"registry":"ghcr.io","username":"octo","placeholder":"gregale_ph_234567`) {
+		t.Fatalf("trust boot with a registry login = %s", got)
 	}
 }

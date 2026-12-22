@@ -147,6 +147,9 @@ class GregaleSandboxClientOptions(BaseSandboxClientOptions):
     """Record the browser session for replay."""
     docker: bool = False
     """Boot with Docker Engine running; a session at its default RAM is raised to 1024 MB."""
+    registry_credentials: dict[str, Any] | None = None
+    """With docker: {"project": slug, "registries": [hosts]} to pull private images with the
+    project's stored registry credentials; the session sees placeholders, never the password."""
 
 
 class GregaleSandboxSessionState(SandboxSessionState):
@@ -178,6 +181,7 @@ def _create_opts(options: GregaleSandboxClientOptions) -> dict[str, Any]:
         "browser": options.browser or None,
         "record": options.record or None,
         "docker": options.docker or None,
+        "registry_credentials": options.registry_credentials or None,
     }
     return {k: v for k, v in opts.items() if v is not None}
 
