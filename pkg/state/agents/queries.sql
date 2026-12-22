@@ -5812,3 +5812,40 @@ SELECT id::text AS id, account_id::text AS account_id, grantee_kind, grantee_id:
 UPDATE sandbox_tool_statements SET handoff_invoice_id=sqlc.arg(invoice_id)::text
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND id=sqlc.arg(id)::text::uuid
    AND (handoff_invoice_id IS NULL OR handoff_invoice_id=sqlc.arg(invoice_id)::text);
+
+-- Run timelines (ADR-20261222121500).
+
+-- name: AppendAgentRunEvent :exec
+SELECT append_agent_run_event(sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(type)::text,
+  sqlc.arg(data)::jsonb, sqlc.arg(max_events)::bigint);
+
+-- name: ListAgentRunEvents :many
+SELECT e.seq, e.type, e.data, e.created_at
+  FROM agent_run_events e JOIN agent_run_timelines t ON t.run_id=e.run_id
+ WHERE e.run_id=sqlc.arg(run_id)::text::uuid AND t.account_id=sqlc.arg(account_id)::text::uuid
+   AND e.seq > sqlc.arg(after_seq)::bigint
+ ORDER BY e.seq LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: GetAgentRunEventsDropped :one
+SELECT dropped FROM agent_run_timelines
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: PruneAgentRunTimelines :execrows
+-- A plan without a retention (an account that downgraded) keeps a day, so a
+-- reader still sees the run end.
+DELETE FROM agent_run_timelines WHERE run_id IN (
+ SELECT t.run_id FROM agent_run_timelines t JOIN accounts a ON a.id=t.account_id
+  WHERE t.finished_at < now() - interval '1 day'
+    AND t.finished_at < now() - make_interval(days=>greatest(1,
+      coalesce((sqlc.arg(retention_days)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)], 1)))
+  ORDER BY t.finished_at LIMIT sqlc.arg(max_rows)::integer);
+
+-- name: GetAgentRunTotals :one
+SELECT coalesce(s.spent_millicents, 0)::bigint AS spent_millicents, coalesce(s.calls, 0)::bigint AS model_calls,
+  coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents, coalesce(c.tool_calls, 0)::integer AS tool_calls,
+  coalesce(c.refused_calls, 0)::integer AS refused_calls, r.boot_ms, u.peak_private_mb
+  FROM agent_runs r
+  LEFT JOIN agent_run_ai_spend s ON s.run_id=r.id
+  LEFT JOIN agent_run_capability_summaries c ON c.run_id=r.id
+  LEFT JOIN agent_run_usage u ON u.run_id=r.id
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;

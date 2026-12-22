@@ -36,6 +36,10 @@ type fakeStore struct {
 	audits    []string
 	approvals []agentstore.Approval
 	decided   []string
+	// events is the run's timeline; onRead runs after each read of it.
+	events []agentstore.RunEvent
+	onRead func()
+	totals agentstore.RunTotals
 	// latest is the agent's latest version, as Agent answers it.
 	latest agentstore.VersionSpec
 }

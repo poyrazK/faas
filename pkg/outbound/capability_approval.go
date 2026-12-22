@@ -127,11 +127,17 @@ func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun,
 	}
 	if errors.Is(err, ErrApprovalRefused) {
 		g.Metrics.approval(ApprovalRefused)
+		g.note(ctx, cr.run, api.AgentRunEventToolRefused, runEvent{Tool: tool, Reason: refusedApproval})
 		return errorResult(fmt.Sprintf("%s needs the seller's approval, and this run cannot ask now: it has %d calls waiting or too little time left",
 			tool, api.AgentRunApprovalsPendingMax)), "", nil
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("capability gateway: request approval: %w", err)
+	}
+	g.note(ctx, cr.run, api.AgentRunEventApprovalRequested, runEvent{Tool: tool, ApprovalID: approval.ID, Reason: reason})
+	closed := func(outcome string) {
+		g.Metrics.approval(outcome)
+		g.note(ctx, cr.run, api.AgentRunEventApprovalClosed, runEvent{Tool: tool, ApprovalID: approval.ID, Outcome: outcome})
 	}
 	defer func() {
 		// A failed write only lets the credit run on to the decision or the
@@ -152,19 +158,19 @@ func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun,
 		case err != nil && ctx.Err() == nil:
 			return nil, "", fmt.Errorf("capability gateway: read approval: %w", err)
 		case decision == api.AgentRunApprovalDecisionApprove:
-			g.Metrics.approval(ApprovalApproved)
+			closed(ApprovalApproved)
 			return nil, approval.ID, nil
 		case decision == api.AgentRunApprovalDecisionDeny:
-			g.Metrics.approval(ApprovalDenied)
+			closed(ApprovalDenied)
 			return errorResult(fmt.Sprintf("the seller denied this %s call (approval %s)", tool, approval.ID)), "", nil
 		case g.now().After(approval.ExpiresAt.Add(approvalGrace)):
-			g.Metrics.approval(ApprovalExpired)
+			closed(ApprovalExpired)
 			return errorResult(fmt.Sprintf("no one approved this %s call before %s (approval %s)", tool,
 				approval.ExpiresAt.UTC().Format(time.RFC3339), approval.ID)), "", nil
 		}
 		select {
 		case <-ctx.Done():
-			g.Metrics.approval(ApprovalAbandoned)
+			closed(ApprovalAbandoned)
 			return nil, "", ctx.Err()
 		case <-ticker.C:
 		}
