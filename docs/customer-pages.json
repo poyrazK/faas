@@ -370,6 +370,7 @@
     {"path": "operations-reference", "source": "docs/operations-reference.md", "unpublished": "preview capability; published when it reaches beta"},
     {"path": "outbound-integrations", "source": "docs/outbound-integrations.md"},
     {"path": "orgs", "source": "docs/account.md"},
+    {"path": "pgbouncer-prepared-statements", "source": "docs/pgbouncer-prepared-statements.md"},
     {"path": "plans", "source": "docs/plans.md"},
     {"path": "postgres", "source": "docs/postgres.md"},
     {"path": "postgres-create", "source": "docs/postgres-create.md"},
