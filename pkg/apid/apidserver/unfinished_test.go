@@ -68,3 +68,22 @@ func TestUnfinishedIsEmptyWithNothingInProgress(t *testing.T) {
 		t.Fatalf("GET /v1/unfinished: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// adr: 20261219224215 amendment 1 — a release waiting for approval is listed
+// as an approval, not as a bare rollout, with the step its approver takes.
+func TestUnfinishedListsReleaseWaitingForApproval(t *testing.T) {
+	f := newApprovalFixture(t.Context(), t, "unfinished-held", time.Now().Add(-time.Hour), api.SetReleaseApprovalPolicyRequest{RequiredApprovals: 1})
+	var out api.UnfinishedWork
+	if rec := guardDo(t, f.e, http.MethodGet, "/v1/unfinished", nil, &out); rec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/unfinished: %d %s", rec.Code, rec.Body.String())
+	}
+	if len(out.Items) != 1 {
+		t.Fatalf("items = %+v", out.Items)
+	}
+	held := out.Items[0]
+	if held.Kind != api.UnfinishedKindReleaseApproval || held.DeploymentID != f.canary.ID || held.App != "unfinished-held" ||
+		held.Status != api.ReleaseApprovalStateWaiting || held.Next.Action != api.UnfinishedActionApprove || held.Next.ExpiresAt == nil ||
+		!strings.Contains(held.Summary, "1 more approval") {
+		t.Fatalf("held = %+v", held)
+	}
+}

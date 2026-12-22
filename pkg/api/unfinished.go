@@ -11,6 +11,12 @@ import (
 const (
 	UnfinishedKindFirstGitPreview = "first_git_preview"
 	UnfinishedKindRelease         = "release"
+	// Amendment 1: flows that wait on a person, a schedule or another
+	// environment.
+	UnfinishedKindReleaseApproval      = "release_approval"
+	UnfinishedKindEnvironmentPromotion = "environment_promotion"
+	UnfinishedKindAgentApproval        = "agent_approval"
+	UnfinishedKindScheduledRelease     = "scheduled_release"
 
 	UnfinishedActionReview             = "review"
 	UnfinishedActionApply              = "apply"
@@ -20,6 +26,9 @@ const (
 	UnfinishedActionPromote            = "promote"
 	UnfinishedActionWait               = "wait"
 	UnfinishedActionInspect            = "inspect"
+	// UnfinishedActionApprove is a decision the caller may give, always by
+	// a person on the page in Next.URL.
+	UnfinishedActionApprove = "approve"
 
 	// UnfinishedLimit caps the items one read returns.
 	UnfinishedLimit = 50
@@ -33,8 +42,13 @@ type UnfinishedWork struct {
 
 // UnfinishedItem is one flow in progress and the step that continues it.
 type UnfinishedItem struct {
-	Kind         string         `json:"kind"`
-	OperationID  string         `json:"operation_id,omitempty"`
+	Kind        string `json:"kind"`
+	OperationID string `json:"operation_id,omitempty"`
+	// ID names the approval request, schedule or promotion of the kinds
+	// added in amendment 1.
+	ID           string         `json:"id,omitempty"`
+	Project      string         `json:"project,omitempty"`
+	Environment  string         `json:"environment,omitempty"`
 	DeploymentID string         `json:"deployment_id,omitempty"`
 	App          string         `json:"app,omitempty"`
 	Status       string         `json:"status"`
@@ -46,8 +60,10 @@ type UnfinishedItem struct {
 // UnfinishedNext is the step that continues an item. Arguments carry the
 // flags the step needs (for a first Git preview, the continue flags).
 type UnfinishedNext struct {
-	Action           string          `json:"action"`
-	Label            string          `json:"label,omitempty"`
+	Action string `json:"action"`
+	Label  string `json:"label,omitempty"`
+	// URL is the page where a person takes the step, such as an approval.
+	URL              string          `json:"url,omitempty"`
 	Arguments        map[string]bool `json:"arguments,omitempty"`
 	RequiresApproval bool            `json:"requires_approval,omitempty"`
 	ExpiresAt        *time.Time      `json:"expires_at,omitempty"`
