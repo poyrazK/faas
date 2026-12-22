@@ -71,7 +71,8 @@ before it writes; conflicting or duplicate values are refused.
   buckets with the `gregale` CLI or the API. An upload that sends
   `x-amz-acl: private` or `bucket-owner-full-control`, as many libraries do
   by default, is accepted: objects are always private to the bucket's
-  credentials.
+  credentials. So is `x-amz-storage-class: STANDARD`; other storage classes
+  return `NotImplemented`.
 - **64 MiB per request.** A single PUT or upload part can be at most 64 MiB.
   Larger objects need a multipart upload; SDK helpers such as boto3's
   `upload_file` and `@aws-sdk/lib-storage` switch to one on their own.

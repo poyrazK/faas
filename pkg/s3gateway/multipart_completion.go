@@ -42,7 +42,9 @@ func (h *Handler) completeMultipart(w http.ResponseWriter, r *http.Request, req 
 	if state.ObjectMultipartIsCompleting(upload.State) {
 		// The provider upload may already be gone after a lost response. Replay
 		// the persisted intent without listing parts or admitting capacity again.
-		claimed, err = store.ClaimObjectMultipartUpload(r.Context(), upload.AccountID, upload.AppID, upload.BucketID, upload.ID, token, upload.State, parts, false)
+		// The store compares parts exactly, so claim with the saved ones: the
+		// retry may quote its ETags differently.
+		claimed, err = store.ClaimObjectMultipartUpload(r.Context(), upload.AccountID, upload.AppID, upload.BucketID, upload.ID, token, upload.State, upload.Parts, false)
 	} else if upload.State == state.ObjectMultipartActive {
 		total, valid := h.multipartCompletionSize(w, r, req, &upload, parts, checksums)
 		if !valid {
@@ -115,12 +117,21 @@ func (h *Handler) readMultipartCompletion(w http.ResponseWriter, r *http.Request
 	return parts, checksums, true
 }
 
-// Once an intent exists, every retry must carry exactly its parts and conditions.
+// sameCompletedParts compares part lists as a first completion does, ignoring
+// the quotes around an ETag.
+func sameCompletedParts(a, b []api.ObjectMultipartCompletedPart) bool {
+	return slices.EqualFunc(a, b, func(x, y api.ObjectMultipartCompletedPart) bool {
+		x.ETag, y.ETag = strings.Trim(x.ETag, `"`), strings.Trim(y.ETag, `"`)
+		return x == y
+	})
+}
+
+// Once an intent exists, every retry must carry its parts and conditions.
 func (h *Handler) replayMultipartCompletion(w http.ResponseWriter, r *http.Request, req requestContext, u state.ObjectMultipartUpload, parts []api.ObjectMultipartCompletedPart, checksums []string) bool {
 	if !state.ObjectMultipartIsCompleting(u.State) && u.State != state.ObjectMultipartCompleted && u.CompletionErrorCode == "" {
 		return false
 	}
-	if !slices.Equal(u.Parts, parts) {
+	if !sameCompletedParts(u.Parts, parts) {
 		h.writeMultipartError(w, r, req, objectstorage.ErrInvalid, "InvalidPart")
 		return true
 	}

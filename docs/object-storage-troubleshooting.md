@@ -40,6 +40,8 @@ signs. See [AWS SDK for JavaScript](object-storage-aws-sdk-js.md#settings-that-m
   `aws s3 mb`): use `gregale add bucket` and `gregale bucket delete`.
 - **ACLs and SigV4A:** not supported. `x-amz-acl: private` and
   `bucket-owner-full-control` on uploads are accepted.
+- **Storage classes** other than `STANDARD`, such as `STANDARD_IA` or
+  `GLACIER`: every object is stored the same way. Leave the class out.
 - **A checksum on a multipart upload** where the bucket's storage does not
   support it: set the client to send checksums only when required, for
   example `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`.
