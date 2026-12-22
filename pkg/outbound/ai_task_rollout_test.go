@@ -12,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/platformflags"
+	"github.com/onebox-faas/faas/pkg/workloadidentity"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -83,16 +84,7 @@ func TestRolloutJourney(t *testing.T) {
 	exec(`INSERT INTO outbound_ai_dev_suites(account_id,app_id,name,version,digest) VALUES($1,$2,'suite',1,$3)`, acct, app, c.CI.Digest)
 	margin := 1.5
 	c.MaxPassLossPP = &margin
-	exec(`UPDATE deployments SET scope='staging' WHERE id=$1`, dep)
-	if _, err := store.Launch(ctx, acct, app, c); !errors.Is(err, aitasks.ErrConflict) {
-		t.Fatalf("a non-production deployment: %v", err)
-	}
-	exec(`UPDATE deployments SET scope='default' WHERE id=$1`, dep)
-	exec(`UPDATE apps SET preview_of_slug='parent' WHERE id=$1`, app)
-	if _, err := store.Launch(ctx, acct, app, c); !errors.Is(err, aitasks.ErrConflict) {
-		t.Fatalf("a preview app's deployment: %v", err)
-	}
-	exec(`UPDATE apps SET preview_of_slug=NULL WHERE id=$1`, app)
+	testLaunchRefusals(t, store, acct, app, integration, c, exec)
 	r, err := store.Launch(ctx, acct, app, c)
 	if err != nil {
 		t.Fatal(err)
@@ -110,12 +102,16 @@ func TestRolloutJourney(t *testing.T) {
 	}
 	exec(`DELETE FROM outbound_ai_route_canaries WHERE route_id=$1`, cfg.Candidate)
 	var attempts atomic.Int32
+	var onControl atomic.Bool
 	provider := newTLSUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		var v struct{ Model string }
 		n := attempts.Add(1)
 		want := "gpt-4o"
 		if n == 2 {
 			want = "gpt-alt"
+		}
+		if onControl.Load() {
+			want = "gpt-4o-mini"
 		}
 		if json.NewDecoder(r.Body).Decode(&v) != nil || v.Model != want {
 			t.Errorf("wrong route %+v", v)
@@ -138,7 +134,7 @@ func TestRolloutJourney(t *testing.T) {
 	h.Routes, _ = NewPostgresRouteResolver(pool)
 	on := platformflags.Definition{Enabled: true, Default: true}
 	h.AIGatewayFlags = platformflags.NewSet(map[string]platformflags.Definition{platformflags.AIGateway: on, platformflags.AIGatewayTaskCanaries: on})
-	who := WorkloadIdentity{AccountID: acct, AppID: app, InstanceID: instance}
+	who := WorkloadIdentity{AccountID: acct, AppID: app, InstanceID: instance, Environment: workloadidentity.DefaultEnvironment}
 	send := func(method, task, suffix, body string, code int) string {
 		t.Helper()
 		req := httptest.NewRequest(method, taskRolloutPrefix+r.ID+"/tasks/"+task+suffix, strings.NewReader(body))
@@ -248,11 +244,69 @@ func TestRolloutJourney(t *testing.T) {
 		t.Fatal("wrong outcome", err)
 	}
 
+	// An app that still names a rollout after 30 days is served, unmeasured.
+	rows := func() (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM outbound_ai_rollout_tasks WHERE rollout_id=$1)+(SELECT count(*) FROM outbound_ai_rollout_calls WHERE rollout_id=$1)`, r.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	serve := func(arm, route string) {
+		t.Helper()
+		before, task := rows(), uuid.NewString()
+		var a aitasks.Assignment
+		if err := json.Unmarshal([]byte(send("PUT", task, "", "", 200)), &a); err != nil || a.Arm != arm || a.Route != route {
+			t.Fatalf("expired assignment %+v %v", a, err)
+		}
+		send("POST", task, "/call", `{"variables":{"question":"hello"}}`, 200)
+		send("PUT", task, "/outcome", strings.Replace(verdict, "true", "false", 1), 204)
+		send("GET", task, "", "", 404)
+		if after := rows(); after != before {
+			t.Fatalf("expired rollout recorded %d rows", after-before)
+		}
+	}
+	exec(`UPDATE outbound_ai_rollouts SET starts_at=now()-interval '31 days',closes_at=now()+interval '1 hour',state='running' WHERE id=$1`, r.ID)
+	onControl.Store(true)
+	serve("normal", cfg.Control)
+	send("POST", task, "/call", `{"variables":{"question":"hello"}}`, 200)
+	if _, err = store.Review(ctx, k); !errors.Is(err, aitasks.ErrNotFound) {
+		t.Fatal("expired review", err)
+	}
+	if list, err = store.Rollouts(ctx, acct, app); err != nil || len(list) != 0 {
+		t.Fatal("expired list", list, err)
+	}
+	// A promotion outlives the evidence, so its operator can still stop it.
+	exec(`UPDATE outbound_ai_rollouts SET state='promoted' WHERE id=$1`, r.ID)
+	onControl.Store(false)
+	serve("promoted", cfg.Candidate)
+	if list, err = store.Rollouts(ctx, acct, app); err != nil || len(list) != 1 || list[0].State != "promoted" {
+		t.Fatal("expired promotion", list, err)
+	}
+	if _, err = store.Review(ctx, k); err != nil {
+		t.Fatal("expired promotion review", err)
+	}
+	if _, err = store.Decide(ctx, k, aitasks.Decision{Action: "stop"}); err != nil {
+		t.Fatal("expired promotion stop", err)
+	}
+	expired := r
 	r, err = store.Launch(ctx, acct, app, c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	k.ID = r.ID
+	launched := r
+	r = expired
+	if n := rows(); n != 0 {
+		t.Fatalf("launch kept %d expired rows", n)
+	}
+	onControl.Store(true)
+	serve("normal", cfg.Control)
+	exec(`UPDATE outbound_ai_routes SET strategy='latency' WHERE id=$1`, cfg.Candidate)
+	send("PUT", uuid.NewString(), "", "", 409)
+	send("POST", uuid.NewString(), "/call", `{"variables":{"question":"hello"}}`, 409)
+	exec(`UPDATE outbound_ai_routes SET strategy='ordered' WHERE id=$1`, cfg.Candidate)
+	r = launched
 	for range 3 {
 		id := uuid.NewString()
 		exec(`INSERT INTO outbound_ai_rollout_tasks(rollout_id,task_id,arm,trace_id) VALUES($1,$2,'candidate',gen_random_uuid()::text)`, r.ID, id)
@@ -329,6 +383,60 @@ func TestRolloutJourney(t *testing.T) {
 		t.Fatal("stale receipt", err)
 	}
 	testFallbackSettlements(t, store, k, integration, exec)
+}
+
+// Each case breaks one condition, checks that the refusal names it and
+// repairs it. $1 is the case's id.
+func testLaunchRefusals(t *testing.T, store *aitasks.Store, acct, app, integration string, c aitasks.RolloutConfig, exec func(string, ...any)) {
+	t.Helper()
+	refused := func(want string, c aitasks.RolloutConfig) *aitasks.Refusal {
+		t.Helper()
+		_, err := store.Launch(t.Context(), acct, app, c)
+		var refusal *aitasks.Refusal
+		if !errors.Is(err, aitasks.ErrConflict) || !errors.As(err, &refusal) || !strings.Contains(refusal.Reason, want) {
+			t.Fatalf("launch refusal = %v, want %q", err, want)
+		}
+		return refusal
+	}
+	for _, v := range []struct{ want, id, broken, fixed string }{
+		{"app is parked", app, `UPDATE apps SET status='evicted_cold' WHERE id=$1`, `UPDATE apps SET status='active' WHERE id=$1`},
+		{"app is not active", app, `UPDATE apps SET status='deleted' WHERE id=$1`, `UPDATE apps SET status='active' WHERE id=$1`},
+		{"preview app", app, `UPDATE apps SET preview_of_slug='parent' WHERE id=$1`, `UPDATE apps SET preview_of_slug=NULL WHERE id=$1`},
+		{"not a production deployment", c.Deployment, `UPDATE deployments SET scope='staging' WHERE id=$1`, `UPDATE deployments SET scope='default' WHERE id=$1`},
+		{"deployment is not live", c.Deployment, `UPDATE deployments SET status='superseded' WHERE id=$1`, `UPDATE deployments SET status='live' WHERE id=$1`},
+		{"openai format", c.Candidate, `UPDATE outbound_ai_routes SET format='native' WHERE id=$1`, `UPDATE outbound_ai_routes SET format='openai' WHERE id=$1`},
+		{"ordered strategy", c.Control, `UPDATE outbound_ai_routes SET strategy='latency' WHERE id=$1`, `UPDATE outbound_ai_routes SET strategy='ordered' WHERE id=$1`},
+		{"route canary", c.Candidate, `INSERT INTO outbound_ai_route_canaries(route_id,position,percent,max_error_rate_increase,min_calls,window_minutes) VALUES($1,2,5,10,10,10)`, `DELETE FROM outbound_ai_route_canaries WHERE route_id=$1`},
+		{"first target", c.Control, `UPDATE outbound_ai_route_targets SET position=3 WHERE route_id=$1`, `UPDATE outbound_ai_route_targets SET position=1 WHERE route_id=$1`},
+		{"not bound", app, `DELETE FROM outbound_app_bindings WHERE app_id=$1`, `INSERT INTO outbound_app_bindings(account_id,app_id,integration_id) SELECT i.account_id,$1,i.id FROM outbound_integrations i JOIN apps x ON x.account_id=i.account_id WHERE x.id=$1`},
+		{"disabled integration", integration, `UPDATE outbound_integrations SET enabled=false WHERE id=$1`, `UPDATE outbound_integrations SET enabled=true WHERE id=$1`},
+		{"explicit model", c.Control, `UPDATE outbound_ai_route_targets SET model=NULL WHERE route_id=$1`, `UPDATE outbound_ai_route_targets SET model='gpt-4o-mini' WHERE route_id=$1`},
+	} {
+		exec(v.broken, v.id)
+		refused(v.want, c)
+		exec(v.fixed, v.id)
+	}
+	for want, change := range map[string]func(*aitasks.RolloutConfig){
+		"does not belong":              func(c *aitasks.RolloutConfig) { c.Deployment = uuid.NewString() },
+		"prompt does not exist":        func(c *aitasks.RolloutConfig) { c.PromptID = uuid.NewString() },
+		"not the live version":         func(c *aitasks.RolloutConfig) { c.Version = 2 },
+		"control route does not exist": func(c *aitasks.RolloutConfig) { c.Control = uuid.NewString() },
+		"candidate route does not":     func(c *aitasks.RolloutConfig) { c.Candidate = uuid.NewString() },
+		"does not use the control":     func(c *aitasks.RolloutConfig) { c.Control, c.Candidate = c.Candidate, c.Control },
+		"suite version and digest":     func(c *aitasks.RolloutConfig) { ci := *c.CI; ci.Version = 2; c.CI = &ci },
+		"comparison must have passed":  func(c *aitasks.RolloutConfig) { c.Comparison = uuid.NewString() },
+	} {
+		changed := c
+		change(&changed)
+		refused(want, changed)
+	}
+	// Only the last 30 days count towards the limit.
+	exec(`INSERT INTO outbound_ai_rollouts(id,account_id,app_id,config,prompt_name,control_revision,candidate_revision,closes_at,state)
+ SELECT gen_random_uuid(),$1,$2,'{}','support',now(),now(),now(),'stopped' FROM generate_series(1,$3::int)`, acct, app, api.AITaskRolloutsPerApp)
+	if r := refused("limit of task canaries", c); r.Limit != api.AITaskRolloutsPerApp || r.Observed != api.AITaskRolloutsPerApp {
+		t.Fatalf("limit refusal %+v", r)
+	}
+	exec(`DELETE FROM outbound_ai_rollouts WHERE app_id=$1`, app)
 }
 
 // Reuse the rollout journey's app and database after its launch checks.
