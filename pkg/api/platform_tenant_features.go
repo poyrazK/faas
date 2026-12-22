@@ -7,7 +7,24 @@ import (
 )
 
 // Tenant plan features (ADR-20261221215854).
+// PlatformTenantFeaturesHeader tells the app which plan features the
+// verified customer has: comma-separated keys, PlatformTenantFeaturesAll or
+// PlatformTenantFeaturesNone. It is absent when they could not be read.
+// Clients cannot author it (ADR-20261221215854 §6).
 const (
+	PlatformTenantFeaturesHeader = "X-Faas-Platform-Tenant-Features"
+	PlatformTenantFeaturesAll    = "*"
+	PlatformTenantFeaturesNone   = "-"
+)
+
+const (
+	// CodeTenantFeatureNotIncluded is the gateway's 403 for a customer whose
+	// plan and grants lack the feature a route needs; the problem's feature
+	// names it.
+	CodeTenantFeatureNotIncluded = "tenant_feature_not_included"
+	// CodeTenantFeaturesUnavailable is the gateway's 503 when it cannot read
+	// whether the customer has a route's feature.
+	CodeTenantFeaturesUnavailable = "tenant_features_unavailable"
 	// CodePlatformTenantFeatureInUse refuses deleting a feature that a plan
 	// or a feature route names.
 	CodePlatformTenantFeatureInUse = "platform_tenant_feature_in_use"

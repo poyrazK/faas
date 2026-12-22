@@ -168,3 +168,42 @@ func TestTenantFeatureGrants(t *testing.T) {
 		t.Errorf("after revoking = %+v", got)
 	}
 }
+
+// adr: 20261221215854 — a refusal links to the plan page only when a bigger
+// plan the customer can pick includes every missing feature.
+func TestTenantFeatureUpgradeLink(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	createFeatures(t, e, "exports", "sso", "audit")
+	rank := func(n int) *int { return &n }
+	plans := map[string]string{}
+	for _, p := range []api.PlatformTenantPlanRequest{
+		{Name: "small", SelfServeRank: rank(1), Features: []string{}},
+		{Name: "big", SelfServeRank: rank(2), Features: []string{"exports", "sso"}},
+		{Name: "all"},
+	} {
+		p.Currency = "USD"
+		plans[p.Name] = tenantJSON[api.PlatformTenantPlanResponse](t, e, http.MethodPost, tenantPlansPath, p, http.StatusCreated).ID
+	}
+	tenant := tenantJSON[api.PlatformTenantResponse](t, e, http.MethodPost, accountTenantPath,
+		api.CreatePlatformTenantRequest{ExternalRef: "acme", Name: "Acme"}, http.StatusCreated)
+	srv := *e.S()
+	tests := []struct {
+		plan     string
+		features []string
+		want     bool
+	}{
+		{"small", nil, true},
+		{"small", []string{"exports", "sso"}, true},
+		{"small", []string{"exports", "audit"}, false},
+		{"big", []string{"exports"}, false},
+		{"all", []string{"exports"}, false},
+	}
+	for _, tt := range tests {
+		tenantJSON[api.PlatformTenantPlanAssignmentResponse](t, e, http.MethodPost, accountTenantPath+"/"+tenant.ID+"/plan-assignments",
+			api.AssignPlatformTenantPlanRequest{PlanID: plans[tt.plan]}, http.StatusCreated)
+		link, _, err := srv.TenantPlans().UpgradeLink(t.Context(), (*e.Acct()).ID, tenant.ID, tt.features)
+		if err != nil || (link != "") != tt.want {
+			t.Errorf("on %s for %v: link %q, %v; want one: %t", tt.plan, tt.features, link, err, tt.want)
+		}
+	}
+}

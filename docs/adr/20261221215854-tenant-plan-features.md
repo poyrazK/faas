@@ -122,9 +122,10 @@ calls inside the account are not checked.
 ### 6. The app can ask
 
 Requests with a verified customer carry `X-Faas-Platform-Tenant-Features`:
-a comma-separated list, or `*` when nothing is restricted. The gateway
-removes any value the client sent. If the features cannot be read, the header
-is absent. The SDKs add `tenantHasFeature(request, "exports")`, which is
+a comma-separated list, `*` when nothing is restricted, or `-` when the
+customer has none. Asynchronous runs carry it too; app-to-app calls do not.
+The gateway removes any value the client sent. If the features cannot be read,
+the header is absent. The SDKs add `tenantHasFeature(request, "exports")`, which is
 true for `*`, and false when the header is absent.
 
 Outside a request, the owner reads
