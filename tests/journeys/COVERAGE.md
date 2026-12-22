@@ -459,8 +459,8 @@ miss and `outputs.read` is `true`), `cache_hit` (a new sandbox restores the
 marker from the cache) and `fifo_queue_and_cancel_waiting` (three jobs in one
 `queue` group: the second waits at position 1 and ends `released` after the
 first, the third is cancelled while waiting with reason `cancelled`) and
-`secret_reference` (`gregale sandbox job secret set` in an existing
-unprotected non-production environment of a project no journey made; a job checks the value by its digest
+`secret_reference` (`gregale sandbox job secret set` in a non-production
+environment of a project the step deploys; a job checks the value by its digest
 and its receipt names the reference at version 1; a key without
 `secrets:read` gets `insufficient_scope`; after `revoke` a new job gets
 `sandbox_job_secret_unavailable`) and `pipeline` (two saved definitions
@@ -473,8 +473,9 @@ deleted both definitions delete and read 404) and `template` (publishes a
 one-layer sandbox template, runs a job with `template`, reads the template's
 file through `outputs.marker` and checks `template` and `template_build_id`,
 then deletes the template). It skips where jobs, steps, queueing, job secrets,
-pipelines or job templates are not offered (`sandbox_unsupported`),
-and the secret step also where the account has no such environment.
+pipelines or job templates are not offered (`sandbox_unsupported`).
+`free-plan-journeys` runs it daily on the Hobby fixture and requires every step
+to pass.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not

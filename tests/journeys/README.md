@@ -40,7 +40,8 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   The Hobby fixture is complimentary (spend cap $0), so it is never billed
   and stops at Hobby's included amounts. The `free-plan-journeys` workflow does this daily for
   `TestJSFrameworkSourceDeploys` and also requires
-  `nextjs_standalone=true`.
+  `nextjs_standalone=true`, and on Hobby for `TestSandboxJobs`, where the
+  fixture needs the `agents` capability (`docs/runbooks/SandboxBeta.md`).
 - **Session** (optional): steps only a person may take, such as approving an
   agent's request, need a signed-in dashboard session. Set
   `GREGALE_E2E_SESSION` to the value of the browser's `__Host-faas_sid`
