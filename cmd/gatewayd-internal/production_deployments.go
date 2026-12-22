@@ -76,7 +76,24 @@ func (s publicProductionDeploymentStore) ResolveProjectRelease(ctx context.Conte
 			return release.ID, member.DeploymentID, nil
 		}
 	}
+	if requested == "" {
+		outside, err := appOutsideProductionRelease(ctx, s.publicHostAppStore, appID)
+		if err != nil || outside {
+			return "", "", err
+		}
+	}
 	return "", "", state.ErrConflict
+}
+
+// appOutsideProductionRelease reports whether the app is a pending project
+// member that serves its own weighted deployment
+// (ADR-20261219113705 amendment 4).
+func appOutsideProductionRelease(ctx context.Context, store any, appID string) (bool, error) {
+	reader, ok := store.(state.ProjectReleaseOutsideReader)
+	if !ok {
+		return false, nil
+	}
+	return reader.AppOutsideProductionRelease(ctx, appID)
 }
 
 // productionLiveDeployments selects one production routing scope. Legacy

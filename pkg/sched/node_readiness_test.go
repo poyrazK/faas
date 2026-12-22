@@ -26,6 +26,11 @@ func TestEvaluateNodeReadiness(t *testing.T) {
 	node := func(lifecycle state.NodeLifecycle) state.ComputeNode {
 		return state.ComputeNode{ID: "n", Name: "fsn-3", Lifecycle: lifecycle, Active: lifecycle.IsAdmitting()}
 	}
+	stored := func(lifecycle state.NodeLifecycle, readiness state.NodeReadiness) state.ComputeNode {
+		n := node(lifecycle)
+		n.Readiness = readiness
+		return n
+	}
 	ping := func(bases ...sched.BaseGenerationReadiness) *sched.PingOutcome {
 		return &sched.PingOutcome{FcVersion: "1.17.0", BaseGenerations: bases}
 	}
@@ -44,6 +49,13 @@ func TestEvaluateNodeReadiness(t *testing.T) {
 		{"operator drain wins", node(state.NodeLifecycleDraining), ping(refusedBase), state.NodeReadinessDraining, ""},
 		{"maintenance reads draining", node(state.NodeLifecycleMaintenance), ping(adoptableBase), state.NodeReadinessDraining, ""},
 		{"lifecycle unavailable wins", node(state.NodeLifecycleUnavailable), ping(adoptableBase), state.NodeReadinessUnavailable, ""},
+		// production-us 2026-12-22: bhs-3 was active and healthy but still
+		// read draining, because each verdict was decided from the last one.
+		{"active again after a drain", stored(state.NodeLifecycleActive, state.NodeReadinessDraining), ping(adoptableBase), state.NodeReadinessReady, ""},
+		{"active again but cannot adopt", stored(state.NodeLifecycleActive, state.NodeReadinessDraining), ping(refusedBase), state.NodeReadinessDegraded, "5ca69ea"},
+		{"active again but does not answer", stored(state.NodeLifecycleActive, state.NodeReadinessDraining), nil, state.NodeReadinessUnavailable, "does not answer"},
+		{"answers again after an outage", stored(state.NodeLifecycleRecovering, state.NodeReadinessUnavailable), ping(adoptableBase), state.NodeReadinessReady, ""},
+		{"drain wins over a stored ready", stored(state.NodeLifecycleDraining, state.NodeReadinessReady), ping(adoptableBase), state.NodeReadinessDraining, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, reason := sched.EvaluateNodeReadiness(tc.node, tc.ping)
@@ -71,6 +83,7 @@ func TestHeartbeat_RecordsProvenReadiness(t *testing.T) {
 	hb.FailureThreshold = 1
 	for _, step := range []struct {
 		name       string
+		lifecycle  state.NodeLifecycle // set before the tick; empty keeps it
 		bases      []sched.BaseGenerationReadiness
 		pingErr    error
 		want       state.NodeReadiness
@@ -79,8 +92,20 @@ func TestHeartbeat_RecordsProvenReadiness(t *testing.T) {
 		{name: "adopts its generation", bases: []sched.BaseGenerationReadiness{adoptableBase}, want: state.NodeReadinessReady},
 		{name: "rolled back below the published generation", bases: []sched.BaseGenerationReadiness{refusedBase}, want: state.NodeReadinessDegraded, wantReason: "5ca69ea"},
 		{name: "generation published again", bases: []sched.BaseGenerationReadiness{adoptableBase}, want: state.NodeReadinessReady},
+		{name: "operator drains the node", lifecycle: state.NodeLifecycleDraining, bases: []sched.BaseGenerationReadiness{adoptableBase}, want: state.NodeReadinessDraining},
+		{name: "operator activates it again", lifecycle: state.NodeLifecycleActive, bases: []sched.BaseGenerationReadiness{adoptableBase}, want: state.NodeReadinessReady},
 		{name: "vmmd stops answering", pingErr: errors.New("connection refused"), want: state.NodeReadinessUnavailable, wantReason: "does not answer"},
+		{name: "vmmd answers again", bases: []sched.BaseGenerationReadiness{adoptableBase}, want: state.NodeReadinessReady},
 	} {
+		if step.lifecycle != "" {
+			current, err := store.ComputeNodeByID(ctx, node.ID)
+			if err != nil {
+				t.Fatalf("%s: %v", step.name, err)
+			}
+			if err := store.NodeSetLifecycle(ctx, node.ID, current.Lifecycle, step.lifecycle); err != nil {
+				t.Fatalf("%s: set lifecycle: %v", step.name, err)
+			}
+		}
 		dialer.SetPingResult(node.TargetURL, step.bases, step.pingErr)
 		if err := hb.Tick(ctx); err != nil {
 			t.Fatalf("%s: Tick: %v", step.name, err)

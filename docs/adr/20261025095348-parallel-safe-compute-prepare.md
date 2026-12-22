@@ -58,3 +58,33 @@
 - **Builds on:** the bootstrap contract hash (`joinBootstrapContractHash`)
   and the prepare/activate split of `gregalectl deploy join-node`
   (`--prepare-only`, `--activate-prepared`).
+
+## Amendment 1 (2026-12-22): existing nodes prepare one at a time
+
+`cd-platform` now prepares nodes one after the other on the per-node path
+(`max-parallel: 1`). That is the path production-us uses, because its nodes
+keep their own PKI (`compute_pki_source=live-node`).
+
+- **Why:**
+  - The runtime-base pre-stage is not safe on two nodes at once. When a release
+    changes a base, both nodes build it, the later publication supersedes the
+    earlier one, and the earlier node's scan is refused with "runtime inputs
+    changed after admission". It failed rc.314 on 2026-11-01 and, after
+    #6263 taught a stage to adopt the winner, rc.373 on 2026-11-22.
+  - Since rc.373 the operator scripts avoided it by dispatching one run per
+    node. Each release then ran the control-plane stage twice, and the first
+    node's run always ended red, because the fleet convergence gate needs
+    every node. A real convergence failure looked the same as the expected one.
+- **Consequences:**
+  - One dispatch carries every active node again, as the runbooks say, and its
+    convergence gate means what it reports.
+  - The second node reuses the bases the first one published instead of
+    building and uploading them again.
+  - Prepare takes as long as both nodes together. On three two-node rollouts on
+    2026-11-22 each node's prepare took 3 to 8 minutes. The one-run-per-node
+    workaround already paid this, plus a second control-plane stage.
+  - Prepare still drains nothing. Activation is unchanged.
+- **Not changed:** the shared-PKI batch path (`join-fleet --prepare-only`)
+  keeps two nodes at once. No current fleet uses it; it has the same race.
+- **Rejected:** retrying a refused pre-stage. Both nodes would still build and
+  upload the same multi-GB base, and each retry can supersede the other again.

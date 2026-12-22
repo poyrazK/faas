@@ -41,7 +41,7 @@ func TestAIDevelopmentCredentials(t *testing.T) {
 	t.Parallel()
 	j := &aiDevelopmentJourney{tg: tg}
 	// Apps are made here, not in a step: a step's cleanups run when it ends.
-	j.stack = &aiStack{tg: tg, key: tg.scopedKey(t, "aidev"), app: tg.app(t, "ai-dev")}
+	j.stack = newAIStackWithApp(t, tg, "aidev", "ai-dev")
 	t.Cleanup(func() { j.cleanup(t) })
 	s := newStory(t)
 	s.step("deploy_app", j.stack.deployApp)

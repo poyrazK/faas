@@ -27,9 +27,9 @@ Pick the strategy on the reporter:
 
 | Strategy | Groups by | Use when |
 |---|---|---|
-| `legacy` (default) | every application frame | stacks are stable |
+| `legacy` (default for Go, REST and OpenTelemetry) | every application frame | stacks are stable |
 | `failure-site-v1` | the frame nearest the failure, plus an error code or message | different callers hit the same failure |
-| `cause-chain-v1` | the deepest reported cause | you wrap errors (`Error.cause`, `raise … from`, `%w`) |
+| `cause-chain-v1` (default for Node and Python) | the deepest reported cause | you wrap errors (`Error.cause`, `raise … from`, `%w`) |
 
 ```ts
 const issues = createIssueReporter({
@@ -47,6 +47,12 @@ Go set `GroupingStrategy` in `IssueReporterOptions`. REST events take
 Keep one strategy per app and environment. Switching opens new issues and
 leaves the old ones, with their history, assignments and resolutions, where
 they are. Nothing is migrated or merged for you.
+
+The Node and Python SDKs before 0.1.13 default to `legacy`. When you upgrade, an
+error that already has an issue opens a new one the next time it happens,
+including errors you had resolved or ignored. The old issue keeps its history
+and gets no new occurrences. To keep the old grouping, set the strategy to
+`legacy` before you upgrade.
 
 ### Group by error code
 
