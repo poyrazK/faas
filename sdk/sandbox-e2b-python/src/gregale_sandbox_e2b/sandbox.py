@@ -987,6 +987,8 @@ class Sandbox:
         1 MiB is refused). Needs browser=True."""
         res = self._browser_action({"kind": "snapshot", "screenshot": True, "full_page": full_page or None})
         if not res.get("screenshot_url"):
+            if (res.get("result") or {}).get("screenshot_withheld"):
+                raise SandboxException("card details on the page could not be covered; try again once the page has settled")
             too_large = (res.get("result") or {}).get("screenshot_too_large")
             raise SandboxException("the page's image is over 1 MiB; take the viewport instead" if too_large else "the screenshot was not kept")
         return self._conn.control_bytes("GET", f"/actions/{res['seq']}/screenshot")
