@@ -332,6 +332,13 @@ func (j *sandboxToolJourney) grantedCall(t *testing.T) {
 		t.Errorf("the owner's open statement has %d calls for %d millicents, want 1 for %d", calls, amount, sandboxToolPriceMillicents)
 	}
 
+	history := object(t, j.tg.ok(t, time.Minute, "sandbox", "tool", "history", j.tool, "--caller", email, "--json").stdout)
+	calls, _ := field(history, "calls").([]any)
+	totals, _ := field(history, "totals").(map[string]any)
+	if len(calls) != 2 || totals["succeeded"] != float64(1) || totals["failed"] != float64(1) || totals["charged_millicents"] != float64(sandboxToolPriceMillicents) {
+		t.Errorf("the owner's history of the second account has %d calls, totals %v; want one succeeded and charged, one failed", len(calls), totals)
+	}
+
 	if res := j.tg.run(t, time.Minute, "sandbox", "tool", "revoke", j.tool, id); res.exit != 0 {
 		t.Fatalf("revoke: exit %d, code %q", res.exit, res.problemCode())
 	}
