@@ -1938,7 +1938,10 @@ function fakeFrames({ trees, owners, remotes = [], snapshots = {}, focus = {}, p
           if (params.expression.includes('document.activeElement')) {
             return { result: { value: !!cards.focused } };
           }
-          if (params.expression.includes("querySelectorAll('input,select,textarea')")) {
+          if (params.expression.includes("querySelectorAll('*')")) {
+            if (cards.throws) {
+              return { exceptionDetails: { text: 'context gone' } };
+            }
             return { result: { value: !!cards.present } };
           }
           if (!/start = \d+/.test(params.expression)) {
@@ -2063,6 +2066,8 @@ test('mcpPaymentProblem refuses MCP typing into frames beside a payment frame', 
     text: '4242' }), /frame or selector/);
   assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { ref: 'f1e3', text: '4242' }), /payment frame/);
   assert.equal(await mcpPaymentProblem(withPay().cdp, 'browser_type', { target: 'e3', text: 'hi' }), '');
+  // Every element argument given must be a page ref.
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { target: 'e3', ref: 'f1e3', text: '4242' }), /payment frame/);
   assert.equal(await mcpPaymentProblem(withPay().cdp, 'browser_click', { target: 'f1e3' }), '');
   // In-process frames share the tab's session, so focus there is the frame's.
   assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_press_key', { key: '4' }), /browser_press_key/);
@@ -2084,6 +2089,8 @@ test('mcpPaymentProblem refuses MCP typing on a hosted checkout with card fields
   assert.match(await mcpPaymentProblem(checkout({ present: true, focused: true }), 'browser_press_key', { key: '4' }),
     /goes to a card field/);
   assert.equal(await mcpPaymentProblem(checkout({ present: true }), 'browser_press_key', { key: 'Tab' }), '');
+  // A check that cannot run on a provider's page counts as card fields.
+  assert.match(await mcpPaymentProblem(checkout({ throws: true }), 'browser_type', { target: 'e3', text: '4242' }), /card fields/);
   // A provider's page with no card fields (a dashboard's search) is not a checkout.
   assert.equal(await mcpPaymentProblem(checkout({}), 'browser_type', { target: 'e3', text: 'invoices' }), '');
   assert.equal(await mcpPaymentProblem(checkout({ present: true }), 'browser_click', { target: 'e3' }), '');
@@ -2096,6 +2103,12 @@ test('CARD_FIELD tells card fields by autocomplete, name and label', () => {
   assert.equal(card(el({ autocomplete: 'billing cc-exp' })), true);
   assert.equal(card(el({ name: 'cardnumber' })), true);
   assert.equal(card(el({ placeholder: 'MM / YY' })), true);
+  for (const name of ['expMonth', 'exp_year', 'cardNo', 'card_no', 'pan', 'cc-exp-month', 'cardCode']) {
+    assert.equal(card(el({ name })), true, name);
+  }
+  for (const name of ['company', 'expected', 'panel', 'cardholder_email']) {
+    assert.equal(card(el({ name })), false, name);
+  }
   assert.equal(card(el({ 'aria-label': 'CVC' })), true);
   assert.equal(card(el({}, { labels: [{ innerText: 'Card number' }] })), true);
   assert.equal(card(el({ name: 'email', autocomplete: 'email' })), false);
@@ -2103,29 +2116,32 @@ test('CARD_FIELD tells card fields by autocomplete, name and label', () => {
   assert.equal(card(null), false);
 });
 
-test('redactPaymentSnapshot blanks payment frame fields and hosted checkout card fields', () => {
+test('redactPaymentSnapshot blanks payment frame fields and hosted checkout fields', () => {
   const snap = [
     '- iframe [ref=e5]:',
     '  - textbox "Card number" [ref=f1e3]:',
     '    - /placeholder: 1234 1234 1234 1234',
     '    - text: 4242 4242 4242 4242',
     '  - textbox "ZIP" [ref=f1e4]: "94107"',
-    '- textbox "Email" [ref=e2]: ann@example.com',
+    '  - combobox "Expiry month" [ref=f1e6]:',
+    '    - option "07"',
+    '    - option "08" [selected]',
+    '- textbox "Kartennummer" [ref=e2]: 5555 4444',
     "- 'textbox \"Expiry: MM / YY\" [ref=e7]': 12/30",
-    '- textbox "CVC" [ref=e4] [active]: "123"',
     '- button "Pay" [ref=e9] [cursor=pointer]',
   ].join('\n');
-  const both = redactPaymentSnapshot(snap, { frames: true, page: true });
-  assert.doesNotMatch(both, /4242|94107|12\/30|"123"/);
-  assert.match(both, /\/placeholder: 1234 1234 1234 1234/);
-  assert.match(both, /ann@example\.com/);
-  assert.match(both, /button "Pay"/);
   const frames = redactPaymentSnapshot(snap, { frames: true });
-  assert.doesNotMatch(frames, /4242|94107/);
+  assert.doesNotMatch(frames, /4242|94107|"08"/);
+  assert.match(frames, /\/placeholder: 1234 1234 1234 1234/);
+  assert.match(frames, /option "07"/);
+  assert.match(frames, /- option "\[redacted\]" \[selected\]/);
+  assert.match(frames, /5555 4444/);
   assert.match(frames, /12\/30/);
+  // A provider's page: every field, whatever its label's language.
   const page = redactPaymentSnapshot(snap, { page: true });
-  assert.doesNotMatch(page, /4242|12\/30|"123"/);
-  assert.match(page, /94107/);
+  assert.doesNotMatch(page, /4242|94107|5555|12\/30|"08"/);
+  assert.match(page, /button "Pay"/);
+  assert.equal(redactPaymentSnapshot(snap, { all: true }), page);
   assert.equal(redactPaymentSnapshot(snap, {}), snap);
 });
 
