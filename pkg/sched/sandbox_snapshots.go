@@ -5,8 +5,9 @@ package sched
 // vmmd to capture the shape: the same drives, machine and network mode,
 // booted with no session data and no template command. Later sessions of
 // the shape restore it; one that cold-boots instead drops it, and the next
-// clean cold boot captures again. Snapshots are per schedd process, like
-// the agent preset snapshots, and a snapshot is cache (ADR-005).
+// clean cold boot captures again. With a SandboxSnapshotStore a restarted
+// schedd takes its slots back (sandbox_snapshots_restore.go). A snapshot is
+// cache (ADR-005).
 
 import (
 	"context"
@@ -92,11 +93,19 @@ func (r *AgentRunner) sandboxSnapshotFor(shape sandboxSnapshotShape, spec Sandbo
 	return nil
 }
 
-func (r *AgentRunner) dropSandboxSnapshot(shape sandboxSnapshotShape, snap *AgentRunSnapshot) {
+// dropSandboxSnapshot empties the slot if it still holds snap, and forgets
+// its record, so a restart does not bring snap back.
+func (r *AgentRunner) dropSandboxSnapshot(ctx context.Context, shape sandboxSnapshotShape, snap *AgentRunSnapshot) {
 	r.snapMu.Lock()
-	defer r.snapMu.Unlock()
-	if s, ok := r.sandboxSnaps[shape]; ok && s.snap == snap {
+	s, ok := r.sandboxSnaps[shape]
+	held := ok && s.snap == snap
+	if held {
 		delete(r.sandboxSnaps, shape)
+	}
+	r.snapMu.Unlock()
+	if held {
+		// The session that dropped it may have ended with its caller gone.
+		_ = r.forgetSandboxSnapshot(context.WithoutCancel(ctx), shape)
 	}
 }
 
@@ -140,7 +149,16 @@ func (r *AgentRunner) captureSandbox(ctx context.Context, p AgentRunPlacement, s
 	router, ok := r.router.(sandboxCaptureRouter)
 	err := fmt.Errorf("sched: the vmmd router cannot capture sandbox sessions")
 	if ok {
+		// The capture writes over the slot's objects: with a record of the
+		// old ones left, a schedd that stopped midway would come back to a
+		// mix of both.
+		err = r.forgetSandboxSnapshot(ctx, shape)
+	}
+	if err == nil {
 		snap, err = router.CaptureSandboxSnapshot(ctx, p.NodeID, capture, namespace, sandboxCaptureID(shape))
+	}
+	if err == nil {
+		r.recordSandboxSnapshot(ctx, shape, sandboxSnapshot{snap: snap, driveKey: sandboxDriveKey(spec)})
 	}
 	r.snapMu.Lock()
 	delete(r.sandboxCapturing, shape)
@@ -153,14 +171,14 @@ func (r *AgentRunner) captureSandbox(ctx context.Context, p AgentRunPlacement, s
 	}
 }
 
-// sandboxCaptureID names a slot's capture keys.
+// sandboxCaptureID names a slot's capture keys. The node is part of it: nodes
+// share the object store behind their caches, so two nodes' captures of one
+// shape under one key would replace each other's objects, and a node that
+// refetched one evicted object could pair another VM's memory with its own
+// device state.
 func sandboxCaptureID(shape sandboxSnapshotShape) string {
-	id := fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%d\x00%d\x00%s", shape.base, shape.drive, shape.account,
-		shape.vcpu, shape.memMiB, shape.cpuMilli, shape.network)
-	if shape.browser {
-		// Only the browser shape adds a field, so other slots keep their keys.
-		id += "\x00browser"
-	}
+	id := fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%d\x00%d\x00%d\x00%s\x00%t", shape.node, shape.base, shape.drive, shape.account,
+		shape.vcpu, shape.memMiB, shape.cpuMilli, shape.network, shape.browser)
 	sum := sha256.Sum256([]byte(id))
 	return hex.EncodeToString(sum[:16])
 }
@@ -260,7 +278,7 @@ func (r *AgentRunner) SweepSandboxTemplateSnapshots(ctx context.Context) int {
 		if !gone {
 			continue
 		}
-		r.dropSandboxSnapshot(s.shape, s.snap)
+		r.dropSandboxSnapshot(ctx, s.shape, s.snap)
 		dropped++
 		if !canDelete {
 			continue

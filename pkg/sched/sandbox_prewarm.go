@@ -2,9 +2,8 @@ package sched
 
 // Pre-captured warm sandbox snapshots (ADR-20261128180407 amendment 2 §5).
 // A session's warm snapshot is otherwise captured only after the shape's
-// first cold-booted session on a node ends cleanly, and schedd keeps the
-// slots in memory, so every first session of a shape on a node, and every
-// session after a restart, cold-boots. The operator lists the shapes worth
+// first cold-booted session on a node ends cleanly, so every first session of
+// a shape on a node, and after a release that changes the base, cold-boots. The operator lists the shapes worth
 // keeping warm; schedd captures each on each active agent-pool node whose
 // slot is empty, at start and every SandboxPrewarmEverySec. A capture is
 // admitted like a session pinned to its node, so a node without room is
@@ -172,16 +171,28 @@ func prewarmHasHeadroom(residentMB, ceilingMB, ramMB int) bool {
 	return ceilingMB > 0 && (residentMB+api.BillableRAMMB(ramMB))*100 <= ceilingMB*api.SandboxPrewarmMaxResidencyPct
 }
 
-// RunSandboxPrewarm keeps the listed shapes warm until ctx ends.
+// RunSandboxPrewarm takes back the slots an earlier process recorded, then
+// keeps the listed shapes warm until ctx ends. Without a list it ends once
+// every recorded slot is settled.
 func (r *AgentRunner) RunSandboxPrewarm(ctx context.Context) {
-	if !r.cfg.SandboxSnapshots || len(r.cfg.SandboxPrewarm) == 0 {
+	if !r.cfg.SandboxSnapshots {
 		return
 	}
 	t := time.NewTicker(time.Duration(api.SandboxPrewarmEverySec) * time.Second)
 	defer t.Stop()
+	pending := true
 	for {
+		if pending {
+			var restored int
+			if restored, pending = r.RestoreSandboxSnapshotSlots(ctx); restored > 0 {
+				slog.Default().Info("sched: kept warm sandbox snapshots over a restart", "restored", restored)
+			}
+		}
 		if n := r.PrewarmSandboxesOnce(ctx); n > 0 {
 			slog.Default().Info("sched: prewarmed sandbox snapshots", "captured", n)
+		}
+		if !pending && len(r.cfg.SandboxPrewarm) == 0 {
+			return
 		}
 		select {
 		case <-ctx.Done():

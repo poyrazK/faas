@@ -3947,6 +3947,20 @@ func (q *Queries) DeleteSandboxVolume(ctx context.Context, db DBTX, sessionID st
 	return result.RowsAffected(), nil
 }
 
+const deleteSandboxWarmSnapshot = `-- name: DeleteSandboxWarmSnapshot :exec
+DELETE FROM sandbox_warm_snapshots WHERE node_id=$1::text::uuid AND capture_id=$2::text
+`
+
+type DeleteSandboxWarmSnapshotParams struct {
+	NodeID    string
+	CaptureID string
+}
+
+func (q *Queries) DeleteSandboxWarmSnapshot(ctx context.Context, db DBTX, arg DeleteSandboxWarmSnapshotParams) error {
+	_, err := db.Exec(ctx, deleteSandboxWarmSnapshot, arg.NodeID, arg.CaptureID)
+	return err
+}
+
 const deletedSandboxNamedVolumeCopies = `-- name: DeletedSandboxNamedVolumeCopies :many
 SELECT v.id::text AS volume_id, v.account_id::text AS account_id, v.node_id::text AS node_id
  FROM sandbox_named_volumes v
@@ -12256,6 +12270,68 @@ func (q *Queries) ListSandboxVolumeBackupIDs(ctx context.Context, db DBTX, sessi
 	return items, nil
 }
 
+const listSandboxWarmSnapshots = `-- name: ListSandboxWarmSnapshots :many
+SELECT node_id::text AS node_id, capture_id, coalesce(account_id::text, '')::text AS account_id, base_key, drive_id, drive_key,
+  vcpu, ram_mb, cpu_millicores, network, browser, storage_key, vmstate_storage_key, fc_version, mem_bytes
+  FROM sandbox_warm_snapshots
+ ORDER BY captured_at DESC, node_id, capture_id LIMIT $1::integer
+`
+
+type ListSandboxWarmSnapshotsRow struct {
+	NodeID            string
+	CaptureID         string
+	AccountID         string
+	BaseKey           string
+	DriveID           string
+	DriveKey          string
+	Vcpu              int32
+	RamMb             int32
+	CpuMillicores     int32
+	Network           string
+	Browser           bool
+	StorageKey        string
+	VmstateStorageKey string
+	FcVersion         string
+	MemBytes          int64
+}
+
+// The warm session snapshots schedd recorded, newest capture first.
+func (q *Queries) ListSandboxWarmSnapshots(ctx context.Context, db DBTX, maxRows int32) ([]ListSandboxWarmSnapshotsRow, error) {
+	rows, err := db.Query(ctx, listSandboxWarmSnapshots, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxWarmSnapshotsRow{}
+	for rows.Next() {
+		var i ListSandboxWarmSnapshotsRow
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.CaptureID,
+			&i.AccountID,
+			&i.BaseKey,
+			&i.DriveID,
+			&i.DriveKey,
+			&i.Vcpu,
+			&i.RamMb,
+			&i.CpuMillicores,
+			&i.Network,
+			&i.Browser,
+			&i.StorageKey,
+			&i.VmstateStorageKey,
+			&i.FcVersion,
+			&i.MemBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSettleableAgentRuns = `-- name: ListSettleableAgentRuns :many
 SELECT r.id::text AS id FROM agent_runs r WHERE r.state='delivering'
  AND NOT EXISTS (SELECT 1 FROM agent_deliveries d WHERE d.run_id=r.id AND d.state IN ('pending','sending','reconciling'))
@@ -20541,6 +20617,57 @@ func (q *Queries) UpsertSandboxPort(ctx context.Context, db DBTX, arg UpsertSand
 		&i.TcpPublicPort,
 	)
 	return i, err
+}
+
+const upsertSandboxWarmSnapshot = `-- name: UpsertSandboxWarmSnapshot :exec
+INSERT INTO sandbox_warm_snapshots (node_id, capture_id, account_id, base_key, drive_id, drive_key, vcpu, ram_mb,
+  cpu_millicores, network, browser, storage_key, vmstate_storage_key, fc_version, mem_bytes)
+VALUES ($1::text::uuid, $2::text, nullif($3::text, '')::uuid,
+  $4::text, $5::text, $6::text, $7::integer,
+  $8::integer, $9::integer, $10::text, $11::boolean,
+  $12::text, $13::text, $14::text, $15::bigint)
+ON CONFLICT (node_id, capture_id) DO UPDATE SET drive_key=excluded.drive_key, storage_key=excluded.storage_key,
+  vmstate_storage_key=excluded.vmstate_storage_key, fc_version=excluded.fc_version, mem_bytes=excluded.mem_bytes,
+  captured_at=now()
+`
+
+type UpsertSandboxWarmSnapshotParams struct {
+	NodeID            string
+	CaptureID         string
+	AccountID         string
+	BaseKey           string
+	DriveID           string
+	DriveKey          string
+	Vcpu              int32
+	RamMb             int32
+	CpuMillicores     int32
+	Network           string
+	Browser           bool
+	StorageKey        string
+	VmstateStorageKey string
+	FcVersion         string
+	MemBytes          int64
+}
+
+func (q *Queries) UpsertSandboxWarmSnapshot(ctx context.Context, db DBTX, arg UpsertSandboxWarmSnapshotParams) error {
+	_, err := db.Exec(ctx, upsertSandboxWarmSnapshot,
+		arg.NodeID,
+		arg.CaptureID,
+		arg.AccountID,
+		arg.BaseKey,
+		arg.DriveID,
+		arg.DriveKey,
+		arg.Vcpu,
+		arg.RamMb,
+		arg.CpuMillicores,
+		arg.Network,
+		arg.Browser,
+		arg.StorageKey,
+		arg.VmstateStorageKey,
+		arg.FcVersion,
+		arg.MemBytes,
+	)
+	return err
 }
 
 const waitSandboxDesktopRun = `-- name: WaitSandboxDesktopRun :execrows

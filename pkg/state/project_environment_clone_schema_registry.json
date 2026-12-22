@@ -29554,5 +29554,27 @@
       "updated_at"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "sandbox_warm_snapshots",
+    "columns": [
+      "account_id",
+      "base_key",
+      "browser",
+      "capture_id",
+      "captured_at",
+      "cpu_millicores",
+      "drive_id",
+      "drive_key",
+      "fc_version",
+      "mem_bytes",
+      "network",
+      "node_id",
+      "ram_mb",
+      "storage_key",
+      "vcpu",
+      "vmstate_storage_key"
+    ],
+    "kind": "operational"
   }
 ]

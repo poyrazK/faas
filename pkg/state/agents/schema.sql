@@ -1640,3 +1640,22 @@ CREATE TABLE sandbox_tool_statements (
  finalized_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX sandbox_tool_statements_period ON sandbox_tool_statements (account_id, period_start, grantee_kind, grantee_id);
+CREATE TABLE sandbox_warm_snapshots (
+ node_id uuid NOT NULL,
+ capture_id text NOT NULL,
+ account_id uuid,
+ base_key text NOT NULL,
+ drive_id text NOT NULL,
+ drive_key text NOT NULL,
+ vcpu integer NOT NULL,
+ ram_mb integer NOT NULL,
+ cpu_millicores integer NOT NULL,
+ network text NOT NULL,
+ browser boolean NOT NULL,
+ storage_key text NOT NULL,
+ vmstate_storage_key text NOT NULL,
+ fc_version text NOT NULL,
+ mem_bytes bigint NOT NULL,
+ captured_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (node_id, capture_id)
+);

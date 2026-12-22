@@ -5813,3 +5813,24 @@ SELECT id::text AS id, account_id::text AS account_id, grantee_kind, grantee_id:
 UPDATE sandbox_tool_statements SET handoff_invoice_id=sqlc.arg(invoice_id)::text
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND id=sqlc.arg(id)::text::uuid
    AND (handoff_invoice_id IS NULL OR handoff_invoice_id=sqlc.arg(invoice_id)::text);
+
+-- name: ListSandboxWarmSnapshots :many
+-- The warm session snapshots schedd recorded, newest capture first.
+SELECT node_id::text AS node_id, capture_id, coalesce(account_id::text, '')::text AS account_id, base_key, drive_id, drive_key,
+  vcpu, ram_mb, cpu_millicores, network, browser, storage_key, vmstate_storage_key, fc_version, mem_bytes
+  FROM sandbox_warm_snapshots
+ ORDER BY captured_at DESC, node_id, capture_id LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: UpsertSandboxWarmSnapshot :exec
+INSERT INTO sandbox_warm_snapshots (node_id, capture_id, account_id, base_key, drive_id, drive_key, vcpu, ram_mb,
+  cpu_millicores, network, browser, storage_key, vmstate_storage_key, fc_version, mem_bytes)
+VALUES (sqlc.arg(node_id)::text::uuid, sqlc.arg(capture_id)::text, nullif(sqlc.arg(account_id)::text, '')::uuid,
+  sqlc.arg(base_key)::text, sqlc.arg(drive_id)::text, sqlc.arg(drive_key)::text, sqlc.arg(vcpu)::integer,
+  sqlc.arg(ram_mb)::integer, sqlc.arg(cpu_millicores)::integer, sqlc.arg(network)::text, sqlc.arg(browser)::boolean,
+  sqlc.arg(storage_key)::text, sqlc.arg(vmstate_storage_key)::text, sqlc.arg(fc_version)::text, sqlc.arg(mem_bytes)::bigint)
+ON CONFLICT (node_id, capture_id) DO UPDATE SET drive_key=excluded.drive_key, storage_key=excluded.storage_key,
+  vmstate_storage_key=excluded.vmstate_storage_key, fc_version=excluded.fc_version, mem_bytes=excluded.mem_bytes,
+  captured_at=now();
+
+-- name: DeleteSandboxWarmSnapshot :exec
+DELETE FROM sandbox_warm_snapshots WHERE node_id=sqlc.arg(node_id)::text::uuid AND capture_id=sqlc.arg(capture_id)::text;

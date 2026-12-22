@@ -84,6 +84,10 @@ type AgentRunConfig struct {
 	// (ADR-20261128180407 amendment 2 §5). None: only cold sessions'
 	// captures fill the slots.
 	SandboxPrewarm []SandboxPrewarmShape
+	// SandboxSnapshotStore records the warm session snapshots, so a restart
+	// keeps those that still restore (ADR-20261027090013 §12). nil: they
+	// last as long as the process.
+	SandboxSnapshotStore SandboxSnapshotStore
 }
 
 // AgentRunAdmission is one run's machine (ADR-20261027090010 §5), already checked
@@ -183,7 +187,7 @@ type AgentRunner struct {
 	snapshots map[agentSnapshotShape]*AgentRunSnapshot
 	capturing map[agentSnapshotShape]bool
 	// sandboxSnaps and sandboxCapturing are sessions' warm snapshots, under
-	// snapMu, per schedd process like the preset snapshots.
+	// snapMu. cfg.SandboxSnapshotStore, if set, keeps them over a restart.
 	sandboxSnaps     map[sandboxSnapshotShape]sandboxSnapshot
 	sandboxCapturing map[sandboxSnapshotShape]bool
 }
