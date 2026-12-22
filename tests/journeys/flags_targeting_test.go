@@ -21,6 +21,7 @@ type targetingJourney struct {
 	*flagsJourney
 	worker string // the function subscribed to cohort events
 	apiKey string // for release analytics, which has no CLI
+	review map[string]any
 }
 
 // TestFlagsCustomerTargeting follows a product team that targets flags by
@@ -60,11 +61,13 @@ func TestFlagsCustomerTargeting(t *testing.T) {
 		return
 	}
 	s.check("tenant_plan_rule_follows_the_plan", j.planRule)
+	s.check("inspector_knows_the_plan", j.inspectorKnowsPlan)
 	s.check("unknown_plan_refused", j.unknownPlan)
 	s.check("external_ref_rule", j.refRule)
 	s.check("cohort_events_reach_a_subscriber", func(t *testing.T) { j.cohortEvents(t, s.t) })
 	j.apiKey = tg.scopedKey(t, "flagtgt-api")
 	s.check("release_review_per_flag_value", j.releaseReview)
+	s.check("release_review_counts_the_first_minute", j.firstMinute)
 	s.check("release_comparisons_name_their_ready_time", j.releaseComparisons)
 	s.check("funnel_release_monitor", j.releaseMonitor)
 }
@@ -83,21 +86,22 @@ func (j *targetingJourney) setPlan(t *testing.T, c *flagsCustomer, plan string) 
 	j.tg.ok(t, time.Minute, "api", "tenant", "plan", "set", "--id", c.tenant, "--plan", plan)
 }
 
-// decides waits until both the app's SDK and the inspector decide for c as
-// wanted: rule is the deciding rule's ID, or "" when no rule matches.
+// decides waits until the app's SDK decides for c as wanted: rule is the
+// deciding rule's ID, or "" when no rule matches.
 func (j *targetingJourney) decides(t *testing.T, c *flagsCustomer, rule string) {
 	t.Helper()
-	match := func(doc map[string]any, value string) bool {
-		if rule == "" {
-			return str(doc, "rule_id") == "" && value != "new"
-		}
-		return str(doc, "rule_id") == rule && value == "new"
-	}
-	j.served(t, c, "/checkout", func(d map[string]any) bool { return match(d, str(d, "variant")) })
-	eventually(t, "the inspector agrees for "+c.ref, time.Minute, 3*time.Second, func() (bool, string) {
-		doc := object(t, j.flag(t, "inspect", "--key", "checkout", "--customer-id", "ref:"+c.ref, "--fallback-variant", "fallback").stdout)
-		return match(doc, str(doc, "value")), compact(doc)
+	j.served(t, c, "/checkout", func(d map[string]any) bool {
+		return str(d, "rule_id") == rule && (str(d, "variant") == "new") == (rule != "")
 	})
+}
+
+// explains checks that `flag inspect` names the same deciding rule for c.
+func (j *targetingJourney) explains(t *testing.T, c *flagsCustomer, rule string) {
+	t.Helper()
+	doc := object(t, j.flag(t, "inspect", "--key", "checkout", "--customer-id", "ref:"+c.ref, "--fallback-variant", "fallback").stdout)
+	if str(doc, "rule_id") != rule || (str(doc, "value") == "new") != (rule != "") {
+		t.Errorf("inspect %s = %s, want rule %q", c.ref, compact(doc), rule)
+	}
 }
 
 func (j *targetingJourney) rule(t *testing.T, id string, args ...string) {
@@ -137,6 +141,15 @@ func (j *targetingJourney) planRule(t *testing.T) {
 	}
 }
 
+// inspectorKnowsPlan checks that the inspector explains a plan rule for a
+// customer without being told the plan. It runs after planRule, which leaves
+// the first customer on the paid plan and the second off it.
+func (j *targetingJourney) inspectorKnowsPlan(t *testing.T) {
+	j.rule(t, "paid", "--attr", "tenant_plan="+targetingPlanPaid)
+	j.explains(t, j.customers[0], "paid")
+	j.explains(t, j.customers[1], "")
+}
+
 func (j *targetingJourney) unknownPlan(t *testing.T) {
 	res := j.tg.run(t, time.Minute, "flag", "rule", "create", "checkout", "--id", "nope", "--attr", "tenant_plan=e2ej-no-such-plan", "--value", "new", "--project", j.project)
 	if res.exit == 0 || !strings.Contains(res.problem(), "e2ej-no-such-plan") {
@@ -151,6 +164,8 @@ func (j *targetingJourney) refRule(t *testing.T) {
 	j.rule(t, "named", "--customer", "ref:"+named.ref)
 	j.decides(t, named, "named")
 	j.decides(t, other, "")
+	j.explains(t, named, "named")
+	j.explains(t, other, "")
 	if doc := compact(object(t, j.flag(t, "get").stdout)); !strings.Contains(doc, named.tenant) || strings.Contains(doc, "ref:"+named.ref) {
 		t.Errorf("the saved rule = %s, want the tenant ID %s in place of the reference", doc, named.tenant)
 	}
@@ -306,6 +321,12 @@ func (j *targetingJourney) releaseReview(t *testing.T) {
 		j.view(t, c, i < 2)
 	}
 	request := map[string]any{"flag": "checkout", "config_version": version, "report_key": "checkout-conv", "kind": "funnel"}
+	// Request telemetry carries the start of its minute, so requests in a
+	// later minute than the publication are the ones every review counts.
+	time.Sleep(time.Until(time.Now().Truncate(time.Minute).Add(61 * time.Second)))
+	for _, c := range j.customers {
+		j.view(t, c, false)
+	}
 	var review map[string]any
 	eventually(t, "the review counts every customer by flag value", 8*time.Minute, 20*time.Second, func() (bool, string) {
 		review = j.analyticsAPI(t, http.MethodPost, "release-reviews", request, http.StatusCreated)
@@ -323,6 +344,7 @@ func (j *targetingJourney) releaseReview(t *testing.T) {
 		}
 		return false, compact(review)
 	})
+	j.review = review
 	id := str(review, "id")
 	if got := j.analyticsAPI(t, http.MethodGet, "release-reviews/"+id, nil, http.StatusOK); compact(field(got, "funnel")) != compact(field(review, "funnel")) {
 		t.Errorf("the saved review's funnel = %s, want %s", compact(field(got, "funnel")), compact(field(review, "funnel")))
@@ -334,19 +356,54 @@ func (j *targetingJourney) releaseReview(t *testing.T) {
 	j.analyticsAPI(t, http.MethodPost, "release-reviews", request, http.StatusConflict)
 }
 
-// releaseComparisons asks for the comparisons around the project's own
-// release. It is minutes old, so both must say when they can answer.
-func (j *targetingJourney) releaseComparisons(t *testing.T) {
-	res := j.tg.apiCall(http.MethodGet, "/v1/projects/"+j.project+"/environments/production/release-sets/activations", nil, j.apiKey)
+// firstMinute checks that the review counted the requests sent right after
+// the publication: two per customer and one more per buyer, then one per
+// customer in the next minute.
+func (j *targetingJourney) firstMinute(t *testing.T) {
+	if j.review == nil {
+		t.Skip("no release review was captured")
+	}
+	sent, got := 3*len(j.customers)+2, 0
+	for _, v := range items(field(j.review, "requests"), "variants") {
+		got += int(num(v, "requests"))
+	}
+	if got < sent {
+		t.Errorf("the review counts %d requests, at least %d were sent since the publication: %s", got, sent, compact(field(j.review, "requests")))
+	}
+}
+
+// publishRelease publishes the project's live deployment as its release set
+// and returns the activation that records.
+func (j *targetingJourney) publishRelease(t *testing.T) map[string]any {
+	t.Helper()
+	deployment := str(object(t, j.tg.ok(t, time.Minute, "deployment", "latest", "--app", j.app).stdout), "id")
+	if deployment == "" {
+		t.Fatalf("no deployment of %s", j.app)
+	}
+	// A release's members stay reachable for at least the release's TTL.
+	j.tg.ok(t, time.Minute, "app", "update", j.app, "--revision-pin-ttl", "1h")
+	base := "/v1/projects/" + j.project + "/environments/production/release-sets"
+	res := j.tg.apiCall(http.MethodPost, base, map[string]any{"ttl_seconds": 3600, "deployments": map[string]string{j.app: deployment}}, j.apiKey)
+	if res.err != nil || res.status/100 != 2 {
+		t.Fatalf("publish the release set: %s", j.tg.redact(res.String()))
+	}
+	res = j.tg.apiCall(http.MethodGet, base+"/activations", nil, j.apiKey)
 	if res.err != nil || res.status != http.StatusOK {
 		t.Fatalf("list activations: %s", j.tg.redact(res.String()))
 	}
 	activations := items(jsonBody(t, res), "items")
 	if len(activations) == 0 {
-		t.Fatalf("the project's release has no activation: %s", res.String())
+		t.Fatalf("the published release has no activation: %s", res.String())
 	}
-	id := str(activations[0], "id")
-	at, err := time.Parse(time.RFC3339Nano, str(activations[0], "recorded_at"))
+	return activations[0]
+}
+
+// releaseComparisons publishes a release and asks for the comparisons around
+// it. It is seconds old, so both must say when they can answer.
+func (j *targetingJourney) releaseComparisons(t *testing.T) {
+	activation := j.publishRelease(t)
+	id := str(activation, "id")
+	at, err := time.Parse(time.RFC3339Nano, str(activation, "recorded_at"))
 	if err != nil {
 		t.Fatalf("activation time: %v", err)
 	}
