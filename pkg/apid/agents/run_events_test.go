@@ -91,7 +91,8 @@ func TestFollowRunEvents(t *testing.T) {
 		return w, ctx, cancel
 	}
 	follow := func(plan api.Plan) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodGet, "/v1/agent-runs/x/events", nil)
+		// The URL of a reconnecting stream still carries its first cursor.
+		req := httptest.NewRequest(http.MethodGet, "/v1/agent-runs/x/events?after=0", nil)
 		req.SetPathValue("id", runID)
 		req.Header.Set("Accept", "text/event-stream")
 		req.Header.Set("Last-Event-ID", "1")

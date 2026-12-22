@@ -77,8 +77,11 @@ func TestRunTimelineFollowsTheRun(t *testing.T) {
 	if err := s.RecordBoot(ctx, run, lease, 900*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordOutput(ctx, account, run, 42); err != nil {
+	if err := s.RecordOutput(ctx, account, run, lease, 42); err != nil {
 		t.Fatal(err)
+	}
+	if err := s.RecordOutput(ctx, account, run, uuid.NewString(), 7); !errors.Is(err, agents.ErrLeaseLost) {
+		t.Fatalf("a replica without the lease recorded output: %v", err)
 	}
 	if page, err := s.RunEvents(ctx, account, run, 0, 100); err != nil || page.Finished {
 		t.Fatalf("a live run's timeline %+v %v", page, err)
@@ -90,6 +93,9 @@ func TestRunTimelineFollowsTheRun(t *testing.T) {
 	}
 	if err := s.FinishRun(ctx, account, run, lease, agents.Finish{State: agents.StateCancelled, OutcomeCode: "cancelled"}); err != nil {
 		t.Fatal(err)
+	}
+	if err := s.RecordOutput(ctx, account, run, lease, 7); !errors.Is(err, agents.ErrLeaseLost) {
+		t.Fatalf("a finished run recorded output: %v", err)
 	}
 	page, err := s.RunEvents(ctx, account, run, 0, 100)
 	if err != nil || !page.Finished || page.Dropped != 0 {
@@ -178,8 +184,33 @@ func TestPruneTimelines(t *testing.T) {
 			t.Fatalf("age %v %v", tag, err)
 		}
 	}
-	if n, err := s.PruneTimelines(ctx); err != nil || n != 3 {
+	// Another replica pruning leaves the work to it.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('agent-run-timeline-prune', 0))`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.PruneTimelines(ctx); err != nil || n != 0 {
+		t.Fatalf("pruned %d beside another replica, %v", n, err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Three expired runs, each with queued, cancel_requested and cancelled.
+	if n, err := s.PruneTimelines(ctx); err != nil || n != 3*3+3 {
 		t.Fatalf("pruned %d %v", n, err)
+	}
+	// A late event of a pruned run makes a timeline that is pruned again.
+	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET queued_at=now()-interval '3 days', finished_at=now()-interval '2 days' WHERE id=$1`, ids[6][1]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `SELECT append_agent_run_event($1::uuid, $2::uuid, 'model_call', '{}', 100)`, ids[6][1], ids[6][0]); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.PruneTimelines(ctx); err != nil || n != 2 {
+		t.Fatalf("pruned %d of a late event, %v", n, err)
 	}
 	for i, r := range rows {
 		page, err := s.RunEvents(ctx, ids[i][0], ids[i][1], 0, 10)

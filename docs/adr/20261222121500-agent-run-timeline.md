@@ -33,7 +33,8 @@ output), outboundd (tool calls, approvals, model spend) and apid (cancels).
    recorded, so a run that cannot be placed does not fill its timeline.
 3. **Every other event is best effort.** outboundd adds `tool_started`,
    `tool_finished`, `tool_refused`, `approval_requested`, `approval_closed`,
-   `tainted` and `model_call`; agentd adds `output`. A failed write (2 s
+   `tainted` and `model_call`; agentd adds `output` while it holds the run's
+   lease. A failed write (2 s
    limit) changes no answer, budget or outcome. The spend and tool ledgers
    stay the source of truth.
 4. **Metadata only.** An event never holds a prompt, a tool's arguments or
@@ -42,7 +43,7 @@ output), outboundd (tool calls, approvals, model spend) and apid (cancels).
    under an amendment.
 5. **`GET /v1/agent-runs/{id}/events`** returns pages (`after`, `limit`). With
    `Accept: text/event-stream` it follows the run: the event ID is the `seq`,
-   `Last-Event-ID` resumes, and an `end` event closes the stream once the run
+   `Last-Event-ID` resumes (the later of it and `after` applies), and an `end` event closes the stream once the run
    has ended. apid polls the table each second instead of listening, so any
    apid serves any run. A stream lasts 5 minutes, and reconnecting checks the
    key again.
@@ -72,6 +73,8 @@ One event's `data` is at most 4 KiB.
   received `end` does not see it; a later page read does.
 - `output` is recorded when output arrives, so a run that writes a little and
   goes quiet reports the rest at its next output or at its end.
+- agentd prunes hourly in its own loop, one replica at a time, in
+  transactions of at most `AgentRunTimelinePruneBatch` (5,000) events.
 - `AgentOutputRetentionDays` now applies to timelines. Stored outputs are
   still not deleted by it; that gap predates this ADR.
 

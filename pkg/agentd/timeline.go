@@ -14,10 +14,12 @@ import (
 const (
 	// outputNoteTimeout bounds one output note: the run's stream waits on it.
 	outputNoteTimeout = 2 * time.Second
-	// pruneInterval is how often each replica prunes timelines, and
-	// pruneBatches how many batches it may delete each time.
-	pruneInterval = time.Hour
-	pruneBatches  = 20
+	// pruneInterval is how often each replica prunes timelines, pruneBatches
+	// how many batches it may delete each time, and pruneBatchTimeout how
+	// long one may take.
+	pruneInterval     = time.Hour
+	pruneBatches      = 200
+	pruneBatchTimeout = 30 * time.Second
 )
 
 // outputNote counts the output a run wrote since its last timeline event.
@@ -45,37 +47,49 @@ func (r *run) flushOutput(ctx context.Context) {
 	r.output = outputNote{notedAt: time.Now()}
 	ctx, cancel := context.WithTimeout(ctx, outputNoteTimeout)
 	defer cancel()
-	if err := r.a.store.RecordOutput(ctx, r.claim.AccountID, r.claim.RunID, n); err != nil {
+	if err := r.a.store.RecordOutput(ctx, r.claim.AccountID, r.claim.RunID, r.claim.LeaseToken, n); err != nil {
 		r.a.log.Warn("agentd: record output", "run_id", r.claim.RunID, "err", err)
 	}
 }
 
-// pruneTimelines deletes expired timelines once per pruneInterval.
-func (a *Agentd) pruneTimelines(ctx context.Context) {
-	a.mu.Lock()
-	due := time.Since(a.prunedAt) >= pruneInterval
-	if due {
-		a.prunedAt = time.Now()
-	}
-	a.mu.Unlock()
-	if !due {
-		return
-	}
-	var total int64
-	for range pruneBatches {
-		n, err := a.store.PruneTimelines(ctx)
-		if err != nil {
-			if ctx.Err() == nil {
-				a.log.Warn("agentd: prune run timelines", "err", err)
-			}
+// prune deletes expired timelines at start and then every pruneInterval, away
+// from the lease sweep: a large backlog must not hold up expired leases.
+func (a *Agentd) prune(ctx context.Context) {
+	for {
+		if err := a.PruneOnce(ctx); err != nil && ctx.Err() == nil {
+			a.log.Warn("agentd: prune run timelines", "err", err)
+		}
+		if !sleep(ctx, pruneInterval) {
 			return
 		}
-		total += n
-		if n < api.AgentRunTimelinePruneBatch {
-			break
+	}
+}
+
+// PruneOnce deletes expired timelines until none is left, another replica is
+// pruning, or pruneBatches ran. Each batch commits on its own, so a failure
+// keeps what the earlier ones deleted.
+func (a *Agentd) PruneOnce(ctx context.Context) error {
+	var total int64
+	defer func() {
+		if total > 0 {
+			a.log.Info("agentd: pruned run timelines", "rows", total)
 		}
+	}()
+	for range pruneBatches {
+		n, err := a.pruneBatch(ctx)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return nil
+		}
+		total += n
 	}
-	if total > 0 {
-		a.log.Info("agentd: pruned run timelines", "runs", total)
-	}
+	return nil
+}
+
+func (a *Agentd) pruneBatch(ctx context.Context) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, pruneBatchTimeout)
+	defer cancel()
+	return a.store.PruneTimelines(ctx)
 }

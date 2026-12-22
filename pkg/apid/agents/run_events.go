@@ -117,19 +117,20 @@ func (h *Handler) runEvents(ctx context.Context, acct state.Account, runID strin
 	return out, nil
 }
 
-// eventCursor is the seq to read after: the after parameter, or the
-// Last-Event-ID a reconnecting stream sends.
+// eventCursor is the seq to read after: the later of the after parameter and
+// Last-Event-ID. A reconnecting EventSource repeats its URL, after included,
+// and adds the header.
 func eventCursor(r *http.Request) (int64, *api.Problem) {
-	raw := strings.TrimSpace(r.URL.Query().Get("after"))
-	if raw == "" {
-		raw = strings.TrimSpace(r.Header.Get("Last-Event-ID"))
-	}
-	if raw == "" {
-		return 0, nil
-	}
-	after, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || after < 0 {
-		return 0, api.ErrValidation("after and Last-Event-ID must be a non-negative integer")
+	var after int64
+	for _, raw := range []string{r.URL.Query().Get("after"), r.Header.Get("Last-Event-ID")} {
+		if raw = strings.TrimSpace(raw); raw == "" {
+			continue
+		}
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n < 0 {
+			return 0, api.ErrValidation("after and Last-Event-ID must be a non-negative integer")
+		}
+		after = max(after, n)
 	}
 	return after, nil
 }

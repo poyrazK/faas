@@ -40,10 +40,10 @@ func TestRunTimeline(t *testing.T) {
 	if _, err := pool.Exec(context.Background(), `UPDATE agent_run_timelines SET finished_at=now()-interval '1 year'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.SweepOnce(context.Background()); err != nil {
+	if err := a.PruneOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if page, err := store.RunEvents(context.Background(), account, id, 0, 100); err != nil || len(page.Items) != 0 {
-		t.Fatalf("the sweep kept an expired timeline: %+v %v", page, err)
+		t.Fatalf("pruning kept an expired timeline: %+v %v", page, err)
 	}
 }

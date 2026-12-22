@@ -37,12 +37,15 @@ COMMENT ON COLUMN agent_run_timelines.dropped IS
 
 -- +goose StatementBegin
 -- Appends one event and returns its seq, or null when the timeline already
--- holds p_max events (null p_max: no cap).
+-- holds p_max events (null p_max: no cap). A timeline created for a run that
+-- has already ended takes its end, so retention still finds it.
 CREATE OR REPLACE FUNCTION append_agent_run_event(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint)
 RETURNS bigint LANGUAGE plpgsql AS $$
 DECLARE v_seq bigint;
 BEGIN
-    INSERT INTO agent_run_timelines (run_id, account_id) VALUES (p_run, p_account) ON CONFLICT (run_id) DO NOTHING;
+    INSERT INTO agent_run_timelines (run_id, account_id, finished_at)
+    SELECT r.id, r.account_id, r.finished_at FROM agent_runs r WHERE r.id = p_run AND r.account_id = p_account
+    ON CONFLICT (run_id) DO NOTHING;
     UPDATE agent_run_timelines SET last_seq = last_seq + 1
      WHERE run_id = p_run AND account_id = p_account AND (p_max IS NULL OR last_seq < p_max)
      RETURNING last_seq INTO v_seq;

@@ -14055,10 +14055,10 @@ const (
 	// how many events it holds before tool, model and output events are
 	// counted instead of kept; it fits two events for each of Scale's
 	// 20,000 tool calls. State changes are always kept.
-	// AgentRunTimelinePruneBatch is how many expired timelines agentd
-	// deletes in one statement.
+	// AgentRunTimelinePruneBatch is how many events of expired timelines
+	// agentd deletes in one transaction.
 	AgentRunTimelineEventsMax  = 50_000
-	AgentRunTimelinePruneBatch = 500
+	AgentRunTimelinePruneBatch = 5_000
 	// AgentRunOutputEventSec is how often a run that writes output records
 	// how much it wrote.
 	AgentRunOutputEventSec = 10

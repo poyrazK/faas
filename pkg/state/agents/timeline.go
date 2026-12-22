@@ -57,32 +57,52 @@ func (s *Store) RunEvents(ctx context.Context, accountID, runID string, after in
 }
 
 // RecordOutput notes that a run wrote n bytes of output since the last note.
-func (s *Store) RecordOutput(ctx context.Context, accountID, runID string, n int64) error {
+// It returns ErrLeaseLost once token no longer holds the running run.
+func (s *Store) RecordOutput(ctx context.Context, accountID, runID, token string, n int64) error {
 	data, err := json.Marshal(map[string]int64{"bytes": n})
 	if err != nil {
 		return fmt.Errorf("encode output event: %w", err)
 	}
-	if err := s.q.AppendAgentRunEvent(ctx, s.pool, sqlc.AppendAgentRunEventParams{RunID: runID, AccountID: accountID,
-		Type: api.AgentRunEventOutput, Data: data, MaxEvents: api.AgentRunTimelineEventsMax}); err != nil {
+	held, err := s.q.AppendAgentRunOutputEvent(ctx, s.pool, sqlc.AppendAgentRunOutputEventParams{RunID: runID, AccountID: accountID,
+		LeaseToken: token, Data: data, MaxEvents: api.AgentRunTimelineEventsMax})
+	if err != nil {
 		return fmt.Errorf("record run output: %w", err)
+	}
+	if held == 0 {
+		return ErrLeaseLost
 	}
 	return nil
 }
 
-// PruneTimelines deletes the timelines of runs that ended longer ago than
-// their account's plan keeps run outputs (api.AgentOutputRetentionDays), at
-// most api.AgentRunTimelinePruneBatch at a time.
+// PruneTimelines deletes one batch of at most api.AgentRunTimelinePruneBatch
+// events, and the emptied timelines, of runs that ended longer ago than their
+// account's plan keeps run outputs (api.AgentOutputRetentionDays). It returns
+// the rows deleted: 0 when nothing is due or another replica is pruning.
 func (s *Store) PruneTimelines(ctx context.Context) (int64, error) {
-	params := sqlc.PruneAgentRunTimelinesParams{MaxRows: api.AgentRunTimelinePruneBatch}
+	var plans []string
+	var days []int32
 	for _, plan := range api.Plans {
-		params.Plans = append(params.Plans, string(plan))
-		params.RetentionDays = append(params.RetentionDays, int32(api.AgentOutputRetentionDays[plan.PlanIndex()]))
+		plans = append(plans, string(plan))
+		days = append(days, int32(api.AgentOutputRetentionDays[plan.PlanIndex()]))
 	}
-	n, err := s.q.PruneAgentRunTimelines(ctx, s.pool, params)
+	var total int64
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		locked, err := s.q.TryLockAgentRunTimelinePrune(ctx, tx)
+		if err != nil || !locked {
+			return err
+		}
+		events, err := s.q.PruneAgentRunEvents(ctx, tx, sqlc.PruneAgentRunEventsParams{RetentionDays: days, Plans: plans, MaxRows: api.AgentRunTimelinePruneBatch})
+		if err != nil {
+			return err
+		}
+		timelines, err := s.q.PruneAgentRunTimelines(ctx, tx, sqlc.PruneAgentRunTimelinesParams{RetentionDays: days, Plans: plans, MaxRows: api.AgentRunTimelinePruneBatch})
+		total = events + timelines
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("prune run timelines: %w", err)
 	}
-	return n, nil
+	return total, nil
 }
 
 // RunTotals sums what a run has used so far.

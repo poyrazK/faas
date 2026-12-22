@@ -42,7 +42,7 @@ type Store interface {
 	FinishRun(ctx context.Context, accountID, runID, token string, f agentstore.Finish) error
 	ExpireLeases(ctx context.Context) (int64, int64, error)
 	QueueStats(ctx context.Context) (int, time.Duration, error)
-	RecordOutput(ctx context.Context, accountID, runID string, n int64) error
+	RecordOutput(ctx context.Context, accountID, runID, token string, n int64) error
 	PruneTimelines(ctx context.Context) (int64, error)
 }
 
@@ -111,8 +111,6 @@ type Agentd struct {
 
 	mu           sync.Mutex
 	backoffUntil time.Time
-	// prunedAt is when run timelines were last pruned.
-	prunedAt time.Time
 }
 
 // New returns a replica.
@@ -154,6 +152,7 @@ func (a *Agentd) WithMetrics(m *Metrics) *Agentd {
 // delivers when deliveries are on.
 func (a *Agentd) Run(ctx context.Context) error {
 	go a.sweep(ctx)
+	go a.prune(ctx)
 	if a.deliverer != nil {
 		go a.deliverer.Run(ctx)
 	}
@@ -220,7 +219,6 @@ func (a *Agentd) SweepOnce(ctx context.Context) error {
 		a.log.Info("agentd: expired leases", "requeued", requeued, "failed", failed)
 	}
 	a.observeQueue(ctx)
-	a.pruneTimelines(ctx)
 	return err
 }
 

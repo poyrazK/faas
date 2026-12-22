@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents"
@@ -79,6 +80,24 @@ func TestCapabilityGatewayTimeline(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An approval whose decision cannot be read stops waiting, so its timeline
+// must not show it as open.
+func TestCapabilityGatewayTimelineClosesUnreadableApproval(t *testing.T) {
+	store := &timelineStore{fakeApprovalStore: fakeApprovalStore{expires: time.Now().Add(time.Hour), readErr: errors.New("no database"),
+		decide:              func(int) string { return "" },
+		fakeCapabilityStore: fakeCapabilityStore{running: true, caps: AgentRunCapabilities{Policy: approve("web_fetch"), Plan: api.PlanPro}}}}
+	cs := connect(t, serveCapabilities(t, store, &fakeTool{name: "web_fetch", enabled: true}))
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "web_fetch", Arguments: map[string]any{}})
+	if err == nil && !res.IsError {
+		t.Fatal("the call ran without a decision")
+	}
+	store.tmu.Lock()
+	defer store.tmu.Unlock()
+	if want := []string{"approval_requested:policy", "approval_closed:abandoned"}; !slices.Equal(store.events, want) {
+		t.Fatalf("events %v, want %v", store.events, want)
 	}
 }
 

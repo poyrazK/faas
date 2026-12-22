@@ -156,6 +156,7 @@ func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun,
 		decision, err := store.ApprovalDecision(ctx, cr.run, approval.ID)
 		switch {
 		case err != nil && ctx.Err() == nil:
+			closed(ApprovalAbandoned)
 			return nil, "", fmt.Errorf("capability gateway: read approval: %w", err)
 		case decision == api.AgentRunApprovalDecisionApprove:
 			closed(ApprovalApproved)
