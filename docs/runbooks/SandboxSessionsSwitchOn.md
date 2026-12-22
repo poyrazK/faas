@@ -533,6 +533,8 @@ to refuse new placements.
 - **Public TCP ports:** need tcpd on the edge (`faas_sandbox_tcpd_enabled`).
 - **Checkpoints and named volumes:** see
   [SandboxCheckpointsVolumesSwitchOn](SandboxCheckpointsVolumesSwitchOn.md).
+- **Sandbox tools** (sessions published as tools; need checkpoints): see
+  [SandboxToolsSwitchOn](SandboxToolsSwitchOn.md).
 - **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
   `faas_sandbox_ubuntu` in `group_vars/control_plane/sandbox_presets.yml`):
   each renders its digest-pinned image into apid's `zz-faas-environment.conf`

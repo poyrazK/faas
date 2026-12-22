@@ -44,6 +44,16 @@ type toolStore struct {
 	// which never records a disk-only boot.
 	memoryBoot bool
 	renewals   int
+	// startErr refuses the next checkpoint start.
+	startErr error
+	// full: the account's sessions fill its concurrency.
+	full bool
+}
+
+func (s *toolStore) SandboxConcurrencyFull(context.Context, string) (bool, error) {
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	return s.full, nil
 }
 
 func (s *toolStore) SandboxDiskOnlyBooted(context.Context, string, string) (bool, error) {
@@ -182,6 +192,11 @@ func (s *toolStore) DeleteSandboxCheckpoint(context.Context, string, string) err
 
 func (s *toolStore) StartSandboxCheckpoint(_ context.Context, a agentstore.SandboxCheckpointStart) ([]agentstore.Sandbox, error) {
 	s.tmu.Lock()
+	if err := s.startErr; err != nil {
+		s.startErr = nil
+		s.tmu.Unlock()
+		return nil, err
+	}
 	s.starts = append(s.starts, a)
 	id := s.nextID("sb")
 	s.tmu.Unlock()

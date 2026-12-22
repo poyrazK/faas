@@ -23,6 +23,11 @@ faas_sandbox_network_update: true
 # switch-on runbook (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md).
 faas_sandbox_checkpoints: false
 faas_sandbox_named_volumes: false
+# ADR-20261218142233: sessions published as versioned tools other agents
+# call. apid renders the switch only with checkpoints on, which tools are
+# made of. Off until the switch-on runbook
+# (docs/runbooks/SandboxToolsSwitchOn.md).
+faas_sandbox_tools: false
 # ADR-20261116182615 browser sessions (need web mode), with the actions API
 # (ADR-20261128180713 §3), saved profiles and recordings.
 faas_sandbox_browser: true
