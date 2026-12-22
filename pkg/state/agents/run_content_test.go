@@ -31,18 +31,20 @@ func TestRunContent(t *testing.T) {
 	if _, v, err := s.CreateAgent(ctx, account, "triage", "", version, 10); err != nil || !v.RecordContent {
 		t.Fatalf("version %+v %v", v, err)
 	}
-	start := func() (run, lease string) {
+	admission := agents.Admission{AccountID: account, Agent: "triage", Trigger: "api", Limits: roomy}
+	start := func(run string) (lease string) {
 		t.Helper()
-		run, lease = admit(t, s, agents.Admission{AccountID: account, Agent: "triage", Trigger: "api", Limits: roomy}).ID, uuid.NewString()
+		lease = uuid.NewString()
 		if claim, found, err := s.ClaimRun(ctx, "agentd-1", lease, time.Minute, func(string) int { return 5 }); err != nil || !found || !claim.RecordContent {
 			t.Fatalf("claim %v %v", found, err)
 		}
 		if err := s.MarkRunning(ctx, run, lease, "agents-1", "agent-"+run, 1000); err != nil {
 			t.Fatal(err)
 		}
-		return run, lease
+		return lease
 	}
-	run, lease := start()
+	run := admit(t, s, admission).ID
+	lease := start(run)
 	write := func(run, lease, text string) agents.RunEvent {
 		t.Helper()
 		if err := s.RecordOutput(ctx, account, run, lease, int64(len(text)), agentcontent.Part{Text: text}); err != nil {
@@ -83,7 +85,8 @@ func TestRunContent(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE agent_run_timelines SET content_bytes=$2 WHERE run_id=$1`, run, api.AgentRunContentDayMaxBytes[api.PlanPro.PlanIndex()]); err != nil {
 		t.Fatal(err)
 	}
-	second, secondLease := start()
+	second := admit(t, s, admission).ID
+	secondLease := start(second)
 	if e := write(second, secondLease, "x"); e.HasContent {
 		t.Errorf("past the account's limit: %+v", e)
 	}
