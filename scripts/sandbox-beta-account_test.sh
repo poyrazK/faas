@@ -24,6 +24,10 @@ case "$1 $2" in
 "accounts show") printf '{"account":{"plan":"%s","status":"%s"}}\n' "$(cat "$FAKE/plan")" "$(cat "$FAKE/status")" ;;
 "flags inspect")
 	key="$4"
+	case "$key" in
+	agents | sandbox_checkpoints | sandbox_named_volumes) ;;
+	*) echo "gregalectl flags inspect: --key must name a platform flag" >&2; exit 2 ;;
+	esac
 	if [[ "$key" == agents ]]; then on="$(cat "$FAKE/agents")"; else on=false; fi
 	printf '{"enabled":%s,"reason":"rule %s"}\n' "$on" "$key" ;;
 "flags allow") [[ "$(cat "$FAKE/sticky" 2>/dev/null)" == off ]] || echo true >"$FAKE/agents" ;;
@@ -53,6 +57,7 @@ run() {
 
 run check pro active false "" -- check --account-id "$ACCOUNT"
 [[ $code == 0 && "$out" == *"plan=pro status=active"* && "$out" == *"agents                 false"* ]] || fail "check: $code $out"
+[[ "$out" == *"sandbox_checkpoints    false"* && "$out" == *"sandbox_named_volumes  false"* && "$out" != *"must name a platform flag"* ]] || fail "check flags: $out"
 [[ "$calls" != *"flags allow"* && "$calls" != *"flags revoke"* ]] || fail "check wrote a flag: $calls"
 
 run free free active false "" -- enable --account-id "$ACCOUNT" --yes

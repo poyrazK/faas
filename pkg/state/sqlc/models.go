@@ -22673,13 +22673,14 @@ type SecretGroupValueVersion struct {
 }
 
 type SecretOpenAudit struct {
-	ID       int64
-	NodeID   pgtype.UUID
-	AppID    pgtype.UUID
-	Via      string
-	Entries  int32
-	OpenedAt pgtype.Timestamptz
-	JobID    pgtype.UUID
+	ID                     int64
+	NodeID                 pgtype.UUID
+	AppID                  pgtype.UUID
+	Via                    string
+	Entries                int32
+	OpenedAt               pgtype.Timestamptz
+	JobID                  pgtype.UUID
+	PostgresDatabaseTaskID pgtype.UUID
 }
 
 // Weekly secret rotation digests mailed, one per owner, recipient and ISO week; written only by apid.

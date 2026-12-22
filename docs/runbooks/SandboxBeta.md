@@ -44,8 +44,8 @@ Then send the account:
 3. How to make a key: `gregale key create sandbox --scopes sandboxes:write`.
 
 The `agents` flag also releases the agent API (`/v1/agents`, `/v1/agent-runs`).
-Checkpoints and named volumes are separate flags (`sandbox-checkpoints`,
-`sandbox-named-volumes`) and stay off in the beta; `check` shows them.
+Checkpoints and named volumes are separate flags (`sandbox_checkpoints`,
+`sandbox_named_volumes`) and stay off in the beta; `check` shows them.
 
 ## Checking it worked
 
