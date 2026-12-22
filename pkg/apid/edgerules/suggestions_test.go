@@ -141,3 +141,36 @@ func TestGetEdgeRuleSuggestions(t *testing.T) {
 		t.Fatalf("store error: status %d, want 503", rec.Code)
 	}
 }
+
+// adr: 20261020105000 — an internal app is suggested nothing, whatever its
+// traffic: the public edge never serves it, so no edge rule would match.
+func TestGetEdgeRuleSuggestionsVisibility(t *testing.T) {
+	for _, tc := range []struct {
+		visibility api.AppVisibility
+		want       int
+	}{
+		{visibility: "", want: 1},
+		{visibility: api.AppVisibilityPublic, want: 1},
+		{visibility: api.AppVisibilityInternal, want: 0},
+	} {
+		t.Run("visibility="+string(tc.visibility), func(t *testing.T) {
+			app := state.App{ID: "0b8f6a52-3f4e-4f39-9a51-5d1c0f6f8a11", AccountID: "5a0c2b8e-1d7f-4c3a-8e6b-2f9d4a7c1e33", Slug: "cart", Visibility: tc.visibility}
+			fake := &telemetryStore{
+				MemStore: state.NewMemStore(),
+				routes:   []sqlc.RequestTelemetryAnalyticsByRouteRow{{Route: "POST /items", Method: "POST", Requests: 5000}},
+			}
+			svc := &Service{Host: suggestionHost{store: statetest.NewMem(fake), app: app}}
+			req := httptest.NewRequest(http.MethodGet, "/v1/apps/cart/edge-rules/suggestions", nil)
+			req.SetPathValue("slug", "cart")
+			rec := httptest.NewRecorder()
+			svc.GetEdgeRuleSuggestions(rec, req, state.Account{ID: app.AccountID, Plan: api.PlanPro})
+			var out api.EdgeRuleRecipeSuggestionsResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("status %d, decode: %v", rec.Code, err)
+			}
+			if out.Suggestions == nil || len(out.Suggestions) != tc.want || out.Window != "7d" {
+				t.Fatalf("suggestions = %+v window %q, want %d", out.Suggestions, out.Window, tc.want)
+			}
+		})
+	}
+}

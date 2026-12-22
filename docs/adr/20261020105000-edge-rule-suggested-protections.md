@@ -158,3 +158,19 @@ amendment keeps that line.
 - An undecided review group blocks the offer, so apps with mixed traffic
   may wait for an exclusion or a quieter week. That is deliberate: block is
   offered only when nothing in the review needs a human.
+
+## Amendment 3 (2026-12-22): nothing for internal apps
+
+A check of production suggestions found four internal apps told to add the
+WAF. The public edge does not serve an internal app, and service-to-service
+calls do not evaluate edge rules, so no recipe can match there and a clean
+WAF review only means nothing was scored. The endpoint now returns no
+suggestions and no block offers for an app with `visibility: internal`.
+
+Known limit, left as is: since ADR-20261026143210 a path the app answers
+with 404 is recorded under `__route_other__`, so probes of paths the app
+does not serve no longer reach the `block-scanner-paths` suggestion or the
+probe half of the WAF suggestion. Production showed no scanner traffic in a
+week of edge-rule events or a day of gateway logs, so a separate probe
+signal is not worth its cost yet. The write half of the WAF suggestion is
+not affected.

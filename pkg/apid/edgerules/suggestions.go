@@ -48,10 +48,15 @@ func (s *Service) GetEdgeRuleSuggestions(w http.ResponseWriter, r *http.Request,
 // RecipeSuggestions ranks protection recipes for app from the last days of
 // request telemetry and its current rules. A challenge alternative is
 // offered only once challenge rules are released to acct
-// (ADR-20261023113721).
+// (ADR-20261023113721). An internal app gets none: the public edge does not
+// serve it and service-to-service calls skip edge rules, so no rule would
+// ever match (ADR-20261020105000 amendment 3).
 func (s *Service) RecipeSuggestions(ctx context.Context, acct state.Account, app state.App, days int) (api.EdgeRuleRecipeSuggestionsResponse, error) {
 	until := time.Now().UTC()
 	since := until.AddDate(0, 0, -days)
+	if api.NormalizeAppVisibility(app.Visibility) == api.AppVisibilityInternal {
+		return api.EdgeRuleRecipeSuggestionsResponse{Window: fmt.Sprintf("%dd", days), Since: since, Suggestions: []api.EdgeRuleRecipeSuggestion{}}, nil
+	}
 	store := s.Host.Store()
 	appID, accountID := pgUUID(app.ID), pgUUID(app.AccountID)
 	from, to := pgtype.Timestamptz{Time: since, Valid: true}, pgtype.Timestamptz{Time: until, Valid: true}
