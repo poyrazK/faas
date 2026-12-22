@@ -13080,9 +13080,22 @@ const (
 	SandboxCLIDBConcurrency     = 2
 )
 
+// Agent offers (ADR-20261222164500).
+const (
+	// AgentOfferPriceMaxMillicents bounds one run's price: $10,000.
+	AgentOfferPriceMaxMillicents int64 = 1_000_000_000
+	// AgentPlanIncludedRunsMax bounds the runs of one agent a tenant plan
+	// includes per month.
+	AgentPlanIncludedRunsMax int64 = 1_000_000
+)
+
 var (
 	// AgentsPerAccount caps the agents an account defines.
 	AgentsPerAccount = [4]int{0, 10, 50, 200}
+
+	// AgentOffersPerAccount caps the agents an account offers to its
+	// platform tenants (ADR-20261222164500).
+	AgentOffersPerAccount = [4]int{0, 3, 20, 100}
 
 	// AgentVersionsPerAgent caps the immutable versions kept per agent.
 	AgentVersionsPerAgent = [4]int{0, 50, 200, 1000}

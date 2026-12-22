@@ -17907,6 +17907,22 @@
     }
   },
   {
+    "table": "platform_tenant_plan_agents",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "included_runs_per_month",
+      "plan_id",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
     "table": "platform_tenant_rate_cards",
     "columns": [
       "account_id",
@@ -18064,6 +18080,14 @@
       "revision",
       "status",
       "unpriced_units"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "platform_tenant_statement_agent_runs",
+    "columns": [
+      "run_id",
+      "statement_id"
     ],
     "kind": "operational"
   },
@@ -25823,6 +25847,7 @@
       "lease_owner",
       "lease_token",
       "node_id",
+      "offer_revision",
       "outcome_code",
       "outcome_message",
       "prompt",
@@ -25839,6 +25864,66 @@
       "workflow_event",
       "workflow_run_id",
       "workflow_step"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_offers",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "created_at",
+      "latest_revision",
+      "state",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_offer_revisions",
+    "columns": [
+      "agent_id",
+      "agent_version",
+      "created_at",
+      "description",
+      "price_millicents",
+      "pricing_model",
+      "revision",
+      "title"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_run_charge_queue",
+    "columns": [
+      "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_charges",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "amount_millicents",
+      "created_at",
+      "finished_at",
+      "offer_revision",
+      "pricing_model",
+      "reason",
+      "run_id",
+      "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_charge_waivers",
+    "columns": [
+      "account_id",
+      "created_at",
+      "credit_grant_id",
+      "reason",
+      "run_id"
     ],
     "kind": "operational"
   },

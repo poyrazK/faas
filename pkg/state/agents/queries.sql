@@ -87,13 +87,13 @@ SELECT count(*)::integer FROM agent_runs WHERE account_id=sqlc.arg(account_id)::
 -- name: InsertAgentRun :one
 INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedupe_key,prompt,inputs,ram_mb,timeout_sec,
   checkout_repository,checkout_commit,checkout_installation_id,github_repository,github_number,github_installation_id,
-  workflow_run_id,workflow_step,workflow_event,input_untrusted)
+  workflow_run_id,workflow_step,workflow_event,input_untrusted,offer_revision)
  VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(agent_id)::text::uuid,sqlc.arg(agent_version)::integer,sqlc.narg(tenant_id)::text::uuid,
   sqlc.arg(trigger)::text,sqlc.narg(dedupe_key)::text,sqlc.narg(prompt)::text,sqlc.arg(inputs)::jsonb,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.narg(checkout_repository)::text,sqlc.narg(checkout_commit)::text,sqlc.narg(checkout_installation_id)::bigint,
   sqlc.narg(github_repository)::text,sqlc.narg(github_number)::bigint,sqlc.narg(github_installation_id)::bigint,
   sqlc.narg(workflow_run_id)::text::uuid,sqlc.narg(workflow_step)::text,sqlc.narg(workflow_event)::text,
-  sqlc.arg(input_untrusted)::boolean)
+  sqlc.arg(input_untrusted)::boolean,sqlc.narg(offer_revision)::integer)
  RETURNING id::text AS id;
 
 -- name: ResolveGitHubInstallation :one
@@ -148,9 +148,11 @@ UPDATE agent_runs SET cancel_requested_at=coalesce(cancel_requested_at,now()), u
 -- agentd (ADR-20261027090014 §1) owns every transition after queued.
 
 -- name: ListClaimableAgentRuns :many
--- Oldest first. Rows another replica holds are skipped, not waited on.
+-- Oldest first. Rows another replica holds are skipped, not waited on. A
+-- suspended tenant's run never starts (ADR-20261222164500 §2).
 SELECT id::text AS id, account_id::text AS account_id FROM agent_runs
- WHERE state='queued' ORDER BY queued_at, id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED;
+ WHERE state='queued' AND NOT EXISTS (SELECT 1 FROM platform_tenants t
+   WHERE t.id=agent_runs.tenant_id AND t.account_id=agent_runs.account_id AND t.status<>'active') ORDER BY queued_at, id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED;
 
 -- name: AgentRunQueueStats :one
 -- Every account's queued runs and how long the oldest has waited, for
@@ -275,6 +277,15 @@ UPDATE agent_runs SET state='failed', outcome_code='lease_lost',
   finished_at=now(), lease_token=NULL, lease_expires_at=NULL, updated_at=now()
  WHERE state IN ('running','delivering') AND lease_expires_at < now()
  RETURNING id::text AS id, account_id::text AS account_id;
+
+-- name: CancelSuspendedTenantAgentRuns :many
+-- A suspended tenant's queued runs end here; a running one is refused at its
+-- next model call (ADR-20261222164500 §2).
+UPDATE agent_runs r SET state='cancelled', cancel_requested_at=now(), finished_at=now(), outcome_code='tenant_suspended',
+  outcome_message='the customer this run was queued for is suspended', updated_at=now()
+ FROM platform_tenants t
+ WHERE r.state='queued' AND t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active'
+ RETURNING r.id::text AS id, r.account_id::text AS account_id;
 
 -- name: GetAgentRunOutputs :one
 SELECT result, files, log_tail, log_truncated FROM agent_run_outputs
@@ -5889,6 +5900,66 @@ SELECT id::text AS id, account_id::text AS account_id, grantee_kind, grantee_id:
 UPDATE sandbox_tool_statements SET handoff_invoice_id=sqlc.arg(invoice_id)::text
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND id=sqlc.arg(id)::text::uuid
    AND (handoff_invoice_id IS NULL OR handoff_invoice_id=sqlc.arg(invoice_id)::text);
+
+-- name: GetAgentOffer :one
+-- The agent's offer, withdrawn or not, at its latest revision (ADR-20261222164500 §1).
+SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
+  r.pricing_model,r.price_millicents,o.created_at,r.created_at AS revised_at
+ FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
+ WHERE o.agent_id=sqlc.arg(agent_id)::text::uuid AND o.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: ListAgentOffers :many
+SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
+  r.pricing_model,r.price_millicents,o.created_at,r.created_at AS revised_at
+ FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
+ WHERE o.account_id=sqlc.arg(account_id)::text::uuid AND o.state='active' AND a.state='active'
+ ORDER BY a.name;
+
+-- name: CountOtherAgentOffers :one
+SELECT count(*)::integer FROM agent_offers o JOIN agents a ON a.id=o.agent_id
+ WHERE o.account_id=sqlc.arg(account_id)::text::uuid AND o.state='active' AND a.state='active' AND o.agent_id<>sqlc.arg(agent_id)::text::uuid;
+
+-- name: UpsertAgentOffer :one
+INSERT INTO agent_offers (agent_id,account_id) VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(account_id)::text::uuid)
+ ON CONFLICT (agent_id) DO UPDATE SET latest_revision=agent_offers.latest_revision+1, state='active', updated_at=now()
+ RETURNING latest_revision;
+
+-- name: InsertAgentOfferRevision :exec
+INSERT INTO agent_offer_revisions (agent_id,revision,title,description,agent_version,pricing_model,price_millicents)
+ VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(revision)::integer,sqlc.arg(title)::text,sqlc.arg(description)::text,
+  sqlc.narg(agent_version)::integer,sqlc.arg(pricing_model)::text,sqlc.arg(price_millicents)::bigint);
+
+-- name: WithdrawAgentOffer :execrows
+UPDATE agent_offers SET state='withdrawn', updated_at=now()
+ WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND state='active';
+
+-- name: TenantBillsOutsideUSD :one
+-- Whether a tenant rate card in effect is in another currency than offers.
+SELECT EXISTS (SELECT 1 FROM (
+  SELECT DISTINCT ON (unit) currency FROM platform_tenant_rate_cards
+   WHERE platform_tenant_id=sqlc.arg(tenant_id)::text::uuid AND effective_from<=now()
+   ORDER BY unit, effective_from DESC) card WHERE card.currency<>'USD')::boolean;
+
+-- name: QueueAgentRunCharge :exec
+INSERT INTO agent_run_charge_queue (run_id) VALUES (sqlc.arg(run_id)::text::uuid);
+
+-- name: GetTenantPlanCurrency :one
+SELECT currency FROM platform_tenant_plans WHERE id=sqlc.arg(plan_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: PutTenantPlanAgent :exec
+INSERT INTO platform_tenant_plan_agents (plan_id,agent_id,account_id,included_runs_per_month)
+ VALUES (sqlc.arg(plan_id)::text::uuid,sqlc.arg(agent_id)::text::uuid,sqlc.arg(account_id)::text::uuid,sqlc.arg(included_runs_per_month)::bigint)
+ ON CONFLICT (plan_id,agent_id) DO UPDATE SET included_runs_per_month=EXCLUDED.included_runs_per_month, updated_at=now();
+
+-- name: DeleteTenantPlanAgent :execrows
+DELETE FROM platform_tenant_plan_agents
+ WHERE plan_id=sqlc.arg(plan_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: ListTenantPlanAgents :many
+SELECT a.name AS agent_name,p.included_runs_per_month,p.updated_at
+ FROM platform_tenant_plan_agents p JOIN agents a ON a.id=p.agent_id
+ WHERE p.plan_id=sqlc.arg(plan_id)::text::uuid AND p.account_id=sqlc.arg(account_id)::text::uuid AND a.state='active'
+ ORDER BY a.name;
 
 -- Run timelines (ADR-20261222121500).
 

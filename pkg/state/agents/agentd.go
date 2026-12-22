@@ -411,6 +411,28 @@ func (s *Store) ExpireLeases(ctx context.Context) (requeued, failed int64, err e
 	return requeued, failed, nil
 }
 
+// CancelSuspendedTenantRuns cancels the queued runs of suspended platform
+// tenants (ADR-20261222164500 §2) and announces each end.
+func (s *Store) CancelSuspendedTenantRuns(ctx context.Context) (cancelled int64, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		rows, err := s.q.CancelSuspendedTenantAgentRuns(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("cancel suspended tenants' runs: %w", err)
+		}
+		for _, row := range rows {
+			if err := s.notifyFinished(ctx, tx, row.AccountID, row.ID); err != nil {
+				return err
+			}
+		}
+		cancelled = int64(len(rows))
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return cancelled, nil
+}
+
 // Outputs is a finished run's stored outputs and its deliveries.
 type Outputs struct {
 	Result       json.RawMessage

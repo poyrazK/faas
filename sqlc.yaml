@@ -437,6 +437,7 @@ sql:
       - "pkg/state/issue_frequency_alert_queries.sql"
       - "pkg/state/issue_lifecycle_alert_queries.sql"
       - "pkg/state/customer_360_queries.sql"
+      - "pkg/state/agent_charge_queries.sql"
       - "pkg/state/customer_margin_queries.sql"
       - "pkg/state/platform_tenant_health_queries.sql"
       - "pkg/state/flag_tenant_plan_queries.sql"

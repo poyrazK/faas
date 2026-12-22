@@ -54,6 +54,50 @@ func (q *Queries) Customer360AccountAIUsage(ctx context.Context, db DBTX, arg Cu
 	return items, nil
 }
 
+const customer360AccountAgentRuns = `-- name: Customer360AccountAgentRuns :many
+SELECT r.tenant_id::uuid AS platform_tenant_id, count(*)::bigint AS runs,
+       COALESCE(sum(s.spent_millicents), 0)::bigint AS ai_cost_millicents
+FROM agent_runs r
+LEFT JOIN agent_run_ai_spend s ON s.run_id = r.id
+WHERE r.account_id = $1 AND r.tenant_id IS NOT NULL
+  AND r.finished_at >= $2::timestamptz AND r.finished_at < $3::timestamptz
+GROUP BY r.tenant_id
+`
+
+type Customer360AccountAgentRunsParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+}
+
+type Customer360AccountAgentRunsRow struct {
+	PlatformTenantID pgtype.UUID
+	Runs             int64
+	AiCostMillicents int64
+}
+
+// Every tenant's finished hosted agent runs and their model spend over the
+// window, for the ranked list (ADR-20261222164500).
+func (q *Queries) Customer360AccountAgentRuns(ctx context.Context, db DBTX, arg Customer360AccountAgentRunsParams) ([]Customer360AccountAgentRunsRow, error) {
+	rows, err := db.Query(ctx, customer360AccountAgentRuns, arg.AccountID, arg.Since, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Customer360AccountAgentRunsRow{}
+	for rows.Next() {
+		var i Customer360AccountAgentRunsRow
+		if err := rows.Scan(&i.PlatformTenantID, &i.Runs, &i.AiCostMillicents); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const customer360AccountIssueCounts = `-- name: Customer360AccountIssueCounts :many
 SELECT e.verified_platform_tenant_id AS platform_tenant_id,
        count(DISTINCT COALESCE(l.canonical_issue_id, e.issue_id))::bigint AS issues,
@@ -557,6 +601,86 @@ func (q *Queries) Customer360TenantAIUsage(ctx context.Context, db DBTX, arg Cus
 			&i.CachedInputTokens,
 			&i.CacheWriteTokens,
 			&i.CostMillicents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const customer360TenantAgentRuns = `-- name: Customer360TenantAgentRuns :many
+SELECT r.agent_id, a.name AS agent_name, count(*)::bigint AS runs,
+       (count(*) FILTER (WHERE r.state = 'succeeded'))::bigint AS succeeded,
+       (count(*) FILTER (WHERE r.state = 'cancelled'))::bigint AS cancelled,
+       COALESCE(sum(s.calls), 0)::bigint AS model_calls,
+       COALESCE(sum(s.spent_millicents), 0)::bigint AS ai_cost_millicents,
+       COALESCE(sum(s.spent_millicents) FILTER (WHERE r.state <> 'succeeded'), 0)::bigint AS unsuccessful_ai_cost_millicents,
+       COALESCE(sum(u.billable_mb_ms), 0)::bigint AS billable_mb_ms,
+       COALESCE(sum(c.amount_millicents) FILTER (WHERE w.run_id IS NULL), 0)::bigint AS charged_millicents
+FROM agent_runs r
+JOIN agents a ON a.id = r.agent_id AND a.account_id = r.account_id
+LEFT JOIN agent_run_ai_spend s ON s.run_id = r.id
+LEFT JOIN agent_run_usage u ON u.run_id = r.id
+LEFT JOIN agent_run_charges c ON c.run_id = r.id
+LEFT JOIN agent_run_charge_waivers w ON w.run_id = r.id
+WHERE r.account_id = $1 AND r.tenant_id = $2::uuid
+  AND r.finished_at >= $3::timestamptz AND r.finished_at < $4::timestamptz
+GROUP BY r.agent_id, a.name
+ORDER BY COALESCE(sum(s.spent_millicents), 0) DESC, r.agent_id
+`
+
+type Customer360TenantAgentRunsParams struct {
+	AccountID pgtype.UUID
+	TenantID  pgtype.UUID
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+}
+
+type Customer360TenantAgentRunsRow struct {
+	AgentID                      pgtype.UUID
+	AgentName                    string
+	Runs                         int64
+	Succeeded                    int64
+	Cancelled                    int64
+	ModelCalls                   int64
+	AiCostMillicents             int64
+	UnsuccessfulAiCostMillicents int64
+	BillableMbMs                 int64
+	ChargedMillicents            int64
+}
+
+// The tenant's hosted agent runs that finished in the window, per agent
+// (ADR-20261222164500). A run's cost counts when it finishes. Model spend is
+// the run's own ledger, which platform_tenant_ai_usage_minutes leaves out.
+func (q *Queries) Customer360TenantAgentRuns(ctx context.Context, db DBTX, arg Customer360TenantAgentRunsParams) ([]Customer360TenantAgentRunsRow, error) {
+	rows, err := db.Query(ctx, customer360TenantAgentRuns,
+		arg.AccountID,
+		arg.TenantID,
+		arg.Since,
+		arg.Until,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Customer360TenantAgentRunsRow{}
+	for rows.Next() {
+		var i Customer360TenantAgentRunsRow
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.AgentName,
+			&i.Runs,
+			&i.Succeeded,
+			&i.Cancelled,
+			&i.ModelCalls,
+			&i.AiCostMillicents,
+			&i.UnsuccessfulAiCostMillicents,
+			&i.BillableMbMs,
+			&i.ChargedMillicents,
 		); err != nil {
 			return nil, err
 		}

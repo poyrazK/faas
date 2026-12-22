@@ -26,6 +26,11 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
+		CREATE TABLE platform_tenant_plans (id uuid PRIMARY KEY, account_id uuid NOT NULL, currency text NOT NULL DEFAULT 'USD');
+		CREATE TABLE platform_tenant_rate_cards (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, platform_tenant_id uuid NOT NULL,
+			currency text NOT NULL, unit text NOT NULL DEFAULT 'request', effective_from timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE platform_tenant_statements (id uuid PRIMARY KEY);
+		CREATE TABLE platform_tenant_credit_grants (id uuid PRIMARY KEY);
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id),
 			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text);
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL,
@@ -45,7 +50,8 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261031122245453_agent_run_usage.sql", "20261119124526531_agent_capability_policy.sql",
 		"20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
-		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql"} {
+		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql",
+		"20261223090000100_agent_offers.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -117,6 +123,22 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 		if _, ok, err := a.AuthorizeAgentRun(ctx, i, tc.integration); err != nil || ok {
 			t.Errorf("%s was authorized: %v %v", name, ok, err)
 		}
+	}
+
+	// adr: 20261222164500 — suspending the tenant stops its run's next call.
+	setTenant := func(status string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE platform_tenants SET status = $2 WHERE id = $1`, tenant, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setTenant("suspended")
+	if _, ok, err := a.AuthorizeAgentRun(ctx, identity, integration); err != nil || ok {
+		t.Fatalf("a suspended tenant's run was authorized: %v %v", ok, err)
+	}
+	setTenant("active")
+	if _, ok, err := a.AuthorizeAgentRun(ctx, identity, integration); err != nil || !ok {
+		t.Fatalf("a reactivated tenant's run was refused: %v %v", ok, err)
 	}
 
 	expires := time.Now().Add(time.Minute)
