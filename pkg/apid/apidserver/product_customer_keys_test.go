@@ -64,6 +64,7 @@ func TestProductControlCustomerKeys(t *testing.T) {
 	}
 	var role atomic.Value
 	role.Store("admin")
+	var unverified atomic.Bool
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -72,7 +73,11 @@ func TestProductControlCustomerKeys(t *testing.T) {
 		case r.Header.Get("Authorization") != "Bearer keys.access.jwt":
 			w.WriteHeader(401)
 		case r.URL.Path == "/auth/v1/user":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": actor, "email": "member@example.com"})
+			user := map[string]any{"id": actor, "email": "member@example.com", "email_confirmed_at": "2026-12-01T00:00:00Z"}
+			if unverified.Load() {
+				delete(user, "email_confirmed_at")
+			}
+			_ = json.NewEncoder(w).Encode(user)
 		case strings.HasSuffix(r.URL.Path, "/email-recipient"):
 			// An Auth app without Product Control email: keys must not need it.
 			w.WriteHeader(404)
@@ -205,6 +210,12 @@ func TestProductControlCustomerKeys(t *testing.T) {
 	role.Store("member")
 	check(call("GET", base+"/keys", "", nil, ""), 403, "product_permission_denied")
 	role.Store("admin")
+	// A member who has not confirmed an email address cannot make a key.
+	unverified.Store(true)
+	if w = call("POST", base+"/keys", "", api.ProductCustomerKeyCreate{Name: "unverified", Permissions: []api.ProductPermission{api.ProductPermissionViewWork}}, ""); w.Code < 400 || strings.Contains(w.Body.String(), "gpk_") {
+		t.Fatalf("an unverified member made a key: %d %s", w.Code, w.Body.String())
+	}
+	unverified.Store(false)
 	w = call("DELETE", base+"/keys/"+created.Key.ID, "", nil, "")
 	check(w, 200, "")
 	check(call("GET", base+"/product", key, nil, ""), 401, api.CodeProductKeyInvalid)
