@@ -116,7 +116,7 @@ The previous release never writes the new columns, so it runs beside this one.
 
 ### Metrics
 
-`sandbox_tool_publishes_total{outcome}` (`ready`, or the failure code), `sandbox_tool_publish_seconds`.
+`sandbox_tool_publishes_total{outcome}` (`ready`, or the failure code), `sandbox_tool_publish_seconds`. Amendment 1 adds the calls' metrics, the alerts and the switch-on.
 
 ## Slices
 
@@ -153,8 +153,8 @@ The previous release never writes the new columns, so it runs beside this one.
 
 Known gaps in slice 1:
 
-- **Orphaned pipeline session.** A worker that dies between starting a pipeline session and saving its id leaves that session running until its expiry: the publish window plus a minute.
-- **Metrics.** The ADR's metrics are not emitted yet.
+- **Orphaned pipeline session.** ~~A worker that dies between starting a pipeline session and saving its id leaves that session running until its expiry: the publish window plus a minute.~~ Fixed, see amendment 2.
+- **Metrics.** ~~The ADR's metrics are not emitted yet.~~ Built, see amendment 1.
 - **Metal run.** The disk-only cold boot fetches the capture's drive1 from the snapshot store when no restore ran first; only a metal run proves it. Done 2026-12-20 on the nested-KVM test box: `TestMetalSandboxDiskOnlyStart` passes (a fork capture of a session without a volume, published to the shared store, starts disk-only by cold boot in 643 ms; its workspace file is there, its /tmp, its background process and the fork marker are not; the source runs on), `TestMetalSandboxFork` still passes, and leakcheck is clean before and after.
 
 ## As built (slice 2, calls)
@@ -174,7 +174,7 @@ Known gaps in slice 1:
 Known gaps in slice 2:
 
 - **Large archives.** The archive is written within one step (45 s under a 60 s lease, without renewal); a slower archive fails the call with `files_failed` unless the snapshot is committed by the time of the lookup.
-- **Stale run state on a reclaim before dispatch.** A worker that dies between starting a call's session and saving its id leaves that session until it expires (the call's budget plus a minute). A save that fails right after the start closes the session at once.
+- **Stale run state on a reclaim before dispatch.** ~~A worker that dies between starting a call's session and saving its id leaves that session until it expires (the call's budget plus a minute).~~ Fixed, see amendment 2.
 
 Not in this slice: the MCP toolset and grants (slice 3).
 
@@ -228,3 +228,19 @@ Known gaps in slice 5:
 - **USD only.** Prices are in USD; an owner whose provider bills in another currency converts there.
 - **The grantee's view.** A grantee sees what each call charged, not a monthly total; the owner's statement is the record.
 - **A revoked grant's calls stay billable.** Charges belong to the month they were made in, whatever happens to the grant later.
+
+## Amendment 1 (2026-12-22): metrics, alerts and switch-on
+
+- **Metrics**, on apid (`pkg/apid/sandboxes/tools_metrics.go`), counted once a step is saved, so a retried step is not counted twice. None names a tool or an account.
+  - `sandbox_tool_publishes_total{outcome}`: `ready`, `plan_limit`, `start_failed` or `dispatch_failed` when we could not run an example (the version itself still says `example_failed`), or the version's error code. `sandbox_tool_publish_seconds`: publish to ready.
+  - `sandbox_tool_calls_total{outcome}`: `succeeded`, `plan_limit`, or the call's error code. `sandbox_tool_call_seconds`: call to result, succeeded calls only. `sandbox_tool_call_queue_seconds`: how long a call waited for a worker to start its session, or until it failed without one.
+  - `plan_limit`: the owner's plan limits refused the session, or it ran out of time still queued while the account's sessions filled its concurrency (`AgentRunConcurrentPerAccount`). The version's or call's own error code is unchanged.
+  - `sandbox_tool_worker_errors_total{worker}`: steps that failed and are retried (`publish`, `call`).
+- **Alerts** (`warn`, runbook `FaasSandboxToolsFailing`): `FaasSandboxToolCallsFailing`, `FaasSandboxToolPublishesFailing` and `FaasSandboxToolWorkerErrors`. The first two count only failures that are ours: `tool_error`, `example_failed` and `source_checkpoint_failed` are usually the tool's or its publisher's, and `plan_limit` the owner's.
+- **Dashboard.** Three panels on the agent runs dashboard: publishes, calls, times.
+- **Switch.** `faas_sandbox_tools` (`group_vars/control_plane/sandbox_sessions.yml`, default false) renders `FAAS_SANDBOX_TOOLS=1` into apid's production drop-in, only with `faas_sandbox_checkpoints` on. Runbook `SandboxToolsSwitchOn`.
+- **Journey.** `TestSandboxTools` (`tests/journeys/sandboxes_tools_test.go`) publishes a tool, calls it over the CLI and MCP, calls it from a second account through a priced grant, reads the charge on the owner's statement, revokes and deletes. It has not run yet: the feature is off on production.
+
+## Amendment 2 (2026-12-22): no leaked sessions
+
+A worker that died between starting a session and saving its id left that session running, at the owner's cost, until it expired. The worker now chooses the session's id and records it under its lease before the session starts (`SandboxToolProgress.CleanSessionID`; `SandboxToolRun.SessionID` with `starting`). `StartSandboxCheckpoint` takes the reserved id and returns the session already started under it, if any, so whoever reclaims the step goes on with the same session and never starts a second. A publish or call that ends instead (deleted, timed out) closes the reserved session like any other; one never started is not found, which closing ignores.

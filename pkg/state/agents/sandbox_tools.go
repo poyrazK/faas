@@ -42,11 +42,15 @@ type SandboxTool struct {
 
 // SandboxToolRun is one command run's durable progress: an example at
 // publish or a call (ADR-20261218142233 §4.4, §6). SessionID is its
-// session once started, Handle its command once dispatched, StartedAt when
-// its session started.
+// session, Handle its command once dispatched, StartedAt when its session
+// started.
 type SandboxToolRun struct {
 	SessionID string `json:"session_id,omitempty"`
-	Handle    string `json:"handle,omitempty"`
+	// Starting is set while SessionID is only reserved: recorded before the
+	// session starts, so a worker that reclaims the run starts that one or
+	// finds it, and whatever ends the run closes it.
+	Starting bool   `json:"starting,omitempty"`
+	Handle   string `json:"handle,omitempty"`
 	// Dispatching is set before the command is sent and cleared with its
 	// handle: a worker that finds it set does not know whether the command
 	// runs, so it fails the run rather than run it twice.
@@ -78,8 +82,10 @@ type SandboxToolRun struct {
 // (ADR-20261218142233 §4): what it made and which example it is on.
 type SandboxToolProgress struct {
 	SourceCheckpointID string `json:"source_checkpoint_id,omitempty"`
-	CleanSessionID     string `json:"clean_session_id,omitempty"`
-	ReadyCheckpointID  string `json:"ready_checkpoint_id,omitempty"`
+	// CleanSessionID is reserved before the clean session starts, while the
+	// step is still source_checkpoint.
+	CleanSessionID    string `json:"clean_session_id,omitempty"`
+	ReadyCheckpointID string `json:"ready_checkpoint_id,omitempty"`
 	// Example is the index of the example running or next to run, Run its
 	// run.
 	Example int            `json:"example,omitempty"`
@@ -88,6 +94,9 @@ type SandboxToolProgress struct {
 	Results []api.SandboxToolExampleResult `json:"results,omitempty"`
 	// FinalState is the state the version ends in once cleanup has run.
 	FinalState string `json:"final_state,omitempty"`
+	// FailureOutcome refines a failed version's error code in the metrics:
+	// what ended its example, or plan_limit.
+	FailureOutcome string `json:"failure_outcome,omitempty"`
 }
 
 // SandboxToolVersion is one version and, when claimed, the worker's lease.

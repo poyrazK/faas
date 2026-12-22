@@ -35,6 +35,11 @@ Environment=FAAS_SANDBOX_EGRESS_IPV6=1
 # session's network.
 Environment=FAAS_SANDBOX_NETWORK_UPDATE=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_web_network | default(false) | bool) and (faas_sandbox_static_egress | default(false) | bool) %}
+# ADR-20261220090000: network.static_egress shared, and the published pool on
+# GET /v1/sandbox-egress-addresses.
+Environment=FAAS_SANDBOX_STATIC_EGRESS=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_web_network | default(false) | bool) and (faas_sandbox_egress_proxies | default(false) | bool) %}
 # ADR-20261202083459 §1: customer egress proxies (/v1/sandbox-egress-proxies,
 # network.egress_proxy); web sessions leave through the account's proxy via
@@ -50,6 +55,11 @@ Environment=FAAS_SANDBOX_BROWSER_LIVE=1
 # ADR-20261209094558 §1: reusable sandbox checkpoints
 # (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md).
 Environment=FAAS_SANDBOX_CHECKPOINTS=1
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_checkpoints | default(false) | bool) and (faas_sandbox_tools | default(false) | bool) %}
+# ADR-20261218142233: sandbox tools, versions of which are checkpoints
+# (docs/runbooks/SandboxToolsSwitchOn.md).
+Environment=FAAS_SANDBOX_TOOLS=1
 {% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_named_volumes | default(false) | bool) %}
 # ADR-20261209094558 §2: named sandbox volumes.
@@ -105,6 +115,9 @@ Environment=FAAS_SANDBOX_REPAIR=1
 # (group_vars/control_plane/sandbox_sessions.yml).
 Environment=FAAS_SANDBOX_PREVIEW_DOMAIN={{ faas_sandbox_preview_domain | default('', true) or gatewayd_apps_domain }}
 {% endif %}
+# ADR-20261027090016 amendment 4: a preset agent's default run tools
+# (group_vars/control_plane/agent_runs.yml); empty means no default.
+Environment=FAAS_AGENT_PRESET_DEFAULT_TOOLS={{ faas_agent_preset_default_tools | default('') }}
 {% if faas_environment == 'production' and (faas_sandbox_desktop | default(false) | bool) and (faas_sandbox_previews | default(false) | bool) %}
 # ADR-20261124075005 amendment 2: admit preset desktop on the shared desktop
 # base; its live view needs the preview domain.

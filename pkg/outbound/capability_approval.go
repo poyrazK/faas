@@ -42,6 +42,9 @@ type ToolApprovalRequest struct {
 	Tool             string
 	ArgumentsSHA256  string
 	ArgumentsSummary string
+	// Reason is why the call waits: api.AgentRunApprovalReasonPolicy or
+	// AgentRunApprovalReasonTaint.
+	Reason string
 	// Check the current count without charging the call. A nil budget
 	// preserves the approval flow for tools without search preflight.
 	ToolCallBudget *int
@@ -106,12 +109,13 @@ func approvalRequest(tool string, args []byte) ToolApprovalRequest {
 // awaitApproval holds the call until the seller decides, the request
 // expires or the run goes away. It returns the approval's ID when the call
 // may run, for apid to check again, or the error result the agent sees.
-func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun, tool string, args []byte) (*mcp.CallToolResult, string, error) {
+func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun, tool, reason string, args []byte) (*mcp.CallToolResult, string, error) {
 	store, ok := g.Store.(AgentApprovalStore)
 	if !ok {
 		return nil, "", errors.New("capability gateway: the store keeps no approvals")
 	}
 	req := approvalRequest(tool, args)
+	req.Reason = reason
 	began := time.Now()
 	if tool == api.AgentCapabilityWebSearch {
 		budget := cr.caps.Policy.ToolCallBudget(cr.caps.Plan)
@@ -178,20 +182,6 @@ func (g *CapabilityGateway) now() time.Time {
 // wait plus the tool's own run.
 func (g *CapabilityGateway) approvalWait() time.Duration {
 	return time.Duration(api.AgentRunApprovalTimeoutSec)*time.Second + approvalGrace + g.toolTimeout() + time.Minute
-}
-
-// holdsApprovals reports whether the run's policy puts any tool in approve
-// mode.
-func holdsApprovals(policy *api.AgentCapabilityPolicy) bool {
-	if policy == nil {
-		return false
-	}
-	for _, t := range policy.Tools {
-		if t.Mode == api.AgentCapabilityApprove {
-			return true
-		}
-	}
-	return false
 }
 
 // runToolApprovalKey carries the approval a held call was let through on,

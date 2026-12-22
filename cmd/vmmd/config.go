@@ -135,6 +135,11 @@ type Config struct {
 	// chose the size. A default-sized cache yields to a host without the
 	// tenant bridge; an explicit one keeps failing startup.
 	PreparedNetworksExplicit bool `toml:"-"`
+	// PreparedSandboxNetworks lets registries- and web-mode sandbox
+	// sessions claim prepared networks rendered for their mode (ADR-149
+	// amendment 2026-12-21). Off by default (built dark);
+	// FAAS_PREPARED_SANDBOX_NETWORKS=1 overrides TOML.
+	PreparedSandboxNetworks bool `toml:"prepared_sandbox_networks"`
 	// RestoreConcurrency bounds simultaneous Firecracker snapshot restores.
 	// Three stays below the measured contention knee on four-vCPU hosts while
 	// still sustaining a high restore rate. Operators can tune 1..64.
@@ -1205,6 +1210,13 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 		}
 		c.PreparedNetworks = n
 		c.PreparedNetworksExplicit = true
+	}
+	if v := os.Getenv("FAAS_PREPARED_SANDBOX_NETWORKS"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_PREPARED_SANDBOX_NETWORKS must be a boolean (got %q)", v)
+		}
+		c.PreparedSandboxNetworks = enabled
 	}
 	if v := os.Getenv("FAAS_RESTORE_CONCURRENCY"); v != "" {
 		n, perr := strconv.Atoi(v)

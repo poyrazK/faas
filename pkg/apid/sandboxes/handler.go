@@ -85,6 +85,9 @@ type Handler struct {
 	// ToolStatementExports exports sandbox tool statements to the owner's
 	// billing provider (ADR-20261218142233 §9); nil turns invoicing off.
 	ToolStatementExports ToolStatementExports
+	// ToolMetrics counts sandbox tool publishes and calls; nil records
+	// nothing.
+	ToolMetrics *ToolMetrics
 	// PersistJobWorkspace uses the private compute gateway for job archives.
 	PersistJobWorkspace func(context.Context, string, string, string, string) (api.PersistSandboxWorkspaceResponse, error)
 	// OpenCheckout and PublishCheckout import source from a connected GitHub
@@ -813,6 +816,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.Locale, out.Timezone, out.Geolocation = localeView(sb.Locale)
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
 	out.CaptureBodies = sb.CaptureBodies
+	out.AllowPaymentFrames = sb.PaymentFrames
 	out.Dialogs = sb.Dialogs
 	out.RequestRules, out.BlockResourceTypes = sb.RequestRules.RequestRules, sb.RequestRules.BlockResourceTypes
 	out.Credentials = sb.Credentials

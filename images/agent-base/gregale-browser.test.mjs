@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -12,6 +13,8 @@ process.env.GREGALE_BROWSER_PORT = '19222';
 process.env.GREGALE_BROWSER_MCP_PORT = '18931';
 process.env.GREGALE_BROWSER_STATE = mkdtempSync(join(tmpdir(), 'gb-state-'));
 const { MCP_TOOLS, mcpAct, mcpImage, mcpInlineSnapshot, mcpMessages, mcpResult, mcpServerArgs } = await import('./gregale-browser.mjs');
+const { CARD_FIELD, CROSS_FRAMES_MAX, redactPaymentSnapshot, captureServer, crossRoot, frameIndex, frameSnapshot, mcpPaymentProblem, paymentFrame, paymentFramesSetting,
+  sessionPaymentFrames } = await import('./gregale-browser.mjs');
 const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay, pointScript, refQuery,
   rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
 
@@ -698,10 +701,9 @@ test('device settings become the window and default-context overrides', async ()
 });
 
 // A device user agent comes with matching client hints, never with a hole
-// where the version goes; a high-density screenshot is one pixel per CSS
-// pixel.
+// where the version goes; a viewport screenshot is captured with no clip.
 test('device user agents, client hints and screenshots', async () => {
-  const { deviceUserAgent, localePageCommands, screenshotParams, userAgentMetadata } = await import('./gregale-browser.mjs');
+  const { deviceUserAgent, localePageCommands, VIEWPORT_SCREENSHOT, userAgentMetadata } = await import('./gregale-browser.mjs');
   const desktop = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.85 Safari/537.36';
   // An unknown version leaves the override out rather than send "Chrome/ ".
   assert.equal(deviceUserAgent('Agent Chrome/{chrome} Mobile', ''), '');
@@ -720,10 +722,9 @@ test('device user agents, client hints and screenshots', async () => {
   assert.deepEqual(localePageCommands({ userAgent: android, userAgentMetadata: meta }), [
     ['Emulation.setUserAgentOverride', { userAgent: android, platform: 'Linux armv8l', userAgentMetadata: meta }],
   ]);
-  assert.deepEqual(screenshotParams({ x: 0, y: 120, width: 393, height: 852, dpr: 3 }),
-    { format: 'jpeg', quality: 70, captureBeyondViewport: true, clip: { x: 0, y: 120, width: 393, height: 852, scale: 1 / 3 } });
-  assert.deepEqual(screenshotParams({ x: 0, y: 0, width: 1280, height: 800, dpr: 1 }), { format: 'jpeg', quality: 70 });
-  assert.deepEqual(screenshotParams(null), { format: 'jpeg', quality: 70 });
+  // No clip, whatever the device: a clip from the action's DevTools session
+  // drops the page's device metrics.
+  assert.deepEqual(VIEWPORT_SCREENSHOT, { format: 'jpeg', quality: 70 });
 });
 
 // --- Network and console capture (ADR-20261206083500) ----------------------
@@ -1424,6 +1425,98 @@ test('a full-page screenshot captures the content size, one pixel per CSS pixel,
   assert.deepEqual(capture.FULL_PAGE_QUALITIES, [70, 55, 40]);
 });
 
+// watchLocale and act against a real Chromium, each on its own DevTools
+// session as in a sandbox: on a single one captures have another scale.
+// Skipped where there is no Chromium.
+const CHROME = [process.env.GREGALE_BROWSER_CHROMIUM, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => p && existsSync(p));
+
+function jpegSize(b) {
+  for (let i = 2; i < b.length; i += 2 + b.readUInt16BE(i + 2)) {
+    if (b[i + 1] >= 0xc0 && b[i + 1] <= 0xc3) {
+      return `${b.readUInt16BE(i + 7)}x${b.readUInt16BE(i + 5)}`;
+    }
+  }
+  return 'no frame';
+}
+
+for (const scale of [3, 1]) {
+  test(`phone screenshots at scale ${scale} are one pixel per CSS pixel and keep the device`, { skip: !CHROME && 'no Chromium here', timeout: 60_000 },
+    (t) => phoneScreenshots(t, scale));
+}
+
+async function phoneScreenshots(t, scale) {
+  const profile = mkdtempSync(join(tmpdir(), 'gb-shot-'));
+  const meta = '<meta name=viewport content="width=device-width,initial-scale=1">';
+  const web = http.createServer((req, res) => {
+    res.setHeader('content-type', 'text/html');
+    res.end(`<!doctype html><title>t</title>${req.url === '/phone' ? meta : ''}<body style="margin:0"><div style="height:3000px">x</div>`);
+  });
+  await new Promise((r) => web.listen(0, '127.0.0.1', r));
+  const children = [];
+  const run = (cmd, args, opts) => {
+    const child = spawn(cmd, args, opts);
+    children.push({ child, exited: new Promise((r) => child.once('exit', r)) });
+  };
+  t.after(async () => {
+    for (const { child, exited } of children) {
+      child.kill('SIGKILL');
+      await exited;
+    }
+    web.close();
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  const until = async (f) => {
+    for (;;) {
+      const v = await f();
+      if (v) {
+        return v;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  };
+  run(CHROME, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'],
+    { stdio: 'ignore' });
+  const portFile = join(profile, 'DevToolsActivePort');
+  const port = await until(() => existsSync(portFile) && Number(readFileSync(portFile, 'utf8').split('\n')[0]));
+  // start's side, in its own process: the watcher never ends.
+  run(process.execPath, ['--input-type=module', '-e', `
+    const gb = await import(${JSON.stringify(new URL('./gregale-browser.mjs', import.meta.url).href)});
+    const shots = gb.deviceShots();
+    gb.captureServer(gb.captureStore(), gb.captureSocket(), undefined, null, null, undefined, shots);
+    await gb.watchLocale(${port}, { viewport: { width: 393, height: 852, scale: ${scale}, mobile: true } }, undefined, undefined, undefined, shots);`],
+  { stdio: ['ignore', 'ignore', 'inherit'] });
+  const target = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'));
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  t.after(() => ws.close());
+  const cdp = capture.cdpSession(ws);
+  const page = async () => (await cdp.send('Runtime.evaluate', { expression: '`${innerWidth}@${devicePixelRatio}`', returnByValue: true })).result.value;
+  const file = join(profile, 'shot.jpg');
+  const shot = async (...flags) => {
+    const args = actArgs(['snapshot', '--screenshot', '/workspace/.gregale-screenshot-11111111-2222-3333-4444-555555555555.jpg', ...flags]);
+    rmSync(file, { force: true });
+    await capture.actOn(port, { ...args, screenshot: file });
+    return jpegSize(readFileSync(file));
+  };
+  for (const [path, width, full] of [['/phone', 393, '393x3000'], ['/wide', 980, '980x3000']]) {
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${web.address().port}${path}` });
+    await until(async () => (await page()) === `${width}@${scale}`);
+    // Twice: a capture that dropped the device's metrics gives another size
+    // the second time.
+    for (const round of [1, 2]) {
+      assert.equal(await shot(), '393x852', `${path} viewport ${round}`);
+      assert.equal(await shot('--full-page'), full, `${path} full page ${round}`);
+      assert.equal(await page(), `${width}@${scale}`, `${path} device after ${round}`);
+    }
+  }
+  // With start gone an action still answers, with a screenshot.
+  const watcher = children[1];
+  watcher.child.kill('SIGKILL');
+  await watcher.exited;
+  assert.match(await shot('--full-page'), /^\d+x3000$/, 'full page without start');
+}
+
 // ADR-20261208072512 §2: page ranges Chromium refuses are refused first.
 test('pdf page ranges start at page 1 and never run backwards', () => {
   for (const ok of ['1', '1-3, 5', '7-', ' 2 - 4 ,9']) {
@@ -1859,4 +1952,307 @@ test('refs inside same-origin iframes', async () => {
   assert.equal(find('#missing'), null);
   const point = new Function('document', `return ${pointScript('#x')}`)(page);
   assert.deepEqual(point, { x: 13 + 5 + 5, y: 23 + 6 + 2 });
+});
+
+
+// ADR-20261128180713 §4: cross-origin frames.
+test('paymentFrame names a payment provider host and nothing else', () => {
+  assert.equal(paymentFrame('https://js.stripe.com/v3/elements-inner-card.html'), 'js.stripe.com');
+  assert.equal(paymentFrame('https://checkoutshopper-live.adyen.com/x'), 'checkoutshopper-live.adyen.com');
+  assert.equal(paymentFrame('https://assets.braintreegateway.com/hosted-fields'), 'assets.braintreegateway.com');
+  assert.equal(paymentFrame('https://www.paypal.com/smart/buttons'), 'www.paypal.com');
+  assert.equal(paymentFrame('https://notstripe.com/'), '');
+  assert.equal(paymentFrame('https://stripe.com.evil.example/'), '');
+  assert.equal(paymentFrame('https://shop.example/'), '');
+  assert.equal(paymentFrame('about:blank'), '');
+  assert.equal(paymentFrame('not a url'), '');
+  assert.equal(paymentFramesSetting({ GREGALE_BROWSER_PAYMENT_FRAMES: '1' }), true);
+  assert.equal(paymentFramesSetting({}), false);
+});
+
+test('crossRoot is a frame its parent cannot script', () => {
+  assert.equal(crossRoot('https://a.example', 'https://a.example'), false);
+  assert.equal(crossRoot('https://b.example', 'https://a.example'), true);
+  assert.equal(crossRoot('null', 'https://a.example'), true);
+  assert.equal(crossRoot('https://a.example', 'null'), true);
+  assert.equal(crossRoot('', 'https://a.example'), true);
+});
+
+test('snapshotScript numbers refs from start', () => {
+  assert.match(snapshotScript(100, 10, 7), /start = 7/);
+  assert.match(snapshotScript(100), /start = 1/);
+});
+
+// fakeFrames is a CDP stand-in for a tab: frames are its frame trees by
+// session ('' the tab's), owners their owners' boxes by frame id, remotes
+// the out-of-process frames it attaches (frame id, session, parent).
+function fakeFrames({ trees, owners, remotes = [], snapshots = {}, focus = {}, pageURL = 'https://shop.example/', cards = {} }) {
+  const listeners = new Map();
+  const sent = [];
+  const cdp = {
+    on(m, fn) {
+      listeners.set(m, [...(listeners.get(m) || []), fn]);
+    },
+    async send(method, params = {}, session = undefined) {
+      sent.push([method, params, session]);
+      const s = session || '';
+      switch (method) {
+        case 'Target.setAutoAttach':
+          if (!session) {
+            for (const r of remotes) {
+              for (const fn of listeners.get('Target.attachedToTarget') || []) {
+                fn({ sessionId: r.session, targetInfo: { targetId: r.frameId, type: 'iframe' } }, r.parent || undefined);
+              }
+            }
+          }
+          return {};
+        case 'Page.getFrameTree':
+          return { frameTree: trees[s] };
+        case 'DOM.getFrameOwner':
+          if (!owners[params.frameId]) {
+            throw new Error('no owner');
+          }
+          return { backendNodeId: params.frameId };
+        case 'DOM.getBoxModel': {
+          const o = owners[params.backendNodeId];
+          return { model: { width: o.w, height: o.h, content: [o.x, o.y, o.x + o.w, o.y, o.x + o.w, o.y + o.h, o.x, o.y + o.h] } };
+        }
+        case 'Page.createIsolatedWorld':
+          return { executionContextId: 100 + sent.length };
+        case 'Runtime.evaluate': {
+          if (params.expression === 'document.hasFocus()') {
+            return { result: { value: !!focus[s] } };
+          }
+          if (params.expression === 'location.href') {
+            return { result: { value: pageURL } };
+          }
+          if (params.expression.includes('document.activeElement')) {
+            return { result: { value: !!cards.focused } };
+          }
+          if (params.expression.includes("querySelectorAll('*')")) {
+            if (cards.throws) {
+              return { exceptionDetails: { text: 'context gone' } };
+            }
+            return { result: { value: !!cards.present } };
+          }
+          if (!/start = \d+/.test(params.expression)) {
+            return { result: { value: true } };
+          }
+          const start = Number(/start = (\d+)/.exec(params.expression)[1]);
+          const snap = snapshots[s];
+          return { result: { value: { ...snap, elements: snap.elements.map((e, i) => ({ ...e, ref: start + i })) } } };
+        }
+        default:
+          return {};
+      }
+    },
+  };
+  return { cdp, sent };
+}
+
+const node = (id, url, childFrames = []) => ({ frame: { id, url, securityOrigin: new URL(url).origin }, childFrames });
+
+test('frameIndex lists cross-origin roots in page order with their offsets', async () => {
+  const { cdp } = fakeFrames({
+    trees: {
+      '': node('top', 'https://shop.example/', [
+        node('same', 'https://shop.example/inner', [node('ads', 'https://ads.example/')]),
+        node('hidden', 'https://hidden.example/'),
+      ]),
+      S2: node('pay', 'https://js.stripe.com/card', [node('nested', 'https://hooks.stripe.com/3ds')]),
+      S1: node('login', 'https://login.example/'),
+      S3: node('nested', 'https://hooks.stripe.com/3ds'),
+    },
+    owners: { ads: { x: 10, y: 20, w: 100, h: 50 }, hidden: { x: 0, y: 0, w: 0, h: 0 }, login: { x: 5, y: 900, w: 300, h: 200 },
+      pay: { x: 40, y: 300, w: 400, h: 100 }, nested: { x: 7, y: 8, w: 50, h: 50 } },
+    // login attaches before pay but sits below it.
+    remotes: [{ frameId: 'login', session: 'S1' }, { frameId: 'pay', session: 'S2' }, { frameId: 'nested', session: 'S3', parent: 'S2' }],
+  });
+  const idx = frameIndex(cdp);
+  const frames = await idx.list();
+  assert.deepEqual(frames.map((f) => f.url), ['https://ads.example/', 'https://js.stripe.com/card', 'https://hooks.stripe.com/3ds',
+    'https://login.example/']);
+  const [ads, pay, nested, login] = frames;
+  assert.equal(ads.session, undefined);
+  assert.equal(pay.session, 'S2');
+  assert.equal(nested.host, pay);
+  assert.equal(login.host, null);
+  assert.ok(frames.every((f) => f.contextId > 0));
+  assert.deepEqual(await idx.offset(ads), { x: 10, y: 20 });
+  assert.deepEqual(await idx.offset(nested), { x: 47, y: 308 });
+  assert.deepEqual(await idx.offset(null), { x: 0, y: 0 });
+});
+
+test('frameIndex stops at CROSS_FRAMES_MAX', async () => {
+  const kids = [];
+  const owners = {};
+  for (let i = 0; i < CROSS_FRAMES_MAX + 5; i++) {
+    kids.push(node(`f${i}`, `https://f${i}.example/`));
+    owners[`f${i}`] = { x: 0, y: i, w: 10, h: 10 };
+  }
+  const { cdp } = fakeFrames({ trees: { '': node('top', 'https://shop.example/', kids) }, owners });
+  assert.equal((await frameIndex(cdp).list()).length, CROSS_FRAMES_MAX);
+});
+
+test('frameSnapshot numbers frame elements on and keeps maxChars', async () => {
+  const { cdp } = fakeFrames({
+    trees: {}, owners: {},
+    snapshots: {
+      '': { url: 'https://login.example/', elements: [{ role: 'textbox', name: 'Email' }], more_elements: false, text: 'Sign in', truncated: false },
+      S2: { url: 'https://js.stripe.com/card', elements: [{ role: 'textbox', name: 'Card' }, { role: 'textbox', name: 'CVC' }],
+        more_elements: false, text: 'Card details', truncated: false },
+    },
+  });
+  const frames = [{ url: 'https://login.example/', origin: 'https://login.example', contextId: 5 },
+    { url: 'https://js.stripe.com/card', origin: 'https://js.stripe.com', contextId: 6, session: 'S2' }];
+  const page = { elements: [{ ref: 1, role: 'button', name: 'Pay' }], more_elements: false, text: 'Checkout', truncated: false };
+  const snap = await frameSnapshot(cdp, frames, page, 1000);
+  assert.deepEqual(snap.elements.map((e) => [e.ref, e.name, e.frame]), [[1, 'Pay', undefined], [2, 'Email', 'https://login.example'],
+    [3, 'Card', 'https://js.stripe.com'], [4, 'CVC', 'https://js.stripe.com']]);
+  assert.equal(snap.text, 'Checkout\n\n[frame https://login.example/]\nSign in\n\n[frame https://js.stripe.com/card]\nCard details');
+  assert.equal(snap.truncated, false);
+
+  const short = await frameSnapshot(cdp, frames, { elements: [], more_elements: false, text: 'Checkout', truncated: false }, 20);
+  assert.equal(Array.from(short.text).length, 20);
+  assert.equal(short.truncated, true);
+
+  const full = await frameSnapshot(cdp, frames, { elements: [{ ref: 1 }, { ref: 2 }], more_elements: false, text: '', truncated: false }, 100, 2);
+  assert.equal(full.elements.length, 2);
+  assert.equal(full.more_elements, true);
+});
+
+test('frameSnapshot clears every frame first and hides payment field values', async () => {
+  const { cdp, sent } = fakeFrames({
+    trees: {}, owners: {},
+    snapshots: {
+      S1: { url: 'https://js.stripe.com/card', elements: [{ role: 'textbox', name: 'Card', value: '4242 4242 4242 4242' }],
+        more_elements: false, text: 'Card', truncated: false },
+      S2: { url: 'https://login.example/', elements: [{ role: 'textbox', name: 'Email', value: 'a@b.example' }],
+        more_elements: false, text: 'Sign in', truncated: false },
+    },
+  });
+  const frames = [{ url: 'https://js.stripe.com/card', origin: 'https://js.stripe.com', contextId: 5, session: 'S1' },
+    { url: 'https://login.example/', origin: 'https://login.example', contextId: 6, session: 'S2' }];
+  const snap = await frameSnapshot(cdp, frames, { elements: [], more_elements: false, text: '', truncated: false }, 1000);
+  assert.equal(snap.elements[0].value, undefined, 'a payment frame field value reached the snapshot');
+  assert.equal(snap.elements[1].value, 'a@b.example');
+  const evals = sent.filter(([m]) => m === 'Runtime.evaluate').map(([, p, sess]) => [sess, /removeAttribute/.test(p.expression)]);
+  // Both frames are cleared before either is numbered.
+  assert.deepEqual(evals.slice(0, 2), [['S1', true], ['S2', true]]);
+  // A frame past the element limit is cleared even though it is not numbered.
+  const limited = fakeFrames({ trees: {}, owners: {}, snapshots: {} });
+  await frameSnapshot(limited.cdp, frames, { elements: [{ ref: 1 }], more_elements: false, text: '', truncated: false }, 100, 1);
+  assert.equal(limited.sent.filter(([m, p]) => m === 'Runtime.evaluate' && /removeAttribute/.test(p.expression)).length, 2);
+});
+
+test('mcpPaymentProblem refuses MCP typing into frames beside a payment frame', async () => {
+  const tree = node('top', 'https://shop.example/', [node('pay', 'https://js.stripe.com/card')]);
+  const withPay = () => fakeFrames({ trees: { '': tree }, owners: { pay: { x: 0, y: 0, w: 300, h: 100 } }, focus: { '': true } });
+  // @playwright/mcp 0.0.83 names the element target, which apid passes.
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { target: 'f1e3', text: '4242' }), /payment frame on js\.stripe\.com/);
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_select_option', { target: 'f2e1', values: ['US'] }),
+    /allow_payment_frames/);
+  // A selector can enter frames.
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { target: "iframe >> internal:control=enter-frame >> input",
+    text: '4242' }), /frame or selector/);
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { ref: 'f1e3', text: '4242' }), /payment frame/);
+  assert.equal(await mcpPaymentProblem(withPay().cdp, 'browser_type', { target: 'e3', text: 'hi' }), '');
+  // Every element argument given must be a page ref.
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_type', { target: 'e3', ref: 'f1e3', text: '4242' }), /payment frame/);
+  assert.equal(await mcpPaymentProblem(withPay().cdp, 'browser_click', { target: 'f1e3' }), '');
+  // In-process frames share the tab's session, so focus there is the frame's.
+  assert.match(await mcpPaymentProblem(withPay().cdp, 'browser_press_key', { key: '4' }), /browser_press_key/);
+  const unfocused = fakeFrames({ trees: { '': tree }, owners: { pay: { x: 0, y: 0, w: 300, h: 100 } } });
+  assert.equal(await mcpPaymentProblem(unfocused.cdp, 'browser_press_key', { key: '4' }), '');
+  const plain = fakeFrames({ trees: { '': node('top', 'https://shop.example/', [node('ads', 'https://ads.example/')]) },
+    owners: { ads: { x: 0, y: 0, w: 300, h: 100 } } });
+  assert.equal(await mcpPaymentProblem(plain.cdp, 'browser_type', { target: 'f1e3', text: 'hi' }), '');
+  assert.equal(await mcpPaymentProblem(plain.cdp, 'browser_type', { target: '#email', text: 'hi' }), '');
+});
+
+test('mcpPaymentProblem refuses MCP typing on a hosted checkout with card fields', async () => {
+  const checkout = (cards) => fakeFrames({ trees: { '': node('top', 'https://checkout.stripe.com/c/pay/cs_1') }, owners: {},
+    pageURL: 'https://checkout.stripe.com/c/pay/cs_1', cards }).cdp;
+  assert.match(await mcpPaymentProblem(checkout({ present: true }), 'browser_type', { target: 'e3', text: '4242' }),
+    /card fields on checkout\.stripe\.com/);
+  assert.match(await mcpPaymentProblem(checkout({ present: true }), 'browser_select_option', { target: 'e5', values: ['US'] }),
+    /allow_payment_frames/);
+  assert.match(await mcpPaymentProblem(checkout({ present: true, focused: true }), 'browser_press_key', { key: '4' }),
+    /goes to a card field/);
+  assert.equal(await mcpPaymentProblem(checkout({ present: true }), 'browser_press_key', { key: 'Tab' }), '');
+  // A check that cannot run on a provider's page counts as card fields.
+  assert.match(await mcpPaymentProblem(checkout({ throws: true }), 'browser_type', { target: 'e3', text: '4242' }), /card fields/);
+  // A provider's page with no card fields (a dashboard's search) is not a checkout.
+  assert.equal(await mcpPaymentProblem(checkout({}), 'browser_type', { target: 'e3', text: 'invoices' }), '');
+  assert.equal(await mcpPaymentProblem(checkout({ present: true }), 'browser_click', { target: 'e3' }), '');
+});
+
+test('CARD_FIELD tells card fields by autocomplete, name and label', () => {
+  const card = new Function('el', `return ${CARD_FIELD}(el);`);
+  const el = (attrs, extra = {}) => ({ getAttribute: (k) => attrs[k] ?? null, id: attrs.id || '', labels: extra.labels || [] });
+  assert.equal(card(el({ autocomplete: 'cc-number' })), true);
+  assert.equal(card(el({ autocomplete: 'billing cc-exp' })), true);
+  assert.equal(card(el({ name: 'cardnumber' })), true);
+  assert.equal(card(el({ placeholder: 'MM / YY' })), true);
+  for (const name of ['expMonth', 'exp_year', 'cardNo', 'card_no', 'pan', 'cc-exp-month', 'cardCode']) {
+    assert.equal(card(el({ name })), true, name);
+  }
+  for (const name of ['company', 'expected', 'panel', 'cardholder_email']) {
+    assert.equal(card(el({ name })), false, name);
+  }
+  assert.equal(card(el({ 'aria-label': 'CVC' })), true);
+  assert.equal(card(el({}, { labels: [{ innerText: 'Card number' }] })), true);
+  assert.equal(card(el({ name: 'email', autocomplete: 'email' })), false);
+  assert.equal(card(el({ placeholder: 'Search' })), false);
+  assert.equal(card(null), false);
+});
+
+test('redactPaymentSnapshot blanks payment frame fields and hosted checkout fields', () => {
+  const snap = [
+    '- iframe [ref=e5]:',
+    '  - textbox "Card number" [ref=f1e3]:',
+    '    - /placeholder: 1234 1234 1234 1234',
+    '    - text: 4242 4242 4242 4242',
+    '  - textbox "ZIP" [ref=f1e4]: "94107"',
+    '  - combobox "Expiry month" [ref=f1e6]:',
+    '    - option "07"',
+    '    - option "08" [selected]',
+    '- textbox "Kartennummer" [ref=e2]: 5555 4444',
+    "- 'textbox \"Expiry: MM / YY\" [ref=e7]': 12/30",
+    '- button "Pay" [ref=e9] [cursor=pointer]',
+  ].join('\n');
+  const frames = redactPaymentSnapshot(snap, { frames: true });
+  assert.doesNotMatch(frames, /4242|94107|"08"/);
+  assert.match(frames, /\/placeholder: 1234 1234 1234 1234/);
+  assert.match(frames, /option "07"/);
+  assert.match(frames, /- option "\[redacted\]" \[selected\]/);
+  assert.match(frames, /5555 4444/);
+  assert.match(frames, /12\/30/);
+  // A provider's page: every field, whatever its label's language.
+  const page = redactPaymentSnapshot(snap, { page: true });
+  assert.doesNotMatch(page, /4242|94107|5555|12\/30|"08"/);
+  assert.match(page, /button "Pay"/);
+  assert.equal(redactPaymentSnapshot(snap, { all: true }), page);
+  assert.equal(redactPaymentSnapshot(snap, {}), snap);
+});
+
+test('start answers act the session payment frames setting', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-settings-'));
+  const socket = join(dir, 'capture.sock');
+  const capture = await import('./gregale-browser.mjs');
+  const server = captureServer(capture.captureStore(), socket, () => {}, null, null, { paymentFrames: true });
+  await new Promise((r) => server.once('listening', r));
+  try {
+    assert.equal(await sessionPaymentFrames(socket), true);
+  } finally {
+    server.close();
+  }
+  const off = captureServer(capture.captureStore(), socket, () => {}, null, null, { paymentFrames: false });
+  await new Promise((r) => off.once('listening', r));
+  try {
+    assert.equal(await sessionPaymentFrames(socket), false);
+  } finally {
+    off.close();
+  }
+  assert.equal(await sessionPaymentFrames(join(dir, 'none.sock')), false, 'no answer is no');
 });

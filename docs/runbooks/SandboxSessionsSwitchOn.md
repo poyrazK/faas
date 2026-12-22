@@ -169,6 +169,33 @@ check, and control-plane roles converge before the nodes. Form actions and
 extract are in rc.406; request rules first ship in rc.408. `TestSandboxBrowserFeatures` (tests/journeys)
 checks form actions and request rules on the deployment.
 
+### Shared static egress pool
+
+`faas_sandbox_static_egress` (`group_vars/control_plane/sandbox_sessions.yml`)
+renders apid's `FAAS_SANDBOX_STATIC_EGRESS` (ADR-20261220090000, needs web
+mode). Turn it on only once schedd on every node and agentd run rc.416 or
+later: an older one drops the field and places the session on any node.
+
+The switch alone serves no session, because the pool starts empty. After the
+converge, add each agent-pool node's own public IPv4 address:
+
+```
+gregalectl static-egress-ips set --ip <address> --node <node> --kind sandbox_pool
+gregalectl static-egress-ips list
+```
+
+First check, on the node, that its sessions leave from that address:
+
+```
+sudo ip netns exec faas-agentgw curl -4 -sS https://1.1.1.1/cdn-cgi/trace | grep ^ip=
+```
+
+Customers copy the published list (`GET /v1/sandbox-egress-addresses`) into
+their allowlists, so treat an address as permanent once it is added. Then
+start a web session with `network.static_egress` set to `shared` and check
+that its egress address is on the list. Dedicated addresses
+(`FAAS_SANDBOX_DEDICATED_EGRESS`) are not offered and have no variable.
+
 ### Previews
 
 `faas_sandbox_previews` (`group_vars/control_plane/sandbox_sessions.yml` for
@@ -533,6 +560,8 @@ to refuse new placements.
 - **Public TCP ports:** need tcpd on the edge (`faas_sandbox_tcpd_enabled`).
 - **Checkpoints and named volumes:** see
   [SandboxCheckpointsVolumesSwitchOn](SandboxCheckpointsVolumesSwitchOn.md).
+- **Sandbox tools** (sessions published as tools; need checkpoints): see
+  [SandboxToolsSwitchOn](SandboxToolsSwitchOn.md).
 - **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
   `faas_sandbox_ubuntu` in `group_vars/control_plane/sandbox_presets.yml`):
   each renders its digest-pinned image into apid's `zz-faas-environment.conf`

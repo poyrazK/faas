@@ -92,6 +92,9 @@ type SandboxAdmission struct {
 	// CaptureBodies keeps bodies in the browser's network capture
 	// (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// PaymentFrames lets the browser's agents type into payment providers'
+	// frames (ADR-20261128180713 §4).
+	PaymentFrames bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2); "" is auto.
 	Dialogs string
@@ -489,6 +492,9 @@ type SandboxSpec struct {
 	// CaptureBodies keeps bodies in the browser's network capture
 	// (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// PaymentFrames lets the browser's agents type into payment providers'
+	// frames (ADR-20261128180713 §4).
+	PaymentFrames bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2); "" is auto.
 	Dialogs string
@@ -879,7 +885,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
-		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, Persistent: r.detachable(a),
+		CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, Persistent: r.detachable(a),
 		DedicatedEgressIP: dedicated[placement.NodeID]}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
@@ -892,7 +898,11 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		return r.runResumedSandbox(ctx, router, placement, spec, hooks, control)
 	}
 	shape := r.sandboxShape(placement.NodeID, spec)
-	if !a.PinnedTemplateBuild {
+	// A warm snapshot has no volume drives, so vmmd cold-boots a session
+	// with one whatever snapshot it is given. Offering it the shape's
+	// snapshot would read that cold boot as a failed restore and drop a
+	// good snapshot for every other session.
+	if !a.PinnedTemplateBuild && a.Volume.GB == 0 && len(a.NamedVolumes) == 0 {
 		spec.Snapshot = r.sandboxSnapshotFor(shape, spec)
 	}
 	var method string
@@ -1086,6 +1096,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		Locale:               sandboxLocaleToVMMProto(spec.Locale),
 		Device:               sandboxDeviceToVMMProto(spec.Device),
 		BrowserCaptureBodies: spec.Browser && spec.CaptureBodies,
+		BrowserPaymentFrames: spec.Browser && spec.PaymentFrames,
 		BrowserDialogs:       sandboxDialogsForVMM(spec),
 		BrowserRequestRules:  sandboxRequestRulesForVMM(spec),
 		Docker:               spec.Docker,

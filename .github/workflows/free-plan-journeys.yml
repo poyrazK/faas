@@ -1,7 +1,7 @@
 name: free-plan-journeys
 
-# Plan-limited journeys against production, on the internal Free fixture
-# account (gregalectl journey-fixture, tests/journeys/README.md).
+# Daily journeys against production on the internal Free and Hobby fixture
+# accounts (gregalectl journey-fixture, tests/journeys/README.md).
 #
 # TestJSFrameworkSourceDeploys checks that Next.js and Bun still fit Free's
 # 256 MB app layer (ADR-20261124160000): on Free, Next.js must serve from its
@@ -13,10 +13,16 @@ name: free-plan-journeys
 # jobs_not_allowed and an upgrade link (image runs, ADR-1161) and that code
 # runs report the plan as not entitled.
 #
+# TestSandboxJobs runs on the Hobby fixture (Free has no sandboxes): job steps,
+# the dependency cache, the FIFO queue, job secrets, pipelines and templates
+# (ADR-20261206154100). Sandbox jobs are released per account, so the fixture
+# needs the agents capability (docs/runbooks/SandboxBeta.md). Every step must
+# pass: a skipped one means a switch went off.
+#
 # The fixture key is minted on the control plane, which only the fleet's
 # self-hosted runner reaches, so the whole job runs there. The key lives two
-# hours at most and is revoked when the job ends. The journey itself only
-# talks to the public API, with the CLI customers install from npm.
+# hours at most and is revoked when the job ends. The journeys themselves only
+# talk to the public API, with the CLI customers install from npm.
 
 on:
   schedule:
@@ -31,8 +37,20 @@ permissions:
   contents: read
 
 jobs:
-  free:
-    name: Free plan limits (Next.js and Bun fit, runs refused)
+  journeys:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      # Both legs use ~/.ssh/journey_key on the same self-hosted runner.
+      max-parallel: 1
+      matrix:
+        include:
+          - plan: free
+            name: Free plan limits (Next.js and Bun fit, runs refused)
+            journeys: TestJSFrameworkSourceDeploys|TestRunsFreePlanRefused
+          - plan: hobby
+            name: Sandbox jobs on Hobby
+            journeys: ^TestSandboxJobs$
     runs-on: ["self-hosted", "linux", "faas-fleet-us"]
     environment: production-us
     timeout-minutes: 45
@@ -40,7 +58,8 @@ jobs:
       CP_HOST: ${{ secrets.CP_HOST || secrets.DO_HOST }}
       CP_SSH_KEY: ${{ secrets.CP_SSH_KEY || secrets.DO_SSH_KEY }}
       COMPUTE_KNOWN_HOSTS: ${{ secrets.COMPUTE_KNOWN_HOSTS }}
-      JOURNEYS: TestJSFrameworkSourceDeploys|TestRunsFreePlanRefused
+      JOURNEYS: ${{ matrix.journeys }}
+      PLAN: ${{ matrix.plan }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -91,29 +110,44 @@ jobs:
           }
           echo "CP_SSH=ssh -i $HOME/.ssh/journey_key -o UserKnownHostsFile=$known -o StrictHostKeyChecking=yes root@$CP_HOST" >> "$GITHUB_ENV"
 
-      - name: Mint a Free fixture key
+      - name: Mint a fixture key
         id: mint
         run: |
           set -euo pipefail
           umask 077
-          credential="$RUNNER_TEMP/journey-free.json"
-          $CP_SSH 'gregalectl journey-fixture mint-token --plan free --ttl 2h --yes --reason=journey_fixture' > "$credential"
+          credential="$RUNNER_TEMP/journey-fixture.json"
+          $CP_SSH "gregalectl journey-fixture mint-token --plan $PLAN --ttl 2h --yes --reason=journey_fixture" > "$credential"
           token="$(jq -er '.token' "$credential")"
           echo "::add-mask::$token"
-          printf '%s\n' "$token" > "$RUNNER_TEMP/journey-free.token"
+          printf '%s\n' "$token" > "$RUNNER_TEMP/journey-fixture.token"
           echo "key_id=$(jq -er '.key_id' "$credential")" >> "$GITHUB_OUTPUT"
           jq -c '{account_id, plan, key_id, expires_at}' "$credential"
           rm -f "$credential"
 
-      - name: Run the journeys on Free
+      - name: Run the journeys
         run: |
           set -euo pipefail
           scripts/e2e-journeys.sh --tier full --run "$JOURNEYS" \
             --cli "$GREGALE_CLI" \
-            --token-file "$RUNNER_TEMP/journey-free.token" \
+            --token-file "$RUNNER_TEMP/journey-fixture.token" \
             --out "$RUNNER_TEMP/journeys"
 
+      - name: Every sandbox job step passed
+        if: matrix.plan == 'hobby'
+        run: |
+          set -euo pipefail
+          # The journey skips what an account is not offered; the fixture is
+          # offered all of it.
+          jq -e '
+            .steps as $s
+            | ["steps_outputs_cache_miss", "cache_hit", "fifo_queue_and_cancel_waiting",
+               "secret_reference", "pipeline", "template"]
+            | map(select($s["TestSandboxJobs/" + .].result != "pass"))
+            | if length == 0 then true else error("not passed: " + join(", ")) end
+          ' "$RUNNER_TEMP/journeys/summary.json"
+
       - name: Next.js served from its standalone tree
+        if: matrix.plan == 'free'
         run: |
           set -euo pipefail
           # The journey accepts either tree, so a Free run that shipped the
@@ -130,17 +164,17 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$KEY_ID" =~ ^[0-9a-f-]{36}$ ]]
-          $CP_SSH "gregalectl journey-fixture revoke-token --plan free --key-id $KEY_ID --yes --reason=journey_fixture"
+          $CP_SSH "gregalectl journey-fixture revoke-token --plan $PLAN --key-id $KEY_ID --yes --reason=journey_fixture"
 
       - name: Remove local credentials
         if: always()
-        run: rm -f "$RUNNER_TEMP/journey-free.token" "$RUNNER_TEMP/journey-free.json" ~/.ssh/journey_key
+        run: rm -f "$RUNNER_TEMP/journey-fixture.token" "$RUNNER_TEMP/journey-fixture.json" ~/.ssh/journey_key
 
       - name: Upload the journey report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: free-plan-journeys
+          name: ${{ matrix.plan }}-plan-journeys
           path: |
             ${{ runner.temp }}/journeys/report.md
             ${{ runner.temp }}/journeys/go-test.json

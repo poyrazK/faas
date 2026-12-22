@@ -152,7 +152,7 @@ imaged's "image preparation timing" log):
 **Integrity.**
 
 - **Why skipping the layer checks is safe.** A reuse no longer verifies the new archive's layer blobs. It does not use them: the manifest digest names each layer blob by digest, and the recorded layer was built from blobs that matched those digests.
-- **What is still checked.** The manifest and config are verified as before. Republish still checks the bytes it copies against the record and signs the new key over them. A build still verifies every layer.
+- **What is still checked.** The manifest and config are verified as before. Republish still checks the bytes it copies against the record and signs the new key over them. A build still verifies every layer. *Amended 2026-12-22:* a build on a runner base checks the base's own layers by blob digest only, because the base's manifest and config pair that digest with the DiffID. It verifies every other layer in full, and only those count toward the uncompressed size limit.
 
 **Expected effect.** A reused layer's phase drops from about 26 s to the republish (about 12 s), so a build-cache hit saves about 14 s.
 

@@ -86,6 +86,9 @@ func (m *MemStore) currentProjectCanaryLocked(app App) *projectCanaryRecord {
 
 func (m *MemStore) selectProjectCanaryLocked(appID, key string) (string, error) {
 	app := m.apps[appID]
+	if m.outsideProductionReleaseLocked(appID) {
+		return "", nil
+	}
 	if latest := m.currentProjectCanaryLocked(app); latest != nil {
 		return selectOwnedCanary(latest.Policy, m.activeProjectReleaseSets[releaseKey(app.ProjectID, "production")], key)
 	}
@@ -153,7 +156,7 @@ func (m *MemStore) ReadProductionGraphDeployments(_ context.Context, app App) (s
 	if err != nil {
 		return "", "", err
 	}
-	if currentCanary := m.currentProjectCanaryLocked(current); currentCanary != nil {
+	if currentCanary := m.currentProjectCanaryLocked(current); currentCanary != nil && !m.outsideProductionReleaseLocked(app.ID) {
 		if graph := productionCanaryGraph(currentCanary.Policy, active, time.Now()); graph != "" {
 			_, candidate, err = m.resolveProjectReleaseLocked(app.ID, "production", graph)
 			if err != nil {

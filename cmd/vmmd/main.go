@@ -1487,6 +1487,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if preparedCleanupErr != nil {
 		return fmt.Errorf("vmmd: recover prepared networks: %w", preparedCleanupErr)
 	}
+	mgr.SetPreparedSandboxNetworks(cfg.PreparedSandboxNetworks)
 	if err := mgr.EnablePreparedNetworks(ctx, cfg.PreparedNetworks); err != nil {
 		// ADR-149: the default-on cache must not stop a host without the
 		// tenant bridge from starting; wakes then set up networks inline.
@@ -2343,6 +2344,19 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return fmt.Errorf("vmmd: fence previous HTTP forwarding owner: %w", err)
 	}
 	if cfg.AdoptRunningVMs {
+		// Every guest receiver is registered and configured by now, and the
+		// report is not served yet.
+		if adoptionReport != nil {
+			opened, refused, err := mgr.OpenAdoptedGuestChannels(ctx, adoptionReport.Verdicts)
+			if err != nil {
+				return fmt.Errorf("vmmd: open adopted guest channels: %w", err)
+			}
+			logOpened := log.Info
+			if refused > 0 {
+				logOpened = log.Error
+			}
+			logOpened("vmmd: adopted guest channels opened", "opened", opened, "refused", refused)
+		}
 		impl.WithAdoptionReport(adoptionReport)
 		// Before serving: an adopted session waits detached for its owner's
 		// reattach, which its first stream to this vmmd is.
