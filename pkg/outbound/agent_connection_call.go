@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/safetext"
@@ -63,7 +64,7 @@ func (t *connectionTool) callFailure(err error, sent connectionExchange, authori
 		return t.Name() + ": the MCP server could not be reached; the call was not sent"
 	case sent.status == http.StatusUnauthorized || sent.status == http.StatusForbidden:
 		return fmt.Sprintf("%s: the MCP server refused the stored credential (HTTP %d)", t.Name(), sent.status)
-	case errors.As(err, &refused):
+	case errors.As(err, &refused) && !clientErrorCode(refused.Code):
 		return fmt.Sprintf("%s: the MCP server answered with an error (%d): %s", t.Name(), refused.Code,
 			safetext.Truncate(withoutCredential(refused.Message, authorization), 1024))
 	case sent.status >= 400 && sent.status < 500:
@@ -72,12 +73,30 @@ func (t *connectionTool) callFailure(err error, sent connectionExchange, authori
 	return t.Name() + ": the MCP server gave no usable reply. The call may have happened; check before making it again"
 }
 
+// clientErrorCode reports the codes the MCP library gives its own errors: the
+// client or server is closing, or the transport failed. They look like a
+// server's answer and are not one, so the call may have happened.
+func clientErrorCode(code int64) bool { return code >= -32005 && code <= -32003 }
+
+// clientContext keeps a request's deadline, cancellation and approval, and
+// hides its other values. The MCP library keeps the protocol version of
+// the run's request there, and its client would send that version to the
+// seller's server in place of the one it negotiates.
+type clientContext struct{ context.Context }
+
+func (c clientContext) Value(key any) any {
+	if _, ok := key.(runToolApprovalKey); ok {
+		return c.Context.Value(key)
+	}
+	return nil
+}
+
 // session admits one use of the server's integration, connects, runs do and
 // releases the admission. A returned error is a capabilityRefusal, one of
 // the gateway's own errors or do's.
 func (a *AgentConnections) session(ctx context.Context, run AgentRunIdentity, target connectionTarget,
 	do func(context.Context, *mcp.ClientSession, *connectionTransport) error) error {
-	ctx, cancel := context.WithTimeout(ctx, api.TenantConnectionCallTimeoutSec*time.Second)
+	ctx, cancel := context.WithTimeout(trace.ContextWithSpan(clientContext{ctx}, trace.SpanFromContext(ctx)), api.TenantConnectionCallTimeoutSec*time.Second)
 	defer cancel()
 	transport := &connectionTransport{base: a.handler.Client.Transport, target: target, run: run,
 		left: api.TenantConnectionResponseMaxBytes}

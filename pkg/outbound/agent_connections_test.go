@@ -95,7 +95,7 @@ func newConnectionFixture(t *testing.T, tools ...api.AgentConnectionTool) *conne
 	f.resolver = searchResolver{firstSearchID: {ID: firstSearchID, Name: "billing", Enabled: true, AccountID: capabilityTestRun.AccountID,
 		Origin: origin, OwnerKind: IntegrationOwnerCustomer, ProviderAuthMode: ProviderAuthManaged, CredentialSource: CredentialSourceCustomerSealed,
 		AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{"/mcp"}, RatePerSecond: 100, Burst: 100, MaxInFlight: 5, RequestTimeout: 5 * time.Second}}
-	f.store = &fakeApprovalStore{expires: time.Now().Add(time.Hour), decide: func(int) string { return api.AgentRunApprovalApproved }}
+	f.store = &fakeApprovalStore{expires: time.Now().Add(time.Hour), decide: func(int) string { return api.AgentRunApprovalDecisionApprove }}
 	f.store.running = true
 	f.store.caps = AgentRunCapabilities{Plan: api.PlanPro, Policy: &api.AgentCapabilityPolicy{Data: &api.AgentCapabilityData{
 		Connections: []api.AgentConnection{{Name: "billing", Integration: firstSearchID, Path: "/mcp", Tools: tools}}}}}
@@ -200,11 +200,11 @@ func TestConnectionToolsThroughTheGateway(t *testing.T) {
 func TestConnectionWritesWaitForApproval(t *testing.T) {
 	f := newConnectionFixture(t, refundTool)
 	cs := f.connect(t)
-	f.store.decide = func(int) string { return api.AgentRunApprovalDenied }
+	f.store.decide = func(int) string { return api.AgentRunApprovalDecisionDeny }
 	if text, isError := callConnection(t, cs, "billing__refund"); !isError || len(f.server.called()) != 0 {
 		t.Fatalf("a denied write: %q, calls %v", text, f.server.called())
 	}
-	f.store.decide = func(int) string { return api.AgentRunApprovalApproved }
+	f.store.decide = func(int) string { return api.AgentRunApprovalDecisionApprove }
 	if text, isError := callConnection(t, cs, "billing__refund"); isError || text != "refunded" {
 		t.Fatalf("an approved write: %q", text)
 	}
@@ -358,7 +358,7 @@ func TestConnectionTransportKeepsToItsEndpoint(t *testing.T) {
 		t.Error("a request left the gateway")
 		return nil, io.EOF
 	}), target: connectionTarget{endpoint: "https://mcp.example.com/mcp",
-		integration: Integration{AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{"/mcp"}}}}
+		integration: Integration{ProviderAuthMode: ProviderAuthManaged, AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{"/mcp"}}}}
 	for _, target := range []string{"https://evil.example.com/mcp", "https://mcp.example.com/mcp/x", "https://mcp.example.com/mcp?a=b"} {
 		req := httptest.NewRequest(http.MethodPost, target, nil)
 		if resp, err := tr.RoundTrip(req); err == nil {
