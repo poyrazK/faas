@@ -94,6 +94,12 @@ service Vmmd {
   rpc RestoreExecution(RestoreExecutionRequest) returns (RestoreExecutionResponse);
   // Captures a new platform guest before any execution stream exists.
   rpc CaptureExecutionTemplate(CaptureExecutionTemplateRequest) returns (CaptureExecutionTemplateResponse);
+  // DescribeExecutionBase names the runtime base this vmmd boots for a code
+  // run: the content digest of the base image it attaches and the guest-init
+  // that base embeds (ADR-171 amendment 7). Nodes on different releases boot
+  // different bases, so schedd keys this node's templates by this answer,
+  // not by the fleet-wide current base producer.
+  rpc DescribeExecutionBase(DescribeExecutionBaseRequest) returns (DescribeExecutionBaseResponse);
 
   // RunAgent boots one agent run VM (ADR-20261027090010 §6), sends it the run, and
   // streams the run's output. The first client frame must be start; a later
@@ -3828,6 +3834,10 @@ message RunSandboxStart {
   // up to the plan's budget; vmmd puts both in gregale-browser's start
   // command.
   bool browser_capture_bodies = 37;
+  // ADR-20261128180713 §4: the browser's agents may type into payment
+  // providers' frames; vmmd puts GREGALE_BROWSER_PAYMENT_FRAMES=1 in
+  // gregale-browser's start command, which act asks for it.
+  bool browser_payment_frames = 50;
   // ADR-20261206152828 §2: how the browser answers its pages' JavaScript
   // dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in
   // gregale-browser's start command.
@@ -3852,6 +3862,18 @@ message RunSandboxStart {
   // first page, as the JSON list of api.SandboxBrowserRequestRule; empty
   // for none. vmmd validates it and passes it to the guest base64.
   bytes browser_request_rules = 47;
+  // ADR-20261220090000 §5: the account's dedicated egress address the
+  // session leaves from, set by schedd for network.static_egress
+  // "dedicated". vmmd checks it is that account's address on this node and
+  // routes it into the node's agent gateway; a vmmd that cannot refuses the
+  // session (a release N-1 vmmd ignores the field, which is why apid admits
+  // dedicated sessions only once FAAS_SANDBOX_DEDICATED_EGRESS is on, after
+  // the runtime release).
+  string dedicated_egress_ip = 48;
+  // disk_only: with session_capture and forked_from, boot the capture's
+  // drive1 cold without restoring its memory (ADR-20261218142233 §5). A
+  // vmmd from before it restores the memory; the booted method tells.
+  bool disk_only = 49;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -4290,6 +4312,9 @@ message RunSandboxBooted {
   // brokered credentials, because its VM is registered with the agent
   // egress gateway (ADR-20261210094342 §3).
   bool credentials_update = 14;
+  // ipv6: the session's VM has IPv6 egress, its namespace and its guest
+  // both (ADR-20261213134629 §7, §8). An older vmmd leaves it unset.
+  bool ipv6 = 15;
 }
 
 // RunSandboxActivity reports the session's calls, at most once a second
@@ -5397,6 +5422,16 @@ message CaptureExecutionTemplateRequest {
 message CaptureExecutionTemplateResponse {
   SnapshotRef snapshot = 1;
   int64 vmstate_bytes = 2;
+}
+message DescribeExecutionBaseRequest {
+  // base_key is the runtime base's logical storage key (base/runner-<runtime>-<arch>.ext4).
+  string base_key = 1;
+}
+message DescribeExecutionBaseResponse {
+  // base_digest is the sha256 hex of the base image this vmmd attaches.
+  string base_digest = 1;
+  // guest_init_digest is the sha256 hex of the guest-init the base embeds.
+  string guest_init_digest = 2;
 }
 
 message DatabaseArchiveRestoreCheckRequest {

@@ -29,18 +29,21 @@ type Inputs struct {
 	AppTraffic map[string]state.Customer360AppTraffic
 	Flags      []api.Customer360Flag
 	// AppCostMillicents is each app's Gregale cost in the period, in
-	// CostCurrency.
-	AppCostMillicents map[string]int64
-	CostCurrency      string
+	// CostCurrency, and AppPlanFeeMillicents the plan fee part of it.
+	AppCostMillicents    map[string]int64
+	AppPlanFeeMillicents map[string]int64
+	CostCurrency         string
 	// AI is the customer's AI gateway usage per integration and app
 	// (ADR-20261212122309).
 	AI          []state.Customer360AIUsage
 	Issues      []state.Customer360Issue
 	Deployments []state.Deployment
 	// Activity and SLOEpisodes are slice 1c's timeline sources.
-	Activity        []state.Customer360Activity
-	SLOEpisodes     []state.Customer360SLOEpisode
-	AppNames        map[string]string
+	Activity    []state.Customer360Activity
+	SLOEpisodes []state.Customer360SLOEpisode
+	AppNames    map[string]string
+	// HealthScore is set when the health capability is on.
+	HealthScore     *api.Customer360HealthScore
 	Start, End, Now time.Time
 	Unavailable     []string
 }
@@ -76,6 +79,7 @@ func Build(in Inputs) api.Customer360Response {
 	if in.UserHash != "" && !slices.Contains(in.Unavailable, PartUsers) {
 		out.User = user(in)
 	}
+	out.HealthScore = in.HealthScore
 	out.Unavailable = slices.Compact(slices.Sorted(slices.Values(in.Unavailable)))
 	return out
 }
@@ -186,6 +190,7 @@ func usageAndCost(in Inputs) (api.Customer360Usage, api.Customer360Cost) {
 		usage.ComputeMS += u.ComputeMS
 		usage.ResponseBytes += u.ResponseBytes
 		cost.CostMillicents += share
+		cost.PlanFeeMillicents += CostShare(in.AppPlanFeeMillicents[u.AppID], u.ComputeMS, traffic.RequestTimeMS)
 	}
 	return usage, cost
 }

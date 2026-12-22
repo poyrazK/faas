@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from ..models.consumer_signup_plan import ConsumerSignupPlan
     from ..models.mcp_contract_changelog_entry import MCPContractChangelogEntry
     from ..models.mcp_listing_install import MCPListingInstall
+    from ..models.mcp_listing_status import MCPListingStatus
     from ..models.mcp_listing_tool import MCPListingTool
     from ..models.mcp_tool_scan_badge import MCPToolScanBadge
 
@@ -45,6 +46,9 @@ class PublicMCPListingResponse:
     """Tool contract changes shipped since the listing was published, newest first."""
     tool_scan: MCPToolScanBadge | Unset = UNSET
     """What a public listing shows of the tool safety scan."""
+    status: MCPListingStatus | Unset = UNSET
+    """The server's record from customers' real calls, when the seller shows it: percentages and latency only,
+    never call counts."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -91,6 +95,10 @@ class PublicMCPListingResponse:
         if not isinstance(self.tool_scan, Unset):
             tool_scan = self.tool_scan.to_dict()
 
+        status: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.status, Unset):
+            status = self.status.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -117,6 +125,8 @@ class PublicMCPListingResponse:
             field_dict["changelog"] = changelog
         if tool_scan is not UNSET:
             field_dict["tool_scan"] = tool_scan
+        if status is not UNSET:
+            field_dict["status"] = status
 
         return field_dict
 
@@ -125,6 +135,7 @@ class PublicMCPListingResponse:
         from ..models.consumer_signup_plan import ConsumerSignupPlan
         from ..models.mcp_contract_changelog_entry import MCPContractChangelogEntry
         from ..models.mcp_listing_install import MCPListingInstall
+        from ..models.mcp_listing_status import MCPListingStatus
         from ..models.mcp_listing_tool import MCPListingTool
         from ..models.mcp_tool_scan_badge import MCPToolScanBadge
 
@@ -181,6 +192,13 @@ class PublicMCPListingResponse:
         else:
             tool_scan = MCPToolScanBadge.from_dict(_tool_scan)
 
+        _status = d.pop("status", UNSET)
+        status: MCPListingStatus | Unset
+        if isinstance(_status, Unset):
+            status = UNSET
+        else:
+            status = MCPListingStatus.from_dict(_status)
+
         public_mcp_listing_response = cls(
             app=app,
             title=title,
@@ -197,6 +215,7 @@ class PublicMCPListingResponse:
             customers=customers,
             changelog=changelog,
             tool_scan=tool_scan,
+            status=status,
         )
 
         public_mcp_listing_response.additional_properties = d

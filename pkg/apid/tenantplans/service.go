@@ -6,7 +6,9 @@
 package tenantplans
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -33,11 +35,28 @@ type Host interface {
 	// SetTenantRequestBudget sets a tenant's request budget (ADR-240).
 	SetTenantRequestBudget(ctx context.Context, acct state.Account, tenantID string, perMinute, perDay int64) error
 	Audit(ctx context.Context, event, accountID string, fields map[string]any)
+	// FlagsNamingTenantPlan lists enabled flags whose rules name the plan
+	// (ADR-20261217171317 §1); ok is false when it cannot say.
+	FlagsNamingTenantPlan(ctx context.Context, accountID, plan string) (flags []string, ok bool)
+	// Released reports whether API monetization is released for the
+	// account (ADR-20261018090210); upgrade links need it.
+	Released(accountID string) bool
+	// AccountByID loads an account for work outside a request: the
+	// scheduled plan change worker and upgrade links.
+	AccountByID(ctx context.Context, accountID string) (state.Account, error)
+	// PublicOrigin is the https origin the hosted plan page is served from.
+	PublicOrigin() string
+	// ClientIP is the request's client address behind the trusted proxy.
+	ClientIP(r *http.Request) string
 }
 
 // Service serves tenant plans.
 type Service struct {
 	Host Host
+	// UpgradeKey signs tenant upgrade links (ADR-20261219084814 §4);
+	// without it none is minted.
+	UpgradeKey []byte
+	limiter    pageLimiter
 }
 
 func (s *Service) store(w http.ResponseWriter, acct state.Account) (state.PlatformTenantPlanStore, bool) {
@@ -55,7 +74,9 @@ func planResponse(p state.PlatformTenantPlan) api.PlatformTenantPlanResponse {
 	out := api.PlatformTenantPlanResponse{ID: p.ID, Name: p.Name, Currency: p.Currency, PriceMillicentsPerUnit: p.PriceMillicentsPerUnit,
 		IncludedUnitsPerMonth: p.IncludedUnitsPerMonth, RouteWeights: p.RouteWeights, Unit: p.Unit, TierMode: p.TierMode,
 		BaseFeeMillicentsPerMonth: p.BaseFeeMillicentsPerMonth, MinimumMillicentsPerMonth: p.MinimumMillicentsPerMonth,
-		ProrateMonthlyFees: p.ProrateMonthlyFees, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+		ProrateMonthlyFees: p.ProrateMonthlyFees, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+		AICustomerDailyTokenLimit: p.AICustomerDailyTokenLimit, AICustomerDailyCostLimitMillicents: p.AICustomerDailyCostLimitMillicents,
+		AIMarkupBasisPoints: p.AIMarkupBasisPoints, SelfServeRank: p.SelfServeRank}
 	if out.Unit == "" {
 		out.Unit = state.PlatformTenantRateCardUnitRequest
 	}
@@ -81,7 +102,9 @@ func planFromRequest(req api.PlatformTenantPlanRequest, accountID string) (state
 		Currency: strings.ToUpper(strings.TrimSpace(req.Currency)), PriceMillicentsPerUnit: req.PriceMillicentsPerUnit,
 		IncludedUnitsPerMonth: req.IncludedUnitsPerMonth, RouteWeights: req.RouteWeights, Unit: req.Unit, TierMode: req.TierMode,
 		BaseFeeMillicentsPerMonth: req.BaseFeeMillicentsPerMonth, MinimumMillicentsPerMonth: req.MinimumMillicentsPerMonth,
-		ProrateMonthlyFees: req.ProrateMonthlyFees}
+		ProrateMonthlyFees: req.ProrateMonthlyFees, AICustomerDailyTokenLimit: req.AICustomerDailyTokenLimit,
+		AICustomerDailyCostLimitMillicents: req.AICustomerDailyCostLimitMillicents, AIMarkupBasisPoints: req.AIMarkupBasisPoints,
+		SelfServeRank: req.SelfServeRank}
 	for _, tier := range req.Tiers {
 		p.Tiers = append(p.Tiers, state.APIConsumerRateCardTier{UpTo: tier.UpTo, PriceMillicentsPerUnit: tier.PriceMillicentsPerUnit})
 	}
@@ -103,6 +126,9 @@ func storeProblem(err error) *api.Problem {
 	switch {
 	case errors.Is(err, state.ErrConflict):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Plan name taken", "another tenant plan already uses this name")
+	case errors.Is(err, state.ErrPlatformTenantPlanRankTaken):
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Self-serve rank taken",
+			"another tenant plan already has this self_serve_rank; ranks order the plans tenants may pick, so each is used once")
 	case errors.Is(err, state.ErrPlatformTenantPlanLimit):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Too many tenant plans",
 			fmt.Sprintf("an account keeps at most %d tenant plans", api.PlatformTenantPlansMax)).
@@ -177,8 +203,8 @@ func (s *Service) UpdatePlan(w http.ResponseWriter, r *http.Request, acct state.
 	if !ok {
 		return
 	}
-	var req api.PlatformTenantPlanRequest
-	if err := httpkit.DecodeJSON(r, &req); err != nil {
+	req, present, err := decodePlanUpdate(r)
+	if err != nil {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", err.Error()))
 		return
 	}
@@ -188,6 +214,14 @@ func (s *Service) UpdatePlan(w http.ResponseWriter, r *http.Request, acct state.
 		return
 	}
 	plan.ID = r.PathValue("plan_id")
+	if problem := keepAbsentTerms(r.Context(), store, &plan, present); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	if problem := s.renameAllowed(r.Context(), store, acct.ID, plan); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	updated, err := store.UpdatePlatformTenantPlan(r.Context(), plan)
 	if err != nil {
 		api.WriteProblem(w, storeProblem(err))
@@ -195,6 +229,96 @@ func (s *Service) UpdatePlan(w http.ResponseWriter, r *http.Request, acct state.
 	}
 	s.Host.Audit(r.Context(), "platform_tenant_plan.updated", acct.ID, map[string]any{"plan_id": updated.ID, "name": updated.Name})
 	httpkit.WriteJSON(w, http.StatusOK, planResponse(updated))
+}
+
+// planKeptKeys are the plan's AI terms (ADR-20261218203421) and its
+// self-serve rank (ADR-20261219084814). A PUT that leaves one out keeps the
+// stored value, so a client from before them does not clear them on a
+// read-modify-write; an explicit null clears it.
+var planKeptKeys = []string{"ai_customer_daily_token_limit", "ai_customer_daily_cost_limit_millicents", "ai_markup_basis_points",
+	"self_serve_rank"}
+
+// decodePlanUpdate decodes a plan body and reports which top-level keys it
+// carries.
+func decodePlanUpdate(r *http.Request) (api.PlatformTenantPlanRequest, map[string]bool, error) {
+	var raw json.RawMessage
+	var req api.PlatformTenantPlanRequest
+	if err := httpkit.DecodeJSON(r, &raw); err != nil {
+		return req, nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		return req, nil, err
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		return req, nil, err
+	}
+	present := make(map[string]bool, len(keys))
+	for k := range keys {
+		present[k] = true
+	}
+	return req, present, nil
+}
+
+// keepAbsentTerms copies the stored plan's kept terms the body left out
+// and checks the plan again with them.
+func keepAbsentTerms(ctx context.Context, store state.PlatformTenantPlanStore, plan *state.PlatformTenantPlan, present map[string]bool) *api.Problem {
+	missing := false
+	for _, k := range planKeptKeys {
+		missing = missing || !present[k]
+	}
+	if !missing {
+		return nil
+	}
+	prior, err := store.GetPlatformTenantPlan(ctx, plan.AccountID, plan.ID)
+	if errors.Is(err, state.ErrNotFound) {
+		return nil // the update reports a missing plan itself
+	}
+	if err != nil {
+		return storeProblem(err)
+	}
+	if !present[planKeptKeys[0]] {
+		plan.AICustomerDailyTokenLimit = prior.AICustomerDailyTokenLimit
+	}
+	if !present[planKeptKeys[1]] {
+		plan.AICustomerDailyCostLimitMillicents = prior.AICustomerDailyCostLimitMillicents
+	}
+	if !present[planKeptKeys[2]] {
+		plan.AIMarkupBasisPoints = prior.AIMarkupBasisPoints
+	}
+	if !present[planKeptKeys[3]] {
+		plan.SelfServeRank = prior.SelfServeRank
+	}
+	if err := state.ValidatePlatformTenantPlan(*plan); err != nil {
+		return validation(strings.TrimPrefix(err.Error(), state.ErrInvalidArgument.Error()+": "))
+	}
+	return nil
+}
+
+// renameAllowed refuses renaming a plan while a flag rule targets
+// it by name: the rule would silently stop matching (ADR-20261217171317 §1).
+func (s *Service) renameAllowed(ctx context.Context, store state.PlatformTenantPlanStore, accountID string, plan state.PlatformTenantPlan) *api.Problem {
+	prior, err := store.GetPlatformTenantPlan(ctx, accountID, plan.ID)
+	if errors.Is(err, state.ErrNotFound) {
+		return nil // the update reports a missing plan itself
+	}
+	if err != nil {
+		return api.ErrInternal("could not read the plan")
+	}
+	if prior.Name == plan.Name {
+		return nil
+	}
+	named, ok := s.Host.FlagsNamingTenantPlan(ctx, accountID, prior.Name)
+	if !ok {
+		return api.ErrInternal("could not check flags that target this plan")
+	}
+	if len(named) == 0 {
+		return nil
+	}
+	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Plan targeted by flags",
+		fmt.Sprintf("flag rules target tenant plan %q by name (%s); change those rules before renaming it", prior.Name, strings.Join(named, ", ")))
 }
 
 // AssignPlan creates the tenant's rate card from the plan, effective the
@@ -219,26 +343,41 @@ func (s *Service) AssignPlan(w http.ResponseWriter, r *http.Request, acct state.
 		api.WriteProblem(w, storeProblem(err))
 		return
 	}
-	assignment, problem := s.assign(r.Context(), acct, tenant, plan, store)
+	assignment, problem := s.assign(r.Context(), acct, tenant, plan, store, state.PlatformTenantPlanSourceOwner)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
+	}
+	// The owner's assignment wins over a tenant's pending downgrade
+	// (ADR-20261219084814 §2).
+	if changes, ok := s.Host.Store().(state.PlatformTenantPlanChangeStore); ok {
+		if err := changes.CancelPendingPlatformTenantPlanChange(r.Context(), acct.ID, tenant.ID); err != nil {
+			api.WriteProblem(w, api.ErrInternal("plan assigned, but the tenant's pending plan change could not be cancelled; assign the plan again"))
+			return
+		}
 	}
 	httpkit.WriteJSON(w, http.StatusCreated, assignmentResponse(assignment, plan.Name))
 }
 
 // planStart is when an assigned plan's card starts: the next minute, or the
 // minute after the tenant's latest card of another unit when that is later,
-// so the free cards stopOtherUnits adds never share a minute with one.
+// so the free cards stopOtherUnits adds never share a minute with one. A
+// card of the same unit already starting at that minute (a tenant upgrading
+// twice within a minute, ADR-20261219084814) moves it a minute on, so the
+// second assignment supersedes the first instead of colliding with it.
 func (s *Service) planStart(ctx context.Context, acct state.Account, tenantID, unit string) (time.Time, *api.Problem) {
 	start := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
 	cards, problem := s.tenantCards(ctx, acct, tenantID)
 	if problem != nil {
 		return start, problem
 	}
-	for _, card := range cards {
-		if billing.StreamUnit(card.Unit) != billing.StreamUnit(unit) && !card.EffectiveFrom.Before(start) {
-			start = card.EffectiveFrom.Add(time.Minute)
+	for moved := true; moved; {
+		moved = false
+		for _, card := range cards {
+			same := billing.StreamUnit(card.Unit) == billing.StreamUnit(unit)
+			if (!same && !card.EffectiveFrom.Before(start)) || (same && card.EffectiveFrom.Equal(start)) {
+				start, moved = card.EffectiveFrom.Add(time.Minute), true
+			}
 		}
 	}
 	return start, nil
@@ -302,11 +441,11 @@ func freeCard(c state.PlatformTenantRateCard) bool {
 }
 
 func (s *Service) assign(ctx context.Context, acct state.Account, tenant state.PlatformTenant, plan state.PlatformTenantPlan,
-	store state.PlatformTenantPlanStore) (state.PlatformTenantPlanAssignment, *api.Problem) {
+	store state.PlatformTenantPlanStore, source string) (state.PlatformTenantPlanAssignment, *api.Problem) {
 	cardReq := api.CreatePlatformTenantRateCardRequest{Currency: plan.Currency, PriceMillicentsPerUnit: plan.PriceMillicentsPerUnit,
 		IncludedUnitsPerMonth: plan.IncludedUnitsPerMonth, RouteWeights: plan.RouteWeights, Unit: plan.Unit, TierMode: plan.TierMode,
 		BaseFeeMillicentsPerMonth: plan.BaseFeeMillicentsPerMonth, MinimumMillicentsPerMonth: plan.MinimumMillicentsPerMonth,
-		ProrateMonthlyFees: plan.ProrateMonthlyFees}
+		ProrateMonthlyFees: plan.ProrateMonthlyFees, AIMarkupBasisPoints: plan.AIMarkupBasisPoints}
 	for _, tier := range plan.Tiers {
 		cardReq.Tiers = append(cardReq.Tiers, api.APIConsumerRateCardTier{UpTo: tier.UpTo, PriceMillicentsPerUnit: tier.PriceMillicentsPerUnit})
 	}
@@ -328,18 +467,18 @@ func (s *Service) assign(ctx context.Context, acct state.Account, tenant state.P
 		}
 	}
 	assignment, err := store.RecordPlatformTenantPlanAssignment(ctx, state.PlatformTenantPlanAssignment{AccountID: acct.ID,
-		TenantID: tenant.ID, PlanID: plan.ID, RateCardID: card.ID, EffectiveFrom: card.EffectiveFrom})
+		TenantID: tenant.ID, PlanID: plan.ID, RateCardID: card.ID, EffectiveFrom: card.EffectiveFrom, Source: source})
 	if err != nil {
 		return state.PlatformTenantPlanAssignment{}, storeProblem(err)
 	}
 	s.Host.Audit(ctx, "platform_tenant.plan_assigned", acct.ID, map[string]any{"tenant_id": tenant.ID, "plan_id": plan.ID,
-		"rate_card_id": card.ID, "effective_from": card.EffectiveFrom})
+		"rate_card_id": card.ID, "effective_from": card.EffectiveFrom, "source": source})
 	return assignment, nil
 }
 
 func assignmentResponse(a state.PlatformTenantPlanAssignment, planName string) api.PlatformTenantPlanAssignmentResponse {
 	return api.PlatformTenantPlanAssignmentResponse{ID: a.ID, TenantID: a.TenantID, PlanID: a.PlanID, PlanName: planName,
-		RateCardID: a.RateCardID, EffectiveFrom: a.EffectiveFrom, CreatedAt: a.CreatedAt}
+		RateCardID: a.RateCardID, EffectiveFrom: a.EffectiveFrom, Source: a.Source, CreatedAt: a.CreatedAt}
 }
 
 // ListAssignments lists a tenant's plan assignments, newest first.

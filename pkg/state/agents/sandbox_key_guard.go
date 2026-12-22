@@ -56,6 +56,97 @@ func (s *Store) CloseSandboxesCreatedByKey(ctx context.Context, keyID, code, mes
 	return out, nil
 }
 
+// SandboxOutcomeOperatorClosed is the outcome_code of a session an operator
+// closed with CloseAccountSandboxes.
+const SandboxOutcomeOperatorClosed = "operator_closed"
+
+// CloseAccountSandboxes closes accountID's queued sessions and asks agentd to
+// close its claimed ones, paused ones included, with code and message as
+// their outcome. It returns the sessions it closed or asked to close; a
+// session already asked is not returned again.
+func (s *Store) CloseAccountSandboxes(ctx context.Context, accountID, code, message string) ([]SandboxRef, error) {
+	if !isUUID(accountID) {
+		return nil, nil
+	}
+	queued, err := s.q.CloseQueuedSandboxSessionsByAccount(ctx, s.pool, sqlc.CloseQueuedSandboxSessionsByAccountParams{
+		AccountID: accountID, OutcomeCode: code, OutcomeMessage: message,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("close queued sandbox sessions of account: %w", err)
+	}
+	live, err := s.q.RequestSandboxSessionsCloseByAccount(ctx, s.pool, sqlc.RequestSandboxSessionsCloseByAccountParams{
+		AccountID: accountID, OutcomeCode: code, OutcomeMessage: message,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("request close of sandbox sessions of account: %w", err)
+	}
+	out := make([]SandboxRef, 0, len(queued)+len(live))
+	for _, r := range queued {
+		out = append(out, SandboxRef{ID: r.ID, AccountID: r.AccountID})
+	}
+	for _, r := range live {
+		s.nudgeSandboxSession(ctx, r.ID)
+		out = append(out, SandboxRef{ID: r.ID, AccountID: r.AccountID})
+	}
+	return out, nil
+}
+
+// SandboxOutcomeAllowanceExhausted is the outcome_code of a session ended
+// because its account used up its Free plan's monthly allowance
+// (ADR-20261214155209 amendment 1, decision 2).
+const SandboxOutcomeAllowanceExhausted = "allowance_exhausted"
+
+// FreeQuotaSuspendedAccountsWithRunningSandboxes returns up to limit
+// accounts suspended for a used-up Free allowance that still have a session
+// queued or running.
+func (s *Store) FreeQuotaSuspendedAccountsWithRunningSandboxes(ctx context.Context, limit int) ([]string, error) {
+	ids, err := s.q.ListFreeQuotaSuspendedAccountsWithRunningSandboxSessions(ctx, s.pool, int32(limit))
+	if err != nil {
+		return nil, fmt.Errorf("list suspended accounts with running sandbox sessions: %w", err)
+	}
+	return ids, nil
+}
+
+// StopAccountSandboxesForAllowance stops accountID's sessions with message:
+// queued ones are closed, running ones that keep nothing are asked to close,
+// and running persistent ones are asked to pause, so their disk and memory
+// stay. Paused sessions are left as they are. It returns the sessions it
+// acted on; a session already asked is not returned again.
+func (s *Store) StopAccountSandboxesForAllowance(ctx context.Context, accountID, message string) ([]SandboxRef, error) {
+	if !isUUID(accountID) {
+		return nil, nil
+	}
+	queued, err := s.q.CloseQueuedSandboxSessionsByAccount(ctx, s.pool, sqlc.CloseQueuedSandboxSessionsByAccountParams{
+		AccountID: accountID, OutcomeCode: SandboxOutcomeAllowanceExhausted, OutcomeMessage: message,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("close queued sandbox sessions of account: %w", err)
+	}
+	closing, err := s.q.RequestRunningSandboxSessionsCloseByAccount(ctx, s.pool, sqlc.RequestRunningSandboxSessionsCloseByAccountParams{
+		AccountID: accountID, OutcomeCode: SandboxOutcomeAllowanceExhausted, OutcomeMessage: message,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("request close of running sandbox sessions of account: %w", err)
+	}
+	pausing, err := s.q.RequestPersistentSandboxSessionsPauseByAccount(ctx, s.pool, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("request pause of persistent sandbox sessions of account: %w", err)
+	}
+	out := make([]SandboxRef, 0, len(queued)+len(closing)+len(pausing))
+	for _, r := range queued {
+		out = append(out, SandboxRef{ID: r.ID, AccountID: r.AccountID})
+	}
+	for _, r := range closing {
+		s.nudgeSandboxSession(ctx, r.ID)
+		out = append(out, SandboxRef{ID: r.ID, AccountID: r.AccountID})
+	}
+	for _, r := range pausing {
+		s.nudgeSandboxSession(ctx, r.ID)
+		out = append(out, SandboxRef{ID: r.ID, AccountID: r.AccountID})
+	}
+	return out, nil
+}
+
 // DeadKeysWithOpenSandboxes returns up to limit keys, revoked or past their
 // expiry, that still have a session open and not asked to close.
 func (s *Store) DeadKeysWithOpenSandboxes(ctx context.Context, limit int) ([]string, error) {

@@ -17,11 +17,13 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -94,6 +96,16 @@ type SandboxActionArgs struct {
 	StorageState *api.SandboxBrowserStorageState `json:"storage_state,omitempty"`
 	// ADR-20261207200000 §2: an exec session action's fields.
 	Exec *api.SandboxExecAction `json:"exec,omitempty"`
+	// A capture names its reserved archive. A restored session's first
+	// listing names its source. Neither field goes to the guest.
+	CheckpointID  string `json:"checkpoint_id,omitempty"`
+	WorkspaceFork bool   `json:"workspace_fork,omitempty"`
+	ArtifactName  string `json:"artifact_name,omitempty"`
+	// Pin an asynchronous import to its original queue grant.
+	ArtifactAccessID  string     `json:"artifact_access_id,omitempty"`
+	ArtifactQueue     string     `json:"artifact_queue,omitempty"`
+	ArtifactExpiresAt *time.Time `json:"artifact_expires_at,omitempty"`
+	ObjectImportHash  string     `json:"object_import_hash,omitempty"`
 	// ADR-20261208072512: a screenshot of the whole page (§1), and a pdf
 	// action's file and print options (§2).
 	FullPage bool                   `json:"full_page,omitempty"`
@@ -315,6 +327,15 @@ const apiActionInsertAttempts = 5
 // and one that is not the account's ErrNotFound.
 func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID, kind string, args SandboxActionArgs,
 	idempotencyKey string, maxActions int) (a SandboxAction, existing bool, err error) {
+	return s.createAPIAction(ctx, accountID, sessionID, kind, args, idempotencyKey, maxActions, nil)
+}
+
+// createAPIAction is CreateSandboxAPIAction. With run, the action is
+// recorded only while that run is running under its lease, in the
+// transaction that holds the run (LockRunUnderLease); otherwise it is
+// ErrRunNotRunning.
+func (s *Store) createAPIAction(ctx context.Context, accountID, sessionID, kind string, args SandboxActionArgs,
+	idempotencyKey string, maxActions int, run *RunCaller) (a SandboxAction, existing bool, err error) {
 	if !isUUID(sessionID) {
 		return SandboxAction{}, false, ErrNotFound
 	}
@@ -325,14 +346,35 @@ func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID
 	if err != nil {
 		return SandboxAction{}, false, err
 	}
-	row, err := s.q.InsertSandboxAPIAction(ctx, s.pool, params)
+	insert := func() (sqlc.InsertSandboxAPIActionRow, error) {
+		if run == nil {
+			return s.q.InsertSandboxAPIAction(ctx, s.pool, params)
+		}
+		var row sqlc.InsertSandboxAPIActionRow
+		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			_, err := s.q.LockRunUnderLease(ctx, tx, sqlc.LockRunUnderLeaseParams{RunID: run.RunID, AccountID: run.AccountID,
+				LeaseToken: run.LeaseToken})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrRunNotRunning
+			}
+			if err != nil {
+				return fmt.Errorf("hold run: %w", err)
+			}
+			row, err = s.q.InsertSandboxAPIAction(ctx, tx, params)
+			return err
+		})
+		return row, err
+	}
+	row, err := insert()
 	// Two actions posted at once read the same max(seq); the one that loses
 	// the (session_id, seq) race takes the next seq. An Idempotency-Key
 	// conflict inserts nothing, so a unique violation is always the seq.
 	for attempt := 1; attempt < apiActionInsertAttempts && isUniqueViolation(err); attempt++ {
-		row, err = s.q.InsertSandboxAPIAction(ctx, s.pool, params)
+		row, err = insert()
 	}
 	switch {
+	case errors.Is(err, ErrRunNotRunning):
+		return SandboxAction{}, false, err
 	case err == nil:
 		s.nudgeSandboxAction(ctx, db.NotifySandboxActionCreated, sessionID)
 		return SandboxAction{ID: row.ID, SessionID: sessionID, Seq: int(row.Seq), Kind: kind, Args: args}, false, nil
@@ -501,14 +543,20 @@ type SandboxAction struct {
 // retried invocation acts once.
 func (s *Store) CreateSandboxAction(ctx context.Context, accountID, sessionID, kind string, args SandboxActionArgs,
 	call SandboxTaskCall) (a SandboxAction, existing bool, err error) {
-	if !isUUID(sessionID) || !isUUID(call.EndpointID) || call.ThreadID == "" || call.ToolCallID == "" || kind == "" {
+	session, parseErr := uuid.Parse(sessionID)
+	if parseErr != nil || !isUUID(call.EndpointID) || call.ThreadID == "" || call.ToolCallID == "" || kind == "" {
 		return SandboxAction{}, false, errors.New("create sandbox action: incomplete action")
+	}
+	var actionID string
+	if kind == api.SandboxExecActionCheckpoint {
+		actionID = uuid.NewString()
+		args.CheckpointID = sandboxproto.JobArchiveSnapshotID(session.String(), actionID)
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return SandboxAction{}, false, fmt.Errorf("encode sandbox action: %w", err)
 	}
-	row, err := s.q.InsertSandboxAction(ctx, s.pool, sqlc.InsertSandboxActionParams{SessionID: sessionID, AccountID: accountID,
+	row, err := s.q.InsertSandboxAction(ctx, s.pool, sqlc.InsertSandboxActionParams{ActionID: optText(actionID), SessionID: sessionID, AccountID: accountID,
 		Kind: kind, Args: raw, EndpointID: call.EndpointID, ThreadID: call.ThreadID, ToolCallID: call.ToolCallID,
 		IssuedAt: pgtype.Timestamptz{Time: call.IssuedAt, Valid: true}})
 	if err == nil {
@@ -522,6 +570,9 @@ func (s *Store) CreateSandboxAction(ctx context.Context, accountID, sessionID, k
 		ThreadID: call.ThreadID, ToolCallID: call.ToolCallID})
 	if err != nil {
 		return SandboxAction{}, false, fmt.Errorf("read sandbox action: %w", err)
+	}
+	if kind == api.SandboxExecActionCheckpoint {
+		args.CheckpointID = sandboxproto.JobArchiveSnapshotID(found.SessionID, found.ID)
 	}
 	return SandboxAction{ID: found.ID, SessionID: found.SessionID, Seq: int(found.Seq), Kind: kind, Args: args}, true, nil
 }
@@ -740,6 +791,9 @@ type SandboxThread struct {
 	// MaxActions is the session's own action cap, 0 for the plan's
 	// (ADR-20261203195815 §4).
 	MaxActions int
+	// RunOpened: an agent run opened the session through the capability
+	// gateway, so only that run acts on it (ADR-20261027090016 amendment 4).
+	RunOpened bool
 	// DesktopResolution is a desktop session's screen, WIDTHxHEIGHT, which
 	// gregale_desktop scales its screenshots and points from
 	// (ADR-20261124075005 amendment 17).
@@ -812,7 +866,8 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 		CaptureReads: int(row.CaptureReads), PDFs: int(row.Pdfs), Extracts: int(row.Extracts), Record: row.Record, Desktop: row.Desktop, MaxActions: int(row.MaxActions),
 		DesktopResolution: row.DesktopResolution, LastShot: row.LastShot, LastShotScaleFrom: row.LastShotScaleFrom,
 		KeptShotSeq: int(row.KeptShotSeq), KeptShotScaleFrom: row.KeptShotScaleFrom,
-		LastShotSeq: int(row.LastShotSeq), Browser: row.Browser, Exec: api.IsSandboxExecActionKind(row.FirstKind)}, nil
+		LastShotSeq: int(row.LastShotSeq), Browser: row.Browser, Exec: api.IsSandboxExecActionKind(row.FirstKind),
+		RunOpened: row.RunOpened}, nil
 }
 
 // SandboxActionEnd is an ended action whose result apid has not yet

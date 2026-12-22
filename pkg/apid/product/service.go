@@ -72,6 +72,12 @@ type Service struct {
 	// DocumentInvoice reads a scoped statement's export by account and
 	// document, nil before one starts.
 	DocumentInvoice func(context.Context, string, string) (*api.StatementInvoiceExportResponse, error)
+	// ExportCreditNote and CreditNoteExport issue and read a credit note's
+	// Stripe credit note; DocumentCreditNote reads it for the document list
+	// and the handoff guard, nil before one starts (ADR-20261215162338).
+	ExportCreditNote   func(context.Context, state.Account, state.ProductBillingScope, string) (api.ProductCreditNoteExport, bool, *api.Problem)
+	CreditNoteExport   func(context.Context, state.Account, state.ProductBillingScope, string) (api.ProductCreditNoteExport, *api.Problem)
+	DocumentCreditNote func(context.Context, string, string) (*api.ProductCreditNoteExport, error)
 	// Now pins the overdue recomputation clock in tests.
 	Now func() time.Time
 	// signIns limits failed portal sign-ins per product and email.
@@ -84,6 +90,9 @@ type Service struct {
 	// PlanPricingEnabled reads the product_control_plan_pricing_enabled
 	// release gate (ADR-20261021154511); nil is off.
 	PlanPricingEnabled func() bool
+	// UsagePricingEnabled reads the product_control_usage_pricing_enabled
+	// release gate (ADR-20261216100339 amendment 1); nil is off.
+	UsagePricingEnabled func() bool
 	// SignupEnabled reads the product_control_signup_enabled switch
 	// (ADR-20261022100735); nil is off.
 	SignupEnabled func() bool
@@ -102,7 +111,16 @@ type Service struct {
 // them (ADR-20261021154511).
 var errPlanPricingUnavailable = fmt.Errorf("%w: plan pricing is not enabled", state.ErrConflict)
 
+// errUsagePricingUnavailable refuses a catalog with a usage-priced feature
+// until its own release gate is on: a previous apid release would neither
+// reserve nor bill units, and the plan pricing gate may already be on
+// (ADR-20261216100339 amendment 1).
+var errUsagePricingUnavailable = fmt.Errorf("%w: usage pricing is not enabled", state.ErrConflict)
+
 func (s *Service) checkPlanPricing(spec api.ProductCatalogSpec) error {
+	if productcontrol.UsesUsagePricing(spec) && (s.UsagePricingEnabled == nil || !s.UsagePricingEnabled()) {
+		return errUsagePricingUnavailable
+	}
 	if productcontrol.UsesPlanPricing(spec) && (s.PlanPricingEnabled == nil || !s.PlanPricingEnabled()) {
 		return errPlanPricingUnavailable
 	}
@@ -347,10 +365,23 @@ func customerViewWithHistory(parent context.Context, store state.ProductControlS
 	return view, nil
 }
 
+// customerUnitsLeft shows a usage-priced grant's units left this month
+// (ADR-20261216100339).
+func customerUnitsLeft(view *api.ProductPortal, name string, grant api.ProductFeatureGrant, usage api.ProductUsage) {
+	if grant.MonthlyUnits == 0 {
+		return
+	}
+	if view.RemainingUnits == nil {
+		view.RemainingUnits, view.IncludedUnitsRemaining = map[string]int64{}, map[string]int64{}
+	}
+	view.RemainingUnits[name] = max(0, grant.MonthlyUnits-usage.UnitsInUse[name])
+	view.IncludedUnitsRemaining[name] = max(0, grant.IncludedUnits-usage.IncludedUnitsUsed[name])
+}
+
 func populateCustomerView(ctx context.Context, store state.ProductControlStore, view *api.ProductPortal, permissions api.ProductPermissions, period string, observed time.Time, history bool) error {
 	var err error
 	var usage *api.ProductUsage
-	starts, paid := map[string]int64{}, map[string]int64{}
+	starts, paid, includedUnits := map[string]int64{}, map[string]int64{}, map[string]int64{}
 	if permissions.ViewWork && history {
 		view.Operations, err = productHistory(ctx, store, view.AccountID, view.AppID, view.Customer.TenantID, view.Catalog)
 		if err != nil {
@@ -373,8 +404,10 @@ func populateCustomerView(ctx context.Context, store state.ProductControlStore, 
 		for feature, n := range value.TrialStarts {
 			paid[feature] -= n
 		}
+		includedUnits = value.IncludedUnitsUsed
 		for name, grant := range view.Catalog.Spec.Plans[view.Customer.Plan].Features {
 			view.Allowances[name] = max(0, grant.MonthlyStarts-starts[name])
+			customerUnitsLeft(view, name, grant, value)
 			if grant.IncludedStarts > 0 {
 				if view.IncludedRemaining == nil {
 					view.IncludedRemaining = map[string]int64{}
@@ -394,7 +427,7 @@ func populateCustomerView(ctx context.Context, store state.ProductControlStore, 
 			return err
 		}
 		for name := range view.Catalog.Spec.Features {
-			view.Quotes[name] = productcontrol.Quote(view.AccountID, view.AppID, view.Customer.TenantID, name, view.Catalog, view.Customer, period, starts[name]+paid[name], observed)
+			view.Quotes[name] = productcontrol.Quote(view.AccountID, view.AppID, view.Customer.TenantID, name, view.Catalog, view.Customer, period, starts[name]+paid[name], includedUnits[name], observed)
 		}
 	}
 	if period == productcontrol.Period(observed) {
@@ -484,6 +517,9 @@ func respond(w http.ResponseWriter, value any, err error) {
 		api.WriteProblem(w, api.ErrValidation("invalid product catalog, customer assignment or usage selector"))
 	case errors.Is(err, state.ErrProductTrialUnavailable):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeProductTrialUnavailable, "Trial unavailable", "the customer has no running trial; a customer gets one trial per app"))
+	case errors.Is(err, errUsagePricingUnavailable):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeProductUsagePricingUnavailable, "Usage pricing unavailable",
+			"usage-priced features are released by the operator's product_control_usage_pricing_enabled setting; publish the catalog without them"))
 	case errors.Is(err, errPlanPricingUnavailable):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeProductPlanPricingUnavailable, "Plan pricing unavailable",
 			"plan fees and included starts are released by the operator's product_control_plan_pricing_enabled setting; publish the catalog without them"))

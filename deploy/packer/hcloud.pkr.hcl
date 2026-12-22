@@ -62,10 +62,10 @@ source "hcloud" "compute" {
 // ---------------------------------------------------------------------------
 // Build phase — provisioners run in this order:
 //
-//   1. install-go.sh       — Go 1.26.11 (matches CI go.mod pin)
+//   1. install-go.sh       — Go 1.26.12 (matches CI go.mod pin)
 //   2. compile-daemons.sh  — Go daemons + gregale + gregalectl
 //   3. compile-runners.sh  — 6 function-runners (linux/amd64)
-//   4. prebuild-kernel.sh  — vmlinux-6.18.54 + sha256 pin
+//   4. prebuild-kernel.sh  — vmlinux-6.18.69 + sha256 pin
 //   5. bake-fc.sh          — firecracker-v1.17.0 + jailer + sha256
 //   6. build-base.sh       — runs the explicit image-seed inventory through
 //                            deploy/ansible/bootstrap.yml
@@ -79,7 +79,7 @@ build {
 
   provisioner "shell" {
     script          = "scripts/install-go.sh"
-    environment_vars = ["GO_VERSION=1.26.11"]
+    environment_vars = ["GO_VERSION=1.26.12"]
   }
 
   provisioner "shell" {

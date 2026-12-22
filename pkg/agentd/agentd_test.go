@@ -92,8 +92,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261117075028100_sandbox_sessions_browser.sql", "20261117075028200_sandbox_tasks.sql",
 		"20261117075028300_sandbox_actions.sql", "20261117084816832_sandbox_action_screenshots.sql",
 		"20261117164722100_sandbox_egress_policies.sql", "20261117164722200_sandbox_session_domains.sql",
-		"20261119101645200_sandbox_sessions_placed_node.sql", "20261119171603970_agent_run_approvals.sql",
-		"20261120021243382_agent_run_approval_deadline_credit.sql"} {
+		"20261119101645200_sandbox_sessions_placed_node.sql", "20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
+		"20261120021243382_agent_run_approval_deadline_credit.sql",
+		"20261222084955100_agent_run_taint.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -174,7 +175,27 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261211201414: drag and check (kind CHECK v14).
 		"20261213211424100_sandbox_browser_form_actions.sql", "20261213211424200_sandbox_browser_form_actions_validate.sql",
 		// ADR-20261214102716: browser request rules (kind CHECK v15).
-		"20261215162504100_sandbox_browser_request_rules.sql", "20261215162504200_sandbox_browser_request_rules_validate.sql"} {
+		"20261215162504100_sandbox_browser_request_rules.sql", "20261215162504200_sandbox_browser_request_rules_validate.sql",
+		// ADR-20261213183141: the run token creating a session.
+		"20261216064421100_agent_runaway_guardrails.sql",
+		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
+		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
+		// ADR-20261213134629 §7: whether a session VM has IPv6 egress.
+		"20261219140324100_sandbox_network_ipv6.sql",
+		// ADR-20261206154100: session claims share dispatch turns with workflow stages.
+		"20261219195938030_sandbox_job_waiters.sql",
+		"20261219195938040_sandbox_workflow_stages.sql",
+		"20261219195938110_sandbox_pipeline_capacity.sql",
+		"20261220145917100_sandbox_static_egress.sql",
+		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
+		"20261221110913100_agent_run_sandbox_task_calls.sql",
+		// Amendment 4, rollout step 5: the sessions a run opens.
+		"20261221110913200_agent_run_sandbox_sessions.sql",
+		// ADR-20261218142233: sandbox tools; disk-only checkpoint boots.
+		"20261221232534100_sandbox_tools.sql",
+		// ADR-20261128180713 §4: a session's agents may type into payment frames.
+		"20261222073826100_sandbox_browser_payment_frames.sql",
+	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

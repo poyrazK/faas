@@ -4,6 +4,7 @@ UpdateAccountReleaseWebhookRequestEventFilterItem = Literal[
     "agent.approval.approved",
     "agent.approval.denied",
     "agent.approval.requested",
+    "agent.connection.paused",
     "deployment.failed",
     "deployment.live",
     "environment.gitops.changed",
@@ -16,9 +17,13 @@ UpdateAccountReleaseWebhookRequestEventFilterItem = Literal[
     "sandbox.ended",
     "sandbox.job.finished",
     "sandbox.paused",
+    "sandbox.pipeline.budget_exceeded",
+    "sandbox.pipeline.finished",
+    "sandbox.pipeline.superseded",
     "sandbox.ready",
     "sandbox.recording.finished",
     "sandbox.resumed",
+    "sandbox.stage.retry_scheduled",
 ]
 
 UPDATE_ACCOUNT_RELEASE_WEBHOOK_REQUEST_EVENT_FILTER_ITEM_VALUES: set[
@@ -27,6 +32,7 @@ UPDATE_ACCOUNT_RELEASE_WEBHOOK_REQUEST_EVENT_FILTER_ITEM_VALUES: set[
     "agent.approval.approved",
     "agent.approval.denied",
     "agent.approval.requested",
+    "agent.connection.paused",
     "deployment.failed",
     "deployment.live",
     "environment.gitops.changed",
@@ -39,9 +45,13 @@ UPDATE_ACCOUNT_RELEASE_WEBHOOK_REQUEST_EVENT_FILTER_ITEM_VALUES: set[
     "sandbox.ended",
     "sandbox.job.finished",
     "sandbox.paused",
+    "sandbox.pipeline.budget_exceeded",
+    "sandbox.pipeline.finished",
+    "sandbox.pipeline.superseded",
     "sandbox.ready",
     "sandbox.recording.finished",
     "sandbox.resumed",
+    "sandbox.stage.retry_scheduled",
 }
 
 

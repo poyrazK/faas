@@ -135,7 +135,7 @@ func (s *server) listSecrets(w http.ResponseWriter, r *http.Request, acct state.
 			api.WriteProblem(w, api.ErrCapacity("could not list secret runtime status"))
 			return
 		}
-		writeSecretListAll(w, rows, limits.SecretCountMax, observations)
+		writeSecretListAll(w, rows, limits.SecretCountMax, observations, s.secretSyncedKeysByScope(r.Context(), app, rows))
 		return
 	}
 	s.listSecretsInScope(w, r, acct, app, scope, limits)
@@ -159,6 +159,7 @@ func (s *server) listSecretsInScope(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.ErrCapacity("could not list secret runtime status"))
 		return
 	}
+	synced := s.secretSyncedKeys(r.Context(), app, scope)
 	out := make([]api.AppSecretResponse, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, api.AppSecretResponse{
@@ -181,6 +182,7 @@ func (s *server) listSecretsInScope(w http.ResponseWriter, r *http.Request, acct
 			LastRuntimeReloadInstanceID:  row.LastRuntimeReloadInstanceID,
 			RuntimeReloadObservations:    observations[secretObservationKey{Scope: row.Scope, Key: row.Key}],
 			RuntimeReloadTargetsComplete: true,
+			SyncedBy:                     synced[row.Key],
 		})
 	}
 	totalCount, err := s.store.CountAppSecrets(r.Context(), acct.ID, app.ID)
@@ -204,7 +206,7 @@ func (s *server) listSecretsInScope(w http.ResponseWriter, r *http.Request, acct
 // Mirror of writeEnvListAll (handlers_env.go:209) — the env route
 // already uses this discriminated-union shape (ADR-090 PR-B), and
 // secrets deliberately re-use the same rendering rule for symmetry.
-func writeSecretListAll(w http.ResponseWriter, rows []state.AppSecret, quota int, observations map[secretObservationKey][]api.SecretRuntimeReloadObservation) {
+func writeSecretListAll(w http.ResponseWriter, rows []state.AppSecret, quota int, observations map[secretObservationKey][]api.SecretRuntimeReloadObservation, synced map[string]map[string]string) {
 	bucket := map[string][]api.ScopedAppSecretResponse{}
 	for _, r := range rows {
 		bucket[r.Scope] = append(bucket[r.Scope], api.ScopedAppSecretResponse{
@@ -227,6 +229,7 @@ func writeSecretListAll(w http.ResponseWriter, rows []state.AppSecret, quota int
 			LastRuntimeReloadInstanceID:  r.LastRuntimeReloadInstanceID,
 			RuntimeReloadObservations:    observations[secretObservationKey{Scope: r.Scope, Key: r.Key}],
 			RuntimeReloadTargetsComplete: true,
+			SyncedBy:                     synced[r.Scope][r.Key],
 		})
 	}
 	for scope := range bucket {
@@ -360,6 +363,9 @@ func (s *server) setAppSecret(r *http.Request, acct state.Account, app state.App
 	// depth — if a future refactor drops one of the two, the other still
 	// protects.
 	if prob := req.Validate(limits.SecretValueMaxBytes); prob != nil {
+		return nil, prob
+	}
+	if prob := s.secretSyncedKeyProblem(ctx, app, scope, key); prob != nil {
 		return nil, prob
 	}
 	if prob := s.checkSecretQuota(ctx, acct, app, scope, key, limits); prob != nil {
@@ -561,6 +567,9 @@ func (s *server) deleteSecret(w http.ResponseWriter, r *http.Request, acct state
 		return
 	}
 	scope, _, prob := s.appScopeFromQuery(r, app, false /* allowAll */)
+	if prob == nil {
+		prob = s.secretSyncedKeyProblem(r.Context(), app, scope, key)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return

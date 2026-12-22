@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"syscall"
 
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
@@ -50,7 +51,7 @@ func (s *sandboxServer) openArea(req sandboxproto.Request) (*os.Root, string, er
 			_ = root.Close()
 			return nil, "", sandboxError(sandboxproto.CodeOutsideWorkspace, "path %q is reserved for template state", req.Path)
 		}
-		if err := refuseArchiveSymlinks(root, rel); err != nil {
+		if err := refuseWorkspaceSymlinks(root, rel, "archive"); err != nil {
 			_ = root.Close()
 			return nil, "", err
 		}
@@ -117,8 +118,8 @@ func (s *sandboxServer) fileOp(req sandboxproto.Request, call *sandboxproto.Call
 	}
 	defer func() { _ = root.Close() }()
 	switch req.Op {
-	case sandboxproto.OpFileRead:
-		return s.fileRead(root, rel, req.MaxBytes, call)
+	case sandboxproto.OpFileRead, sandboxproto.OpFileRange:
+		return s.fileRead(root, rel, req, call)
 	case sandboxproto.OpFileWrite:
 		return s.fileWrite(root, rel, req, call)
 	case sandboxproto.OpFileList:
@@ -146,9 +147,10 @@ func (s *sandboxServer) fileOp(req sandboxproto.Request, call *sandboxproto.Call
 	return nil, sandboxError(sandboxproto.CodeUnsupported, "%s is not a files operation", req.Op)
 }
 
-// fileRead streams a regular file's contents, at most maxBytes when set.
-func (s *sandboxServer) fileRead(root *os.Root, rel string, maxBytes int64, call *sandboxproto.Call) (any, error) {
-	f, err := root.Open(rel)
+// fileRead opens once so metadata and bytes refer to the same file even
+// during rotation. O_NONBLOCK lets us reject a FIFO without waiting on it.
+func (s *sandboxServer) fileRead(root *os.Root, rel string, req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fileError(rel, err)
 	}
@@ -163,6 +165,10 @@ func (s *sandboxServer) fileRead(root *os.Root, rel string, maxBytes int64, call
 	if !info.Mode().IsRegular() {
 		return nil, sandboxError(sandboxproto.CodeUnsupported, "%s is not a regular file", rel)
 	}
+	if req.Op == sandboxproto.OpFileRange {
+		return readFileRange(f, info.Size(), req)
+	}
+	maxBytes := req.MaxBytes
 	var r io.Reader = f
 	if maxBytes > 0 {
 		r = io.LimitReader(f, maxBytes)
@@ -172,6 +178,26 @@ func (s *sandboxServer) fileRead(root *os.Root, rel string, maxBytes int64, call
 		return nil, err
 	}
 	return sandboxproto.TransferResult{Bytes: n, Truncated: maxBytes > 0 && info.Size() > n}, nil
+}
+
+// readFileRange reads only the selected bytes. Appends after Stat are left
+// for the next call. A concurrent truncation must not silently skip bytes.
+func readFileRange(f *os.File, size int64, req sandboxproto.Request) (sandboxproto.FileRange, error) {
+	start := req.Offset
+	if req.Tail {
+		start = max(0, size-req.MaxBytes)
+	}
+	if start > size {
+		return sandboxproto.FileRange{}, sandboxError(sandboxproto.CodeInvalidRequest, "offset exceeds the current file size of %d bytes", size)
+	}
+	data := make([]byte, min(req.MaxBytes, size-start))
+	if _, err := f.ReadAt(data, start); err != nil {
+		if errors.Is(err, io.EOF) {
+			return sandboxproto.FileRange{}, sandboxError(sandboxproto.CodeInvalidRequest, "file shrank during the read; check the offset and retry")
+		}
+		return sandboxproto.FileRange{}, fileError(req.Path, err)
+	}
+	return sandboxproto.FileRange{Offset: start, NextOffset: start + int64(len(data)), Size: size, Data: data}, nil
 }
 
 // fileWrite replaces a file with the uploaded contents. With parents, the

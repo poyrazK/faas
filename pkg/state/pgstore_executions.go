@@ -139,10 +139,12 @@ func executionFromSQL(row sqlc.Execution) Execution {
 			CPUTimeMS:    row.CpuTimeMs,
 			PeakMemoryMB: int(row.PeakMemoryMb),
 		},
-		StartedAt:  timestamptzToTimePtr(row.StartedAt),
-		FinishedAt: timestamptzToTimePtr(row.FinishedAt),
-		CreatedAt:  timestamptzToTime(row.CreatedAt),
-		UpdatedAt:  timestamptzToTime(row.UpdatedAt),
+		StartedAt:       timestamptzToTimePtr(row.StartedAt),
+		StartPath:       api.ExecutionStartPath(row.StartPath.String),
+		FinishedAt:      timestamptzToTimePtr(row.FinishedAt),
+		OutputExpiredAt: timestamptzToTimePtr(row.OutputExpiredAt),
+		CreatedAt:       timestamptzToTime(row.CreatedAt),
+		UpdatedAt:       timestamptzToTime(row.UpdatedAt),
 	}
 }
 
@@ -718,11 +720,16 @@ func (s *PgStore) claimExecution(ctx context.Context, accountID, owner string, c
 }
 
 func (s *PgStore) MarkExecutionRunning(ctx context.Context, executionID, leaseToken string, startedAt time.Time) (Execution, error) {
-	if executionID == "" || leaseToken == "" || startedAt.IsZero() {
+	return s.MarkExecutionRunningVia(ctx, executionID, leaseToken, "", startedAt)
+}
+
+func (s *PgStore) MarkExecutionRunningVia(ctx context.Context, executionID, leaseToken string, startPath api.ExecutionStartPath, startedAt time.Time) (Execution, error) {
+	if executionID == "" || leaseToken == "" || startedAt.IsZero() || (startPath != "" && !startPath.Valid()) {
 		return Execution{}, ErrExecutionInvalid
 	}
 	row, err := sqlc.New().ExecutionMarkRunning(ctx, s.pool, sqlc.ExecutionMarkRunningParams{
 		ExecutionID: mustPgUUID(executionID), LeaseToken: mustPgUUID(leaseToken), StartedAt: executionTime(startedAt),
+		StartPath: pgtype.Text{String: string(startPath), Valid: startPath != ""},
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Execution{}, ErrExecutionLeaseLost
@@ -787,6 +794,7 @@ func (s *PgStore) CompleteExecution(ctx context.Context, params CompleteExecutio
 		return Execution{}, fmt.Errorf("%w: execution cannot succeed after its deadline", ErrExecutionInvalidTerminal)
 	}
 
+	params.Usage.WallTimeMS = interruptedExecutionWallMS(executionFromSQL(locked), params.Status, params.Usage.WallTimeMS, params.FinishedAt)
 	if err := completeExecutionFilesTx(ctx, tx, executionFromSQL(locked), params); err != nil {
 		return Execution{}, err
 	}

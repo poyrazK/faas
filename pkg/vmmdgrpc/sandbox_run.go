@@ -80,7 +80,12 @@ type sandboxActivity struct {
 	// brokerLive then says whether the VM holds brokered credentials, which
 	// a reattach reports in place of its start's (ADR-20261210094342 §3).
 	networkUpdated atomic.Bool
-	brokerLive     atomic.Bool
+	// compressPassesLeft is above zero for a session frozen below the
+	// reclaim watermark: paused, its memory neither squeezed nor compressed.
+	// It counts the compression passes the session may still get once the
+	// node is above the watermark.
+	compressPassesLeft atomic.Int32
+	brokerLive         atomic.Bool
 
 	mu       sync.Mutex
 	inFlight int
@@ -89,7 +94,14 @@ type sandboxActivity struct {
 	// the session's activity.
 	holds     int
 	lastEnded time.Time
-	dirty     bool
+	// diskKick asks the stats sampler for a disk reading as the last call
+	// in flight ends, carrying the release of the quiet-pause fence end
+	// raised, so the idle ladder cannot pause the VM before the read
+	// (ADR-20261214155209 amendment 2). quietFence raises that fence; it is
+	// nil until the sampler starts.
+	diskKick   chan func()
+	quietFence func() (release func(), ok bool)
+	dirty      bool
 	// pausing refuses new calls while a pause captures the VM
 	// (ADR-20261122132055 §2).
 	pausing bool
@@ -198,7 +210,7 @@ func (s *Server) forgetSandboxActivity(instance string, owner *sandboxActivityOw
 
 func newSandboxActivity(sandboxID string, plan api.Plan) *sandboxActivity {
 	return &sandboxActivity{sandboxID: sandboxID, plan: plan, thawed: make(chan struct{}, 1), actionLock: make(chan struct{}, 1),
-		outbox: make(chan *vmmdpb.RunSandboxEvent), done: make(chan struct{}), handoff: make(chan struct{})}
+		diskKick: make(chan func(), 1), outbox: make(chan *vmmdpb.RunSandboxEvent), done: make(chan struct{}), handoff: make(chan struct{})}
 }
 
 // lockActions waits for the session's action lock until ctx ends: a save
@@ -272,7 +284,49 @@ func (a *sandboxActivity) end(now time.Time) {
 	a.mu.Lock()
 	a.inFlight--
 	a.lastEnded, a.dirty = now, true
+	quiet, fence := a.inFlight == 0, a.quietFence
 	a.mu.Unlock()
+	if quiet {
+		a.kickDisk(fence)
+	}
+}
+
+// kickDisk asks the sampler for a disk reading under a quiet-pause fence
+// raised now, while the call's own activity still holds the VM awake. A
+// kick already pending keeps its own fence; a session that ended reads
+// nothing.
+func (a *sandboxActivity) kickDisk(fence func() (func(), bool)) {
+	select {
+	case <-a.done:
+		return
+	default:
+	}
+	release := func() {}
+	if fence != nil {
+		if r, ok := fence(); ok {
+			release = r
+		}
+	}
+	select {
+	case a.diskKick <- release:
+	default:
+		release()
+	}
+}
+
+// setQuietFence installs how end raises the quiet-pause fence.
+func (a *sandboxActivity) setQuietFence(f func() (func(), bool)) {
+	a.mu.Lock()
+	a.quietFence = f
+	a.mu.Unlock()
+}
+
+// lastCallEnded is when the session's last call ended, zero before one has,
+// and whether none is in flight now.
+func (a *sandboxActivity) lastCallEnded() (time.Time, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lastEnded, a.inFlight == 0
 }
 
 // report returns the activity to send when it changed since the last one.
@@ -321,6 +375,10 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	}
 	wake, problem := sandboxStartFromProto(first.GetStart())
 	if problem != nil {
+		opErr = problem
+		return grpcerr.ToStatus(problem)
+	}
+	if problem := s.sandboxDedicatedEgress(stream.Context(), first.GetStart(), &wake); problem != nil {
 		opErr = problem
 		return grpcerr.ToStatus(problem)
 	}
@@ -488,7 +546,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Actions: act.runAction != nil, EgressPolicy: true,
 		EgressProxy: wake.EgressProxyID != "", CredentialBroker: len(wake.CredentialsSealed) > 0, NetworkUpdate: s.networkUpdates(),
-		CredentialsUpdate: s.credentialUpdates(wake.Instance),
+		CredentialsUpdate: s.credentialUpdates(wake.Instance), Ipv6: s.sandboxIPv6(wake.Instance),
 	}}}); err != nil {
 		opErr = err
 		return err
@@ -667,7 +725,12 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				// The close's profile save needs the VM running.
 				ev = &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_FreezeRefused{FreezeRefused: &vmmdpb.RunSandboxFreezeRefused{Reason: "busy"}}}
 			case msg.GetFreeze() != nil:
-				ev = s.freezeSandbox(ctx, instance)
+				var reclaimed bool
+				ev, reclaimed = s.freezeSandbox(ctx, instance)
+				act.compressPassesLeft.Store(0)
+				if ev.GetFrozen() != nil && !reclaimed && s.sandboxFreezeReclaim {
+					act.compressPassesLeft.Store(sandboxDeferredCompressPasses)
+				}
 			case msg.GetPause() != nil:
 				paused, refused, err := s.pauseSandbox(ctx, instance, act, msg.GetPause())
 				if err != nil {
@@ -740,7 +803,19 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		case <-squeezeTick:
 			// Synchronous, so it never races this loop's freeze; a close
 			// saving its profile needs the guest's memory as it is.
-			if closeSaved == nil {
+			if closeSaved == nil && s.sandboxReclaimNow() {
+				// A session frozen while the node had memory to spare was
+				// only paused: compress it now that the node needs the
+				// memory. SqueezeRunning skips a frozen VM.
+				if left := act.compressPassesLeft.Load(); left > 0 {
+					switch s.compressFrozenSandbox(ctx, instance) {
+					case compressDone:
+						act.compressPassesLeft.Store(0)
+					case compressMore:
+						act.compressPassesLeft.Store(left - 1)
+					case compressRetry:
+					}
+				}
 				s.squeezeRunningSandbox(ctx, instance)
 			}
 		case <-usageTick.C:
@@ -790,6 +865,15 @@ func (s *Server) WithSandboxFreezeReclaim(on bool) *Server {
 	return s
 }
 
+// WithSandboxFreezeDropCaches makes a freeze that squeezes and compresses
+// also drop the guest's clean page cache first (ADR-20261205174347 amendment
+// 5). It does nothing on a freeze that only pauses, so with a reclaim
+// watermark set the cache is dropped only while the node is above it.
+func (s *Server) WithSandboxFreezeDropCaches(on bool) *Server {
+	s.sandboxFreezeDropCaches = on
+	return s
+}
+
 // runningSqueezer squeezes a running VM's balloon; *fcvm.Manager implements
 // it.
 type runningSqueezer interface {
@@ -816,17 +900,81 @@ func (s *Server) squeezeRunningSandbox(ctx context.Context, instance string) {
 	}
 }
 
+// frozenCompressor compresses an instance only if it is frozen;
+// *fcvm.Manager implements it.
+type frozenCompressor interface {
+	CompressFrozen(ctx context.Context, instance string) (fcvm.FreezeReport, bool, error)
+}
+
+// sandboxDeferredCompressPasses bounds how many squeeze ticks compress one
+// session that was frozen below the reclaim watermark. A pass stops at the
+// reclaim budget (2 s), and without the squeeze a paused guest keeps its page
+// cache, so one pass left a worked 1 GB session at 64 MB and a 2 GB one at
+// 122 MB against 18 MB (test host, 2026-12-20). The bound keeps a session
+// whose memory does not compress from costing a pass on every tick.
+const sandboxDeferredCompressPasses = 4
+
+type compressOutcome int
+
+const (
+	// compressDone: nothing is left to do for the session.
+	compressDone compressOutcome = iota
+	// compressMore: the pass ran out of budget; another may free more.
+	compressMore
+	// compressRetry: the instance was busy; the pass did not run.
+	compressRetry
+)
+
+// compressFrozenSandbox compresses a session a freeze below the reclaim
+// watermark left only paused. A session that is no longer frozen, or whose
+// compression failed (logged), is done.
+func (s *Server) compressFrozenSandbox(ctx context.Context, instance string) compressOutcome {
+	c, ok := s.vmm.(frozenCompressor)
+	if !ok {
+		return compressDone
+	}
+	outcome, err := compressFrozenOnce(ctx, c, instance)
+	if err != nil {
+		s.log.Warn("sandbox: compress frozen session failed", "instance", instance, "err", err)
+	}
+	return outcome
+}
+
+// compressFrozenOnce runs one compression pass and says what the session
+// needs next. The error is a failed pass, which is not retried.
+func compressFrozenOnce(ctx context.Context, c frozenCompressor, instance string) (compressOutcome, error) {
+	rep, frozen, err := c.CompressFrozen(ctx, instance)
+	switch {
+	case errors.Is(err, fcvm.ErrInstanceBusy):
+		return compressRetry, nil
+	case err != nil:
+		return compressDone, err
+	case frozen && rep.Reclaim >= fcvm.FreezeReclaimBudget:
+		return compressMore, nil
+	}
+	return compressDone, nil
+}
+
+// sandboxFreezeOptions is how an idle session's freeze runs now: a plain
+// pause, or a squeeze and compression while the node is at its reclaim
+// watermark, with the guest's page cache dropped first when that is on.
+func (s *Server) sandboxFreezeOptions() fcvm.FreezeOptions {
+	reclaim := s.sandboxReclaimNow()
+	return fcvm.FreezeOptions{Squeeze: reclaim, Reclaim: reclaim, DropCaches: reclaim && s.sandboxFreezeDropCaches}
+}
+
 // freezeSandbox pauses the idle VM in place. A call in flight refuses the
 // freeze; so does any failure, which leaves the guest running.
-func (s *Server) freezeSandbox(ctx context.Context, instance string) *vmmdpb.RunSandboxEvent {
-	refused := func(reason string) *vmmdpb.RunSandboxEvent {
-		return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_FreezeRefused{FreezeRefused: &vmmdpb.RunSandboxFreezeRefused{Reason: reason}}}
+func (s *Server) freezeSandbox(ctx context.Context, instance string) (ev *vmmdpb.RunSandboxEvent, reclaimed bool) {
+	refused := func(reason string) (*vmmdpb.RunSandboxEvent, bool) {
+		return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_FreezeRefused{FreezeRefused: &vmmdpb.RunSandboxFreezeRefused{Reason: reason}}}, false
 	}
 	f, ok := s.vmm.(freezer)
 	if !ok {
 		return refused("unsupported")
 	}
-	opts := fcvm.FreezeOptions{Squeeze: s.sandboxFreezeReclaim, Reclaim: s.sandboxFreezeReclaim}
+	opts := s.sandboxFreezeOptions()
+	reclaim := opts.Reclaim
 	if _, err := f.Freeze(ctx, instance, opts); err != nil {
 		if errors.Is(err, fcvm.ErrInstanceBusy) {
 			return refused("busy")
@@ -834,7 +982,7 @@ func (s *Server) freezeSandbox(ctx context.Context, instance string) *vmmdpb.Run
 		s.log.Warn("sandbox: freeze failed", "instance", instance, "err", err)
 		return refused("failed")
 	}
-	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Frozen{Frozen: &vmmdpb.RunSandboxFrozen{}}}
+	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Frozen{Frozen: &vmmdpb.RunSandboxFrozen{}}}, reclaim
 }
 
 // sandboxPauser captures a persistent session's VM and destroys it
@@ -1091,6 +1239,13 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		}
 		wake.CaptureBodies = true
 	}
+	if start.GetBrowserPaymentFrames() {
+		// ADR-20261128180713 §4.
+		if !wake.Browser {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_payment_frames goes with a browser session")
+		}
+		wake.PaymentFrames = true
+	}
 	if d := start.GetBrowserDialogs(); d != "" {
 		// ADR-20261206152828 §2: the policy reaches a shell, so it is checked
 		// again here.
@@ -1157,11 +1312,12 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 				return fcvm.SandboxWakeRequest{}, invalid("forked_from must be another session's id")
 			}
 			wake.ForkedFrom = from
+			wake.DiskOnly = start.GetDiskOnly()
 		}
 		return wake, nil
 	}
-	if start.GetForkedFrom() != "" {
-		return fcvm.SandboxWakeRequest{}, invalid("forked_from goes only with a session capture")
+	if start.GetForkedFrom() != "" || start.GetDiskOnly() {
+		return fcvm.SandboxWakeRequest{}, invalid("forked_from and disk_only go only with a session capture")
 	}
 	if snap := start.GetSnapshot(); snap != nil {
 		if !storagekey.IsSandboxSnapshotKey(snap.GetStorageKey(), wake.AccountID, wake.ImageKey != "") ||
@@ -1723,6 +1879,10 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 		return actionDone(a.GetActionId(), "the session is closing")
 	}
 	defer act.unlockActions()
+	if a.GetKind() == api.SandboxExecActionCheckpoint {
+		// Persist performs its own activity, thaw and readiness checks.
+		return s.checkpointAction(ctx, wake, a.GetActionId())
+	}
 	if !act.tryBegin() {
 		return actionDone(a.GetActionId(), "the session is pausing")
 	}

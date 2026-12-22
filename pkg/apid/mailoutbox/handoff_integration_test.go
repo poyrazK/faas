@@ -11,15 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/migrations"
-	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/billing"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/internalmail"
@@ -61,17 +60,18 @@ CREATE TABLE scenario_test_action_policies(app_id uuid PRIMARY KEY REFERENCES ap
 		t.Fatal(err)
 	}
 	addOrgBillingPolicyFixture(t, pool)
-	// maild's tables come from the internal mail migrations and the customer
-	// email ones that extend them (ADR-20261209094951), in version order.
-	var names []string
-	for _, pattern := range []string{"*_internal_mail_*.sql", "*_customer_email_*.sql"} {
-		matched, err := fs.Glob(migrations.FS, pattern)
-		if err != nil {
-			t.Fatal(err)
-		}
-		names = append(names, matched...)
+	names, err := fs.Glob(migrations.FS, "*_internal_mail_*.sql")
+	if err != nil {
+		t.Fatal(err)
 	}
-	slices.Sort(names)
+	// Customer email (ADR-20261209094951) widened maild's own tables, and
+	// maild's admission reads and writes the columns these add. The events
+	// migration is left out: it publishes to the platform event bus, which
+	// this fixture has no tables for, and admission never touches it.
+	names = append(names,
+		"20261212092422100_customer_email_pools.sql",
+		"20261212092422200_customer_email_standing.sql",
+		"20261212092422500_customer_email_sender_app.sql")
 	for _, name := range names {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -90,7 +90,7 @@ CREATE TABLE scenario_test_action_policies(app_id uuid PRIMARY KEY REFERENCES ap
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := agekey.GenerateClassicIdentity()
+	identity, err := age.GenerateX25519Identity()
 	if err != nil {
 		t.Fatal(err)
 	}

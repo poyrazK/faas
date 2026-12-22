@@ -82,7 +82,7 @@ func TestManagedBackupUsesLocalGatewayWithOriginalSignature(t *testing.T) {
 			if err := svc.SetBackupGatewayAddress(gateway.Listener.Addr().String()); err != nil {
 				t.Fatal(err)
 			}
-			response, err := svc.sendBackupObjectRequest(t.Context(), signed, sign.SizeBytes, body)
+			response, err := svc.sendSignedObjectRequest(t.Context(), signed, sign.SizeBytes, body)
 			if err != nil {
 				t.Fatal(err)
 			}

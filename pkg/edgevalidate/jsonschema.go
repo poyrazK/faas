@@ -88,7 +88,7 @@ func Compile(schema []byte, rejectUnknownFields bool) (*CompiledSchema, error) {
 	if err != nil {
 		return nil, errors.Join(ErrSchemaInvalid, err)
 	}
-	if err := checkNumberWork(doc, MaxSchemaBytes); err != nil {
+	if err := CheckNumberWork(doc, MaxSchemaBytes); err != nil {
 		return nil, errors.Join(ErrSchemaInvalid, err)
 	}
 	if err := checkInlineSchema(doc); err != nil {
@@ -365,7 +365,7 @@ func (c *CompiledSchema) Validate(body []byte) (*FieldError, error) {
 	if fe := duplicateKeyProblem(body); fe != nil {
 		return fe, nil
 	}
-	if err := checkNumberWork(v, MaxNumberWorkBytes); err != nil {
+	if err := CheckNumberWork(v, MaxNumberWorkBytes); err != nil {
 		// Numeric bounds follow the rule's block/observe/warn handling through
 		// FieldError, just like other client-side schema mismatches.
 		return &FieldError{Field: "", Expected: "number", Got: err.Error()}, nil //nolint:nilerr

@@ -51,6 +51,8 @@ var accountKinds = []string{
 	state.AccountSealedRealtimeAuthPrevious,
 	state.AccountSealedRealtimePushDevice,
 	state.AccountSealedRealtimePushProvider,
+	state.AccountSealedSecretSyncToken,
+	state.AccountSealedSecretSyncWebhook,
 }
 
 // MigrateAccount re-seals every account TOTP secret, inbound webhook
@@ -149,6 +151,16 @@ func resealAccountValue(v state.AccountSealedValue, domain *agekey.Identity, leg
 		return resealBlob(v.Sealed, api.RealtimePushDeviceNamespacePrefix+v.ID, api.RealtimePushTargetSealMaxBytes, domain, legacy)
 	case state.AccountSealedRealtimePushProvider:
 		return resealBlob(v.Sealed, api.RealtimePushProviderNamespacePrefix+v.ID, api.RealtimePushConfigSealMaxBytes, domain, legacy)
+	case state.AccountSealedSecretSyncToken, state.AccountSealedSecretSyncWebhook:
+		// The ID is "<sync id>/<account id>"; the namespace binds the owner.
+		_, account, ok := strings.Cut(v.ID, "/")
+		if !ok {
+			return nil, resealFailed, nil
+		}
+		if v.Kind == state.AccountSealedSecretSyncWebhook {
+			return resealBlob(v.Sealed, api.SecretSyncWebhookSecretNamespacePrefix+account, api.SecretSyncWebhookSecretMaxBytes, domain, legacy)
+		}
+		return resealBlob(v.Sealed, api.SecretSyncTokenNamespacePrefix+account, api.SecretSyncTokenMaxBytes, domain, legacy)
 	}
 	return nil, resealFailed, fmt.Errorf("unknown account value kind %q", v.Kind)
 }

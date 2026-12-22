@@ -1,9 +1,11 @@
 from typing import Literal
 
-OutboundAIRouteCanaryReasonType0 = Literal["error_rate", "latency"]
+OutboundAIRouteCanaryReasonType0 = Literal["cost_per_call", "error_rate", "flagged_rate", "latency"]
 
 OUTBOUND_AI_ROUTE_CANARY_REASON_TYPE_0_VALUES: set[OutboundAIRouteCanaryReasonType0] = {
+    "cost_per_call",
     "error_rate",
+    "flagged_rate",
     "latency",
 }
 

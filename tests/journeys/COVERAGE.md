@@ -34,6 +34,23 @@ token acting as its key, narrowed to its run scopes, with its run named in
 activity, are unit-tested in `pkg/oidc`, `pkg/state` and
 `pkg/auth/middleware`), and `mcp connect --ci`, which needs `gh`.
 
+Agent run tools (internal `agents` capability, ADR-20261027090016) have
+`TestAgentRunTools` (full tier; skips while `agents` is hidden for the account
+or `gregale_browse` is switched off for agent runs). A run of the `codex`
+preset makes scripted tool calls, so no model is used:
+`allow_within_budget` (the allowed tool is the only one listed and reads the
+probe page; the call past `budgets.tool_calls` is refused),
+`denied_tool_refused`, `approve_then_deny` (each call waits with reason
+`policy`; the approved one runs, the denied one is refused, a decision is
+final), `taint_holds_next_call` (after reading a page, the next call to a
+`sensitive` tool waits with reason `taint`), `taint_mode_deny_refuses` (a run
+started with `input_untrusted` is refused, not asked) and
+`cancel_closes_approval`. Not covered: a model choosing the calls through a
+preset's own command; `gregale_browser`, `gregale_sandbox`, `gregale_desktop`,
+`web_fetch` and `web_search`; the `agent_run.approval_requested` webhook;
+approval expiry and deadline credit; a run on a GitHub issue; the presets'
+default policy.
+
 Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),
 `preflight` (capability and developer-slot checks; fails when the account has
@@ -43,6 +60,34 @@ scenario tests turned off), `passing_run` (a warm real-VM run of the probe repor
 `sessions_removed` (no developer session left). Not covered: cold and
 restored profiles, services, chaos, managed PostgreSQL and buckets, suites
 and the contained rehearsal features.
+
+Secret sync (ADR-20261218082208, preview behind `secret-sync`) has
+`TestSecretSync` (full tier; skips without a Doppler test config and its two
+service tokens): `wide_token_refused`, `other_config_refused`,
+`dry_run_writes_nothing`, `create`, `values_delivered`,
+`reads_name_source_and_hide_secrets`, `hand_edits_refused`
+(`secret_key_synced`), `manual_run_applies_change`, `forged_webhook_refused`,
+`webhook_applies_change` (before the next scheduled run),
+`rotated_webhook_secret_replaces_old`, `scheduled_run_applies_change`,
+`key_removed_at_source_goes`, `detached_key_is_ordinary`,
+`removing_every_key_is_held` (and clears when the key returns) and
+`delete_keeps_values`. `TestSecretSyncOnePassword` (skips without a 1Password
+item and service account token) covers `dry_run`, `create`,
+`group_names_source`, `no_webhook` and `delete_keeps_values` on a secret
+group. Not covered: a webhook sent by Doppler itself (the journey signs the
+call), project environment targets, organization syncs, `--adopt`,
+`--confirm-removals`, `set-token` and the 24-hour failure email; unit and
+store tests cover them.
+
+The customer health score (ADR-20261220191127, internal behind
+`customer-health`) has `TestCustomerHealth` (full tier; skips while
+`customer-360` or `customer-health` is hidden): `customer_exists` (a stable
+`e2e-customer-health` tenant), `overview_carries_health_score` (score 0..100,
+band, reasons, trend), `ranking_sorts_by_health` (`api tenant ranking list
+--sort health`: lowest first, unscored last), `tenant_token`
+(`platform_tenant:health:read`), `customer_reads_own_score` (no margin, no
+trend) and `other_scope_is_refused`. The hourly pass and its events are not
+driven by the journey; unit and store tests cover them.
 
 Customer 360 (ADR-20261209093623, internal behind `customer-360`) has
 `TestCustomer360` (full tier; skips while `customer-360`, `issues` or
@@ -72,7 +117,59 @@ hidden; `ai` part and AI cost in the estimate) and
 plus 20%, half up). Not covered: SDK header forwarding from a signed-in
 request, `gregale.ai` limit events, held-limit refusals and invoices.
 
-Gregale Flags (inventory row 154, internal behind `customer_flags`) has
+AI model comparisons (ADR 20261217151500, dark behind
+`ai_gateway_model_comparisons`) have `TestAIModelComparisons` (full tier; the
+run's shared probe as both targets and the judge, answering every judged pair
+a tie): `comparisons_enabled` (the route list's `comparison_enabled`),
+`create_integrations` (API: two priced OpenAI integrations on the probe,
+throwaway keys), `create_route` (`ai routes create --format openai`, two
+targets), `preview_quote` (`ai routes compare`: an estimate, nothing
+queued), `changed_quote_refused` (`--approve` with a quote of another request
+is a conflict), `approve_comparison` (`--approve --no-wait`, pending),
+`comparison_passes` (`ai routes compare <route> show`: two cases scored, no
+losses, spend reported), `canary_from_comparison` (`ai routes canary
+--comparison`: a 5% canary from the passing comparison),
+`comparison_used_once` (a conflict while that canary runs) and `stop_canary`.
+Not covered: captures from an app, JSON assertions, failing verdicts, cost
+and flagged-rate canary rollback.
+
+The same ADR's three app-level surfaces each have a full-tier journey on an
+app of their own with AI integrations on the shared probe, driven with
+`gregale ai studies`, `ai dev` and `ai task-canaries` (the integrations,
+bindings and prompt cleanup stay on the API). `TestAITaskStudies` (dark behind
+`ai_gateway_task_outcomes`): `deploy_app`, `task_studies_enabled`,
+`create_routes` (two routes, each over one integration bound to the app, and
+an AI access token), `create_study`, `unbound_route_refused` (`validation_failed` for a route
+the app is not bound to), `start_tasks` (until each arm has one),
+`replayed_start_keeps_assignment`, `call_with_task_trace` (the task's call on
+its assigned route through the public host, naming the study's trace),
+`report_outcomes` (one completed, one failed; the same event twice is
+accepted), `second_outcome_refused` (a conflict) and
+`report_shows_outcomes_and_spend` (each arm's task, call and settled spend).
+`TestAIDevelopmentCredentials` (dark behind
+`ai_gateway_dev_credentials_and_ci`): `deploy_app`, `development_enabled`,
+`issue_credential` (one model, development, USD 0.05, one hour),
+`call_with_credential` (public host), `other_environment_refused` and
+`other_model_refused` (403 `outbound_ai_development_scope`),
+`overview_counts_the_call`, `suite_verifies_only_its_digest` (`ai dev approve`
+and `check` on a fixture file; a conflict for an edited file or a
+replacement, `outbound_ai_development_restricted` for an unapproved version),
+`revoke_credential` and `revoked_credential_refused` (401).
+`TestAITaskCanaries` (dark behind `ai_gateway_task_canaries`, with
+`ai_gateway_agent_rehearsals` off): `deploy_app`, `task_canaries_enabled`,
+`create_routes_and_prompt` (a managed prompt on the control route),
+`launch_canary`, `second_canary_on_prompt_refused` (a conflict), `app_enrolls_tasks`
+(the app, through the helper at `GREGALE_OUTBOUND_URL`, until each measured
+arm has one), `app_calls_through_canary`, `app_reports_outcomes`,
+`review_shows_both_arms`, `promotion_without_evidence_refused` (`promote
+--revision`, a conflict),
+`stop_canary` and `stopped_canary_serves_normal_traffic`. Not covered: the
+Free pilot's own OpenAI key, preview credentials, `--token-out`, budget
+exhaustion, `ai task-canaries plan`, a canary
+launched from a comparison, CI evidence or an agent rehearsal, the planner,
+agent trials, a promotion, quality-cost and fallback reviews.
+
+Gregale Flags (inventory row 154, beta on every plan) has
 `TestFeatureFlagsJourney`: a project app evaluating flags with the Node
 runtime SDK, a customer rule served to one verified customer (API key),
 an `app.plan` attribute rule, a kill delivered by the gateway's
@@ -80,6 +177,11 @@ an `app.plan` attribute rule, a kill delivered by the gateway's
 while Flags are off for the account.
 Not covered: gateway-verified attributes (`gregale.country`,
 `gregale.ua_family`), variants and progression plans.
+`TestFlagsFreePlan` (full tier, Free fixture account only) covers the Free
+part of the beta: a project deploy, flag create with variants, a rollout,
+a rule and `flag inspect` (`customer_missing`, Free has no verified
+customers), edge routing set and delete, and 402 `plan_feature_gated` for an
+experiment, an ingest key and a saved insight.
 
 Selling an MCP server (API monetization, dark behind the `api_monetization`
 flag) is not a GA row either. `TestMCPSeller` (full tier) skips while the
@@ -94,7 +196,14 @@ consumer linked to the issuer and subject (`sign_in_becomes_customer`), the
 account tools in `tools/list` (`account_tools_listed`), the cap refused in MCP
 terms with `consumer_plan_limit_exceeded` while other tools still answer
 (`tool_cap_refuses`), seller stats showing the OAuth sign-up and the tool's
-units (`seller_stats`), per-customer upstream credentials (ADR-20261206150000,
+units (`seller_stats`), server status and consumer email (ADR-20261209184217,
+skipped without the `mcp_server_status` flag: the customer's calls in
+`mcp server uptime` with latency (`server_uptime`), no public status block
+until `listing publish --show-status`, then a 90-day strip and 30-day window
+without call counts (`listing_status_opt_in`), and `mcp server email set
+on|off` read back (`consumer_email_toggled`); not covered: an email actually
+sent after a breaking deploy, which needs a verified OAuth address and an
+inbox), per-customer upstream credentials (ADR-20261206150000,
 skipped without the `mcp_consumer_credentials` flag: a required field declared
 (`credential_declared`), a tool call refused before wake with `-32042` and the
 customer's hosted page (`credential_required_elicits`), the value set on the
@@ -106,6 +215,18 @@ revoked customer refused (`revoked_customer_refused`) and unpublishing
 (need a connected Stripe test account), the URL elicitation form of the plan
 refusal, fetch-mode credential tickets, oauth-proxy sign-in through Gregale
 Auth, and the management MCP tool for seller stats.
+
+Consumer teams (ADR-20261209184216) are not a GA row. `TestConsumerTeams`
+(full tier) skips without the `api_monetization` or `api_consumer_teams`
+flag. On a probe app that requires consumer keys it covers: a plan given
+three seats (`plan_has_seats`), the owner's key calling (`owner_subscribed`),
+the owner inviting with `mcp server team invite` (`member_invited`), the join
+URL posting its token once for the member's own key (`member_joined`), that
+key calling (`member_key_calls`), a member cap refusing only the member with
+`429 consumer_member_limit_exceeded` (`member_cap_refuses`), and removing the
+member revoking their key (`member_removed`). Not covered: the invite email
+(needs a verified inbox), the OAuth join on a verified email, the hosted team
+page and the member webhooks.
 
 Static egress IPs (inventory row 71, preview, behind the `static_egress_ip`
 flag, ADR-20261128090000) are covered by `TestStaticEgressIP` (full tier). It
@@ -134,8 +255,9 @@ and deletes the route's app (`route_app_deleted`). Not covered: CPU splits,
 apps with bindings, the main app's resize, custom domains on the route's app,
 and the post-split rule guard.
 
-Flags, experiments and product analytics are not GA rows either: no
-capability registry entry lists them. `TestFlagsAndExperiments` skips when
+Flags, experiments and product analytics are a beta row (154), not GA:
+the capability registry lists them as `feature-flags`, `flag-notifications`,
+`product-analytics` and `saved-insights`. `TestFlagsAndExperiments` skips when
 Flags answer anything but 404 for a missing project. It deploys a one-service
 Compose project whose Node server uses the repository's flags SDK source
 (`sdk/node/src/flags.ts`, loaded with Node 24 type stripping), registers eight
@@ -168,6 +290,23 @@ channel and reads it back, creates a flag that expired yesterday, waits up to
 records the refused send), and clears the setting. Experiment decisions,
 rollback alerts, the weekly digest's text and retries stay with the
 apidserver and `pkg/flagnotify` tests.
+`TestFlagsCustomerTargeting` (ADR-20261217171317, ADR-20261218100941, ADR
+20261117084505) targets a flag by what is known of four verified customers. A
+`tenant_plan` rule follows two customers as they swap plans, `flag inspect`
+explains it without being told the plan, and the plan it names cannot be renamed; an unknown plan or
+external reference is refused; a `ref:` rule matches only its customer. Two
+cohorts with events on (bought, did not buy) publish to a subscribed function:
+one purchase is `cohort.entered` in one and `cohort.left` in the other,
+customers who stayed put have no event, and a cohort with events off is
+silent. A release review of a saved funnel counts customers and requests per
+flag value, from the publication's own minute on, and is read back; a stale
+flag version is refused; the event and funnel comparisons around a published
+release set say when they are ready; and
+the funnel release monitor is set and removed. Not covered: a finished
+before/after comparison or a monitor alert (both need 24 hours on each side
+of a release), recoveries and dashboards. Its two free tenant plans
+(`e2ej-flags-paid`, `e2ej-flags-basic`) and four tenants stay on the account
+between runs.
 
 `TestFlagsAnalyticsLoad` (ADR-20261210122852) is opt-in
 (`GREGALE_E2E_FLAGS_LOAD=1`) and is the beta's production load run, approved
@@ -222,8 +361,19 @@ of a read-only reader carries its version into sessions from both
 `checkpoint start` (no token printed) and `session create --checkpoint`; and
 `checkpoint delete` and `volume delete` clean up. All skip when switched
 off (`sandbox_unsupported`) or the plan has none (`SandboxCheckpointsMax`,
-`SandboxNamedVolumesMax`). The OpenAI Agents SDK client
-and the E2B shim are not driven here yet. `TestSandboxBrowserAccess`
+`SandboxNamedVolumesMax`). `TestSandboxAdapters` (full tier) drives the
+framework adapters, and through them the E2B shims, by running each one's live
+smoke program (`make sandbox-adapters-smoke ADAPTERS=<adapter>`) with the
+journey's key: `langchain-gregale` and `@gregale/deepagents-sandbox` (Deep
+Agents: execute, exit status, write, edit, read, grep, glob, upload and
+download in and outside `/workspace`), `openai-agents-gregale` (the Agents
+SDK: a manifest file, exec with client envs and as root, workspace persist with
+a root-owned file and hydrate, state with neither token nor envs, resume, a
+private preview port with and without its token) and `@gregale/mastra-sandbox`
+(commands, the workspace filesystem, a background process and a private
+preview URL). The TypeScript adapters skip without `node`; preview checks skip
+when previews are off. The TypeScript Agents SDK client
+(`@gregale/agents-sandbox`) is not driven here yet. `TestSandboxBrowserAccess`
 (ADR-20261202083459, full tier) drives a browser session over Gregale MCP
 (`gregale_create_sandbox`, navigate, snapshot with refs, a JPEG screenshot)
 and skips when browsers are off; with extraction switched on
@@ -236,6 +386,46 @@ heading from the prompt), and skips that part while extraction is off; with an o
 proxies add`, starts a web session through it and sees the proxy's address
 from a command and from the browser.
 
+`TestSandboxBrowserFeatures` (full tier) starts a browser session with a
+locale, timezone, viewport, `dialogs: accept` and request rules
+(ADR-20261214102716: a header on `/api`, images blocked), serves its own pages
+from a small server on the guest's loopback, and drives the HTTP API and CLI:
+the page sees `de-DE`, `Europe/Berlin` and the width (ADR-20261204171327,
+ADR-20261205144118); the create-time rules hold (no image reached the server,
+`/api` carried the header), show on the session read, the rules route (revision
+1 applied, hits) and `gregale sandbox browser rule get`; a live PUT mocks `/api`
+(the server sees nothing, the page gets the mock) and an empty PUT clears them;
+the network read marks the mocked request and the console read has the page's
+log line (ADR-20261206083500); select, check, type and click by CSS selector
+fill a form (ADR-20261211201414); a `confirm()`, opened by a click on a snapshot ref (no form actions needed), is answered by the policy
+(ADR-20261206152828); a pdf action and a full-page screenshot download
+(ADR-20261208072512); and `storage_state_export` writes the page's cookie
+(ADR-20261206194509). A feature switched off answers its `*_unavailable` code
+and its check skips: request rules are left out of the create, form actions
+skip their checks.
+
+`TestSandboxBrowserRegressions` (full tier) holds the rc.415 hand-test fixes
+(#9079) on an `iphone-15` browser session serving its own pages: a same-origin
+iframe's button is in the snapshot and its ref clicks; `tab_open` lists the
+new tab with its url; a 100-entry network read past 64 KiB comes back whole; a
+viewport screenshot is the whole 393x852 CSS viewport; `gregale sandbox
+browser action run ... wait` exits 1 when its text never appears; and
+navigating to a closed port fails with `page_load_failed`. Its
+`cross_origin_frame` check (ADR-20261128180713 §4) loads a cross-site iframe
+(`localhost` inside a `127.0.0.1` page, out of process): its elements are in
+the snapshot with `frame` set to its origin, and their refs click and type.
+The guest fixes ship with the agent-base image, so an older image fails these
+checks.
+
+`TestSandboxBrowserRecording` (full tier) starts a browser session with
+`record: true` (ADR-20261201081510), loads a few pages it serves on the
+guest's loopback, closes the session and waits for the recording to finish:
+it has frames and segments, its timeline joins the navigate actions with no
+gaps, a segment downloads as gzip, the replay page is HTML, `gregale sandbox
+browser recordings get` shows it, and `DELETE …/recording` removes it (then
+`browser_recording_not_found`). Where recordings are off or the plan has
+none, it skips.
+
 `TestSandboxEvents` (full tier, ADR-20261210083328) deploys
 `testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`
 (`sandbox.ready`, `sandbox.ended`), points an account webhook receiver
@@ -245,6 +435,47 @@ labelled session, and checks the function's log for `sandbox.ready` and
 carrying the session's label, and that the webhook payload's `event_id`
 equals the bus event's `id` (ADR-20261210083328 amendment 1). It skips where
 events, account webhooks or sessions are not offered.
+
+`TestSandboxTools` (full tier, ADR-20261218142233) checks that `gregale sandbox
+tool list` follows the account's capability view, then writes a small program
+into a session, publishes the session (`gregale sandbox tool publish`, one
+example) and closes it. It calls the version over the CLI: the result is right
+and lacks the session's `/tmp` (disk only), the same `--key` answers with the
+first call, a failing command is `tool_error` with its exit code, an input the
+schema refuses is `sandbox_tool_input_invalid`, and a file the command leaves
+downloads as an archive. An agent key lists the tool under its own name on
+`/mcp` (toolset `sandbox-tools`) and calls it. With a second account
+(`GREGALE_E2E_OTHER_TOKEN`) it grants the tool, calls it there as `OWNER.NAME`
+for the version's price, sees one charge on the owner's open statement and none
+for a failed call, and a call after the revoke is refused. Then it deletes the
+tool. It skips where the capability is hidden or the plan has none
+(`SandboxToolsMax`); it has not run against production yet, where the switch is
+off.
+
+`TestSandboxJobs` (full tier, ADR-20261206154100) runs multi-step sandbox
+jobs from a version 1 definition (`gregale sandbox job run --file`):
+`steps_outputs_cache_miss` (two steps share the source, the cache is a saved
+miss and `outputs.read` is `true`), `cache_hit` (a new sandbox restores the
+marker from the cache) and `fifo_queue_and_cancel_waiting` (three jobs in one
+`queue` group: the second waits at position 1 and ends `released` after the
+first, the third is cancelled while waiting with reason `cancelled`) and
+`secret_reference` (`gregale sandbox job secret set` in a non-production
+environment of a project the step deploys; a job checks the value by its digest
+and its receipt names the reference at version 1; a key without
+`secrets:read` gets `insufficient_scope`; after `revoke` a new job gets
+`sandbox_job_secret_unavailable`) and `pipeline` (two saved definitions
+bound to the shared probe app, a stored workflow `build` → `verify`:
+`POST /v1/sandbox-pipelines/check` plans both stages, the run succeeds, build
+saves `dist` and `outputs.files`, verify starts from `dist`, reads
+`.gregale-inputs.json` and returns `verified`; deleting a definition the
+workflow names is `sandbox_job_definition_in_use`, and after the workflow is
+deleted both definitions delete and read 404) and `template` (publishes a
+one-layer sandbox template, runs a job with `template`, reads the template's
+file through `outputs.marker` and checks `template` and `template_build_id`,
+then deletes the template). It skips where jobs, steps, queueing, job secrets,
+pipelines or job templates are not offered (`sandbox_unsupported`).
+`free-plan-journeys` runs it daily on the Hobby fixture and requires every step
+to pass.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not
@@ -285,6 +516,16 @@ It then binds the bucket again with a stored key, checks that
 `convert --all --yes --wait`, and checks that the app reads and writes with a
 `GRGW` credential and no key in its environment, and that audit lists nothing
 (ADR-20261210085843).
+
+Versioned buckets (ADR-20261220081023) are preview, like versioning, so they
+are not a GA row. `TestVersionedBucket` skips while `add bucket --versioning`
+answers `object_storage_versioning_unavailable`, which production does until
+its region gets versioned storage. It creates a bucket with `--versioning`,
+checks that `bucket versioning status` reads `Enabled` and settled from the
+start and that `bucket versioning suspend` answers
+`object_storage_versioning_permanent`, overwrites one key through the AWS SDK
+and lists two distinct version IDs, reads the older version, then deletes
+every version and the bucket.
 
 `TestKeylessBucketClone` is the beta gate's clone step (ADR-20261208152756
 amendment 1). It deploys the same app as a one-service project, binds a bucket
@@ -452,19 +693,22 @@ custom metric history, SLOs and synthetic checks were hidden for it.
 | 114 | AI gateway (beta, ADR-20261208115402): calls, caps and usage | `TestAIGateway`, the run's shared probe as an OpenAI-compatible provider and a second probe app as the caller: `ai_gateway_enabled`, `deploy_caller`, `add_ai` (CLI: `add ai --provider openai --origin`, key from `OPENAI_API_KEY`, never printed), `price_and_cap` (`ai prices set`, `ai policy --daily-cost 0.05`), `redeploy_caller`, `call_settles_at_price` (the SDK's `OPENAI_BASE_URL`; the provider sees the app's `max_tokens` and the stored key, reported only as its SHA-256), `output_capped_to_budget` (no `max_tokens`: answered with `X-Gregale-AI-Output-Capped`, the ceiling the provider saw), `named_ceiling_over_budget_refused` (429 `outbound_ai_reservation_exceeds_budget`, no `Retry-After`), `usage_reported` (`ai usage`: 72 millicents a call), `remove_integration` | streaming, other providers, caching, guardrails, access tokens and routes (settlement per provider format is `pkg/outbound` `TestProviderResponsesSettleAtTheProvidersBill`) |
 | 178 | Managed prompts and AI access tokens (preview): managed prompts | `TestAIManagedPrompts`: `prompts_enabled`, `create_ai_integration` (API: an OpenAI AI integration, no key), `push_first_version` (CLI, YAML file, live v1), `identical_push_unchanged`, `push_second_version` (not live without `--live`), `diff_versions`, `render_locally` (variables and defaults; a missing variable fails), `promote_and_roll_back`, `delete_prompt` | prompt calls through `/p/{name}`, canaries, stats and evaluations (they need a provider key); the rest of the AI gateway. Like `TestOutboundIntegrations`, `prompts_enabled` is a known failure until the e2e account is released |
 | 115 | Outbound integrations and bindings (preview) | `TestOutboundIntegrations`, the run's shared probe as the provider and a second probe app as the caller: `outbound_enabled`, `deploy_caller`, `create_integration` (API: HTTPS origin, `GET` on `/outbound-echo`), `set_credential` (sealed `Authorization`), `credential_never_returned`, `bind_app`, `call_through_relay` (the caller's `GREGALE_OUTBOUND_URL`; the provider sees the sealed credential, reported only as its SHA-256), `route_policy_refused` (403 `outbound_route_not_allowed`), `usage_counted` (integration and binding), `binding_cannot_widen` (400), `unbind_app`, `unbound_app_refused` (403 `outbound_app_not_attached`), `delete_integration` | AI integrations and the AI gateway, credential key pools, request policy and daily budgets being enforced, Runs grants, probe policies and `binding verify --outbound`. Like `TestObjectStorage`, it does not skip while outbound integrations are unavailable: `outbound_enabled` is a known failure (`known_failures.json`) until the e2e account is released, and the steps after it report blocked |
-| 127 | Gregale Issues: ingest, grouping, triage and lifecycle webhooks (preview; ADR-1111 onward) | `TestIssues` (full tier; skips while `issues` or `issue-ingest` is hidden). The journey is the instrumented process, posting with deployment-bound `g_issue_` tokens as the SDK reporters do: `deploy_v1`, `ingest_token` (`debug issue token create --release`), `report_exception` (202), `retry_is_duplicate`, `changed_payload_conflicts` (409 `issue_event_conflict`), `ingest_token_cannot_read`, `grouped` (one open issue), `webhook_subscribed` (`issue.*` lifecycle events, the probe as receiver), `deploy_v2`, `same_failure_across_releases` (another line number, same issue, both releases in its history), `assign_to_me` (`--assignee me` lists it), `resolve_in_v2`, `regression_reopens` (a new occurrence in the fixing release regresses it), `ignore_then_reopen`, `activity_recorded`, `webhook_delivered` (assigned, resolved, regressed, ignored, reopened delivered 200), `otlp_logs` (an OTLP JSON log export becomes its own issue), `http_5xx_grouped` (gateway-observed 500s from `/status` grouped as an `HTTP 500` issue whose route list has `/status`, ADR-20261207120000), `release_comparison` (`debug issue releases compare` v1 vs v2), `frequency_and_compound_alerts` (a frequency rule and an event-only compound rule, `minimum_customers: 0`, deliver `issue.frequency_threshold_reached` and `issue.compound_threshold_reached`), `ownership_rule_assigns_team` (a team and an exception-type ownership rule assign a new issue to the team), `saved_view_lists_issue` (`debug issue views save`/`apply`), `split_rule_moves_route` (split preview and rule on `route` move one route's occurrence to a branch and route the next one there), `revoked_token_refused`. The in-app steps skip while their capability (`issue-alert-policies`, `issue-ownership`, `issue-saved-views`, `issue-split-rules`) is hidden; they are the Issues beta checks (ADR-20261207194149) | the Node/Python SDK reporters (not published to npm/PyPI), OTLP traces, worker events and invocation links, request-debugger links and customer impact (needs verified identity), source maps and symbolication, manual merge/split, CODEOWNERS, impact alerts, Slack, GitHub and Linear trackers, retention and quotas. `webhook_subscribed` and `frequency_and_compound_alerts` are known failures until a CLI with `issue.*` webhook events and `debug issue frequency set` is released |
+| 127 | Gregale Issues: ingest, grouping, triage and lifecycle webhooks (preview; ADR-1111 onward) | `TestIssues` (full tier; skips while `issues` or `issue-ingest` is hidden). The journey is the instrumented process, posting with deployment-bound `g_issue_` tokens as the SDK reporters do: `deploy_v1`, `ingest_token` (`debug issue token create --release`), `report_exception` (202), `retry_is_duplicate`, `changed_payload_conflicts` (409 `issue_event_conflict`), `ingest_token_cannot_read`, `grouped` (one open issue), `webhook_subscribed` (`issue.*` lifecycle events, the probe as receiver), `deploy_v2`, `same_failure_across_releases` (another line number, same issue, both releases in its history), `assign_to_me` (`--assignee me` lists it), `resolve_in_v2`, `regression_reopens` (a new occurrence in the fixing release regresses it), `ignore_then_reopen`, `activity_recorded`, `webhook_delivered` (assigned, resolved, regressed, ignored, reopened delivered 200), `otlp_logs` (an OTLP JSON log export becomes its own issue), `http_5xx_grouped` (gateway-observed 500s from `/status` grouped as an `HTTP 500` issue whose route list has `/status`, ADR-20261207120000), `release_comparison` (`debug issue releases compare` v1 vs v2), `frequency_and_compound_alerts` (a frequency rule and an event-only compound rule, `minimum_customers: 0`, deliver `issue.frequency_threshold_reached` and `issue.compound_threshold_reached`), `ownership_rule_assigns_team` (a team and an exception-type ownership rule assign a new issue to the team), `saved_view_lists_issue` (`debug issue views save`/`apply`), `split_rule_moves_route` (split preview and rule on `route` move one route's occurrence to a branch and route the next one there), `revoked_token_refused`. The in-app steps skip while their capability (`issue-alert-policies`, `issue-ownership`, `issue-saved-views`, `issue-split-rules`) is hidden; they are the Issues beta checks (ADR-20261207194149). `TestIssuesRuntimeFailures` (ADR-20261215205834): `deploy_small`, `out_of_memory` (the probe's `/grow` past a 256 MB plan; the kill shows in `debug status`), `oom_issue` (a `RuntimeOutOfMemory` issue; skips while the `issue_runtime_failures` flag is off for the account), `oom_issue_shape`, `oom_log_lines` (the occurrence's archived last lines carry the probe's marker) | runtime boot failures, liveness failures and restart loops (the node rule needs other boots on the same node), the Node/Python SDK reporters (not published to npm/PyPI), OTLP traces, worker events and invocation links, request-debugger links and customer impact (needs verified identity), source maps and symbolication, manual merge/split, CODEOWNERS, impact alerts, Slack, GitHub and Linear trackers, retention and quotas. `webhook_subscribed` and `frequency_and_compound_alerts` are known failures until a CLI with `issue.*` webhook events and `debug issue frequency set` is released |
 | 134, 135 | Debug and the production debugger (beta/preview; ADR-127, developer debugger ADR-741) | `TestDebugger` (full tier), a traced probe (`testdata/probe-debugger` wraps the probe: OTLP spans with planted secrets, `GET /` delay per release): `spans_arrive` (`debug coverage` span evidence), `status` (5xx reported, recent failures), `find_request`, `request_get`, `span_tree` (`debug trace`), `evidence_and_explain`, `dependencies` (query pattern scrubbed to `?`), `issues`, `export` (metadata-only NDJSON), `bundle` (schema v2), `no_planted_values` (no planted secret in any output); then a slower release: `regression_detected` (latency regression of `GET /` within ~2 detector passes), `compare`, `acknowledge`. `TestDevDebugger`: `gregale dev --debug` on a local port, `inspector_up` (target discovery), `cdp_evaluate` (DevTools protocol `Runtime.evaluate` in the remote process, `FAAS_DEVELOPER_ENVIRONMENT=1`), `discovery_polls`, `attached_audited`, `audit_not_flooded` (one session per gateway, not per tunnel), `detached_audited` (tunnel count), `refuses_non_developer_app` (409) | safe replay (needs a mirror rule), `debug requests watch`, `debug running`, regression rollback and webhooks, on-demand profiles (row 168, `TestProfileCaptures`), breakpoints held across requests, function-shape `--debug`, Bun/Deno refusal. `TestDebugger/regression_detected` is a known failure until the 2026-11-14 detector fix (ADR-127 amendment) is released |
 | — | Remote developer loop (`gregale dev`) | `TestDevLoop` (full tier): `first_sync` (environment built from a local checkout with a 1 MiB `.venv` file, listed by `gregale dev list`, serving the checkout), `edit_to_live` (an edit serves without a redeploy; logs `dev_edit_to_live_s`), `stop` (`--stop --yes`, gone from `dev list`). `TestDevPostgres` (full tier): `gregale dev --postgres` with the Postgres probe, `first_sync`, `rows` (the release command creates the table through `MIGRATION_DATABASE_URL`; the serving app writes and reads a row through `DATABASE_URL`), `stop` (the environment and its database are gone) | live patches vs rebuild fallback, the localhost browser proxy for `require_authn` environments, `--postgres-seed`, buckets, `--all`, `--offline`, stop by `--app` from another directory |
 | 122 | Custom metrics and OTLP metric ingest (beta) | `TestCustomMetricsSLOsAndSynthetics`: `custom_metric` (push and read back through the API), `otlp_metrics` (OTLP/HTTP JSON gauge, name normalised) | OTLP protobuf exports; counters; custom metric history (`gregale metrics --custom`, internal); OTLP needs the custom metric history operator switch |
 | 125 | Alerts and notification channels (beta) | `TestAlertsAndChannels`: `rule_fires` (request_count rule), `webhook_verified` (the probe's `/hook` answers 200 only for a valid signature), `channel_notified` (the fire is recorded on a Slack channel), `channel_test_send` | real Slack, PagerDuty and email deliveries (no test workspace or inbox: the channel targets a Slack webhook Slack refuses); alert presets; rollback actions; incidents |
 | 128 | SLOs and error budgets (preview) | `TestCustomMetricsSLOsAndSynthetics/slo` (create, status) | attainment, budget and burn numbers (hourly rollups; a fresh app has none); SLO alerts |
 | 129 | Synthetic checks (preview) | `TestCustomMetricsSLOsAndSynthetics/synthetic_check` (create, first run passes, delete) | 24 h and 7 d uptime; failing runs; synthetic check alerts |
-| 160 | Gregale management MCP server, hosted at `api.<platform>/mcp` (preview) | `TestHostedMCP`: `discovery` (an unauthenticated call is challenged with protected resource metadata naming `/mcp` and an authorization server), `agent_key_session` (a read-only agent key opens a session listing read tools and no write tools), `lists_account_apps` (`gregale_list_apps` names the shared probe), `non_agent_key_refused` (an `apps:read` key: 403 `insufficient_scope`), `approval_key` (an agent key with `--approvals delete`), `delete_waits_for_approval` (deleting an app that never exists answers 428 `approval_required` with a delete approval and its review link; nothing is deleted), `approval_pending_listed` (`/v1/agent-approvals` lists it pending), `cli_waits_for_approval` (`--wait-for-approval app delete` prints the review link and waits), `mcp_waits_for_approval` (the core catalog lists `gregale_wait_for_approval`, which answers pending with `await_approval`), `approve_and_retry` (with `GREGALE_E2E_SESSION`, a person approves on the review page, the request reads approved, the agent's retry passes the gate once (404 for the missing app) and consumes it, and a further delete asks again; skipped without a session), `activity_recorded` (an ungated write appears in `mcp connection activity --self`; the gated delete does not), `undo_restores_setting` (the agent changes the probe app's idle timeout; `mcp connection undo --entry` restores it), `budget_key` (an agent key with `mcp connection budget --set 0`), `budget_preview_prices_floor` (a `Gregale-Agent-Preview: budget` PATCH adding a warm instance to the probe answers its cost past the zero budget and a budget approval; the floor is unchanged), `over_budget_waits_for_approval` (the real PATCH: 428 with a budget approval, floor unchanged), `budget_tool_reports` (`gregale_agent_budget`: zero budget, nothing spent), `connection_status_shows_budget` (`mcp connection status <id>`: the zero budget and the pending budget approval), `mcp_connect_codex` (`mcp connect --client codex` writes `[mcp_servers.gregale]`, finds the endpoint reachable; a second run is already connected), `connection_listed` and `connection_revoked` (`/v1/agent-connections`; the session is refused after revocation), `org_created`, `org_policy_read_only` (`org agent policy set --capabilities ""`), `org_policy_refuses_deploy_key` (an org agent key with `deploy:write` is refused), `org_key_lists_org_apps` (an org agent key does not see the account's probe), `org_connection_listed`, `denying_agents_revokes` (`--agents deny` revokes the org key at once) | the browser sign-in and consent (OAuth with a person), approving a budget request (it would raise the shared probe's floor), budget previews of Git source deploys (need a connected repository), undo of traffic splits and named-environment variables, deciding an agent approval (needs a dashboard session) and the retry it allows, `mcp connect` for Claude Code, the org picker on the approval page, write tools (deploys, provisioning, secret requests), local `gregale mcp serve` |
+| 160 | Gregale management MCP server, hosted at `api.<platform>/mcp` (preview) | `TestHostedMCP`: `discovery` (an unauthenticated call is challenged with protected resource metadata naming `/mcp` and an authorization server), `agent_key_session` (a read-only agent key opens a session listing read tools and no write tools), `lists_account_apps` (`gregale_list_apps` names the shared probe), `non_agent_key_refused` (an `apps:read` key: 403 `insufficient_scope`), `approval_key` (an agent key with `--approvals delete`), `delete_waits_for_approval` (deleting an app that never exists answers 428 `approval_required` with a delete approval and its review link; nothing is deleted), `approval_pending_listed` (`/v1/agent-approvals` lists it pending), `cli_waits_for_approval` (`--wait-for-approval app delete` prints the review link and waits), `mcp_waits_for_approval` (the core catalog lists `gregale_wait_for_approval`, which answers pending with `await_approval`), `approve_and_retry` (with `GREGALE_E2E_SESSION`, a person approves on the review page, the request reads approved, the agent's retry passes the gate once (404 for the missing app) and consumes it, and a further delete asks again; skipped without a session), `activity_recorded` (an ungated write appears in `mcp connection activity --self`; the gated delete does not), `undo_restores_setting` (the agent changes the probe app's idle timeout; `mcp connection undo --entry` restores it), `budget_key` (an agent key with `mcp connection budget --set 0`), `budget_preview_prices_floor` (a `Gregale-Agent-Preview: budget` PATCH adding a warm instance to the probe answers its cost past the zero budget and a budget approval; the floor is unchanged), `over_budget_waits_for_approval` (the real PATCH: 428 with a budget approval, floor unchanged), `budget_tool_reports` (`gregale_agent_budget`: zero budget, nothing spent), `connection_status_shows_budget` (`mcp connection status <id>`: the zero budget and the pending budget approval), `limits_set_and_reset` (ADR-20261213183141: `mcp connection limits <id> --sandboxes 1 --writes-per-minute 30` shows them as the agent's own; `--default` returns the plan's defaults; the key is not paused), `agent_reads_own_limits` (`/v1/agent-connections/self/limits` with the agent key), `agent_cannot_set_limits` (the agent's own PUT answers 403), `mcp_connect_codex` (`mcp connect --client codex` writes `[mcp_servers.gregale]`, finds the endpoint reachable; a second run is already connected), `connection_listed` and `connection_revoked` (`/v1/agent-connections`; the session is refused after revocation), `org_created`, `org_policy_read_only` (`org agent policy set --capabilities ""`), `org_policy_refuses_deploy_key` (an org agent key with `deploy:write` is refused), `org_key_lists_org_apps` (an org agent key does not see the account's probe), `org_connection_listed`, `denying_agents_revokes` (`--agents deny` revokes the org key at once) | the browser sign-in and consent (OAuth with a person), tripping an agent's write rate or failure breaker (either would pause the shared key; covered by `TestHandlers_AgentGuardrails`), approving a budget request (it would raise the shared probe's floor), budget previews of Git source deploys (need a connected repository), undo of traffic splits and named-environment variables, deciding an agent approval (needs a dashboard session) and the retry it allows, `mcp connect` for Claude Code, the org picker on the approval page, write tools (deploys, provisioning, secret requests), local `gregale mcp serve` |
 | 167 | Gregale Agents: stateless agents (internal) | `TestStatelessAgent`: `create_database`, `deploy_agent` (once per template: `agent-stateless-node`, and `agent-infinity-rust` on Infinity's step mode, whose tool answers with a RAP `tool_result`), `inbox_declared` (its `gregale.yaml` endpoint, group and trigger), `attach_store`, `ask` (a user message published into `agent-inbox`), `tool_call_dispatched` (the agent issued a callback URL with its workload token), `agent_parks`, `tool_answers` (a callback post wakes the parked agent; a repeated `message_id` lands once), `agent_answers` (written once), `answered_thread_refuses_callbacks` (answering revoked the thread's URLs), and for `agent-infinity-rust` `agent_sleeps` (a `gregale_sleep` call to Gregale's RAP toolset), `sleeping_agent_parks`, `agent_wakes` (the wake-up is the platform's tool result) and `agent_runs_with_its_credential` (a `gregale_run` call carrying the app's workload token gets the platform's `Agent not found` refusal as its tool result) and `agent_subscribes_to_github` (a `gregale_github_subscribe` call carrying the workload token gets the subscription as its first result). It skips while `agents` or `realtime` is hidden for the account or managed Postgres provisioning is closed | harness runs, `gregale_sleep` from `agent-stateless-node`, a `gregale_run` that starts a run (agent runs are off in production), a GitHub event reaching a subscribed thread (needs a repository in the journey account's GitHub installation), the per-thread callback rate limit, a model through the AI gateway (the template's model is scripted) |
 | 168 | On-demand profile captures (preview) | `TestProfileCaptures`: `capture` (CPU and heap of the running probe while requests keep it busy; ready, both views, CPU not empty), `capture_listed`, `pprof_download` (merged gzip pprof per kind), `capture_diff` (a second heap capture against the first), `delete` (the capture is gone), `slow_request_captured` (the probe's `/slow` held past 10 s yields an automatic `slow_request` capture). It skips while `profile-captures` is hidden for the account or the installation has on-demand profiling off | automatic memory-pressure and CPU-saturation captures and OOM linking (`cmd/e2e` metal tests cover the first and the last), Go block and mutex profiles and `pprof_port` (the probe is Node), Node stuck-thread stacks, opting out with `profiling.automatic_captures`, the dashboard capture page, `profile.capture_ready` webhooks |
+| 169 | Product Control: priced product features for your customers (internal; `product_control` platform flag) | `TestProductControl` (full tier; skips when the owner API answers 404 unless `GREGALE_JOURNEY_REQUIRE_PRODUCT_CONTROL=1`; needs Operations admission like `TestCustomerOperations`). Deploys the `customer-operation-export` starter. Steps: `reserve_app`, `publish_catalog` (`product init --operation customer-export`, `validate`, `apply`, `inspect`), `deploy_operation`, `assign_customer` (platform tenant + `product customers assign --revision`), `quote_and_start` (as the tenant: `product quote`, `product start --quote --key`; metric `product_control_start_to_success_s`), `customer_usage` (`product usage --self`: one start, one success, €0.25), `owner_usage_and_review` (owner usage, `statements review` charges it, `statements finalize` of the open month refused `product_billing_period_open`), `explain_run`, `idempotent_retry` (same key and input: same Operation, charged once), `owner_lists_customer_keys` (`product customers keys --tenant`: the owner reads the customer's API keys, none for a tenant-token customer), `owner_webhook` (a product-app webhook naming `product.customer.created` and `product.run.finished`, ADR-20261217075549) and `owner_webhook_events` (one delivery each: the customer on starter, the run succeeded at €0.25), `publish_usage_catalog` (republish with `usage` on export and the starter's unit terms, reassign; skips while `product_control_plan_pricing_enabled` or `product_control_usage_pricing_enabled` is off unless `GREGALE_JOURNEY_REQUIRE_PRODUCT_USAGE=1`), `usage_quote_and_start` (`product quote --max-units 10` shows `max_charge_millicents`; `--max-units 101` refused `product_usage_limit`; 3-row export), `usage_billed` (review bills 3 rows, 1 included, 2 at the usage price), `finalize_closed_month` (the UTC month before the customer existed: `statements review --period` is closed with nothing charged, `statements finalize` issues a zero statement, a retry returns the same one), `statement_listed` (owner and `--self` customer list that one statement), `credit_needs_charge` (`statements credit --fee` on it refused `product_billing_conflict`, no credit note), `statement_webhook` (`product.statement.issued` delivered once for the statement, no `product.credit.issued`) | Closing a month that has charges: an issued credit note and `product.credit.issued`, handoff, provider export and Stripe credit notes (need a charged month to end; covered by unit and store tests), plan fees, trials, emails |
+| 169a | Product Control customer API keys (internal; `product_control` flag and Application Auth) | `TestProductControlKeys` (full tier; skips while `application-auth` is hidden and when the owner API answers 404 unless `GREGALE_JOURNEY_REQUIRE_PRODUCT_CONTROL=1`). Steps: `reserve_app`, `create_database`, `create_auth_app` (`auth create --autoconfirm`), `publish_catalog` (starter catalog with `auth_app`, default access roles), `owner_webhook` (names `product.key.created`/`rotated`/`revoked`), `sign_up` (Auth sign-up, `POST /authz/v1/orgs`: the customer owns a workspace), `link_customer` (`product customers assign --auth-org`), `customer_session` (portal sign-in `POST /v1/product-control/customer/{slug}/session`), `create_key` (a `work:read` key, `gpk_` secret shown once), `key_calls_product` (Bearer key, no session: 200), `rotate_key` (both keys work), `customer_revokes_old_key` (old key 401), `owner_revokes_new_key` (`product customers revoke-key`: 401), `owner_sees_revoked_keys` (both revoked, no secrets), `owner_webhook_key_events` (one created, one rotated naming the key it replaces, two revoked by customer and owner; no secret in any payload) | Per-key monthly caps and `product.cap_reached` (covered by store and apidserver tests), the portal's browser UI |
 | — | Jobs over a bucket prefix (preview, `job-object-prefix-runs`) | `TestJobOverBucketPrefix`: `bucket_with_inputs` (S3 SDK puts `in/a.txt`, `in/b.txt`, `in/c.bin` and an existing `out/b.txt`), `create_job` (`amazon/aws-cli`, reads and writes through the run-scoped container credential), `run_over_prefix` (`job run --prefix --match '*.txt' --skip-if-exists 'out/{stem}.txt' --output-prefix out/ --wait`: one object selected, one skipped, one task), `task_wrote_its_output`, `credential_writes_only_under_output_prefix` (a write to `escaped/` is refused), `rerun_skips_done_outputs` (listing `empty`, no task) | `--per-task` batches, `--presign`, size and time filters, version pinning, incremental scheduled runs and checkpoints, cancelling while listing. It skips while the preview is not released to the account (`job_prefix_unavailable`) |
-| — | Environment branches (dark; ADR-20261031193635) | `TestEnvironmentBranches`: `deploy_project`, `branch_production`, `branch_lists_under_parent`, `first_request_starts_the_branch`, `status_names_the_branch`, `extend_moves_the_expiry`, `reset_keeps_the_url` (the workload serves at the same URL after a reset), `delete_branch`, `production_unchanged`. `TestEnvironmentBranchData` (needs managed PostgreSQL and release commands): `attach_and_migrate`, `write_in_production`, `branch_production` (database copy ready), `branch_reads_production_rows`, `writes_stay_on_their_side` (a branch write stays out of production; a later production write stays out of the branch), `reset_copies_production_again`, `delete_branch`, `production_rows_unchanged`. `TestEnvironmentBranchPRPreviews` (needs `--github-repo`; ADR-20261113121342): `base_branch` (a two-service project branch of the fixture: web depends on api, each in its own directory), `deploy_project_from_base`, `branch_previews_on` (`github setup --preview-mode branch`), `open_pull_request`, `branch_serves_the_pull_request` (the GitHub App makes `pr-<N>`; production keeps the base), `push_rebuilds_only_the_changed_service` (a web-only push reaches the same branch URL and leaves api's branch deployment in place), `close_starts_the_grace`. All skip while branches are off | object-storage overlays, contained and simulated egress, private networks, capture restore, company projects, branch-preview fallback to app previews at the branch limit (would fill the plan's branch allowance), branch deletion when previews are turned off |
-| — | Disposable runs: `gregale run` (code runs preview, ADR-171; image runs ADR-1161) | `TestDisposableCodeRuns` (full tier): `code_runs_enabled` (`runs capabilities`; skips when the plan has no runs), `python_run`, `node_run`, `no_network` (an outbound connection fails), `failing_program` (exit 3 is not succeeded), `detached_run_listed_and_read` (`runs get`, `runs list`), `cancel` (`runs cancel` ends a sleeping run cancelled). `TestImageRuns` (full tier): `image_runs_enabled` (`run --image alpine:3.20 echo`: output and pinned digest; skips when the plan has no jobs), `exit_code_passes_through`, `env_user_workdir` (`-e`, `-u`, `-w`), `detached_cancel` (`run -d`, `job cancel`). `TestImageRunsPrivateRegistry` (full tier, needs the private-image fixture): `no_credential_refused` (runs first; a leftover runner job is deleted), `username_and_password_stdin`, `docker_config`; the password never appears in output and the runner job is deleted afterwards. `TestRunsFreePlanRefused` (Free accounts only, daily in `free-plan-journeys`): `image_run_refused` (402 `jobs_not_allowed` with a plans link), `code_runs_not_entitled`. `code_runs_enabled` is a known failure while code runs are off on production; image runs are on (TestImageRuns 4/4 on production 2026-12-10) | interactive `-it` (needs a terminal), `--dir` bundles, input/result schemas, artifacts |
+| 181 | Environment branches (beta; ADR-20261031193635) | `TestEnvironmentBranches`: `deploy_project`, `branch_production`, `branch_lists_under_parent`, `first_request_starts_the_branch`, `status_names_the_branch`, `extend_moves_the_expiry`, `reset_keeps_the_url` (the workload serves at the same URL after a reset), `delete_branch`, `production_unchanged`. `TestEnvironmentBranchData` (needs managed PostgreSQL and release commands): `attach_and_migrate`, `write_in_production`, `branch_production` (database copy ready), `branch_reads_production_rows`, `writes_stay_on_their_side` (a branch write stays out of production; a later production write stays out of the branch), `reset_copies_production_again`, `delete_branch`, `production_rows_unchanged`. `TestEnvironmentBranchPRPreviews` (needs `--github-repo`; ADR-20261113121342): `base_branch` (a two-service project branch of the fixture: web depends on api, each in its own directory), `deploy_project_from_base`, `branch_previews_on` (`github setup --preview-mode branch`), `open_pull_request`, `branch_serves_the_pull_request` (the GitHub App makes `pr-<N>`; production keeps the base), `push_rebuilds_only_the_changed_service` (a web-only push reaches the same branch URL and leaves api's branch deployment in place), `close_starts_the_grace`. All skip while branches are off | object-storage overlays, contained and simulated egress, private networks, capture restore, company projects, branch-preview fallback to app previews at the branch limit (would fill the plan's branch allowance), branch deletion when previews are turned off |
+| 182 | Unfinished deploy work: `gregale resume` without a URL, `GET /v1/unfinished` (ADR-20261219224215) | `TestUnfinishedDeployWork`: `review_first_deploy` (an unsubmitted first deploy saved locally), `resume_lists_it` (`--json resume` lists it with `start --resume RUN_ID`; every item names a next step), `plain_list_prints_commands` | first Git previews, staged/split/rolling releases and `gregale_context` `unfinished` (covered by apid, CLI and MCP unit tests; no deployed fixture leaves them unfinished) |
+| — | Disposable runs: `gregale run` (code runs preview, ADR-171; image runs ADR-1161) | `TestDisposableCodeRuns` (full tier): `code_runs_enabled` (`runs capabilities`; skips when the plan has no runs), `python_run`, `node_run`, `runs_execute_concurrently` (4 runs overlap; skips on plans allowing fewer), `timed_out_run_is_billed` (nonzero `usage.wall_time_ms`), `usage_reports_cpu_and_memory` (`usage.cpu_time_ms` and `usage.peak_memory_mb` of a succeeded and a failed run), `default_runs_start_from_templates` (a default-shape run in each runtime reports `start_path: template` within 6 tries; skips when receipts have no `start_path`), `no_network` (an outbound connection fails), `failing_program` (exit 3 is not succeeded), `detached_run_listed_and_read` (`runs get`, `runs list`), `cancel` (`runs cancel` ends a sleeping run cancelled). `TestImageRuns` (full tier): `image_runs_enabled` (`run --image alpine:3.20 echo`: output and pinned digest; skips when the plan has no jobs), `exit_code_passes_through`, `env_user_workdir` (`-e`, `-u`, `-w`), `detached_cancel` (`run -d`, `job cancel`). `TestImageRunsPrivateRegistry` (full tier, needs the private-image fixture): `no_credential_refused` (runs first; a leftover runner job is deleted), `username_and_password_stdin`, `docker_config`; the password never appears in output and the runner job is deleted afterwards. `TestRunsFreePlanRefused` (Free accounts only, daily in `free-plan-journeys`): `image_run_refused` (402 `jobs_not_allowed` with a plans link), `code_runs_not_entitled`. `code_runs_enabled` is a known failure while code runs are off on production; image runs are on (TestImageRuns 4/4 on production 2026-12-10) | interactive `-it` (needs a terminal), `--dir` bundles, input/result schemas, artifacts |
 
 ## Regression journeys
 

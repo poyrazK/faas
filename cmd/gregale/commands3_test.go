@@ -345,6 +345,19 @@ func TestFilterAppSecretListByClassPreservesNestedShape(t *testing.T) {
 	}
 }
 
+func TestRenderSecretsByScopeMarksSyncedKeys(t *testing.T) {
+	resp := api.AppSecretListResponse{Count: 2, Quota: 25, SecretsByScope: api.SecretByScope{
+		"prod": {{Key: "API_KEY", SyncedBy: "doppler:shop/prd"}}, "staging": {{Key: "API_KEY"}},
+	}}
+	var out bytes.Buffer
+	main.RenderSecretsByScope(&out, "demo", &resp)
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n")[1:] {
+		if got, want := strings.Contains(line, "synced from doppler:shop/prd"), strings.Contains(line, "prod/API_KEY"); got != want {
+			t.Errorf("synced mark = %v, want %v: %q", got, want, line)
+		}
+	}
+}
+
 func TestValidSecretClassFilterValues(t *testing.T) {
 	for _, class := range []string{"", api.SecretClassPersistent, api.SecretClassEphemeral, api.SecretClassBuild} {
 		if !main.ValidSecretClass(class) {

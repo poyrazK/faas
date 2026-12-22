@@ -42,6 +42,14 @@ func (s *Server) noSessionEnvRefusal(ctx context.Context, instance, sandboxID st
 	}
 	stateCtx, cancel := context.WithTimeout(ctx, sandboxSessionStateTimeout)
 	defer cancel()
+	// An idle session's guest may be quiet-paused (ADR-1151) and answer
+	// nothing until it is resumed.
+	s.beginActivity(instance)
+	defer s.endActivity(instance)
+	if err := s.prepareGuest(stateCtx, instance); err != nil {
+		s.log.Warn("sandbox: resume before a checkpoint capture failed", "instance", instance, "err", err)
+		return "failed"
+	}
 	n, err := counter.SandboxSessionEnvCount(stateCtx, instance, sandboxID)
 	var guestErr *sandboxproto.GuestError
 	switch {

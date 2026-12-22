@@ -258,6 +258,13 @@ var billing = map[string]bool{
 	"PUT /v1/apps/{}/consumers/{}/spend-cap": true,
 }
 
+// billingRouteOnly are billing routes api/openapi.yaml does not carry yet,
+// listed as registered. A sandbox tool grant lets another account run
+// sessions its owner pays for (ADR-20261218142233 amendment 3).
+var billingRouteOnly = map[string]bool{
+	"POST /v1/sandbox-tools/{}/grants": true,
+}
+
 var billingPath = regexp.MustCompile(`(^|/)(billing|consumer-billing)(/|$)|/billing-[a-z-]+(/|$)|^/v1/billing/`)
 
 // budgetRoutes change an app's standing capacity, so their handlers charge
@@ -351,6 +358,8 @@ func RecordedRead(pattern string) bool {
 // is gated by its handler with UploadCommitRule. Widening this set needs
 // the owner's decision and an amendment of that ADR.
 var connectRoutes = map[string]bool{
+	"POST /v1/first-git-previews/apply":                    true,
+	"POST /v1/first-git-previews/enable-previews":          true,
 	"POST /v1/apps/{}/deployments":                         true,
 	"POST /v1/apps/{}/deployments/source-ref":              true,
 	"POST /v1/apps/{}/deployments/source-tarball":          true,
@@ -419,7 +428,7 @@ func classify(pattern string) (Rule, bool) {
 		return Rule{Category: api.AgentApprovalDelete, Target: TargetIssue}, true
 	case method == "DELETE" || destructivePosts[key]:
 		return Rule{Category: api.AgentApprovalDelete}, true
-	case billing[key] || (billingPath.MatchString(path) && !strings.HasSuffix(path, "/preview") && !strings.HasSuffix(path, "/portal")):
+	case billing[key] || billingRouteOnly[key] || (billingPath.MatchString(path) && !strings.HasSuffix(path, "/preview") && !strings.HasSuffix(path, "/portal")):
 		return Rule{Category: api.AgentApprovalBilling}, true
 	case credentials[key] || (method == "POST" && (strings.HasSuffix(path, "/rotate") || strings.HasSuffix(path, "/rotate-secret"))):
 		return Rule{Category: api.AgentApprovalCredentials}, true

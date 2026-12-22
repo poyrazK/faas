@@ -24,7 +24,7 @@
 # static BusyBox (root:root 0555) with applet links, at /usr/lib/gregale/debug.
 # guest-init mounts it only into a debug session's private mount namespace; it
 # is not on any PATH. Every runtime base carries the same BusyBox.
-FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 AS gregale-debug-tools
+FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d AS gregale-debug-tools
 RUN set -eu; mkdir -p /out/bin; cp /bin/busybox /out/busybox; \
     for applet in $(/bin/busybox --list); do ln -s ../busybox "/out/bin/$applet"; done; \
     chmod 0555 /out/busybox

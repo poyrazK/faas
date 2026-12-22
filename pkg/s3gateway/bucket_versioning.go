@@ -111,6 +111,9 @@ func (h *Handler) versioningError(w http.ResponseWriter, r *http.Request, req re
 		return
 	case errors.Is(err, objectstorage.ErrInvalid):
 		status, code, message = 400, "InvalidArgument", "The versioning configuration is invalid."
+	case errors.Is(err, objectstorage.ErrVersioningPermanent):
+		// ADR-20261220081023: a bucket created versioned stays versioned.
+		status, code, message = 409, "InvalidBucketState", "This bucket was created versioned, and its versioning cannot be suspended."
 	case errors.Is(err, state.ErrConflict):
 		status, code, message = 409, "OperationAborted", "The bucket is busy or contains unresolved legacy writes."
 	case errors.Is(err, state.ErrNotFound), errors.Is(err, objectstorage.ErrNotFound):

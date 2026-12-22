@@ -365,7 +365,15 @@ func TestPostgresProviderCooldownIsSharedAndNeverShortened(t *testing.T) {
 	if err != nil || !decision.Granted {
 		t.Fatalf("admission = %+v, %v", decision, err)
 	}
-	policyRevision := int64(42)
+	revision := func() int64 {
+		t.Helper()
+		var updated time.Time
+		if err := pool.QueryRow(ctx, "SELECT updated_at FROM outbound_integrations WHERE id = $1", offer.ID).Scan(&updated); err != nil {
+			t.Fatal(err)
+		}
+		return updated.UnixNano()
+	}
+	policyRevision := revision()
 	if err := backendA.RecordProviderCooldown(ctx, offer.ID, policyRevision, 20*time.Second); err != nil {
 		t.Fatalf("record provider cooldown: %v", err)
 	}
@@ -376,7 +384,11 @@ func TestPostgresProviderCooldownIsSharedAndNeverShortened(t *testing.T) {
 	if err != nil || gate.Allowed || gate.RetryAfter < 15*time.Second || gate.RetryAfter > 20*time.Second {
 		t.Fatalf("shared provider cooldown = %+v, %v; want a remaining duration near 20 seconds", gate, err)
 	}
-	updatedPolicy, err := backendB.AllowProviderRequest(ctx, offer.ID, policyRevision+1)
+	limit := int64(100)
+	if err := store.SetOutboundDailyRequestLimit(ctx, account.ID, offer.ID, &limit); err != nil {
+		t.Fatal(err)
+	}
+	updatedPolicy, err := backendB.AllowProviderRequest(ctx, offer.ID, revision())
 	if err != nil || !updatedPolicy.Allowed {
 		t.Fatalf("provider gate after policy revision change = %+v, %v; want allowed", updatedPolicy, err)
 	}

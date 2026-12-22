@@ -87,6 +87,12 @@ Each paid plan includes [managed PostgreSQL](postgres.md) databases, with storag
 
 With overage on (`gregale postgres overage on`), compute past the allowance costs $0.2331 per CU-hour, storage past the pool $0.50 per GiB-month, restore history past the included history $0.21 per GB-month and snapshots past it $0.0945 per GB-month. Restore history uses the included history first. With egress overage on, a database's egress past its own 500 GB costs $0.105 per GB. Overage counts toward your [spend cap](billing.md#spend-cap). A GB is 10^9 bytes. See [usage and limits](postgres.md#usage-and-limits).
 
+## Sandbox running time
+
+A running sandbox session counts as compute, like an app or a job: GiB of private memory held for an hour, with a 256 MB floor and 8 MB per running second. Paused and frozen time is free. It draws on your plan's included GB-hours first, then bills at the $0.05 per GB-hour overage rate, and counts toward your [spend cap](billing.md#spend-cap).
+
+`gregale sandbox session usage <id>` (`GET /v1/sandboxes/{id}/usage`, field `charge`) shows what a session used and cost, and `gregale billing usage summary` shows the month's sandbox GB-hours.
+
 ## Sandbox storage
 
 Paused sandbox sessions keep their memory capture, volume backup, browser profiles and recordings in storage. Each paid plan stores an average amount free each month; storage beyond it costs $0.03 per GiB-month. It is separate from the plan's object storage. Free has no persistent sessions.

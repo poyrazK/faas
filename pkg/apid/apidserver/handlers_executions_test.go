@@ -277,6 +277,18 @@ func TestExecutionDataProfileAdmissionAndReceiptProvenance(t *testing.T) {
 	e := setup(t, api.PlanPro)
 	identity := enableExecutionAPIForTest(t, &e)
 	req := api.CreateExecutionRequest{Runtime: api.ExecutionRuntimePython313, Profile: api.ExecutionProfilePythonDataV1, Source: "def main(input, context): return input"}
+	// ADR-171 amendment 8: without the profile's base the API neither offers
+	// nor admits it; production listed it and failed every run.
+	if rec := e.do(t, http.MethodPost, "/v1/executions", req, nil); rec.Code != http.StatusNotImplemented {
+		t.Fatalf("admission without the profile=%d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.do(t, http.MethodGet, "/v1/executions/capabilities", nil, nil); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), string(req.Profile)) {
+		t.Fatalf("capabilities without the profile=%d: %s", rec.Code, rec.Body.String())
+	}
+	(*e.S()).WithPythonDataProfileEnabled(true)
+	if rec := e.do(t, http.MethodGet, "/v1/executions/capabilities", nil, nil); !strings.Contains(rec.Body.String(), string(req.Profile)) {
+		t.Fatalf("capabilities with the profile: %s", rec.Body.String())
+	}
 	rec := e.do(t, http.MethodPost, "/v1/executions", req, nil)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("admission=%d: %s", rec.Code, rec.Body.String())
@@ -301,7 +313,10 @@ func TestExecutionDataProfileAdmissionAndReceiptProvenance(t *testing.T) {
 	if _, err := e.store.PinExecutionRuntime(ctx, claim.ID, *claim.LeaseToken, digest, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.store.MarkExecutionRunning(ctx, claim.ID, *claim.LeaseToken, time.Now().UTC()); err != nil {
+	if response.StartPath != "" || strings.Contains(rec.Body.String(), "start_path") {
+		t.Fatalf("a Run that has not started reports start_path: %s", rec.Body.String())
+	}
+	if _, err := e.store.MarkExecutionRunningVia(ctx, claim.ID, *claim.LeaseToken, api.ExecutionStartPathTemplate, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.store.CompleteExecution(ctx, state.CompleteExecutionParams{ID: claim.ID, LeaseToken: *claim.LeaseToken, Status: api.ExecutionStatusSucceeded, Result: json.RawMessage("null"), FinishedAt: time.Now().UTC()}); err != nil {
@@ -316,6 +331,10 @@ func TestExecutionDataProfileAdmissionAndReceiptProvenance(t *testing.T) {
 	}
 	if response.RuntimeImageDigest != digest || response.Profile != req.Profile || response.Packages["pandas"] == "" {
 		t.Fatalf("terminal provenance=%+v", response)
+	}
+	// ADR-171 amendment 6: the receipt says how the VM started.
+	if response.StartPath != api.ExecutionStartPathTemplate {
+		t.Fatalf("start_path = %q, want template: %s", response.StartPath, rec.Body.String())
 	}
 }
 

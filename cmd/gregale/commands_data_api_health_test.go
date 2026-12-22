@@ -36,7 +36,7 @@ func dataAPIHealthPoolFixture(capacity int) string {
 }
 
 func TestDataAPIHealthReportSeparatesCurrentChecksAndRecentFailures(t *testing.T) {
-	for _, scenario := range []string{"healthy", "saturated", "paused", "unready", "engine-exit", "legacy", "edge-health", "redirect", "partial-logs", "logs-unavailable", "deadline", "pool-waiting", "pool-waiting-idle", "pool-timeouts", "pool-missing", "pool-invalid", "pool-unknown", "budget-unknown", "budget-exceeded", "database-timings"} {
+	for _, scenario := range []string{"healthy", "saturated", "paused", "unready", "engine-exit", "legacy", "edge-health", "redirect", "partial-logs", "logs-unavailable", "deadline", "pool-waiting", "pool-waiting-idle", "pool-timeouts", "pool-missing", "pool-invalid", "pool-unknown", "budget-unknown", "budget-exceeded", "database-timings", "batching-on", "batching-direct", "batching-invalid"} {
 		t.Run(scenario, func(t *testing.T) {
 			var redirected, reads atomic.Int32
 			target := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { redirected.Add(1) }))
@@ -103,6 +103,12 @@ func TestDataAPIHealthReportSeparatesCurrentChecksAndRecentFailures(t *testing.T
 					body = strings.ReplaceAll(body, `"waiting":0`, `"waiting":"private-response-secret"`)
 				case "pool-unknown":
 					body = strings.ReplaceAll(body, dataAPIHealthPoolFixture(api.DataAPIDefaultPoolConnections), `{"state":"unknown","reason":"timeout","checked_at":"2026-10-16T10:00:00Z"}`)
+				case "batching-on":
+					body = strings.ReplaceAll(body, `,"private":`, `,"engine_batching":{"state":"on","transactions":12,"background_ends":9,"background_end_errors":1,"passed_through":3},"private":`)
+				case "batching-direct":
+					body = strings.ReplaceAll(body, `,"private":`, `,"engine_batching":{"state":"direct","reason":"unsupported_connection"},"private":`)
+				case "batching-invalid":
+					body = strings.ReplaceAll(body, `,"private":`, `,"engine_batching":{"state":"on","transactions":"private-response-secret"},"private":`)
 				}
 				if scenario == "engine-exit" {
 					body = strings.ReplaceAll(strings.ReplaceAll(body, `"engine":"reachable"`, `"engine":"unreachable"`), `"sql":"unready"`, `"sql":"unknown"`)
@@ -214,7 +220,7 @@ func TestDataAPIHealthReportSeparatesCurrentChecksAndRecentFailures(t *testing.T
 			if scenario == "legacy" || scenario == "edge-health" {
 				wantReads++
 			}
-			if (code == 0) != (scenario == "healthy" || scenario == "pool-timeouts" || scenario == "pool-waiting-idle" || scenario == "budget-unknown" || scenario == "database-timings") || reads.Load() != wantReads || redirected.Load() != 0 {
+			if (code == 0) != (scenario == "healthy" || strings.HasPrefix(scenario, "batching-") || scenario == "pool-timeouts" || scenario == "pool-waiting-idle" || scenario == "budget-unknown" || scenario == "database-timings" || scenario == "partial-logs" || scenario == "logs-unavailable" || scenario == "deadline") || reads.Load() != wantReads || redirected.Load() != 0 {
 				t.Fatalf("exit=%d reads=%d redirects=%d report=%+v", code, reads.Load(), redirected.Load(), report)
 			}
 			if scenario == "edge-health" && (report.Status != "unknown" || !slices.Contains(report.PartialReasons, "readiness_edge_answered")) {
@@ -242,6 +248,21 @@ func TestDataAPIHealthReportSeparatesCurrentChecksAndRecentFailures(t *testing.T
 			}
 			if (scenario == "legacy" || scenario == "redirect" || scenario == "partial-logs" || scenario == "logs-unavailable" || scenario == "deadline") && !report.Partial {
 				t.Fatal("missing coverage must stay partial")
+			}
+			if (scenario == "partial-logs" || scenario == "logs-unavailable" || scenario == "deadline") && (report.Status != "healthy" || !slices.Contains(report.PartialReasons, "recent_diagnostics_partial")) {
+				t.Fatalf("a partial log sample must stay listed beside healthy current readiness: %+v", report)
+			}
+			// Engine batching is reported, never a finding (ADR-20261220183129).
+			if batching := report.Readiness.EngineBatching; strings.HasPrefix(scenario, "batching-") {
+				want := map[string]string{"batching-on": "on", "batching-direct": "direct", "batching-invalid": "invalid"}[scenario]
+				if batching == nil || batching.State != want || report.Status != "healthy" {
+					t.Fatalf("engine batching = %+v in %+v, want %s", batching, report, want)
+				}
+				if scenario == "batching-on" && (*batching.Transactions != 12 || *batching.BackgroundEndErrors != 1) {
+					t.Fatalf("engine batching counts = %+v", batching)
+				}
+			} else if batching != nil && scenario != "edge-health" {
+				t.Fatalf("a runtime without the report gained one: %+v", batching)
 			}
 			if strings.HasPrefix(scenario, "pool-") {
 				if report.Readiness.State != "ok" || report.Readiness.Ready == nil || !*report.Readiness.Ready {

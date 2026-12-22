@@ -51,21 +51,21 @@ func TestBrotliWindowBits(t *testing.T) {
 func TestDecodeWAFBrotliWindowBound(t *testing.T) {
 	payload := []byte(`{"q":"${jndi:ldap://x/a}"}`)
 	big := brotliWindow(t, payload, api.EdgeWAFBodyBrotliMaxWindowBits+1)
-	if _, err := decodeWAFBrotli(big, 1024); !errors.Is(err, errWAFDecodeWindow) {
+	if _, err := decodeWAFBrotli(wafBrotliDecodes, big, 1024); !errors.Is(err, errWAFDecodeWindow) {
 		t.Fatalf("window %d: err = %v, want errWAFDecodeWindow", api.EdgeWAFBodyBrotliMaxWindowBits+1, err)
 	}
-	body, truncated, changed := decodeWAFBody(big, false, "br", "application/json", 1024)
+	body, truncated, changed := decodeWAFBodyParts(big, false, "br", "application/json", 1024)
 	if changed || truncated || !bytes.Equal(body, big) {
 		t.Fatalf("over the bound: body %q, truncated %v, changed %v; want the bytes as sent", body, truncated, changed)
 	}
 	ok := brotliWindow(t, payload, api.EdgeWAFBodyBrotliMaxWindowBits)
-	if body, _, changed := decodeWAFBody(ok, false, "br", "application/json", 1024); !changed || !bytes.Equal(body, payload) {
+	if body, _, changed := decodeWAFBodyParts(ok, false, "br", "application/json", 1024); !changed || !bytes.Equal(body, payload) {
 		t.Fatalf("at the bound: body %q, changed %v", body, changed)
 	}
 	// The bomb the bound is for: a few bytes that fill a 16 MiB window.
 	bomb := brotliWindow(t, make([]byte, 16<<20), 24)
 	start := time.Now()
-	decodeWAFBody(bomb, false, "br", "application/json", api.EdgeWAFEmergencyMaxBodyBytes)
+	decodeWAFBodyParts(bomb, false, "br", "application/json", api.EdgeWAFEmergencyMaxBodyBytes)
 	if took := time.Since(start); took > 5*time.Millisecond {
 		t.Errorf("a %d-byte 16 MiB-window stream took %v to refuse", len(bomb), took)
 	}

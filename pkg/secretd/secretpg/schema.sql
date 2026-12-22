@@ -14,6 +14,7 @@ CREATE TABLE secret_open_audit (
     node_id   uuid        NOT NULL,
     app_id    uuid,
     job_id    uuid,
+    postgres_database_task_id uuid,
     via       text        NOT NULL,
     entries   integer     NOT NULL,
     opened_at timestamptz NOT NULL DEFAULT now()
@@ -298,6 +299,31 @@ CREATE TABLE sandbox_credential_seal_audit (
     account_id     uuid        NOT NULL,
     group_id       uuid        NOT NULL,
     key            text        NOT NULL,
+    credential_set uuid        NOT NULL,
+    created_by     text        NOT NULL,
+    sealed_at      timestamptz NOT NULL DEFAULT now()
+);
+
+-- Projection of postgres_database_tasks (ADR-20261204214006 amendment 2),
+-- read by OpenPostgresDatabaseTaskLogin.
+CREATE TABLE postgres_database_tasks (
+    id                    uuid PRIMARY KEY,
+    account_id            uuid        NOT NULL,
+    database_id           uuid        NOT NULL,
+    status                text        NOT NULL,
+    lease_token           uuid,
+    lease_owner           text,
+    lease_expires_at      timestamptz,
+    cancel_requested_at   timestamptz,
+    credential_ciphertext bytea,
+    login_disabled_at     timestamptz
+);
+
+CREATE TABLE sandbox_registry_credential_seal_audit (
+    id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    account_id     uuid        NOT NULL,
+    project_id     uuid        NOT NULL,
+    registry       text        NOT NULL,
     credential_set uuid        NOT NULL,
     created_by     text        NOT NULL,
     sealed_at      timestamptz NOT NULL DEFAULT now()

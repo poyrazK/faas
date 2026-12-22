@@ -115,7 +115,7 @@ func (h *Handler) prepareGatewayRead(r *http.Request, req requestContext, key, n
 
 func (h *Handler) verifySignedReadResponse(w http.ResponseWriter, r *http.Request, req requestContext, response *http.Response) bool {
 	capability := req.credential.URL
-	if capability == nil || capability.DownloadPart == nil && capability.Request.ChecksumMode == "" {
+	if capability == nil || capability.DownloadPart == nil && capability.Request.ChecksumMode == "" && capability.Request.IfMatch == "" {
 		return true
 	}
 	if etag := capability.Request.IfMatch; etag != "" && (len(response.Header.Values("ETag")) != 1 || response.Header.Get("ETag") != etag) {
@@ -137,6 +137,13 @@ func (h *Handler) verifySignedReadResponse(w http.ResponseWriter, r *http.Reques
 			return true
 		}
 		writeS3Error(w, http.StatusBadGateway, "InvalidRangeResponse", "Storage did not return the signed object part.", r.URL.Path, req.requestID)
+		return false
+	}
+	if capability.Request.ChecksumMode == "" {
+		if response.StatusCode == http.StatusOK && !response.Uncompressed && response.Header.Get("Content-Range") == "" {
+			return true
+		}
+		writeS3Error(w, http.StatusBadGateway, "InvalidObjectResponse", "Storage did not return the selected object bytes.", r.URL.Path, req.requestID)
 		return false
 	}
 	encoding := response.Header.Get("Content-Encoding")

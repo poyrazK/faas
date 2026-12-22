@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -63,7 +64,7 @@ func (s *postgresVerificationStore) RecordPostgresVerification(context.Context, 
 }
 
 func TestPostgresCutoverVerificationKeepsRuntimeCustody(t *testing.T) {
-	for _, mode := range []string{"valid", "compute_caller", "unknown_caller", "stale_lease", "changed_target", "other_account", "other_member", "digest", "kid", "ref", "stored_ref", "hash", "fingerprint", "other_bound_account", "corrupt", "audit_failure", "sql_failure", "rotation", "legacy_unbound"} {
+	for _, mode := range []string{"valid", "compute_caller", "unknown_caller", "stale_lease", "changed_target", "other_account", "other_member", "digest", "kid", "ref", "stored_ref", "hash", "fingerprint", "other_bound_account", "corrupt", "audit_failure", "sql_failure", "sql_unreachable", "rotation", "legacy_unbound"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newFixture(t, 0)
 			runtime, _ := agekey.GenerateClassicIdentity()
@@ -104,8 +105,13 @@ func TestPostgresCutoverVerificationKeepsRuntimeCustody(t *testing.T) {
 				if dsn != value || access != managedpostgres.CredentialReadWrite || major != 17 {
 					t.Fatal("wrong credential probe")
 				}
+				// Only a probe that connected and found the session wrong is
+				// a refusal; an unreachable copy is retried.
 				if mode == "sql_failure" {
-					return errors.New("synthetic-password must never appear in RPC errors")
+					return fmt.Errorf("synthetic-password must never appear in RPC errors: %w", managedpostgres.ErrConflict)
+				}
+				if mode == "sql_unreachable" {
+					return fmt.Errorf("synthetic-password must never appear in RPC errors: %w", managedpostgres.ErrUnavailable)
 				}
 				return nil
 			})
@@ -123,12 +129,18 @@ func TestPostgresCutoverVerificationKeepsRuntimeCustody(t *testing.T) {
 				want = codes.PermissionDenied
 			case "stale_lease":
 				req.LeaseToken = "old"
+				want = codes.Aborted
 			case "changed_target":
 				store.current = false
+				want = codes.Aborted
 			case "other_account":
 				req.AccountId = "another-account"
+				want = codes.Aborted
 			case "other_member":
 				req.CredentialId = "other-member"
+				want = codes.Aborted
+			case "sql_unreachable":
+				want = codes.Unavailable
 			case "digest":
 				req.CiphertextSha256 = make([]byte, 32)
 			case "kid":
@@ -161,7 +173,7 @@ func TestPostgresCutoverVerificationKeepsRuntimeCustody(t *testing.T) {
 			if want == codes.OK && (resp == nil || proto.Size(resp) != 0 || calls != 1) {
 				t.Fatalf("response=%v calls=%d", resp, calls)
 			}
-			if want != codes.OK && mode != "sql_failure" && calls != 0 {
+			if want != codes.OK && mode != "sql_failure" && mode != "sql_unreachable" && calls != 0 {
 				t.Fatalf("refused request reached SQL: %d", calls)
 			}
 			metric, label, labelValue := "faas_secretd_opens_total", "via", "verification"

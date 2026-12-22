@@ -25,6 +25,23 @@ type EnvironmentChangeKind string
 // once approved.
 const EnvironmentChangeDeploy EnvironmentChangeKind = "deploy"
 
+// EnvironmentChangeRollback is a rollback to an earlier release that runs
+// once approved, while the release it replaces still serves.
+const EnvironmentChangeRollback EnvironmentChangeKind = "rollback"
+
+// Held requests (amendment 6): a configuration, scaling or routing request
+// that applies when its requester repeats it once approved.
+const (
+	EnvironmentChangeConfig  EnvironmentChangeKind = "config"
+	EnvironmentChangeScaling EnvironmentChangeKind = "scaling"
+	EnvironmentChangeRouting EnvironmentChangeKind = "routing"
+)
+
+// IsRequest reports whether k is a held request's kind.
+func (k EnvironmentChangeKind) IsRequest() bool {
+	return k == EnvironmentChangeConfig || k == EnvironmentChangeScaling || k == EnvironmentChangeRouting
+}
+
 // EnvironmentChangeState is a held change's stored state. A pending change
 // past its expiry is expired; nothing rewrites the row.
 type EnvironmentChangeState string
@@ -48,6 +65,14 @@ type EnvironmentChange struct {
 	Kind          EnvironmentChangeKind
 	AppID         string
 	DeploymentID  string
+	// RollbackDeploymentID is a held rollback's target release. It is not
+	// DeploymentID, so a held deploy's lookup never finds a rollback.
+	RollbackDeploymentID string
+	// RequestFingerprint identifies a held request: its method, path, query
+	// and body digest. The body itself is never kept.
+	RequestFingerprint string
+	// AppliedAt is when the requester repeated an approved request.
+	AppliedAt *time.Time
 	// Summary is what the approver is shown: for a deploy, the release's
 	// source and commit. It never holds a secret value.
 	Summary              json.RawMessage
@@ -60,6 +85,15 @@ type EnvironmentChange struct {
 	ExpiresAt            time.Time
 	CreatedAt            time.Time
 	DecidedAt            *time.Time
+}
+
+// Release is the release a change is about: a held deploy's staged
+// release, a held rollback's target.
+func (c EnvironmentChange) Release() string {
+	if c.DeploymentID != "" {
+		return c.DeploymentID
+	}
+	return c.RollbackDeploymentID
 }
 
 // Status is the change's state at now: a pending change past its expiry
@@ -102,6 +136,27 @@ type EnvironmentChangeStore interface {
 	// EnvironmentChangeForDeployment returns the latest change recorded for
 	// a staged release, in any state, or ErrNotFound.
 	EnvironmentChangeForDeployment(ctx context.Context, deploymentID string) (EnvironmentChange, error)
+	// HoldRollback records a pending rollback, superseding the app's older
+	// pending rollback in the same environment. The caller fills every field
+	// but ID, Kind, DeploymentID, State and the decision.
+	HoldRollback(ctx context.Context, change EnvironmentChange) (DeploymentHoldResult, error)
+	// ApprovedRollback returns the latest approved rollback of an app in an
+	// environment to one release, or ErrNotFound.
+	ApprovedRollback(ctx context.Context, appID, environmentID, targetDeploymentID string) (EnvironmentChange, error)
+	// HoldRequest records a pending held request. The caller fills every
+	// field but ID, DeploymentID, RollbackDeploymentID, State and the
+	// decision; Kind must be a request kind.
+	HoldRequest(ctx context.Context, change EnvironmentChange) (EnvironmentChange, error)
+	// LatestRequestChange returns the latest held request a requester made
+	// with fingerprint in an environment, or ErrNotFound.
+	LatestRequestChange(ctx context.Context, environmentID, requesterAccountID, fingerprint string) (EnvironmentChange, error)
+	// UseApprovedChange marks an approved held request or rollback used; it
+	// returns ErrEnvironmentChangeNotPending when it was not approved or was
+	// used.
+	UseApprovedChange(ctx context.Context, id string, now time.Time) (EnvironmentChange, error)
+	// ReleaseApprovedChange gives back a use made at appliedAt whose change
+	// did not apply, so the approval can be used again.
+	ReleaseApprovedChange(ctx context.Context, id string, appliedAt time.Time) error
 	// EnvironmentChangePolicy returns an environment's own expiry and
 	// channels for held changes; the zero policy when it set none.
 	EnvironmentChangePolicy(ctx context.Context, environmentID string) (EnvironmentChangePolicy, error)
@@ -258,7 +313,11 @@ func deploymentHoldForCreate(ctx context.Context, d Deployment) (deploymentHoldI
 }
 
 func validateEnvironmentChange(c EnvironmentChange) error {
-	for _, id := range []string{c.AccountID, c.ProjectID, c.EnvironmentID, c.AppID} {
+	ids := []string{c.AccountID, c.ProjectID, c.EnvironmentID}
+	if c.AppID != "" || !c.Kind.IsRequest() {
+		ids = append(ids, c.AppID)
+	}
+	for _, id := range ids {
 		if _, err := uuid.Parse(id); err != nil {
 			return ErrInvalidArgument
 		}
@@ -339,7 +398,9 @@ func environmentChangeFromRow(r envsql.EnvironmentChange) EnvironmentChange {
 	return EnvironmentChange{
 		ID: pgUUIDString(r.ID), AccountID: pgUUIDString(r.AccountID), ProjectID: pgUUIDString(r.ProjectID),
 		EnvironmentID: pgUUIDString(r.EnvironmentID), Kind: EnvironmentChangeKind(r.Kind),
-		AppID: pgUUIDString(r.AppID), DeploymentID: pgUUIDString(r.DeploymentID), Summary: json.RawMessage(r.Summary),
+		AppID: pgUUIDString(r.AppID), DeploymentID: pgUUIDString(r.DeploymentID),
+		RollbackDeploymentID: pgUUIDString(r.RollbackDeploymentID), RequestFingerprint: r.RequestFingerprint,
+		AppliedAt: pgTimeUTCPtr(r.AppliedAt), Summary: json.RawMessage(r.Summary),
 		RequestedByAccountID: pgUUIDString(r.RequestedByAccountID), RequestedByPrincipal: r.RequestedByPrincipal,
 		State: EnvironmentChangeState(r.State), DecidedByAccountID: pgUUIDString(r.DecidedByAccountID),
 		DecidedByPrincipal: r.DecidedByPrincipal, DecisionComment: r.DecisionComment,

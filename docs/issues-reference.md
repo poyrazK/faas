@@ -326,9 +326,10 @@ traffic even when only a sample of requests is stored (see [Limits](#limits)).
 HTTP records are retried in memory for up to an hour if ingestion is briefly
 unavailable; a longer interruption can still lose some of them.
 
-### Opt-in failure-site grouping
+### Failure-site grouping
 
-The default `legacy` strategy (grouping version 1) uses every application frame,
+The `legacy` strategy (grouping version 1; the default for Go, REST and
+OpenTelemetry) uses every application frame,
 or route/status/normalized message when no application frames are available.
 The opt-in `failure-site-v1` strategy (grouping version 2) uses the application
 frame nearest the failure plus a stable error code or normalized message.
@@ -686,6 +687,41 @@ saved fingerprint under the saved grouping version. Unsupported versions or
 mismatches show an unavailable notice; expired occurrences have no explanation.
 This describes group identity, without establishing an incident's root cause.
 
+### Runtime failure occurrences
+
+Runtime failures arrive with `source_kind: "runtime"` and
+`grouping_strategy: "runtime-v1"` (grouping version 5). The `exception_type`
+is the failure kind, and it alone is the group identity within an app:
+
+| `exception_type` | Failure | `error_code` |
+|---|---|---|
+| `RuntimeOutOfMemory` | the workload cgroup killed the app; `message` names peak and plan MB | none |
+| `RuntimeBootFailed` | a release's VM failed to start | none |
+| `RuntimeLivenessFailed` | the health probe failed and the instance was restarted | probe reason, such as `liveness_timeout` |
+| `RuntimeRestartLoop` | three restarts in 300 s stopped the deployment | `liveness_exhausted` |
+
+`tags.instance_id` names the failed instance. The grouping explanation reports
+`strategy: "runtime-v1"` and `basis: "runtime-kind"`. Failed boots and
+liveness failures on a server that ran no other deployment within ten minutes
+are treated as platform faults and open nothing; `liveness_conn_err` never
+counts.
+
+In issue detail, each runtime occurrence that names an instance carries
+`events[].runtime_logs`:
+
+```json
+{"status": "attached", "lines": [
+  {"at": "2026-12-16T10:04:59.120Z", "stream": "stderr", "line": "FATAL: heap out of memory"}
+]}
+```
+
+`status` is `pending` until the instance's archive is read (from about six
+minutes after the failure), `attached` with up to 20 lines from the five
+minutes before the failure (oldest first, each redacted and capped at 1 KiB),
+or `none` when nothing was archived within 15 minutes. Restart-loop
+occurrences carry no lines. Lines expire with their occurrence and are never
+sent in webhooks, Slack, email or tracker tickets.
+
 ### Reversible manual grouping
 
 Open **Merge or split issue groups** in the dashboard to combine fingerprint
@@ -792,8 +828,8 @@ and dashboard CSRF, with actor-attributed audit on both identities.
 
 ### Cause-aware grouping
 
-Opt into `cause-chain-v1` with Node `groupingStrategy`, Python
-`grouping_strategy`, or Go `IssueReporterOptions.GroupingStrategy`. This creates
+The Node and Python reporters use `cause-chain-v1` by default since SDK 0.1.13.
+In Go, opt in with `IssueReporterOptions.GroupingStrategy`. Switching creates
 version 3 groups; existing version 1/2 identities and history remain unchanged.
 
 Wrapped failures group using the deepest reported cause's type, nearest usable
@@ -1302,7 +1338,7 @@ Preview is offline and emits the ordered routing policy plus original line numbe
 
 > **Preview.** The webhook bridge below works on every Issues plan. The Slack
 > workspace installation and native Slack alerts in the subsections that follow
-> are a preview (`issue-trackers`) and appear only for accounts in it.
+> are a preview (`issue-slack`) and appear only for accounts in it.
 
 The Node SDK exposes `issueSlackMessageFromWebhook` for signature verification,
 app/team/event filtering, and Slack plain-text alert formatting. The runnable
@@ -1446,7 +1482,7 @@ native escalation and Slack handling actions are described below; workspace OAut
 
 ## GitHub and Linear tracker links
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1466,7 +1502,7 @@ A group can acquire 20 references directly. Merges preserve all existing referen
 
 ## Create a GitHub or Linear ticket
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1487,7 +1523,7 @@ If a timeout, server error or crash leaves creation uncertain, the CLI stops rat
 
 ## Synchronize tracker status
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1507,7 +1543,7 @@ The CLI finds the link through paginated issue-group references, checks exact pr
 
 ## Use the native GitHub connection
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1527,7 +1563,7 @@ Native mode cannot be combined with `--token-env`; `--linear-state` applies only
 
 ## Native GitHub ticket creation
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1551,7 +1587,7 @@ The API is `POST /v1/apps/{slug}/issues/{issue_id}/native-tickets` with `request
 
 ## Automatic native GitHub lifecycle sync
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1579,7 +1615,7 @@ The API is GET/PUT `/v1/apps/{slug}/issues/{issue_id}/tracker-links/{link_id}/au
 
 ## Connect a Linear team
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1609,7 +1645,7 @@ operations. Native Linear creation and lifecycle sync are described below; OAuth
 
 ## Native Linear ticket creation
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1651,7 +1687,7 @@ the stored personal API key; Native Linear lifecycle sync is described below; OA
 
 ## Native Linear lifecycle sync
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1697,7 +1733,7 @@ sync is described below.
 
 ## Automatic native Linear lifecycle sync
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1745,7 +1781,7 @@ needs only `enabled: false` and the current `expected_revision`.
 
 ## Manage tracker sync in the dashboard
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1787,7 +1823,7 @@ workflow UUIDs.
 
 ## Provider callbacks for prompt tracker refresh
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 

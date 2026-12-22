@@ -1448,6 +1448,14 @@ message SandboxRunResume {
   // forked_from is the fork's source session; the guest learns it once the
   // fork restores (GREGALE_FORKED_FROM, §3). Only with fork.
   string forked_from = 8;
+  // disk_only: boot the capture's disk without its memory
+  // (ADR-20261218142233 §5). Only with fork.
+  bool disk_only = 9;
+  // warm_node_ids are nodes that recently started sessions from the same
+  // checkpoint, newest first: their node caches likely hold the capture,
+  // so placement prefers them after node_id (ADR-20261218142233 §8).
+  // Ignored with require_node.
+  repeated string warm_node_ids = 10;
 }
 
 // SandboxLocale is a browser session's locale, timezone and location
@@ -1560,6 +1568,9 @@ message SandboxRunStart {
   // ADR-20261206083500 §3: the browser keeps bodies in its network
   // capture.
   bool browser_capture_bodies = 34;
+  // ADR-20261128180713 §4: the browser's agents may type into payment
+  // providers' frames.
+  bool browser_payment_frames = 49;
   // ADR-20261206152828 §2: how the browser answers its pages' JavaScript
   // dialogs: accept, dismiss or leave; empty is auto.
   string browser_dialogs = 35;
@@ -1578,6 +1589,10 @@ message SandboxRunStart {
   // first page, as the JSON list of api.SandboxBrowserRequestRule; empty
   // for none. vmmd validates it and passes it to the guest base64.
   bytes browser_request_rules = 47;
+  // ADR-20261220090000 §3: "shared" or "dedicated" when the session asked for
+  // a static egress address; schedd places it only on the nodes holding that
+  // address. Empty (and an older agentd) places it anywhere.
+  string static_egress = 48;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -2143,6 +2158,8 @@ message AgentRunBooted {
   // credentials_update relays vmmd's RunSandboxBooted.credentials_update
   // (ADR-20261210094342 §3).
   bool credentials_update = 14;
+  // ipv6 relays vmmd's RunSandboxBooted.ipv6 (ADR-20261213134629 §7).
+  bool ipv6 = 15;
 }
 
 message AgentRunOutput {

@@ -95,12 +95,10 @@ issue_slack_*
 issue_application_*
 issue_ticket_pending
 
-# AI access tokens and agent runs (preview; docs unpublished). The AI
-# gateway's codes are published with its page (ADR-20261208115402), and
-# outbound integration codes with the integrations page.
-outbound_access_token_*
-outbound_ai_access_token_*
-# Managed prompts stay preview too.
+# Agent runs (preview; docs unpublished). The AI gateway's codes are
+# published with its page (ADR-20261208115402), access tokens since
+# ADR-20261209135431 am. 1, and outbound integration codes with the
+# integrations page.
 outbound_agent_run_*
 
 # Postgres change workers, preview databases and production forks (preview;
@@ -114,10 +112,8 @@ execution_*
 executions_*
 image_run_*
 
-# Environment branches and environment GitOps (dark or preview; docs
-# unpublished).
-environment_branch_*
-environment_has_branches
+# Environment GitOps (preview; docs unpublished). Environment branches are
+# beta with a published page, so their codes are listed.
 environment_gitops_*
 environment_git_*
 environment_field_git_managed
@@ -229,3 +225,5 @@ postgres_database_bound
 postgres_database_task_active
 postgres_database_not_ready
 postgres_database_task_unsupported
+plan_limit_secret_syncs
+secret_sync_*

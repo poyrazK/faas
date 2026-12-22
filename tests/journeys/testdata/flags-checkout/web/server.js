@@ -7,6 +7,7 @@
 //   GET /debug               why the SDK has no configuration: the refresh
 //                            error and the identity and runtime statuses
 //   GET /checkout            checks the "checkout" variant flag, marks it used
+//   GET /checkout?peek=1     the same decision, without tracking an event
 //   GET /checkout?convert=1  also tracks an order_completed conversion
 //   POST /hooks/analytics    records an analytics export webhook delivery
 //   GET /hooks/analytics     {"deliveries": [...]}: the recorded deliveries,
@@ -21,8 +22,22 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { GregaleFlags, GREGALE_FLAG_EVIDENCE_HEADER, GREGALE_FLAG_SDK_CAPABILITIES } from "./gregale-flags.mts";
 
-// INSTANCE tells this process apart from the app's other instances.
-const INSTANCE = randomUUID();
+// instanceID tells this VM apart from the app's other instances. It is read
+// on first use, after any snapshot restore, from the kernel RNG that the
+// resume hook reseeds: a value made at module load is baked into the
+// snapshot and every restored instance would share it (prod load run
+// 2026-12-20 counted 1 instance).
+let instance = "";
+function instanceID() {
+  if (!instance) {
+    try {
+      instance = readFileSync("/proc/sys/kernel/random/uuid", "utf8").trim();
+    } catch {
+      instance = randomUUID();
+    }
+  }
+  return instance;
+}
 
 const config = JSON.parse(readFileSync(new URL("./config.json", import.meta.url), "utf8"));
 const flags = new GregaleFlags({ apiURL: config.apiURL, refreshMs: 2000, maxStaleMs: 10000 });
@@ -116,7 +131,8 @@ http
         const convert = url.searchParams.get("convert") === "1";
         // A plain visit is a funnel's first step; the journey converts in a
         // later request, since a funnel step must come after the one before.
-        const tracked = convert ? flags.track("order_completed", { value: 1200 }) : flags.track("checkout_viewed");
+        const peek = url.searchParams.get("peek") === "1";
+        const tracked = peek ? false : convert ? flags.track("order_completed", { value: 1200 }) : flags.track("checkout_viewed");
         await flags.flush();
         send(
           res,
@@ -128,7 +144,7 @@ http
             reason: decision.reason,
             rule_id: decision.rule_id || "",
             config_version: decision.config_version,
-            instance: INSTANCE,
+            instance: instanceID(),
             tracked,
             dropped: flags.droppedEvents(),
           },

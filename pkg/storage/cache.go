@@ -224,6 +224,8 @@ type LocalCacheBackend struct {
 	root     string
 	maxBytes int64
 	mu       sync.Mutex
+	// budgetScan lets installs skip the budget walk (cache_budget_scan.go).
+	budgetScan cacheBudgetScan
 	// driveDeltas makes Put upload snapshot drives as deltas against their
 	// layer (drive_delta_cache.go).
 	driveDeltas atomic.Bool
@@ -1326,6 +1328,9 @@ func (c *LocalCacheBackend) evictCache(key string) {
 // eviction spares protect, the entry just installed. Caller holds c.mu.
 func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 	// Entries carry their sidecar's key, which is a routed key's parent name.
+	if c.budgetScanCoversLocked(protect) {
+		return nil
+	}
 	protect = c.parentKey(protect)
 	entries, err := c.snapshotCacheLocked()
 	if err != nil {
@@ -1338,8 +1343,10 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 	if allocated <= c.maxBytes && !c.diskLowLocked() {
 		// Per-file allocation never undercounts shared blocks, so a cache
 		// under budget by that measure needs no extent scan.
+		c.noteBudgetScanLocked(allocated)
 		return nil
 	}
+	c.forgetBudgetScanLocked()
 	// Sort by eviction tier, then oldest-first; evict until budget restored
 	// (ADR-20261114182830: entries nothing references go first, live
 	// snapshot captures last).

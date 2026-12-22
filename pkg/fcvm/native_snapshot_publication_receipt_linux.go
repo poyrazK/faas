@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/openat2"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"golang.org/x/sys/unix"
 )
@@ -97,7 +98,7 @@ func (j *linuxNativeSnapshotPublicationJournal) readObjectLocked(ctx context.Con
 	if err := j.requireIntentLocked(ctx, intent); err != nil {
 		return r, err
 	}
-	fd, err := unix.Openat2(int(j.owner.Fd()), nativePublicationReceiptName(intent.Capture.CaptureID, kind), &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV})
+	fd, err := openat2.Open(int(j.owner.Fd()), nativePublicationReceiptName(intent.Capture.CaptureID, kind), &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV})
 	if err != nil {
 		return r, err
 	}

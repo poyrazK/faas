@@ -30,11 +30,14 @@ type Host interface {
 	// the problem.
 	TenantByPath(w http.ResponseWriter, r *http.Request, acct state.Account) (state.PlatformTenant, bool)
 	ConsumerResponse(state.APIConsumer) api.APIConsumerResponse
-	// AppCosts is each app's Gregale cost from start to end, in millicents of
-	// the returned currency.
-	AppCosts(ctx context.Context, acct state.Account, start, end time.Time) (map[string]int64, string, error)
+	// AppCosts is each app's Gregale cost from start to end, plan fee
+	// included (ADR-20261209093623 amendment 1).
+	AppCosts(ctx context.Context, acct state.Account, start, end time.Time) (AppCosts, error)
 	// FlagsEnabled reports whether customer Flags are on for the account.
 	FlagsEnabled(r *http.Request, acct state.Account) bool
+	// HealthEnabled reports whether the customer health score is on for
+	// the account (ADR-20261220191127 §5).
+	HealthEnabled(r *http.Request, acct state.Account) bool
 	Log() *slog.Logger
 }
 
@@ -79,6 +82,7 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, acct state.Account
 	g.deployments()
 	g.activity()
 	g.flags()
+	g.healthScore()
 	w.Header().Set("Cache-Control", "private, no-store")
 	httpkit.WriteJSON(w, http.StatusOK, Build(in))
 }

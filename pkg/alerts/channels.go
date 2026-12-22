@@ -212,6 +212,9 @@ func (e *Evaluator) channelMessage(ctx context.Context, rule state.AlertRule, ev
 	if rule.Metric == state.AlertMetricAIBudgetAlerts && event == alertchannels.EventFire {
 		msg.Notes = e.aiBudgetAlertNotes(ctx, rule)
 	}
+	if rule.Metric == state.AlertMetricNegativeMarginCustomers && event == alertchannels.EventFire {
+		msg.Notes = e.negativeMarginNotes(ctx, rule)
+	}
 	if msg.AppSlug = e.appSlug(ctx, rule.AppID); msg.AppSlug != "" && e.dashboardBaseURL != "" {
 		msg.DashboardURL = e.dashboardBaseURL + "/dashboard/apps/" + msg.AppSlug
 		if rule.Metric == state.AlertMetricRouteMonitorIncidents {

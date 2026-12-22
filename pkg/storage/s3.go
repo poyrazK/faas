@@ -18,6 +18,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
@@ -148,14 +149,19 @@ var (
 // already exist; its lifecycle, versioning and access policy are
 // infrastructure concerns that daemon startup never mutates.
 func NewS3StorageBackend(cfg S3Config, snapshotCompression string) (*S3StorageBackend, error) {
+	return newS3StorageBackendWithLimits(cfg, snapshotCompression, defaultS3UploadLimits)
+}
+
+func newS3StorageBackendWithLimits(cfg S3Config, snapshotCompression string, limits s3UploadLimits) (*S3StorageBackend, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	// No overall client timeout: a multi-GB rootfs download legitimately
-	// streams for minutes. A stalled server is caught by the header timeout
-	// and by the caller's context.
+	// streams for minutes. A stalled server is caught by the write stall
+	// limit, by the header timeout and by the caller's context.
 	transport.ResponseHeaderTimeout = 60 * time.Second
+	transport.DialContext = withWriteStall(transport.DialContext, limits.writeStall, limits.unacked)
 	var creds aws.CredentialsProvider = credentials.NewStaticCredentialsProvider(cfg.AccessKeyID, cfg.SecretAccessKey, "")
 	if cfg.AccessKeyID == "" {
 		creds = aws.AnonymousCredentials{}
@@ -173,7 +179,11 @@ func NewS3StorageBackend(cfg S3Config, snapshotCompression string) (*S3StorageBa
 		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
 		RetryMaxAttempts:           3,
 	})
-	return newS3StorageBackend(cfg.Bucket, snapshotCompression, &awsS3ArtifactStore{client: client})
+	uploadRetryer := retry.NewStandard(func(o *retry.StandardOptions) {
+		o.MaxAttempts = limits.attempts
+		o.MaxBackoff = limits.maxBackoff
+	})
+	return newS3StorageBackend(cfg.Bucket, snapshotCompression, &awsS3ArtifactStore{client: client, uploadRetryer: uploadRetryer})
 }
 
 func newS3StorageBackend(bucket, snapshotCompression string, store s3ArtifactStore) (*S3StorageBackend, error) {
@@ -358,6 +368,16 @@ func (b *S3StorageBackend) CopyObject(ctx context.Context, srcKey, dstKey string
 // awsS3ArtifactStore is the aws-sdk-go-v2 implementation of s3ArtifactStore.
 type awsS3ArtifactStore struct {
 	client *s3.Client
+	// uploadRetryer retries the requests that carry artifact bytes; nil keeps
+	// the client's own.
+	uploadRetryer aws.Retryer
+}
+
+// uploadOptions applies uploadRetryer to one request.
+func (s *awsS3ArtifactStore) uploadOptions(o *s3.Options) {
+	if s.uploadRetryer != nil {
+		o.Retryer = s.uploadRetryer
+	}
 }
 
 func normalizeS3Error(err error) error {
@@ -417,7 +437,7 @@ func (s *awsS3ArtifactStore) Put(ctx context.Context, bucket, key string, body i
 			ContentMD5:    contentMD5(buf[:n]),
 			ContentType:   aws.String(gcsContentType),
 			Metadata:      metadata,
-		})
+		}, s.uploadOptions)
 		return s3WriteConflict(normalizeS3Error(putErr))
 	}
 
@@ -440,33 +460,27 @@ func (s *awsS3ArtifactStore) Put(ctx context.Context, bucket, key string, body i
 		}
 		return cause
 	}
-	var parts []types.CompletedPart
-	for partNumber := int32(1); ; partNumber++ {
-		if partNumber > s3MaxParts {
-			return abort(fmt.Errorf("artifact exceeds %d parts of %d bytes", s3MaxParts, s3PartSize))
-		}
+	sent, err := uploadParts(ctx, body, buf, n, func(ctx context.Context, number int32, data []byte) (string, error) {
 		uploaded, upErr := s.client.UploadPart(ctx, &s3.UploadPartInput{
 			Bucket:        aws.String(bucket),
 			Key:           aws.String(key),
 			UploadId:      uploadID,
-			PartNumber:    aws.Int32(partNumber),
-			Body:          bytes.NewReader(buf[:n]),
-			ContentLength: aws.Int64(int64(n)),
-			ContentMD5:    contentMD5(buf[:n]),
-		})
+			PartNumber:    aws.Int32(number),
+			Body:          bytes.NewReader(data),
+			ContentLength: aws.Int64(int64(len(data))),
+			ContentMD5:    contentMD5(data),
+		}, s.uploadOptions)
 		if upErr != nil {
-			return abort(normalizeS3Error(upErr))
+			return "", normalizeS3Error(upErr)
 		}
-		parts = append(parts, types.CompletedPart{ETag: uploaded.ETag, PartNumber: aws.Int32(partNumber)})
-		n, err = readPart(ctx, body, buf)
-		if errors.Is(err, io.EOF) && n == 0 {
-			break
-		}
-		if err != nil && !errors.Is(err, io.EOF) {
-			return abort(err)
-		}
-		// A short final read (io.EOF with n > 0) is uploaded by the next
-		// iteration, which then observes EOF with n == 0 and completes.
+		return aws.ToString(uploaded.ETag), nil
+	})
+	if err != nil {
+		return abort(err)
+	}
+	parts := make([]types.CompletedPart, len(sent))
+	for i, p := range sent {
+		parts[i] = types.CompletedPart{ETag: aws.String(p.etag), PartNumber: aws.Int32(p.number)}
 	}
 	if _, err := s.client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
 		Bucket:          aws.String(bucket),

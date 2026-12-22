@@ -31,9 +31,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/onebox-faas/faas/internal/localfile"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/appmetrics"
 	"github.com/onebox-faas/faas/pkg/secretscan"
@@ -293,14 +293,14 @@ func cmdStatus(args []string) int {
 func cmdEnv(args []string) int {
 	if len(args) == 0 || args[0] == "clone-status" && !fullEnvironmentCloneCLI() ||
 		args[0] == "resume-automation" && !fullEnvironmentCloneCLI() && !environmentBranchCLI() {
-		usage := "usage: gregale env <set|unset|list|create|pull|push|import|diff|history|rollback|exec>"
+		usage := "usage: gregale env <set|unset|list|create|pull|push|import|sync|diff|history|rollback|exec>"
 		switch {
 		case fullEnvironmentCloneCLI():
-			usage = "usage: gregale env <set|unset|list|create|clone-status|resume-automation|pull|push|import|diff|history|rollback|exec>"
+			usage = "usage: gregale env <set|unset|list|create|clone-status|resume-automation|pull|push|import|sync|diff|history|rollback|exec>"
 		case environmentBranchCLI():
 			// Branches copy their parent's automation paused too
 			// (ADR-20261031193635 amendment 2026-11-17).
-			usage = "usage: gregale env <set|unset|list|create|resume-automation|pull|push|import|diff|history|rollback|exec>"
+			usage = "usage: gregale env <set|unset|list|create|resume-automation|pull|push|import|sync|diff|history|rollback|exec>"
 		}
 		PrintUsage(osStderr, usage, "env")
 		return 1
@@ -324,6 +324,8 @@ func cmdEnv(args []string) int {
 		return envPush(args[1:])
 	case "import":
 		return envImport(args[1:])
+	case "sync":
+		return envSync(args[1:])
 	case "diff":
 		// ADR-117 PR-C: env-diff matrix as a text table.
 		// Renders the same wire surface as GET /v1/apps/{slug}/env-diff
@@ -641,18 +643,27 @@ func envPush(args []string) int {
 	if *restart {
 		// Runtime configuration must not use the ordinary snapshot restart:
 		// capturing process memory would preserve the previous environment.
-		out, err := client.RestartAppFresh(context.Background(), *app)
+		// Like `env set --restart`, only the pushed scope's workloads restart.
+		wakeID, parked, err := restartAfterSecretChange(context.Background(), client, *app, *scope)
 		if err != nil {
 			receipt.Result = "restart_failed"
 			return envPushFailure(receipt, "Restart failed", err)
 		}
+		if parked {
+			receipt.Warnings = append(receipt.Warnings, parkedSecretChangeNote)
+			if jsonOutput {
+				return jsonOut(writeJSON(receipt))
+			}
+			PrintOK(osStdout, "%s", parkedSecretChangeNote)
+			return 0
+		}
 		receipt.ApplyMode = "fresh_restart_requested"
-		receipt.RestartRequested, receipt.WakeID = true, out.WakeID
+		receipt.RestartRequested, receipt.WakeID = true, wakeID
 		if jsonOutput {
 			return jsonOut(writeJSON(receipt))
 		}
-		PrintOK(osStdout, "Restart requested after env update (wake_id=%s)", out.WakeID)
-		printSecretUpdateNextSteps(*app, *scope, out.WakeID, receipt.UpdatedKeys...)
+		PrintOK(osStdout, "Restart requested after env update (wake_id=%s)", wakeID)
+		printSecretUpdateNextSteps(*app, *scope, wakeID, receipt.UpdatedKeys...)
 		return 0
 	}
 	// Default semantics are deliberately lazy: the API keeps live
@@ -707,39 +718,7 @@ func renderEnvPushScanNotes(findings []secretscan.Finding, w io.Writer) {
 // and the path to the file that passed the pre-open check. Parent directory
 // symlinks are supported, including macOS's /var alias.
 func openCustomerFile(path string) (*os.File, error) {
-	absIn, err := filepath.Abs(path)
-	if err != nil {
-		return nil, fmt.Errorf("could not absolutize %q: %w", path, err)
-	}
-	preInfo, err := os.Lstat(absIn)
-	if err != nil {
-		return nil, err
-	}
-	if preInfo.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("refusing to follow symlink at %q", path)
-	}
-	if !preInfo.Mode().IsRegular() {
-		return nil, fmt.Errorf("refusing non-regular file %q (mode %s)", path, preInfo.Mode())
-	}
-	f, err := os.OpenFile(absIn, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
-	}
-	opened, err := f.Stat()
-	if err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	postInfo, err := os.Lstat(absIn)
-	if err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	if !opened.Mode().IsRegular() || !os.SameFile(preInfo, opened) || !os.SameFile(opened, postInfo) {
-		_ = f.Close()
-		return nil, fmt.Errorf("refusing changed or non-regular file %q", path)
-	}
-	return f, nil
+	return localfile.OpenRegular(path)
 }
 
 // --- app scale / rename (called from cmdAppDispatch) ------------------------

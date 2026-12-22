@@ -2792,20 +2792,15 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 	var verifyStarted time.Time
 	if lifecycleChanged {
 		verifyStarted = time.Now()
-		latestApp, readErr := e.store.AppByID(leaderCtx, appID)
+		lifecycle, readErr := state.ReadAppWakeLifecycle(leaderCtx, e.store, appID)
 		if readErr != nil {
-			out.Err = fmt.Errorf("sched: EnsureWake: verify app lifecycle after boot: %w", readErr)
+			out.Err = fmt.Errorf("sched: EnsureWake: %w", readErr)
 			return out, out.Err
 		}
-		latestAccount, accountErr := state.AppResourceAccount(leaderCtx, e.store, latestApp)
-		if accountErr != nil {
-			out.Err = fmt.Errorf("sched: EnsureWake: verify account lifecycle after boot: %w", accountErr)
-			return out, out.Err
-		}
-		if latestApp.Status != state.AppActive || !latestAccount.Active() {
+		if lifecycle.Status != state.AppActive || lifecycle.InactiveOwner != nil {
 			_, parkErr := e.ParkApp(context.WithoutCancel(leaderCtx), appID)
-			if !latestAccount.Active() {
-				out.Err = errors.Join(ErrPermanentWake, latestAccount.InactiveProblem(), parkErr)
+			if lifecycle.InactiveOwner != nil {
+				out.Err = errors.Join(ErrPermanentWake, lifecycle.InactiveOwner, parkErr)
 			} else {
 				out.Err = errors.Join(ErrPermanentWake, api.NewProblem(http.StatusConflict, api.CodeConflict,
 					"App was parked during wake", "the newer park request took precedence"), parkErr)
@@ -10497,9 +10492,10 @@ func (e *Engine) KillStuck(ctx context.Context, instanceID, appID string, reason
 // (probe set {liveness_n_consecutive, liveness_timeout,
 // liveness_conn_refused, liveness_conn_err, liveness_non_200} plus
 // source classifications {liveness_infrastructure,
-// liveness_process_exited}). Infrastructure is recoverable but is
-// deliberately excluded from the app-wide permanent-eviction budget;
-// process_exited remains eligible for that budget.
+// liveness_process_exited, liveness_memory_starved}). Infrastructure is
+// recoverable but is deliberately excluded from the app-wide
+// permanent-eviction budget; process_exited and memory_starved remain
+// eligible for that budget.
 // Audit-kind discriminator is `liveness_failed` (the state-machine
 // event); `reason` lands in the audit row's data JSON so the
 // dashboard can group by outcome class.

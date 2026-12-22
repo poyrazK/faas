@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -147,6 +148,11 @@ func (s *appSecretCredentialSink) VerifyCredential(ctx context.Context, binding 
 	}
 	// A session login has read_write privileges; only its endpoint differs.
 	if err := s.probe(ctx, value, binding.Access.Privileges(), target.Spec.PostgresMajor); err != nil {
+		// The probe connected and found the privileges wrong (or the
+		// credential unusable): the same envelope cannot pass on retry.
+		if errors.Is(err, managedpostgres.ErrConflict) || errors.Is(err, managedpostgres.ErrInvalid) {
+			return fmt.Errorf("probe staged credential on the target: %w (%w)", managedpostgres.ErrCredentialRefused, err)
+		}
 		return fmt.Errorf("probe staged credential on the target: %w", err)
 	}
 	return nil

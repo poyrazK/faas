@@ -51,6 +51,10 @@ RULES = [
     (r"image-run|interactive-run", "Image runs"),
     (r"wake-page", "Browser wake page"),
     (r"session-affinity", "Session affinity"),
+    # Batch C beta guides: broader keywords would file these under sign-in,
+    # SDKs and source deploys.
+    (r"^account-release-webhooks$|^webhook-receiver-verification$", "Outbound webhooks"),
+    (r"^deploy-scans$", "Deploy-time vulnerability scan"),
     (r"^/v1/apps/protection$|protection[-_]baseline|app[-_]protection|^production-protection$", "Production protection by default"),
     (r"synthetic", "Synthetic checks"),
     (r"app-cost|cost-trend|costs-overview", "Per-app costs"),
@@ -86,7 +90,7 @@ RULES = [
     (r"response-status-hooks", "Throttle suggestions"),
     (r"^guest-response$", "Events: publish, schemas"),
     (r"^warmup$", "Warm pool"),
-    (r"^(apps-root|artifact-sync-.*|compute-mem-mb|control-plane-api-target|cp-state-backup-.*|off-host-backup-.*|curl|drill-.*|edge-discovery-url|git-sha|h2-?c-.*|ha-.*|host-(age-pub|age-recipient-path|bridge-cidr|hmac-key-path|key-path|name)|internal-target|json|masquerade-cidr|origin-ip|output|peer-entry-addrs|private-(control-|peer-)?ingress-cidrs|public-(control-addr|edge-control-plane-target|edge-mode|entry-addrs|health-path|host|iface|ingress-cidrs|listen-addr|private-listen-addr)|quiet-pause(-observe)?|rclone-bin|reload-(bin-dir|dry-run|poll-seconds|proc|wait-seconds)|repo-root|require-shared-artifacts|sample-interval|sign-pub|systemctl|token|trusted-ingress-cidrs)$", "INFRA"),
+    (r"^(apps-root|artifact-sync-.*|compute-mem-mb|control-plane-api-target|cp-state-backup-.*|off-host-backup-.*|curl|drill-.*|edge-discovery-url|git-sha|h2-?c-.*|ha-.*|host-(age-pub|age-recipient-path|bridge-cidr|hmac-key-path|key-path|name)|internal-target|json|masquerade-cidr|origin-ip|output|peer-entry-addrs|private-(control-|peer-)?ingress-cidrs|public-(control-addr|edge-control-plane-target|edge-mode|entry-addrs|health-path|host|iface|ingress-cidrs|listen-addr|private-listen-addr)|quiet-pause(-observe)?|rclone-bin|reload-(bin-dir|dry-run|poll-seconds|proc|wait-seconds)|repo-root|require-shared-artifacts|sample-interval|sign-pub|systemctl|tang-ingress-cidrs|token|trusted-ingress-cidrs)$", "INFRA"),
     (r"^(canonical-headers|control|dns-handoff|edge-health-outcome|handler|inflight|pgbackend|rule-label-set|stale-target|workload-retirement)$", "INFRA"),
     (r"^/v1/apps/\\$|^/v1\?api.key", "TEST"),
     (r"^app-layer-max", "Builds in builder"),
@@ -214,7 +218,7 @@ RULES = [
     (r"internal/hosting|hosting-|internal-frontend|^sites$|^hosting|frontend-hosting|site-", "Internal frontend hosting"),
     (r"internal-?mail|maild|mailctl|mail-feedback|mail-metrics|mail-report|productemail|product-email", "Internal mail service"),
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
-    (r"agent-run|agent-execution|agent-callback|agent-tool|sandbox|^workspacearchive$|browser-recording|browserrecording|desktopscale|^agent|agents|^volbackup$", "Gregale Agents"),
+    (r"agent-run|agent-execution|agent-callback|agent-tool|agent-artifacts|sandbox|^workspacearchive$|browser-recording|browserrecording|desktopscale|desktoprun|^agent|agents|^volbackup$", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -245,7 +249,7 @@ RULES = [
     # The binding connection guide says "verify", which the auth rule below claims.
     (r"^service-bindings-verify-connection$", "Service bindings"),
     (r"signup|login|logout|mfa|password|session|cli-auth|email-verif|verify|whoami|account|oauth-links|link$|unlink|^claim$", "Signup, login"),
-    (r"feature-flag|customer-flags|^flags|flags-|/flags|platformflags|capflags|platform-flags|feature-flags|^flag[-_](kills|request[-_]attributes|cohorts)$|^analytics-(events|property-keys)$|^insights$|/insights|^analytics-cohort|/cohorts|insight-cohort|saved-insights|savedinsightnotify|^edge[-_]flags$|^flag[-_]notifications?$|flag-notifications|flagnotify|^flag[-_]notification[-_]settings$|^flag-(experiments|experiment-units|experiment-latency|conversion-daily|event-usage|event-names)$", "Customer feature flags"),
+    (r"feature-flag|customer-flags|^flags|flags-|/flags|platformflags|capflags|platform-flags|feature-flags|^flag[-_](kills|request[-_]attributes|cohorts)$|^analytics-(events|property-keys)$|^insights$|/insights|^analytics-cohort|/cohorts|insight-cohort|saved-insights|savedinsightnotify|^edge[-_]flags$|^flag-customers$|^flag[-_]notifications?$|flag-notifications|flagnotify|^flag[-_]notification[-_]settings$|^flag-(experiments|experiment-units|experiment-latency|conversion-daily|event-usage|event-names)$", "Feature flags, experiments and product analytics"),
     # --- developer tools
     (r"mcp-management|mcpmanagement|docsindex|mcp[-_]?openapi|agent-connections|agentconnections|agent-policy|mcp-serve|oauth-authorization|oauth-protected|/oauth/(authorize|consent|register|revoke|token)|well-known/oauth|jwks", "Gregale management MCP server"),
     (r"security\.txt|security/|pgp|docs-links|customer-pages|docs-content|^/docs|subprocessor-md|^docs$|security-advisories|^/(terms|privacy|acceptable-use)$|^legal$|legal[-_]pages|^legal-acceptances$", "Docs site and trust pages"),
@@ -379,7 +383,7 @@ RULES = [
     (r"freeze", "Deploy freezes"),
     (r"approval", "Release approvals"),
     (r"release-gate|gate", "Release gates"),
-    (r"preview", "Pull-request previews"),
+    (r"preview|^resume$|^promote$|^/v1/unfinished$", "Pull-request previews"),
     (r"alias", "Deployment aliases"),
     (r"canary|rollout|progressive|safe-release|safedeploy|traffic-split|promotion|service-aborts|service-abort-attempts|^comparison(?:abort|advance)$", "Progressive rollouts"),
     (r"rollback", "Rollback to a named revision"),
@@ -415,7 +419,7 @@ RULES = [
 # infra list would misfile.
 PRIORITY_RULES = [
     # Customer 360 (ADR-20261209093623): Auth organization links, digests and issue links.
-    (r"^customer-360$|auth-customers|^/v1/account/customers|^auth[-_]customer[-_](links|orgs)$|^issue[-_]customer[-_]links$|^platform[-_]tenant[-_]user[-_]minutes$|^account[-_]subject[-_]keys$", "Customer 360 and the support loop"),
+    (r"^customer-360$|^customer-health$|^platform[-_]tenant[-_]health(_days)?$|auth-customers|^/v1/account/customers|^auth[-_]customer[-_](links|orgs)$|^issue[-_]customer[-_]links$|^platform[-_]tenant[-_]user[-_]minutes$|^account[-_]subject[-_]keys$|^customer[-_]margin[-_](checks|negatives)$", "Customer 360 and the support loop"),
     # Sales qualification and message templates are real staff surfaces, not test/tooling names.
     (r"^/v1/referrals(?:/|$)|^/dashboard/referrals$|^referrals?$|^referral-", "Referral codes and conversion estimates"),
     (r"^/v1/sales/inquiries(?:/|$)|^sales-(?:inquiries|intake)(?:-|$)", "Website sales inquiries"),
@@ -428,7 +432,16 @@ PRIORITY_RULES = [
     (r"^scale-to-zero-(reconnect-after-wake|before-snapshot)$", "Snapshot lifecycle hooks"),
     (r"^scale-to-zero-faster-wakes$", "Warm pool and warm snapshots"),
     (r"^scale-to-zero-keep-warm$", "Autoscaling and min instances"),
+    # Runtime guides: sizing and health checks have their own inventory rows.
+    (r"^app-sizing$", "Resource sizing"),
+    (r"^health-checks$", "Health probes"),
+    # Gregale's own status page guide.
+    (r"^platform-status$", "Public status page"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
+    # ADR-20261217191000, -222500, -234800, 20261218004500, -013000:
+    # development credentials and CI, task studies and canaries, agent
+    # checks and support trials are AI gateway extensions.
+    (r"ai-development|ai-task-studies|^ai-agent-(check|trial)$|^aidev$|^aitasks$", "AI gateway"),
     # Release guides: the database rollback is a rollback, and the release diff
     # guide is the deploy diff; the generic words otherwise land on Postgres
     # restore and queues.
@@ -439,8 +452,14 @@ PRIORITY_RULES = [
     (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),
     # ADR-20261207194149: tracker integrations stay preview while the rest of
     # Issues is beta, so they have their own inventory row.
-    (r"issue-trackers?|tracker-(links|notifications|review|sync)|native-(linear-)?tickets|slack-routing|^/integrations/slack|^/oauth/(linear|slack)|issue-tracker-linear|issuetracker", "Issue tracker integrations"),
+    # ADR-20261218081654: native Slack split from the tracker integrations
+    # into its own preview capability (issue-slack) and inventory row.
+    (r"slack-routing|^/integrations/slack|^/oauth/slack|issueslack|issue-slack", "Issue Slack alerts"),
+    (r"issue-trackers?|tracker-(links|notifications|review|sync)|native-(linear-)?tickets|^/oauth/linear|issue-tracker-linear|issuetracker", "Issue tracker integrations"),
     (r"^security-headers$", "Edge rules (incl"),
+    # ADR-20261031193635: environment branches are beta while environments
+    # stay preview, so they have their own inventory row.
+    (r"environment-branch|/environments/\{[^}]*\}/branch|environments branch|^environment branch", "Environment branches: a lazy copy"),
     # Edge rule task guides; without this, rate-limits reads as infra and
     # rule-testing as tooling, and the others match no rule.
     (r"^edge-(ip-rules|maintenance|request-validation|rate-limits|rule-testing)$", "Edge rules (incl"),
@@ -514,6 +533,9 @@ INFRA_RULES = [
     # ADR-20261127170000: vmmd closes port 80 on the entry addresses when the
     # edge runs no HTTP redirect listener.
     r"^public-entry-http$",
+    # ADR-20261022184951 amendment 2: openat2 with a userspace fallback for
+    # units whose RestrictSUIDSGID filter answers the syscall with ENOSYS.
+    r"^openat2$",
 ]
 
 

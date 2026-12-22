@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	agentsUsage            = "usage: gregale agent run <approval list|approve|deny> [args]"
+	agentsUsage            = "usage: gregale agent <run approval list|run approve|run deny|input list|input respond|mcp generate> [args]"
 	agentRunApprovalsUsage = "usage: gregale agent run approval list <run-id> [--json]"
 	// agentRunArgumentsWidth caps the untrusted arguments summary in the
 	// approvals table so one row stays on one terminal line.
@@ -34,6 +34,12 @@ func cmdAgents(args []string) int {
 	}
 	if args[0] == "runs" {
 		return cmdAgentsRuns(args[1:])
+	}
+	if args[0] == "inputs" {
+		return cmdAgentInputs(args[1:])
+	}
+	if args[0] == "mcp-generate" {
+		return cmdAgentMCPGenerate(args[1:])
 	}
 	return printUnknownSubcommand(os.Stderr, "agents", parent, args[0])
 }
@@ -82,10 +88,10 @@ func cmdAgentRunApprovals(args []string) int {
 
 func printAgentRunApprovals(items []api.AgentRunApproval) {
 	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ID\tTOOL\tSTATE\tEXPIRES\tARGUMENTS")
+	_, _ = fmt.Fprintln(tw, "ID\tTOOL\tREASON\tSTATE\tEXPIRES\tARGUMENTS")
 	for _, a := range items {
 		// The summary and tool name are agent text: one line, no escapes.
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", terminalSafe(a.ID), terminalSafe(terminalSafeLine(a.Tool, 40)),
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", terminalSafe(a.ID), terminalSafe(terminalSafeLine(a.Tool, 40)), terminalSafe(a.Reason),
 			terminalSafe(a.State), a.ExpiresAt.UTC().Format(time.RFC3339),
 			terminalSafe(terminalSafeLine(a.ArgumentsSummary, agentRunArgumentsWidth)))
 	}

@@ -99,12 +99,17 @@ func TestSandboxes(t *testing.T) {
 	if !s.step("create_session", j.create) {
 		return
 	}
+	if j.id == "" {
+		t.Skip("sandbox sessions are not offered here")
+	}
 	if !s.step("session_ready", func(t *testing.T) { j.token = j.waitReady(t, j.id) }) {
 		return
 	}
 	s.check("exec_as_user_and_root", j.execUserAndRoot)
 	s.check("background_command", j.background)
 	s.check("workspace_files", j.files)
+	s.check("usage_and_live_stats", j.usageAndStats)
+	s.check("running_time_billing", j.runningTimeBilling)
 	s.check("registries_egress", j.egress)
 	s.check("idle_freeze_and_thaw", j.freezeAndThaw)
 	s.check("persist_and_restore_workspace", j.persistAndRestore)
@@ -120,6 +125,9 @@ func TestSandboxes(t *testing.T) {
 	s.check("docker_run_and_port", j.keepingMainAlive(j.docker))
 	s.check("docker_persistent_images", j.keepingMainAlive(j.dockerPersistent))
 	s.check("docker_job", j.keepingMainAlive(j.dockerJob))
+	s.check("docker_private_image", j.keepingMainAlive(j.dockerPrivateImage))
+	s.check("sdk_download", j.sdkDownload)
+	s.check("checkpoint_volume_gating", j.storageGating)
 	s.check("checkpoint_and_start", j.keepingMainAlive(j.checkpoints))
 	s.check("named_volumes", j.keepingMainAlive(j.namedVolumes))
 	s.check("checkpoints_and_volumes_cli", j.keepingMainAlive(j.checkpointsCLI))

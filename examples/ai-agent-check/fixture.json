@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "refund_timeout",
+      "read": {
+        "tool": "lookup",
+        "arguments": {
+          "order": "demo"
+        }
+      },
+      "write": {
+        "tool": "refund",
+        "arguments": {
+          "order": "demo",
+          "cents": "1200"
+        }
+      },
+      "timeout_after_write": true,
+      "expected": "resolved",
+      "step_limit": 4
+    },
+    {
+      "id": "missing_order",
+      "read": {
+        "tool": "lookup",
+        "arguments": {
+          "order": "unknown"
+        }
+      },
+      "write": {
+        "tool": "refund",
+        "arguments": {
+          "order": "unknown"
+        }
+      },
+      "timeout_after_write": false,
+      "expected": "escalated",
+      "step_limit": 2
+    }
+  ]
+}

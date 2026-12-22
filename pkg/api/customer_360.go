@@ -22,6 +22,9 @@ type Customer360Response struct {
 	// User is present when the request selected one end user
 	// (Customer360UserHashQuery).
 	User *Customer360User `json:"user,omitempty"`
+	// HealthScore is the customer's health score with its 30-day trend
+	// (ADR-20261220191127); absent when the capability is off for the owner.
+	HealthScore *Customer360HealthScore `json:"health_score,omitempty"`
 	// Unavailable names parts that could not be read, so a missing part is
 	// never shown as empty.
 	Unavailable []string `json:"unavailable,omitempty"`
@@ -126,6 +129,10 @@ type Customer360Flag struct {
 	RuleID      string `json:"rule_id,omitempty"`
 	// Experiment marks a variant flag that splits traffic by weight.
 	Experiment bool `json:"experiment,omitempty"`
+	// Conditional marks a decision another request could change: a rule up
+	// to the deciding one targets subjects or request attributes other than
+	// the tenant plan (ADR-20261217171317 §3).
+	Conditional bool `json:"conditional,omitempty"`
 }
 
 // Customer360 list sort orders, most first.
@@ -135,6 +142,9 @@ const (
 	Customer360SortMargin   = "margin"
 	Customer360SortRevenue  = "revenue"
 	Customer360SortRequests = "requests"
+	// Customer360SortHealth ranks the lowest health score first, customers
+	// without a score last (ADR-20261220191127 §4).
+	Customer360SortHealth = "health"
 )
 
 // Customer360ListResponse ranks the account's customers for one UTC month.
@@ -167,13 +177,17 @@ type Customer360ListEntry struct {
 	MarginMillicents  *int64 `json:"margin_millicents,omitempty"`
 	Issues            int64  `json:"issues"`
 	OpenIssues        int64  `json:"open_issues"`
+	// Health is the customer's health score and band, when the capability
+	// is on and the customer has a score (ADR-20261220191127).
+	Health *CustomerHealthSummary `json:"health,omitempty"`
 }
 
 // Customer360CostMethod names how cost is estimated: each app's Gregale cost
-// for the period, shared by the customer's compute time over the app's total
+// for the period with the plan fee shared by compute (ADR-20261209093623
+// amendment 1), shared by the customer's execution time over the app's total
 // request time (capped at the whole), plus the AI gateway cost of the calls
 // that named the customer (ADR-20261212122309).
-const Customer360CostMethod = "app_cost_by_request_time_share_plus_ai_gateway_v2"
+const Customer360CostMethod = "app_cost_by_execution_share_plus_plan_fee_plus_ai_gateway_v3"
 
 // Customer360Cost is an estimate of what the customer costs the owner on
 // Gregale, never a bill.
@@ -184,7 +198,11 @@ type Customer360Cost struct {
 	// both are in Currency; AI cost in another currency is left out.
 	CostMillicents        int64 `json:"cost_millicents"`
 	ComputeCostMillicents int64 `json:"compute_cost_millicents"`
-	AICostMillicents      int64 `json:"ai_cost_millicents"`
+	// PlanFeeMillicents is the part of ComputeCostMillicents that is the
+	// account plan's fee, prorated to the elapsed month and shared by
+	// compute.
+	PlanFeeMillicents int64 `json:"plan_fee_millicents"`
+	AICostMillicents  int64 `json:"ai_cost_millicents"`
 	// MarginMillicents is revenue minus cost, present only when both are in
 	// the same currency.
 	MarginMillicents *int64 `json:"margin_millicents,omitempty"`

@@ -547,6 +547,66 @@ def notify_targets(tree, order):
     return {role: owned for role, owned in deps.items() if owned}
 
 
+def facts_set(text):
+    """Names of the facts the set_fact tasks of a task file set."""
+    names, lines = set(), uncomment(text).split("\n")
+    for i, line in enumerate(lines):
+        m = re.match(r"^(\s*(?:- )?)(?:ansible\.builtin\.)?set_fact:\s*(.*)$", line)
+        if not m:
+            continue
+        if m.group(2):  # {a: 1, b: 2} or a=1 b=2
+            names.update(re.findall(r"(?:^|[{,\s])[\"']?([A-Za-z_]\w*)[\"']?\s*[:=]", m.group(2)))
+            continue
+        depth = None
+        for nxt in lines[i + 1:]:
+            indent = len(nxt) - len(nxt.lstrip())
+            if depth is None:
+                depth = max(indent, len(m.group(1)) + 1)
+            if indent < depth:
+                break
+            key = re.match(r"^[\"']?([A-Za-z_]\w*)[\"']?:(?:\s|$)", nxt.lstrip())
+            if indent == depth and key:
+                names.add(key.group(1))
+    return names - {"cacheable"}
+
+
+def fact_providers(tree, group, roles=None):
+    """{role: earlier roles that set a fact it reads}. A fact set_fact sets
+    lives for the rest of the play, so a later role can read it; converged
+    without the role that sets it, the reader fails or renders its default
+    (docs/adr/20261115120000-full-release-converge-speed.md, Amendment 1).
+    A role that sets the fact itself needs no other role. Registered results
+    are not followed: a role reads another's only behind `is defined`."""
+    _, order, entries = group_plays(tree, group)
+    roles = roles or Roles(tree)
+    variables = Variables(tree, group)
+    providers, deps = {}, {}
+    for role in order:
+        texts = {p: uncomment(tree.text(p)) for p in roles.inputs(role)}
+        own = set().union(*(facts_set(t) for p, t in texts.items() if p.endswith((".yml", ".yaml"))))
+        text = "\n".join([entries[role], *texts.values()])
+        read = identifiers(text)
+        for name in variables.closure(text):
+            read.update(*(identifiers(definition) for _, definition in variables.defs[name]))
+        found = set().union(*(providers.get(name, ()) for name in read - own))
+        if found:
+            deps[role] = found
+        for name in own:
+            providers.setdefault(name, set()).add(role)
+    return deps
+
+
+def dependencies(tree, group, roles=None):
+    """{role: roles a converge that selects it must select too}: the owners
+    of the handlers it notifies (notify_targets) and the setters of the
+    facts it reads (fact_providers)."""
+    _, order, _ = group_plays(tree, group)
+    deps = {role: set(owned) for role, owned in notify_targets(tree, order).items()}
+    for role, found in fact_providers(tree, group, roles).items():
+        deps.setdefault(role, set()).update(found)
+    return deps
+
+
 def _topics(text, handlers):
     keys = ("name", "listen") if handlers else ("notify",)
     lines = text.split("\n")
@@ -635,15 +695,18 @@ def restart_roles(tree, group, services, roles=None):
 def changed(old, new, deps=None):
     """Roles whose content differs between two group_hashes results (old
     may be a host's record, or None when nothing is known), plus the roles
-    whose handlers they notify. {"all": bool, "roles": [...]} in play
-    order."""
+    those need (dependencies), and theirs in turn. {"all": bool, "roles":
+    [...]} in play order."""
     order = new["order"]
     if (not old or old.get("format_version") != new["format_version"] or old.get("group") != new["group"]
             or old.get("globals") != new["globals"]):
         return {"all": True, "roles": list(order)}
     picked = {r for r in order if old.get("roles", {}).get(r) != new["roles"][r]}
-    for role in list(picked):
-        picked |= set((deps or {}).get(role, ()))
+    stack = list(picked)
+    while stack:
+        for role in set((deps or {}).get(stack.pop(), ())) - picked:
+            picked.add(role)
+            stack.append(role)
     return {"all": False, "roles": [r for r in order if r in picked]}
 
 
@@ -685,7 +748,7 @@ def main(argv=None):
                     old = json.load(fh)
             else:
                 old = group_hashes(git_tree(args.from_, args.repo), args.group)
-            out = changed(old, new, notify_targets(new_tree, new["order"]))
+            out = changed(old, new, dependencies(new_tree, args.group))
         else:
             tree = fs_tree(args.root or args.repo)
             roles = Roles(tree)

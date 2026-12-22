@@ -28,6 +28,9 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
 - **Account**: by default the CLI's own `gregale login` (kept in the OS
   keychain; the suite never reads it). `GREGALE_E2E_TOKEN` or `--token-file`
   use an API key instead, with the CLI isolated in a private `HOME`.
+  Journeys that manage a company organization (`TestProtectedEnvironmentApprovals`,
+  the hosted MCP journey) need that key to be a sign-in key: a key minted
+  with `gregale keys create` cannot act on a company organization's routes.
   Journeys that depend on a plan's limits (on Free,
   `TestJSFrameworkSourceDeploys` must serve Next.js from its standalone
   tree) need an account on that plan. An operator mints a short-lived key
@@ -37,7 +40,8 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   The Hobby fixture is complimentary (spend cap $0), so it is never billed
   and stops at Hobby's included amounts. The `free-plan-journeys` workflow does this daily for
   `TestJSFrameworkSourceDeploys` and also requires
-  `nextjs_standalone=true`.
+  `nextjs_standalone=true`, and on Hobby for `TestSandboxJobs`, where the
+  fixture needs the `agents` capability (`docs/runbooks/SandboxBeta.md`).
 - **Session** (optional): steps only a person may take, such as approving an
   agent's request, need a signed-in dashboard session. Set
   `GREGALE_E2E_SESSION` to the value of the browser's `__Host-faas_sid`
@@ -53,7 +57,14 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   account holds a name for the journey; the journey deletes and purges it
   afterwards, and the sweeper also clears that account's stale journey apps.
   It needs a CLI from a release that includes suffixed names (#7945).
-  Without the key the journey skips.
+  Without the key the journey skips. `TestProtectedEnvironmentApprovals`
+  also uses it as a company organization's developer, and only a sign-in
+  key acts as its person on organization routes (ADR-20261129100000
+  amendment 1): run `gregale login --insecure-storage` as the second account
+  with a private `HOME` and use the token file it writes. `TestSandboxTools`
+  grants that account a tool priced at $0.01 and calls it once: the charge
+  stays on the first account's open sandbox tool statement for the month and
+  is never invoiced. Both accounts need the `sandbox-tools` capability.
 - **Blocked name** (optional): `TestAppNameBlocked` needs
   `GREGALE_E2E_BLOCKED_NAME`, an exact entry of the target's
   `app_name_blocklist` that no other entry's `*` pattern extends (so
@@ -63,6 +74,23 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
 - **Output**: live PASS/FAIL/SKIP lines, then a summary, every failure with
   its log, and `metric` lines (e.g. cold-wake time). The raw `go test -json`
   stream and `report.md` land in `.e2e-journeys/<timestamp>/` (gitignored).
+
+### Hosted PostgreSQL app rehearsal qualification
+
+Use a dedicated staging account on a native Firecracker installation with
+`FAAS_POSTGRES_APP_REHEARSAL=1` on APID. Point the journey and the matching CLI
+at that staging installation.
+
+```sh
+GREGALE_E2E_POSTGRES_REHEARSAL_TARGET="$STAGING_API" \
+  scripts/e2e-journeys.sh --api "$STAGING_API" --tier full --cli "$GREGALE_BIN" \
+  --run '^TestManagedPostgresAppRehearsal$'
+```
+
+The journey proves that the guest sees the selected restore point through a
+read-only binding, excludes the source app's configuration, and reports
+completed cleanup for both a passing check and a checksum failure. It reads
+the source afterward to confirm that the writes there still exist.
 
 ### Hosted FastAPI release journey
 
@@ -264,7 +292,10 @@ that safe on a shared production fleet:
 - **App slots.** Before the first app is created the suite reads the
   account's deployed-app limit and current count, and holds at most that
   many test apps at once (`--max-apps` caps it lower). A journey waits for a
-  slot instead of failing on `plan_limit_apps`.
+  slot instead of failing on `plan_limit_apps`. A journey
+  that already holds a slot may wait for another; when every slot is held by
+  a journey that is itself waiting, one of them fails and says so instead of
+  all of them hanging.
 - **Deploy slots.** At most four deploys run at once (`--max-deploys`). The
   probe app's sources are fixed, so after the first run every deploy is a
   build-cache hit that skips the builder VM; a cache-miss build reserves a
@@ -322,6 +353,32 @@ unless all three are set:
 
 `TestRunsFreePlanRefused` runs only on a Free account; the
 `free-plan-journeys` workflow runs it daily on the Free fixture.
+
+### Secret sync
+
+`TestSecretSync` edits a Doppler config and checks that the changes reach an
+app. It skips unless all three are set:
+
+- `GREGALE_E2E_DOPPLER_SOURCE`: a config made only for tests, as
+  `doppler:<project>/<config>`.
+- `GREGALE_E2E_DOPPLER_TOKEN`: a **read** service token (`dp.st.…`) for that
+  config. This is the only token Gregale gets.
+- `GREGALE_E2E_DOPPLER_WRITE_TOKEN`: a **read/write** service token for the
+  same config, used by the journey to change values in Doppler.
+
+Each run writes and deletes only its own `E2E_SYNC_<run>_*` keys, so runs can
+share the config. The journey signs the webhook call itself; no webhook has to
+be set up in Doppler. It waits for one scheduled run, about 5 minutes.
+
+`TestSecretSyncOnePassword` reads one 1Password item into a secret group. It
+skips unless both are set:
+
+- `GREGALE_E2E_ONEPASSWORD_SOURCE`: `op://<vault>/<item>`, an item with at
+  least one labelled field that has a value.
+- `GREGALE_E2E_ONEPASSWORD_TOKEN`: a service account token (`ops_…`) with read
+  access to that one vault.
+
+Each uses one of the plan's secret syncs (Hobby has 2); Free has none.
 
 ### Payment journeys
 
@@ -472,6 +529,26 @@ message must arrive, and the delivery p99 must stay within 2 seconds. Set
 ```sh
 GREGALE_E2E_REALTIME_LOAD=1 GREGALE_E2E_REALTIME_LOAD_OUT=/tmp/realtime-load.json \
   scripts/e2e-journeys.sh --tier full --run '^TestRealtimeLoad$'
+```
+
+## Data API load
+
+The opt-in `TestDataAPILoad` (ADR-20261209125254) loads a new Data API with
+a rate limit of 10 requests a second and a burst of 20. Four signed-in users
+at 8 requests a second and anonymous readers at 8 a second run for two
+minutes with no failures, and every accepted write must be stored. One user
+at 30 a second for 30 seconds must get `429` with `Retry-After` and no more
+than the bucket allows. 24 users calling a three-second function for 60
+seconds must get `503 data_api_overloaded` with `Retry-After`, and reads must
+be served again within 30 seconds. Then it imports 1,000,000 CSV rows and
+checks the count and sum, and checks that `data-api usage` reports exactly
+the requests sent. The probe app is the users' OIDC issuer. Run it on
+production only with the owner's approval. Set `GREGALE_E2E_DATA_API_LOAD_OUT`
+to a path to write the measurements as JSON:
+
+```sh
+GREGALE_E2E_DATA_API_LOAD=1 GREGALE_E2E_DATA_API_LOAD_OUT=/tmp/data-api-load.json \
+  scripts/e2e-journeys.sh --tier full --run '^TestDataAPILoad$'
 ```
 
 ## Flags and analytics load

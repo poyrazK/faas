@@ -96,6 +96,10 @@ func (s *server) createAppUDPListener(w http.ResponseWriter, r *http.Request, ac
 	if !ok {
 		return
 	}
+	if app.RouteOfAppID != "" {
+		api.WriteProblem(w, api.ErrRouteSplitRouteApp(app.Slug, "UDP"))
+		return
+	}
 	store, ok := s.udpListeners()
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("UDP listeners are not available"))

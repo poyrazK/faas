@@ -16,6 +16,14 @@ Environment=FAAS_AGENTD_SANDBOXES={{ '1' if faas_agentd_sandboxes | bool else '0
 Environment=FAAS_AGENTD_SANDBOX_CONCURRENCY={{ faas_agentd_sandbox_concurrency }}
 {% endif %}
 Environment=FAAS_AGENTD_SANDBOX_WORKSPACES={{ '1' if faas_agentd_sandbox_workspaces | bool else '0' }}
+# ADR-20261215080439 §10: hosted computer-use runs' tool calls and help waits
+# (group_vars/control_plane/sandbox_presets.yml), on before apid's routes.
+# Runs ask a person through request_help, which agentd sends itself, so they
+# also need faas_agent_desktop_help.
+Environment=FAAS_AGENTD_SANDBOX_DESKTOP_RUNS={{ '1' if ((faas_environment | default('')) == 'production' and (faas_sandbox_desktop | default(false) | bool) and (faas_sandbox_previews | default(false) | bool) and (faas_sandbox_desktop_run_workers | default(false) | bool) and (faas_agent_desktop_help | default(false) | bool)) else '0' }}
+# ADR-20261215080439 amendment 1: a run turn's actions as one desktop_steps
+# action, only while the run workers above are on.
+Environment=FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS={{ '1' if ((faas_environment | default('')) == 'production' and (faas_sandbox_desktop | default(false) | bool) and (faas_sandbox_previews | default(false) | bool) and (faas_sandbox_desktop_run_workers | default(false) | bool) and (faas_agent_desktop_help | default(false) | bool) and (faas_sandbox_desktop_run_steps | default(false) | bool)) else '0' }}
 Environment=FAAS_SANDBOX_EPHEMERAL_DETACH={{ '1' if faas_agentd_sandbox_ephemeral_detach | bool else '0' }}
 {% if faas_agentd_schedd_target %}
 Environment=FAAS_AGENTD_SCHEDD_TARGET={{ faas_agentd_schedd_target }}

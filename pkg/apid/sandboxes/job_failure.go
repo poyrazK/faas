@@ -20,7 +20,7 @@ func sandboxJobSessionFailure(job *agentstore.SandboxJob, outcome, message strin
 		failure.Code = api.SandboxJobFailureVMLost
 		failure.Message = "The sandbox VM became unavailable."
 		failure.NextAction = sandboxJobRetryAction(job)
-		if job.State == api.SandboxJobQueued || job.State == api.SandboxJobReady {
+		if job.State == api.SandboxJobQueued || job.State == api.SandboxJobReady && len(job.Progress.Steps) == 0 {
 			failure.Message = "The sandbox VM became unavailable before the command started."
 		}
 	case "node_evacuated":
@@ -82,7 +82,7 @@ func sandboxJobFailure(job *agentstore.SandboxJob, problem *api.Problem) *api.Sa
 // A job without a resolved source cannot use the rerun endpoint. A job that
 // already dispatched a command may have side effects even if its VM was lost.
 func sandboxJobRetryAction(job *agentstore.SandboxJob) string {
-	if job.State != api.SandboxJobQueued && job.State != api.SandboxJobReady {
+	if len(job.Progress.Steps) != 0 || job.State != api.SandboxJobQueued && job.State != api.SandboxJobReady {
 		return "Review the retained logs and check whether the command made changes before retrying."
 	}
 	if sandboxJobTemplateHooksMayHaveRun(job) {
@@ -120,6 +120,9 @@ func sandboxJobTerminalOutcome(job *agentstore.SandboxJob, state string) *api.Sa
 		outcome.CommandStatus = api.SandboxJobCommandCompleted
 	case job.Progress.Handle != "":
 		outcome.CommandStatus = api.SandboxJobCommandStarted
+	case len(job.Progress.Steps) > 0 && job.State == api.SandboxJobReady:
+		// A prior step may have made changes even between dispatches.
+		outcome.CommandStatus = api.SandboxJobCommandStarted
 	case job.State == api.SandboxJobQueued || job.State == api.SandboxJobReady:
 		outcome.CommandStatus = api.SandboxJobCommandNotStarted
 	}
@@ -140,7 +143,7 @@ func sandboxJobTerminalOutcome(job *agentstore.SandboxJob, state string) *api.Sa
 			break
 		}
 		switch {
-		case failure.Code == api.SandboxJobFailureCommandExit || failure.Code == api.SandboxJobFailureCommandSignaled:
+		case failure.Code == api.SandboxJobFailureCommandExit || failure.Code == api.SandboxJobFailureCommandSignaled || failure.Code == api.SandboxJobFailureTimeBudget:
 			outcome.Category = api.SandboxJobOutcomeCommand
 		case failure.Phase == api.SandboxJobPhaseSavingReport:
 			outcome.Category = api.SandboxJobOutcomeReport

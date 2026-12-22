@@ -8,6 +8,7 @@ import importlib.util
 import json
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import pytest
@@ -30,6 +31,7 @@ from gregale.models.deployment_response import DeploymentResponse
 from gregale.preview import FaaSClient as PreviewClient
 from gregale.preview.api.deployments import list_app_deployments as preview_list_app
 from gregale.preview.api.deployments import list_deployments as preview_list_account
+from gregale.preview.models.deployment_list_response import DeploymentListResponse as PreviewDeploymentListResponse
 
 SDK = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = SDK / "request-contracts/pagination.json"
@@ -37,6 +39,24 @@ if not CONTRACT_PATH.exists():
     CONTRACT_PATH = SDK.parent / "request-contracts/pagination.json"
 CONTRACT = json.loads(CONTRACT_PATH.read_text())
 CURSOR = "2026-11-14T00:00:00.123456789Z|opaque/+%?"
+
+
+@pytest.mark.parametrize("model", [DeploymentListResponse, PreviewDeploymentListResponse], ids=["public", "preview"])
+def test_deployment_list_positional_graph_ids(model):
+    active, candidate = UUID(int=1), UUID(int=2)
+    page = model([], None, active, candidate)
+    payload = json.loads(json.dumps(page.to_dict()))
+    assert payload == {
+        "items": [],
+        "next_before": None,
+        "production_graph_deployment_id": str(active),
+        "production_graph_candidate_deployment_id": str(candidate),
+    }
+    payload.update(next_cursor="opaque", snapshot="snapshot", filters_applied=True)
+    restored = model.from_dict(payload)
+    assert restored.production_graph_deployment_id == active
+    assert restored.production_graph_candidate_deployment_id == candidate
+    assert restored.to_dict() == payload
 
 
 def row(id="row"):
@@ -114,7 +134,7 @@ async def test_shared_node_python_pagination(case, factory, mode):
             200,
             json={
                 "items": [row(id) for id in page["ids"]],
-                **({"next_before": page["next_before"]} if "next_before" in page else {}),
+                **{k: page[k] for k in ("next_before", "next_cursor") if k in page},
             },
         )
 
@@ -177,6 +197,23 @@ async def test_shared_node_python_pagination(case, factory, mode):
             await anext(iterator)
     finally:
         await iterator.aclose()
+        await close(client)
+
+
+async def test_deployment_iterator_prefers_the_tie_breaking_cursor():
+    boundaries = []
+
+    async def handler(request):
+        boundaries.append(request.url.params.get("before"))
+        page = {"items": [row("a")], "next_before": "2026-11-14T00:00:00Z", "next_cursor": CURSOR}
+        return httpx.Response(200, json=page if len(boundaries) == 1 else {"items": []})
+
+    client = client_for(handler)
+    try:
+        pages = [page async for page in client.aiter_deployment_pages()]
+        assert pages[0].next_before == CURSOR
+        assert boundaries == [None, CURSOR]
+    finally:
         await close(client)
 
 

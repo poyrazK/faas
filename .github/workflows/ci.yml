@@ -49,10 +49,10 @@ permissions:
 env:
   # Pinned to a patch (not a minor) so the govulncheck supply-chain gate
   # and the go.mod toolchain directive resolve to the same Go runtime.
-  # Go 1.26.11 fixes the reachable stdlib advisories reported by the
-  # supply-chain gate (latest: GO-2026-6859, net/http MaxBytesReader race).
+  # Go 1.26.12 fixes the reachable stdlib advisories reported by the
+  # supply-chain gate (latest: GO-2026-7052, net/http/httputil ReverseProxy trailers).
   # Keep all runtime/build pins aligned with the go.mod toolchain directive.
-  GO_VERSION: "1.26.11"
+  GO_VERSION: "1.26.12"
   # Bound cold CLI compilation just as the apid compiler guard below does.
   GOFLAGS: '"-gcflags=github.com/onebox-faas/faas/cmd/gregale=-dwarf=false -c=1"'
   # vacuum is the OpenAPI ruleset linter used by `make spec-check`.
@@ -1995,6 +1995,8 @@ jobs:
         run: make postgres-schema-baseline-action-check
       - name: Gregale PostgreSQL migration Action contract
         run: make postgres-migration-action-check
+      - name: Gregale PostgreSQL restore drill Action contract
+        run: make postgres-restore-drill-action-check
       - name: Gregale PostgreSQL promotion verification Action contract
         run: python3 scripts/ci/postgres_promotion_verify_action_test.py
       - name: synthetic-canary alert payload tests

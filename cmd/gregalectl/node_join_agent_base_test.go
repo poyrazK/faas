@@ -39,4 +39,13 @@ func TestNodeJoinRendersTheAgentBaseRef(t *testing.T) {
 	if !regexp.MustCompile(`^ghcr\.io/poyrazk/agent-base@sha256:[0-9a-f]{64}$`).MatchString(ref) {
 		t.Fatalf("imaged_agent_base_ref = %q, want a digest-pinned ghcr.io/poyrazk/agent-base reference", ref)
 	}
+	// ADR-20261124075005 amendment 2: the same imaged stages the shared
+	// desktop base; empty stages nothing, so a set one must be digest-pinned.
+	if want := "Environment=FAAS_SANDBOX_DESKTOP_BASE_REF={{ imaged_sandbox_desktop_base_ref_override if imaged_sandbox_desktop_base_ref_override is defined else ((faas_join_sandbox_desktop_base_ref | default('')) or (imaged_sandbox_desktop_base_ref | default(''))) }}"; !strings.Contains(content, want) {
+		t.Fatalf("drop-in does not render FAAS_SANDBOX_DESKTOP_BASE_REF as operator override, else the release's ref, else imaged_sandbox_desktop_base_ref:\n%s", content)
+	}
+	if desktop, _ := vars["imaged_sandbox_desktop_base_ref"].(string); desktop != "" &&
+		!regexp.MustCompile(`^ghcr\.io/poyrazk/sandbox-desktop@sha256:[0-9a-f]{64}$`).MatchString(desktop) {
+		t.Fatalf("imaged_sandbox_desktop_base_ref = %q, want empty or a digest-pinned ghcr.io/poyrazk/sandbox-desktop reference", desktop)
+	}
 }

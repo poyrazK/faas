@@ -40,6 +40,8 @@ type dataAPIHealthProbe struct {
 	Checks    *dataAPIHealthChecks    `json:"checks,omitempty"`
 	Admission *dataAPIHealthAdmission `json:"admission,omitempty"`
 	Pool      *dataAPIHealthPool      `json:"pool,omitempty"`
+	// EngineBatching is absent from runtimes that predate it (ADR-20261220183129).
+	EngineBatching *dataAPIHealthBatching `json:"engine_batching,omitempty"`
 	// RuntimeVersion is what readiness reported (ADR-20261031095954).
 	RuntimeVersion string `json:"runtime_version,omitempty"`
 }
@@ -165,6 +167,9 @@ func cmdDataAPIHealth(args []string) int {
 		if err := writeDataAPIPool(report.Readiness.Pool); err != nil {
 			return printErr("Could not write pool observations", err)
 		}
+		if err := writeDataAPIBatching(report.App, report.Readiness.EngineBatching); err != nil {
+			return printErr("Could not write engine batching", err)
+		}
 		if err := writeDataAPIConnectionBudget(report.ConnectionBudget); err != nil {
 			return printErr("Could not write connection budget", err)
 		}
@@ -184,12 +189,16 @@ func cmdDataAPIHealth(args []string) int {
 }
 
 // dataAPIHealthPartialCounts reports a partial health report that should fail
-// the command. An unknown connection budget alone does not: no production
-// placement has a capacity observer yet, so every ready API reported it and
-// `data-api health` exited 1 (owner decision 2026-12-09). It stays listed.
+// the command. Two reasons do not; both stay listed:
+//   - an unknown connection budget: no production placement has a capacity
+//     observer yet, so every ready API reported it and `data-api health`
+//     exited 1 (owner decision 2026-12-09);
+//   - a partial recent-log sample: it covers past requests, not the current
+//     observation, and a log stream that lagged after a deploy kept a healthy
+//     API exiting 1 for minutes (owner decision 2026-12-17).
 func dataAPIHealthPartialCounts(report dataAPIHealthReport) bool {
 	for _, reason := range report.PartialReasons {
-		if reason != "connection_budget_unknown" {
+		if reason != "connection_budget_unknown" && reason != "recent_diagnostics_partial" {
 			return true
 		}
 	}
@@ -232,6 +241,7 @@ func probeDataAPIHealth(ctx context.Context, client *http.Client, address string
 		Checks    *dataAPIHealthChecks    `json:"checks"`
 		Admission *dataAPIHealthAdmission `json:"admission"`
 		Pool      json.RawMessage         `json:"pool"`
+		Batching  json.RawMessage         `json:"engine_batching"`
 		Runtime   string                  `json:"runtime_version"`
 	}
 	if json.Unmarshal(body, &payload) != nil {
@@ -249,6 +259,7 @@ func probeDataAPIHealth(ctx context.Context, client *http.Client, address string
 	if !liveness {
 		result.Ready, result.Checks, result.Admission = payload.Ready, payload.Checks, payload.Admission
 		result.Pool = parseDataAPIHealthPool(payload.Pool, *payload.Admission.Capacity)
+		result.EngineBatching = parseDataAPIHealthBatching(payload.Batching)
 		if templates.ValidDataAPIRuntimeVersion(payload.Runtime) {
 			result.RuntimeVersion = payload.Runtime
 		}

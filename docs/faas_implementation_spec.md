@@ -94,7 +94,7 @@ Format for future ADRs: `ADR-NNN · title · status · decision · consequences`
 
 | ADR | Decision | Why | Rejected alternatives |
 |---|---|---|---|
-| 001 | Control plane in **Go**, monorepo, static binaries | firecracker-go-sdk is first-party and actively maintained (Go 1.26.11 toolchain); single-binary deploys; agents generate/test Go well | Rust (slower iteration, no first-party SDK), Node/Python (RAM cost on a budgeted box) |
+| 001 | Control plane in **Go**, monorepo, static binaries | firecracker-go-sdk is first-party and actively maintained (Go 1.26.12 toolchain); single-binary deploys; agents generate/test Go well | Rust (slower iteration, no first-party SDK), Node/Python (RAM cost on a budgeted box) |
 | 002 | **Builds on the control-plane nodes** (option B), governed | Founder decision; €0 extra; reuse existing capacity | Off-host builder VM (revisit at Gate B if build queue p95 > 60 s) |
 | 003 | **Builds run inside ephemeral builder microVMs**, not host containers | Untrusted `npm install` gets the same VM-grade isolation as untrusted runtime code; RAM cap is the VM boundary (exact, unbreachable); reuses vmmd primitives; kills rootless-runc attack surface on the host | Rootless BuildKit directly on host (weaker isolation, cgroup escapes are kernel bugs away), host docker (unacceptable) |
 | 004 | Zero-config engine: **Railpack** (BuildKit-based, Go); **Dockerfile** escape hatch; **pre-built OCI** accepted | Railpack is Nixpacks' successor (Nixpacks in maintenance mode), produces far smaller images — directly protects the 130 MB fleet snapshot target | Nixpacks (larger images), CNB Buildpacks (multi-GB builder images don't fit our RAM/disk budget) |
@@ -1153,7 +1153,10 @@ still being captured, so its wait belongs to the deploy pipeline. A wake that
 cold-boots in the first minute after its deployment's snapshot on that node
 stopped being usable is excluded too (`reason="snapshot_grace"`,
 ADR-20261123170000 amendment 2), while the platform makes the snapshot again;
-a cold boot after that minute counts. `gateway_platform_wake_latency_seconds` is the canonical
+a cold boot after that minute counts. A wake whose first upstream byte was
+never stamped has no platform interval and is excluded as well
+(`reason="first_byte_unstamped"`, ADR-20261219122834); otherwise the gateway's
+fallback would record the full request. `gateway_platform_wake_latency_seconds` is the canonical
 fleet series; public probes remain separate end-to-end diagnostics.
 
 `wake.proxy_first_byte.data.latency_ms` records request/queue acceptance to
@@ -1911,7 +1914,7 @@ sum by (route) (rate(apid_request_total{account_id="<uuid>"}[5m]))
 
 The `account_id="__other__"` series is the bounded overflow bucket — drill-down on this means the customer is past the 10 000 admission cap, and the operator must check the daemon slog for the original id (issue #278).
 
-**SLOs (public, on the status page):** API availability 99.5 % monthly; wake p95 < 1 s; build success (non-`user_error`) 99 %. Error budgets, not promises — single-node deployments (until Gate A) are stated honestly on the status page. The `faas_slo_monthly` recording group computes each as a rolling 30 d ratio (`faas_slo_api_availability:ratio_30d`, `faas_slo_wakes_within_1s:ratio_30d`, `faas_slo_build_success:ratio_30d`, plus `faas_slo_platform_wakes_within_350ms:ratio_30d` for the 350 ms platform gate), shown on the fleet dashboard; Prometheus keeps 35 d so the window is whole (ADR-20261023124955).
+**SLOs (public, on the status page):** API availability 99.5 % monthly; wake p95 < 1 s; build success (non-`user_error`) 99 %. Error budgets, not promises — single-node deployments (until Gate A) are stated honestly on the status page. The `faas_slo_monthly` recording group computes each as a rolling 30 d ratio (`faas_slo_api_availability:ratio_30d`, `faas_slo_wakes_within_1s:ratio_30d`, `faas_slo_build_success:ratio_30d`, plus `faas_slo_platform_wakes_within_350ms:ratio_30d` for the 350 ms platform gate), shown on the fleet dashboard; Prometheus keeps 35 d so the window is whole (ADR-20261023124955). The status page's live indicators degrade a component only when the fault is broader than one tenant: deployment success needs platform-attributed failures from two accounts (ADR-20261025131406, ADR-20261127103000), and platform wake p95 above 350 ms needs over-target wakes (`gateway_platform_wake_over_target_total{app}`) from two accounts in its 30-minute window (ADR-20261219122834).
 
 Logs: journald → Promtail on every host → Loki on the control plane, chunks in object storage, 14 d, behind `faas_obs_logs_enabled` (ADR-20261023124955; `docs/ops/logs.md`); tenant app stdout/stderr ring-buffered per instance (10 MB), surfaced via `GET /v1/apps/{app}/logs` (tail + follow).
 
@@ -2095,7 +2098,7 @@ The per-VM request limit (`concurrency_per_vm`, issue #559) is independent of th
 
 ## 14. Delivery plan (for agents; sequential, each gate = passing acceptance tests)
 
-Conventions for all milestones: Go 1.26.11 (the version pinned by `go.mod`);
+Conventions for all milestones: Go 1.26.12 (the version pinned by `go.mod`);
 integration tests that need KVM are tagged `//go:build metal` and run on the
 dedicated native x86_64 Linux acceptance host via `make test-metal`; unit tests
 must pass with `make test` on any machine.

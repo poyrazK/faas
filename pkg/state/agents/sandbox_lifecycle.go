@@ -34,6 +34,9 @@ type SandboxClaim struct {
 	// deleted since: the session must not start.
 	EgressProxyID     string
 	EgressProxySealed []byte
+	// StaticEgress is the session's static egress, "shared" or "dedicated"
+	// (ADR-20261220090000 §1); empty runs on any node.
+	StaticEgress string
 	// CredentialsSealed and CredentialsSet are the session's brokered
 	// credentials, sealed by apid; vmmd opens them (ADR-20261208174206 §6).
 	CredentialsSealed []byte
@@ -81,6 +84,9 @@ type SandboxClaim struct {
 	// CaptureBodies keeps bodies in the browser's network capture
 	// (ADR-20261206083500 §3); its start command carries it.
 	CaptureBodies bool
+	// PaymentFrames lets the browser's agents type into payment providers'
+	// frames (ADR-20261128180713 §4); its start command carries it.
+	PaymentFrames bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2), "" for auto; its start command carries it.
 	Dialogs string
@@ -125,7 +131,10 @@ type SandboxClaim struct {
 	// CheckpointID: the session starts from a checkpoint
 	// (ADR-20261209094558 §1.4); it restores as a fork does.
 	CheckpointID string
-	LeaseToken   string
+	// DiskOnly: the session boots its checkpoint's captured disk without
+	// the memory (ADR-20261218142233 §5).
+	DiskOnly   bool
+	LeaseToken string
 	// CreatedAt is when apid admitted the session: the start of its
 	// sandbox_session_start_seconds queue stage (ADR-20261128180407).
 	CreatedAt time.Time
@@ -220,14 +229,23 @@ func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.
 			if !ok {
 				continue
 			}
+			// The list read no locks and may be stale: under the account's
+			// lock, read its current head and start that one.
+			head, err := s.q.ReadClaimableSandboxHead(ctx, tx, c.AccountID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("read account head: %w", err)
+			}
 			n, err := s.q.StartSandboxSession(ctx, tx, sqlc.StartSandboxSessionParams{LeaseToken: token, LeaseOwner: owner,
-				TtlSeconds: ttl.Seconds(), SessionID: c.ID})
+				TtlSeconds: ttl.Seconds(), SessionID: head.ID})
 			if err != nil {
 				return fmt.Errorf("start session: %w", err)
 			}
 			if n == 1 {
-				id = c.ID
-				return nil
+				id = head.ID
+				return s.q.RecordSandboxSessionTurn(ctx, tx, c.AccountID)
 			}
 		}
 		return nil
@@ -292,9 +310,9 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 			Remote: row.CaptureUploaded}
 		volumeBackup, forkOf = row.CaptureVolumeBackupID, row.CaptureSessionID
 	}
-	return SandboxClaim{EgressProxyID: row.EgressProxyID, EgressProxySealed: row.EgressProxySealed,
+	return SandboxClaim{EgressProxyID: row.EgressProxyID, EgressProxySealed: row.EgressProxySealed, StaticEgress: row.StaticEgress,
 		CredentialsSealed: row.CredentialsSealed, CredentialsSet: row.CredentialsSet, ForkOf: forkOf,
-		CheckpointID: row.CheckpointID, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
+		CheckpointID: row.CheckpointID, DiskOnly: row.CheckpointDiskOnly, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
 		VolumeGB: int(row.VolumeGb), VolumeBackupID: volumeBackup, VolumeNodeID: row.VolumeNodeID,
 		VolumeStoredBackupID: row.VolumeStoredBackupID, ID: row.ID, AccountID: row.AccountID, Plan: row.Plan, RAMMB: int(row.RamMb), Network: row.NetworkMode,
 		WorkspaceKey: row.WorkspaceKey, WorkspaceMissing: row.WorkspaceMissing, ImageKey: row.ImageKey,
@@ -303,7 +321,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		CreatedAt: row.CreatedAt.Time.UTC(), Preset: row.Preset,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
-		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker,
+		CaptureBodies: row.BrowserCaptureBodies, PaymentFrames: row.BrowserPaymentFrames, Dialogs: row.BrowserDialogs, Docker: row.Docker,
 		RequestRules:           claimRequestRules(row.BrowserRequestRules),
 		RequestRulesRevision:   row.BrowserRequestRulesRevision,
 		NetworkAppliedRevision: row.NetworkAppliedRevision,

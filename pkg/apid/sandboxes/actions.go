@@ -75,6 +75,10 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, p)
 		return
 	}
+	if p := h.runActionRefusal(r.Context(), store, sb); p != nil {
+		api.WriteProblem(w, p)
+		return
+	}
 	if body.Kind == api.SandboxBrowserActionRequestRules {
 		// ADR-20261214102716 §3: rules change through their route, which
 		// stores them first.
@@ -125,6 +129,10 @@ func (h *Handler) apiActionSessionRefusal(ctx context.Context, store ActionStore
 	}
 	th, err := store.BrowserSessionThread(ctx, acct.ID, sb.ID)
 	switch {
+	case err == nil && th.RunOpened:
+		// ADR-20261027090016 amendment 4: only the run acts on its session.
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxAgentBrowser, "Agent browser session",
+			"an agent run opened this session through the capability gateway; only that run acts on it")
 	case err == nil && th.EndpointID != "":
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxAgentBrowser, "Agent browser session",
 			"gregale_browser opened this session for an agent thread; only that thread acts on it")

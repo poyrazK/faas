@@ -155,4 +155,35 @@ func TestPgStoreExecutionOutputRetention(t *testing.T) {
 	if stdout != "hello\n" || expired {
 		t.Fatalf("fresh run lost its output inside the window: stdout=%q expired=%t", stdout, expired)
 	}
+	// The API reads the expiry through the store row (output_expired_at).
+	if row, err := store.ExecutionByID(ctx, account.ID, old); err != nil || row.OutputExpiredAt == nil {
+		t.Fatalf("old run row: OutputExpiredAt=%v err=%v", row.OutputExpiredAt, err)
+	}
+	if row, err := store.ExecutionByID(ctx, account.ID, fresh); err != nil || row.OutputExpiredAt != nil {
+		t.Fatalf("fresh run row: OutputExpiredAt=%v err=%v", row.OutputExpiredAt, err)
+	}
+}
+
+// adr: 171
+// ADR-171 amendment 8: production recorded 0 ms for every timed-out and
+// cancelled run, so none of them were billed.
+func TestPgStoreInterruptedRunsBillTheirTime(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	account := pgExecutionAccount(t, store, ctx, "interrupted")
+	var memoryMB int
+	checkInterruptedRunsBillTheirTime(t, store, func(at time.Time) state.CreateExecutionParams {
+		params := pgExecutionParams(t, account.ID, at, 5000, "sealed-interrupted-payload")
+		memoryMB = params.Request.Limits.MemoryMB
+		return params
+	})
+	// 4000 + 1500 + 500 ms, each rounded up to whole seconds; the run whose
+	// scheduler died has no row.
+	var rows int
+	var mbSeconds int64
+	if err := pool.QueryRow(ctx, `select count(*), coalesce(sum(mb_seconds), 0) from usage_minutes where account_id = $1::uuid and meter_kind = 'execution'`, account.ID).Scan(&rows, &mbSeconds); err != nil {
+		t.Fatal(err)
+	}
+	if want := int64(memoryMB+api.PerVMOverheadMB) * 7; rows != 3 || mbSeconds != want {
+		t.Fatalf("billed %d rows, %d MB-s; want 3 rows, %d MB-s", rows, mbSeconds, want)
+	}
 }

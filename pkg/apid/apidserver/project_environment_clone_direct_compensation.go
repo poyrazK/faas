@@ -48,6 +48,13 @@ func directCloneFailure(op state.ProjectEnvironmentCloneOperation, stepErr error
 	case errors.Is(stepErr, errCloneTargetDeploymentFailed):
 		return state.CloneFailureTargetDeployment
 	case errors.Is(stepErr, errCloneTargetDatabaseFailed):
+		// A refused restore records its name (quota, closed provisioning,
+		// unsupported); every apid since the release that shipped the
+		// codes recognises them as direct failures (ADR-20261024224230
+		// amendment 2026-12-16, step two).
+		if code := cloneDatabaseRefusalCode(stepErr); code != "" {
+			return code
+		}
 		return state.CloneFailureTargetDatabase
 	case errors.Is(stepErr, state.ErrProjectEnvironmentCloneSourceChanged):
 		return state.CloneFailureSourceChanged

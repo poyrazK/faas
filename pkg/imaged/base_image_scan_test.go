@@ -193,6 +193,11 @@ func (s refusingBaseProducerStore) PublishBaseImageProducer(context.Context, sta
 	return state.BaseImageProducer{}, errors.New("injected producer publication refusal")
 }
 
+// A rebuild withdraws the old scan once its bytes are published, also when
+// recording the producer then fails. A build that fails before it publishes
+// (a bad layer CRC) leaves the stored bytes the old scan covers, so the scan
+// stays (rc.415: withdrawing it before the build refused every sandbox
+// session on bhs-2 for the whole build).
 func TestProducedBaseRebuildInvalidatesOldCompatibilityBeforePublication(t *testing.T) {
 	for _, mode := range []string{"bad CRC", "producer publication"} {
 		t.Run(mode, func(t *testing.T) {
@@ -215,6 +220,15 @@ func TestProducedBaseRebuildInvalidatesOldCompatibilityBeforePublication(t *test
 			})
 			if _, err := h.EnsureBaseExt4(t.Context(), ref, key, "base/verified.digest", "", "", ""); err == nil {
 				t.Fatal("failed build/publication accepted")
+			}
+			if mode == "bad CRC" {
+				if _, err := be.Get(t.Context(), key); err == nil {
+					t.Fatal("a build with a bad layer published its bytes")
+				}
+				if got := readBaseScanCompatibility(t, be, key); got.Findings["Critical"] != 0 || got.ScannedAt.IsZero() {
+					t.Fatalf("a build that published nothing withdrew the scan of the stored bytes: %+v", got)
+				}
+				return
 			}
 			requireBaseScanRefusal(t, readBaseScanCompatibility(t, be, key), false)
 		})

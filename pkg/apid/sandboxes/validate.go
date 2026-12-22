@@ -86,6 +86,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		func() *api.Problem { return validNetwork(&a, in.Network, h.WebNetwork) },
 		func() *api.Problem { return h.applyEgress(ctx, acct, &a, in.Network) },
 		func() *api.Problem { return h.applyEgressProxy(ctx, acct, &a, in.Network, &proxyCountry) },
+		func() *api.Problem { return h.applyStaticEgress(ctx, acct, &a, in.Network) },
 		func() *api.Problem { return h.validPorts(acct, &a, in.Ports) },
 		func() *api.Problem { return h.validBrowser(acct, &a, in) },
 		func() *api.Problem {
@@ -102,12 +103,13 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 			return validDevice(&a, sessionDeviceInput{Device: in.Device, Viewport: in.Viewport, UserAgent: in.UserAgent})
 		},
 		func() *api.Problem { return validCaptureBodies(acct.Plan, &a, in.CaptureBodies) },
+		func() *api.Problem { return validPaymentFrames(&a, in.AllowPaymentFrames) },
 		func() *api.Problem { return validDialogs(&a, in.Dialogs) },
 		func() *api.Problem {
 			return h.validRequestRules(&a, api.SandboxBrowserRequestRules{RequestRules: in.RequestRules, BlockResourceTypes: in.BlockResourceTypes})
 		},
 		func() *api.Problem { return h.validDocker(acct.Plan, h.ephemeralShape(acct.Plan), &a, in) },
-		func() *api.Problem { return h.validVolumes(acct.Plan, &a, in.Volumes) },
+		func() *api.Problem { return h.validVolumes(acct, &a, in.Volumes) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },
 	}
 	for _, check := range checks {
@@ -119,6 +121,11 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		if prob := h.budgetGate(ctx, acct); prob != nil {
 			return a, prob
 		}
+		caps, prob := h.creatorCaps(ctx, acct)
+		if prob != nil {
+			return a, prob
+		}
+		a.Caps = caps
 	}
 	if a.Kind == api.SandboxKindPersistent {
 		// A persistent session has no lifetime (ADR-20261122132055 §1): its

@@ -347,3 +347,61 @@ delete the app, so nothing clears the mark. Splits made before this
 amendment are not backfilled (none were live on prod when it shipped). Raw
 TCP/UDP ports and service-to-service calls by service name are outside the
 HTTP gateway path and are not covered.
+
+## Amendment 7 (2026-12-15): raw ports and service calls
+
+Amendment 6 left two ways to the route's app: a public raw TCP or UDP port,
+and a call from another app by service name or service address. Both now
+see the mark:
+
+- **Public TCP and UDP.** `ingressroute.CheckApp`, the public access gate
+  every raw session passes (tcpd and udpd, on each target resolution),
+  refuses a marked app. apid refuses creating a TCP or UDP listener on it
+  with 409 `route_split_route_app`, so the customer learns why instead of
+  getting a port that never answers. The gate, not the refusal, is the
+  enforcement: the split marks the app only after creating it, and a
+  listener made in between, or by an apid older than this amendment, stays
+  closed.
+- **Service calls.** gatewayd-internal's service resolvers treat a marked
+  app as no service: the name resolver behind HTTP service calls, service
+  DNS and the pinned service policy (global names, project aliases, PR
+  preview siblings, scenario test members, preview-set peers), the GitOps
+  and project binding resolver (the binding is denied, as for a deleted
+  target), and the service TCP address resolver. That holds for the source
+  app too: it reaches its route only through its own route rule, like any
+  client.
+
+The route rule itself resolves its target by slug in the edge backend, not
+through these resolvers, so routed requests are unaffected. Outbound calls
+from the route's app (its copied bindings) are unaffected.
+
+## Amendment 8 (2026-12-17): beta on Hobby, Pro and Scale
+
+Route resource peaks and route splits move from internal to **beta** on the
+Hobby, Pro and Scale plans (owner decision, 2026-12-17). Free stays out: a
+split creates a second app, which the Free plan's one-app limit cannot hold.
+
+- **Catalog.** `route-resource-peaks` becomes `beta` with plans hobby, pro
+  and scale, and its docs move from this ADR to the customer page
+  `docs/route-splits.md`, published at `/docs/route-splits`. Its routes join
+  the public API description and the generated SDKs.
+- **Flag.** `route_resource_peaks` stays the one switch. After the release
+  carrying this amendment, an operator adds a plan rule for hobby, pro and
+  scale (`gregalectl flags`), confirmed by the owner at the time. The flag's
+  default stays off, so Free and any plan added later stay out until chosen.
+- **Recording volume.** With the flag on, every running instance of an
+  included app writes one resource row per minute, and the gateway one row per
+  route it served in that minute, at most
+  `api.RouteResourceRoutesPerInstanceMinuteMax` (64) before the rest fold into
+  `__other__`. Rows go in batches of at most 500, a node holds at most 20,000
+  pending rows and drops the rest (logged), and meterd sweeps rows older than
+  14 days. The write cost grows with running instance-minutes, not requests.
+  Before the plan rule, the owner checks prod write capacity against the
+  current running instance-minutes; the rule can be removed at any time,
+  which stops recording on the next flag read.
+- **Evidence.** The prod journey `TestRouteSplit` (tests/journeys) passed
+  9/9 on 2026-12-15 against rc.406: peaks seen, the heavy route suggested,
+  the split applied, the route served by the route's app and not directly,
+  the other paths kept, the split undone and the route's app deleted.
+  Amendment 7's blocks (raw ports, service calls) are covered by unit tests
+  and ship in the same or a later release.

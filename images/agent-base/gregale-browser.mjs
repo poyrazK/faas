@@ -403,17 +403,16 @@ export function userAgentMetadata(ua, desktopUA) {
   };
 }
 
-// screenshotParams are Page.captureScreenshot's for a page whose viewport
-// is view: a high-density device is captured at one image pixel per CSS
-// pixel, so a phone's screenshot stays the size of its viewport rather than
-// three times it, and within the action's size cap.
-export function screenshotParams(view) {
-  const params = { format: 'jpeg', quality: 70 };
-  if (view && view.dpr > 1 && view.width > 0 && view.height > 0) {
-    params.clip = { x: view.x, y: view.y, width: view.width, height: view.height, scale: 1 / view.dpr };
-  }
-  return params;
-}
+// VIEWPORT_SCREENSHOT is Page.captureScreenshot's for the viewport: no clip
+// and no scale. The session's device metrics are set by watchLocale's
+// DevTools session, not by the action's, and the action's sees the page at
+// one image pixel per CSS pixel whatever the device's density: an iPhone's
+// viewport comes back 393x852. A clip must stay out: Chromium captures a
+// clip under the capturing session's own device metrics and then restores
+// them, and the action's session has none, so the capture came back a third
+// of the size (131x284) and left the page without its device metrics
+// (devicePixelRatio 1) until the next navigation.
+export const VIEWPORT_SCREENSHOT = Object.freeze({ format: 'jpeg', quality: 70 });
 
 // writeScreenshot writes a Page.captureScreenshot answer's JPEG to path and
 // answers the snapshot's screenshot fields.
@@ -433,8 +432,8 @@ export const SCREENSHOT_MAX_BYTES = 1 << 20;
 export const FULL_PAGE_QUALITIES = [70, 55, 40];
 
 // fullPageParams are Page.captureScreenshot's for the whole of a page whose
-// content is size CSS pixels, at quality, one image pixel per CSS pixel as
-// screenshotParams; clipped says whether a side was cut. Chromium renders
+// content is size CSS pixels, at quality, one image pixel per CSS pixel;
+// clipped says whether a side was cut. Chromium renders
 // the clip at device pixels before scaling it down, so a side is at most
 // max device pixels: max / dpr CSS pixels on a high-DPR device.
 export function fullPageParams(size, dpr, quality, max = FULL_PAGE_MAX_PX) {
@@ -450,10 +449,37 @@ export function fullPageParams(size, dpr, quality, max = FULL_PAGE_MAX_PX) {
   };
 }
 
+// deviceShots captures a page on the DevTools session that set its device
+// metrics: watchLocale puts each such page in, by target ID, and act asks
+// for it over the capture socket. Only there does a clip keep the metrics.
+export function deviceShots() {
+  const pages = new Map();
+  return {
+    attach: (tab, capture) => pages.set(tab, capture),
+    detach: (tab) => pages.delete(tab),
+    // capture answers the JPEG as base64, or null for a page that has no
+    // device metrics of the session's.
+    capture: async (tab, params) => (pages.has(tab) ? (await pages.get(tab)(params)).data : null),
+  };
+}
+
+// captureClip captures params, which hold a clip, of the tab: on its device
+// session when it has one, whatever its density, else on cdp, where the page
+// is already at one image pixel per CSS pixel and the clip is not scaled. A
+// start that does not answer leaves the capture to cdp too: the action has
+// run by now, and its result must not be lost to its screenshot.
+async function captureClip(cdp, tab, params) {
+  const { data } = await captureWrite('/device-screenshot', { tab, params }).catch(() => ({}));
+  if (data) {
+    return { data };
+  }
+  return cdp.send('Page.captureScreenshot', { ...params, clip: { ...params.clip, scale: 1 } });
+}
+
 // fullPageScreenshot captures the whole page on cdp into path, lowering the
 // JPEG quality until it fits, and answers the snapshot's screenshot fields:
 // screenshot_too_large (and no file) when it never does.
-async function fullPageScreenshot(cdp, view, path) {
+async function fullPageScreenshot(cdp, tab, view, path) {
   const metrics = await cdp.send('Page.getLayoutMetrics');
   const size = metrics.cssContentSize || metrics.contentSize;
   const out = {};
@@ -462,7 +488,7 @@ async function fullPageScreenshot(cdp, view, path) {
     if (clipped) {
       out.screenshot_clipped = true;
     }
-    const shot = await cdp.send('Page.captureScreenshot', params);
+    const shot = await captureClip(cdp, tab, params);
     if (Buffer.byteLength(shot.data, 'base64') <= SCREENSHOT_MAX_BYTES) {
       return { ...out, ...writeScreenshot(path, shot) };
     }
@@ -574,7 +600,8 @@ const localeWatch = {
 // granted to every origin: the page still asks for it. It also feeds every
 // page's network and console events, in every context, into capture
 // (ADR-20261206083500 §1), with a page's iframes and dedicated workers.
-async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture = captureStore(), dialogs = dialogStore(), rules = requestRuleStore()) {
+export async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture = captureStore(), dialogs = dialogStore(), rules = requestRuleStore(),
+  shots = deviceShots()) {
   const desktopUA = settings.userAgent ? chromiumUserAgent(chromiumPath()) : '';
   const ua = settings.userAgent ? deviceUserAgent(settings.userAgent, desktopUA) : '';
   const commands = localePageCommands({ ...settings, userAgent: ua, userAgentMetadata: ua ? userAgentMetadata(ua, desktopUA) : null });
@@ -635,6 +662,9 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
           .then((created) => {
             const owns = localeOwnsPage(targetInfo, created);
             clientPage.set(sessionId, !owns);
+            if (owns && settings.viewport) {
+              shots.attach(targetInfo.targetId, (params) => cdp.send('Page.captureScreenshot', params, sessionId));
+            }
             return owns ? commands : [];
           });
         // The page runs once its overrides, capture and dialog watch are
@@ -646,6 +676,7 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
       cdp.on('Target.detachedFromTarget', ({ sessionId }) => {
         if (roots.delete(sessionId)) {
           dialogs.gone(tabOf.get(sessionId));
+          shots.detach(tabOf.get(sessionId));
         }
         tabOf.delete(sessionId);
         clientPage.delete(sessionId);
@@ -743,8 +774,9 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
     } });
   const rules = requestRuleStore({ ...requestRulesFromEnv(), dir: stateDir(),
     warn: (text) => capture.console('', { time: Date.now(), level: 'warning', source: 'request_rule', text, url: '', line: 0 }) });
-  captureServer(capture, captureSocket(), undefined, dialogs, rules);
-  watchLocale(CDP_PORT, localeSettings(), capture, dialogs, rules).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
+  const shots = deviceShots();
+  captureServer(capture, captureSocket(), undefined, dialogs, rules, undefined, shots);
+  watchLocale(CDP_PORT, localeSettings(), capture, dialogs, rules, shots).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
   // The relay is what the ready check polls: a session is ready once its
   // pages get its location.
   await withinMs(localeWatch.attached(), 10_000);
@@ -1004,7 +1036,7 @@ async function fetchMain(argv) {
     chromium.kill('SIGKILL');
     rmSync(profileDir(), { recursive: true, force: true });
   }
-  process.exit(code);
+  exitAfterFlush(code);
 }
 
 // ACT_KINDS are the actions act takes (ADR-20261117065818 §1); ACT_KEYS the
@@ -1271,6 +1303,14 @@ export function actArgs(argv) {
   return out;
 }
 
+// exitAfterFlush exits with code once stdout has handed the OS everything
+// written to it. process.exit drops what a pipe has not taken yet, so an
+// answer over the 64 KiB pipe buffer (a network page, a response body, an
+// extract page) reached vmmd cut short and apid dropped it as not JSON.
+export function exitAfterFlush(code) {
+  process.stdout.write('', () => process.exit(code));
+}
+
 // uploadPath reports whether p is a file upload may hand a page: a clean
 // path under /workspace, as vmmd validated it.
 export function uploadPath(p) {
@@ -1281,10 +1321,27 @@ export function uploadPath(p) {
 // SNAPSHOT is the page script that stamps refs on the visible interactive
 // elements and reads them with the page's text. Its arguments are numbers
 // act validated; nothing a caller typed is evaluated.
-export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX) {
+export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX, start = 1) {
   return `(() => {
-  const maxChars = ${Number(maxChars)}, limit = ${Number(limit)};
-  for (const el of document.querySelectorAll('[data-gregale-ref]')) el.removeAttribute('data-gregale-ref');
+  const maxChars = ${Number(maxChars)}, limit = ${Number(limit)}, start = ${Number(start)};
+  // A hosted checkout's card fields keep their values (ADR-20261128180713 §4).
+  const payHosts = ${PAYMENT_HOSTS()};
+  const payHost = (h) => payHosts.some((n) => h === n || h.endsWith('.' + n));
+  // The page and its rendered same-origin iframes, to FRAME_DEPTH: refs are
+  // stamped in each, and a frame's text follows the page's under its URL.
+  const docs = [];
+  const visit = (doc, depth) => {
+    docs.push(doc);
+    if (depth >= ${FRAME_DEPTH}) return;
+    for (const f of doc.querySelectorAll('iframe,frame')) {
+      let inner = null;
+      try { inner = f.contentDocument; } catch (e) { inner = null; }
+      const box = f.getBoundingClientRect();
+      if (inner && box.width > 0 && box.height > 0) visit(inner, depth + 1);
+    }
+  };
+  visit(document, 0);
+  for (const doc of docs) for (const el of doc.querySelectorAll('[data-gregale-ref]')) el.removeAttribute('data-gregale-ref');
   const sel = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[contenteditable=""],[contenteditable=true],' +
     '[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[role=switch],' +
     '[role=textbox],[role=combobox],[role=searchbox]';
@@ -1305,29 +1362,63 @@ export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX) {
   };
   const elements = [];
   let more = false;
-  for (const el of document.querySelectorAll(sel)) {
+  for (const el of docs.flatMap((doc) => Array.from(doc.querySelectorAll(sel)))) {
     const box = el.getBoundingClientRect();
-    const style = getComputedStyle(el);
+    const style = el.ownerDocument.defaultView.getComputedStyle(el);
     if (box.width === 0 || box.height === 0 || style.visibility === 'hidden' || style.display === 'none' || el.disabled) continue;
     if (elements.length >= limit) { more = true; break; }
-    const ref = elements.length + 1;
+    const ref = start + elements.length;
     el.setAttribute('data-gregale-ref', String(ref));
     const role = el.getAttribute('role') || roleOf(el);
     const label = el.labels && el.labels[0] ? el.labels[0].innerText : '';
     const name = clean(el.getAttribute('aria-label') || label || el.getAttribute('placeholder') || el.innerText ||
       (el.type === 'submit' || el.type === 'button' ? el.value : '') || el.getAttribute('title') || el.getAttribute('alt'));
     const e = { ref, role, name };
-    if ((role === 'textbox' || role === 'searchbox' || role === 'combobox') && el.type !== 'password' && 'value' in el) {
+    if ((role === 'textbox' || role === 'searchbox' || role === 'combobox') && el.type !== 'password' && 'value' in el &&
+      !(payHost(el.ownerDocument.location.hostname) && ${CARD_FIELD}(el))) {
       e.value = clean(el.value);
     }
     if (role === 'checkbox' || role === 'radio') e.checked = !!el.checked;
     elements.push(e);
   }
-  const all = Array.from(document.body ? document.body.innerText : '');
+  let page = document.body ? document.body.innerText : '';
+  for (const doc of docs.slice(1)) {
+    const text = doc.body ? doc.body.innerText.trim() : '';
+    if (text) page += '\\n\\n[frame ' + doc.location.href + ']\\n' + text;
+  }
+  const all = Array.from(page);
   return { url: location.href, title: document.title.slice(0, 1024), elements, more_elements: more,
     text: all.slice(0, maxChars).join(''), truncated: all.length > maxChars };
 })()`;
 }
+
+// FRAME_DEPTH is how deep a snapshot and a ref's lookup go into same-origin
+// iframes: a page's iframe, its iframes, and theirs.
+export const FRAME_DEPTH = 3;
+
+// FRAME_FIND is a page function that finds a query's element in the page or
+// in a same-origin iframe of it (a cross-origin one throws on contentDocument
+// and is skipped), and answers it with the offset of its frame's viewport in
+// the page's, so a point inside a frame is in the page's coordinates.
+export const FRAME_FIND = `((q) => {
+  const walk = (doc, dx, dy, depth) => {
+    const el = doc.querySelector(q);
+    if (el) return { el, dx, dy };
+    if (depth >= ${FRAME_DEPTH}) return null;
+    for (const f of doc.querySelectorAll('iframe,frame')) {
+      let inner = null;
+      try { inner = f.contentDocument; } catch (e) { inner = null; }
+      if (!inner) continue;
+      const b = f.getBoundingClientRect();
+      const cs = f.ownerDocument.defaultView.getComputedStyle(f);
+      const r = walk(inner, dx + b.left + f.clientLeft + (parseFloat(cs.paddingLeft) || 0),
+        dy + b.top + f.clientTop + (parseFloat(cs.paddingTop) || 0), depth + 1);
+      if (r) return r;
+    }
+    return null;
+  };
+  return walk(document, 0, 0, 0);
+})`;
 
 // refQuery is the CSS query for a ref's element.
 export function refQuery(ref) {
@@ -1340,15 +1431,456 @@ export function refScript(ref) {
   return pointScript(refQuery(ref));
 }
 
+// CROSS_FRAMES_MAX is how many cross-origin frames a snapshot and an
+// action reach (ADR-20261128180713 §4).
+export const CROSS_FRAMES_MAX = 16;
+
+// PAYMENT_FRAME_SITES are payment providers' card-entry hosts: agents read
+// their frames but do not type into them unless the session allows payment
+// frames (ADR-20261128180713 §4). A name matches itself, *.name every name
+// below it.
+export const PAYMENT_FRAME_SITES = ['*.stripe.com', '*.stripe.network', '*.adyen.com', '*.adyenpayments.com',
+  '*.braintreegateway.com', '*.braintree-api.com', '*.paypal.com', '*.paypalobjects.com', '*.checkout.com',
+  '*.squareup.com', '*.squarecdn.com', '*.authorize.net', '*.recurly.com', '*.mollie.com', '*.klarna.com',
+  '*.worldpay.com', '*.globalpay.com', '*.cybersource.com', '*.chargebee.com', '*.paddle.com', '*.razorpay.com'];
+
+// paymentFrame is the payment provider's host a frame's URL is on, or ''.
+export function paymentFrame(url) {
+  let host;
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return '';
+  }
+  for (const site of PAYMENT_FRAME_SITES) {
+    const name = site.slice(2);
+    if (host === name || host.endsWith('.' + name)) {
+      return host;
+    }
+  }
+  return '';
+}
+
+// PAYMENT_HOSTS is PAYMENT_FRAME_SITES' names, for page scripts.
+const PAYMENT_HOSTS = () => JSON.stringify(PAYMENT_FRAME_SITES.map((site) => site.slice(2)));
+
+// CARD_FIELD is a page function: whether a form field takes card details,
+// by its autocomplete token (cc-*) or its name, id, label or placeholder.
+// On a page on a payment provider's host (a hosted checkout) agents read
+// such fields but do not type into them, and their values never reach the
+// agent (ADR-20261128180713 §4).
+export const CARD_FIELD = `((el) => {
+  if (!el || !el.getAttribute) return false;
+  if (/(^|\\s)cc-/i.test(el.getAttribute('autocomplete') || '')) return true;
+  const words = [el.getAttribute('name'), el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'),
+    el.labels && el.labels[0] ? el.labels[0].innerText : ''].join(' ');
+  return /card.?(num|no\\b|code)|card number|cc.?(num|exp|csc|cvc|cvv)|cvc|cvv|csc|security.?code|expir|exp.?(date|month|year|mm|yy|mo\\b|yr\\b)|mm ?\\/ ?yy|(^|[^a-z])pan([^a-z]|$)/i
+    .test(words);
+})`;
+
+// cardFieldScript answers the host of the page a query's element is on when
+// the element is a card field, else ''.
+export function cardFieldScript(q) {
+  return `(() => { const r = ${FRAME_FIND}('${q}'); if (!r || !${CARD_FIELD}(r.el)) return '';
+  return r.el.ownerDocument.location.hostname; })()`;
+}
+
+// CARD_FIELDS_PRESENT answers whether the page has a card field: in its
+// document, its same-origin iframes or their open shadow roots.
+export const CARD_FIELDS_PRESENT = `(() => {
+  const roots = [document];
+  for (let i = 0; i < roots.length && i < 500; i++) {
+    const root = roots[i];
+    for (const el of root.querySelectorAll('*')) {
+      if (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) && ${CARD_FIELD}(el)) return true;
+      if (el.shadowRoot) roots.push(el.shadowRoot);
+      if (/^I?FRAME$/.test(el.tagName)) { try { if (el.contentDocument) roots.push(el.contentDocument); } catch (e) {} }
+    }
+  }
+  return false;
+})()`;
+
+// CARD_FIELD_FOCUSED answers whether the focused element is a card field,
+// followed into same-origin iframes and open shadow roots.
+export const CARD_FIELD_FOCUSED = `(() => {
+  let el = document.activeElement;
+  for (let i = 0; el && i < 20; i++) {
+    let inner = null;
+    if (el.shadowRoot && el.shadowRoot.activeElement) inner = el.shadowRoot.activeElement;
+    else if (/^I?FRAME$/.test(el.tagName)) { try { inner = el.contentDocument && el.contentDocument.activeElement; } catch (e) { inner = null; } }
+    if (!inner || inner === el) break;
+    el = inner;
+  }
+  return ${CARD_FIELD}(el);
+})()`;
+
+// redactPaymentSnapshot blanks field values in a Playwright MCP snapshot
+// that may be card details (ADR-20261128180713 §4): with all, every
+// field's; with frames (a payment frame on a tab), every field's in a
+// cross-origin frame (refs f<N>e<M>); with page (a tab on a payment
+// provider's host), every field's, since a snapshot's labels may be in any
+// language. A field's value follows its key on the line, or is its
+// "- text:" child, and a list's choice is its "[selected]" option.
+export function redactPaymentSnapshot(text, { frames = false, page = false, all = false } = {}) {
+  if ((!frames && !page && !all) || typeof text !== 'string') {
+    return text;
+  }
+  const field = /^(\s*)- '?(?:textbox|combobox|searchbox|spinbutton|listbox)\b(.*?)\[ref=(f\d+)?e\d+\]/;
+  let child = null;
+  return text.split('\n').map((line) => {
+    if (child !== null) {
+      const indent = line.match(/^\s*/)[0];
+      if (line.trim() && indent.length > child.length) {
+        if (/^\s*- text: /.test(line)) {
+          return indent + '- text: [redacted]';
+        }
+        if (/^\s*- '?option\b.*\[selected\]/.test(line)) {
+          return indent + '- option "[redacted]" [selected]';
+        }
+        return line;
+      }
+      child = null;
+    }
+    const m = line.match(field);
+    if (!m || !(all || page || (frames && m[3]))) {
+      return line;
+    }
+    const rest = line.slice(m[0].length);
+    const colon = rest.search(/'?:( |$)/);
+    if (colon < 0) {
+      return line;
+    }
+    const sep = rest.slice(colon).match(/^'?:/)[0];
+    if (rest.slice(colon + sep.length).trim() === '') {
+      child = m[1];
+      return line;
+    }
+    return m[0] + rest.slice(0, colon) + sep + ' [redacted]';
+  }).join('\n');
+}
+
+// paymentFramesSetting is start's GREGALE_BROWSER_PAYMENT_FRAMES=1, which
+// vmmd puts in its command for a session created with allow_payment_frames
+// (ADR-20261128180713 §4).
+export function paymentFramesSetting(env = process.env) {
+  return env.GREGALE_BROWSER_PAYMENT_FRAMES === '1';
+}
+
+// sessionPaymentFrames asks start whether the session's agents may type
+// into payment frames; act runs apart from start and has none of its
+// environment. No answer is no.
+export async function sessionPaymentFrames(socket = captureSocket()) {
+  try {
+    return (await captureRead('/settings', socket)).payment_frames === true;
+  } catch {
+    return false;
+  }
+}
+
+// PAYMENT_TYPING_TOOLS are the Playwright MCP tools that put text or a
+// choice into a page (ADR-20261128180713 §4).
+const PAYMENT_TYPING_TOOLS = new Set(['browser_type', 'browser_select_option', 'browser_press_key']);
+
+// mcpPaymentProblem is why an MCP typing tool is refused on the tab, or ''
+// when it may go ahead (ADR-20261128180713 §4). With a payment provider's
+// frame on the tab, its target may not be in a frame: a frame ref
+// (f<N>e<M>), or a selector, which can enter frames; a key may not go to a
+// focused payment frame. On a page on a provider's host (a hosted
+// checkout) that has card fields, typing and choosing are refused, since a
+// Playwright ref cannot be checked here, and a key may not go to a focused
+// card field.
+export async function mcpPaymentProblem(cdp, tool, toolArgs) {
+  if (!PAYMENT_TYPING_TOOLS.has(tool)) {
+    return '';
+  }
+  const refused = (where, host) => `${tool} ${where} on ${host}; agents do not type into payment providers' frames or card ` +
+    'fields unless the session allows them (allow_payment_frames); a person can fill it in the live view';
+  const key = tool === 'browser_press_key';
+  const pageHost = paymentFrame(await evalIn(cdp, null, 'location.href').catch(() => ''));
+  // On a provider's host a check that cannot run counts as a card field.
+  if (pageHost && await evalIn(cdp, null, key ? CARD_FIELD_FOCUSED : CARD_FIELDS_PRESENT).catch(() => true)) {
+    return refused(key ? 'goes to a card field' : 'targets a page with card fields', pageHost);
+  }
+  const pay = (await frameIndex(cdp).list().catch(() => [])).filter((f) => paymentFrame(f.url));
+  if (!pay.length) {
+    return '';
+  }
+  if (key) {
+    for (const f of pay) {
+      if (await evalIn(cdp, f, 'document.hasFocus()').catch(() => true)) {
+        return refused('goes to a payment frame', paymentFrame(f.url));
+      }
+    }
+    return '';
+  }
+  // Playwright 0.0.83 names the element target; ref and selector are other
+  // builds'. Every one given must be a page ref.
+  const named = ['target', 'ref', 'selector', 'element_ref'].map((k) => toolArgs?.[k]).filter((v) => v !== undefined && v !== null);
+  if (named.some((v) => typeof v !== 'string' || !/^e\d+$/.test(v))) {
+    return refused('targets a frame or selector on a page with a payment frame', paymentFrame(pay[0].url));
+  }
+  return '';
+}
+
+// mcpPaymentContext is what redactPaymentSnapshot blanks, over every tab
+// (Playwright's selected tab is not known here). A tab that cannot be read
+// blanks every field: card details fail closed.
+async function mcpPaymentContext(port) {
+  const pages = await pageTargets(port).catch(() => null);
+  if (!pages) {
+    return { all: true };
+  }
+  const out = { frames: false, page: false, all: false };
+  for (const page of pages.slice(0, 16)) {
+    if (paymentFrame(page.url || '')) {
+      out.page = true;
+    }
+    const ws = await connect(page).catch(() => null);
+    if (!ws) {
+      return { all: true };
+    }
+    try {
+      const cdp = cdpSession(ws);
+      if (paymentFrame(await evalIn(cdp, null, 'location.href').catch(() => page.url || ''))) {
+        out.page = true;
+      }
+      const list = await frameIndex(cdp).list().catch(() => null);
+      if (!list) {
+        return { all: true };
+      }
+      if (list.some((f) => paymentFrame(f.url))) {
+        out.frames = true;
+      }
+    } finally {
+      ws.close();
+    }
+  }
+  return out;
+}
+
+// CLEAR_REFS removes a snapshot's refs from a document and its rendered
+// same-origin iframes, to FRAME_DEPTH.
+const CLEAR_REFS = `(() => {
+  const visit = (doc, depth) => {
+    for (const el of doc.querySelectorAll('[data-gregale-ref]')) el.removeAttribute('data-gregale-ref');
+    if (depth >= ${FRAME_DEPTH}) return;
+    for (const f of doc.querySelectorAll('iframe,frame')) {
+      let inner = null;
+      try { inner = f.contentDocument; } catch (e) { inner = null; }
+      if (inner) visit(inner, depth + 1);
+    }
+  };
+  visit(document, 0);
+  return true;
+})()`;
+
+// crossRoot reports whether a frame is one its parent's scripts cannot
+// reach: its origin is not its parent's, or either is opaque.
+export function crossRoot(origin, parentOrigin) {
+  return !origin || !parentOrigin || origin === 'null' || parentOrigin === 'null' || origin !== parentOrigin;
+}
+
+// frameIndex finds a tab's cross-origin frames (ADR-20261128180713 §4): the
+// frames a page script's contentDocument walk cannot enter. An in-process
+// one is reached through an isolated world in its frame; an out-of-process
+// one through its own session, attached flat on the tab's connection. Each
+// frame's own same-origin iframes are the snapshot script's to walk.
+export function frameIndex(cdp) {
+  // remotes are the tab's out-of-process frames, by frame id: their
+  // session and the session they were attached through (their parent's).
+  const remotes = new Map();
+  let attached = null;
+  cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo }, parent) => {
+    if (targetInfo && targetInfo.type === 'iframe') {
+      remotes.set(targetInfo.targetId, { session: sessionId, parent });
+      cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId).catch(() => {});
+    }
+  });
+  cdp.on('Target.detachedFromTarget', ({ sessionId }) => {
+    for (const [id, r] of remotes) {
+      if (r.session === sessionId) {
+        remotes.delete(id);
+      }
+    }
+  });
+  // The attach events of the frames already there come before its answer.
+  const attach = () => (attached = attached || cdp.send('Target.setAutoAttach',
+    { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }).catch(() => {}));
+  // quad is a frame owner's content box in its session's viewport, or
+  // null when it is not rendered.
+  const quad = async (frameId, session) => {
+    try {
+      const { backendNodeId } = await cdp.send('DOM.getFrameOwner', { frameId }, session);
+      const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId }, session);
+      return model.width > 0 && model.height > 0 ? { x: model.content[0], y: model.content[1], node: backendNodeId } : null;
+    } catch {
+      return null;
+    }
+  };
+  return {
+    // list answers the tab's cross-origin roots, at most CROSS_FRAMES_MAX
+    // and FRAME_DEPTH deep: in each session (the tab's, then each
+    // out-of-process frame's), its in-process frames whose origin is not
+    // their parent's, then the out-of-process frames attached through it.
+    async list() {
+      await attach();
+      const out = [];
+      const full = () => out.length >= CROSS_FRAMES_MAX;
+      const inProcess = async (node, session, host, parentOrigin, depth) => {
+        if (full() || depth > FRAME_DEPTH) {
+          return;
+        }
+        const { frame } = node;
+        if (remotes.has(frame.id)) {
+          return; // its own session lists it
+        }
+        if (crossRoot(frame.securityOrigin, parentOrigin)) {
+          const at = await quad(frame.id, session);
+          if (!at) {
+            return;
+          }
+          out.push({ url: frame.url, origin: frame.securityOrigin, frameId: frame.id, session, ownerSession: session,
+            owner: at.node, host, depth });
+        }
+        for (const child of node.childFrames || []) {
+          await inProcess(child, session, host, frame.securityOrigin, depth + 1);
+        }
+      };
+      const visit = async (session, host, depth) => {
+        const tree = await cdp.send('Page.getFrameTree', {}, session).catch(() => null);
+        if (!tree) {
+          return;
+        }
+        for (const child of tree.frameTree.childFrames || []) {
+          await inProcess(child, session, host, tree.frameTree.frame.securityOrigin, depth + 1);
+        }
+        if (depth + 1 > FRAME_DEPTH) {
+          return;
+        }
+        // In the order they sit on the page, so refs keep their numbers
+        // from one snapshot to the next whatever order they attached in.
+        const here = [];
+        for (const [frameId, r] of remotes) {
+          if (r.parent === session) {
+            const at = await quad(frameId, session);
+            if (at) {
+              here.push({ frameId, r, at });
+            }
+          }
+        }
+        here.sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x);
+        for (const { frameId, r, at } of here) {
+          const own = full() ? null : await cdp.send('Page.getFrameTree', {}, r.session).catch(() => null);
+          if (!own) {
+            continue;
+          }
+          const entry = { url: own.frameTree.frame.url, origin: own.frameTree.frame.securityOrigin, frameId, session: r.session,
+            ownerSession: session, owner: at.node, host, depth: depth + 1 };
+          out.push(entry);
+          await visit(r.session, entry, depth + 1);
+        }
+      };
+      await visit(undefined, null, 0);
+      for (const f of out) {
+        const world = await cdp.send('Page.createIsolatedWorld', { frameId: f.frameId, worldName: 'gregale-act' }, f.session).catch(() => null);
+        f.contextId = world ? world.executionContextId : 0;
+      }
+      return out.filter((f) => f.contextId);
+    },
+    // offset is a frame's viewport in the tab's, in CSS pixels.
+    async offset(f) {
+      if (!f) {
+        return { x: 0, y: 0 };
+      }
+      const base = await this.offset(f.host);
+      const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId: f.owner }, f.ownerSession);
+      return { x: base.x + model.content[0], y: base.y + model.content[1] };
+    },
+    // reveal scrolls a frame's owner, and its owners', into view.
+    async reveal(f) {
+      if (!f) {
+        return;
+      }
+      await this.reveal(f.host);
+      await cdp.send('DOM.scrollIntoViewIfNeeded', { backendNodeId: f.owner }, f.ownerSession).catch(() => {});
+    },
+  };
+}
+
+// evalIn evaluates expression in a frame the index found, or with no frame
+// in the page, and answers its value.
+export async function evalIn(cdp, frame, expression, what = 'the snapshot script') {
+  const params = { expression, returnByValue: true };
+  if (frame) {
+    params.contextId = frame.contextId;
+  }
+  const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', params, frame ? frame.session : undefined);
+  if (exceptionDetails) {
+    throw new Error(`the page refused ${what}`);
+  }
+  return result.value;
+}
+
+// frameSnapshot adds a tab's cross-origin frames to its page's snapshot:
+// their elements, numbered on from the page's and marked with their
+// frame's origin, and their text under their URLs, all within maxChars and
+// the snapshot's element limit (ADR-20261128180713 §4).
+export async function frameSnapshot(cdp, frames, snap, maxChars, limit = ACT_ELEMENTS_MAX) {
+  let text = snap.text;
+  let truncated = snap.truncated;
+  // Every frame's old refs go first, so a frame this snapshot does not
+  // number (past the limit, or its script failed) keeps none another
+  // frame now has.
+  for (const f of frames) {
+    await evalIn(cdp, f, CLEAR_REFS).catch(() => {});
+  }
+  for (const f of frames) {
+    if (snap.elements.length >= limit) {
+      snap.more_elements = true;
+      break;
+    }
+    const r = await evalIn(cdp, f, snapshotScript(maxChars, limit - snap.elements.length, snap.elements.length + 1)).catch(() => null);
+    if (!r) {
+      continue;
+    }
+    const origin = f.origin && f.origin !== 'null' ? f.origin : (() => { try { return new URL(f.url).origin; } catch { return ''; } })();
+    // A payment frame's field values (a card a person typed in the live
+    // view) never reach the agent.
+    const payment = !!paymentFrame(f.url);
+    for (const e of r.elements) {
+      const el = { ...e, frame: origin };
+      if (payment) {
+        delete el.value;
+      }
+      snap.elements.push(el);
+    }
+    snap.more_elements = snap.more_elements || r.more_elements;
+    if (r.text.trim() && !truncated) {
+      text += '\n\n[frame ' + r.url + ']\n' + r.text;
+    }
+  }
+  const all = Array.from(text);
+  if (all.length > maxChars) {
+    text = all.slice(0, maxChars).join('');
+    truncated = true;
+  }
+  snap.text = text;
+  snap.truncated = truncated;
+  return snap;
+}
+
 // pointScript is refScript for a query act built: a ref's, or the
 // attribute it marked a selector's element with (ADR-20261211201414 §1).
 export function pointScript(query) {
   return `(() => {
-  const el = document.querySelector('${query}');
-  if (!el) return null;
-  el.scrollIntoView({ block: 'center', inline: 'center' });
-  const box = el.getBoundingClientRect();
-  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  const find = ${FRAME_FIND};
+  const hit = find('${query}');
+  if (!hit) return null;
+  hit.el.scrollIntoView({ block: 'center', inline: 'center' });
+  // Scrolling can move the frame the element is in: read its offset again.
+  const at = find('${query}') || hit;
+  const box = at.el.getBoundingClientRect();
+  return { x: at.dx + box.left + box.width / 2, y: at.dy + box.top + box.height / 2 };
 })()`;
 }
 
@@ -1356,11 +1888,12 @@ export function pointScript(query) {
 // holds, so type replaces it.
 function clearScript(query) {
   return `(() => {
-  const el = document.querySelector('${query}');
-  if (!el) return false;
+  const hit = ${FRAME_FIND}('${query}');
+  if (!hit) return false;
+  const el = hit.el;
   el.focus();
   if ('value' in el && typeof el.select === 'function') { el.select(); }
-  else if (el.isContentEditable) { document.getSelection().selectAllChildren(el); }
+  else if (el.isContentEditable) { el.ownerDocument.getSelection().selectAllChildren(el); }
   return true;
 })()`;
 }
@@ -1450,10 +1983,18 @@ export function reconcileTabs(kept, pages, max = TABS_MAX) {
 
 // tabsView is the snapshot's tabs, numbered from 1 in the order they
 // opened.
-export function tabsView(state, pages) {
+// current, the snapshot of the active tab, fills that tab's URL and title
+// when the target list has none yet: a tab a click just opened is listed
+// before it commits its first navigation.
+export function tabsView(state, pages, current = null) {
   const byID = new Map(pages.map((p) => [p.id, p]));
-  return state.order.map((id, i) => ({ tab: i + 1, url: byID.get(id)?.url || '', title: Array.from(byID.get(id)?.title || '').slice(0, 200).join(''),
-    active: id === state.active }));
+  return state.order.map((id, i) => {
+    const active = id === state.active;
+    const fill = active && current && !byID.get(id)?.url;
+    const url = (fill ? current.url : byID.get(id)?.url) || '';
+    const title = (fill ? current.title : byID.get(id)?.title) || '';
+    return { tab: i + 1, url, title: Array.from(title).slice(0, 200).join(''), active };
+  });
 }
 
 async function pageTargets(port) {
@@ -1499,7 +2040,7 @@ async function connect(target) {
 // runs on the element with the values as call arguments: data, never
 // script.
 const SELECT_FN = `function (values) {
-  if (!(this instanceof HTMLSelectElement)) return 'ref is not a select';
+  if (this.tagName !== 'SELECT') return 'ref is not a select';
   const want = new Set(values.map((v) => String(v).trim()));
   let n = 0;
   for (const o of this.options) {
@@ -1549,10 +2090,10 @@ const VALID_SELECTOR_FN = `function (sel) { try { this.querySelector(sel); retur
 // a click toggles it through with attr: the element, or the label of an
 // input with no box.
 const CHECK_FN = `function (attr) {
-  for (const old of document.querySelectorAll('[' + attr + ']')) old.removeAttribute(attr);
+  for (const old of this.ownerDocument.querySelectorAll('[' + attr + ']')) old.removeAttribute(attr);
   let kind = '';
   let checked = false;
-  if (this instanceof HTMLInputElement && (this.type === 'checkbox' || this.type === 'radio')) {
+  if (this.tagName === 'INPUT' && (this.type === 'checkbox' || this.type === 'radio')) {
     kind = this.type;
     checked = this.checked;
   } else {
@@ -1569,7 +2110,11 @@ const CHECK_FN = `function (attr) {
   return { kind, checked };
 }`;
 
-const FILE_INPUT_FN = `function () { return this instanceof HTMLInputElement && this.type === 'file' ? (this.multiple ? 'multiple' : 'single') : ''; }`;
+// REF_KINDS are the actions on a ref's element, which may be in a
+// cross-origin frame (ADR-20261128180713 §4).
+const REF_KINDS = new Set(['click', 'drag', 'check', 'hover', 'type', 'select', 'upload']);
+
+const FILE_INPUT_FN = `function () { return this.tagName === 'INPUT' && this.type === 'file' ? (this.multiple ? 'multiple' : 'single') : ''; }`;
 const HAS_TEXT_FN = `function (t) { return (this.body ? this.body.innerText : '').includes(t); }`;
 const URL_HAS_FN = `function (t) { return this.location.href.includes(t); }`;
 
@@ -1624,6 +2169,10 @@ export async function actOn(port, args, dialogs = null) {
   await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
   let ws = await connect(target);
   let cdp = cdpSession(ws);
+  // frames are the tab's cross-origin frames; frame is the one the
+  // action's element is in, null for the page (ADR-20261128180713 §4).
+  let frames = frameIndex(cdp);
+  let frame = null;
   try {
     let status = 0;
     let loading = false;
@@ -1700,12 +2249,34 @@ export async function actOn(port, args, dialogs = null) {
         await Promise.race([load, new Promise((r) => setTimeout(r, left()))]);
       }
     };
-    const evaluate = async (expression) => {
-      const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, returnByValue: true });
-      if (exceptionDetails) {
-        throw new Error('the page refused the snapshot script');
+    const evaluate = (expression) => evalIn(cdp, frame, expression);
+    // locate finds the frame a query's element is in: the page's, or the
+    // first cross-origin frame that has it.
+    const locate = async (q) => {
+      if (await evalIn(cdp, null, `!!${FRAME_FIND}('${q}')`)) {
+        return null;
       }
-      return result.value;
+      for (const f of await frames.list()) {
+        if (await evalIn(cdp, f, `!!${FRAME_FIND}('${q}')`).catch(() => false)) {
+          return f;
+        }
+      }
+      return null;
+    };
+    // noPayment refuses typing into a payment provider's frame unless the
+    // session allows it; a person can still type there in the live view.
+    // A card field on a provider's own page (a hosted checkout) is refused
+    // the same way.
+    const noPayment = async () => {
+      const host = frame ? paymentFrame(frame.url) : '';
+      // A check that cannot run counts as a card field on a provider's page.
+      const card = host ? '' : paymentFrame('https://' + (await evaluate(cardFieldScript(query)).catch(async () =>
+        new URL(await evalIn(cdp, null, 'location.href').catch(() => 'https://invalid./')).hostname) || 'invalid.') + '/');
+      if ((host || card) && !(await sessionPaymentFrames())) {
+        throw new Error(`${what()} is ${host ? `in a payment frame on ${host}` : `a card field on ${card}`}; agents do not type ` +
+          'into payment providers\' frames or card fields unless the session allows them (allow_payment_frames); a person can ' +
+          'fill it in the live view');
+      }
     };
     // query finds the action's element: its ref's, or the attribute act
     // marks a selector's element with (ADR-20261211201414 §1), so a
@@ -1715,41 +2286,69 @@ export async function actOn(port, args, dialogs = null) {
     const refError = () => args.selector ?
       new Error(`${what()} left the page; try the action again`) :
       new Error(`ref ${args.ref} is not on the page; take a snapshot and use one of its refs`);
+    const pointIn = async (f, q) => {
+      await frames.reveal(f);
+      const at = await evalIn(cdp, f, pointScript(q));
+      if (!at) {
+        return null;
+      }
+      // Chromium routes input to an out-of-process frame by where the
+      // compositor last drew it: let a scroll the frame's owner or the
+      // element took reach the screen first.
+      if (f) {
+        await cdp.send('Runtime.evaluate', { expression: 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))',
+          awaitPromise: true }).catch(() => {});
+      }
+      const off = await frames.offset(f);
+      return { x: at.x + off.x, y: at.y + off.y };
+    };
     const point = async (q = query) => {
-      const at = await evaluate(pointScript(q));
+      const at = await pointIn(frame, q);
       if (!at) {
         throw refError();
       }
       return at;
     };
     // callOn runs fn on an object with values as its arguments.
-    const callOn = async (objectExpression, fn, values = []) => {
-      const { result } = await cdp.send('Runtime.evaluate', { expression: objectExpression });
+    const callOn = async (objectExpression, fn, values = [], f = frame) => {
+      const { result } = await cdp.send('Runtime.evaluate', f ? { expression: objectExpression, contextId: f.contextId } :
+        { expression: objectExpression }, f ? f.session : undefined);
       if (!result || !result.objectId) {
         return undefined;
       }
       const r = await cdp.send('Runtime.callFunctionOn', { objectId: result.objectId, functionDeclaration: fn,
-        arguments: values.map((value) => ({ value })), returnByValue: true });
+        arguments: values.map((value) => ({ value })), returnByValue: true }, f ? f.session : undefined);
       if (r.exceptionDetails) {
         throw new Error('the page refused the action script');
       }
       return { objectId: result.objectId, value: r.result.value };
     };
-    const refObject = () => `document.querySelector('${query}')`;
+    const refObject = () => `(${FRAME_FIND}('${query}') || {}).el`;
     // mark marks the element a selector names with attr and answers its
     // query, or fails saying why no element was marked.
+    // The page is tried first, then each cross-origin frame; it answers
+    // the frame it marked in.
     const mark = async (sel, attr, any) => {
-      const r = await callOn('document', TARGET_FN, [sel, attr, any]);
-      switch (r && r.value) {
-        case 'ok':
-          return `[${attr}]`;
-        case 'invalid':
-          throw new Error(`selector ${JSON.stringify(sel)} is not a CSS selector the page parses`);
-        case 'hidden':
-          throw new Error(`no element matching selector ${JSON.stringify(sel)} is rendered`);
-        default:
-          throw new Error(`no element matches selector ${JSON.stringify(sel)}`);
+      let hidden = false;
+      for (const f of [null, ...(await frames.list().catch(() => []))]) {
+        const r = await callOn('document', TARGET_FN, [sel, attr, any], f).catch(() => null);
+        switch (r && r.value) {
+          case 'ok':
+            return { q: `[${attr}]`, f };
+          case 'invalid':
+            if (!f) {
+              throw new Error(`selector ${JSON.stringify(sel)} is not a CSS selector the page parses`);
+            }
+            break;
+          case 'hidden':
+            hidden = true;
+            break;
+          default:
+            break;
+        }
       }
+      throw new Error(hidden ? `no element matching selector ${JSON.stringify(sel)} is rendered` :
+        `no element matches selector ${JSON.stringify(sel)}`);
     };
     const mouse = (type, at, extra = {}) => cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, ...extra });
     const key = async (name) => {
@@ -1763,7 +2362,9 @@ export async function actOn(port, args, dialogs = null) {
       await enable(cdp);
       let waitMet;
       if (args.selector && args.kind !== 'wait') {
-        query = await mark(args.selector, 'data-gregale-target', args.kind === 'upload' || args.kind === 'check');
+        ({ q: query, f: frame } = await mark(args.selector, 'data-gregale-target', args.kind === 'upload' || args.kind === 'check'));
+      } else if (args.ref && REF_KINDS.has(args.kind)) {
+        frame = await locate(query);
       }
       switch (args.kind) {
         case 'navigate':
@@ -1801,7 +2402,8 @@ export async function actOn(port, args, dialogs = null) {
           // synthetic mouse events, so it is intercepted and replayed at
           // the target with Input.dispatchDragEvent.
           const from = await point();
-          const toQuery = args.toSelector ? await mark(args.toSelector, 'data-gregale-drop', false) : refQuery(args.toRef);
+          const drop = args.toSelector ? await mark(args.toSelector, 'data-gregale-drop', false) :
+            { q: refQuery(args.toRef), f: await locate(refQuery(args.toRef)) };
           let dragData = null;
           let dragging = true;
           cdp.on('Input.dragIntercepted', (p) => {
@@ -1814,7 +2416,7 @@ export async function actOn(port, args, dialogs = null) {
             await mouse('mouseMoved', from);
             await mouse('mousePressed', from, { button: 'left', buttons: 1, clickCount: 1 });
             await mouse('mouseMoved', { x: from.x + 4, y: from.y + 4 }, { button: 'left', buttons: 1 });
-            const to = await evaluate(pointScript(toQuery));
+            const to = await pointIn(drop.f, drop.q);
             if (!to) {
               throw new Error(args.toSelector ? 'the drop target left the page' :
                 `ref ${args.toRef} is not on the page; take a snapshot and use one of its refs`);
@@ -1873,6 +2475,7 @@ export async function actOn(port, args, dialogs = null) {
           break;
         }
         case 'type': {
+          await noPayment();
           await point();
           if (!(await evaluate(clearScript(query)))) {
             throw refError();
@@ -1885,6 +2488,7 @@ export async function actOn(port, args, dialogs = null) {
           break;
         }
         case 'select': {
+          await noPayment();
           await point();
           const r = await callOn(refObject(), SELECT_FN, [args.values]);
           if (!r) {
@@ -1913,24 +2517,34 @@ export async function actOn(port, args, dialogs = null) {
               throw new Error(`upload: ${p} does not exist; write it into the session's workspace first`);
             }
           }
-          await cdp.send('DOM.setFileInputFiles', { files: args.values, objectId: r.objectId });
+          await cdp.send('DOM.setFileInputFiles', { files: args.values, objectId: r.objectId }, frame ? frame.session : undefined);
           await settle(300);
           break;
         }
         case 'wait': {
           const until = Date.now() + (args.waitFor === 'ms' ? Math.min(args.ms, left()) : left());
+          // anyFrame reports whether fn holds on the page's document or a
+          // cross-origin frame's, the frames read again each check.
+          const anyFrame = async (fn, values) => {
+            for (const f of [null, ...(await frames.list().catch(() => []))]) {
+              if ((await callOn('document', fn, values, f).catch(() => null))?.value) {
+                return true;
+              }
+            }
+            return false;
+          };
           const met = async () => {
             switch (args.waitFor) {
               case 'text':
-                return !!(await callOn('document', HAS_TEXT_FN, [args.value]))?.value;
+                return anyFrame(HAS_TEXT_FN, [args.value]);
               case 'url_contains':
                 return !!(await callOn('window', URL_HAS_FN, [args.value]))?.value;
               case 'ref_gone':
-                return !(await evaluate(`!!${refObject()}`));
+                return !(await locate(query)) && !(await evalIn(cdp, null, `!!${refObject()}`));
               case 'load':
                 return !loading && (await evaluate('document.readyState')) === 'complete';
               case 'selector':
-                return !!(await callOn('document', RENDERED_FN, [args.selector]))?.value;
+                return anyFrame(RENDERED_FN, [args.selector]);
               case 'network_idle':
                 return !loading && net.inflight.size === 0 && Date.now() - net.last >= NETWORK_IDLE_MS;
               default:
@@ -1970,6 +2584,7 @@ export async function actOn(port, args, dialogs = null) {
         default:
           break;
       }
+      frame = null;
       // A page the action opened (a link with target=_blank, window.open)
       // becomes the active tab, and the snapshot reads it.
       const after = await syncTabs(port);
@@ -1988,6 +2603,7 @@ export async function actOn(port, args, dialogs = null) {
         await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
         ws = await connect(target);
         cdp = cdpSession(ws);
+        frames = frameIndex(cdp);
         status = 0;
         listen(cdp);
         await enable(cdp);
@@ -1996,9 +2612,10 @@ export async function actOn(port, args, dialogs = null) {
           await settle(0);
         }
       }
-      const snap = await evaluate(snapshotScript(args.maxChars));
+      const snap = await frameSnapshot(cdp, await frames.list().catch(() => []), await evaluate(snapshotScript(args.maxChars)),
+        args.maxChars);
       const page = { url: snap.url, title: snap.title, status, elements: snap.elements, more_elements: snap.more_elements,
-        text: snap.text, truncated: snap.truncated, tabs: tabsView(after.state, after.pages) };
+        text: snap.text, truncated: snap.truncated, tabs: tabsView(after.state, after.pages, snap) };
       if (blocked > 0) {
         page.popups_blocked = blocked;
       }
@@ -2010,9 +2627,12 @@ export async function actOn(port, args, dialogs = null) {
         page.challenge = challenge;
       }
       if (args.screenshot) {
-        const view = await evaluate('({x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, dpr: devicePixelRatio})').catch(() => null);
-        Object.assign(page, args.fullPage ? await fullPageScreenshot(cdp, view, args.screenshot)
-          : writeScreenshot(args.screenshot, await cdp.send('Page.captureScreenshot', screenshotParams(view))));
+        if (args.fullPage) {
+          const view = await evaluate('({dpr: devicePixelRatio})').catch(() => null);
+          Object.assign(page, await fullPageScreenshot(cdp, watchTab, view, args.screenshot));
+        } else {
+          Object.assign(page, writeScreenshot(args.screenshot, await cdp.send('Page.captureScreenshot', { ...VIEWPORT_SCREENSHOT })));
+        }
       }
       return page;
     })();
@@ -2267,15 +2887,45 @@ function clearMCPOutput(dir = stateDir()) {
 
 export async function mcpAct(port, args, deadline) {
   const started = await ensureMCPServer(port, deadline);
+  // Playwright's selected tab is not known here, so every tab is checked;
+  // one that cannot be checked refuses (ADR-20261128180713 §4).
+  if (PAYMENT_TYPING_TOOLS.has(args.tool) && !(await sessionPaymentFrames())) {
+    const unchecked = new Error(`${args.tool} was refused: the browser's tabs could not be checked for payment frames; try again`);
+    for (const page of (await pageTargets(port).catch(() => { throw unchecked; })).slice(0, 16)) {
+      const ws = await connect(page).catch(() => null);
+      if (!ws) {
+        throw unchecked;
+      }
+      try {
+        const problem = await mcpPaymentProblem(cdpSession(ws), args.tool, args.arguments);
+        if (problem) {
+          throw new Error(problem);
+        }
+      } finally {
+        ws.close();
+      }
+    }
+  }
+  // What the tabs held before the call, too: a snapshot shows the page the
+  // call acted on, which may have navigated away since.
+  const payBefore = await mcpPaymentContext(port);
   const screenshot = args.tool === 'browser_take_screenshot';
   // ADR-20261208072512 §1: browser_take_screenshot's fullPage, nothing else.
   const callArgs = screenshot ? { type: 'jpeg', ...(args.arguments?.fullPage === true ? { fullPage: true } : {}) } : args.arguments;
   let result;
   try {
     result = await mcpCallTool(args.tool, callArgs, deadline);
-    for (const c of Array.isArray(result?.content) ? result.content : []) {
-      if (c.type === 'text' && typeof c.text === 'string') {
-        c.text = mcpInlineSnapshot(c.text);
+    const texts = (Array.isArray(result?.content) ? result.content : []).filter((c) => c.type === 'text' && typeof c.text === 'string');
+    for (const c of texts) {
+      c.text = mcpInlineSnapshot(c.text);
+    }
+    // Card details a person typed never reach the agent in text
+    // (ADR-20261128180713 §4).
+    if (texts.some((c) => c.text.includes('[ref='))) {
+      const after = await mcpPaymentContext(port);
+      const pay = { frames: payBefore.frames || after.frames, page: payBefore.page || after.page, all: payBefore.all || after.all };
+      for (const c of texts) {
+        c.text = redactPaymentSnapshot(c.text, pay);
       }
     }
   } finally {
@@ -2925,7 +3575,7 @@ async function actMain(argv) {
   if (began) {
     recordEvent('action_end', { action_id: actionId, exit_code: code });
   }
-  process.exit(code);
+  exitAfterFlush(code);
 }
 
 // --- Session recording (ADR-20261201081510) ---------------------------------
@@ -3406,7 +4056,8 @@ async function profileLoad() {
       const status = JSON.parse(readFileSync(done, 'utf8'));
       rmSync(done, { force: true });
       process.stdout.write(JSON.stringify(status) + '\n');
-      process.exit(status.ok ? 0 : 1);
+      exitAfterFlush(status.ok ? 0 : 1);
+      return;
     }
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -4494,7 +5145,8 @@ export function captureQuery(params) {
 // captureServer serves store, and dialogs' routes (ADR-20261206152828 §3),
 // on a unix socket only start's user reaches. A socket it cannot serve
 // leaves the browser running without capture reads.
-export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m), dialogs = null, rules = null) {
+export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m), dialogs = null, rules = null,
+  settings = { paymentFrames: paymentFramesSetting() }, shots = null) {
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://capture');
     const q = captureQuery(u.searchParams);
@@ -4504,6 +5156,10 @@ export function captureServer(store, path = captureSocket(), log = (m) => proces
       out = dialogs && u.pathname.startsWith('/dialog') ? dialogRoute(dialogs, u.pathname, u.searchParams) : undefined;
       if (out === undefined && rules && u.pathname === '/request-rules') {
         out = await requestRulesRoute(rules, req.method, u.pathname, req.method === 'POST' ? await readRequestBody(req) : '');
+      }
+      if (out === undefined && shots && req.method === 'POST' && u.pathname === '/device-screenshot') {
+        const { tab, params } = JSON.parse(await readRequestBody(req));
+        out = { data: await shots.capture(tab, params) };
       }
       switch (out === undefined ? u.pathname : '') {
         case '':
@@ -4522,6 +5178,10 @@ export function captureServer(store, path = captureSocket(), log = (m) => proces
           break;
         case '/origins':
           out = { origins: store.origins() };
+          break;
+        case '/settings':
+          // ADR-20261128180713 §4: what act asks start for.
+          out = { payment_frames: settings.paymentFrames === true };
           break;
         default:
           status = 404;
@@ -4730,7 +5390,7 @@ async function captureActMain(argv) {
   if (began) {
     recordEvent('action_end', { action_id: args.actionId, exit_code: code });
   }
-  process.exit(code);
+  exitAfterFlush(code);
 }
 
 // ---- Request control (ADR-20261214102716) ----------------------------------
@@ -5132,7 +5792,8 @@ async function requestRulesMain(argv) {
     const out = args.get ? await captureRead('/request-rules')
       : await captureWrite('/request-rules', { revision: args.revision, rules: args.rules, resync: args.resync });
     process.stdout.write(JSON.stringify(out) + '\n');
-    process.exit(0);
+    exitAfterFlush(0);
+    return;
   } catch (err) {
     console.log(/ENOENT|ECONNREFUSED|no such capture read/.test(err.message)
       ? "this session's browser predates request rules; create a new session" : err.message);
@@ -5566,7 +6227,7 @@ async function storageStateActMain(argv) {
   if (began) {
     recordEvent('action_end', { action_id: args.actionId, exit_code: code });
   }
-  process.exit(code);
+  exitAfterFlush(code);
 }
 
 // --- PDFs (ADR-20261208072512 §2) -------------------------------------------
@@ -5824,7 +6485,7 @@ async function pdfActMain(argv) {
   if (began) {
     recordEvent('action_end', { action_id: args.actionId, exit_code: code });
   }
-  process.exit(code);
+  exitAfterFlush(code);
 }
 
 // --- Extraction (ADR-20261210083758 §2) -------------------------------------
@@ -6085,7 +6746,7 @@ async function extractActMain(argv) {
   if (began) {
     recordEvent('action_end', { action_id: args.actionId, exit_code: code });
   }
-  process.exit(code);
+  exitAfterFlush(code);
 }
 
 async function main(argv) {

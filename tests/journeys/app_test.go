@@ -417,8 +417,14 @@ func expectVersion(t *testing.T, base, version string, timeout time.Duration) {
 // live instances, so a row without a recognised state still counts.
 func liveInstances(t *testing.T, tg *target, slug string) int {
 	t.Helper()
+	return countLiveInstances(t, tg.ok(t, time.Minute, "app", "instances", slug).stdout)
+}
+
+// countLiveInstances counts the live rows in `app instances` output.
+func countLiveInstances(t *testing.T, stdout []byte) int {
+	t.Helper()
 	live := 0
-	for _, row := range objects(t, tg.ok(t, time.Minute, "app", "instances", slug).stdout) {
+	for _, row := range objects(t, stdout) {
 		state := strings.ToLower(str(row, "state") + str(row, "status"))
 		switch {
 		case state == "", strings.Contains(state, "running"), strings.Contains(state, "waking"),

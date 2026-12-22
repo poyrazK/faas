@@ -7,6 +7,9 @@ import httpx
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
+from ...models.get_project_insight_events_align import (
+    GetProjectInsightEventsAlign,
+)
 from ...models.get_project_insight_events_interval import (
     GetProjectInsightEventsInterval,
 )
@@ -22,11 +25,16 @@ def _get_kwargs(
     *,
     event: str,
     interval: GetProjectInsightEventsInterval | Unset = "day",
+    align: GetProjectInsightEventsAlign | Unset = UNSET,
     unit: GetProjectInsightEventsUnit | Unset = "customer",
+    include_properties: bool | Unset = UNSET,
+    property_: str | Unset = UNSET,
+    property_value: list[str] | Unset = UNSET,
     by: str | Unset = UNSET,
     where: list[str] | Unset = UNSET,
     from_: datetime.datetime | Unset = UNSET,
     until: datetime.datetime | Unset = UNSET,
+    cohort: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -39,11 +47,27 @@ def _get_kwargs(
 
     params["interval"] = json_interval
 
+    json_align: str | Unset = UNSET
+    if not isinstance(align, Unset):
+        json_align = align
+
+    params["align"] = json_align
+
     json_unit: str | Unset = UNSET
     if not isinstance(unit, Unset):
         json_unit = unit
 
     params["unit"] = json_unit
+
+    params["include_properties"] = include_properties
+
+    params["property"] = property_
+
+    json_property_value: list[str] | Unset = UNSET
+    if not isinstance(property_value, Unset):
+        json_property_value = property_value
+
+    params["property_value"] = json_property_value
 
     params["by"] = by
 
@@ -62,6 +86,8 @@ def _get_kwargs(
     if not isinstance(until, Unset):
         json_until = until.isoformat()
     params["until"] = json_until
+
+    params["cohort"] = cohort
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -99,6 +125,11 @@ def _parse_response(
         response_404 = Problem.from_dict(response.json())
 
         return response_404
+
+    if response.status_code == 409:
+        response_409 = Problem.from_dict(response.json())
+
+        return response_409
 
     if response.status_code == 422:
         response_422 = Problem.from_dict(response.json())
@@ -139,11 +170,16 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     event: str,
     interval: GetProjectInsightEventsInterval | Unset = "day",
+    align: GetProjectInsightEventsAlign | Unset = UNSET,
     unit: GetProjectInsightEventsUnit | Unset = "customer",
+    include_properties: bool | Unset = UNSET,
+    property_: str | Unset = UNSET,
+    property_value: list[str] | Unset = UNSET,
     by: str | Unset = UNSET,
     where: list[str] | Unset = UNSET,
     from_: datetime.datetime | Unset = UNSET,
     until: datetime.datetime | Unset = UNSET,
+    cohort: str | Unset = UNSET,
 ) -> Response[InsightEventSeries | Problem]:
     """Read a product analytics event series.
 
@@ -157,11 +193,16 @@ def sync_detailed(
         environment (str):
         event (str):
         interval (GetProjectInsightEventsInterval | Unset):  Default: 'day'.
+        align (GetProjectInsightEventsAlign | Unset):
         unit (GetProjectInsightEventsUnit | Unset):  Default: 'customer'.
+        include_properties (bool | Unset):
+        property_ (str | Unset):
+        property_value (list[str] | Unset):
         by (str | Unset):
         where (list[str] | Unset):
         from_ (datetime.datetime | Unset):
         until (datetime.datetime | Unset):
+        cohort (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -176,11 +217,16 @@ def sync_detailed(
         environment=environment,
         event=event,
         interval=interval,
+        align=align,
         unit=unit,
+        include_properties=include_properties,
+        property_=property_,
+        property_value=property_value,
         by=by,
         where=where,
         from_=from_,
         until=until,
+        cohort=cohort,
     )
 
     response = client.get_httpx_client().request(
@@ -197,11 +243,16 @@ def sync(
     client: AuthenticatedClient | Client,
     event: str,
     interval: GetProjectInsightEventsInterval | Unset = "day",
+    align: GetProjectInsightEventsAlign | Unset = UNSET,
     unit: GetProjectInsightEventsUnit | Unset = "customer",
+    include_properties: bool | Unset = UNSET,
+    property_: str | Unset = UNSET,
+    property_value: list[str] | Unset = UNSET,
     by: str | Unset = UNSET,
     where: list[str] | Unset = UNSET,
     from_: datetime.datetime | Unset = UNSET,
     until: datetime.datetime | Unset = UNSET,
+    cohort: str | Unset = UNSET,
 ) -> InsightEventSeries | Problem | None:
     """Read a product analytics event series.
 
@@ -215,11 +266,16 @@ def sync(
         environment (str):
         event (str):
         interval (GetProjectInsightEventsInterval | Unset):  Default: 'day'.
+        align (GetProjectInsightEventsAlign | Unset):
         unit (GetProjectInsightEventsUnit | Unset):  Default: 'customer'.
+        include_properties (bool | Unset):
+        property_ (str | Unset):
+        property_value (list[str] | Unset):
         by (str | Unset):
         where (list[str] | Unset):
         from_ (datetime.datetime | Unset):
         until (datetime.datetime | Unset):
+        cohort (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -235,11 +291,16 @@ def sync(
         client=client,
         event=event,
         interval=interval,
+        align=align,
         unit=unit,
+        include_properties=include_properties,
+        property_=property_,
+        property_value=property_value,
         by=by,
         where=where,
         from_=from_,
         until=until,
+        cohort=cohort,
     ).parsed
 
 
@@ -250,11 +311,16 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     event: str,
     interval: GetProjectInsightEventsInterval | Unset = "day",
+    align: GetProjectInsightEventsAlign | Unset = UNSET,
     unit: GetProjectInsightEventsUnit | Unset = "customer",
+    include_properties: bool | Unset = UNSET,
+    property_: str | Unset = UNSET,
+    property_value: list[str] | Unset = UNSET,
     by: str | Unset = UNSET,
     where: list[str] | Unset = UNSET,
     from_: datetime.datetime | Unset = UNSET,
     until: datetime.datetime | Unset = UNSET,
+    cohort: str | Unset = UNSET,
 ) -> Response[InsightEventSeries | Problem]:
     """Read a product analytics event series.
 
@@ -268,11 +334,16 @@ async def asyncio_detailed(
         environment (str):
         event (str):
         interval (GetProjectInsightEventsInterval | Unset):  Default: 'day'.
+        align (GetProjectInsightEventsAlign | Unset):
         unit (GetProjectInsightEventsUnit | Unset):  Default: 'customer'.
+        include_properties (bool | Unset):
+        property_ (str | Unset):
+        property_value (list[str] | Unset):
         by (str | Unset):
         where (list[str] | Unset):
         from_ (datetime.datetime | Unset):
         until (datetime.datetime | Unset):
+        cohort (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -287,11 +358,16 @@ async def asyncio_detailed(
         environment=environment,
         event=event,
         interval=interval,
+        align=align,
         unit=unit,
+        include_properties=include_properties,
+        property_=property_,
+        property_value=property_value,
         by=by,
         where=where,
         from_=from_,
         until=until,
+        cohort=cohort,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -306,11 +382,16 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     event: str,
     interval: GetProjectInsightEventsInterval | Unset = "day",
+    align: GetProjectInsightEventsAlign | Unset = UNSET,
     unit: GetProjectInsightEventsUnit | Unset = "customer",
+    include_properties: bool | Unset = UNSET,
+    property_: str | Unset = UNSET,
+    property_value: list[str] | Unset = UNSET,
     by: str | Unset = UNSET,
     where: list[str] | Unset = UNSET,
     from_: datetime.datetime | Unset = UNSET,
     until: datetime.datetime | Unset = UNSET,
+    cohort: str | Unset = UNSET,
 ) -> InsightEventSeries | Problem | None:
     """Read a product analytics event series.
 
@@ -324,11 +405,16 @@ async def asyncio(
         environment (str):
         event (str):
         interval (GetProjectInsightEventsInterval | Unset):  Default: 'day'.
+        align (GetProjectInsightEventsAlign | Unset):
         unit (GetProjectInsightEventsUnit | Unset):  Default: 'customer'.
+        include_properties (bool | Unset):
+        property_ (str | Unset):
+        property_value (list[str] | Unset):
         by (str | Unset):
         where (list[str] | Unset):
         from_ (datetime.datetime | Unset):
         until (datetime.datetime | Unset):
+        cohort (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -345,10 +431,15 @@ async def asyncio(
             client=client,
             event=event,
             interval=interval,
+            align=align,
             unit=unit,
+            include_properties=include_properties,
+            property_=property_,
+            property_value=property_value,
             by=by,
             where=where,
             from_=from_,
             until=until,
+            cohort=cohort,
         )
     ).parsed

@@ -46,6 +46,27 @@ type SealedKeyGate interface {
 	SealedKeyProblem(ctx context.Context, exists func(context.Context) (bool, error), key string) *api.Problem
 }
 
+// SyncedKeyGuard is the optional Host seam that refuses a hand edit of a key
+// a secret sync owns in the environment (ADR-20261218082208 §4).
+type SyncedKeyGuard interface {
+	SyncedKeyProblem(ctx context.Context, environmentID, key string) *api.Problem
+}
+
+// SyncedKeyLister is the optional Host seam that names the keys secret
+// syncs own in an environment, each with its sync's source, for list's
+// synced_by.
+type SyncedKeyLister interface {
+	SyncedKeys(ctx context.Context, environmentID string) map[string]string
+}
+
+// syncedKeyProblem asks the SyncedKeyGuard, if the Host has one.
+func (s Service) syncedKeyProblem(ctx context.Context, environment state.ProjectEnvironment, key string) *api.Problem {
+	if guard, ok := s.Host.(SyncedKeyGuard); ok {
+		return guard.SyncedKeyProblem(ctx, environment.ID, key)
+	}
+	return nil
+}
+
 // Service is the project secrets surface.
 type Service struct{ Host Host }
 
@@ -62,9 +83,15 @@ func (s Service) List(w http.ResponseWriter, r *http.Request, acct state.Account
 		writeStoreProblem(w, err, project.Slug, environment.Slug)
 		return
 	}
+	var synced map[string]string
+	if lister, ok := s.Host.(SyncedKeyLister); ok {
+		synced = lister.SyncedKeys(r.Context(), environment.ID)
+	}
 	out := make([]api.ProjectEnvironmentSharedSecret, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, s.toAPI(row))
+		item := s.toAPI(row)
+		item.SyncedBy = synced[row.Key]
+		out = append(out, item)
 	}
 	httpkit.WriteJSON(w, http.StatusOK, api.ProjectEnvironmentSharedSecretsResponse{
 		ProjectSlug: project.Slug, Environment: environment.Slug, Secrets: out,
@@ -101,6 +128,10 @@ func (s Service) write(w http.ResponseWriter, r *http.Request, acct state.Accoun
 		return
 	}
 	if rotate && !s.exists(w, r, secrets, acct, project, environment, key) {
+		return
+	}
+	if problem := s.syncedKeyProblem(r.Context(), environment, key); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	// Setting a value in a protected environment other than production goes
@@ -157,6 +188,10 @@ func (s Service) Delete(w http.ResponseWriter, r *http.Request, acct state.Accou
 	}
 	secrets, project, environment, ok := s.load(w, r, acct)
 	if !ok {
+		return
+	}
+	if problem := s.syncedKeyProblem(r.Context(), environment, key); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	err := secrets.DeleteProjectEnvironmentSecret(r.Context(), acct.ID, project.ID, environment.Slug, key)

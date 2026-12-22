@@ -25,6 +25,41 @@ type consumerTelemetryStore struct {
 	usage      []state.APIConsumerUsageEvent
 	journal    []state.RequestIDJournalEntry
 	journalErr error
+	members    []state.APIConsumerMemberUsageDay
+}
+
+func (s *consumerTelemetryStore) AddAPIConsumerMemberUsage(_ context.Context, _ string, u state.APIConsumerMemberUsageDay) error {
+	s.members = append(s.members, u)
+	return nil
+}
+
+// adr: 20261209184216 — an applied event with a member rolls into the
+// member's day once; a redelivery and a memberless event add nothing.
+func TestConsumerUsageRollsUpTeamMember(t *testing.T) {
+	store := &consumerTelemetryStore{account: state.Account{Plan: api.PlanPro}}
+	receiver := NewRequestTelemetryReceiver(store, nil, nil, false)
+	window := time.Date(2026, 12, 16, 23, 59, 0, 0, time.UTC)
+	event := &apidpb.ConsumerUsageEvent{
+		EventId: uuid.NewString(), AccountId: uuid.NewString(), AppId: uuid.NewString(), ConsumerId: uuid.NewString(),
+		MemberId: uuid.NewString(), WindowStartUnixMs: window.UnixMilli(), RequestCount: 1, ErrorCount: 1, BillableUnits: 1,
+	}
+	for range 2 {
+		if _, err := receiver.RecordConsumerUsage(context.Background(), event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	solo := proto.Clone(event).(*apidpb.ConsumerUsageEvent)
+	solo.EventId, solo.MemberId = uuid.NewString(), ""
+	if _, err := receiver.RecordConsumerUsage(context.Background(), solo); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.members) != 1 {
+		t.Fatalf("member days = %+v, want one", store.members)
+	}
+	if u := store.members[0]; u.ConsumerID != event.ConsumerId || u.MemberID != event.MemberId || !u.Day.Equal(window) ||
+		u.Requests != 1 || u.Errors != 1 || u.BillableUnits != 1 {
+		t.Fatalf("member day = %+v", u)
+	}
 }
 
 func TestRequestIDJournalPersistsIndependentlyOfTelemetryKillSwitch(t *testing.T) {

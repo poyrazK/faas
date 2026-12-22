@@ -394,6 +394,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/apps/{slug}/product/billing/receipts/{operation}/waive":        true,
 	"POST /v1/apps/{slug}/product/billing/statements/finalize":               true,
 	"GET /v1/apps/{slug}/product/billing/documents/{document}/invoice":       true,
+	"GET /v1/apps/{slug}/product/billing/documents/{document}/credit-note":   true,
 	"GET /v1/apps/{slug}/product/billing/overdue-policy":                     true,
 	"PUT /v1/apps/{slug}/product/billing/overdue-policy":                     true,
 	"DELETE /v1/apps/{slug}/product/billing/overdue-policy":                  true,
@@ -407,6 +408,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/product-control/customer/{slug}/payment-method/complete":       true,
 	"GET /v1/product-control/portal-signup.js":                               true,
 	"POST /v1/apps/{slug}/product/billing/documents/{document}/invoice":      true,
+	"POST /v1/apps/{slug}/product/billing/documents/{document}/credit-note":  true,
 	// ADR-20261209093623: Customer 360 is internal until it joins preview;
 	// absent from the public SDK contract like the ADR-1712 overview.
 	"GET /v1/account/customers":                                     true,
@@ -439,8 +441,23 @@ var routeExclude = map[string]bool{
 	"GET /v1/consumer-signup/{slug}/listing/page":                                  true, // hosted HTML MCP listing page over the documented listing API (ADR-20261126175800)
 	"GET /v1/consumer-signup/{slug}/listing.js":                                    true,
 	"GET /v1/consumer-signup/{slug}/listing.css":                                   true,
+	"GET /v1/platform-tenant-upgrade":                                              true, // hosted HTML tenant plan page over the documented page API (ADR-20261219084814)
+	"GET /v1/platform-tenant-upgrade.js":                                           true,
+	"GET /v1/platform-tenant-upgrade.css":                                          true,
+	"GET /v1/consumer-email/{slug}/unsubscribe":                                    true,
+	"POST /v1/consumer-email/{slug}/unsubscribe":                                   true,
 	"GET /v1/consumer-signup/{slug}/credentials":                                   true, // hosted HTML credentials page over the documented credential API (ADR-20261206150000)
 	"GET /v1/consumer-signup/{slug}/credentials.js":                                true,
+	"GET /v1/consumer-signup/{slug}/join":                                          true, // hosted HTML join page over the documented join API (ADR-20261209184216)
+	"GET /v1/consumer-signup/{slug}/join.js":                                       true,
+	"GET /v1/consumer-signup/{slug}/team":                                          true, // hosted HTML team page; its JSON mirrors the documented consumer team API with the page's signed link (ADR-20261209184216)
+	"GET /v1/consumer-signup/{slug}/team.js":                                       true,
+	"GET /v1/consumer-signup/{slug}/team/state":                                    true,
+	"GET /v1/consumer-signup/{slug}/team/usage":                                    true,
+	"POST /v1/consumer-signup/{slug}/team/members":                                 true,
+	"PATCH /v1/consumer-signup/{slug}/team/members/{member_id}":                    true,
+	"DELETE /v1/consumer-signup/{slug}/team/members/{member_id}":                   true,
+	"POST /v1/consumer-signup/{slug}/team/transfer":                                true,
 	"POST /v1/platform-tenant-self/product/submissions/lookup":                     true,
 	"POST /v1/product-control/customer/{slug}/session":                             true,
 	"GET /v1/product-control/customer/{slug}/account-recovery":                     true,
@@ -522,6 +539,12 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
+	"POST /v1/agent-tools/run-calls":                            true, // host-to-host: capability gateway
+	"POST /v1/agent-tools/run-screenshots":                      true, // host-to-host: capability gateway
+	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
+	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
+	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
+	"GET /v1/apps/{slug}/agent-artifacts/{id}":                  true, // private downloads under the internal agents capability
 	"POST /v1/sandboxes":                                        true,
 	"GET /v1/sandboxes":                                         true,
 	"GET /v1/sandboxes/{id}":                                    true,
@@ -532,19 +555,41 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/fork":                              true,
 	"POST /v1/sandboxes:batch_create":                           true,
 	// ADR-20261209094558 §1, dark behind FAAS_SANDBOX_CHECKPOINTS.
-	"POST /v1/sandboxes/{id}/checkpoints":                    true,
-	"GET /v1/sandbox-checkpoints":                            true,
-	"GET /v1/sandbox-checkpoints/{id}":                       true,
-	"DELETE /v1/sandbox-checkpoints/{id}":                    true,
-	"POST /v1/sandbox-checkpoints/{id}/start":                true,
-	"POST /v1/sandbox-volumes":                               true,
-	"GET /v1/sandbox-volumes":                                true,
-	"GET /v1/sandbox-volumes/{id}":                           true,
-	"GET /v1/sandbox-volumes/{id}/versions":                  true,
-	"POST /v1/sandbox-volumes/{id}/versions":                 true,
-	"PATCH /v1/sandbox-volumes/{id}":                         true,
-	"DELETE /v1/sandbox-volumes/{id}":                        true,
-	"GET /v1/sandbox-storage":                                true,
+	"POST /v1/sandboxes/{id}/checkpoints":     true,
+	"GET /v1/sandbox-checkpoints":             true,
+	"GET /v1/sandbox-checkpoints/{id}":        true,
+	"DELETE /v1/sandbox-checkpoints/{id}":     true,
+	"POST /v1/sandbox-checkpoints/{id}/start": true,
+	"POST /v1/sandbox-volumes":                true,
+	"GET /v1/sandbox-volumes":                 true,
+	"GET /v1/sandbox-volumes/{id}":            true,
+	"GET /v1/sandbox-volumes/{id}/versions":   true,
+	"POST /v1/sandbox-volumes/{id}/versions":  true,
+	"PATCH /v1/sandbox-volumes/{id}":          true,
+	"DELETE /v1/sandbox-volumes/{id}":         true,
+	"GET /v1/sandbox-storage":                 true,
+	// ADR-20261218142233, dark behind FAAS_SANDBOX_TOOLS.
+	"POST /v1/sandbox-tools":                        true,
+	"GET /v1/sandbox-tools":                         true,
+	"GET /v1/sandbox-tools-granted":                 true,
+	"GET /v1/sandbox-tools/{name}":                  true,
+	"DELETE /v1/sandbox-tools/{name}":               true,
+	"GET /v1/sandbox-tools/{name}/versions/{n}":     true,
+	"DELETE /v1/sandbox-tools/{name}/versions/{n}":  true,
+	"PUT /v1/sandbox-tools/{name}/price":            true,
+	"POST /v1/sandbox-tools/{name}/calls":           true,
+	"GET /v1/sandbox-tools/{name}/calls":            true,
+	"GET /v1/sandbox-tools/{name}/calls/{id}":       true,
+	"POST /v1/sandbox-tools/{name}/grants":          true,
+	"GET /v1/sandbox-tools/{name}/grants":           true,
+	"DELETE /v1/sandbox-tools/{name}/grants/{id}":   true,
+	"GET /v1/sandbox-tool-statements":               true,
+	"POST /v1/sandbox-tool-statements/finalize":     true,
+	"GET /v1/sandbox-tool-statements/{id}":          true,
+	"POST /v1/sandbox-tool-statements/{id}/invoice": true,
+	// ADR-20261027090013 §12 amendment 2026-12-17: beta SDK package files.
+	"GET /v1/sandbox-sdk":                                    true,
+	"GET /v1/sandbox-sdk/{file}":                             true,
 	"GET /v1/sandboxes/{id}/usage":                           true, // ADR-20261214155209 §1
 	"GET /v1/sandbox-snapshots":                              true,
 	"GET /v1/sandbox-snapshots/{id}":                         true,
@@ -575,6 +620,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/actions/{seq}":                   true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":        true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":               true,
+	"POST /v1/sandboxes/{id}/runs":                           true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
+	"GET /v1/sandboxes/{id}/runs":                            true,
+	"GET /v1/sandboxes/{id}/runs/{run_id}":                   true,
+	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":           true,
 	"GET /v1/sandboxes/{id}/egress":                          true,
 	"PATCH /v1/sandboxes/{id}/network":                       true, // ADR-20261210094342, dark behind FAAS_SANDBOX_NETWORK_UPDATE
 	"GET /v1/sandboxes/{id}/browser/request-rules":           true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
@@ -584,6 +633,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-egress-proxies":                         true,
 	"POST /v1/sandbox-egress-proxies":                        true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":               true,
+	"GET /v1/sandbox-egress-addresses":                       true, // ADR-20261220090000, dark behind FAAS_SANDBOX_STATIC_EGRESS
 	"GET /v1/sandbox-browser-challenge-channels":             true,
 	"PUT /v1/sandbox-browser-challenge-channels":             true,
 	"GET /v1/orgs/{organization}/browser-profiles":           true,
@@ -722,6 +772,9 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/gitlab/connection":                                  true, // GitLab.com session-only disconnect
 	"POST /v1/gitlab/disconnect":                                    true, // GitLab.com session + CSRF form
 	"POST /dashboard/install/connect":                               true, // GitHub App "Connect GitHub" button (PR-C)
+	"GET /dashboard/agent-mcp":                                      true, // Session-authenticated approval inbox.
+	"GET /dashboard/agent-mcp/{id}":                                 true, // Session-authenticated approval review.
+	"POST /dashboard/agent-mcp/{id}":                                true, // Fresh session and CSRF-protected decision.
 	"GET /dashboard/dev-bridges":                                    true, // ADR-379 HTML session inventory
 	"GET /dashboard/service-map":                                    true, // ADR-1131 HTML view of GET /v1/service-map
 	"GET /dashboard/dev-bridges/{id}":                               true, // ADR-379 HTML activity projection
@@ -901,13 +954,45 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/checkout":                             true,
 	"PUT /v1/sandbox-job-secrets/{project}/{environment}/{key}":    true,
 	"DELETE /v1/sandbox-job-secrets/{project}/{environment}/{key}": true,
+	"GET /v1/sandbox-job-definitions":                              true,
+	"GET /v1/sandbox-job-definitions/{name}":                       true,
+	"GET /v1/sandbox-job-definitions/{name}/history":               true,
+	"GET /v1/sandbox-job-definitions/{name}/reliability":           true,
+	"GET /v1/sandbox-job-definitions/{name}/compare":               true,
+	"POST /v1/sandbox-job-definitions/{name}/evaluate-gate":        true,
+	"POST /v1/sandbox-job-definitions/{name}/simulate-test-gate":   true,
+	"POST /v1/sandbox-job-definitions/{name}/simulate-retries":     true,
+	"POST /v1/sandbox-job-definitions/{name}/simulate-timeouts":    true,
+	"PUT /v1/sandbox-job-definitions/{name}":                       true,
+	"DELETE /v1/sandbox-job-definitions/{name}":                    true,
+	"PUT /v1/sandbox-job-definitions/{name}/draft":                 true,
+	"GET /v1/sandbox-job-definitions/{name}/protection":            true,
+	"PUT /v1/sandbox-job-definitions/{name}/protection":            true,
+	"DELETE /v1/sandbox-job-definitions/{name}/protection":         true,
+	"POST /v1/sandbox-job-definitions/{name}/preview-promotion":    true,
+	"POST /v1/sandbox-job-definitions/{name}/promote":              true,
+	"POST /v1/sandbox-job-definitions/{name}/rollback":             true,
+	"POST /v1/sandbox-job-definitions/{name}/check":                true,
+	"POST /v1/sandbox-job-definitions/{name}/run":                  true,
 	"GET /v1/sandbox-jobs":                                         true,
 	"POST /v1/sandbox-jobs":                                        true,
+	"GET /v1/sandbox-pipelines/{id}/insights":                      true,
+	"GET /v1/sandbox-pipelines/{id}/compare":                       true,
+	"POST /v1/sandbox-pipelines/{id}/simulate-gate":                true,
+	"GET /v1/sandbox-storage/insights":                             true,
+	"POST /v1/sandbox-storage/cleanup-preview":                     true,
+	"PUT /v1/sandbox-storage/cache-policy":                         true,
+	"DELETE /v1/sandbox-storage/cache-policy":                      true,
+	"GET /v1/sandbox-pipelines/apps/{id}/daily-usage":              true,
+	"PUT /v1/sandbox-pipelines/apps/{id}/daily-usage":              true,
+	"DELETE /v1/sandbox-pipelines/apps/{id}/daily-usage":           true,
+	"POST /v1/sandbox-pipelines/check":                             true,
 	"POST /v1/sandbox-jobs/check":                                  true,
 	"POST /v1/sandbox-jobs/replay-local-source":                    true,
 	"GET /v1/sandbox-jobs/{id}":                                    true,
 	"POST /v1/sandbox-jobs/{id}/cancel":                            true,
 	"POST /v1/sandbox-jobs/{id}/debug":                             true,
+	"GET /v1/sandbox-jobs/{id}/insights":                           true,
 	"GET /v1/sandbox-jobs/{id}/logs":                               true,
 	"GET /v1/sandbox-jobs/{id}/patch":                              true,
 	"POST /v1/sandbox-jobs/{id}/rerun":                             true,
@@ -961,6 +1046,8 @@ func init() {
 // they cross the apid/CLI boundary — but they belong to non-public surfaces
 // (CLI device-code, public status page).
 var dtoExclude = map[string]bool{
+	"ManagedPostgresRestoreDrillPinnedCheck": true, // Client-side verdict for CLI and MCP. The REST response is ManagedPostgresRestoreDrillCheck.
+
 	"DeploymentRebuildSource":           true, // Inline in DeploymentStageState and embedded in DeploymentRebuild.
 	"GitHubPushRunSelection":            true, // Client-side query options.
 	"PreviewBrowserFixRequest":          true, // Path and query parameters of the browser comparison.
@@ -1148,9 +1235,11 @@ var dtoExclude = map[string]bool{
 	"AppWebhookDeliveryRow":                           true,
 	"ListAppWebhookDeliveriesOptions":                 true,
 	"ListAppWebhookDeliveryAttemptsOptions":           true,
+	"PostgresAppRehearsalTarget":                      true, // typed admission query parameters, not a JSON body
 	"ListPlatformTenantReconciliationReceiptsOptions": true, // client-only pagination query parameters, not a wire DTO
 	"ListPlatformTenantOffboardingReceiptsOptions":    true, // client-only pagination query parameters, not a wire DTO
 	"PlatformTenantActivityOptions":                   true, // client-only query parameters; the response DTOs are in the public spec
+	"ManagedPostgresRestoreDrillCheckOptions":         true, // typed query parameters; the check response has a schema
 	"ManagedPostgresRestoreDrillPlanRequest":          true, // typed query parameters; the plan response has a schema
 	"OperationMilestoneListOptions":                   true, // client-only milestone query selectors
 	"OperationListOptions":                            true, // client-only history query parameters; OperationListResponse is the wire DTO
@@ -1418,8 +1507,14 @@ var codeExclude = map[string]bool{
 // to a standalone Go struct: aliases, inline anonymous structs, or pure-
 // documentation shapes (such as error envelopes).
 var schemaSpecOnly = map[string]bool{
-	"RunBudgetKind":  true, // Closed route selector; Go clients use a string.
-	"RunBindingKind": true, // Closed route selector; Go clients use a string.
+	// AI evaluation pilot envelopes are built inline by their handlers.
+	"AIDevelopmentSecret": true,
+	"AITaskRolloutList":   true,
+	"AITaskStudyList":     true,
+	"AITaskRolloutLaunch": true, // RolloutConfig plus a write-only agent receipt.
+	"AgentHumanAnswer":    true, // String or field map carried as json.RawMessage.
+	"RunBudgetKind":       true, // Closed route selector; Go clients use a string.
+	"RunBindingKind":      true, // Closed route selector; Go clients use a string.
 	// Canary modes are string values in ObjectStorageReleaseRequirements.
 	"ObjectStorageReleaseRequirementsAdditionalProperty": true,
 	// Browser management envelopes are anonymous structs in
@@ -1459,9 +1554,45 @@ var schemaSpecOnly = map[string]bool{
 	// including their flattened embedded fields, against the OpenAPI schemas.
 	"FlagRule": true, "FlagCondition": true, "FlagLifecycle": true, "FlagLifecycleReport": true, "FlagVariant": true, "ProgressiveRollout": true, "FeatureFlag": true, "FlagsConfig": true,
 	"FlagsBundle": true, "FeatureFlagVersion": true, "FlagEvent": true, "FlagEventsRequest": true, "FlagEventsResponse": true, "FlagExperimentCreateRequest": true, "FlagExperiment": true, "FlagExperimentList": true, "FlagExperimentArm": true, "FlagExperimentVariantResult": true, "FlagExperimentResults": true, "FlagExperimentGuardrail": true, "FlagExperimentGuardrailRequest": true, "FlagExperimentGuardrailSetting": true, "FlagExperimentGuardrailSettings": true, "FlagExperimentGuardrailVariant": true, "FlagExperimentGuardrailsRequest": true, "FlagExperimentLatency": true, "FlagExperimentRecommendation": true, "FlagExperimentShipRequest": true, "FlagExperimentShipResponse": true,
-	"InsightEventPoint": true, "InsightEventSeries": true, "InsightStepRequest": true, "InsightFunnelRequest": true, "InsightFunnelStep": true, "InsightFunnelBreakdown": true, "InsightFunnel": true, "InsightRetentionRequest": true, "InsightRetentionRow": true, "InsightRetention": true, "InsightRequestVariant": true, "InsightRequests": true, "InsightCohortRequest": true, "InsightCohort": true, "InsightCohortList": true, "InsightEventsQuery": true, "SavedInsightAlert": true, "SavedInsightRequest": true, "SavedInsight": true, "SavedInsightList": true, "SavedInsightResult": true, "FlagNotificationSettings": true, "FlagNotificationSettingsRequest": true, "FlagEdge": true, "FlagEdgeAction": true, "FlagEdgeRoute": true, "FlagExperimentFunnel": true, "FlagExperimentRetention": true, "FlagExperimentCuped": true, "FlagExperimentComparison": true,
-	"FlagExperimentBandit": true, "FlagExperimentBanditArm": true, "FlagExperimentHoldout": true, "FlagExperimentHoldoutReport": true, "FlagExperimentLayer": true, "FlagExperimentLayerList": true, "FlagExperimentLayerRequest": true, "FlagExperimentLayerSlice": true, "FlagExperimentSegment": true, "FlagExposure": true, "FlagHoldout": true, "FlagLayer": true, "FlagRolloutMetric": true, "FlagRuleExperiment": true,
+	"InsightEventPoint": true, "InsightEventSeries": true, "InsightStepRequest": true, "InsightFunnelRequest": true, "InsightFunnelStep": true, "InsightFunnelBreakdown": true, "InsightFunnel": true, "InsightRetentionRequest": true, "InsightRetentionRow": true, "InsightRetention": true, "InsightRequestVariant": true, "InsightRequests": true, "InsightCohortRequest": true, "InsightCohortUpdate": true, "InsightCohort": true, "InsightCohortList": true, "InsightEventsQuery": true, "SavedInsightAlert": true, "SavedInsightRequest": true, "SavedInsight": true, "SavedInsightList": true, "SavedInsightResult": true, "FlagNotificationSettings": true, "FlagNotificationSettingsRequest": true, "FlagEdge": true, "FlagEdgeAction": true, "FlagEdgeRoute": true, "FlagExperimentFunnel": true, "FlagExperimentRetention": true, "FlagExperimentCuped": true, "FlagExperimentComparison": true,
+	"FlagExperimentBandit": true, "FlagExperimentBanditArm": true, "FlagExperimentHoldout": true, "FlagExperimentHoldoutReport": true, "FlagExperimentLayer": true, "FlagExperimentLayerList": true, "FlagExperimentLayerRequest": true, "FlagExperimentLayerSlice": true, "FlagExperimentSegment": true, "FlagExperimentSpend": true, "FlagExperimentAISpend": true, "FlagExperimentIssuesSpend": true, "FlagExposure": true, "FlagHoldout": true, "FlagLayer": true, "FlagRolloutMetric": true, "FlagRuleExperiment": true,
 	"FlagDecision": true, "FlagEvidence": true,
+	// Product analytics release reviews, recoveries, retention follow-ups and
+	// dashboards encode pkg/apid/insights and pkg/api values; the insights and
+	// apidserver HTTP tests check their encoded shapes.
+	"AnalyticsDashboard": true, "AnalyticsDashboardCard": true, "AnalyticsDashboardCreateRequest": true, "AnalyticsDashboardFixRetention": true,
+	"AnalyticsDashboardList": true, "AnalyticsDashboardRetentionFollowUp": true, "AnalyticsDashboardRetentionRecoveryTrend": true,
+	"AnalyticsDashboardUpdateRequest": true, "AnalyticsReleaseReview": true, "AnalyticsReleaseReviewList": true, "AnalyticsReleaseReviewRequest": true,
+	"AnalyticsReleaseReviewSummary": true, "CreateReleaseRecoveryRequest": true, "CreateReleaseRecoveryValidationCohortRequest": true,
+	"CreateReleaseRecoveryValidationRequest": true, "FunnelAlertHistoryEntry": true, "FunnelAlertHistoryPage": true, "FunnelAlertReleaseTimeline": true,
+	"FunnelAlertSnapshot": true, "FunnelReleaseComparisonEvidence": true, "FunnelReleaseComparisonPending": true, "FunnelReleaseComparisonPreview": true,
+	"FunnelReleaseMonitor": true, "FunnelReleaseMonitorResponse": true, "FunnelReleaseMonitorSettings": true, "InsightAccountActivityEvent": true,
+	"InsightAccountActivityPage": true, "InsightDropOffCohortSource": true, "InsightEventAccount": true, "InsightEventAccountsPage": true,
+	"InsightEventAccountsRequest": true, "InsightEventPathAccount": true, "InsightEventPathAccountsPage": true, "InsightEventPathAccountsRequest": true,
+	"InsightEventPathBranch": true, "InsightEventPaths": true, "InsightEventPathsRequest": true, "InsightEventPropertySeries": true,
+	"InsightFixValidationCohortSource": true, "InsightFunnelAccount": true, "InsightFunnelAccountEvent": true, "InsightFunnelAccountsPage": true,
+	"InsightFunnelAccountsRequest": true, "InsightFunnelCohortComparison": true, "InsightFunnelDropOffPath": true, "InsightFunnelDropOffRequest": true,
+	"InsightFunnelDropOffResult": true, "InsightFunnelFollowingEvent": true, "InsightFunnelPeriodComparison": true, "InsightFunnelPeriodRequest": true,
+	"InsightFunnelPeriodSegment": true, "InsightFunnelPeriodSegmentCounts": true, "InsightFunnelPeriodSegments": true, "InsightFunnelReleaseComparison": true,
+	"InsightFunnelSegmentFilter": true, "InsightFunnelSegmentImpact": true, "InsightFunnelStepTiming": true, "InsightRetentionAccount": true,
+	"InsightRetentionAccountsPage": true, "InsightRetentionAccountsRequest": true, "InsightRetentionComparison": true, "InsightRetentionComparisonRequest": true,
+	"InsightRetentionFollowUpCohortSource": true, "InsightSavedAccountCohort": true, "InsightSavedAccountCohortFunnel": true,
+	"InsightSavedAccountCohortList": true, "InsightSavedAccountCohortRequest": true, "InsightSavedAccountCohortSource": true, "InsightTrendCohort": true,
+	"InsightTrendComparison": true, "InsightTrendComparisonRequest": true, "InsightTrendEventPairRequest": true, "InsightTrendPeriodComparison": true,
+	"InsightTrendPeriodRequest": true, "InsightTrendPeriodSeries": true, "InsightTrendReleaseComparison": true, "InsightTrendReleaseRequest": true,
+	"InsightTrendSettings": true, "ReleaseFunnelDropOffAccountsRequest": true, "ReleaseFunnelDropOffComparison": true, "ReleaseFunnelDropOffRequest": true,
+	"ReleaseRecovery": true, "ReleaseRecoveryAccount": true, "ReleaseRecoveryAccountsPage": true, "ReleaseRecoveryCounts": true, "ReleaseRecoveryDetail": true,
+	"ReleaseRecoveryList": true, "ReleaseRecoveryOverlapAccount": true, "ReleaseRecoveryProgress": true, "ReleaseRecoveryRetentionEvidence": true,
+	"ReleaseRecoveryRetentionGroup": true, "ReleaseRecoveryRetentionSnapshot": true, "ReleaseRecoveryValidation": true,
+	"ReleaseRecoveryValidationAssessment": true, "ReleaseRecoveryValidationHistoryEntry": true, "ReleaseRecoveryValidationOption": true,
+	"ReleaseRecoveryValidationPeriod": true, "ReleaseRecoveryValidationRetention": true, "ReleaseRecoveryValidationSchedule": true,
+	"ReleaseRecoveryValidationSegment": true, "ReleaseRecoveryValidationSegmentCounts": true, "ReleaseRecoveryValidationSegments": true,
+	"ReleaseRecoveryValidationSetup": true, "ReleaseRecoveryValidationTarget": true, "ReleaseRetentionAssessment": true, "ReleaseRetentionCapture": true,
+	"ReleaseRetentionTarget": true, "RetentionAlertAccount": true, "RetentionAlertAccountsPage": true, "RetentionAlertCohort": true,
+	"RetentionAlertFollowUp": true, "RetentionAlertSegment": true, "RetentionAlertSegmentCounts": true, "RetentionAlertSegments": true,
+	"RetentionAlertSnapshot": true, "RetentionFollowUpBaseline": true, "RetentionFollowUpProgress": true, "RetentionReleaseAccountsRequest": true,
+	"RetentionReleaseEvidence": true, "SaveFunnelReleaseComparisonRequest": true, "SaveReleaseRecoveryRetentionSnapshotRequest": true,
+	"SaveRetentionFollowUpRequest": true, "SavedFunnelReleaseComparisonPreview": true, "SavedInsightChannel": true, "SetReleaseRecoveryFixRequest": true,
 	"UpdateFeatureFlagsRequest": true, "RollbackFeatureFlagsRequest": true,
 	"InspectFeatureFlagRequest": true, "FlagRolloutPromotionRequest": true, "FlagRolloutPromotion": true,
 	"FlagRequestEvidence": true, "FlagEvidencePage": true,
@@ -1806,6 +1937,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "org_queue_routes.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "secretgroups_host.go"),   // ADR-20261130214124
 		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
+		filepath.Join(root, "pkg/apid/apidserver", "secretsync_host.go"),     // ADR-20261218082208
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
@@ -1857,6 +1989,13 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 	sort.Strings(specKept)
 	specRoutes = specKept
 
+	// orgProjectMirror serves every /v1/orgs/{organization}/projects/{slug}/...
+	// path no organization route registers by dispatching it to the matching
+	// /v1/projects/{slug}/... route (projectaccess authorizes the member's role).
+	// A documented organization route is in code when its personal route is.
+	kept = append(kept, orgProjectMirrorRoutes(kept, specRoutes)...)
+	sort.Strings(kept)
+
 	// Both directions: missing in spec, extra in code.
 	var missingInSpec, extraInCode []string
 	i, j := 0, 0
@@ -1889,6 +2028,29 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 			t.Errorf("  missing in code: %s", r)
 		}
 	}
+}
+
+// orgProjectMirrorRoutes returns the organization project routes in spec that
+// no source registers but orgProjectMirror serves through a registered
+// personal project route.
+func orgProjectMirrorRoutes(code, spec []string) []string {
+	const orgPrefix, personalPrefix = "/v1/orgs/{organization}/projects/{slug}/", "/v1/projects/{slug}/"
+	registered := make(map[string]bool, len(code))
+	for _, r := range code {
+		registered[r] = true
+	}
+	var served []string
+	for _, r := range spec {
+		method, path, ok := strings.Cut(r, " ")
+		rest, isOrg := strings.CutPrefix(path, orgPrefix)
+		if !ok || !isOrg || registered[r] {
+			continue
+		}
+		if registered[method+" "+personalPrefix+rest] {
+			served = append(served, r)
+		}
+	}
+	return served
 }
 
 // scanServerRoutes extracts literal mux registrations and explicit request patterns
@@ -1994,9 +2156,14 @@ func strconvUnescape(s string) (string, error) {
 // previewFieldExclude lists preview fields of public DTOs that stay out of
 // the spec until launch, by schema and JSON name.
 var previewFieldExclude = map[string]map[string]bool{
-	// ADR-20261027090010 §9: the automation agent step and agent trigger targets,
-	// behind the agents capability.
-	"WorkflowStepSpec":     {"agent": true},
+	// ADR-20261220191127 §4: private marks owner-only reasons, which the
+	// tenant's own health route (the public schema) never returns.
+	"CustomerHealthReason": {"private": true},
+	// ADR-20261027090010 §9 and ADR-20261206154100: agent and sandbox
+	// stages are previews behind the agents capability. Sandbox pipelines
+	// additionally require an opt-in on apid and schedd.
+	"WorkflowSpec":         {"budget": true, "supersession": true, "regression_gate": true, "usage_policy": true},
+	"WorkflowStepSpec":     {"agent": true, "sandbox": true, "changes": true, "reuse": true},
 	"CreateTriggerRequest": {"agent": true},
 	"Trigger":              {"agent": true},
 	// ADR-20261031100025: labels on apps, databases, crons and jobs, behind the
@@ -2025,6 +2192,12 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "data_api_runtime_connections.go"), // ADR-1730 private runtime reporting.
 		filepath.Join(root, "pkg", "api", "data_api_connection_budget.go"),   // ADR-650 read-only shared database planning DTOs.
 		filepath.Join(root, "pkg", "api", "data_api_pool_evidence.go"),       // Scoped serving-replica pool evidence for scale previews.
+		filepath.Join(root, "pkg", "api", "database_restore_switch_preview.go"),
+		filepath.Join(root, "pkg", "api", "postgres_restore_switch_verification.go"),
+		filepath.Join(root, "pkg", "api", "postgres_restore_switch_check.go"),
+		filepath.Join(root, "pkg", "api", "postgres_app_rehearsal.go"),
+		filepath.Join(root, "pkg", "api", "postgres_app_rehearsal_check.go"),
+		filepath.Join(root, "pkg", "api", "postgres_app_rehearsal_probe.go"),
 		filepath.Join(root, "pkg", "api", "postgres_migration_rehearsal.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_restore_drill_runs.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_restore_drill_schedule.go"),
@@ -2076,6 +2249,10 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "deployment_rebuild.go"),
 		filepath.Join(root, "pkg", "api", "github_ci_gate.go"),
 		filepath.Join(root, "pkg", "api", "github_push_release.go"),
+		filepath.Join(root, "pkg", "api", "first_git_preview.go"),
+		filepath.Join(root, "pkg", "api", "unfinished.go"),
+		filepath.Join(root, "pkg", "api", "first_git_actions.go"),
+		filepath.Join(root, "pkg", "api", "first_git_production_tracking.go"),
 		filepath.Join(root, "pkg", "api", "github_release_check.go"),
 		filepath.Join(root, "pkg", "api", "preview_browser_check.go"),
 		filepath.Join(root, "pkg", "api", "preview_browser_fix.go"),
@@ -2496,6 +2673,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "customer_email.go"),              // ADR-20261209094951
 		filepath.Join(root, "pkg", "api", "secret_rotation.go"),             // ADR-20261205144951
 		filepath.Join(root, "pkg", "api", "secret_group_links.go"),          // ADR-20261130214124
+		filepath.Join(root, "pkg", "api", "secret_sync.go"),                 // ADR-20261218082208
 		filepath.Join(root, "pkg", "api", "secret_group_versions.go"),       // ADR-20261130214124
 		filepath.Join(root, "pkg", "api", "project_release_bindings.go"),
 		filepath.Join(root, "pkg", "api", "project_release_staging.go"),
@@ -2525,6 +2703,15 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "rollout_recovery.go"),
 		filepath.Join(root, "pkg", "api", "service_rollout_bindings.go"),
 		filepath.Join(root, "pkg", "api", "checked_rollback.go"),
+		filepath.Join(root, "pkg", "api", "app_rollback_targets.go"),
+		filepath.Join(root, "pkg", "api", "app_rollback_undo.go"),
+		filepath.Join(root, "pkg", "api", "database_switch_verification.go"),
+		filepath.Join(root, "pkg", "api", "rollback_health.go"),
+		filepath.Join(root, "pkg", "api", "rollback_live_traffic.go"),
+		filepath.Join(root, "pkg", "api", "rollback_pre_cutover.go"),
+		filepath.Join(root, "pkg", "api", "rollback_routing.go"),
+		filepath.Join(root, "pkg", "api", "rollback_stage.go"),
+		filepath.Join(root, "pkg", "api", "rollback_stage_comparison.go"),
 		filepath.Join(root, "pkg", "api", "cache_check.go"),
 		filepath.Join(root, "pkg", "api", "cache_preflight.go"),
 		filepath.Join(root, "pkg", "api", "cache_refresh.go"),
@@ -2595,8 +2782,13 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "apid", "apidserver", "handlers_api_monetization_funnel.go"),
 		filepath.Join(root, "pkg", "api", "consumer_signup.go"),      // ADR-20261021143000 consumer self-service sign-up
 		filepath.Join(root, "pkg", "api", "consumer_credentials.go"), // ADR-20261206150000 per-consumer upstream credentials
+		filepath.Join(root, "pkg", "api", "consumer_team.go"),        // ADR-20261209184216 consumer teams
+		filepath.Join(root, "pkg", "api", "mcp_server_status.go"),    // ADR-20261209184217 server status
+		filepath.Join(root, "pkg", "api", "mcp_consumer_email.go"),   // ADR-20261209184217 §5 consumer email
 		filepath.Join(root, "pkg", "api", "mcp_seller_stats.go"),     // ADR-20261126082046 seller stats
 		filepath.Join(root, "pkg", "api", "mcp_listing.go"),          // ADR-20261126175800 server listing
+		filepath.Join(root, "pkg", "api", "mcp_server_status.go"),    // ADR-20261209184217 seller server status
+		filepath.Join(root, "pkg", "api", "mcp_consumer_email.go"),   // ADR-20261209184217 §5 consumer email setting
 		filepath.Join(root, "pkg", "api", "mcp_contract.go"),         // ADR-20261127191645 tool contract gate
 		filepath.Join(root, "pkg", "api", "consumer_credit_packs.go"),
 		filepath.Join(root, "pkg", "api", "consumer_credits.go"),      // ADR-1306 prepaid credit and spend caps
@@ -2695,6 +2887,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "agent_approvals.go"),        // ADR-20261104140058: approvals for risky agent actions
 		filepath.Join(root, "pkg", "api", "agent_activity.go"),         // ADR-20261107220000: agent activity log
 		filepath.Join(root, "pkg", "api", "agent_budget.go"),           // ADR-20261111114059: agent budgets
+		filepath.Join(root, "pkg", "api", "agent_guardrails.go"),       // ADR-20261213183141: agent runaway guardrails
 		filepath.Join(root, "pkg", "api", "agent_github_actions.go"),   // ADR-20261211105719: keyless CI agents
 		filepath.Join(root, "pkg", "api", "agent_undo.go"),             // ADR-20261112080601: agent undo
 		filepath.Join(root, "pkg", "api", "account_health.go"),         // ADR-20261112210000: customer account health
@@ -2711,8 +2904,12 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	// Both scenario save handlers decode the same DTO, while the library
 	// endpoint always requires expected_revision and has a separate schema.
 	dtos["APISandboxLibraryScenarioSaveRequest"] = dtos["APISandboxScenarioSaveRequest"]
-	// The preview response embeds the stable database switch's fields.
+	// Migration activation keeps the serving release, so its response omits
+	// the rollback health verification fields of the embedded switch.
 	for field := range dtos["DatabaseSwitch"] {
+		if field == "health_status" || field == "verification" {
+			continue
+		}
 		dtos["MigrationDatabaseSwitch"][field] = true
 	}
 	// The latency sample also serializes the embedded request evidence fields.
@@ -2875,6 +3072,21 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		dtos[schema] = postgresDTOs[name]
 	}
 
+	// The promotion error exposes one SDK summary that embeds the four
+	// optional metrics. scanDTOs only reads explicitly tagged fields.
+	revisionDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "client_sandbox_job_revision_comparison.go")})
+	if err != nil {
+		t.Fatalf("scan sandbox revision summary: %v", err)
+	}
+	summary := revisionDTOs["SandboxJobRevisionSummary"]
+	if summary == nil || revisionDTOs["SandboxJobRevisionMetrics"] == nil {
+		t.Fatal("missing sandbox revision fields")
+	}
+	for field := range revisionDTOs["SandboxJobRevisionMetrics"] {
+		summary[field] = true
+	}
+	dtos["SandboxJobRevisionSummary"] = summary
+
 	// Browser connection DTOs live in their domain and state packages, rather
 	// than pkg/api. Check those actual JSON fields under the OpenAPI names.
 	connectionDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "apid", "githubconnect", "accounts.go")})
@@ -2939,9 +3151,108 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		delete(dtos, goName)
 	}
 
+	// AgentInput embeds AgentQuestion. The AST scanner only sees tagged fields.
+	inputs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "agent_inputs.go")})
+	if err != nil {
+		t.Fatalf("scan agent input DTOs: %v", err)
+	}
+	if inputs["AgentInput"] == nil || inputs["AgentQuestion"] == nil {
+		t.Fatal("missing agent input or question DTO")
+	}
+	for field := range inputs["AgentQuestion"] {
+		inputs["AgentInput"][field] = true
+	}
+	dtos["AgentHumanInput"] = inputs["AgentInput"]
+
 	// The abort guard uses the same wire shape as the captured comparison stage.
 	dtos["ComparisonCanaryAbortGuard"] = dtos["ComparisonCanaryStage"]
 	delete(dtos, "ComparisonCanaryStage")
+
+	// Workflow agent sessions and hosted agent runs keep Go names in their
+	// packages; the full spec (hidden from the public one) uses these names.
+	agentDTOs, err := scanDTOs([]string{
+		filepath.Join(root, "pkg", "agentsessions", "store.go"),
+		filepath.Join(root, "pkg", "agentsessions", "catalog.go"),
+		filepath.Join(root, "pkg", "api", "agents.go"),
+	})
+	if err != nil {
+		t.Fatalf("scan agent DTOs: %v", err)
+	}
+	for goName, schemaName := range map[string]string{
+		"Session":                       "WorkflowAgentSession",
+		"Turn":                          "WorkflowAgentTurn",
+		"Limits":                        "WorkflowAgentSessionBudget",
+		"Options":                       "WorkflowAgentSessionOptions",
+		"SessionSummary":                "WorkflowAgentSessionSummary",
+		"AgentRun":                      "HostedAgentRun",
+		"AgentRunList":                  "HostedAgentRunList",
+		"AgentRunOutcome":               "HostedAgentOutcome",
+		"AgentRunOutputs":               "HostedAgentOutputs",
+		"AgentRunApproval":              "HostedAgentApproval",
+		"AgentRunApprovalList":          "HostedAgentApprovalList",
+		"DecideAgentRunApprovalRequest": "HostedAgentDecision",
+	} {
+		if agentDTOs[goName] == nil {
+			t.Fatalf("missing agent DTO %s", goName)
+		}
+		dtos[schemaName] = agentDTOs[goName]
+	}
+
+	// AI evaluation pilot types keep Go names in their own packages.
+	for _, pkg := range []struct {
+		files []string
+		names map[string]string
+	}{
+		{[]string{"pkg/aitasks/types.go", "pkg/aitasks/report.go", "pkg/aitasks/fallback_review.go", "pkg/aitasks/quality_cost.go",
+			"pkg/aitasks/rollout.go", "pkg/aitasks/rollout_review.go", "pkg/aitasks/plan.go"}, map[string]string{
+			"Config": "AITaskConfig", "Study": "AITaskStudy", "Assignment": "AITaskAssignment", "Outcome": "AITaskOutcome",
+			"Metrics": "AITaskMetrics", "Group": "AITaskGroup", "Recommendation": "AITaskRecommendation", "Report": "AITaskReport",
+			"FallbackReview": "AITaskFallbackReview", "FallbackGroup": "AITaskFallbackGroup", "FallbackArm": "AITaskFallbackArm",
+			"QualityArm": "AITaskQualityArm", "QualityProjection": "AITaskQualityProjection", "QualityReview": "AITaskQualityReview",
+			"RolloutConfig": "AITaskRolloutConfig", "Rollout": "AITaskRollout", "Review": "AITaskRolloutReview",
+			"Decision": "AITaskRolloutDecision", "PlanRequest": "AITaskPlanRequest", "Plan": "AITaskPlan",
+		}},
+		{[]string{"pkg/aidev/store.go"}, map[string]string{
+			"Issue": "AIDevelopmentIssue", "Token": "AIDevelopmentToken", "Call": "AIDevelopmentCall",
+			"Overview": "AIDevelopmentOverview", "Suite": "AIDevelopmentSuite",
+		}},
+		{[]string{"pkg/agenttrial/store.go", "pkg/agenttrial/simulation.go"}, map[string]string{
+			"Request": "AIAgentTrialRequest", "Target": "AIAgentTrialTarget", "Arm": "AIAgentTrialArm", "Job": "AIAgentTrialJob",
+		}},
+		{[]string{"pkg/agentcheck/evidence.go"}, map[string]string{"Pins": "AITaskAgentPins"}},
+		{[]string{"pkg/api/outbound_ai_comparisons.go"}, map[string]string{
+			"AIComparison": "AIComparison", "AIComparisonAnswer": "AIComparisonAnswer", "AIComparisonPair": "AIComparisonPair",
+			"AIComparisonRequest": "AIComparisonRequest", "AIComparisonTarget": "AIComparisonTarget",
+		}},
+	} {
+		var files []string
+		for _, f := range pkg.files {
+			files = append(files, filepath.Join(root, filepath.FromSlash(f)))
+		}
+		found, err := scanDTOs(files)
+		if err != nil {
+			t.Fatalf("scan AI evaluation DTOs: %v", err)
+		}
+		for goName, schemaName := range pkg.names {
+			if found[goName] == nil {
+				t.Fatalf("missing AI evaluation DTO %s", goName)
+			}
+			dtos[schemaName] = found[goName]
+		}
+	}
+
+	// ADR-20261220191127: a tenant's own health score. The file's other
+	// types back internal routes and events, not public schemas.
+	healthDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "customer_health.go")})
+	if err != nil {
+		t.Fatalf("scan customer health DTOs: %v", err)
+	}
+	for _, name := range []string{"CustomerHealthReason", "PlatformTenantSelfHealthResponse"} {
+		if healthDTOs[name] == nil {
+			t.Fatalf("missing customer health DTO %s", name)
+		}
+		dtos[name] = healthDTOs[name]
+	}
 
 	var missingInSpec []string
 	for name := range dtos {

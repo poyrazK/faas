@@ -44,6 +44,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/e2etest"
+	"github.com/onebox-faas/faas/pkg/e2etest/postgresprobe"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/firecracker"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -92,12 +93,12 @@ func TestManagedPostgresDatabaseNodeMetal(t *testing.T) {
 		t.Fatalf("DATABASE_URL does not name the proxy endpoint: %s", redactDbNodeURL(url))
 	}
 
-	dbNodeExec(t, migrationURL, proxyAddr, "CREATE TABLE notes (body text NOT NULL)")
-	dbNodeExec(t, url, proxyAddr, "INSERT INTO notes VALUES ('before')")
+	dbNodeExec(t, migrationURL, proxyAddr, "CREATE TABLE notes (body text NOT NULL); CREATE TABLE restore_evidence (id int PRIMARY KEY)")
+	dbNodeExec(t, url, proxyAddr, "INSERT INTO notes VALUES ('before'); INSERT INTO restore_evidence VALUES (1)")
 	// The restore target sits between the two writes, by the guest's clock.
 	target := dbNodeQuery(t, url, proxyAddr, "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
 	time.Sleep(time.Second)
-	dbNodeExec(t, url, proxyAddr, "INSERT INTO notes VALUES ('after')")
+	dbNodeExec(t, url, proxyAddr, "INSERT INTO notes VALUES ('after'); INSERT INTO restore_evidence VALUES (2)")
 
 	// Nobody connected: schedd parks it, and a connection wakes it.
 	vmID := dbNodeProviderID(t, pool, orders.ID)
@@ -108,8 +109,9 @@ func TestManagedPostgresDatabaseNodeMetal(t *testing.T) {
 	}
 	t.Logf("parked -> first query through pgproxyd %v", time.Since(woke).Round(time.Millisecond))
 
+	restoreStarted := time.Now()
 	raw, status := doReq(t, h, key, http.MethodPost, "/v1/postgres/databases/"+orders.ID+"/restore",
-		api.RestoreManagedPostgresDatabaseRequest{Name: "orders-restore", PointInTime: target})
+		api.RestoreManagedPostgresDatabaseRequest{Name: "orders-restore", PointInTime: target, TTLSeconds: 3600})
 	if status != http.StatusAccepted && status != http.StatusCreated && status != http.StatusOK {
 		t.Fatalf("restore = %d %s", status, raw)
 	}
@@ -118,7 +120,28 @@ func TestManagedPostgresDatabaseNodeMetal(t *testing.T) {
 		t.Fatalf("restore response: %v", err)
 	}
 	restored = waitDbNodeDatabase(t, h, key, restored.ID, 10*time.Minute)
-	restoreURL, restoreBinding := bindDbNodeDatabase(t, h, key, fleet, account.ID, app.ID, restored.ID, "RESTORE_URL", managedpostgres.CredentialReadWrite)
+	wantPoint, wantErr := time.Parse(time.RFC3339Nano, target)
+	gotPoint, gotErr := time.Parse(time.RFC3339Nano, restored.RestorePointInTime)
+	expires, expiresErr := time.Parse(time.RFC3339Nano, restored.ExpiresAt)
+	if restored.ID == orders.ID || restored.RestoreSourceDatabaseID != orders.ID ||
+		wantErr != nil || gotErr != nil || !gotPoint.Equal(wantPoint) || expiresErr != nil || !expires.After(time.Now()) {
+		t.Fatal("the managed restore did not return an independent, expiring copy of the selected point")
+	}
+
+	// The disposable HTTP app has one binding. It receives only the copy's
+	// new reader credential and listens on a Unix socket private to this run.
+	rehearsalApp := seedApp(t, ctx, h, account.ID, "dbnode-rehearsal")
+	restoreURL, restoreBinding := bindDbNodeDatabase(t, h, key, fleet, account.ID, rehearsalApp.ID, restored.ID, "DATABASE_URL", managedpostgres.CredentialReadOnly)
+	rehearsalSocketDir, err := os.MkdirTemp("/tmp", "dbnode-http-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(rehearsalSocketDir) })
+	if err := postgresprobe.VerifyRecoveryHTTP(t.Context(), rehearsalSocketDir, dbNodeConfig(t, restoreURL, proxyAddr), "1"); err != nil {
+		t.Fatalf("private HTTP point-in-time check failed: %v", err)
+	}
+	t.Logf("restore app verified source=%s copy=%s point=%s expires=%s elapsed=%s",
+		orders.ID, restored.ID, target, restored.ExpiresAt, time.Since(restoreStarted).Round(time.Millisecond))
 	if got := dbNodeQuery(t, restoreURL, proxyAddr, "SELECT string_agg(body, ',') FROM notes"); got != "before" {
 		t.Fatalf("restored to %s the copy holds %q, want only the row before it", target, got)
 	}
@@ -137,6 +160,11 @@ func TestManagedPostgresDatabaseNodeMetal(t *testing.T) {
 	if deleted.State != "deleting" {
 		t.Fatalf("scheduled delete left %s %q, want deleting in its grace window", orders.ID, deleted.State)
 	}
+	var copyState string
+	if err := pool.QueryRow(t.Context(), "select state from managed_postgres_databases where id = $1", restored.ID).Scan(&copyState); err != nil || copyState != string(managedpostgres.StateDeleted) {
+		t.Fatalf("restore copy cleanup state = %q: %v", copyState, err)
+	}
+	t.Logf("restore app copy %s purged", restored.ID)
 	t.Logf("node logs: %s", run)
 }
 
@@ -411,9 +439,16 @@ func bindDbNodeDatabase(t *testing.T, h *e2etest.Harness, key string, fleet *age
 			t.Fatalf("get binding = %d %s", status, raw)
 		}
 	}
+	if binding.AppID != appID || binding.DatabaseID != databaseID || binding.Scope != "production" ||
+		binding.EnvironmentKey != envKey || binding.Access != string(access) {
+		t.Fatal("the ready binding does not match the requested app, database, scope, key and access")
+	}
 	secret, err := state.NewPgStore(h.Pool).GetAppSecretInScope(context.Background(), accountID, appID, "production", envKey)
 	if err != nil || secret == nil {
 		t.Fatalf("sealed %s: %v", envKey, err)
+	}
+	if secret.ManagedPostgresBindingID != binding.ID {
+		t.Fatal("the sealed credential does not belong to the ready binding")
 	}
 	envelope, err := secretbox.Open(fleet, secret.Ciphertext)
 	if err != nil {
@@ -449,13 +484,7 @@ func deleteDbNodeDatabase(t *testing.T, h *e2etest.Harness, key, id, query strin
 // for the backend's host suffix would.
 func dbNodeConnect(t *testing.T, url, proxyAddr string) *pgx.Conn {
 	t.Helper()
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatalf("parse DATABASE_URL: %v", err)
-	}
-	proxyHost, _, _ := net.SplitHostPort(proxyAddr)
-	cfg.LookupFunc = func(context.Context, string) ([]string, error) { return []string{proxyHost}, nil }
-	cfg.ConnectTimeout = time.Minute
+	cfg := dbNodeConfig(t, url, proxyAddr)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	conn, err := pgx.ConnectConfig(ctx, cfg)
@@ -463,6 +492,18 @@ func dbNodeConnect(t *testing.T, url, proxyAddr string) *pgx.Conn {
 		t.Fatalf("connect through pgproxyd: %v", err)
 	}
 	return conn
+}
+
+func dbNodeConfig(t *testing.T, url, proxyAddr string) *pgx.ConnConfig {
+	t.Helper()
+	cfg, err := pgx.ParseConfig(url)
+	if err != nil {
+		t.Fatalf("parse DATABASE_URL: %v", err)
+	}
+	proxyHost, _, _ := net.SplitHostPort(proxyAddr)
+	cfg.LookupFunc = func(context.Context, string) ([]string, error) { return []string{proxyHost}, nil }
+	cfg.ConnectTimeout = time.Minute
+	return cfg
 }
 
 func dbNodeExec(t *testing.T, url, proxyAddr, sql string) {

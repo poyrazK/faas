@@ -91,7 +91,7 @@ func TestRegistry(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	r := testRegistry(&now)
 	node, vm := netip.MustParseAddr("10.78.8.1"), netip.MustParseAddr("10.78.8.9")
-	if _, err := r.Register(node, vm, "acct", "sb", nil, nil); err != nil {
+	if _, err := r.Register(node, vm, "acct", "sb", nil, nil, netip.Addr{}); err != nil {
 		t.Fatal(err)
 	}
 	if reg, ok := r.Lookup(vm); !ok || reg.AccountID != "acct" || reg.Node != node {
@@ -104,7 +104,7 @@ func TestRegistry(t *testing.T) {
 		"the gateway's slice":  {"10.78.0.1", "10.78.0.5"},
 		"outside the tunnel":   {"10.79.8.1", "10.79.8.9"},
 	} {
-		if _, err := r.Register(netip.MustParseAddr(tc[0]), netip.MustParseAddr(tc[1]), "acct", "sb", nil, nil); err == nil {
+		if _, err := r.Register(netip.MustParseAddr(tc[0]), netip.MustParseAddr(tc[1]), "acct", "sb", nil, nil, netip.Addr{}); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -303,8 +303,11 @@ func roundTrip(t *testing.T, c net.Conn, req string) string {
 func TestProxyCarriesARegisteredVMsHTTP(t *testing.T) {
 	public := netip.MustParseAddrPort("93.184.216.34:80")
 	dial, registry := proxyHarness(t, public, Caps{PerVM: 4, PerAccountDomain: 4, PerDomainFleet: 4}, "blocked.example\n")
-	if got := roundTrip(t, dial(), "GET / HTTP/1.1\r\nHost: www.example.com\r\n\r\n"); got != "upstream saw GET / HTTP/1.1\r\n" {
-		t.Fatalf("proxied = %q", got)
+	// httpbin.org and s3.amazonaws.com are themselves public suffixes.
+	for _, host := range []string{"www.example.com", "httpbin.org", "s3.amazonaws.com"} {
+		if got := roundTrip(t, dial(), "GET / HTTP/1.1\r\nHost: "+host+"\r\n\r\n"); got != "upstream saw GET / HTTP/1.1\r\n" {
+			t.Fatalf("%s: proxied = %q", host, got)
+		}
 	}
 	for name, req := range map[string]string{
 		"blocklisted": "GET / HTTP/1.1\r\nHost: cdn.blocked.example\r\n\r\n",
@@ -401,13 +404,13 @@ func TestClientRegistersThroughTheAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	vm := netip.MustParseAddr("10.78.8.2")
-	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", nil); err != nil {
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", nil, netip.Addr{}); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := reg.Lookup(vm); !ok || got.AccountID != "acct" || got.SandboxID != "sb-1" {
 		t.Fatalf("registration = %+v, %v", got, ok)
 	}
-	if err := c.Register(t.Context(), netip.MustParseAddr("10.78.12.2"), "acct", "sb-1", "", nil); err == nil ||
+	if err := c.Register(t.Context(), netip.MustParseAddr("10.78.12.2"), "acct", "sb-1", "", nil, netip.Addr{}); err == nil ||
 		!strings.Contains(err.Error(), "403") {
 		t.Fatalf("another node's slice: %v", err)
 	}

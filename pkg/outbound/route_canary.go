@@ -4,6 +4,7 @@ import (
 	"context"
 	"hash/fnv"
 	"log/slog"
+	"math/big"
 	"math/rand/v2"
 	"net/http"
 	"time"
@@ -73,17 +74,19 @@ func chooseRouteCanary(route AIRoute, r *http.Request) bool {
 // AIRouteCanaryJudgement is one active canary with its first target's and
 // its own counts over its window.
 type AIRouteCanaryJudgement struct {
-	RouteID                   string
-	Position                  int
-	MaxErrorRateIncrease      int
-	MaxLatencyIncreasePercent *int
-	MinCalls                  int
-	Baseline, Canary          AIRouteTargetCounts
+	MaxCostIncreasePercent, MaxFlaggedRateIncrease *int
+	RouteID                                        string
+	Position                                       int
+	MaxErrorRateIncrease                           int
+	MaxLatencyIncreasePercent                      *int
+	MinCalls                                       int
+	Baseline, Canary                               AIRouteTargetCounts
 }
 
 // AIRouteTargetCounts sums one target's settled attempts. CostMillicents
 // is their cost, which cost routes rank by (ADR-1434).
 type AIRouteTargetCounts struct {
+	FlaggedCalls                          int64
 	Calls, Errors, TTFBCalls, TTFBMSTotal int64
 	CostMillicents                        int64
 }
@@ -109,7 +112,43 @@ func (j AIRouteCanaryJudgement) rollbackReason() string {
 			return api.OutboundAIRouteCanaryReasonLatency
 		}
 	}
+	// Cost and flagged-rate margins compare against the baseline's mean, so
+	// they also need the baseline to have the minimum; the error-rate and
+	// latency checks above never wait for it.
+	if baseline.Calls < max(int64(j.MinCalls), 1) {
+		return ""
+	}
+	if j.MaxCostIncreasePercent != nil && costPerCallIncreased(baseline, canary, int64(*j.MaxCostIncreasePercent)) {
+		return "cost_per_call"
+	}
+	if j.MaxFlaggedRateIncrease != nil && 100*(canary.FlaggedCalls*baseline.Calls-baseline.FlaggedCalls*canary.Calls) > int64(max(1, *j.MaxFlaggedRateIncrease))*canary.Calls*baseline.Calls {
+		return "flagged_rate"
+	}
 	return ""
+}
+
+// costPerCallIncreased reports whether the canary's mean cost per call is
+// more than AIComparisonMinCostDelta millicents and more than pct percent
+// above the baseline's. Means are compared exactly as cross products of the
+// integer totals (canaryCost/canaryCalls - baseCost/baseCalls), in big
+// integers so large totals cannot overflow; money never goes through floats.
+func costPerCallIncreased(baseline, canary AIRouteTargetCounts, pct int64) bool {
+	if baseline.Calls <= 0 || canary.Calls <= 0 {
+		return false
+	}
+	b, c := big.NewInt(baseline.Calls), big.NewInt(canary.Calls)
+	baseCost, canaryCost := big.NewInt(baseline.CostMillicents), big.NewInt(canary.CostMillicents)
+	// diff = canaryCost*baseCalls - baseCost*canaryCalls = (next-base)*b*c
+	diff := new(big.Int).Sub(new(big.Int).Mul(canaryCost, b), new(big.Int).Mul(baseCost, c))
+	// next-base > delta  <=>  diff > delta*b*c
+	delta := new(big.Int).Mul(big.NewInt(api.AIComparisonMinCostDelta), new(big.Int).Mul(b, c))
+	if diff.Cmp(delta) <= 0 {
+		return false
+	}
+	// (next-base)*100 > base*pct  <=>  100*diff > pct*baseCost*c
+	lhs := new(big.Int).Mul(diff, big.NewInt(100))
+	rhs := new(big.Int).Mul(new(big.Int).Mul(baseCost, big.NewInt(pct)), c)
+	return lhs.Cmp(rhs) > 0
 }
 
 // AIRouteCanaryStore reads active canaries and rolls them back.

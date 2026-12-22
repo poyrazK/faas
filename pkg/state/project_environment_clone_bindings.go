@@ -21,8 +21,44 @@ var (
 	// a clone's point in time (ADR-20261024224230).
 	ErrProjectEnvironmentCloneRestoreWindowUnavailable  = fmt.Errorf("a bound managed database has no point-in-time restore window: %w", ErrProjectEnvironmentCloneBindingCapture)
 	ErrProjectEnvironmentCloneBindingCaptureUnavailable = fmt.Errorf("clone binding catalogue capture is unavailable: %w", ErrConflict)
-	ErrProjectEnvironmentCloneResourcePublicationProof  = fmt.Errorf("isolated resource publication proof is unavailable: %w", ErrConflict)
+	// A managed database login whose access a stage cannot copy, such as a
+	// Data API or Auth login. ProjectEnvironmentCloneBindingAccessError names it.
+	ErrProjectEnvironmentCloneBindingAccessUnsupported = fmt.Errorf("a bound managed database login has an access a clone cannot copy: %w", ErrProjectEnvironmentCloneBindingCapture)
+	ErrProjectEnvironmentCloneResourcePublicationProof = fmt.Errorf("isolated resource publication proof is unavailable: %w", ErrConflict)
 )
+
+// ProjectEnvironmentCloneBindingAccessError names the login a clone refused
+// because a stage cannot copy its access.
+type ProjectEnvironmentCloneBindingAccessError struct {
+	EnvironmentKey, Access string
+}
+
+func (e *ProjectEnvironmentCloneBindingAccessError) Error() string {
+	return fmt.Sprintf("binding %s has %s access: %v", e.EnvironmentKey, e.Access, ErrProjectEnvironmentCloneBindingAccessUnsupported)
+}
+
+func (e *ProjectEnvironmentCloneBindingAccessError) Unwrap() error {
+	return ErrProjectEnvironmentCloneBindingAccessUnsupported
+}
+
+// cloneablePostgresAccess lists the login access a stage can copy onto its
+// restored database (ADR-590 amendments 2026-12-15, 2026-12-17 and
+// 2026-12-18). Session and replica-only logins are routing variants of
+// read_write and read_only. Data API and Auth logins copy the same way: the
+// provider issues the stage's own login with the same access, and the
+// materialization's value transform gives the stage its own signing keys,
+// URLs and MCP key. The previous release refuses data_api and auth when it
+// decodes the captured workload records (decodeCloneWorkloadRecord), which
+// materialization and publication both do, so an older copier never copies
+// these values without the transform. Any other value, such as an empty
+// access from an incomplete row, is a binding that is not ready.
+func cloneablePostgresAccess(access string) bool {
+	switch access {
+	case "read_write", "read_only", "migration", "session", "replica_only", "data_api", "auth":
+		return true
+	}
+	return false
+}
 
 // ProjectEnvironmentCloneBindings contains frozen resource definitions for a
 // worker. It contains no passwords, access keys or encrypted credential material.
@@ -234,7 +270,7 @@ var (
 
 func validClonePostgresBinding(b ProjectEnvironmentClonePostgresBinding) bool {
 	return b.ID != "" && b.DatabaseID != "" && cloneBindingNameRE.MatchString(b.DatabaseName) && cloneBindingEnvironmentKeyRE.MatchString(b.EnvironmentKey) &&
-		(b.Access == "read_write" || b.Access == "read_only" || b.Access == "migration") && b.CredentialRef != "" && b.CredentialGeneration > 0 && cloneBindingNameRE.MatchString(b.BackendID) &&
+		cloneablePostgresAccess(b.Access) && b.CredentialRef != "" && b.CredentialGeneration > 0 && cloneBindingNameRE.MatchString(b.BackendID) &&
 		cloneBindingFingerprintRE.MatchString(b.BackendFingerprint) && validCloneProviderIdentity(b.ProviderResourceID) && (b.DataResourceID == "" || validCloneProviderIdentity(b.DataResourceID)) && cloneBindingNameRE.MatchString(b.Region) && b.PostgresMajor >= 12 && b.PostgresMajor <= 99 &&
 		(b.ServiceClass == "development" || b.ServiceClass == "burstable" || b.ServiceClass == "production") && (b.Availability == "single_zone" || b.Availability == "high_availability") &&
 		b.StorageLimitBytes >= 0 && b.RestoreWindowSeconds > 0

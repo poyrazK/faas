@@ -747,3 +747,53 @@ func TestClassifyLivenessStatus(t *testing.T) {
 		}
 	}
 }
+
+// A load-correlated transport miss on a guest that reported memory pressure
+// is the app running out of memory, not a busy host: it is reported as
+// liveness_memory_starved, which counts toward the park, so the deploy can
+// end with an out-of-memory verdict instead of "verification unavailable"
+// (prod 2026-12-20). A dead Firecracker process still wins; without a recent
+// report the miss stays infrastructure.
+func TestLivenessRecv_LoadCorrelatedMissOnStarvedGuest(t *testing.T) {
+	cases := []struct {
+		name       string
+		alive      bool
+		reportAge  time.Duration // <0: no report
+		wantReason string
+	}{
+		{name: "recent pressure report", alive: true, reportAge: time.Minute, wantReason: fcvm.LivenessReasonMemoryStarved},
+		{name: "report older than the evidence age", alive: true, reportAge: livenessMemoryEvidenceAge + time.Second, wantReason: fcvm.LivenessReasonInfrastructure},
+		{name: "no report", alive: true, reportAge: -1, wantReason: fcvm.LivenessReasonInfrastructure},
+		{name: "process exited wins", alive: false, reportAge: time.Minute, wantReason: fcvm.LivenessReasonProcessExited},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			loop, sink, _ := newTestLoop(t, "inst-starved", 1)
+			clock := time.Date(2026, 12, 20, 17, 0, 0, 0, time.UTC)
+			loop.activityReader = &livenessActivityStub{inflight: 2, lastAt: clock, seen: true}
+			loop.nowFn = func() time.Time { return clock }
+			loop.processAliveFn = func(string) bool { return tc.alive }
+			reportedAt := clock.Add(livenessLoadGrace - tc.reportAge)
+			loop.memoryStarvedFn = func(_ string, since time.Time) (int, int, bool) {
+				if tc.reportAge < 0 || reportedAt.Before(since) {
+					return 0, 0, false
+				}
+				return 9, 103, true
+			}
+			loop.probeFn = func(_ context.Context, _ int) string { return livenessOutcomeTimeout }
+
+			loop.runOne(context.Background(), 2000)
+			if sink.count() != 0 {
+				t.Fatalf("miss inside load grace reported: sink=%d", sink.count())
+			}
+			clock = clock.Add(livenessLoadGrace)
+			loop.runOne(context.Background(), 2000)
+			if sink.count() != 1 {
+				t.Fatalf("miss after load grace: sink=%d, want 1", sink.count())
+			}
+			if got := sink.calls[0].reason; got != tc.wantReason {
+				t.Fatalf("reason=%q, want %q", got, tc.wantReason)
+			}
+		})
+	}
+}

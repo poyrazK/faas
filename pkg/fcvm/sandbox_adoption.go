@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -31,6 +32,12 @@ type resourceAdoptionSandbox struct {
 	// NetworkRevision is the last live network update applied
 	// (ADR-20261210094342); each one rewrites the record.
 	NetworkRevision int64 `json:"network_revision,omitempty"`
+	// AgentEgressIP is the session's address on the agent tunnel
+	// (ADR-20261117185346). The successor claims it again and registers it
+	// with the gateway's proxy before the session is live. Only a session
+	// whose registration carries no customer proxy and no credential broker
+	// records one: those hold secrets the journal must not.
+	AgentEgressIP string `json:"agent_egress_ip,omitempty"`
 	// Session is the owner's state (start parameters, usage baseline),
 	// opaque to this package and handed back by AdoptedSandboxes.
 	Session json.RawMessage `json:"session,omitempty"`
@@ -49,9 +56,9 @@ func (m *Manager) WithSandboxAdoption(on bool) *Manager {
 
 // SetSandboxAdoptable marks a session VM adoptable with its owner's state,
 // or, with session nil, not adoptable, and writes its record before it
-// returns. It reports whether the record now says sandbox. A session is
-// never adoptable while it leaves through the agent tunnel: the
-// registration is not journaled.
+// returns. It reports whether the record now says sandbox. A session on the
+// agent tunnel is adoptable only while its proxy registration holds no
+// secret (agentEgressAdoptableLocked).
 func (m *Manager) SetSandboxAdoptable(instance, sandboxID string, session json.RawMessage) (bool, error) {
 	if session != nil && !json.Valid(session) {
 		return false, errors.New("fcvm: sandbox adoption state is not JSON")
@@ -85,7 +92,7 @@ func (m *Manager) SetSandboxAdoptable(instance, sandboxID string, session json.R
 // sandbox. The caller holds m.mu.
 func (m *Manager) sandboxAdoptableLocked(inst *Instance) bool {
 	return m.adoptSandboxSessions && inst.SandboxID != "" && inst.ExecutionOnly && inst.sandboxSession != nil &&
-		!inst.agentEgressIP.IsValid() && !inst.sandboxNetworkBroken
+		m.agentEgressAdoptableLocked(inst) && !inst.sandboxNetworkBroken
 }
 
 // sandboxAdoptionBlockLocked is inst's sandbox block when it is adoptable.
@@ -101,6 +108,9 @@ func (m *Manager) sandboxAdoptionBlockLocked(inst *Instance) (json.RawMessage, b
 		Session:   bytes.Clone(inst.sandboxSession),
 
 		NetworkRevision: inst.sandboxNetworkRevision,
+	}
+	if inst.agentEgressIP.IsValid() {
+		b.AgentEgressIP = inst.agentEgressIP.String()
 	}
 	switch {
 	case inst.Net.SandboxRegistries:
@@ -141,6 +151,15 @@ func decodeSandboxAdoption(a *resourceAdoption) (resourceAdoptionSandbox, error)
 	default:
 		return b, fmt.Errorf("sandbox block: network mode %q", b.Network)
 	}
+	if b.AgentEgressIP != "" {
+		addr, err := netip.ParseAddr(b.AgentEgressIP)
+		if err != nil || !addr.Is4() {
+			return b, fmt.Errorf("sandbox block: agent egress address %q", b.AgentEgressIP)
+		}
+		if b.Network == "" {
+			return b, errors.New("sandbox block: agent egress address without network")
+		}
+	}
 	return b, nil
 }
 
@@ -149,6 +168,9 @@ func decodeSandboxAdoption(a *resourceAdoption) (resourceAdoptionSandbox, error)
 func adoptedSandboxInstance(inst *Instance, b resourceAdoptionSandbox) {
 	inst.ExecutionOnly = true
 	inst.SandboxID = b.SandboxID
+	// The lease's CLI identity is not recorded; without one the session's
+	// guest CLI channel is not re-bound (OpenAdoptedGuestChannels).
+	inst.Lease.sandboxCLI = newSandboxCLIIdentity(b.SandboxID)
 	inst.webAllow, inst.webDeny = slices.Clone(b.WebAllow), slices.Clone(b.WebDeny)
 	if len(b.WebDomains) > 0 {
 		inst.webDomains = make(map[string]struct{}, len(b.WebDomains))

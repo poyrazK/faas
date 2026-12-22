@@ -319,9 +319,14 @@ func (r pgRouter) environmentDeployment(ctx context.Context, app state.App, envi
 				}
 				return deployment, true, nil
 			}
-			return state.Deployment{}, false, nil
-		}
-		if !errors.Is(err, state.ErrNotFound) {
+			if environment.Slug != "production" {
+				return state.Deployment{}, false, nil
+			}
+			outside, err := appOutsideProductionRelease(ctx, r.store, app.ID)
+			if err != nil || !outside {
+				return state.Deployment{}, false, err
+			}
+		} else if !errors.Is(err, state.ErrNotFound) {
 			return state.Deployment{}, false, err
 		}
 	}
@@ -1153,7 +1158,7 @@ type invalidator interface {
 // with stale caches forever. The reconnect wrapper keeps the subscribe alive
 // across pg restarts. The single log-and-return on initial-acquire failure
 // remains — boot-time DB outage is a different signal.
-func watchInvalidations(ctx context.Context, pool *pgxpool.Pool, inv invalidator, log *slog.Logger, subscribed chan<- struct{}, nodeName ...string) {
+func watchInvalidations(ctx context.Context, pool *pgxpool.Pool, inv invalidator, log *slog.Logger, subscribed chan<- struct{}, nodeName string, session *trafficRuntimeSession) {
 	// Issue #477 / ADR-079: append NotifyKeyChanged so a key
 	// rotation triggers InvalidatePublicAuth on the
 	// basic-auth unsealed-credential cache. The cache maps
@@ -1213,10 +1218,7 @@ func watchInvalidations(ctx context.Context, pool *pgxpool.Pool, inv invalidator
 	if subscribed != nil {
 		close(subscribed)
 	}
-	gatewayNode := ""
-	if len(nodeName) > 0 {
-		gatewayNode = strings.TrimSpace(nodeName[0])
-	}
+	gatewayNode := strings.TrimSpace(nodeName)
 	// A named gateway stamps its edge-rule listener's liveness from this loop
 	// (ADR-091 amendment 2026-10-27), so a loop that stops draining
 	// notifications also stops vouching for this node in apid's convergence
@@ -1257,7 +1259,7 @@ func watchInvalidations(ctx context.Context, pool *pgxpool.Pool, inv invalidator
 			}
 			if n.Channel == db.NotifyProjectRollbackRouteChanged {
 				if gatewayNode != "" {
-					observeProjectRollbackRoute(ctx, pool, inv, n.Payload, gatewayNode, log)
+					observeProjectRollbackRoute(ctx, pool, inv, n.Payload, gatewayNode, session, log)
 				}
 				continue
 			}

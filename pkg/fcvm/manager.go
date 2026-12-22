@@ -429,6 +429,10 @@ func (w *wakePhases) attrs() []any {
 
 type Instance struct {
 	resolvedEgressGeneration string // immutable once captured, guarded by Manager.mu
+	// memoryPressure is the guest's latest memory-pressure report, guarded
+	// by Manager.mu. The guest reports once per episode, so a starved guest
+	// stays starved after its only report (see MemoryStarvedSince).
+	memoryPressure memoryPressureObservation
 	// booting marks a network owner registered before publication
 	// (booting_egress.go); it is never in live.
 	booting bool
@@ -485,6 +489,11 @@ type Instance struct {
 	// agentEgressIP is the VM's address in this node's agent tunnel slice
 	// (ADR-20261117185346 §2); invalid for a VM on the tenant path.
 	agentEgressIP netip.Addr
+	// agentEgressSecretHeld is set before the gateway is given a credential
+	// broker for this VM, so its adoption record stops saying adoptable
+	// before the gateway holds a secret the journal must not
+	// (agentEgressAdoptableLocked). Guarded by Manager.mu.
+	agentEgressSecretHeld bool
 	// AgentRunRelay is the run principal of the VM's relay; host-only.
 	AgentRunRelay *AgentRunRelay `json:"-"`
 	// ExecutionID is the Runs execution principal (the one-shot instance ID).
@@ -1004,7 +1013,10 @@ type Manager struct {
 	nativeRecovered           map[string][]Lease
 	nativeQualificationNodeID string // startup-only local identity; empty disables attempt-aware admission
 	preparedNetworks          *preparedNetworkPool
-	run                       Runner
+	// preparedSandboxNetworks admits sandbox sessions to that pool
+	// (ADR-149 amendment 2026-12-21).
+	preparedSandboxNetworks bool
+	run                     Runner
 	// captureRunner (tier-2 PR-B) is the optional stdout-aware
 	// handle used by captureAllowlistHandles to read `nft -a list
 	// chain` output and resolve the freshly-added allowlist
@@ -1778,6 +1790,7 @@ func (m *Manager) renderHostSMTPAllowlistRules(ctx context.Context, ifChanged bo
 		})
 	}
 	agentRules := m.agentEgressRulesLocked()
+	dedicatedAddrs := m.agentDedicatedAddrsLocked()
 	for id, starting := range m.staticEgressStarting {
 		if m.live[id] != nil {
 			continue
@@ -1805,6 +1818,7 @@ func (m *Manager) renderHostSMTPAllowlistRules(ctx context.Context, ifChanged bo
 	next.StaticEgressRules = staticRules
 	if cfg := m.agentEgress.cfg; cfg != nil {
 		next.AgentEgressIface, next.AgentEgressRules = cfg.Iface, agentRules
+		next.AgentGatewayDedicated = dedicatedAddrs
 	}
 	next.StaticEgressBlockedSources = blockedSources
 	next.PrivateNetworkBridges = privateBridges
@@ -1824,6 +1838,14 @@ func (m *Manager) renderHostSMTPAllowlistRules(ctx context.Context, ifChanged bo
 		m.log.Warn("fcvm: rebuildHostSMTPAllowlistRules reload failed; live ruleset unchanged",
 			"err", err, "rules", len(rules))
 		return err
+	}
+	if cfg := m.agentEgress.cfg; cfg != nil && cfg.Dedicated != nil {
+		// A released session's dedicated address leaves the gateway with
+		// it (ADR-20261220090000 §5); a boot installs its own before it
+		// registers.
+		if err := m.syncAgentDedicatedEgress(ctx); err != nil {
+			m.log.Warn("fcvm: dedicated egress sync failed", "err", err)
+		}
 	}
 	return nil
 }
@@ -2137,7 +2159,7 @@ func (m *Manager) WithTailTerminalStamper(s TailTerminalStamper) *Manager {
 // Reason is a stable short string from the probe set {timeout,
 // conn_refused, conn_err, non_200, unauthorized}, or one of the
 // source classifications {image_healthcheck_unhealthy, liveness_infrastructure,
-// liveness_process_exited}. The probe set is the same closed set the
+// liveness_process_exited, liveness_memory_starved}. The probe set is the same closed set the
 // vmmd_guest_liveness_probe_seconds histogram emits. Process-exit
 // reconciliation also uses the process_exited classification. The schedd
 // Engine.DestroyForLivenessFailure uses the reason to populate the
@@ -2358,20 +2380,46 @@ func (m *Manager) WithMemoryPressureSink(relay MemoryPressureSink) *Manager {
 	return m
 }
 
-// ReportMemoryPressure relays one guest report for a live app instance.
-// Reports for unknown, execution-only or job VMs are dropped.
+// memoryPressureObservation is one guest memory-pressure report as the
+// Manager received it.
+type memoryPressureObservation struct {
+	at          time.Time
+	availableMB int
+	totalMB     int
+}
+
+// ReportMemoryPressure records one guest report for a live app instance and
+// relays it. Reports for unknown, execution-only or job VMs are dropped. The
+// record is kept even without a relay: the liveness loop reads it to tell a
+// memory-starved guest from a busy host (MemoryStarvedSince).
 func (m *Manager) ReportMemoryPressure(ctx context.Context, instanceID string, availableMB, totalMB, anonMB int, profiling bool) {
-	if m.memoryPressureRelay == nil {
-		return
-	}
 	m.mu.Lock()
 	live := m.live[instanceID]
 	ok := live != nil && !live.ExecutionOnly && !live.IsJob
+	if ok {
+		live.memoryPressure = memoryPressureObservation{at: time.Now(), availableMB: availableMB, totalMB: totalMB}
+	}
 	m.mu.Unlock()
-	if !ok {
+	if !ok || m.memoryPressureRelay == nil {
 		return
 	}
 	m.memoryPressureRelay(ctx, instanceID, availableMB, totalMB, anonMB, profiling)
+}
+
+// MemoryStarvedSince reports whether the live instance's guest reported
+// memory pressure at or after since, with the free and total MiB of that
+// report. Guest-init reports once when MemAvailable falls to
+// api.ProfileMemoryPressureAvailablePercent of MemTotal and not again until
+// it recovers above the re-arm share, so the latest report stands for the
+// whole episode: the caller bounds how old it may be.
+func (m *Manager) MemoryStarvedSince(instanceID string, since time.Time) (availableMB, totalMB int, ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	live := m.live[instanceID]
+	if live == nil || live.memoryPressure.at.IsZero() || live.memoryPressure.at.Before(since) {
+		return 0, 0, false
+	}
+	return live.memoryPressure.availableMB, live.memoryPressure.totalMB, true
 }
 
 func (m *Manager) WithWorkloadOOMSink(relay WorkloadOOMSink) *Manager {
@@ -4246,6 +4294,10 @@ type WakeRequest struct {
 	// sandboxBroker is a session's opened credential broker, registered
 	// with the agent egress gateway's proxy (ADR-20261208174206 §6).
 	sandboxBroker *agentproxy.BrokerSpec
+	// sandboxDedicatedEgress is a session's dedicated egress address
+	// (ADR-20261220090000 §5): it leaves from it through this node's agent
+	// gateway, or does not boot.
+	sandboxDedicatedEgress netip.Addr
 	// sandboxManifest marks a session booted from an image: LayerKey is
 	// a full-rootfs job image, and vmmd stages sandbox.json on its private
 	// drive1 before boot (Lease.SandboxManifest). It holds that file.
@@ -5374,7 +5426,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		}
 	}()
 
-	lease, preparedNetwork, err := m.acquireWakeNetwork(req, computeLease.egressFunded()) //nolint:contextcheck // Failed cache claims use bounded daemon-owned cleanup, independent of a canceled Wake RPC.
+	lease, preparedNetwork, err := m.acquireWakeNetwork(ctx, req, computeLease.egressFunded()) //nolint:contextcheck // Failed cache claims use bounded daemon-owned cleanup, independent of a canceled Wake RPC.
 	if err != nil {
 		return nil, wakeNotStarted(fmt.Errorf("wake %s: acquire lease: %w", req.Instance, err))
 	}
@@ -5726,7 +5778,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	}
 	// IPv6 is decided on the merged allowlist: an IPv4-only operator bundle
 	// closes the ip6 family as surely as an IPv4-only app list.
-	nc.IPv6 = m.tenantIPv6For(req) && !allowlistClosesIPv6(nc.EgressAllowlist) && m.ensureTenantIPv6Bridge(ctx)
+	nc.IPv6 = m.tenantIPv6For(ctx, req) && !allowlistClosesIPv6(nc.EgressAllowlist) && m.ensureTenantIPv6Bridge(ctx)
 	// A restore asks the guest to match the namespace's IPv6 and learns
 	// whether it did (ADR-20261213134629 §8).
 	wakeNet := &resumeNetwork{ipv6: nc.IPv6}
@@ -5781,7 +5833,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 			m.log.Info("wake network cache", "instance", req.Instance, "hit", network.hit)
 			defer func() {
 				if err == nil {
-					if policy, ok := m.preparedPolicy(req); ok {
+					if policy, ok := m.preparedPolicy(ctx, req); ok {
 						m.preparedNetworks.observe(policy)
 					}
 				}
@@ -5827,11 +5879,11 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		if networkReady != nil && !req.ExecutionOnly {
 			networkReady(WakeNetworkReady{Instance: req.Instance, Netns: nc.Netns, PublicTarget: publicTarget, JailUID: lease.UID})
 		}
-		if m.preparedNetworks != nil && !req.ExecutionOnly {
+		if m.preparedNetworks != nil && !req.networkless() {
 			m.log.Info("wake network cache", "instance", req.Instance, "hit", preparedHit)
 			defer func() {
 				if err == nil {
-					if policy, ok := m.preparedPolicy(req); ok {
+					if policy, ok := m.preparedPolicy(ctx, req); ok {
 						m.preparedNetworks.observe(policy)
 					}
 				}

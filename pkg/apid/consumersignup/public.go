@@ -223,7 +223,7 @@ func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	// A company app runs on its company's plan, not its creator's.
 	acct, err := state.AppResourceAccount(ctx, s.Host.Store(), app)
-	if err != nil || acct.Plan.ConsumerKeysPerApp() == 0 {
+	if err != nil || !acct.Plan.APIProductsAllowed() {
 		s.failed(ctx, app, "", "the account's plan does not include API consumers")
 		unavailable(w)
 		return
@@ -332,6 +332,10 @@ func (s *Service) Complete(w http.ResponseWriter, r *http.Request) {
 	acct, err := state.AppResourceAccount(ctx, s.Host.Store(), app)
 	if err != nil {
 		api.WriteProblem(w, api.ErrInternal("could not complete the sign-up"))
+		return
+	}
+	if !acct.Plan.APIProductsAllowed() {
+		unavailable(w)
 		return
 	}
 	consumer, ok := s.completedConsumer(ctx, w, app, set, signup, now)

@@ -163,6 +163,11 @@ members: inviting fails with `403 org_invitation_cap_exceeded` and names the
 upgrade. Hobby seats 10 members, Pro 50 and Scale 200. The owner changes the
 organization's plan with `gregale --org SLUG billing plan PLAN`.
 
+An organization's name is up to 64 characters of plain text, without
+anything an email client would turn into a link (`/`, `\`, `@` or a web
+address such as `acme.dev`), angle brackets or control characters, because
+invitation emails show it to the people you invite.
+
 ### Working in an organization from the CLI
 
 Put `--org SLUG` before the command to act for the organization instead of
@@ -213,8 +218,9 @@ invitation mails in an hour the invitation is still created but not mailed.
 The person signs in with the invited email address and opens the link, or
 runs `gregale org invitation accept TOKEN` (`peek` shows the organization and
 role first). An invitation expires after 14 days; an expired, revoked or used
-token fails with `410 org_invitation_invalid`. Owners and admins can invite,
-and only an owner can invite an admin. `gregale org invitation list|revoke
+token fails with `410 org_invitation_invalid`, as does one whose inviter has
+since left, lost the right to invite or, for an admin invitation, stopped being
+an owner. Owners and admins can invite, and only an owner can invite an admin. `gregale org invitation list|revoke
 --org SLUG` manages pending invitations. See [Invite people to an
 organization](account-invite-members.md).
 
@@ -232,7 +238,17 @@ Adding, removing or demoting an owner, transferring ownership and deleting the
 organization need a signed-in browser, so an API key alone cannot do any of
 them; the commands open a confirm page where you type the organization's
 slug. Delete an organization's apps before deleting it; a deleted
-organization cannot be restored. The last owner cannot step down, be removed
+organization cannot be restored.
+
+API keys bound to the organization cannot require or stop requiring
+two-factor authentication, change the plan, move the billing email, open
+the billing portal, raise the overage cap or turn egress overage on or off,
+whatever their role: those changes fail with
+`403 org_key_person_required`, so make them in the dashboard or from the CLI
+after `gregale login`. When a member is removed, the organization API keys
+they created keep working with at most admin access, so CI does not break;
+the owners' removal email says how many, and an owner revokes them with
+`gregale org key delete` if they are no longer needed. The last owner cannot step down, be removed
 or leave (`409 org_last_owner`). See [Change roles, remove members and add
 owners](account-member-roles.md).
 
@@ -269,7 +285,9 @@ role, or a narrower one picked with `--role developer` (or `viewer`,
 `billing`), and never does more than its creator can while they are a member.
 It keeps working when its creator leaves or is removed, at most as an admin;
 revoke the keys a departing member made if they may still hold them.
-Transferring ownership and deleting the organization always need a signed-in
+An organization that pays for its own resources caps its keys at its plan's
+key limit, counting every member's organization keys; otherwise each key
+counts toward its creator's personal limit. Transferring ownership and deleting the organization always need a signed-in
 browser. See [Create API keys for an organization](account-org-api-keys.md).
 
 ### Moving a project or app into another organization

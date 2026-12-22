@@ -1,0 +1,426 @@
+# ADR-20261215080439 · Sandbox desktops: hosted computer-use runs
+
+- **Status:** proposed (owner decisions, 2026-12-15: model "the customer's
+  own AI gateway integration, Anthropic's computer use first", loop "both: a
+  platform worker any caller drives with a goal, and a desktop tool for
+  workflow agents", stuck "ask, then wait", output "text, or JSON checked
+  against an optional schema, with a step trace and the recording")
+- **Date:** 2026-12-15
+- **Amends (when accepted):**
+  - ADR-20261124075005 (sandbox desktops): a desktop session takes runs;
+    while one is active the session refuses other actions (§6).
+  - ADR-997 (replay) and ADR-1340 (the gateway's own calls): one more
+    caller of the in-process internal principal, `sandbox_desktop_run`,
+    that only outboundd's worker sets.
+- **Builds on:** ADR-20261210083758 (browser extraction: apid records
+  intent, outboundd alone calls the model on the customer's integration,
+  agentd alone acts on the session), ADR-20261124075005 amendments 16–27
+  (scaled screenshots, zoom, steps, request_help), ADR-20261128180713 §3
+  (the actions API and its one-action-at-a-time session queue).
+
+## Context
+
+A Gregale desktop takes actions one at a time from whoever drives it: an
+MCP client, the stateless agents' `gregale_desktop`, or the actions API.
+Every caller who wants an agent on a desktop writes the same loop: take a
+screenshot, send it to a model with a computer-use tool, run what the model
+asks, send the screen back, until the model answers. E2B Desktop, Scrapybara
+and Browserbase's operator mode host that loop; Gregale does not.
+
+Anthropic's computer use is now a GA toolset, `computer_toolset_20260801`,
+the only form Claude Opus 5.5, Sonnet 5.5 and Haiku 5.5 take on the Claude
+API: one `tools` entry with no name and no display size; calls come back as
+`tool_use` blocks named after a member (`screenshot`, `left_click`, `type`,
+`zoom`, …), several per turn, each answered by a `tool_result` that echoes
+`toolset_name: "computer"`. Screenshots must already fit the model's image
+limits (2,576 px long edge, 4,784 visual tokens); the API does not
+downscale them.
+
+Gregale has no model key of its own (ADR-991), so a run uses an AI gateway
+integration the caller names, as extraction does.
+
+## Decision
+
+### 1. A run
+
+```http
+POST /v1/sandboxes/{id}/runs
+{"goal": "Sign in to the CRM and export last month's leads as CSV to ~/Downloads",
+ "integration_id": "4f6c…", "model": "claude-sonnet-5-5",
+ "schema": {"type": "object", "properties": {"file": {"type": "string"}, "rows": {"type": "integer"}},
+            "required": ["file", "rows"]},
+ "max_steps": 40}
+```
+
+- `goal`: 1 to `SandboxDesktopRunGoalMaxChars` (8,000) characters.
+- `integration_id`: an AI gateway integration of the account whose provider
+  is Anthropic (§3). `model` is required: the run's tools and prompt are
+  written for the models that take the computer toolset, and an
+  integration's default model may be one that does not.
+- `schema` (optional): a JSON Schema, checked as extraction's is
+  (`SandboxBrowserExtractSchemaMaxBytes`, the same keyword subset). Without
+  one the answer is text.
+- `max_steps` (optional): the model turns the run may take, 1 to
+  `SandboxDesktopRunMaxSteps` (100), default `SandboxDesktopRunDefaultSteps`
+  (40).
+- Only a `desktop` session takes runs. A session takes one active run at a
+  time (409 `sandbox_desktop_run_active`), and at most
+  `SandboxDesktopRunsPerSessionMax` (20) in its life.
+- The answer is 202 with the run (`id`, `state: "queued"`, `result_url`).
+  `Idempotency-Key` makes a retried POST return the same run.
+- `GET /v1/sandboxes/{id}/runs/{run_id}` reads it, long-polling with
+  `?wait=` (up to 60 s) until its state changes. `GET …/runs` lists them.
+  `POST …/runs/{run_id}/cancel` ends an active run (`cancelled`).
+
+### 2. States
+
+`queued` → `thinking` ⇄ `acting` → `succeeded` | `failed` | `cancelled`,
+and `acting` → `waiting_for_person` → `acting` (§5). Each state has one
+writer:
+
+| State | Written by | What happens |
+|---|---|---|
+| `queued` | apid | the run is recorded |
+| `thinking` | outboundd (claims `queued` and `thinking` runs) | one model call |
+| `acting` | outboundd sets it, agentd works it | agentd runs the turn's tool calls on the session |
+| `waiting_for_person` | agentd | a person has been asked to help |
+| `succeeded`, `failed` | outboundd (the answer, or a model or limit failure), agentd (the session ended, help expired) | |
+| `cancelled` | apid | outboundd and agentd stop at their next write, which checks the state |
+
+No component calls another: the run row and `pg_notify`
+(`sandbox_desktop_run_changed`) carry every hand-off, as extraction's row
+does. outboundd never touches the session; agentd never opens a provider
+credential; apid never runs either.
+
+### 3. The model call (outboundd)
+
+- **Gate.** The worker builds an internal principal with caller
+  `sandbox_desktop_run` (a new outbound AI usage caller, CHECK migration),
+  so the call meets the integration's budgets, caps, guardrails and
+  visibility like any other gateway call and is billed to the customer's
+  provider, never by Gregale.
+- **Request.** A native Anthropic Messages request on `/v1/messages`, sent
+  through `internalCall` with no translator (the gateway already replays
+  native bodies on integrations of the same provider):
+  ```json
+  {"model": "claude-sonnet-5-5", "max_tokens": 16000,
+   "system": [{"type": "text", "text": "<the run prompt>"}],
+   "tools": [{"type": "computer_toolset_20260801",
+              "configs": {"cursor_position": {"enabled": false}, "hold_key": {"enabled": false}}},
+             {"name": "request_help", "description": "…", "strict": true,
+              "input_schema": {"type": "object", "additionalProperties": false, "required": ["reason"],
+                               "properties": {"reason": {"enum": ["sign_in", "verification_code", "captcha", "confirmation", "other"]}}}},
+             {"name": "type_secret", "description": "…", "strict": true, "input_schema": "{name}"}],
+   "cache_control": {"type": "ephemeral"},
+   "messages": "<goal, then every turn so far>"}
+  ```
+  `type_secret` is listed only when the session has typed credentials, with
+  their names, sites and TOTP flags in the prompt (ADR-20261124075005
+  amendment 27 §2.5). Thinking is left at the model's default (adaptive),
+  and effort is not set. Top-level `cache_control` caches each turn's
+  prefix, and the history is append-only: no screenshot is ever dropped,
+  because dropping one would invalidate the thinking blocks after it on the
+  models that preserve thinking. Screenshots stay within 1280x800 (§4), so
+  100 turns stay within the per-image limit that applies past 20 images and
+  the request size limit.
+- **The prompt** is fixed text: the goal comes as the first user message,
+  never in `system`. It tells the model to end each group of actions with a
+  screenshot, to use the keyboard for menus and dropdowns, to call
+  `request_help` for sign-ins, codes, CAPTCHAs and confirmations rather than
+  guess, never to type a password it was not given through `type_secret`,
+  and to answer only when the goal is done or cannot be done.
+- **The answer.** A response with no `tool_use` block ends the run. Without
+  a schema its text is the answer. With one, the first user message asks
+  for the answer as JSON that matches it (structured outputs are not used:
+  `output_config.format` would constrain every turn, tool turns included),
+  and the text is checked against the schema (`sandboxextract.Check`); a failure is sent back once, as for
+  extraction, and a second failure fails the run with
+  `sandbox_desktop_run_invalid_output`. `stop_reason: "refusal"` fails the
+  run with `sandbox_desktop_run_refused` and the refusal's category;
+  `max_tokens` fails it with `sandbox_desktop_run_failed`.
+- **A turn with tool calls** is stored as the run's next step (§7) with the
+  model's whole content (thinking blocks included, passed back unchanged on
+  the next call), and the run goes to `acting`.
+- **Failures.** A gateway refusal keeps its own `outbound_ai_*` code; a
+  provider error fails the run with `sandbox_desktop_run_failed` and the
+  status. The step cap fails the run with `sandbox_desktop_run_step_limit`
+  after the last step's tool results are in (the model is not asked again).
+- **Providers.** Anthropic integrations only in this ADR: the gateway does
+  not translate tool-use conversations, and the computer toolset is
+  Anthropic's. An OpenAI computer-use adapter is a later amendment. Amazon
+  Bedrock integrations are refused for now (Bedrock takes the toolset, but
+  the gateway's Bedrock path is Converse, not native Messages).
+
+### 4. The tool calls (agentd)
+
+agentd, which holds the session, takes the `acting` runs of its sessions,
+runs the step's `tool_use` blocks in order and stores one `tool_result` per
+block, each with `toolset_name: "computer"` for a toolset member. They run
+as ordinary session actions, recorded in `sandbox_actions` with
+`Idempotency-Key` `run:<run_id>:<step>:<n>`, so they appear in the actions
+API, the recording and the action caps (`SandboxBrowserActionsMax`), and a
+retried hand-off acts once.
+
+| Member | Action |
+|---|---|
+| `screenshot` | `desktop_screenshot`, scaled to fit 1280x800 (amendment 16), JPEG |
+| `zoom` | a fresh `desktop_screenshot`; agentd cuts the region from the screen-pixel original and scales it to fit 1280x800, as amendment 19's crop endpoint does |
+| `left_click`, `right_click`, `middle_click`, `double_click`, `triple_click` | `desktop_click` with `button`, `double`, `triple` |
+| `left_click_drag` | `desktop_drag` |
+| `mouse_move` | `desktop_move` |
+| `left_mouse_down`, `left_mouse_up` | `desktop_mouse_down`, `desktop_mouse_up` |
+| `scroll` | `desktop_scroll` (`scroll_amount` capped at `SandboxDesktopScrollMax`) |
+| `type` | `desktop_type` |
+| `key` | `desktop_key`, `repeat` as repeated keys within `SandboxDesktopActionKeysMax` |
+| `wait` | no guest action: agentd waits, at most `SandboxDesktopRunWaitMaxSec` (30) |
+| `request_help` | `desktop_request_help` (§5) |
+| `type_secret` | `desktop_type_secret` |
+
+- **One action per member.** Each member runs as its own action, which
+  settles the screen before the next. Grouping consecutive members into one
+  `desktop_steps` action (amendment 23) saves round trips and is a later
+  change; it alters no API.
+- **Coordinates.** The model's points are in the pixels of the screenshots
+  it was sent, which are scaled; agentd scales them to the screen with the
+  last screenshot's scale (amendment 16), as the act tool does.
+- **Failures.** The first block that fails gets `is_error: true` and why
+  (amendment 24's error); every block after it gets exactly `Not executed:
+  an earlier computer action in this turn failed.` and does not run, as the
+  toolset requires.
+- **Not supported.** A click's or scroll's modifier keys (`text`) are
+  answered with an error saying so (no desktop action holds modifiers
+  across a click yet); `cursor_position` and `hold_key` are switched off in
+  `configs`.
+- When every block has its result, agentd stores them on the step and sets
+  the run back to `thinking`.
+
+### 5. Asking a person, then waiting
+
+1. `request_help` runs `desktop_request_help` with the model's reason, which
+   notifies the account holder as amendment 27 §1.3 does. The run goes to
+   `waiting_for_person`; the call has no result yet.
+2. agentd checks the guest every `SandboxDesktopRunHelpPollSec` (15) with a
+   new read-only action kind, `desktop_help_status` (`gregale-desktop act --
+   help-status`: `pending`, `controlled`, and once the request is over,
+   `ended: "handed_back" | "expired"`). Only agentd sends it (the actions
+   API refuses it), and it is exempt from the action caps.
+3. On `handed_back` agentd takes a screenshot and answers the call: "The
+   person handed the desktop back." with the screen. The run goes to
+   `thinking`.
+4. On `expired` (the guest's `SandboxDesktopHelpHoldSec`, 1800 s, amendment
+   27 §1.5) the run fails with `sandbox_desktop_run_help_expired`.
+5. The guest's hand-back watch writes `/tmp/gregale-desktop/help-ended.json`
+   (`{"ended": "handed_back"}`) when it removes `help.json`; `request-help`
+   clears it. A `help.json` older than the hold, or gone with no hand-back,
+   is `expired`. A guest without `help-status` (an older image) fails the
+   action, and the run fails as expired once the hold has passed.
+6. While a run waits, `GET` shows `waiting_for_person` with the reason and
+   how to open the live view (`gregale sandbox session watch <id>`).
+
+### 6. One driver at a time
+
+While a session has an active run, the actions API refuses desktop actions
+on it with 409 `sandbox_desktop_run_active`, naming the run (the only
+desktop actions it takes are `request_help` and `type_secret`; the others
+go through exec and the screenshot endpoint, which stay open so a caller
+can watch). `gregale_desktop` drives sessions an agent thread owns, and a
+run refuses such a session, so the two never share one. A person in the live view is the exception that §5 and
+amendment 27 already handle.
+
+### 7. The trace and the answer
+
+- `sandbox_desktop_run_steps` keeps one row per model turn: `n`, the
+  model's content (the run's conversation), the tool results, and per tool
+  call the action `seq` it ran as. A screenshot result holds the JPEG while
+  the run is active, as outboundd has no artifact store; the bytes are
+  cleared when the run ends, leaving the action's kept screenshot
+  (`GET /v1/sandboxes/{id}/actions/{seq}/screenshot`) as the trace's image.
+- `GET …/runs/{run_id}` answers `state`, `answer` (text) or `data` (the
+  schema's JSON), `error` (`code`, `detail`), `steps` (count),
+  `usage` (`calls`, `input_tokens`, `output_tokens`, `cache_read_tokens`),
+  `ai_request_ids`, and with `?steps=1` the trace: per step the model's
+  note (its text and progress-update thinking summaries, cut to
+  `SandboxDesktopRunNoteMaxChars`), each action (`member`, its input, `seq`,
+  `screenshot_url`, `error`), never the raw thinking blocks.
+- The session's recording (amendment 7), when on, already covers the run.
+- Run rows, steps included, are deleted with their session
+  (`ON DELETE CASCADE`), as its actions are; the trace's screenshots last as
+  long as the actions' kept screenshots (`SandboxScreenshotRetentionSec`).
+
+### 8. Surfaces
+
+- **API:** §1.
+- **CLI:** `gregale sandbox run create SESSION --goal … --integration …
+  [--model] [--schema FILE] [--max-steps] [--wait]`, `gregale sandbox run
+  get|list|cancel`, `--steps` for the trace.
+- **SDKs:** `desktop.runs.create({goal, integrationId, …})` and
+  `run.wait()`.
+- **MCP:** `gregale_run_sandbox_desktop` (create, optionally wait up to the
+  MCP call time) and `gregale_get_sandbox_desktop_run`.
+- **Workflows (slice 2):** a desktop tool adapter for `wf.agent`
+  (ADR-20261211080000), so a workflow agent's loop drives a desktop with the
+  same member mapping (§4) through the actions API. It waits for that ADR's
+  loop to land; this ADR's §4 table is the shared contract.
+
+### 9. Limits (`pkg/api/limits.go`)
+
+| Limit | Value |
+|---|---:|
+| `SandboxDesktopRunGoalMaxChars` | 8,000 |
+| `SandboxDesktopRunDefaultSteps` / `MaxSteps` | 40 / 100 |
+| `SandboxDesktopRunsPerSessionMax` | 20 |
+| `SandboxDesktopRunMaxOutputTokens` | 16,000 |
+| `SandboxDesktopRunCallTimeoutSec` | 180 |
+| `SandboxDesktopRunWaitMaxSec` | 30 |
+| `SandboxDesktopRunHelpPollSec` | 15 |
+| `SandboxDesktopRunNoteMaxChars` | 2,000 |
+
+Every plan that has desktops has runs; the step and action caps bound a
+run's size, and the customer's own integration budget bounds its spend.
+
+### 10. Rollout
+
+- Migrations: `sandbox_desktop_runs` and `sandbox_desktop_run_steps`
+  (state CHECKs, a partial unique index for one active run per session),
+  the outbound AI usage caller CHECK (`sandbox_desktop_run`), and the action
+  kind CHECK (`desktop_help_status`), NOT VALID then validated; both tables
+  in the clone registry.
+- Switches: apid serves runs with `FAAS_SANDBOX_DESKTOP_RUNS=1`; outboundd
+  works them with `FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS=1`; agentd acts on
+  them with `FAAS_AGENTD_SANDBOX_DESKTOP_RUNS=1`. apid's goes on last, once
+  agentd, outboundd and vmmd run this release and the desktop image with
+  `help-status` is staged: without a worker a run would wait in `queued`
+  until its session ends.
+- Metrics: `sandbox_desktop_runs_total{outcome}`,
+  `sandbox_desktop_run_steps` (histogram), `sandbox_desktop_run_model_seconds`,
+  on the agent-runs dashboard.
+- Eval: `scripts/agent-eval` gains a `run` variant that sends each desktop
+  task as a run, to compare with the MCP and hosted-tool variants on the
+  same tasks before the switch goes on.
+
+## Rejected alternatives
+
+- **The loop in agentd.** agentd would then open provider credentials,
+  which only outboundd does (ADR-997).
+- **The loop in apid.** apid records intent and answers requests; a run
+  lasts minutes and needs a worker that survives an apid restart.
+- **outboundd creating the actions.** It would be a third writer of
+  `sandbox_actions` and would act on sessions it does not hold.
+- **Dropping old screenshots to save tokens.** It invalidates later thinking
+  blocks on the models that preserve thinking; scaled screenshots keep 100
+  turns affordable instead.
+- **A Gregale-paid model.** No pricing decision exists for one (ADR-991).
+- **A free-text help message from the model.** As in amendment 27: it would
+  reach a person's inbox from Gregale's address.
+
+## Amendment 1 (2026-12-19): a turn's actions in one call
+
+Owner decision, 2026-12-19: fewer round trips and fewer model turns per run,
+in three parts, each measured against the run without them (eval below).
+
+1. **Grouping (agentd).** §4's later change. A turn's consecutive toolset
+   members that change the screen (the clicks, `left_click_drag`,
+   `mouse_move`, `left_mouse_down`/`up`, `scroll`, `type`, `key`) run as one
+   `desktop_steps` action (ADR-20261124075005 amendment 23), at most
+   `SandboxDesktopActionStepsMax` steps typing at most
+   `SandboxDesktopActionTypeMaxChars` together; a longer chain is cut into
+   several. A `screenshot` or `zoom` right after the chain is folded in: the
+   action keeps its screenshot (taken after the last step settles, amendment
+   14), and that block answers with it. The steps settle between them (`act
+   --wait`), so a menu a click opens is drawn before the next step. A member
+   that agentd refuses (a point off the screenshot, a modifier key) ends the
+   chain before it and answers as today. The action's `Idempotency-Key` is
+   `run:<run_id>:<step>:g<n>`, `n` its first block, so a retried hand-off acts
+   once; the `g` keeps it apart from a replica without grouping, which keys
+   block `n` alone. Screenshots (screenshot, zoom, the screen after help) key
+   `…:shot`, as they now ask vmmd for the screen and older replicas recorded
+   them without. Each block still gets its own `tool_result`: the steps done answer
+   `OK`, the failed step its error (amendment 24), the rest `Not executed`,
+   as §4 requires. A single member followed by a screenshot is one action
+   with its screenshot, no steps.
+2. **The screen after the turn (agentd).** A turn whose last block changes
+   the screen gets the screen after it: that action (or the steps) keeps its
+   screenshot and the block's `tool_result` carries it, scaled as a
+   screenshot's is. The model needs no turn, and no block, to look.
+3. **The prompt (outboundd).** The system prompt asks the model to send, in
+   one turn, every action it can plan from one screenshot (a field, its text,
+   tab, the next field, enter), and says the screen comes back after the
+   turn's last action, so it calls `screenshot` only to look without acting.
+
+Switches, both off by default (part 3 and its switch removed by amendment 2): agentd `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS`
+(parts 1 and 2), outboundd `FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUN_STEPS` (part
+3). Turn agentd's on first: a prompt promising the screen with agentd not
+sending it costs the model a `screenshot` turn, nothing worse. No API, row or
+billing changes: `desktop_steps` rows count against the session's action cap
+as one action each.
+
+## Amendment 2 (2026-12-20): the batch prompt is removed
+
+Amendment 1's eval ran on the EC2 test host (7 tasks of
+`desktop_tasks.json`, `claude-sonnet-5-5`, one run each):
+
+| Arm | Success | Model calls | Actions | Cost | Agent time |
+|---|---|---|---|---|---|
+| neither part | 6/7 | 10.3 | 26.9 | $0.026 | 39 s |
+| parts 1–2 (grouping) | 7/7 | 9.1 | 16.1 | $0.020 | 34 s |
+| parts 1–3 (grouping + prompt) | 7/7 | 9.0 | 15.6 | $0.021 | 34 s |
+
+Grouping cut the platform actions per task by about 28% (most of the model
+calls, cost and time gap is the one task that failed without it). The prompt
+of part 3 changed nothing over grouping alone, so it is removed with its
+outboundd switch `FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUN_STEPS` (never set in a
+deployment) and the eval's `run-batch` variant. The prompt stays §3's, and
+agentd still returns the screen after a turn's last action (part 2). Parts 1
+and 2 stay behind agentd's `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS`.
+
+## Amendment 3 (2026-12-21): OpenAI computer use
+
+Owner decision, 2026-12-21: a run may name one of the account's OpenAI
+integrations as well as an Anthropic one. outboundd calls OpenAI's Responses
+API with its native computer tool; the run's own tools stay. Everything after
+the model call is unchanged: agentd acts, the same switches gate it, and the
+gateway meters and caps the calls under the `sandbox_desktop_run` caller.
+
+1. **Request.** `POST /v1/responses` through the integration with `tools`
+   `[{"type":"computer"}]` plus `request_help` (and `type_secret`) as strict
+   function tools, §3's prompt as `instructions`, the goal as the first user
+   message, `max_output_tokens` as §3's. The call is stateless: `store` false,
+   `include` `reasoning.encrypted_content`, and every step's output items go
+   back unchanged with their results, as §3 keeps the Messages history. No
+   response is kept at OpenAI under the customer's key, and no
+   `previous_response_id` ties the run to it.
+2. **A turn.** The step's content is the response's output items (reasoning,
+   messages, `computer_call`, `function_call`). agentd reads a
+   `computer_call`'s `actions` as toolset members: `click` (left, right,
+   wheel), `double_click`, `move`, `type`, `keypress` (key names mapped to the
+   desktop's), `scroll` (pixels as wheel clicks, 100 a click, one member per
+   axis), `drag` (two points `left_click_drag`, more points press, move
+   through them, release), `wait` (2 s), `screenshot`. Back/forward buttons
+   and held modifier keys are refused as §4 refuses them. Each call ends with
+   a screenshot (its own last `screenshot` action, or one added) that runs
+   even after a failed action, because the call is answered with the screen. Block IDs are `<call_id>#<n>`, `#shot` for that
+   screenshot, so §4's idempotency keys and amendment 1's grouping apply as
+   they are; a failed group leaves the screenshot to run on its own.
+3. **Results.** Each `computer_call` gets a `computer_call_output` with its
+   screenshot (`detail` `original`, the scaled screenshot of §4 whose points
+   agentd maps back); each function call a `function_call_output` with its
+   text. What failed or did not run, and a screen a function call brought
+   back (help), follow in one user message. A screen that could not be
+   captured is sent as a blank image with a note to take a screenshot.
+4. **Safety checks.** A `computer_call` with `pending_safety_checks` runs
+   none of its actions: it becomes `request_help` (reason `confirmation`)
+   and the screenshot. After the person hands the desktop back, its output
+   acknowledges the checks and tells the model its actions did not run.
+5. **Answer.** A response with no calls ends the run with its output text,
+   checked against the schema as §3 checks it. A refusal content part fails
+   the run as `sandbox_desktop_run_refused`; `incomplete` for
+   `max_output_tokens` fails it as cut off.
+
+The model is the caller's, as §3 has it: any OpenAI model that takes the
+computer tool. Open until checked with a key (the owner has none yet): that
+stateless resend with encrypted reasoning is accepted, that function tools sit
+beside the computer tool, and the acknowledgement field's name. A scripted
+metal check covers agentd and the request built from real results. The model
+eval (desktop_tasks.json against amendment 2's Anthropic numbers, on the test
+host) and a production run on the owner account follow once a key exists.
+Runs stay behind the owner-only `agents` capability flag, so no new switch.

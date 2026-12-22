@@ -641,6 +641,22 @@ func (s ExecutionStatus) Valid() bool {
 	}
 }
 
+// ExecutionStartPath is how a Run's VM started (ADR-171 amendment 6): restored
+// from a template captured for its runtime and shape, or cold booted. Both
+// paths run the same program in the same isolation; a template only starts
+// sooner.
+type ExecutionStartPath string
+
+const (
+	ExecutionStartPathTemplate ExecutionStartPath = "template"
+	ExecutionStartPathColdBoot ExecutionStartPath = "cold_boot"
+)
+
+// Valid reports whether p is one of the two recorded start paths.
+func (p ExecutionStartPath) Valid() bool {
+	return p == ExecutionStartPathTemplate || p == ExecutionStartPathColdBoot
+}
+
 // ExecutionUsage contains bounded, billable measurements from the host. Guest
 // self-reported usage is never authoritative.
 type ExecutionUsage struct {
@@ -682,7 +698,14 @@ type ExecutionResponse struct {
 	Failure            *ExecutionFailure          `json:"failure,omitempty"`
 	CreatedAt          string                     `json:"created_at"`
 	StartedAt          *string                    `json:"started_at,omitempty"`
-	FinishedAt         *string                    `json:"finished_at,omitempty"`
+	// StartPath is set once the Run's VM has started; absent before that and
+	// on Runs started before the platform recorded it.
+	StartPath  ExecutionStartPath `json:"start_path,omitempty"`
+	FinishedAt *string            `json:"finished_at,omitempty"`
+	// OutputExpiredAt is when the result, stdout, stderr and inline artifacts
+	// were cleared at the end of the plan's output window (ADR-171 amendment
+	// 1). Status, failure and usage remain.
+	OutputExpiredAt *string `json:"output_expired_at,omitempty"`
 }
 
 // ExecutionWorkflowStatusCounts counts runs in each lifecycle state within

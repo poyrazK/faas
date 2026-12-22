@@ -35,10 +35,15 @@ type sandboxAPI struct {
 	exposed         []api.ExposeSandboxPortRequest
 	written         map[string]string
 	gone            bool
-	dataAuth        []string
-	statsReads      int
+	// resumes are the resume bodies posted; refuseResume answers a plain
+	// one with sandbox_volume_version_behind (ADR-20261209094558 amendment 1).
+	resumes      []api.ResumeSandboxRequest
+	refuseResume bool
+	dataAuth     []string
+	statsReads   int
 	// execAnswer, when set, answers foreground execs instead of "hello".
-	execAnswer func(body map[string]any) (int, any)
+	execAnswer   func(body map[string]any) (int, any)
+	outputAnswer func(*http.Request) sandboxproto.ExecOutput
 	// actions are the browser actions posted; actionAnswer ends each one
 	// (sandbox_browser_test.go), and shot is the screenshot it kept.
 	actions      []api.SandboxActionRequest
@@ -75,8 +80,8 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if op != "" {
 		op = "/" + op
 	}
-	data := op == "/exec" || strings.HasPrefix(op, "/exec/") || op == "/files" || op == "/files:list" || op == "/files:remove" || op == "/code" || op == "/stats"
-	if data {
+	data := op == "/exec" || strings.HasPrefix(op, "/exec/") || op == "/files" || op == "/files:range" || op == "/files:search" || op == "/files:edit" || op == "/files:list" || op == "/files:remove" || op == "/code" || op == "/stats"
+	if data || op == "/stack" || strings.HasPrefix(op, "/stack/") || op == "/events" || op == "/services" || strings.HasPrefix(op, "/services/") || op == "/workspace:baseline" || op == "/workspace:diff" || op == "/workspace:restore" || op == "/workspace:apply" || op == "/workspace:undo" || op == "/workspace:plan" {
 		f.dataAuth = append(f.dataAuth, r.Header.Get("Authorization"))
 		if r.Header.Get("Authorization") != "Bearer "+testSessionToken || f.gone {
 			http.NotFound(w, r)
@@ -87,6 +92,63 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case op == "/stack/wait" && r.Method == http.MethodGet:
+		if r.URL.RawQuery != "wait_ms=125" {
+			http.Error(w, "bad wait", 400)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxStack{State: "stopped", WaitOutcome: "stopped", Items: []api.SandboxStackItem{}})
+	case op == "/stack/retry" && r.Method == http.MethodPost:
+		var req api.SandboxStackRetryRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Service != "api" || req.WaitMillis != 200 || req.IdempotencyKey != "retry-1" {
+			http.Error(w, "bad retry", 400)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxStack{State: "starting", WaitOutcome: "timeout", Items: []api.SandboxStackItem{{Name: "api", State: "pending"}}})
+	case op == "/stack":
+		if r.Method == http.MethodPut {
+			var req api.SandboxStackRequest
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Services["api"].DependsOn["db"] != "ready" || !slices.Equal(req.Services["db"].Command, []string{"server"}) {
+				http.Error(w, "invalid stack", 400)
+				return
+			}
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxStack{State: "stopped", Items: []api.SandboxStackItem{}})
+	case op == "/events" && r.Method == http.MethodGet:
+		if r.URL.RawQuery != "after=3&limit=4&service=api&type=service.ready&wait_ms=500" {
+			http.Error(w, "bad event query", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxEventPage{NextAfter: 5, Items: []api.SandboxEvent{{Sequence: 5, AtUnix: 1234, Type: api.EventServiceReady, Service: "api", Handle: "c0123456789abcdef"}}})
+	case op == "/services" && r.Method == http.MethodGet:
+		_ = json.NewEncoder(w).Encode(api.SandboxServiceList{Items: []api.SandboxService{}})
+	case op == "/services/api" || op == "/services/api/stop" || op == "/services/api/restart":
+		item := api.SandboxService{Name: "api", Handle: "c0123456789abcdef", State: "running"}
+		if r.Method == http.MethodPut {
+			var req api.SandboxServiceStartRequest
+			if json.NewDecoder(r.Body).Decode(&req) != nil || !slices.Equal(req.Command, []string{"/bin/sh", "-c", "npm run dev"}) ||
+				req.Limits == nil || req.Limits.PIDs != 64 || req.Readiness == nil || req.Readiness.Port != 3000 {
+				http.Error(w, "bad start", http.StatusBadRequest)
+				return
+			}
+			if req.RestartPolicy == nil || req.RestartPolicy.Mode != "on_failure" || req.RestartPolicy.MaxRestarts != 2 || req.RestartPolicy.WindowMillis != 60000 {
+				http.Error(w, "missing restart policy", http.StatusBadRequest)
+				return
+			}
+			if req.HealthCheck == nil || req.HealthCheck.IntervalMillis != 15000 || req.HealthCheck.TimeoutMillis != 3000 || !req.RestartPolicy.RestartOnUnhealthy {
+				http.Error(w, "missing health check", http.StatusBadRequest)
+				return
+			}
+			item.RestartPolicy, item.RestartOnEdit = req.RestartPolicy, req.RestartOnEdit
+			item.HealthCheck, item.Health = req.HealthCheck, &api.SandboxServiceHealth{State: "unknown"}
+		}
+		if strings.HasSuffix(op, "/stop") {
+			item.State, item.ExitCode = "stopped", new(int)
+		}
+		if r.Method == http.MethodDelete {
+			item.State, item.ExitCode = "removed", new(int)
+		}
+		_ = json.NewEncoder(w).Encode(item)
 	case path == "" && r.Method == http.MethodPost:
 		var req api.CreateSandboxRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
@@ -116,6 +178,13 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(api.SandboxCheckout{SandboxID: id, Repository: req.Repository,
 			Ref: req.Ref, CommitSHA: strings.Repeat("a", 40), Workdir: "/workspace/checkout-123/repo"})
 	case op == "/resume":
+		var req api.ResumeSandboxRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.resumes = append(f.resumes, req)
+		if f.refuseResume && !req.AcceptOlderVolumeVersions {
+			api.WriteProblem(w, api.ErrSandboxVolumeVersionBehind())
+			return
+		}
 		sb := f.session(id)
 		sb.State = "resuming"
 		_ = json.NewEncoder(w).Encode(sb)
@@ -141,6 +210,10 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if body["background"] == true {
 			w.WriteHeader(http.StatusAccepted)
+			if body["idempotency_key"] == "start-api" {
+				_ = json.NewEncoder(w).Encode(api.SandboxCommandStartResult{Handle: "c0123456789abcdef", Replayed: true, ExitCode: new(int)})
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"handle": "h1", "exit_code": 0, "wall_time_ms": 0})
 			return
 		}
@@ -157,10 +230,51 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"stdout": "hello\n", "stderr": "", "exit_code": 0, "wall_time_s": 0.01})
 	case op == "/exec" && r.Method == http.MethodGet:
 		_ = json.NewEncoder(w).Encode(sandboxproto.ExecList{Commands: []sandboxproto.Command{{Handle: "h1", Argv: []string{"/bin/sh", "-c", "npm run dev"}, Running: true, StartedAtUnix: 1_700_000_000_000}}})
+	case op == "/exec/c0123456789abcdef/stats" && r.Method == http.MethodGet:
+		_ = json.NewEncoder(w).Encode(api.SandboxCommandStats{Handle: "c0123456789abcdef", ExitCode: new(int),
+			SandboxCommandTermination: api.SandboxCommandTermination{TerminationReason: "exited", Diagnostics: &api.SandboxCommandDiagnostics{CPUThrottledMillis: new(uint64(55))}},
+			SandboxCommandUsage:       &api.SandboxCommandUsage{WallTimeMillis: 90, CPUUserMillis: 7, CPUSystemMillis: 3, PeakMemoryBytes: 8192}})
+	case op == "/exec/c1111111111111111/stats" && r.Method == http.MethodGet:
+		if r.URL.RawQuery == "live=true" {
+			_ = json.NewEncoder(w).Encode(api.SandboxCommandStats{Handle: "c1111111111111111", Running: true, Live: &api.SandboxCommandLiveStats{ProcessCount: 2, RSSBytes: 4096, Partial: true}})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxCommandStats{Handle: "c1111111111111111", Running: true})
+	case op == "/exec/c0123456789abcdef/ready" && r.Method == http.MethodPost:
+		var req api.SandboxCommandReadyRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Path != "/health" || req.Port != 3000 || req.ExpectedStatus != 204 || req.TimeoutMillis != 900 {
+			http.Error(w, "bad probe", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxCommandReadyResult{Handle: "c0123456789abcdef", Port: 3000, Ready: true, Reason: "ready", LastStatus: 204, Attempts: 2})
 	case op == "/exec/h1" && r.Method == http.MethodGet:
+		if f.outputAnswer != nil {
+			_ = json.NewEncoder(w).Encode(f.outputAnswer(r))
+			return
+		}
 		_ = json.NewEncoder(w).Encode(sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: "h1", Argv: []string{"npm"}}, Stdout: []byte("ready on :3000\n"), StdoutOffset: 15})
 	case op == "/files" && r.Method == http.MethodGet:
+		if r.URL.Query().Get("path") == "log" {
+			_, _ = w.Write([]byte("a☀b"))
+			return
+		}
 		_, _ = w.Write([]byte("package main\n"))
+	case op == "/files:range" && r.Method == http.MethodGet:
+		var page api.SandboxFileRange
+		switch r.URL.RawQuery {
+		case "max_bytes=3&offset=1&path=log":
+			page = api.SandboxFileRange{Offset: 1, NextOffset: 4, Size: 5, Data: []byte("☀")}
+		case "max_bytes=1&offset=4&path=log", "max_bytes=1&path=log&tail=true":
+			page = api.SandboxFileRange{Offset: 4, NextOffset: 5, Size: 5, Data: []byte("b")}
+		case "max_bytes=2&offset=0&path=log":
+			page = api.SandboxFileRange{Offset: 0, NextOffset: 2, Size: 5, Data: []byte("a\xe2")}
+		case "max_bytes=1&offset=1&path=log":
+			page = api.SandboxFileRange{Offset: 1, NextOffset: 2, Size: 5, Data: []byte{0xe2}}
+		default:
+			http.Error(w, "unexpected range", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(page)
 	case op == "/files" && r.Method == http.MethodPut:
 		body, _ := io.ReadAll(r.Body)
 		f.written[r.URL.Query().Get("path")] = string(body)
@@ -179,6 +293,51 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		res := f.actionAnswer(f.actions[seq-1])
 		res.SandboxID, res.Seq, res.Kind, res.State = id, seq, f.actions[seq-1].Kind, "done"
 		_ = json.NewEncoder(w).Encode(res)
+	case op == "/files:edit" && r.Method == http.MethodPost:
+		var edit api.SandboxFileEditRequest
+		before := strings.Repeat("a", 64)
+		if json.NewDecoder(r.Body).Decode(&edit) != nil || edit.Path != "main.go" || edit.OldText != "debug" ||
+			edit.NewText == nil || *edit.NewText != "" || edit.ExpectedMatches != 2 || r.URL.RawQuery != "" {
+			http.Error(w, "unexpected edit", http.StatusBadRequest)
+			return
+		}
+		if !edit.DryRun && edit.ExpectedSHA256 != before {
+			api.WriteProblem(w, api.NewProblem(409, api.CodeSandboxFileConflict, "File conflict", "file changed"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxFileEditResult{Path: edit.Path, Applied: !edit.DryRun, Matches: 2,
+			BeforeSHA256: before, AfterSHA256: strings.Repeat("b", 64), BeforeBytes: 20, AfterBytes: 10})
+	case op == "/workspace:baseline" && r.Method == http.MethodPost:
+		var req api.SandboxWorkspaceBaselineRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Path != "src" || !req.RetainText || !slices.Equal(req.ExcludeDirs, []string{"vendor"}) || r.URL.RawQuery != "" {
+			http.Error(w, "unexpected baseline", 400)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxWorkspaceBaseline{BaselineID: testWorkspaceBaselineID, Path: "src", Files: 1, Bytes: 4, RetainedBytes: 4, RetainedFiles: 1})
+	case op == "/workspace:restore" && r.Method == http.MethodPost:
+		serveSandboxRestore(w, r)
+	case op == "/workspace:apply" && r.Method == http.MethodPost:
+		serveWorkspaceApply(w, r)
+	case op == "/workspace:plan" && r.Method == http.MethodPost:
+		serveWorkspacePlan(w, r)
+	case op == "/workspace:undo" && r.Method == http.MethodPost:
+		serveWorkspaceUndo(w, r)
+	case op == "/workspace:diff" && r.Method == http.MethodPost:
+		var req api.SandboxWorkspaceDiffRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.BaselineID != testWorkspaceBaselineID || !req.IncludePatches || req.Limit != 1 || r.URL.RawQuery != "" {
+			http.Error(w, "unexpected comparison", 400)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxWorkspaceDiff{BaselineID: testWorkspaceBaselineID, Added: []string{}, Modified: []string{"src/main.go"}, Deleted: []string{}, TotalChanges: 2, NextAfter: "src/main.go",
+			Details: []api.SandboxWorkspaceChange{{Path: "src/main.go", Before: &api.SandboxWorkspaceFile{Bytes: 4, SHA256: strings.Repeat("a", 64)}, After: &api.SandboxWorkspaceFile{Bytes: 4, SHA256: strings.Repeat("b", 64)}, Patch: "-old\n+new\n"}}})
+	case op == "/files:search" && r.Method == http.MethodPost:
+		var req api.SandboxFileSearchRequest
+		want := api.SandboxFileSearchRequest{Path: "src", Text: "func", NameGlob: "*.go", Limit: 1, MaxDepth: 2, IgnoreCase: true, IncludeHidden: true}
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req != want || r.URL.RawQuery != "" {
+			http.Error(w, "unexpected search", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[{"path":"src/main.go","line":1,"offset":0,"preview":"func main() {"}],"entries_scanned":2,"bytes_scanned":80,"truncated":true,"reason":"limit"}`))
 	case op == "/usage" && r.Method == http.MethodGet:
 		_ = json.NewEncoder(w).Encode(api.SandboxUsage{SandboxID: id, RunningSeconds: 60, GBHours: 0.5,
 			Estimate: api.SandboxUsageEstimate{AmountMillicents: 2500, RateMillicentsPerGBHour: 5000, Basis: "overage_rate"}})
@@ -249,6 +408,19 @@ func TestSandboxToolsAreTheirOwnToolsetForAccountConnections(t *testing.T) {
 
 	cs, ctx = connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
 	names = listedTools(t, ctx, cs)
+	if !names["gregale_get_sandbox_storage_insights"] || !names["gregale_preview_sandbox_storage_cleanup"] ||
+		names["gregale_put_sandbox_cache_policy"] || names["gregale_delete_sandbox_cache_policy"] {
+		t.Fatalf("unexpected read-only storage tools: %v", names)
+	}
+	if names["gregale_put_sandbox_job_definition_draft"] || names["gregale_promote_sandbox_job_definition"] {
+		t.Fatal("read-only sandbox catalog exposes draft writes")
+	}
+	if !names["gregale_get_sandbox_job_definition_protection"] || names["gregale_put_sandbox_job_definition_protection"] || names["gregale_delete_sandbox_job_definition_protection"] {
+		t.Fatal("unexpected protection tools for a read-only connection")
+	}
+	if names["gregale_put_sandbox_job_definition"] || names["gregale_run_sandbox_job_definition"] || names["gregale_rollback_sandbox_job_definition"] || !names["gregale_get_sandbox_job_definition"] || !names["gregale_list_sandbox_job_definitions"] {
+		t.Fatalf("unexpected read-only job definition tools: %v", names)
+	}
 	if names["gregale_create_sandbox"] || names["gregale_checkout_sandbox_repo"] || names["gregale_run_sandbox_command"] || names[readSandboxJobArtifactFileTool] || names[listSandboxJobArtifactFilesTool] || names[summarizeSandboxJobReportTool] || names[compareSandboxJobsTool] || names[openSandboxJobDebugTool] || names[rerunSandboxJobFromWorkspaceTool] || names[readSandboxJobPatchTool] || !names["gregale_get_sandbox"] {
 		t.Fatalf("read-only catalog = %v", names)
 	}
@@ -264,6 +436,11 @@ func TestSandboxToolsAreTheirOwnToolsetForAccountConnections(t *testing.T) {
 	}
 	if names["gregale_apply_deploy"] || names["gregale_apply_env_change"] {
 		t.Fatal("a sandboxes:write connection lists app writes")
+	}
+	cs, ctx = connectSandboxClient(t, f, Options{SandboxWrites: true, Environments: &EnvironmentConsent{}, Toolsets: []string{ToolsetSandbox}}, nil)
+	names = listedTools(t, ctx, cs)
+	if !names["gregale_get_sandbox_job_definition_protection"] || names["gregale_put_sandbox_job_definition_protection"] || names["gregale_delete_sandbox_job_definition_protection"] {
+		t.Fatal("unexpected protection tools for a hosted sandbox writer without admin access")
 	}
 
 	for name, opts := range map[string]Options{
@@ -354,6 +531,382 @@ func TestSandboxSessionLoopKeepsTheSessionTokenInTheServer(t *testing.T) {
 	// The session was read until ready, then its token was reused.
 	if f.reads["sbx-new"] > 3 {
 		t.Fatalf("session read %d times; the token is not cached", f.reads["sbx-new"])
+	}
+}
+
+const testWorkspaceBaselineID = "c980754a-e652-467f-8e5c-063fbbac977a"
+
+func TestSandboxCommandStatsTool(t *testing.T) {
+	f := newSandboxAPI()
+	cs, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
+	if !listedTools(t, ctx, cs)[sandboxCommandStatsTool] {
+		t.Fatal("stats missing on read-only connection")
+	}
+	args := map[string]any{"sandbox_id": "sbx-ready", "handle": "../bad"}
+	callTool(t, ctx, cs, sandboxCommandStatsTool, args, true)
+	if len(f.reads) > 0 || len(f.dataAuth) > 0 {
+		t.Fatal("invalid handle reached session")
+	}
+	args["handle"] = "c1111111111111111"
+	active := callTool(t, ctx, cs, sandboxCommandStatsTool, args, false)
+	if string(active["running"]) != "true" || active["cpu_user_ms"] != nil {
+		t.Fatalf("active %v", active)
+	}
+	args["live"] = true
+	sampled := callTool(t, ctx, cs, sandboxCommandStatsTool, args, false)
+	var live api.SandboxCommandLiveStats
+	if err := json.Unmarshal(sampled["live"], &live); err != nil || live.ProcessCount != 2 || live.RSSBytes != 4096 || !live.Partial {
+		t.Fatalf("sample %+v: %v", live, err)
+	}
+	args["handle"] = "c0123456789abcdef"
+	done := callTool(t, ctx, cs, sandboxCommandStatsTool, args, false)
+	if string(done["exit_code"]) != "0" || string(done["peak_memory_bytes"]) != "8192" || string(done["cpu_user_ms"]) != "7" ||
+		stringField(t, done, "termination_reason") != "exited" || !strings.Contains(string(done["diagnostics"]), `"cpu_throttled_ms":55`) ||
+		len(f.execs) != 0 || len(f.dataAuth) != 3 {
+		t.Fatalf("stats %v", done)
+	}
+}
+
+func TestSandboxCommandKeyTool(t *testing.T) {
+	f := newSandboxAPI()
+	cs, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}, AllowWrites: true}, nil)
+	const tool = "gregale_run_sandbox_command"
+	args := map[string]any{"sandbox_id": "sbx-ready", "shell": "npm run dev", "idempotency_key": "start-api"}
+	callTool(t, ctx, cs, tool, args, true)
+	args["background"] = true
+	for _, bad := range []string{"", "bad key", strings.Repeat("x", 129)} {
+		args["idempotency_key"] = bad
+		callTool(t, ctx, cs, tool, args, true)
+	}
+	if len(f.reads) != 0 || len(f.execs) != 0 {
+		t.Fatal("invalid command looked up session")
+	}
+	args["idempotency_key"] = "start-api"
+	args["limits"] = map[string]any{"cpu_millicores": 500}
+	args["run_as"] = "root"
+	callTool(t, ctx, cs, tool, args, true)
+	if len(f.reads) != 0 {
+		t.Fatal("limited root command looked up session")
+	}
+	delete(args, "run_as")
+	out := callTool(t, ctx, cs, tool, args, false)
+	if len(f.execs) != 2 || f.execs[0]["idempotency_key"] != "start-api" || f.execs[1]["idempotency_key"] != "start-api" {
+		t.Fatal("plan limit retry lost the command key")
+	}
+	for _, req := range f.execs {
+		if l, ok := req["limits"].(map[string]any); !ok || l["cpu_millicores"] != float64(500) {
+			t.Errorf("missing limits: %v", req)
+		}
+	}
+	if string(out["replayed"]) != "true" || string(out["running"]) != "false" || string(out["exit_code"]) != "0" || out["idempotency_key"] != nil {
+		t.Fatalf("incorrect replay state: %v", out)
+	}
+}
+
+func TestSandboxCommandWaits(t *testing.T) {
+	f := newSandboxAPI()
+	cs, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
+	const tool = "gregale_get_sandbox_command"
+	args := map[string]any{"sandbox_id": "sbx-ready", "handle": "h1", "stdout_offset": 10, "stderr_offset": 4, "wait_for": "output"}
+	callTool(t, ctx, cs, tool, args, true)
+	args["wait_for"], args["wait_seconds"] = "other", 3
+	callTool(t, ctx, cs, tool, args, true)
+	if len(f.reads) != 0 || len(f.dataAuth) != 0 {
+		t.Fatal("invalid wait reached session lookup")
+	}
+	queries := make(chan string, 5)
+	f.outputAnswer = func(r *http.Request) sandboxproto.ExecOutput {
+		q := r.URL.Query()
+		if q.Get("stdout_offset") != "10" || q.Get("stderr_offset") != "4" {
+			t.Errorf("missing cursors: %v", q)
+		}
+		queries <- q.Get("wait_for") + "/" + q.Get("wait_ms")
+		out := sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: "h1", Running: true}, WaitedFor: q.Get("wait_for"), StdoutOffset: 10, StderrOffset: 4}
+		if out.WaitedFor == "output" {
+			out.Stderr, out.StderrOffset = []byte("hi"), 6
+		}
+		return out
+	}
+	delete(args, "wait_for")
+	page := callTool(t, ctx, cs, tool, args, false)
+	if string(page["running"]) != "true" || <-queries != "exit/3000" || len(f.dataAuth) != 1 {
+		t.Fatalf("completion wait should return one page on timeout: %v", page)
+	}
+	args["wait_for"] = "output"
+	page = callTool(t, ctx, cs, tool, args, false)
+	if stringField(t, page, "stderr") != "hi" || string(page["stderr_offset"]) != "6" || <-queries != "output/3000" || len(f.dataAuth) != 2 {
+		t.Fatalf("output wait: %v", page)
+	}
+	delete(args, "wait_for")
+	delete(args, "wait_seconds")
+	callTool(t, ctx, cs, tool, args, false)
+	if <-queries != "/" || len(f.dataAuth) != 3 {
+		t.Fatal("immediate read sent wait parameters")
+	}
+}
+
+func TestSandboxCommandWaitLegacyServer(t *testing.T) {
+	f := newSandboxAPI()
+	cs, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
+	f.outputAnswer = func(r *http.Request) sandboxproto.ExecOutput {
+		q := r.URL.Query()
+		if len(f.dataAuth) == 1 {
+			if q.Get("wait_for") != "exit" {
+				t.Errorf("missing initial wait: %v", q)
+			}
+			return sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: "h1", Running: true}, Stdout: []byte("data"), StdoutOffset: 4}
+		}
+		if q.Has("wait_for") || q.Has("wait_ms") {
+			t.Errorf("legacy poll repeated wait parameters: %v", q)
+		}
+		return sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: "h1", ExitCode: new(int)}, Stdout: []byte("data"), StdoutOffset: 4}
+	}
+	args := map[string]any{"sandbox_id": "sbx-ready", "handle": "h1", "wait_seconds": 3}
+	page := callTool(t, ctx, cs, "gregale_get_sandbox_command", args, false)
+	if len(f.dataAuth) != 2 || string(page["exit_code"]) != "0" || stringField(t, page, "stdout") != "data" {
+		t.Fatalf("legacy wait: %v", page)
+	}
+}
+
+func TestSandboxStackTools(t *testing.T) {
+	for _, name := range []string{startSandboxStackTool, waitSandboxStackTool, retrySandboxStackTool} {
+		if !sandboxForegroundTools[name] {
+			t.Fatalf("%s must allow the full stack wait", name)
+		}
+	}
+	f := newSandboxAPI()
+	ro, rctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
+	tools := listedTools(t, rctx, ro)
+	if tools[startSandboxStackTool] || tools[stopSandboxStackTool] || tools[retrySandboxStackTool] || !tools[getSandboxStackTool] || !tools[waitSandboxStackTool] {
+		t.Fatal("unexpected stack write permissions")
+	}
+	rw, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}, SandboxWrites: true}, nil)
+	services := map[string]any{"api": map[string]any{"cmd": []string{"app"}, "depends_on": map[string]string{"db": "ready"}}}
+	args := map[string]any{"sandbox_id": "sbx-ready", "services": services}
+	callTool(t, ctx, rw, startSandboxStackTool, args, true)
+	callTool(t, ctx, rw, retrySandboxStackTool, map[string]any{"sandbox_id": "sbx-ready", "service": "api", "failed": true}, true)
+	callTool(t, rctx, ro, waitSandboxStackTool, map[string]any{"sandbox_id": "sbx-ready", "wait_ms": 60001}, true)
+	if len(f.reads) > 0 {
+		t.Fatal("invalid graph reached sandbox")
+	}
+	services["db"] = map[string]any{"cmd": []string{"server"}, "readiness": map[string]any{"port": 3000}}
+	callTool(t, ctx, rw, startSandboxStackTool, args, false)
+	key := map[string]any{"sandbox_id": "sbx-ready"}
+	callTool(t, rctx, ro, getSandboxStackTool, key, false)
+	callTool(t, rctx, ro, waitSandboxStackTool, map[string]any{"sandbox_id": "sbx-ready", "wait_ms": 125}, false)
+	callTool(t, ctx, rw, retrySandboxStackTool, map[string]any{"sandbox_id": "sbx-ready", "service": "api", "idempotency_key": "retry-1", "wait_ms": 200}, false)
+	callTool(t, ctx, rw, stopSandboxStackTool, key, false)
+	if len(f.dataAuth) != 5 || len(f.execs) != 0 {
+		t.Fatal(f.dataAuth)
+	}
+}
+
+func TestSandboxEventsTool(t *testing.T) {
+	f := newSandboxAPI()
+	ro, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
+	args := map[string]any{"sandbox_id": "sbx-ready", "after": 3, "limit": 4, "service": "api", "type": "service.ready", "wait_ms": 30001}
+	callTool(t, ctx, ro, listSandboxEventsTool, args, true)
+	if len(f.reads) > 0 || len(f.dataAuth) > 0 {
+		t.Fatal("invalid request reached sandbox")
+	}
+	args["wait_ms"] = 500
+	out := callTool(t, ctx, ro, listSandboxEventsTool, args, false)
+	if string(out["next_after"]) != "5" || !strings.Contains(string(out["items"]), "service.ready") || len(f.dataAuth) != 1 || len(f.execs) > 0 {
+		t.Fatal(out)
+	}
+}
+
+func TestSandboxNamedServiceTools(t *testing.T) {
+	f := newSandboxAPI()
+	ro, rctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
+	names := listedTools(t, rctx, ro)
+	for _, tool := range []string{startSandboxServiceTool, stopSandboxServiceTool, restartSandboxServiceTool, deleteSandboxServiceTool} {
+		if names[tool] {
+			t.Errorf("write tool %s on read-only connection", tool)
+		}
+	}
+	rw, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}, SandboxWrites: true}, nil)
+	args := map[string]any{"sandbox_id": "sbx-ready", "name": "api", "shell": "npm run dev", "readiness": map[string]any{"port": 2773}}
+	callTool(t, ctx, rw, startSandboxServiceTool, args, true)
+	callTool(t, rctx, ro, getSandboxServiceTool, map[string]any{"sandbox_id": "sbx-ready", "name": "../bad"}, true)
+	if len(f.reads) > 0 || len(f.dataAuth) > 0 {
+		t.Fatal("invalid request reached sandbox")
+	}
+	args["readiness"] = map[string]any{"port": 3000, "path": "/health"}
+	args["limits"] = map[string]any{"pids": 64}
+	args["restart_policy"] = map[string]any{"mode": "on_failure", "max_restarts": 20}
+	callTool(t, ctx, rw, startSandboxServiceTool, args, true)
+	if len(f.reads) > 0 || len(f.dataAuth) > 0 {
+		t.Fatal("invalid policy reached the sandbox")
+	}
+	args["restart_policy"] = map[string]any{"mode": "on_failure", "max_restarts": 2, "restart_on_unhealthy": true}
+	callTool(t, ctx, rw, startSandboxServiceTool, args, true)
+	args["health_check"] = map[string]any{"interval_ms": 500}
+	callTool(t, ctx, rw, startSandboxServiceTool, args, true)
+	if len(f.reads) > 0 || len(f.dataAuth) > 0 {
+		t.Fatal("invalid health settings reached the sandbox")
+	}
+	args["health_check"] = map[string]any{"interval_ms": 15000}
+	args["restart_on_edit"] = []string{"../bad"}
+	callTool(t, ctx, rw, startSandboxServiceTool, args, true)
+	if len(f.reads) > 0 || len(f.dataAuth) > 0 {
+		t.Fatal("invalid edit path reached the sandbox")
+	}
+	args["restart_on_edit"] = []string{"src", "config/app.yml"}
+	started := callTool(t, ctx, rw, startSandboxServiceTool, args, false)
+	var paths []string
+	if json.Unmarshal(started["restart_on_edit"], &paths) != nil || !slices.Equal(paths, []string{"src", "config/app.yml"}) {
+		t.Fatal(started)
+	}
+	if started["restart_policy"] == nil || started["health"] == nil || started["health_check"] == nil {
+		t.Fatal("missing service supervision status")
+	}
+	if stringField(t, started, "handle") != "c0123456789abcdef" {
+		t.Fatal(started)
+	}
+	callTool(t, rctx, ro, listSandboxServicesTool, map[string]any{"sandbox_id": "sbx-ready"}, false)
+	key := map[string]any{"sandbox_id": "sbx-ready", "name": "api"}
+	callTool(t, rctx, ro, getSandboxServiceTool, key, false)
+	for _, action := range []struct{ tool, state string }{{stopSandboxServiceTool, "stopped"}, {restartSandboxServiceTool, "running"}, {deleteSandboxServiceTool, "removed"}} {
+		out := callTool(t, ctx, rw, action.tool, key, false)
+		if stringField(t, out, "state") != action.state {
+			t.Fatalf("%s %v", action.tool, out)
+		}
+	}
+	if len(f.dataAuth) != 6 || len(f.execs) > 0 {
+		t.Fatal("service actions must use the session data plane")
+	}
+}
+
+func TestSandboxWaitServiceTool(t *testing.T) {
+	f := newSandboxAPI()
+	ro, rctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
+	if listedTools(t, rctx, ro)[waitSandboxServiceTool] {
+		t.Fatal("service check enabled in read-only mode")
+	}
+	rw, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}, AllowWrites: true}, nil)
+	args := map[string]any{"sandbox_id": "sbx-ready", "handle": "c0123456789abcdef", "port": 2773, "path": "/health", "expected_status": 204, "timeout_ms": 900}
+	callTool(t, ctx, rw, waitSandboxServiceTool, args, true)
+	if len(f.reads) != 0 || len(f.dataAuth) != 0 {
+		t.Fatal("reserved port reached session lookup")
+	}
+	args["port"] = 3000
+	out := callTool(t, ctx, rw, waitSandboxServiceTool, args, false)
+	if stringField(t, out, "reason") != "ready" || string(out["last_status"]) != "204" || len(f.execs) != 0 ||
+		len(f.dataAuth) != 1 || f.dataAuth[0] != "Bearer "+testSessionToken {
+		t.Fatalf("unexpected service check %+v", out)
+	}
+}
+
+func TestSandboxWorkspaceTrackingTools(t *testing.T) {
+	f := newSandboxAPI()
+	ro, rctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
+	names := listedTools(t, rctx, ro)
+	if names[createWorkspaceBaselineTool] || !names[diffWorkspaceTool] {
+		t.Fatal("unexpected read-only tracking tools")
+	}
+	rw, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}, AllowWrites: true}, nil)
+	callTool(t, ctx, rw, createWorkspaceBaselineTool, map[string]any{"sandbox_id": "sbx-ready", "exclude_dirs": []string{"../x"}}, true)
+	callTool(t, rctx, ro, diffWorkspaceTool, map[string]any{"sandbox_id": "sbx-ready", "baseline_id": "wrong"}, true)
+	if len(f.reads) != 0 {
+		t.Fatal("invalid arguments looked up a session")
+	}
+	base := callTool(t, ctx, rw, createWorkspaceBaselineTool, map[string]any{"sandbox_id": "sbx-ready", "path": "src", "exclude_dirs": []string{"vendor"}, "retain_text": true}, false)
+	diff := callTool(t, rctx, ro, diffWorkspaceTool, map[string]any{"sandbox_id": "sbx-ready", "baseline_id": stringField(t, base, "baseline_id"), "include_patches": true, "limit": 1}, false)
+	if stringField(t, diff, "next_after") != "src/main.go" || !strings.Contains(string(diff["details"]), "+new") || len(f.dataAuth) != 2 || len(f.execs) != 0 {
+		t.Fatalf("unexpected diff: %v", diff)
+	}
+	if body, _ := json.Marshal([]any{base, diff}); strings.Contains(string(body), testSessionToken) {
+		t.Fatal("exposed session token")
+	}
+}
+
+func TestSandboxFileEditTool(t *testing.T) {
+	const name = "gregale_edit_sandbox_file"
+	f := newSandboxAPI()
+	ro, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
+	if listedTools(t, ctx, ro)[name] {
+		t.Fatal("read-only connection lists the edit tool")
+	}
+	cs, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}, AllowWrites: true}, nil)
+	args := map[string]any{"sandbox_id": "sbx-ready", "path": "main.go", "old_text": "debug", "new_text": "", "expected_matches": 2, "dry_run": true}
+	preview := callTool(t, ctx, cs, name, args, false)
+	if string(preview["applied"]) != "false" || string(preview["after_bytes"]) != "10" {
+		t.Fatalf("preview: %v", preview)
+	}
+	args["dry_run"] = false
+	args["expected_sha256"] = strings.Repeat("c", 64)
+	if code := toolErrorCode(t, callTool(t, ctx, cs, name, args, true)); code != api.CodeSandboxFileConflict {
+		t.Fatalf("conflict: %s", code)
+	}
+	args["expected_sha256"] = stringField(t, preview, "before_sha256")
+	applied := callTool(t, ctx, cs, name, args, false)
+	if string(applied["applied"]) != "true" || string(applied["matches"]) != "2" || len(f.execs) != 0 || len(f.dataAuth) != 3 {
+		t.Fatalf("edit: %v", applied)
+	}
+	if body, _ := json.Marshal(applied); strings.Contains(string(body), testSessionToken) || strings.Contains(string(body), "debug") {
+		t.Fatal("edit echoed the session token or file contents")
+	}
+}
+
+func TestSandboxFileSearchTool(t *testing.T) {
+	f := newSandboxAPI()
+	cs, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
+	const name = "gregale_search_sandbox_files"
+	if !listedTools(t, ctx, cs)[name] {
+		t.Fatal("search is missing from the read-only sandbox toolset")
+	}
+	callTool(t, ctx, cs, name, map[string]any{"sandbox_id": "sbx-ready", "name_glob": "["}, true)
+	if len(f.dataAuth) != 0 || len(f.reads) != 0 {
+		t.Fatal("invalid glob looked up the session")
+	}
+	out := callTool(t, ctx, cs, name, map[string]any{
+		"sandbox_id": "sbx-ready", "name_glob": "*.go", "text": "func", "path": "src",
+		"max_depth": 2, "limit": 1, "ignore_case": true, "include_hidden": true,
+	}, false)
+	if !strings.Contains(string(out["items"]), `"offset":0`) || stringField(t, out, "reason") != "limit" || string(out["truncated"]) != "true" {
+		t.Fatalf("search result: %v", out)
+	}
+	if len(f.execs) != 0 || len(f.dataAuth) != 1 || f.dataAuth[0] != "Bearer "+testSessionToken {
+		t.Fatal("expected one direct session search")
+	}
+}
+
+func TestSandboxFileRangeTool(t *testing.T) {
+	f := newSandboxAPI()
+	cs, ctx := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	read := func(args map[string]any, fail bool) map[string]json.RawMessage {
+		t.Helper()
+		args["sandbox_id"], args["path"] = "sbx-ready", "log"
+		return callTool(t, ctx, cs, "gregale_read_sandbox_file", args, fail)
+	}
+	read(map[string]any{"offset": -1}, true)
+	read(map[string]any{"offset": 0, "tail": true}, true)
+	if len(f.dataAuth) != 0 || len(f.reads) != 0 {
+		t.Fatal("invalid ranges looked up the session")
+	}
+	for _, args := range []map[string]any{{"max_bytes": 2}, {"offset": 0, "max_bytes": 2}} {
+		first := read(args, false)
+		if stringField(t, first, "content") != "a" || string(first["next_offset"]) != "1" || string(first["truncated"]) != "true" {
+			t.Fatalf("split rune: %v", first)
+		}
+	}
+	middle := read(map[string]any{"offset": 1, "max_bytes": 3}, false)
+	if stringField(t, middle, "content") != "☀" || string(middle["next_offset"]) != "4" || string(middle["size"]) != "5" {
+		t.Fatalf("middle: %v", middle)
+	}
+	short := read(map[string]any{"offset": 1, "max_bytes": 1}, false)
+	if stringField(t, short, "encoding") != "base64" || stringField(t, short, "content") != "4g==" || string(short["next_offset"]) != "2" {
+		t.Fatalf("short: %v", short)
+	}
+	for _, args := range []map[string]any{{"offset": 4, "max_bytes": 1}, {"tail": true, "max_bytes": 1}} {
+		last := read(args, false)
+		if stringField(t, last, "content") != "b" || string(last["offset"]) != "4" || string(last["next_offset"]) != "5" || string(last["truncated"]) != "false" {
+			t.Fatalf("last: %v", last)
+		}
+	}
+	if len(f.execs) != 0 || len(f.dataAuth) != 6 {
+		t.Fatalf("got %d execs, %d data calls", len(f.execs), len(f.dataAuth))
 	}
 }
 
@@ -530,14 +1083,36 @@ func TestSandboxArtifactInspectionUsesTransferBudget(t *testing.T) {
 
 func TestSandboxJobToolsCoverSnapshotAdmission(t *testing.T) {
 	for name, work := range map[string]time.Duration{
-		"gregale_start_sandbox_job":      0,
-		"gregale_check_sandbox_job":      0,
-		"gregale_rerun_sandbox_job":      0,
-		openSandboxJobDebugTool:          sandboxMaxWait*time.Second + api.SandboxCheckoutTimeout,
-		rerunSandboxJobFromWorkspaceTool: api.SandboxWorkspaceCaptureTimeout,
+		"gregale_start_sandbox_job":            0,
+		"gregale_check_sandbox_job":            0,
+		"gregale_check_sandbox_pipeline":       0,
+		"gregale_check_sandbox_job_definition": 0,
+		"gregale_run_sandbox_job_definition":   0,
+		"gregale_rerun_sandbox_job":            0,
+		openSandboxJobDebugTool:                sandboxMaxWait*time.Second + api.SandboxCheckoutTimeout,
+		rerunSandboxJobFromWorkspaceTool:       api.SandboxWorkspaceCaptureTimeout,
 	} {
 		if got, want := managementToolTimeout(name, api.DefaultClientTimeout), api.SandboxJobSnapshotAdmissionTimeout+work; got <= want {
 			t.Errorf("%s uses %s, want more than %s for admission and other work", name, got, want)
 		}
+	}
+}
+
+// TestResumeSandboxAcceptsOlderVolumeVersionsOnlyWhenAsked: the resume tool
+// answers a refusal for a lost newer volume copy with its code and sends the
+// acceptance only when the argument is set (ADR-20261209094558 amendment 1).
+func TestResumeSandboxAcceptsOlderVolumeVersionsOnlyWhenAsked(t *testing.T) {
+	f := newSandboxAPI()
+	f.refuseResume = true
+	cs, ctx := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	out := callTool(t, ctx, cs, "gregale_resume_sandbox", map[string]any{"sandbox_id": "sbx-paused"}, true)
+	if toolErrorCode(t, out) != api.CodeSandboxVolumeVersionBehind || !strings.Contains(stringField(t, out, "message"), "accept_older_volume_versions") {
+		t.Fatalf("refused resume = %v", out)
+	}
+	callTool(t, ctx, cs, "gregale_resume_sandbox", map[string]any{"sandbox_id": "sbx-paused", "accept_older_volume_versions": true}, false)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.resumes) != 2 || f.resumes[0].AcceptOlderVolumeVersions || !f.resumes[1].AcceptOlderVolumeVersions {
+		t.Fatalf("resume bodies = %+v", f.resumes)
 	}
 }

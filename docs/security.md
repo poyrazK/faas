@@ -2,7 +2,7 @@
 
 Gregale isolates workloads in Firecracker-backed microVMs and applies tenant, network, and resource boundaries at the platform edge. You still own application authorization, dependency hygiene, and data classification.
 
-Use scoped, expiring tokens; MFA for interactive accounts; secret storage for credentials; and digest-pinned images for production. Review audit events after identity, billing, registry, or egress changes. Do not put secrets in source, logs, alert URLs, support tickets, or image layers.
+Use scoped, expiring tokens; MFA for interactive accounts; secret storage for credentials; and digest-pinned images for production. Review [audit events](audit-log.md) after identity, billing, registry, or egress changes. Do not put secrets in source, logs, alert URLs, support tickets, or image layers.
 
 ## Guides
 
@@ -12,6 +12,7 @@ Use scoped, expiring tokens; MFA for interactive accounts; secret storage for cr
 - [Add security headers like HSTS and X-Frame-Options](security-headers.md)
 - [Limit failed login attempts](login-rate-limits.md)
 - [Block deploys that fail security checks](deploy-security-guard.md)
+- [Read a deployment's vulnerability and secret scans](deploy-scans.md)
 
 ## App deploy guard
 

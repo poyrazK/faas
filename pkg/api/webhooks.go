@@ -149,6 +149,7 @@ var AllowedAppWebhookEvents = []string{
 	"consumer.signed_up",
 	"consumer.plan_changed",
 	"consumer.closed",
+	WebhookEventConsumerMemberJoined, WebhookEventConsumerMemberRemoved,
 	"mcp.contract.changed",
 	"outbound.ai_budget.threshold",
 	"outbound.ai_quality.drift",
@@ -175,6 +176,7 @@ var AllowedAccountReleaseWebhookEvents = []string{
 	"deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted",
 	"environment.gitops.changed",
 	AgentApprovalRequestedWebhookEvent, AgentApprovalApprovedWebhookEvent, AgentApprovalDeniedWebhookEvent,
+	AgentConnectionPausedWebhookEvent,
 }
 
 // Agent approval events (ADR-20261107140000 §4): an agent key's request waits
@@ -184,6 +186,25 @@ const (
 	AgentApprovalApprovedWebhookEvent  = "agent.approval.approved"
 	AgentApprovalDeniedWebhookEvent    = "agent.approval.denied"
 )
+
+// AgentConnectionPausedWebhookEvent reaches account receivers when an agent
+// connection's failure breaker pauses its writes, at most once per
+// connection per AgentFailureBreakerNotifyCooldown (ADR-20261213183141 §4).
+const AgentConnectionPausedWebhookEvent = "agent.connection.paused"
+
+// AgentConnectionPausedWebhookPayload is the payload of an
+// agent.connection.paused delivery. It never carries request or response
+// bodies.
+type AgentConnectionPausedWebhookPayload struct {
+	KeyID       string `json:"key_id"`
+	OrgID       string `json:"org_id,omitempty"`
+	AgentName   string `json:"agent_name"`
+	Failures    int    `json:"failures"`
+	LastMethod  string `json:"last_method"`
+	LastPath    string `json:"last_path"`
+	LastStatus  int    `json:"last_status"`
+	PausedUntil string `json:"paused_until"`
+}
 
 // AgentApprovalWebhookPayload is the payload of an agent.approval.* delivery.
 // It never carries the request body.
@@ -221,12 +242,13 @@ const AgentRunApprovalRequestedWebhookEvent = "agent_run.approval_requested"
 // AllowedAccountAgentWebhookEvents are the account events agent runs add.
 var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, AgentRunApprovalRequestedWebhookEvent}
 
-// AllowedAccountSandboxWebhookEvents are the sandbox lifecycle, job, action
+// AllowedAccountSandboxWebhookEvents are the sandbox lifecycle, pipeline, job, action
 // and recording events account receivers may name (ADR-20261210083328). The
 // same events reach the account's bus as source gregale.sandboxes.
 var AllowedAccountSandboxWebhookEvents = []string{
 	SandboxEventReady, SandboxEventPaused, SandboxEventResumed, SandboxEventEnded,
 	SandboxEventJobFinished, SandboxEventActionFinished, SandboxEventRecordingFinished,
+	SandboxEventPipelineFinished, SandboxEventPipelineSuperseded, SandboxEventStageRetryScheduled, SandboxEventPipelineBudgetExceeded,
 }
 
 // ReservedAppWebhookEvent reports whether typ names an event Gregale itself
@@ -240,7 +262,7 @@ func ReservedAppWebhookEvent(typ string) bool {
 	if strings.HasPrefix(typ, ReservedPlatformTenantWebhookEventPrefix) {
 		return true
 	}
-	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedAccountRunWebhookEvents, AllowedAccountSandboxWebhookEvents, DatadogWebhookEvents} {
+	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedAccountRunWebhookEvents, AllowedAccountSandboxWebhookEvents, ProductWebhookEvents, DatadogWebhookEvents} {
 		if slices.Contains(set, typ) {
 			return true
 		}

@@ -126,6 +126,7 @@ func (m *Manager) RestartLeases() ([]string, bool) { return m.alloc.leasedSinceT
 
 // AdoptRestartSurvivors adopts every proven restart survivor. It must run
 // after RecoverRestartQuarantine and before prepared networks or any RPC.
+// OpenAdoptedGuestChannels must follow once the guest receivers exist.
 func (m *Manager) AdoptRestartSurvivors(ctx context.Context) (AdoptionDryRunReport, error) {
 	adopter, ok := m.vmm.(guestAdopter)
 	if !ok || m.nativeVMM() != nil {
@@ -408,7 +409,19 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 	inst := m.adoptedInstance(lease, r.Adoption)
 	if sandbox != nil {
 		adoptedSandboxInstance(inst, *sandbox)
+		if sandbox.AgentEgressIP != "" {
+			if err := m.adoptAgentEgress(ctx, inst, sandbox.AgentEgressIP); err != nil {
+				m.alloc.unadopt(id)
+				return fmt.Errorf("restore agent egress: %w", err)
+			}
+		}
 	}
+	tunnelKept := false
+	defer func() {
+		if !tunnelKept {
+			m.releaseAdoptedAgentEgress(inst)
+		}
+	}()
 	if restoreEgress {
 		if err := m.restoreAdoptedEgress(ctx, inst); err != nil {
 			m.alloc.unadopt(id)
@@ -439,17 +452,20 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 	}
 	m.adoptDriveHandoff(ctx, adopter, lease, r)
 
-	adopted = true
+	adopted, tunnelKept = true, true
 	m.restoreAdoptedPolicy(id, inst.AppID, r.Adoption)
 	m.mu.Lock()
 	m.live[id] = inst
 	m.cidToID[GuestVsockCID(lease.Slot)] = id
 	delete(m.restartQuarantine, id)
+	m.agentEgressAdoptedLiveLocked(id)
 	m.mu.Unlock()
-	if inst.Net.IPv6 && !m.tenantIPv6Default() {
+	if inst.Net.IPv6 && (!m.tenantIPv6Default() || m.adoptedAgentEgressIPv6Revoked(ctx, inst)) {
 		// The node no longer carries tenant IPv6 (FAAS_TENANT_IPV6 off, or
 		// its uplink check failed): the host masquerade for the tenant
-		// prefix is gone, so the guest's IPv6 would leave unanswered.
+		// prefix is gone, so the guest's IPv6 would leave unanswered. A
+		// session on the agent tunnel loses it as well when this vmmd's
+		// tunnel does not carry IPv6: it would leave from the node.
 		// Revoked once live, so the journal records it.
 		m.revokeTenantIPv6(ctx, inst)
 	}
@@ -599,8 +615,50 @@ func (m *Manager) restoreAdoptedPolicy(instance, appID string, a *resourceAdopti
 	}
 }
 
-// resumeAdoptedGuest re-opens the guest's channels, undoes a quiet pause the
-// previous vmmd left behind and restarts the monitor loops.
+// OpenAdoptedGuestChannels re-binds the guest-initiated channels (workload
+// identity, runtime config, outbound relay, traces, ...) of every guest
+// AdoptRestartSurvivors adopted. A guest gets only the receivers registered
+// when its listeners are bound, and vmmd registers its receivers after
+// adoption, so vmmd calls this once they are all registered and configured,
+// before it serves. Until then the guest still sees its predecessor's sockets,
+// which refuse connections.
+//
+// A guest whose channels cannot be bound is destroyed, and its verdict in
+// verdicts becomes a refusal so the scheduler replaces it. It returns how many
+// guests were re-opened and refused.
+func (m *Manager) OpenAdoptedGuestChannels(ctx context.Context, verdicts []AdoptionVerdict) (opened, refused int, err error) {
+	adopter, ok := m.vmm.(guestAdopter)
+	if !ok {
+		return 0, 0, errors.New("adopted guest channels need the jailer VMM")
+	}
+	for i, v := range verdicts {
+		if !v.Adoptable {
+			continue
+		}
+		m.mu.Lock()
+		inst := m.live[v.Instance]
+		m.mu.Unlock()
+		if inst == nil {
+			continue // Its monitors already ended it.
+		}
+		// The channels carry the wake identity Wake bound them to, so
+		// identity-checked receivers (sidecar health) keep accepting them.
+		origin := GuestVsockStreamOrigin{AppID: inst.AppID, WakeID: inst.WakeID, NodeID: inst.NodeID}
+		if err := adopter.prepareRegisteredGuestVsockListeners(inst.Lease, origin); err != nil {
+			destroyErr := m.Destroy(context.WithoutCancel(ctx), v.Instance)
+			r := refuse(v.Instance, adoptionRefusedAdoptIncomplete, fmt.Errorf("guest channels: %w", errors.Join(err, destroyErr)).Error())
+			r.AppID, r.DevPatched, r.Sandbox = v.AppID, v.DevPatched, v.Sandbox
+			verdicts[i] = r
+			refused++
+			continue
+		}
+		opened++
+	}
+	return opened, refused, nil
+}
+
+// resumeAdoptedGuest undoes a quiet pause the previous vmmd left behind and
+// restarts the monitor loops. OpenAdoptedGuestChannels re-opens its channels.
 func (m *Manager) resumeAdoptedGuest(ctx context.Context, adopter guestAdopter, c adoptionClassifier, r resourceJournalRecord) error {
 	id := r.Lease.Instance
 	m.mu.Lock()
@@ -608,12 +666,6 @@ func (m *Manager) resumeAdoptedGuest(ctx context.Context, adopter guestAdopter, 
 	m.mu.Unlock()
 	if inst == nil {
 		return errors.New("adopted guest is no longer live")
-	}
-	// The guest's channels carry the wake identity Wake bound them to, so
-	// identity-checked receivers (sidecar health) keep accepting them.
-	origin := GuestVsockStreamOrigin{AppID: inst.AppID, WakeID: inst.WakeID, NodeID: inst.NodeID}
-	if err := adopter.prepareRegisteredGuestVsockListeners(inst.Lease, origin); err != nil {
-		return fmt.Errorf("guest channels: %w", err)
 	}
 	if inst.IsJob {
 		// A job has no probe loops. Its exit receiver comes back unless the

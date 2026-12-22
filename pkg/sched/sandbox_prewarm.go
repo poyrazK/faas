@@ -28,9 +28,12 @@ import (
 )
 
 // SandboxPrewarmShape is one shape to keep warm on every agent-pool node.
-// Base is a SandboxBases name, empty for the agent base.
+// Base is a SandboxBases name, empty for the agent base. Browser is the
+// agent base's browser shape (ADR-20261116182615 §2), which only browser
+// sessions restore.
 type SandboxPrewarmShape struct {
 	Base    string
+	Browser bool
 	RAMMB   int
 	VCPU    int
 	Network string
@@ -41,7 +44,8 @@ type SandboxPrewarmShape struct {
 const sandboxPrewarmAccount = "00000000-0000-0000-0000-000000000000"
 
 // ParseSandboxPrewarm reads FAAS_SCHEDD_SANDBOX_PREWARM: comma-separated
-// base:ram_mb:vcpu:network shapes, base "agent" for the agent base.
+// base:ram_mb:vcpu:network shapes, base "agent" for the agent base and
+// "browser" for browser sessions on it.
 func ParseSandboxPrewarm(s string) ([]SandboxPrewarmShape, error) {
 	var out []SandboxPrewarmShape
 	for _, item := range strings.Split(s, ",") {
@@ -66,11 +70,17 @@ func ParseSandboxPrewarm(s string) ([]SandboxPrewarmShape, error) {
 		default:
 			return nil, fmt.Errorf("sched: prewarm shape %q: network must be none, registries or web", item)
 		}
-		base := parts[0]
-		if base == "agent" {
-			base = ""
+		shape := SandboxPrewarmShape{Base: parts[0], RAMMB: ram, VCPU: vcpu, Network: parts[3]}
+		switch shape.Base {
+		case "agent":
+			shape.Base = ""
+		case "browser":
+			shape.Base, shape.Browser = "", true
+			if ram < api.SandboxBrowserRAMMBMin {
+				return nil, fmt.Errorf("sched: prewarm shape %q: a browser session has at least %d MB", item, api.SandboxBrowserRAMMBMin)
+			}
 		}
-		out = append(out, SandboxPrewarmShape{Base: base, RAMMB: ram, VCPU: vcpu, Network: parts[3]})
+		out = append(out, shape)
 	}
 	return out, nil
 }
@@ -79,18 +89,18 @@ func ParseSandboxPrewarm(s string) ([]SandboxPrewarmShape, error) {
 // machine a preset session of that shape boots with, under the platform
 // account.
 func (r *AgentRunner) prewarmSpec(shape SandboxPrewarmShape) (SandboxSpec, bool) {
-	baseKey, err := r.sandboxBaseKey(SandboxAdmission{Base: shape.Base})
+	baseKey, err := r.sandboxBaseKey(SandboxAdmission{Base: shape.Base, Browser: shape.Browser})
 	if err != nil {
 		return SandboxSpec{}, false
 	}
 	// The process's salt keeps two schedds' captures of one shape on one
 	// node from booting the same instance (amendment 2 §5).
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d\x00%d\x00%s", r.prewarmSalt, shape.Base, shape.RAMMB, shape.VCPU, shape.Network)))
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d\x00%d\x00%s\x00%t", r.prewarmSalt, shape.Base, shape.RAMMB, shape.VCPU, shape.Network, shape.Browser)))
 	h := fmt.Sprintf("%x", sum[:16])
 	id := h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
 	return SandboxSpec{Instance: SandboxInstanceID(id), SandboxID: id, AccountID: sandboxPrewarmAccount, Plan: api.PlanScale,
 		BaseKey: baseKey, LayerKey: r.cfg.SandboxLayerKey, VCPU: shape.VCPU, MemSizeMiB: shape.RAMMB,
-		CPUMillicores: shape.VCPU * 1000, Network: shape.Network}, true
+		CPUMillicores: shape.VCPU * 1000, Network: shape.Network, Browser: shape.Browser}, true
 }
 
 // PrewarmSandboxesOnce captures each listed shape on each active agent-pool
