@@ -591,6 +591,7 @@ class ShimTest(unittest.TestCase):
             2: {"exit_code": 0, "result": {"path": "/workspace/page.pdf", "bytes": 8}},
             3: {"exit_code": 0, "result": {"url": "https://a.test/"}, "screenshot_url": f"/v1/sandboxes/{ID}/actions/3/screenshot"},
             4: {"exit_code": 0, "result": {"url": "https://a.test/", "screenshot_too_large": True}},
+            5: {"exit_code": 0, "result": {"url": "https://a.test/", "screenshot_withheld": True}},
         }
         pdf = sbx.browser_pdf("/workspace/a.pdf", format="A4", print_background=True, margin={"top": "1cm"})
         self.assertEqual(self.fake.actions[0], {"kind": "pdf", "pdf": {"path": "/workspace/a.pdf", "format": "A4", "print_background": True, "margin": {"top": "1cm"}}})
@@ -601,6 +602,8 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(self.fake.actions[2], {"kind": "snapshot", "screenshot": True, "full_page": True})
         with self.assertRaisesRegex(SandboxException, "over 1 MiB"):
             sbx.browser_screenshot(full_page=True)
+        with self.assertRaisesRegex(SandboxException, "card details"):
+            sbx.browser_screenshot()
 
     def test_browser_act(self) -> None:
         # adr: 20261211201414 §7
