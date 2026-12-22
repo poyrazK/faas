@@ -131,11 +131,11 @@ type sharedRuntimeLayers struct {
 // rewrites manifest for an /app-only layer when the artifact qualifies.
 // archivePath reopens the artifact for the full above-base fallback.
 func (h *Handler) sharedRuntimeAppLayers(ctx context.Context, runtime, archivePath string, config oci.Config, layers []io.ReadCloser, manifest *api.AppManifest, app state.App) (sharedRuntimeLayers, error) {
-	_, baseDiffIDs, err := h.runtimeBaseDiffIDs(ctx, runtime, "")
+	_, base, err := h.runtimeBaseLayers(ctx, runtime, "")
 	if err != nil {
 		return sharedRuntimeLayers{}, err
 	}
-	return h.sharedRuntimeAppLayersAt(ctx, runtime, baseDiffIDs, archivePath, config, layers, manifest, app, sharedRuntimeSplit{})
+	return h.sharedRuntimeAppLayersAt(ctx, runtime, base, archivePath, config, layers, manifest, app, sharedRuntimeSplit{})
 }
 
 // sharedRuntimeSplit is what the deployment and its plan need from the
@@ -167,13 +167,13 @@ type sharedRuntimeSplit struct {
 }
 
 // sharedRuntimeAppLayersAt is sharedRuntimeAppLayers at the runner base
-// layers baseDiffIDs. The result follows from the artifact, baseDiffIDs,
+// layers base. The result follows from the artifact, the base DiffIDs,
 // runtime, manifest, app.StartCommand and release, so the app layer reuse
 // key names those instead of the result (ADR-20261112170911 amendment 1).
-func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, baseDiffIDs []string, archivePath string, config oci.Config, layers []io.ReadCloser, manifest *api.AppManifest, app state.App, release sharedRuntimeSplit) (sharedRuntimeLayers, error) {
+func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, base runnerBaseLayers, archivePath string, config oci.Config, layers []io.ReadCloser, manifest *api.AppManifest, app state.App, release sharedRuntimeSplit) (sharedRuntimeLayers, error) {
 	releaseKeepsToolchain := release.keepsToolchain
 	log := h.splitLog()
-	above, err := oci.LayersAboveBase(baseDiffIDs, config.DiffIDs)
+	above, err := oci.LayersAboveBase(base.DiffIDs, config.DiffIDs)
 	if err != nil {
 		return sharedRuntimeLayers{}, fmt.Errorf("runtime base %s does not match the build artifact: %w", runtime, err)
 	}
@@ -183,7 +183,7 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 	}
 	if releaseKeepsToolchain {
 		if !sharedruntime.PythonRuntime(runtime) {
-			return h.nodeToolchainLayers(ctx, archivePath, start, layers[start:], sharedruntime.NodeTraceCommands(sharedRuntimeCommand(*manifest, app), release.releaseCommand))
+			return h.nodeToolchainLayers(ctx, archivePath, base, start, layers[start:], sharedruntime.NodeTraceCommands(sharedRuntimeCommand(*manifest, app), release.releaseCommand))
 		}
 		return sharedRuntimeLayers{layers: layersAsReaders(layers[start:]), cleanup: func() {}, Reason: sharedruntime.ReasonReleasePackageManager}, nil
 	}
@@ -318,7 +318,7 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 	if reason == sharedruntime.ReasonReleasePackageManager {
 		// An npx binary is missing: keep the toolchain as a release
 		// command that calls npm does, trace included.
-		_, all, allCleanup, err := loadLocalOCIArchiveContext(ctx, archivePath)
+		_, all, allCleanup, err := loadLocalOCIArchiveWithProvenance(ctx, archivePath, nil, base)
 		if err != nil {
 			return sharedRuntimeLayers{}, fmt.Errorf("reload build artifact: %w", err)
 		}
@@ -326,11 +326,11 @@ func (h *Handler) sharedRuntimeAppLayersAt(ctx context.Context, runtime string, 
 		if start > len(all) {
 			return sharedRuntimeLayers{}, fmt.Errorf("runtime base layer boundary %d is outside artifact layer count %d", start, len(all))
 		}
-		return h.nodeToolchainLayers(ctx, archivePath, start, all[start:], sharedruntime.NodeTraceCommands(command, release.releaseCommand))
+		return h.nodeToolchainLayers(ctx, archivePath, base, start, all[start:], sharedruntime.NodeTraceCommands(command, release.releaseCommand))
 	}
 	// The filter consumed the readers; reopen the artifact and keep every
 	// layer above the runner base with the image's own start command.
-	_, all, allCleanup, err := loadLocalOCIArchiveContext(ctx, archivePath)
+	_, all, allCleanup, err := loadLocalOCIArchiveWithProvenance(ctx, archivePath, nil, base)
 	if err != nil {
 		return sharedRuntimeLayers{}, fmt.Errorf("reload build artifact: %w", err)
 	}

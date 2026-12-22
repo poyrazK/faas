@@ -214,7 +214,7 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 		if runtime == "" {
 			return cleanup, nil
 		}
-		shared, err := h.sharedRuntimeAppLayersAt(ctx, runtime, baseDiffIDs, dep.RootfsPath, config, layers, &build.Manifest, app, release)
+		shared, err := h.sharedRuntimeAppLayersAt(ctx, runtime, base, dep.RootfsPath, config, layers, &build.Manifest, app, release)
 		if err != nil {
 			cleanup()
 			prepareErr = fmt.Errorf("imaged: shared runtime app layer: %w", err)
@@ -315,16 +315,24 @@ func (h *Handler) functionBuildArtifact(ctx context.Context, runtime, archivePat
 }
 
 func (h *Handler) functionBuildArtifactForRef(ctx context.Context, runtime, archivePath, recordedRef string) ([]io.Reader, string, func(), error) {
-	config, layers, cleanup, err := loadLocalOCIArchiveContext(ctx, archivePath)
+	sourcePath, _, err := functionHandlerPaths(runtime)
+	if err != nil {
+		return nil, "", func() {}, err
+	}
+	goRuntime := runtime == RuntimeGo124 || runtime == RuntimeGo124Alpine || runtime == RuntimeBinary
+	var baseRef string
+	var base runnerBaseLayers
+	if !goRuntime {
+		// Resolved first, so the load does not decompress the base's layers.
+		if baseRef, base, err = h.runtimeBaseLayers(ctx, runtime, recordedRef); err != nil {
+			return nil, "", func() {}, err
+		}
+	}
+	config, layers, cleanup, err := loadLocalOCIArchiveWithProvenance(ctx, archivePath, nil, base)
 	if err != nil {
 		return nil, "", func() {}, fmt.Errorf("load built OCI image: %w", err)
 	}
-	sourcePath, _, err := functionHandlerPaths(runtime)
-	if err != nil {
-		cleanup()
-		return nil, "", func() {}, err
-	}
-	if runtime == RuntimeGo124 || runtime == RuntimeGo124Alpine || runtime == RuntimeBinary {
+	if goRuntime {
 		executable, err := goFunctionExecutable(runtime, config)
 		if err != nil {
 			cleanup()
@@ -341,12 +349,7 @@ func (h *Handler) functionBuildArtifactForRef(ctx context.Context, runtime, arch
 		}, nil
 	}
 
-	baseRef, baseDiffIDs, err := h.runtimeBaseDiffIDs(ctx, runtime, recordedRef)
-	if err != nil {
-		cleanup()
-		return nil, "", func() {}, err
-	}
-	above, err := oci.LayersAboveBase(baseDiffIDs, config.DiffIDs)
+	above, err := oci.LayersAboveBase(base.DiffIDs, config.DiffIDs)
 	if err != nil {
 		cleanup()
 		return nil, "", func() {}, fmt.Errorf("runtime base %q does not match builder artifact: %w", baseRef, err)
