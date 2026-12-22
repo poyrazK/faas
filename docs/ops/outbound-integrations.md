@@ -2353,3 +2353,28 @@ path.
 - **Switch.** `FAAS_OUTBOUND_AGENT_CONNECTIONS=1` on outboundd, then on apid.
   Both are off by default. To stop it, clear outboundd's first: runs lose the
   tools at once, and stored versions keep their policy.
+
+#### Customers' own sign-ins (ADR-20261027090017 amendment 1)
+
+Under the same switch, a seller registers its OAuth client at a provider and
+sends a customer a link to connect their account. Linear is the only provider
+so far. **Runs cannot use these connections yet**: a policy that names a
+`provider` is refused, and an expired token is not refreshed.
+
+1. `POST /v1/oauth-clients` stores the client. `GET /v1/oauth-clients` also
+   returns the `redirect_uri` to register with the provider.
+2. `POST /v1/tenant-connections` returns a link that works once, for 10
+   minutes. The customer sees who asks for what, then signs in.
+3. The browser returns to the seller with `connection_id` and
+   `connection_state`. The seller reads
+   `GET /v1/tenant-connections/{id}` for the outcome: a query can be forged.
+
+- **Who holds what.** apid seals the client secret and the code to outboundd
+  and cannot open either. outboundd exchanges the code and seals the tokens.
+  Without a sealing identity outboundd logs a warning and exchanges nothing.
+- **A failed sign-in** ends in `reconnect_required` with a reason:
+  `access_denied`, `provider_error`, `provider_rejected`,
+  `scopes_not_granted`, `sign_in_expired`, `exchange_uncertain` (the answer
+  was lost, so the code is not sent again) or `internal_error`.
+- **Revoking** deletes the stored tokens. It does not yet tell the provider;
+  the customer can remove the access in the provider's settings.

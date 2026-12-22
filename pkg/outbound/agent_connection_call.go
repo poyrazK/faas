@@ -96,6 +96,7 @@ func (c clientContext) Value(key any) any {
 // the gateway's own errors or do's.
 func (a *AgentConnections) session(ctx context.Context, run AgentRunIdentity, target connectionTarget,
 	do func(context.Context, *mcp.ClientSession, *connectionTransport) error) error {
+	//nolint:contextcheck // clientContext inherits ctx's deadline and cancellation; the linter does not follow a wrapper type.
 	ctx, cancel := context.WithTimeout(trace.ContextWithSpan(clientContext{ctx}, trace.SpanFromContext(ctx)), api.TenantConnectionCallTimeoutSec*time.Second)
 	defer cancel()
 	transport := &connectionTransport{base: a.handler.Client.Transport, target: target, run: run,

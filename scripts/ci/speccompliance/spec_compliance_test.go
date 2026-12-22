@@ -638,23 +638,32 @@ var routeExclude = map[string]bool{
 	"GET /v1/orgs/{organization}/browser-profiles":           true,
 	"POST /v1/orgs/{organization}/browser-profiles":          true,
 	"DELETE /v1/orgs/{organization}/browser-profiles/{name}": true,
-	"GET /v1/agents":                                         true,
-	"GET /v1/agents/{agent}":                                 true,
-	"DELETE /v1/agents/{agent}":                              true,
-	"POST /v1/agents/{agent}/versions":                       true,
-	"GET /v1/agents/{agent}/versions/{version}":              true,
-	"POST /v1/agents/{agent}/runs":                           true,
-	"GET /v1/agent-runs":                                     true,
-	"GET /v1/agent-runs/{id}":                                true,
-	"DELETE /v1/agent-runs/{id}":                             true,
-	"GET /v1/agent-runs/{id}/approvals":                      true,
-	"POST /v1/agent-runs/{id}/approvals/{approval_id}":       true,
-	"GET /v1/agent-runs/{id}/outputs":                        true,
-	"GET /v1/agent-runs/{id}/outputs/files/{name...}":        true,
-	"GET /v1/agent-tools/pipelines/{id}/events":              true, // internal app/workload Agent progress
-	"GET /v1/agent-tools/pipelines/{id}":                     true, // internal app/workload Agent continuation receipt
-	"GET /v1/agent-tools/runs/{id}":                          true,
-	"GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}":  true,
+	// Tenant connections belong to the same internal agents capability
+	// (ADR-20261027090017).
+	"GET /v1/oauth-clients":                                 true,
+	"POST /v1/oauth-clients":                                true,
+	"DELETE /v1/oauth-clients/{id}":                         true,
+	"GET /v1/tenant-connections":                            true,
+	"POST /v1/tenant-connections":                           true,
+	"GET /v1/tenant-connections/{id}":                       true,
+	"DELETE /v1/tenant-connections/{id}":                    true,
+	"GET /v1/agents":                                        true,
+	"GET /v1/agents/{agent}":                                true,
+	"DELETE /v1/agents/{agent}":                             true,
+	"POST /v1/agents/{agent}/versions":                      true,
+	"GET /v1/agents/{agent}/versions/{version}":             true,
+	"POST /v1/agents/{agent}/runs":                          true,
+	"GET /v1/agent-runs":                                    true,
+	"GET /v1/agent-runs/{id}":                               true,
+	"DELETE /v1/agent-runs/{id}":                            true,
+	"GET /v1/agent-runs/{id}/approvals":                     true,
+	"POST /v1/agent-runs/{id}/approvals/{approval_id}":      true,
+	"GET /v1/agent-runs/{id}/outputs":                       true,
+	"GET /v1/agent-runs/{id}/outputs/files/{name...}":       true,
+	"GET /v1/agent-tools/pipelines/{id}/events":             true, // internal app/workload Agent progress
+	"GET /v1/agent-tools/pipelines/{id}":                    true, // internal app/workload Agent continuation receipt
+	"GET /v1/agent-tools/runs/{id}":                         true,
+	"GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}": true,
 
 	"POST /v1/apps/{slug}/operation-schedules/{id}/cancel":                   true, // ADR-20261018161833 Operation schedules; gated by FAAS_OPERATION_SCHEDULES_ACCOUNTS until prod-tested
 	"POST /v1/platform-tenant-self/customer-operation-schedules":             true, // ADR-20261018161833 Operation schedules; gated by FAAS_OPERATION_SCHEDULES_ACCOUNTS until prod-tested

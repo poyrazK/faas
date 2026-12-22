@@ -13084,6 +13084,14 @@ var (
 	// AgentsPerAccount caps the agents an account defines.
 	AgentsPerAccount = [4]int{0, 10, 50, 200}
 
+	// OAuthClientsPerAccount caps the providers' OAuth clients an account
+	// registers for its tenants' connections (ADR-20261027090017).
+	OAuthClientsPerAccount = [4]int{0, 5, 25, 100}
+
+	// ConnectionsPerAccount caps an account's tenant connections that are
+	// not revoked.
+	ConnectionsPerAccount = [4]int{0, 100, 1_000, 10_000}
+
 	// AgentVersionsPerAgent caps the immutable versions kept per agent.
 	AgentVersionsPerAgent = [4]int{0, 50, 200, 1000}
 
@@ -14173,6 +14181,23 @@ const (
 	TenantConnectionResultMaxBytes   = 1 << 20
 	TenantConnectionResponseMaxBytes = 8 << 20
 	TenantConnectionCatalogTTLSec    = 60
+	// A tenant has TenantConnectionStartTTLSec to open a connection link and
+	// finish signing in with it.
+	TenantConnectionStartTTLSec = 600
+	// TenantConnectionReturnWaitSec is how long the browser waits for
+	// outboundd's exchange before it goes back to the seller.
+	TenantConnectionReturnWaitSec = 8
+	// One exchange with a provider, and what it may answer.
+	TenantConnectionExchangeTimeoutSec = 20
+	TenantConnectionTokenMaxBytes      = 16 << 10
+	TenantConnectionSealedMaxBytes     = 48 << 10
+	TenantConnectionPageMax            = 100
+	TenantConnectionReturnURLMaxBytes  = 2048
+	// A seller's OAuth client at a provider.
+	TenantOAuthClientIDMaxBytes     = 512
+	TenantOAuthClientSecretMaxBytes = 4096
+	TenantOAuthClientNameMaxChars   = 100
+	TenantOAuthClientOriginsMax     = 10
 	// Agent web search bounds both the provider request and the content sent to a model.
 	AgentSearchMaxResults          = 10
 	AgentSearchDefaultResults      = 5

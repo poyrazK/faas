@@ -309,6 +309,18 @@ sql:
         emit_methods_with_db_argument: true
         emit_empty_slices: true
 
+  # ADR-20261027090017 tenant connections; projection mirrors its migration-owned tables.
+  - engine: "postgresql"
+    queries: "pkg/state/tenantconnections/queries.sql"
+    schema: "pkg/state/tenantconnections/schema.sql"
+    gen:
+      go:
+        package: "sqlc"
+        out: "pkg/state/tenantconnections/sqlc"
+        sql_package: "pgx/v5"
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+
   # ADR-20261019102108 Data API usage; projection mirrors its migration-owned tables.
   - engine: "postgresql"
     queries: "pkg/state/dataapiusage/queries.sql"

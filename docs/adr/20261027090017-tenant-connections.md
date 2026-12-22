@@ -203,6 +203,8 @@ Those of §7, and:
 | `AgentPolicyConnectionsMax` | 8 per version |
 | `AgentPolicyConnectionToolsMax` | 32 per connection |
 | `TenantConnectionStartTTLSec` | 600 |
+| `TenantConnectionExchangeTimeoutSec` | 20 |
+| `TenantConnectionReturnWaitSec` | 8, how long the browser waits for the exchange |
 | `TenantConnectionCallTimeoutSec` | 60, connecting included |
 | `TenantConnectionListTimeoutSec` | 10 for reading the servers' tool lists |
 | `TenantConnectionCatalogTTLSec` | 60 for reusing a server's tool list |
@@ -214,7 +216,7 @@ Those of §7, and:
 The release is one; the pull requests are not. Everything stays behind the internal `agents` capability and `FAAS_OUTBOUND_AGENT_CONNECTIONS`, off by default.
 
 1. **Own MCP servers** (built 2026-12-22, switched off). The policy, the MCP client, modes, taint and approvals, using an integration's sealed credential.
-2. **OAuth clients and sign-in.** Tables, sealing, the connect page and callback, the exchange in outboundd. Linear first, as the least restricted.
+2. **OAuth clients and sign-in** (built 2026-12-22, switched off; not yet tried against Linear). Tables, sealing, the connect page and callback, the exchange in outboundd. Linear first, as the least restricted.
 3. **Lifecycle.** Refresh, revocation, tenant suspension and deletion, webhooks, CLI.
 4. **Providers.** GitHub, Notion, Google, then Slack, each with a live check before its preset is enabled.
 5. **Release evidence.** A journey with a fixture MCP server and a fixture OAuth provider, metal acceptance, documentation.

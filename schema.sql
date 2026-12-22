@@ -81264,6 +81264,80 @@ CREATE TABLE public.task_tool_release_intents (
 
 
 --
+-- Name: tenant_connection_attempts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_connection_attempts (
+    connection_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    link_sha256 text NOT NULL,
+    return_url text NOT NULL,
+    phase text DEFAULT 'open'::text NOT NULL,
+    state_sha256 text,
+    browser_sha256 text,
+    exchange_sealed bytea,
+    lease_id uuid,
+    lease_until timestamp with time zone,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT tenant_connection_attempts_browser_sha256_check CHECK ((browser_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT tenant_connection_attempts_check CHECK (((phase = 'authorizing'::text) <= ((state_sha256 IS NOT NULL) AND (browser_sha256 IS NOT NULL)))),
+    CONSTRAINT tenant_connection_attempts_check1 CHECK (((phase = 'exchanging'::text) = (exchange_sealed IS NOT NULL))),
+    CONSTRAINT tenant_connection_attempts_exchange_sealed_check CHECK (((octet_length(exchange_sealed) >= 1) AND (octet_length(exchange_sealed) <= 65536))),
+    CONSTRAINT tenant_connection_attempts_link_sha256_check CHECK ((link_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT tenant_connection_attempts_phase_check CHECK ((phase = ANY (ARRAY['open'::text, 'authorizing'::text, 'exchanging'::text, 'done'::text]))),
+    CONSTRAINT tenant_connection_attempts_return_url_check CHECK (((char_length(return_url) >= 1) AND (char_length(return_url) <= 2048))),
+    CONSTRAINT tenant_connection_attempts_state_sha256_check CHECK ((state_sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: TABLE tenant_connection_attempts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.tenant_connection_attempts IS 'ADR-20261027090017 amendment 1: one sign-in, from the single-use link to the exchange. exchange_sealed holds the code and PKCE verifier for outboundd until it is used.';
+
+
+--
+-- Name: tenant_connections; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_connections (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    platform_tenant_id uuid NOT NULL,
+    oauth_client_id uuid NOT NULL,
+    provider text NOT NULL,
+    scopes text[] NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    tokens_sealed bytea,
+    generation bigint DEFAULT 0 NOT NULL,
+    expires_at timestamp with time zone,
+    lease_id uuid,
+    lease_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    connected_at timestamp with time zone,
+    CONSTRAINT tenant_connections_check CHECK (((state = ANY (ARRAY['active'::text, 'refreshing'::text])) = (tokens_sealed IS NOT NULL))),
+    CONSTRAINT tenant_connections_check1 CHECK (((state = 'refreshing'::text) = ((lease_id IS NOT NULL) AND (lease_until IS NOT NULL)))),
+    CONSTRAINT tenant_connections_check2 CHECK (((state <> ALL (ARRAY['active'::text, 'refreshing'::text])) OR (connected_at IS NOT NULL))),
+    CONSTRAINT tenant_connections_generation_check CHECK ((generation >= 0)),
+    CONSTRAINT tenant_connections_provider_check CHECK ((provider ~ '^[a-z][a-z0-9_]{1,31}$'::text)),
+    CONSTRAINT tenant_connections_reason_check CHECK ((char_length(reason) <= 64)),
+    CONSTRAINT tenant_connections_scopes_check CHECK (((cardinality(scopes) >= 1) AND (cardinality(scopes) <= 50))),
+    CONSTRAINT tenant_connections_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'active'::text, 'refreshing'::text, 'reconnect_required'::text, 'revoked'::text]))),
+    CONSTRAINT tenant_connections_tokens_sealed_check CHECK (((octet_length(tokens_sealed) >= 1) AND (octet_length(tokens_sealed) <= 65536)))
+);
+
+
+--
+-- Name: TABLE tenant_connections; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.tenant_connections IS 'ADR-20261027090017: one platform tenant''s OAuth grant at a provider. Tokens are sealed for outboundd and leave no other way.';
+
+
+--
 -- Name: tenant_hostnames; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -81279,6 +81353,36 @@ CREATE TABLE public.tenant_hostnames (
     platform_tenant_managed boolean DEFAULT false NOT NULL,
     CONSTRAINT tenant_hostnames_hostname_len_chk CHECK (((hostname OPERATOR(public.<>) ''::public.citext) AND (length((hostname)::text) <= 253)))
 );
+
+
+--
+-- Name: tenant_oauth_clients; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_oauth_clients (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    platform_tenant_id uuid,
+    provider text NOT NULL,
+    display_name text NOT NULL,
+    client_id text NOT NULL,
+    client_secret_sealed bytea,
+    return_origins text[] NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tenant_oauth_clients_client_id_check CHECK (((char_length(client_id) >= 1) AND (char_length(client_id) <= 512))),
+    CONSTRAINT tenant_oauth_clients_client_secret_sealed_check CHECK (((octet_length(client_secret_sealed) >= 1) AND (octet_length(client_secret_sealed) <= 16384))),
+    CONSTRAINT tenant_oauth_clients_display_name_check CHECK (((char_length(display_name) >= 1) AND (char_length(display_name) <= 100))),
+    CONSTRAINT tenant_oauth_clients_provider_check CHECK ((provider ~ '^[a-z][a-z0-9_]{1,31}$'::text)),
+    CONSTRAINT tenant_oauth_clients_return_origins_check CHECK (((cardinality(return_origins) >= 1) AND (cardinality(return_origins) <= 10)))
+);
+
+
+--
+-- Name: TABLE tenant_oauth_clients; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.tenant_oauth_clients IS 'ADR-20261027090017: a seller''s OAuth client for a provider, for all its tenants or for one. The secret is sealed for outboundd.';
 
 
 --
@@ -101346,11 +101450,51 @@ ALTER TABLE ONLY public.task_tool_release_intents
 
 
 --
+-- Name: tenant_connection_attempts tenant_connection_attempts_link_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_attempts
+    ADD CONSTRAINT tenant_connection_attempts_link_sha256_key UNIQUE (link_sha256);
+
+
+--
+-- Name: tenant_connection_attempts tenant_connection_attempts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_attempts
+    ADD CONSTRAINT tenant_connection_attempts_pkey PRIMARY KEY (connection_id);
+
+
+--
+-- Name: tenant_connection_attempts tenant_connection_attempts_state_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_attempts
+    ADD CONSTRAINT tenant_connection_attempts_state_sha256_key UNIQUE (state_sha256);
+
+
+--
+-- Name: tenant_connections tenant_connections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connections
+    ADD CONSTRAINT tenant_connections_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: tenant_hostnames tenant_hostnames_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.tenant_hostnames
     ADD CONSTRAINT tenant_hostnames_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: tenant_oauth_clients tenant_oauth_clients_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_oauth_clients
+    ADD CONSTRAINT tenant_oauth_clients_pkey PRIMARY KEY (id);
 
 
 --
@@ -116990,6 +117134,34 @@ CREATE INDEX synthetic_check_runs_started_idx ON public.synthetic_check_runs USI
 
 
 --
+-- Name: tenant_connection_attempts_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_connection_attempts_expiry_idx ON public.tenant_connection_attempts USING btree (expires_at) WHERE (phase <> 'done'::text);
+
+
+--
+-- Name: tenant_connections_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_connections_account_idx ON public.tenant_connections USING btree (account_id, id);
+
+
+--
+-- Name: tenant_connections_client_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_connections_client_idx ON public.tenant_connections USING btree (oauth_client_id);
+
+
+--
+-- Name: tenant_connections_live_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX tenant_connections_live_idx ON public.tenant_connections USING btree (platform_tenant_id, provider) WHERE (state = ANY (ARRAY['active'::text, 'refreshing'::text]));
+
+
+--
 -- Name: tenant_hostnames_hostname_uniq; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -117029,6 +117201,20 @@ CREATE INDEX tenant_hostnames_surface_idx ON public.tenant_hostnames USING btree
 --
 
 CREATE INDEX tenant_hostnames_verified_idx ON public.tenant_hostnames USING btree (surface_id) WHERE (verified_at IS NOT NULL);
+
+
+--
+-- Name: tenant_oauth_clients_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX tenant_oauth_clients_account_idx ON public.tenant_oauth_clients USING btree (account_id, provider) WHERE (platform_tenant_id IS NULL);
+
+
+--
+-- Name: tenant_oauth_clients_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX tenant_oauth_clients_tenant_idx ON public.tenant_oauth_clients USING btree (account_id, provider, platform_tenant_id) WHERE (platform_tenant_id IS NOT NULL);
 
 
 --
@@ -148987,11 +149173,67 @@ ALTER TABLE ONLY public.task_tool_release_intents
 
 
 --
+-- Name: tenant_connection_attempts tenant_connection_attempts_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_attempts
+    ADD CONSTRAINT tenant_connection_attempts_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_connection_attempts tenant_connection_attempts_connection_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_attempts
+    ADD CONSTRAINT tenant_connection_attempts_connection_id_fkey FOREIGN KEY (connection_id) REFERENCES public.tenant_connections(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_connections tenant_connections_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connections
+    ADD CONSTRAINT tenant_connections_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_connections tenant_connections_oauth_client_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connections
+    ADD CONSTRAINT tenant_connections_oauth_client_id_fkey FOREIGN KEY (oauth_client_id) REFERENCES public.tenant_oauth_clients(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_connections tenant_connections_platform_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connections
+    ADD CONSTRAINT tenant_connections_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: tenant_hostnames tenant_hostnames_surface_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.tenant_hostnames
     ADD CONSTRAINT tenant_hostnames_surface_id_fkey FOREIGN KEY (surface_id) REFERENCES public.tenant_surfaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_oauth_clients tenant_oauth_clients_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_oauth_clients
+    ADD CONSTRAINT tenant_oauth_clients_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_oauth_clients tenant_oauth_clients_platform_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_oauth_clients
+    ADD CONSTRAINT tenant_oauth_clients_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
 
 
 --

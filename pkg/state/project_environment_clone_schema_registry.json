@@ -164,6 +164,61 @@
     "kind": "operational"
   },
   {
+    "table": "tenant_connection_attempts",
+    "columns": [
+      "account_id",
+      "browser_sha256",
+      "connection_id",
+      "exchange_sealed",
+      "expires_at",
+      "lease_id",
+      "lease_until",
+      "link_sha256",
+      "phase",
+      "return_url",
+      "state_sha256"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "tenant_connections",
+    "columns": [
+      "account_id",
+      "connected_at",
+      "created_at",
+      "expires_at",
+      "generation",
+      "id",
+      "lease_id",
+      "lease_until",
+      "oauth_client_id",
+      "platform_tenant_id",
+      "provider",
+      "reason",
+      "scopes",
+      "state",
+      "tokens_sealed",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "tenant_oauth_clients",
+    "columns": [
+      "account_id",
+      "client_id",
+      "client_secret_sealed",
+      "created_at",
+      "display_name",
+      "id",
+      "platform_tenant_id",
+      "provider",
+      "return_origins",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "unclaimed_accounts",
     "columns": [
       "account_id",
