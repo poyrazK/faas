@@ -25,10 +25,13 @@ faas_sandbox_network_update: true
 # adds its addresses (docs/runbooks/SandboxSessionsSwitchOn.md). Dedicated
 # addresses (FAAS_SANDBOX_DEDICATED_EGRESS) stay off and are not rendered.
 faas_sandbox_static_egress: true
-# ADR-20261209094558: reusable checkpoints and named volumes. Off until the
-# switch-on runbook (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md).
-faas_sandbox_checkpoints: false
-faas_sandbox_named_volumes: false
+# ADR-20261209094558: reusable checkpoints and named volumes. Owner OK
+# 2026-12-22 (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md); on by hand
+# on bhs-1 since then (zzz-sandbox-checkpoints-volumes.conf, which a converge
+# that renders these makes redundant). Each account still needs its
+# sandbox_checkpoints / sandbox_named_volumes flag (amendment 2).
+faas_sandbox_checkpoints: true
+faas_sandbox_named_volumes: true
 # ADR-20261218142233: sessions published as versioned tools other agents
 # call. apid renders the switch only with checkpoints on, which tools are
 # made of. Off until the switch-on runbook
