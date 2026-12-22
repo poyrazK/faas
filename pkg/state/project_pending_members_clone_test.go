@@ -187,6 +187,7 @@ func pendingMembersCloned(t *testing.T, s contractTestStore, f pendingCloneFixtu
 			resources = append(resources, state.ProjectEnvironmentCloneResource{Kind: kind, Name: view.WorkloadSlug, SourceID: view.AppID, TargetID: view.AppID, SourceVersion: view.SourceValuesHash, Status: "ready"})
 		}
 	}
+	resources = append(resources, state.ProjectEnvironmentCloneResource{Kind: "project_config", Name: "production", SourceVersion: views[0].SourceProjectConfigHash, Status: "ready"})
 	advance(state.CloneOperationCopying, resources)
 	if _, _, err := s.CloneProjectEnvironment(ctx, state.ProjectEnvironmentClone{AccountID: a.ID, ProjectID: p.ID, SourceSlug: "production", TargetSlug: "stage", CloneOperationID: op.ID,
 		CloneOperationRevision: op.Revision, ExpectedSourceValueScopes: values.ValueScopes, ExpectedSourceValuesHash: values.Hash}, api.MustLimitsFor(a.Plan)); err != nil {
