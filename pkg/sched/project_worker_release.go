@@ -7,6 +7,15 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+func releaseIncludesApp(release state.ProjectReleaseSet, appID string) bool {
+	for _, member := range release.Members {
+		if member.AppID == appID {
+			return true
+		}
+	}
+	return false
+}
+
 // A live zero-traffic prime is qualification capacity, not a serving worker.
 // Use the same graph that synthetic queue delivery resolves. No graph permits
 // only the legacy weighted target; an incomplete graph never falls back.
@@ -27,6 +36,19 @@ func (e *Engine) projectWorkerTargets(ctx context.Context, app state.App, deploy
 	targets = map[string]struct{}{}
 	for scope, candidates := range byScope {
 		graph, err := reader.ActiveProjectReleaseSet(ctx, app.AccountID, app.ProjectID, scope)
+		if err == nil && scope == "production" && !releaseIncludesApp(graph, app.ID) {
+			// A pending project member serves its own weighted deployment
+			// (ADR-20261219113705 amendment 4).
+			if outside, ok := e.store.(state.ProjectReleaseOutsideReader); ok {
+				pending, readErr := outside.AppOutsideProductionRelease(ctx, app.ID)
+				if readErr != nil {
+					return nil, nil, readErr
+				}
+				if pending {
+					err = state.ErrNotFound
+				}
+			}
+		}
 		if errors.Is(err, state.ErrNotFound) {
 			weighted := []state.Deployment{}
 			for _, dep := range candidates {

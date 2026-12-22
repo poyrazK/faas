@@ -319,9 +319,14 @@ func (r pgRouter) environmentDeployment(ctx context.Context, app state.App, envi
 				}
 				return deployment, true, nil
 			}
-			return state.Deployment{}, false, nil
-		}
-		if !errors.Is(err, state.ErrNotFound) {
+			if environment.Slug != "production" {
+				return state.Deployment{}, false, nil
+			}
+			outside, err := appOutsideProductionRelease(ctx, r.store, app.ID)
+			if err != nil || !outside {
+				return state.Deployment{}, false, err
+			}
+		} else if !errors.Is(err, state.ErrNotFound) {
 			return state.Deployment{}, false, err
 		}
 	}

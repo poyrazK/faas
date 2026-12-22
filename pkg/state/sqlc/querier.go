@@ -343,6 +343,13 @@ type Querier interface {
 	AppManagedPostgresBindingInventory(ctx context.Context, db DBTX, arg AppManagedPostgresBindingInventoryParams) ([]AppManagedPostgresBindingInventoryRow, error)
 	AppObjectStorageBindingInventory(ctx context.Context, db DBTX, arg AppObjectStorageBindingInventoryParams) ([]AppObjectStorageBindingInventoryRow, error)
 	AppOpenMonitorIncident(ctx context.Context, db DBTX, arg AppOpenMonitorIncidentParams) (AppOpenMonitorIncidentRow, error)
+	// Public release selectors retain their configured access window. Private
+	// execution retention is resolved only through an owned operation/workload.
+	// True for an app added to its project as a pending member while the project's
+	// active production release, if any, does not include it: it has not joined
+	// yet, or a rollback restored a release from before it joined. It serves its
+	// own weighted deployment (ADR-20261219113705 amendment 4).
+	AppOutsideProductionRelease(ctx context.Context, db DBTX, appID pgtype.UUID) (bool, error)
 	// ADR-20261102123523: the environment keys a PR preview of this app gets from
 	// its own preview databases, mirroring previewdb.Manager.Prepare: the app's
 	// bindings in the scopes production serves on personally owned databases
@@ -10007,8 +10014,10 @@ type Querier interface {
 	ResolveExclusiveWebhookEffectTarget(ctx context.Context, db DBTX, arg ResolveExclusiveWebhookEffectTargetParams) (string, error)
 	ResolveManagedPostgresRecoveryAlerts(ctx context.Context, db DBTX, arg ResolveManagedPostgresRecoveryAlertsParams) error
 	ResolveObsoleteManagedPostgresScheduledAlerts(ctx context.Context, db DBTX, arg ResolveObsoleteManagedPostgresScheduledAlertsParams) error
-	// Public release selectors retain their configured access window. Private
-	// execution retention is resolved only through an owned operation/workload.
+	// A project app added as a pending member that a production release does not
+	// include resolves to no release: it serves its own weighted deployment
+	// (ADR-20261219113705 amendment 4). ReadPublicRoutingRelease and
+	// ReadPublicRoutingViewReleases apply the same rule.
 	ResolvePublicProjectRelease(ctx context.Context, db DBTX, arg ResolvePublicProjectReleaseParams) (ResolvePublicProjectReleaseRow, error)
 	// An app's complete detector pass reconfirms every regression it still sees
 	// (UpsertRegressionObservation stamps last_detected_at = now()); whatever of
