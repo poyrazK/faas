@@ -6,6 +6,7 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -25,26 +26,15 @@ func (a *Agentd) creditStore() creditStore {
 }
 
 // deadlineCredit is the credit a run may earn and the guest timeout that
-// leaves room for it: the version must hold a tool in approve mode, and
-// the guest's ceiling bounds the credit. A run with none keeps its timeout.
+// leaves room for it: the version must have a call that can wait for
+// approval, by its tool's mode or by taint, and the guest's ceiling bounds
+// the credit. A run with none keeps its timeout.
 func deadlineCredit(claim agentstore.Claim) (creditMaxSec, guestTimeoutSec int) {
-	if !holdsApproval(claim.CapabilityPolicy) {
+	if !agenttools.HoldsApprovals(claim.CapabilityPolicy) {
 		return 0, claim.TimeoutSec
 	}
 	creditMaxSec = max(min(api.AgentRunApprovalCreditMaxSec, agentrunproto.MaxTimeoutSec-claim.TimeoutSec), 0)
 	return creditMaxSec, claim.TimeoutSec + creditMaxSec
-}
-
-func holdsApproval(policy *api.AgentCapabilityPolicy) bool {
-	if policy == nil {
-		return false
-	}
-	for _, t := range policy.Tools {
-		if t.Mode == api.AgentCapabilityApprove {
-			return true
-		}
-	}
-	return false
 }
 
 // markRunning records the fence, with the run's credit cap when it has one.

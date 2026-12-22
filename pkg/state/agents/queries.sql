@@ -87,12 +87,13 @@ SELECT count(*)::integer FROM agent_runs WHERE account_id=sqlc.arg(account_id)::
 -- name: InsertAgentRun :one
 INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedupe_key,prompt,inputs,ram_mb,timeout_sec,
   checkout_repository,checkout_commit,checkout_installation_id,github_repository,github_number,github_installation_id,
-  workflow_run_id,workflow_step,workflow_event)
+  workflow_run_id,workflow_step,workflow_event,input_untrusted)
  VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(agent_id)::text::uuid,sqlc.arg(agent_version)::integer,sqlc.narg(tenant_id)::text::uuid,
   sqlc.arg(trigger)::text,sqlc.narg(dedupe_key)::text,sqlc.narg(prompt)::text,sqlc.arg(inputs)::jsonb,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.narg(checkout_repository)::text,sqlc.narg(checkout_commit)::text,sqlc.narg(checkout_installation_id)::bigint,
   sqlc.narg(github_repository)::text,sqlc.narg(github_number)::bigint,sqlc.narg(github_installation_id)::bigint,
-  sqlc.narg(workflow_run_id)::text::uuid,sqlc.narg(workflow_step)::text,sqlc.narg(workflow_event)::text)
+  sqlc.narg(workflow_run_id)::text::uuid,sqlc.narg(workflow_step)::text,sqlc.narg(workflow_event)::text,
+  sqlc.arg(input_untrusted)::boolean)
  RETURNING id::text AS id;
 
 -- name: ResolveGitHubInstallation :one
@@ -1976,6 +1977,14 @@ SELECT v.capability_policy
  AND r.agent_version=sqlc.arg(agent_version)::integer AND coalesce(r.tenant_id::text, '')=sqlc.arg(tenant_id)::text
  AND r.state='running' AND r.lease_expires_at > clock_timestamp() AND r.cancel_requested_at IS NULL;
 
+-- name: RunTainted :one
+-- Whether the run has read content an outsider may have written
+-- (ADR-20261027090016 amendment 5): the rule outboundd applies to each
+-- gateway call, read again by apid before it admits one.
+SELECT (r.input_untrusted OR r.github_repository IS NOT NULL OR s.taint_source IS NOT NULL)::boolean AS tainted
+  FROM agent_runs r LEFT JOIN agent_run_capability_summaries s ON s.run_id=r.id
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;
+
 -- name: RunSandboxTaskCallByCall :one
 -- The task a run's gateway call admitted, if it admitted one.
 SELECT sandbox_id::text AS sandbox_id FROM agent_run_sandbox_task_calls
@@ -2396,7 +2405,7 @@ SELECT d.domain, d.refused, d.first_seen
 
 -- name: ListAgentRunApprovals :many
 -- ADR-20261027090016 amendment 2: a run's approvals with their decisions, oldest first.
-SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.created_at, a.expires_at,
+SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.created_at, a.expires_at,
   coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
   (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
  FROM agent_run_approvals a JOIN agent_runs r ON r.id=a.run_id AND r.account_id=a.account_id
@@ -2405,7 +2414,7 @@ SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a
  ORDER BY a.created_at, a.id LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: GetAgentRunApproval :one
-SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.created_at, a.expires_at,
+SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.created_at, a.expires_at,
   coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
   (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
  FROM agent_run_approvals a JOIN agent_runs r ON r.id=a.run_id AND r.account_id=a.account_id

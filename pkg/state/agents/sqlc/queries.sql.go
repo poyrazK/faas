@@ -5907,7 +5907,7 @@ func (q *Queries) GetAgentRun(ctx context.Context, db DBTX, arg GetAgentRunParam
 }
 
 const getAgentRunApproval = `-- name: GetAgentRunApproval :one
-SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.created_at, a.expires_at,
+SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.created_at, a.expires_at,
   coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
   (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
  FROM agent_run_approvals a JOIN agent_runs r ON r.id=a.run_id AND r.account_id=a.account_id
@@ -5927,6 +5927,7 @@ type GetAgentRunApprovalRow struct {
 	Tool             string
 	ArgumentsSha256  string
 	ArgumentsSummary string
+	Reason           string
 	CreatedAt        pgtype.Timestamptz
 	ExpiresAt        pgtype.Timestamptz
 	Decision         string
@@ -5944,6 +5945,7 @@ func (q *Queries) GetAgentRunApproval(ctx context.Context, db DBTX, arg GetAgent
 		&i.Tool,
 		&i.ArgumentsSha256,
 		&i.ArgumentsSummary,
+		&i.Reason,
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.Decision,
@@ -8126,12 +8128,13 @@ func (q *Queries) InsertAgentPlatformSubscription(ctx context.Context, db DBTX, 
 const insertAgentRun = `-- name: InsertAgentRun :one
 INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedupe_key,prompt,inputs,ram_mb,timeout_sec,
   checkout_repository,checkout_commit,checkout_installation_id,github_repository,github_number,github_installation_id,
-  workflow_run_id,workflow_step,workflow_event)
+  workflow_run_id,workflow_step,workflow_event,input_untrusted)
  VALUES ($1::text::uuid,$2::text::uuid,$3::integer,$4::text::uuid,
   $5::text,$6::text,$7::text,$8::jsonb,$9::integer,$10::integer,
   $11::text,$12::text,$13::bigint,
   $14::text,$15::bigint,$16::bigint,
-  $17::text::uuid,$18::text,$19::text)
+  $17::text::uuid,$18::text,$19::text,
+  $20::boolean)
  RETURNING id::text AS id
 `
 
@@ -8155,6 +8158,7 @@ type InsertAgentRunParams struct {
 	WorkflowRunID          pgtype.Text
 	WorkflowStep           pgtype.Text
 	WorkflowEvent          pgtype.Text
+	InputUntrusted         bool
 }
 
 func (q *Queries) InsertAgentRun(ctx context.Context, db DBTX, arg InsertAgentRunParams) (string, error) {
@@ -8178,6 +8182,7 @@ func (q *Queries) InsertAgentRun(ctx context.Context, db DBTX, arg InsertAgentRu
 		arg.WorkflowRunID,
 		arg.WorkflowStep,
 		arg.WorkflowEvent,
+		arg.InputUntrusted,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -10017,7 +10022,7 @@ func (q *Queries) ListAgentRunApprovalWaits(ctx context.Context, db DBTX, arg Li
 }
 
 const listAgentRunApprovals = `-- name: ListAgentRunApprovals :many
-SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.created_at, a.expires_at,
+SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.created_at, a.expires_at,
   coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
   (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
  FROM agent_run_approvals a JOIN agent_runs r ON r.id=a.run_id AND r.account_id=a.account_id
@@ -10038,6 +10043,7 @@ type ListAgentRunApprovalsRow struct {
 	Tool             string
 	ArgumentsSha256  string
 	ArgumentsSummary string
+	Reason           string
 	CreatedAt        pgtype.Timestamptz
 	ExpiresAt        pgtype.Timestamptz
 	Decision         string
@@ -10062,6 +10068,7 @@ func (q *Queries) ListAgentRunApprovals(ctx context.Context, db DBTX, arg ListAg
 			&i.Tool,
 			&i.ArgumentsSha256,
 			&i.ArgumentsSummary,
+			&i.Reason,
 			&i.CreatedAt,
 			&i.ExpiresAt,
 			&i.Decision,
@@ -16998,6 +17005,27 @@ func (q *Queries) RunSandboxTaskCallByCall(ctx context.Context, db DBTX, arg Run
 	var sandbox_id string
 	err := row.Scan(&sandbox_id)
 	return sandbox_id, err
+}
+
+const runTainted = `-- name: RunTainted :one
+SELECT (r.input_untrusted OR r.github_repository IS NOT NULL OR s.taint_source IS NOT NULL)::boolean AS tainted
+  FROM agent_runs r LEFT JOIN agent_run_capability_summaries s ON s.run_id=r.id
+ WHERE r.id=$1::text::uuid AND r.account_id=$2::text::uuid
+`
+
+type RunTaintedParams struct {
+	RunID     string
+	AccountID string
+}
+
+// Whether the run has read content an outsider may have written
+// (ADR-20261027090016 amendment 5): the rule outboundd applies to each
+// gateway call, read again by apid before it admits one.
+func (q *Queries) RunTainted(ctx context.Context, db DBTX, arg RunTaintedParams) (bool, error) {
+	row := db.QueryRow(ctx, runTainted, arg.RunID, arg.AccountID)
+	var tainted bool
+	err := row.Scan(&tainted)
+	return tainted, err
 }
 
 const runToolCallApproved = `-- name: RunToolCallApproved :one
