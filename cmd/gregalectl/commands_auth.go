@@ -316,6 +316,10 @@ func (c *operatorHTTPClient) doJSON(ctx context.Context, method, path string, in
 	return c.doJSONWithHeaders(ctx, method, path, input, output, idempotent, extraCookies, nil)
 }
 
+// operatorResponseMaxBytes bounds one apid reply. GET /v1/admin/flags, which
+// every flags change reads first, passed 1 MiB in December 2026.
+const operatorResponseMaxBytes = 16 << 20
+
 func (c *operatorHTTPClient) doJSONWithHeaders(ctx context.Context, method, path string, input, output any, idempotent bool, extraCookies []*http.Cookie, extraHeaders http.Header) error {
 	var body io.Reader
 	if input != nil {
@@ -361,9 +365,12 @@ func (c *operatorHTTPClient) doJSONWithHeaders(ctx context.Context, method, path
 			c.session.ExpiresAt = cookie.Expires.UTC()
 		}
 	}
-	payload, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, operatorResponseMaxBytes+1))
 	if err != nil {
 		return err
+	}
+	if len(payload) > operatorResponseMaxBytes {
+		return fmt.Errorf("apid response is larger than %d MiB", operatorResponseMaxBytes>>20)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var problem api.Problem
