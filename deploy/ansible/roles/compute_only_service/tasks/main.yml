@@ -257,19 +257,21 @@
 
 # schedd grants peers whenever it has FAAS_SCHEDD_SECRETD_TARGET, which
 # delivery (3g) and internal tokens (3k) need too, so they need grants on;
-# so does a vmmd that opens through secretd (peers need the owner's grant).
+# so does a vmmd that opens app secrets or request header values through
+# secretd: an instance placed off its app's owner node needs the owner's
+# grant, or every request that carries such a value answers 503.
 - name: compute_only_service — require peer grants for schedd's secretd features (ADR-20261110210000)
   ansible.builtin.assert:
     that:
       - faas_schedd_secretd_grants | default(false) | bool
     fail_msg: >-
-      faas_schedd_secretd_delivery, faas_schedd_secretd_internal_svc and
-      faas_vmmd_secretd_open need faas_schedd_secretd_grants: true (a
+      faas_schedd_secretd_delivery, faas_schedd_secretd_internal_svc,
+      faas_vmmd_secretd_open and faas_vmmd_edge_header_secrets need faas_schedd_secretd_grants: true (a
       manifest sets secretd.peer_grants): schedd's secretd target also
       grants peers.
   when:
     - (faas_box_role | default('single-box')) == 'compute-only'
-    - (faas_schedd_secretd_delivery | default(false) | bool) or (faas_schedd_secretd_internal_svc | default(false) | bool) or (faas_vmmd_secretd_open | default(false) | bool)
+    - (faas_schedd_secretd_delivery | default(false) | bool) or (faas_schedd_secretd_internal_svc | default(false) | bool) or (faas_vmmd_secretd_open | default(false) | bool) or (faas_vmmd_edge_header_secrets | default(false) | bool)
 
 - name: compute_only_service — install schedd's secretd drop-in (ADR-20261110210000)
   notify: restart faas-schedd

@@ -35,7 +35,7 @@ func agentPins(ctx context.Context, tx pgx.Tx, account, app string, c RolloutCon
 		Task: c.TaskType, Success: c.Success}
 	err := tx.QueryRow(ctx, `SELECT d.build_id::text,d.commit_sha FROM deployments d JOIN apps x ON x.id=d.app_id
  JOIN builds b ON b.id=d.build_id AND b.deployment_id=d.id AND b.status='succeeded'
- WHERE d.id=$1 AND d.app_id=$2 AND x.account_id=$3 AND d.status='live' AND d.scope='prod'
+ WHERE d.id=$1 AND d.app_id=$2 AND x.account_id=$3 AND d.status='live' AND d.scope IN ('','default','production') AND coalesce(x.preview_of_slug,'')=''
  AND d.build_id IS NOT NULL AND d.commit_sha ~ '^([a-f0-9]{40}|[a-f0-9]{64})$'`, c.Deployment, app, account).Scan(&p.Build, &p.Commit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, agentcheck.ErrBuild

@@ -6391,7 +6391,7 @@ var cliCommands = []cliCommand{
 			}, Examples: []string{"gregale sandbox session list --paused"}},
 			{Name: subGet, Short: "Show one session", Positionals: []string{"<id>"}},
 			{Name: "usage", Short: "Show a session's measured running, paused and memory use and cost", Positionals: []string{"<id>"},
-				Notes:    []string{"The cost is an estimate at the GB-hour overage rate: sandbox sessions are not billed yet. Paused and frozen time cost nothing. The figures lag the session by up to a minute and add up across pauses and resumes."},
+				Notes:    []string{"Running time draws on your plan's included GB-hours first, then costs the GB-hour overage rate. Paused and frozen time cost nothing. The figures lag the session by up to a minute and add up across pauses and resumes."},
 				Examples: []string{"gregale sandbox session usage $SANDBOX_ID --json"}},
 			{Name: "stats", Short: "Show session resource usage or the status and usage of one background command", Positionals: []string{"<id>", "[handle]"},
 				Flags: []cliFlag{

@@ -12,7 +12,8 @@ faas_imaged_signd_tls_issuer_host: "{{ groups['control_plane'] | default([]) | f
 # secrets through secretd before placing an instance there (a failed grant
 # is logged; each waits up to 3 s). Off, imaged still uses the node's client
 # leaf for verification secrets. Delivery (3g), internal tokens (3k) and
-# faas_vmmd_secretd_open need it on. gregalectl manifest ansible renders it
+# faas_vmmd_secretd_open and faas_vmmd_edge_header_secrets need it on.
+# group_vars/compute_nodes/schedd_secretd_grants.yml turns it on. gregalectl manifest ansible renders it
 # from secretd.peer_grants.
 faas_schedd_secretd_grants: false
 
