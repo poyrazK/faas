@@ -100,7 +100,7 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 	if !acct.Active() {
 		return ResolvedAppTaskRuntime{}, ErrAppTaskAccountInactive
 	}
-	if e.ownerNodeID != "" && app.NodeID != "" && app.NodeID != e.ownerNodeID {
+	if !e.ownsAppDecision(app) {
 		return ResolvedAppTaskRuntime{}, withAppTaskStage("placement", ErrAppTaskNotOwner)
 	}
 	limits := api.MustLimitsFor(acct.Plan)
