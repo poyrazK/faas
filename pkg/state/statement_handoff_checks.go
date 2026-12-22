@@ -135,6 +135,24 @@ func statementHandoffBlocked(ctx context.Context, q rowQuerier, accountID, sourc
 		if !exists {
 			return false, ErrNotFound
 		}
+	case StatementSourceSandboxTool:
+		// A statement is handed off to one invoice only; one handed off to
+		// an invoice no export of it made blocks the export.
+		var exists bool
+		err := q.QueryRow(ctx, `select exists (select 1 from sandbox_tool_statements
+			where id = $1::uuid and account_id = $2::uuid),
+			exists (select 1 from sandbox_tool_statements st
+			where st.id = $1::uuid and st.account_id = $2::uuid and st.handoff_invoice_id is not null
+			  and not exists (select 1 from usage_statement_invoice_exports e
+			  where e.statement_id = st.id and e.account_id = st.account_id
+			    and e.source_kind = 'sandbox_tool' and e.provider_invoice_id = st.handoff_invoice_id))`,
+			statementID, accountID).Scan(&exists, &blocked)
+		if err != nil {
+			return false, fmt.Errorf("load sandbox tool statement: %w", err)
+		}
+		if !exists {
+			return false, ErrNotFound
+		}
 	default:
 		return false, ErrNotFound
 	}
@@ -159,6 +177,8 @@ func (m *MemStore) StatementHandoffBlocked(_ context.Context, accountID, sourceK
 		return m.tenantHandoffOverlapLocked(statement), nil
 	case StatementSourceProductControl:
 		return m.productStatementHandoffBlockedLocked(accountID, statementID)
+	case StatementSourceSandboxTool:
+		return false, nil
 	}
 	return false, ErrNotFound
 }

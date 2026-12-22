@@ -128,7 +128,10 @@ type SandboxClaim struct {
 	// CheckpointID: the session starts from a checkpoint
 	// (ADR-20261209094558 §1.4); it restores as a fork does.
 	CheckpointID string
-	LeaseToken   string
+	// DiskOnly: the session boots its checkpoint's captured disk without
+	// the memory (ADR-20261218142233 §5).
+	DiskOnly   bool
+	LeaseToken string
 	// CreatedAt is when apid admitted the session: the start of its
 	// sandbox_session_start_seconds queue stage (ADR-20261128180407).
 	CreatedAt time.Time
@@ -306,7 +309,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 	}
 	return SandboxClaim{EgressProxyID: row.EgressProxyID, EgressProxySealed: row.EgressProxySealed, StaticEgress: row.StaticEgress,
 		CredentialsSealed: row.CredentialsSealed, CredentialsSet: row.CredentialsSet, ForkOf: forkOf,
-		CheckpointID: row.CheckpointID, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
+		CheckpointID: row.CheckpointID, DiskOnly: row.CheckpointDiskOnly, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
 		VolumeGB: int(row.VolumeGb), VolumeBackupID: volumeBackup, VolumeNodeID: row.VolumeNodeID,
 		VolumeStoredBackupID: row.VolumeStoredBackupID, ID: row.ID, AccountID: row.AccountID, Plan: row.Plan, RAMMB: int(row.RamMb), Network: row.NetworkMode,
 		WorkspaceKey: row.WorkspaceKey, WorkspaceMissing: row.WorkspaceMissing, ImageKey: row.ImageKey,
