@@ -278,6 +278,12 @@ rollback, and clone and branch capture all follow this rule. An app with no
 pending row that is missing from the active release is still a conflict. A
 request that names a release the app is not in gets "not found".
 
+The first version of this amendment missed one reader: a full clone, a branch
+and a database backup took each app's settings scope from the active release's
+members, so in a released project a clone with a pending app failed with a
+conflict. A pending app's scope now comes from its serving deployment. The key
+was still off.
+
 **Pending means outside the active release.** An app is pending while the
 active production release does not include it, not only until its first
 release. After a rollback to a release from before it joined, it is pending
@@ -309,8 +315,9 @@ settings; a retry picks it up.
 adopts, because nobody reviews its plan.
 
 Both need `project_add_app_managed_enabled`. Turn it on only once apid,
-gatewayd-internal and schedd all run this amendment's release: an older
-gateway or scheduler still answers a conflict for a pending app.
+gatewayd-internal and schedd all run a release with this amendment, including
+the settings-scope fix above: an older gateway or scheduler still answers a
+conflict for a pending app, and an older apid cannot clone the project.
 
 A contract migration (`--migrate`) waits while a pending app serves traffic,
 because the app may use the same database and the release does not replace its

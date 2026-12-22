@@ -8,7 +8,7 @@
 #
 # check   prints the account's plan and status and whether the agents
 #         capability (sandbox sessions, agents, the SDK download) and the
-#         sandbox-checkpoints / sandbox-named-volumes flags are on for it.
+#         sandbox_checkpoints / sandbox_named_volumes flags are on for it.
 # enable  refuses a Free or non-active account (Free plans hold no sandbox
 #         sessions), allows the agents flag for it, and checks the decision.
 # disable revokes the account's explicit agents rule and checks the decision.
@@ -20,7 +20,7 @@ set -euo pipefail
 
 GREGALECTL="${GREGALECTL:-gregalectl}"
 FLAG="agents"
-INFO_FLAGS=(sandbox-checkpoints sandbox-named-volumes)
+INFO_FLAGS=(sandbox_checkpoints sandbox_named_volumes)
 
 usage() {
 	sed -n '4,7p' "$0" | sed 's/^# \{0,1\}//' >&2

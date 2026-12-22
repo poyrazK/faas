@@ -795,10 +795,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	} else if retired {
 		log.Info("delivery identity retired on this node: delivery values open through secretd")
 	}
+	var grantor *sched.SecretGrantor
 	if grantRPC != nil {
-		grantor := sched.NewSecretGrantor(grantRPC, ownerNodeID, vmmRouter.NodeName, appRunsOn(engine.Ledger()), log)
-		vmmRouter.WithSecretGrantor(grantor)
-		go grantor.Run(ctx)
+		grantor = sched.NewSecretGrantor(grantRPC, ownerNodeID, vmmRouter.NodeName, engine.Ledger().AppPlacements, log)
+		vmmRouter.WithSecretGrantor(grantor) // renewals start after SeedLedger
 	}
 	// Workloads reach this installation's API through GREGALE_API_URL:
 	// FAAS_PUBLIC_API_URL, else api.<platform domain> (ADR-20261026100000).
@@ -1239,6 +1239,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := engine.SeedLedger(ctx); err != nil {
 		seedLedgerReady = false
 		log.Warn("seed ledger", "err", err)
+	}
+	if grantor != nil {
+		go grantor.Run(ctx)
 	}
 	if err := engine.SeedDataRepairRehearsals(ctx); err != nil {
 		// As with init engine above: a cancel that lands before startup
@@ -2847,15 +2850,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	var appTaskCoordinator *sched.AppTaskCoordinator
 	if appTaskEnabled {
-		owner := strings.TrimSpace(ownerNodeID)
-		if owner == "" {
-			owner = "schedd"
-		}
 		backend := sched.NewRoutedVmmdAppTaskBackend(vmmRouter, engine.ResolveAppTaskRuntime)
-		appTaskCoordinator = sched.NewAppTaskCoordinator(store, backend, sched.AppTaskCoordinatorConfig{
-			Enabled: true, Owner: owner, NodeID: strings.TrimSpace(ownerNodeID), MaxConcurrent: appTaskDispatchConcurrency, Metrics: appTaskMetrics,
-		}, log)
-		log.Info("schedd: app task dispatch enabled", "owner", owner, "max_concurrent", appTaskDispatchConcurrency)
+		config := appTaskCoordinatorConfig(engine, ownerNodeID, appTaskDispatchConcurrency, appTaskMetrics)
+		appTaskCoordinator = sched.NewAppTaskCoordinator(store, backend, config, log)
+		log.Info("schedd: app task dispatch enabled", "owner", config.Owner, "claim_node_id", config.NodeID, "max_concurrent", config.MaxConcurrent)
 	}
 	crashForkMetrics := wire.NewCrashForkMetrics(ops.Registry())
 	var forkCoordinator *sched.ForkCoordinator

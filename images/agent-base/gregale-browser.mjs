@@ -449,10 +449,37 @@ export function fullPageParams(size, dpr, quality, max = FULL_PAGE_MAX_PX) {
   };
 }
 
+// deviceShots captures a page on the DevTools session that set its device
+// metrics: watchLocale puts each such page in, by target ID, and act asks
+// for it over the capture socket. Only there does a clip keep the metrics.
+export function deviceShots() {
+  const pages = new Map();
+  return {
+    attach: (tab, capture) => pages.set(tab, capture),
+    detach: (tab) => pages.delete(tab),
+    // capture answers the JPEG as base64, or null for a page that has no
+    // device metrics of the session's.
+    capture: async (tab, params) => (pages.has(tab) ? (await pages.get(tab)(params)).data : null),
+  };
+}
+
+// captureClip captures params, which hold a clip, of the tab: on its device
+// session when it has one, whatever its density, else on cdp, where the page
+// is already at one image pixel per CSS pixel and the clip is not scaled. A
+// start that does not answer leaves the capture to cdp too: the action has
+// run by now, and its result must not be lost to its screenshot.
+async function captureClip(cdp, tab, params) {
+  const { data } = await captureWrite('/device-screenshot', { tab, params }).catch(() => ({}));
+  if (data) {
+    return { data };
+  }
+  return cdp.send('Page.captureScreenshot', { ...params, clip: { ...params.clip, scale: 1 } });
+}
+
 // fullPageScreenshot captures the whole page on cdp into path, lowering the
 // JPEG quality until it fits, and answers the snapshot's screenshot fields:
 // screenshot_too_large (and no file) when it never does.
-async function fullPageScreenshot(cdp, view, path) {
+async function fullPageScreenshot(cdp, tab, view, path) {
   const metrics = await cdp.send('Page.getLayoutMetrics');
   const size = metrics.cssContentSize || metrics.contentSize;
   const out = {};
@@ -461,7 +488,7 @@ async function fullPageScreenshot(cdp, view, path) {
     if (clipped) {
       out.screenshot_clipped = true;
     }
-    const shot = await cdp.send('Page.captureScreenshot', params);
+    const shot = await captureClip(cdp, tab, params);
     if (Buffer.byteLength(shot.data, 'base64') <= SCREENSHOT_MAX_BYTES) {
       return { ...out, ...writeScreenshot(path, shot) };
     }
@@ -573,7 +600,8 @@ const localeWatch = {
 // granted to every origin: the page still asks for it. It also feeds every
 // page's network and console events, in every context, into capture
 // (ADR-20261206083500 §1), with a page's iframes and dedicated workers.
-async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture = captureStore(), dialogs = dialogStore(), rules = requestRuleStore()) {
+export async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture = captureStore(), dialogs = dialogStore(), rules = requestRuleStore(),
+  shots = deviceShots()) {
   const desktopUA = settings.userAgent ? chromiumUserAgent(chromiumPath()) : '';
   const ua = settings.userAgent ? deviceUserAgent(settings.userAgent, desktopUA) : '';
   const commands = localePageCommands({ ...settings, userAgent: ua, userAgentMetadata: ua ? userAgentMetadata(ua, desktopUA) : null });
@@ -634,6 +662,9 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
           .then((created) => {
             const owns = localeOwnsPage(targetInfo, created);
             clientPage.set(sessionId, !owns);
+            if (owns && settings.viewport) {
+              shots.attach(targetInfo.targetId, (params) => cdp.send('Page.captureScreenshot', params, sessionId));
+            }
             return owns ? commands : [];
           });
         // The page runs once its overrides, capture and dialog watch are
@@ -645,6 +676,7 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
       cdp.on('Target.detachedFromTarget', ({ sessionId }) => {
         if (roots.delete(sessionId)) {
           dialogs.gone(tabOf.get(sessionId));
+          shots.detach(tabOf.get(sessionId));
         }
         tabOf.delete(sessionId);
         clientPage.delete(sessionId);
@@ -742,8 +774,9 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
     } });
   const rules = requestRuleStore({ ...requestRulesFromEnv(), dir: stateDir(),
     warn: (text) => capture.console('', { time: Date.now(), level: 'warning', source: 'request_rule', text, url: '', line: 0 }) });
-  captureServer(capture, captureSocket(), undefined, dialogs, rules);
-  watchLocale(CDP_PORT, localeSettings(), capture, dialogs, rules).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
+  const shots = deviceShots();
+  captureServer(capture, captureSocket(), undefined, dialogs, rules, undefined, shots);
+  watchLocale(CDP_PORT, localeSettings(), capture, dialogs, rules, shots).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
   // The relay is what the ready check polls: a session is ready once its
   // pages get its location.
   await withinMs(localeWatch.attached(), 10_000);
@@ -2596,7 +2629,7 @@ export async function actOn(port, args, dialogs = null) {
       if (args.screenshot) {
         if (args.fullPage) {
           const view = await evaluate('({dpr: devicePixelRatio})').catch(() => null);
-          Object.assign(page, await fullPageScreenshot(cdp, view, args.screenshot));
+          Object.assign(page, await fullPageScreenshot(cdp, watchTab, view, args.screenshot));
         } else {
           Object.assign(page, writeScreenshot(args.screenshot, await cdp.send('Page.captureScreenshot', { ...VIEWPORT_SCREENSHOT })));
         }
@@ -5113,7 +5146,7 @@ export function captureQuery(params) {
 // on a unix socket only start's user reaches. A socket it cannot serve
 // leaves the browser running without capture reads.
 export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m), dialogs = null, rules = null,
-  settings = { paymentFrames: paymentFramesSetting() }) {
+  settings = { paymentFrames: paymentFramesSetting() }, shots = null) {
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://capture');
     const q = captureQuery(u.searchParams);
@@ -5123,6 +5156,10 @@ export function captureServer(store, path = captureSocket(), log = (m) => proces
       out = dialogs && u.pathname.startsWith('/dialog') ? dialogRoute(dialogs, u.pathname, u.searchParams) : undefined;
       if (out === undefined && rules && u.pathname === '/request-rules') {
         out = await requestRulesRoute(rules, req.method, u.pathname, req.method === 'POST' ? await readRequestBody(req) : '');
+      }
+      if (out === undefined && shots && req.method === 'POST' && u.pathname === '/device-screenshot') {
+        const { tab, params } = JSON.parse(await readRequestBody(req));
+        out = { data: await shots.capture(tab, params) };
       }
       switch (out === undefined ? u.pathname : '') {
         case '':

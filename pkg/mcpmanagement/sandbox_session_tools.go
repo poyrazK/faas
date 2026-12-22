@@ -37,6 +37,11 @@ const (
 	callSandboxToolTool     = "gregale_call_sandbox_tool"
 	getSandboxToolCallTool  = "gregale_get_sandbox_tool_call"
 
+	listSandboxToolCallsTool   = "gregale_list_sandbox_tool_calls"
+	listSandboxToolGrantsTool  = "gregale_list_sandbox_tool_grants"
+	grantSandboxToolTool       = "gregale_grant_sandbox_tool"
+	revokeSandboxToolGrantTool = "gregale_revoke_sandbox_tool_grant"
+
 	// sandboxToolListRefresh is how often tools/list re-reads the tools
 	// listed under their own names.
 	sandboxToolListRefresh = time.Minute
@@ -49,7 +54,7 @@ const (
 )
 
 var sandboxSessionTools = []string{publishSandboxToolTool, listSandboxToolsTool, describeSandboxToolTool, callSandboxToolTool,
-	getSandboxToolCallTool}
+	getSandboxToolCallTool, listSandboxToolCallsTool, listSandboxToolGrantsTool, grantSandboxToolTool, revokeSandboxToolGrantTool}
 
 func init() {
 	for _, name := range sandboxSessionTools {
@@ -105,6 +110,7 @@ func registerSandboxSessionTools(s *mcp.Server, m *management) {
 	register(s, m, listSandboxToolsTool, "List this account's sandbox tools and the tools other accounts granted it (called as OWNER.NAME), with their newest ready versions.", m.listSandboxTools)
 	register(s, m, describeSandboxToolTool, "Describe a sandbox tool: its versions with description, input and output schemas and example results, or for a granted tool the version its grant covers.", m.describeSandboxTool)
 	register(s, m, getSandboxToolCallTool, "Read a sandbox tool call, waiting up to wait_seconds for it to finish. A succeeded call has output; a failed one an error code, and the exit code and stderr tail when its command ran.", m.getSandboxToolCall)
+	registerSandboxToolSharing(s, m)
 	if !m.sandboxWrites() {
 		return
 	}

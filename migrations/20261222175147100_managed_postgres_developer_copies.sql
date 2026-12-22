@@ -1,4 +1,4 @@
--- filename: 20261222131500100_managed_postgres_developer_copies.sql
+-- filename: 20261222175147100_managed_postgres_developer_copies.sql
 -- migration-compat: expand
 -- ADR-20261222125255: a developer session may own a copy of a managed
 -- database. It is recorded as a preview database whose environment is the
