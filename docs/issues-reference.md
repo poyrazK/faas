@@ -326,9 +326,10 @@ traffic even when only a sample of requests is stored (see [Limits](#limits)).
 HTTP records are retried in memory for up to an hour if ingestion is briefly
 unavailable; a longer interruption can still lose some of them.
 
-### Opt-in failure-site grouping
+### Failure-site grouping
 
-The default `legacy` strategy (grouping version 1) uses every application frame,
+The `legacy` strategy (grouping version 1; the default for Go, REST and
+OpenTelemetry) uses every application frame,
 or route/status/normalized message when no application frames are available.
 The opt-in `failure-site-v1` strategy (grouping version 2) uses the application
 frame nearest the failure plus a stable error code or normalized message.
@@ -827,8 +828,8 @@ and dashboard CSRF, with actor-attributed audit on both identities.
 
 ### Cause-aware grouping
 
-Opt into `cause-chain-v1` with Node `groupingStrategy`, Python
-`grouping_strategy`, or Go `IssueReporterOptions.GroupingStrategy`. This creates
+The Node and Python reporters use `cause-chain-v1` by default since SDK 0.1.13.
+In Go, opt in with `IssueReporterOptions.GroupingStrategy`. Switching creates
 version 3 groups; existing version 1/2 identities and history remain unchanged.
 
 Wrapped failures group using the deepest reported cause's type, nearest usable

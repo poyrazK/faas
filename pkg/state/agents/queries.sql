@@ -4130,13 +4130,14 @@ SELECT k.id::text AS id, k.state, coalesce(k.capture_id::text, '')::text AS capt
 -- size. It restores the checkpoint's capture, so it is claimable at once.
 -- Like a fork it keeps the source's brokered credentials (ADR-20261208174206
 -- §6): the capture's guest trusts that CA and holds those placeholders. A
--- tool version's checkpoint keeps none (ADR-20261218142233 §1).
-INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
+-- tool version's checkpoint keeps none (ADR-20261218142233 §1). A session_id
+-- is the id the caller reserved for it.
+INSERT INTO sandbox_sessions (id,account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only)
-SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, k.ram_mb, src.network_mode,
+SELECT coalesce(NULLIF(sqlc.arg(session_id)::text, '')::uuid, gen_random_uuid()), src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, k.ram_mb, src.network_mode,
   coalesce(sqlc.narg(idle_timeout_sec)::integer, src.idle_timeout_sec),
   sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, k.vcpu, k.volume_gb, sqlc.arg(checkpoint_id)::text::uuid, sqlc.arg(capture_id)::text::uuid,
@@ -5622,6 +5623,40 @@ SELECT c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS to
   JOIN sandbox_tool_versions v ON v.id=c.version_id
  WHERE (c.account_id=sqlc.arg(account_id)::text::uuid OR c.caller_account_id=sqlc.arg(account_id)::text::uuid)
    AND c.id=sqlc.arg(id)::text::uuid;
+
+-- name: ListSandboxToolCalls :many
+-- The owner's history of one tool's calls, newest first, by who made them:
+-- the grantee as the owner named it, or the owner itself (no grant).
+-- before_id is the last call of the page before.
+SELECT c.id::text AS id, v.n, c.state, coalesce(g.grantee_kind, '')::text AS grantee_kind,
+  coalesce(g.grantee_label, '')::text AS grantee_label, c.exit_code, coalesce(c.error_code, '')::text AS error_code,
+  coalesce(c.error_message, '')::text AS error_message, c.created_at, c.started_at, c.finished_at, c.price_millicents
+  FROM sandbox_tool_calls c
+  JOIN sandbox_tool_versions v ON v.id=c.version_id
+  LEFT JOIN sandbox_tool_grants g ON g.id=c.grant_id
+ WHERE c.tool_id=sqlc.arg(tool_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid
+   AND (sqlc.arg(state)::text='' OR c.state=sqlc.arg(state)::text)
+   AND (sqlc.arg(caller)::text='' OR g.grantee_label=sqlc.arg(caller)::text)
+   AND (NOT sqlc.arg(own)::boolean OR c.grant_id IS NULL)
+   AND (sqlc.arg(before_id)::text='' OR (c.created_at, c.id) < (
+     SELECT b.created_at, b.id FROM sandbox_tool_calls b
+      WHERE b.id=NULLIF(sqlc.arg(before_id)::text, '')::uuid AND b.tool_id=c.tool_id))
+ ORDER BY c.created_at DESC, c.id DESC
+ LIMIT sqlc.arg(max_rows)::int;
+
+-- name: SandboxToolCallTotals :one
+-- What ListSandboxToolCalls covers in every state, added up. charged is
+-- what grantees owe: only succeeded calls cost their price.
+SELECT count(*)::bigint AS calls, (count(*) FILTER (WHERE c.state='succeeded'))::bigint AS succeeded,
+  (count(*) FILTER (WHERE c.state='failed'))::bigint AS failed,
+  (count(*) FILTER (WHERE c.state IN ('queued','running')))::bigint AS active,
+  coalesce(sum(c.price_millicents) FILTER (WHERE c.state='succeeded'), 0)::bigint AS charged_millicents,
+  coalesce(avg(extract(epoch FROM c.finished_at - c.started_at) * 1000) FILTER (WHERE c.state='succeeded'), 0)::bigint AS average_ms
+  FROM sandbox_tool_calls c
+  LEFT JOIN sandbox_tool_grants g ON g.id=c.grant_id
+ WHERE c.tool_id=sqlc.arg(tool_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid
+   AND (sqlc.arg(caller)::text='' OR g.grantee_label=sqlc.arg(caller)::text)
+   AND (NOT sqlc.arg(own)::boolean OR c.grant_id IS NULL);
 
 -- name: SandboxDiskOnlyBooted :one
 -- The publish worker checkpoints a clean session only once an agentd that

@@ -26,7 +26,8 @@ func (m *MemStore) checkAppRollbackGraphLocked(app, scope, target string) error 
 	}
 	if id := m.activeProjectReleaseSets[releaseKey(a.ProjectID, rollbackGraphScope(scope))]; id != "" {
 		release := m.projectReleaseSets[id]
-		if release.AccountID == a.AccountID && releaseMemberForApp(release, app) != target {
+		if release.AccountID == a.AccountID && releaseMemberForApp(release, app) != target &&
+			(release.EnvironmentSlug != "production" || !m.outsideProductionReleaseLocked(app)) {
 			return ErrProjectReleaseRollbackRequired
 		}
 	}

@@ -40,7 +40,8 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   The Hobby fixture is complimentary (spend cap $0), so it is never billed
   and stops at Hobby's included amounts. The `free-plan-journeys` workflow does this daily for
   `TestJSFrameworkSourceDeploys` and also requires
-  `nextjs_standalone=true`.
+  `nextjs_standalone=true`, and on Hobby for `TestSandboxJobs`, where the
+  fixture needs the `agents` capability (`docs/runbooks/SandboxBeta.md`).
 - **Session** (optional): steps only a person may take, such as approving an
   agent's request, need a signed-in dashboard session. Set
   `GREGALE_E2E_SESSION` to the value of the browser's `__Host-faas_sid`
@@ -291,7 +292,10 @@ that safe on a shared production fleet:
 - **App slots.** Before the first app is created the suite reads the
   account's deployed-app limit and current count, and holds at most that
   many test apps at once (`--max-apps` caps it lower). A journey waits for a
-  slot instead of failing on `plan_limit_apps`.
+  slot instead of failing on `plan_limit_apps`. A journey
+  that already holds a slot may wait for another; when every slot is held by
+  a journey that is itself waiting, one of them fails and says so instead of
+  all of them hanging.
 - **Deploy slots.** At most four deploys run at once (`--max-deploys`). The
   probe app's sources are fixed, so after the first run every deploy is a
   build-cache hit that skips the builder VM; a cache-miss build reserves a
