@@ -234,16 +234,13 @@ function versionOK(port) {
   });
 }
 
-// waitFor asks every 20 ms for the first 3 s, when a session is waiting for
-// its browser to start, and every 200 ms after that.
 async function waitFor(port, seconds) {
-  const began = Date.now();
-  const deadline = began + seconds * 1000;
+  const deadline = Date.now() + seconds * 1000;
   while (Date.now() < deadline) {
     if (await versionOK(port)) {
       return true;
     }
-    await new Promise((r) => setTimeout(r, Date.now() - began < 3000 ? 20 : 200));
+    await new Promise((r) => setTimeout(r, 200));
   }
   return false;
 }

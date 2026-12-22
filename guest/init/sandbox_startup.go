@@ -18,10 +18,6 @@ import (
 const (
 	// sandboxReadyPollInterval spaces ready-command attempts.
 	sandboxReadyPollInterval = time.Second
-	// sandboxReadyPollFirst is the wait after the first failed attempt. Each
-	// wait doubles up to sandboxReadyPollInterval, so a quick server is not
-	// held for a second and a slow one is not polled harder than before.
-	sandboxReadyPollFirst = 50 * time.Millisecond
 	// sandboxReadyAttemptMax bounds one ready-command attempt.
 	sandboxReadyAttemptMax = 10 * time.Second
 	// sandboxStartLog is where the start command's output goes.
@@ -59,21 +55,19 @@ func runSandboxStartup(ctx context.Context, runner sandboxRunner, m sandboxManif
 		return nil
 	}
 	deadline := time.Now().Add(time.Duration(m.ReadyTimeoutMs) * time.Millisecond)
-	wait := sandboxReadyPollFirst
 	for attempt := 1; ; attempt++ {
 		if code, err := runReadyAttempt(ctx, runner, m.ReadyCmd, env, workspace); err == nil && code == 0 {
 			log.Info("sandbox: ready", "attempts", attempt)
 			return nil
 		}
-		if time.Now().Add(wait).After(deadline) {
+		if time.Now().Add(sandboxReadyPollInterval).After(deadline) {
 			return fmt.Errorf("%w in %d ms", errSandboxNotReady, m.ReadyTimeoutMs)
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(wait):
+		case <-time.After(sandboxReadyPollInterval):
 		}
-		wait = min(2*wait, sandboxReadyPollInterval)
 	}
 }
 
