@@ -500,6 +500,17 @@ func Explain(code, detail, hint, why, fix string, v Values) (string, string, str
 	return Fill(hint, v), Fill(why, v), Fill(fix, v)
 }
 
+// ArtifactStorageFailedDetail replaces an object store's own error text, which
+// names internal keys, hosts and request IDs, wherever a customer can see it.
+const ArtifactStorageFailedDetail = "artifact storage was unavailable while the release was being prepared"
+
+// ArtifactStorageFailure explains a deployment the object store failed.
+func ArtifactStorageFailure() (hint, why, fix string) {
+	return "a platform problem stopped this deployment; your code did not cause it",
+		"Gregale's artifact storage did not accept or return the release's files, also after retries, so the release could not be prepared",
+		"• deploy again; the release that is serving was not changed\n• if it keeps failing, contact support with the deployment id"
+}
+
 // IsGeneral reports whether why is the catalog's copy for code, which knows
 // nothing of this failure: the error itself has to be shown beside it.
 func IsGeneral(code, why string) bool {

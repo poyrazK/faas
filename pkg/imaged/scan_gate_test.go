@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/whycopy"
 )
 
 func TestCheckVerifiedScanGate(t *testing.T) {
@@ -210,7 +211,7 @@ func TestMarkDeployFailedKeepsStorageInternalsOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ErrorCode != api.CodeDeployFailed || got.Error != artifactStorageFailedDetail || !strings.Contains(got.ErrorFix, "deploy again") {
+	if got.ErrorCode != api.CodeDeployFailed || got.Error != whycopy.ArtifactStorageFailedDetail || !strings.Contains(got.ErrorFix, "deploy again") {
 		t.Fatalf("code %q error %q fix %q", got.ErrorCode, got.Error, got.ErrorFix)
 	}
 }

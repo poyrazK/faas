@@ -5092,10 +5092,8 @@ func (h *Handler) markDeployFailed(ctx context.Context, depID string, err error,
 			if h.log != nil {
 				h.log.Error("imaged: artifact storage failed a deployment", "deployment", depID, "step", prefix, "err", err)
 			}
-			detail = artifactStorageFailedDetail
-			hint = "a platform problem stopped this deployment; your code did not cause it"
-			why = "Gregale's artifact storage did not accept or return the release's files, also after retries, so the release could not be prepared"
-			fix = "• deploy again; the release that is serving was not changed\n• if it keeps failing, contact support with the deployment id"
+			detail = whycopy.ArtifactStorageFailedDetail
+			hint, why, fix = whycopy.ArtifactStorageFailure()
 		}
 	}
 	var row state.Deployment
@@ -5136,10 +5134,6 @@ func (h *Handler) markDeployFailed(ctx context.Context, depID string, err error,
 	}
 	return nil
 }
-
-// artifactStorageFailedDetail replaces an object store's own error text, which
-// names internal keys, hosts and request IDs, on the deployment row.
-const artifactStorageFailedDetail = "artifact storage was unavailable while the release was being prepared"
 
 // transitionFailure is the compatibility seam for older imaging call sites
 // that only have a rendered message. It keeps the deployment status and the

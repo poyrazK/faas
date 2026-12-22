@@ -7706,7 +7706,7 @@ func (e *Engine) markPrimeFailed(ctx context.Context, deploymentID string, cause
 		values.App = app.Slug
 		crash.App, crash.Scope, crash.Preview = startupCrashEnvironment(app, dep)
 		if code == api.CodeAppStartupCrash {
-			crash.Grants = e.startupCrashGrants(markCtx, app, dep)
+			e.startupCrashSecrets(markCtx, app, dep, &crash)
 		}
 	}
 	if code == api.CodeAppStartupCrash {
@@ -7719,6 +7719,12 @@ func (e *Engine) markPrimeFailed(ctx context.Context, deploymentID string, cause
 	if capacity != nil {
 		// The node-budget refusal's own text names nodes and their ledgers.
 		message = "snapshot prime failed: " + capacity.Detail
+	}
+	if code == vmmdCatchAllCode && strings.Contains(cause.Error(), whycopy.ArtifactStorageFailedDetail) {
+		// vmmd withheld the store's own text (storageSafeProblem).
+		code = api.CodeDeployFailed
+		message = whycopy.ArtifactStorageFailedDetail
+		problem.Hint, problem.Why, problem.Fix = whycopy.ArtifactStorageFailure()
 	}
 	switch code {
 	case api.CodeStageSnapshotPrepareTimeout:

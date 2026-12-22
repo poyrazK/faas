@@ -408,6 +408,23 @@ type backendError struct{ err error }
 func (e *backendError) Error() string { return e.err.Error() }
 func (e *backendError) Unwrap() error { return e.err }
 
+// storeFailure marks err, if any, as the store's.
+func storeFailure(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &backendError{err}
+}
+
+// storeWriter marks errors from writing to the store as its own, so an
+// upload that failed reading its source is not.
+type storeWriter struct{ io.Writer }
+
+func (w storeWriter) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	return n, storeFailure(err)
+}
+
 // storeBody marks errors from reading a downloaded object as the store's.
 type storeBody struct{ io.ReadCloser }
 

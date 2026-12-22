@@ -7,6 +7,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/whycopy"
 )
 
 // startupCrashEnvironment names where to set a variable dep's app stopped on:
@@ -25,24 +26,25 @@ func startupCrashEnvironment(app state.App, dep state.Deployment) (slug, scope s
 	return "", dep.Scope, false
 }
 
-// startupCrashGrants maps each variable dep's env_secrets lists to the secret
-// it reads, with the environment's own references applied. Nil means dep
-// receives every secret of its app, or that its grants could not be read.
-func (e *Engine) startupCrashGrants(ctx context.Context, app state.App, dep state.Deployment) map[string]string {
+// startupCrashSecrets records which secrets reach dep: those its env_secrets
+// lists, or all of the app's, then its environment's own references and
+// suppressions on top, the way they are delivered. What cannot be read is
+// left out, and the copy falls back to setting the variable.
+func (e *Engine) startupCrashSecrets(ctx context.Context, app state.App, dep state.Deployment, crash *whycopy.StartupCrash) {
 	refs, err := envSecretsFromDep(dep)
-	if err != nil || len(refs) == 0 {
-		return nil
+	if err != nil {
+		return
 	}
+	crash.ListedOnly = len(refs) > 0
 	if reader, ok := e.store.(state.AppEnvironmentSecretIntentReader); ok {
-		intent, err := reader.AppEnvironmentSecretIntent(ctx, app.AccountID, app.ID, normalizedDeploymentScope(dep.Scope))
-		if err != nil {
-			return nil
+		scope := normalizedDeploymentScope(dep.Scope)
+		if intent, err := reader.AppEnvironmentSecretIntent(ctx, app.AccountID, app.ID, scope); err == nil {
+			refs = intent.EffectiveReferences(refs)
+			crash.Suppressed, crash.Environment = intent.SuppressedKeys, scope
 		}
-		refs = intent.EffectiveReferences(refs)
 	}
-	grants := make(map[string]string, len(refs))
+	crash.Refs = make(map[string]string, len(refs))
 	for name, ref := range refs {
-		grants[name] = strings.TrimPrefix(ref, api.SecretRefPrefix)
+		crash.Refs[name] = strings.TrimPrefix(ref, api.SecretRefPrefix)
 	}
-	return grants
 }
