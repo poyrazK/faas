@@ -21,7 +21,11 @@ import (
 // The key also starts one export, and both key lists then total that key's
 // month (amendment 2): one start, one verified success and its price on the
 // key that started it, zeros on its replacement. Those checks skip on a
-// release whose key lists carry no usage yet.
+// release whose key lists carry no usage yet, and when the UTC month turns
+// after the start (a key list totals its own month only). The export needs
+// Operations admission open, like TestProductControl; deploying and
+// starting it are checks, so a failure there fails the journey without
+// stopping the rotate, revoke and webhook steps.
 //
 // It needs Product Control and Application Auth both released to the journey
 // account: it skips while `gregale feature list` hides application-auth, and
@@ -50,14 +54,14 @@ func TestProductControlKeys(t *testing.T) {
 	s.step("create_auth_app", auth.createApp)
 	s.step("publish_catalog", k.publishCatalog)
 	s.step("owner_webhook", k.ownerWebhook)
-	s.step("deploy_operation", k.deployOperation)
 	s.step("sign_up", k.signUpWithWorkspace)
 	s.step("link_customer", k.linkCustomer)
 	s.step("customer_session", k.customerSession)
 	s.step("create_key", k.createKey)
 	s.check("key_calls_product", func(t *testing.T) { k.wantKey(t, k.secret, http.StatusOK) })
 	s.check("new_key_usage_is_zero", k.newKeyUsageIsZero)
-	s.step("key_starts_run", k.keyStartsRun)
+	s.check("deploy_operation", k.deployOperation)
+	s.check("key_starts_run", k.keyStartsRun)
 	s.check("key_usage_counts_run", k.keyUsageCountsRun)
 	s.step("rotate_key", k.rotateKey)
 	s.step("customer_revokes_old_key", k.customerRevokes)
@@ -74,8 +78,11 @@ type productKeysRun struct {
 	cookies                    []*http.Cookie
 	keyID, secret              string
 	nextKeyID, nextSecret      string
-	// runID is the export the first key started.
-	runID string
+	// deployed is set once the export starter serves; runID is the export
+	// the first key started and runPeriod the UTC month it was started in,
+	// empty when the month turned during the start.
+	deployed         bool
+	runID, runPeriod string
 }
 
 // productKeyUsage is a listed key's month (ADR-20261216185411 amendment 2).
@@ -132,6 +139,14 @@ func (k *productKeysRun) deployOperation(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "src")
 	k.tg.ok(t, 2*time.Minute, "init", "--template", "customer-operation-export", "--path", dir)
 	k.tg.deployWith(t, k.slug, false, "--path", dir, "--platform-tenant-required")
+	k.deployed = true
+}
+
+// runInListedMonth reports whether a listed month is the one the key's run
+// was started in. A key list totals its own UTC month only, so once the
+// month has turned the run is no longer in it.
+func (k *productKeysRun) runInListedMonth(period string) bool {
+	return k.runPeriod != "" && period == k.runPeriod
 }
 
 // newKeyUsageIsZero checks a key that started nothing shows this month's
@@ -151,6 +166,10 @@ func (k *productKeysRun) newKeyUsageIsZero(t *testing.T) {
 // keyStartsRun starts one export with the key and no session: it reads the
 // feature's quote from the product page, as a machine caller must.
 func (k *productKeysRun) keyStartsRun(t *testing.T) {
+	if !k.deployed {
+		t.Skip("the export starter was not deployed")
+	}
+	before := time.Now().UTC().Format("2006-01")
 	bearer := map[string]string{"Authorization": "Bearer " + k.secret, "Content-Type": "application/json"}
 	page := fetch(http.MethodGet, k.customerURL("/product"), bearer)
 	quote := str(jsonBody(t, page), "quotes.export")
@@ -162,6 +181,9 @@ func (k *productKeysRun) keyStartsRun(t *testing.T) {
 	r := send(http.MethodPost, k.customerURL("/start"), bearer, body)
 	if k.runID = str(jsonBody(t, r), "id"); r.status/100 != 2 || k.runID == "" {
 		t.Fatalf("start with a key = %s; want an accepted Operation", k.tg.redact(r.String()))
+	}
+	if after := time.Now().UTC().Format("2006-01"); after == before {
+		k.runPeriod = before
 	}
 }
 
@@ -175,6 +197,9 @@ func (k *productKeysRun) keyUsageCountsRun(t *testing.T) {
 	for who, read := range map[string]func(*testing.T) map[string]productKeyUsage{"customer": k.customerKeyUsage, "owner": k.ownerKeyUsage} {
 		eventually(t, "the "+who+" key list shows the key's run", 6*time.Minute, 5*time.Second, func() (bool, string) {
 			u := read(t)[k.keyID]
+			if !k.runInListedMonth(u.Period) {
+				t.Skipf("the UTC month turned after the key's run started (run in %q, list shows %q)", k.runPeriod, u.Period)
+			}
 			if u.AmountMillicents == nil {
 				t.Fatalf("%s key usage has no amount: %+v", who, u)
 			}
@@ -348,6 +373,9 @@ func (k *productKeysRun) ownerSeesRevoked(t *testing.T) {
 		return
 	}
 	usage := keyUsage(t, out)
+	if !k.runInListedMonth(usage[k.keyID].Period) {
+		return
+	}
 	if old, next := usage[k.keyID], usage[k.nextKeyID]; old.Starts != 1 || next.Starts != 0 || next.AmountMillicents == nil || *next.AmountMillicents != 0 {
 		t.Fatalf("revoked keys' usage = old %+v, replacement %+v; want the run on the old key only", old, next)
 	}
