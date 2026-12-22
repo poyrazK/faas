@@ -108,7 +108,7 @@ SDK) from their public registries.
 - **Jobs.** Run commands in a fresh sandbox that closes itself, and keep the
   logs, files and outputs. See [Run a sandbox job](#run-a-sandbox-job).
 - **Usage and stats.** `gregale sandbox session usage|stats <id>` shows
-  measured running time, what it would cost, and live CPU, memory, network
+  measured running time, its cost, and live CPU, memory, network
   and disk.
 - **Events.** Sessions publish `sandbox.ready`, `paused`, `resumed` and
   `ended` to account webhooks and the event bus.
@@ -120,12 +120,16 @@ sandbox. You do not need to stay connected: read the state, logs and saved
 files later by job ID.
 
 ```sh
-gregale sandbox job run --source . --artifact test-results -- npm test
-gregale sandbox job run --repo acme/api --ref main --detach -- npm test
+gregale sandbox job run --source . -- sh -c 'npm ci && npm test'
+gregale sandbox job run --repo acme/api --ref main --detach -- sh -c 'npm ci && npm test'
 gregale sandbox job list
 gregale sandbox job logs <id>
 gregale sandbox job cancel <id>
 ```
+
+The sandbox starts with your source only, so install dependencies first. In a
+Git repository `--source` leaves out ignored files such as `node_modules`.
+`--repo` needs a repository connected through the Gregale GitHub App.
 
 For more than one command, write a job file and run it with
 `gregale sandbox job run --file sandbox-job.json`. Add `--check` to validate it
@@ -134,32 +138,48 @@ without starting anything:
 ```json
 {
   "version": 1,
-  "source": ".",
+  "repository": "acme/api",
+  "ref": "main",
   "timeout_seconds": 300,
   "steps": [
     {"name": "install", "command": ["npm", "ci", "--cache", ".npm"]},
-    {"name": "test", "command": ["npm", "test"]}
+    {"name": "test", "command": ["sh", "-c", "mkdir -p coverage && npm test && echo '{\"passed\":true}' > outputs.json"]}
   ],
   "cache": [{"key": "npm-v1-${hashFiles(package-lock.json)}", "paths": [".npm"]}],
   "artifacts": ["coverage"],
-  "output_file": "report.json",
-  "concurrency": {"group": "service-tests", "policy": "queue"}
+  "output_file": "outputs.json",
+  "concurrency": {"group": "api-tests", "policy": "queue", "queue_timeout_seconds": 1800}
 }
 ```
 
+To run on a local directory, replace `repository` and `ref` with
+`"source": "."`. With `--file`, only `--check`, `--detach`, `--out` and `--key`
+work as flags; everything else goes in the file.
+
 - **Steps.** Up to 16, in order, in one sandbox. Files carry over between
   steps; the working directory and exported variables do not.
-- **Cache.** Later jobs with the same key start with the saved files.
-- **Results.** Save up to 4 directories as artifacts. A JSON `output_file` of
-  up to 16 KiB comes back as the job's `outputs`.
-- **Queue.** Jobs in one `queue` group run one at a time, in order. A waiting
-  job can be cancelled.
-- **Secrets.** `gregale sandbox job secret set PROJECT/ENVIRONMENT/KEY
-  --from-stdin` stores a credential that only sandbox jobs can use. Pass it with
-  `--secret ENV=PROJECT/ENVIRONMENT/KEY`. The key that starts the job needs the
-  `secrets:read` scope. Commands can print the value, so take care with logs.
-- **Templates.** `--template NAME` runs the job in one of your sandbox
-  templates.
+- **Cache.** A later job starts with the saved files when its key, repository
+  and ref (or template and Docker setting, if you use them) are the same. With
+  a local `source`, any changed file makes a new cache.
+- **Artifacts.** Save up to 4 directories. Each one must exist when the commands
+  end, or the job fails. `gregale sandbox job artifact get <id> --out DIR`
+  downloads the first; `gregale sandbox job get <id> --json` lists the others
+  under `artifacts`, each with its snapshot ID.
+- **Outputs.** `output_file` is a flat JSON object: up to 16 KiB and 64 string,
+  number or boolean fields. The job returns them as `outputs`. A nested report
+  is not accepted; save it in an artifact.
+- **Queue.** Jobs in one `queue` group run one at a time, in order. A job that
+  waits longer than `queue_timeout_seconds` (300 by default, 3600 at most) fails
+  without running. You can cancel a waiting job.
+- **Secrets.** Store a credential only sandbox jobs can use with `gregale sandbox
+  job secret set PROJECT/ENVIRONMENT/KEY --from-stdin`. The project environment
+  must exist, and the key you use must be account-wide with `secrets:write`.
+  Pass the secret with `--secret ENV=PROJECT/ENVIRONMENT/KEY`, or in a job file
+  with `"secrets": [{"env": "ENV", "reference": "PROJECT/ENVIRONMENT/KEY"}]`.
+  Starting the job needs `secrets:read`. A job with secrets cannot use `cache`
+  or `output_file`. Commands can print the value, so take care with logs.
+- **Templates.** Run the job in one of your sandbox templates with
+  `--template NAME`, or `"template": "NAME"` in a job file.
 - **Pipelines.** A stored workflow can run saved job definitions as stages and
   hand files and outputs from one to the next.
 
