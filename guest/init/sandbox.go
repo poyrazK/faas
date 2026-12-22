@@ -87,8 +87,9 @@ const sandboxEgressTrustBootRelativePath = "etc/faas/sandbox-egress-trust.json"
 
 // sandboxEgressTrustBoot is sandbox-egress-trust.json.
 type sandboxEgressTrustBoot struct {
-	EgressCA string            `json:"egress_ca"`
-	Env      map[string]string `json:"env,omitempty"`
+	EgressCA    string                    `json:"egress_ca"`
+	Env         map[string]string         `json:"env,omitempty"`
+	DockerAuths []sandboxproto.DockerAuth `json:"docker_auths,omitempty"`
 }
 
 // readSandboxEgressTrustBoot reads sandbox-egress-trust.json under root;

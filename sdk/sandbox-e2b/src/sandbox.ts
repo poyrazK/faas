@@ -117,6 +117,13 @@ export type SandboxOpts = ConnectionOpts & {
    */
   docker?: boolean;
   /**
+   * With docker: pull private images with a project's stored registry
+   * credentials (`gregale registry set --project`). The session sees
+   * placeholders the egress proxy swaps on the registry's hosts, never the
+   * password. The key needs the registry_credentials:read scope.
+   */
+  registryCredentials?: { project: string; registries: string[] };
+  /**
    * The most desktop or browser actions the session runs, below the plan's
    * SandboxBrowserActionsMax; the plan's when omitted.
    */
@@ -954,6 +961,9 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     resolution: opts.resolution ? `${opts.resolution[0]}x${opts.resolution[1]}` : undefined,
     record: opts.record || undefined,
     docker: opts.docker || undefined,
+    registry_credentials: opts.registryCredentials
+      ? { project: opts.registryCredentials.project, registries: opts.registryCredentials.registries }
+      : undefined,
     max_actions: opts.maxActions || undefined,
     locale: opts.locale || undefined,
     timezone: opts.timezone || undefined,

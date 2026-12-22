@@ -26,7 +26,7 @@ import { createUsage, addResponseBytes, accessReport } from './usage.mjs'
 import { storageRoute, handleStorage, storageAnonymousTarget, storageServerKeyAllows, checkStorageTable, storageActor, isSignedObjectRequest, serveSignedObject, objectURL } from './storage.mjs'
 import { supabaseError } from './storage-compat.mjs'
 import { createEngine, lifecyclePaths, engineStopGraceMs } from './engine.mjs'
-import { createEngineBatching, engineBatchingSupported } from './engine-batching.mjs'
+import { createEngineBatching, engineBatchingReport, engineBatchingSupported } from './engine-batching.mjs'
 import { normalizeCredentials, normalizeProfile, publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverAgent, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
 import { relayTables, changeHooksDrainPath, createChangeRelay, checkChangeEvents } from './changes.mjs'
 import { embedTables, queryEmbeddingHeader, createEmbedder, checkEmbeddings, reportNoEmbeddings, EmbeddingError } from './embeddings.mjs'
@@ -658,6 +658,9 @@ export async function main(env = process.env) {
   // proxy that sends a request's transaction in one round trip (ADR-20261220183129).
   const batching = config.engineBatching && engineBatchingSupported(config.connection) ? createEngineBatching({ connection: config.connection, env }) : null
   if (batching) config.postgrestEnv.PGRST_DB_URI = await batching.listen()
+  // Readiness reports whether requests are batched, and the proxy's counts.
+  config.engineBatchingStatus = batching ? () => engineBatchingReport(batching.counts())
+    : () => (config.engineBatching ? { state: 'direct', reason: 'unsupported_connection' } : { state: 'off' })
   // An engine that exits on its own ends the server; a stopped one does not.
   const engine = createEngine({ bin: env.DATA_API_POSTGREST_BIN || '/usr/local/bin/postgrest', env: { ...childEnv, ...config.postgrestEnv }, readyPort: 3001,
     onExit({ error, code }) {

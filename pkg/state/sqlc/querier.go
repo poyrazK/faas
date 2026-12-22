@@ -936,6 +936,9 @@ type Querier interface {
 	// Leases one sync for a run asked for by hand, if its lease is free or
 	// expired. No row: missing, another owner's, or leased.
 	ClaimSecretSync(ctx context.Context, db DBTX, arg ClaimSecretSyncParams) (SecretSync, error)
+	// Claims the failure email so one apid sends it once; zero rows means it was
+	// already claimed or the sync recovered.
+	ClaimSecretSyncFailureNotice(ctx context.Context, db DBTX, arg ClaimSecretSyncFailureNoticeParams) (int64, error)
 	// Records that sync_id owns key in target. A key another sync owns in the
 	// same target is left alone: zero rows tells the caller.
 	ClaimSecretSyncKey(ctx context.Context, db DBTX, arg ClaimSecretSyncKeyParams) (int64, error)
@@ -3494,6 +3497,9 @@ type Querier interface {
 	GetScopedDeploymentRegistryVerificationByID(ctx context.Context, db DBTX, arg GetScopedDeploymentRegistryVerificationByIDParams) (DeploymentRegistryVerification, error)
 	GetSecretGroup(ctx context.Context, db DBTX, arg GetSecretGroupParams) (GetSecretGroupRow, error)
 	GetSecretSync(ctx context.Context, db DBTX, arg GetSecretSyncParams) (SecretSync, error)
+	// The unauthenticated provider webhook's lookup; the caller checks the
+	// signature before acting.
+	GetSecretSyncByID(ctx context.Context, db DBTX, id pgtype.UUID) (SecretSync, error)
 	// Service wake-ahead (ADR-977). apid owns the setting; gatewayd-internal reads
 	// it and the fleet residency that guards every wake-ahead.
 	GetServiceWakeAhead(ctx context.Context, db DBTX, arg GetServiceWakeAheadParams) (GetServiceWakeAheadRow, error)
@@ -4254,6 +4260,8 @@ type Querier interface {
 	InsertScheduledWorkflowRun(ctx context.Context, db DBTX, arg InsertScheduledWorkflowRunParams) (InsertScheduledWorkflowRunRow, error)
 	InsertSecretGroup(ctx context.Context, db DBTX, arg InsertSecretGroupParams) (SecretGroup, error)
 	InsertSecretGroupLink(ctx context.Context, db DBTX, arg InsertSecretGroupLinkParams) (InsertSecretGroupLinkRow, error)
+	// A new sync is first due one interval out: the create runs it itself, with
+	// its adopt choice, and the loop must not take it first and run it without.
 	InsertSecretSync(ctx context.Context, db DBTX, arg InsertSecretSyncParams) (SecretSync, error)
 	InsertSharedOrgOwner(ctx context.Context, db DBTX, arg InsertSharedOrgOwnerParams) error
 	InsertSnapshotRuntimeConfigReceipt(ctx context.Context, db DBTX, arg InsertSnapshotRuntimeConfigReceiptParams) error
@@ -5824,6 +5832,10 @@ type Querier interface {
 	ListSecretRotationPolicies(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListSecretRotationPoliciesRow, error)
 	// The weekly digest's owners (ADR-20261205144951 §5), paged by account ID.
 	ListSecretRotationPolicyOwners(ctx context.Context, db DBTX, arg ListSecretRotationPolicyOwnersParams) ([]pgtype.UUID, error)
+	// Syncs whose owner is owed the one failure email (ADR-20261218082208 §6):
+	// disabled, or failing since before failing_before, and not yet mailed for
+	// this failure. Paged by id.
+	ListSecretSyncFailureNotices(ctx context.Context, db DBTX, arg ListSecretSyncFailureNoticesParams) ([]SecretSync, error)
 	ListSecretSyncKeys(ctx context.Context, db DBTX, syncID pgtype.UUID) ([]string, error)
 	ListSecretSyncs(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]SecretSync, error)
 	// Durable lifecycle history is independent of request-telemetry retention.
@@ -9621,6 +9633,8 @@ type Querier interface {
 	ReleaseScheduledCachePreparationClaim(ctx context.Context, db DBTX, arg ReleaseScheduledCachePreparationClaimParams) error
 	// Gives a claim back after its send failed, so the next pass retries it.
 	ReleaseSecretRotationDigestNotice(ctx context.Context, db DBTX, arg ReleaseSecretRotationDigestNoticeParams) (int64, error)
+	// Gives a claim back after a failed send, so the next pass retries it.
+	ReleaseSecretSyncFailureNotice(ctx context.Context, db DBTX, arg ReleaseSecretSyncFailureNoticeParams) error
 	ReleaseSecretSyncKeys(ctx context.Context, db DBTX, arg ReleaseSecretSyncKeysParams) error
 	ReleaseUnownedNotification(ctx context.Context, db DBTX, arg ReleaseUnownedNotificationParams) (int64, error)
 	ReleaseWorkerCandidateOwner(ctx context.Context, db DBTX, arg ReleaseWorkerCandidateOwnerParams) (ReleaseWorkerCandidateOwnerRow, error)
@@ -10717,6 +10731,7 @@ type Querier interface {
 	SetRoutingRetryWorkerLockTimeout(ctx context.Context, db DBTX, lockTimeout string) error
 	SetScenarioRecorderStatus(ctx context.Context, db DBTX, arg SetScenarioRecorderStatusParams) error
 	SetSecretSyncToken(ctx context.Context, db DBTX, arg SetSecretSyncTokenParams) (int64, error)
+	SetSecretSyncWebhookSecret(ctx context.Context, db DBTX, arg SetSecretSyncWebhookSecretParams) (int64, error)
 	SetServiceCapacityProtection(ctx context.Context, db DBTX, enabled bool) ([]byte, error)
 	SetServiceRolloutStepTraffic(ctx context.Context, db DBTX, arg SetServiceRolloutStepTrafficParams) error
 	SetServiceWakeAhead(ctx context.Context, db DBTX, arg SetServiceWakeAheadParams) (SetServiceWakeAheadRow, error)

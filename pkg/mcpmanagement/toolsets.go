@@ -453,10 +453,10 @@ func ParseToolsets(spec string) ([]string, error) {
 		switch name = strings.TrimSpace(name); name {
 		case ToolsetAll:
 			all = true
-		case ToolsetCore, ToolsetRelease, ToolsetDiagnose, ToolsetProvision, ToolsetOperate, ToolsetExecute, ToolsetBuildTools, ToolsetRegistry, ToolsetInvoke, ToolsetSandbox:
+		case ToolsetCore, ToolsetRelease, ToolsetDiagnose, ToolsetProvision, ToolsetOperate, ToolsetExecute, ToolsetBuildTools, ToolsetRegistry, ToolsetInvoke, ToolsetSandbox, ToolsetSandboxTools:
 			seen[name] = true
 		default:
-			return nil, fmt.Errorf("unknown toolset %q; use core, release, diagnose, provision, operate, execute, build-tools, registry, invoke, sandbox or all", name)
+			return nil, fmt.Errorf("unknown toolset %q; use core, release, diagnose, provision, operate, execute, build-tools, registry, invoke, sandbox, sandbox-tools or all", name)
 		}
 	}
 	if all {
@@ -548,6 +548,10 @@ func defaultConnectionToolsets(maximum []string) []string {
 
 // toolListed reports whether the connection's toolsets include name.
 func (m *management) toolListed(name string) bool {
+	if m.sandboxToolList.has(name) {
+		// A sandbox tool listed under its own name is a call of it.
+		name = callSandboxToolTool
+	}
 	if name == findToolsName {
 		// Listed only when the catalog is deferred (tool_catalog.go).
 		return m.catalog.deferring

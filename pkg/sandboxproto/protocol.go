@@ -363,6 +363,20 @@ type Request struct {
 
 	// egress_trust: the session's broker CA, PEM; its placeholders are Env.
 	EgressCA string `json:"egress_ca,omitempty"`
+	// DockerAuths are egress_trust's registry logins for the session's
+	// Docker Engine (ADR-20261207161113 §12): guest-init writes each
+	// username and placeholder into the Docker config and trusts the CA
+	// for each host in Docker's certs.d. A guest-init from before them
+	// refuses the field, and the session does not run half logged in.
+	DockerAuths []DockerAuth `json:"docker_auths,omitempty"`
+}
+
+// DockerAuth is one registry login egress_trust writes.
+type DockerAuth struct {
+	Registry    string   `json:"registry"`
+	Username    string   `json:"username"`
+	Placeholder string   `json:"placeholder"`
+	Hosts       []string `json:"hosts"`
 }
 
 // EgressTrustMaxCABytes is api.SandboxEgressTrustCAMaxBytes.
@@ -542,6 +556,9 @@ func (r Request) Validate() error {
 		default:
 			err = validEnv(r.Env)
 		}
+		if err == nil {
+			err = validDockerAuths(r.DockerAuths)
+		}
 	case OpGrowWorkspace:
 		if r.DeviceBytes < 0 {
 			err = errors.New("device_bytes must not be negative")
@@ -717,6 +734,39 @@ func (r Request) validateCodeContext() error {
 }
 
 // validEnv checks a command's or the session's environment.
+// validDockerAuths checks egress_trust's registry logins: what guest-init
+// writes into a Docker config and a certs.d path must be a plain host, a
+// username without a colon and a placeholder.
+func validDockerAuths(auths []DockerAuth) error {
+	if len(auths) > api.SandboxRegistryCredentialsMax {
+		return fmt.Errorf("docker_auths takes at most %d registries", api.SandboxRegistryCredentialsMax)
+	}
+	for _, a := range auths {
+		if !api.ValidSandboxCredentialHost(a.Registry) || strings.HasPrefix(a.Registry, "*.") {
+			return fmt.Errorf("docker_auths registry %q is not a host", a.Registry)
+		}
+		if !api.ValidBrokeredRegistryUsername(a.Username) {
+			return fmt.Errorf("docker_auths %s: the username must be 1 to %d bytes without a colon or line break", a.Registry, MaxDockerAuthUsernameBytes)
+		}
+		if !api.ValidSandboxCredentialPlaceholder(a.Placeholder) {
+			return fmt.Errorf("docker_auths %s: not a placeholder", a.Registry)
+		}
+		if len(a.Hosts) == 0 || len(a.Hosts) > api.SandboxCredentialHostsMax {
+			return fmt.Errorf("docker_auths %s takes 1 to %d hosts", a.Registry, api.SandboxCredentialHostsMax)
+		}
+		for _, h := range a.Hosts {
+			if !api.ValidSandboxCredentialHost(h) || strings.HasPrefix(h, "*.") {
+				return fmt.Errorf("docker_auths %s: host %q is not a host", a.Registry, h)
+			}
+		}
+	}
+	return nil
+}
+
+// MaxDockerAuthUsernameBytes bounds a registry username in docker_auths,
+// as the registry credential API bounds it.
+const MaxDockerAuthUsernameBytes = api.MaxRegistryUsernameLen
+
 func validEnv(env map[string]string) error {
 	if len(env) > MaxEnvEntries {
 		return fmt.Errorf("env takes at most %d entries", MaxEnvEntries)

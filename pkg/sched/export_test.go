@@ -1553,3 +1553,6 @@ var EnvironmentGitOpsPrefixRunFrom = environmentGitOpsPrefixRunFrom
 
 // ExecutionStartPath exposes executionStartPath (ADR-171 amendment 6).
 var ExecutionStartPath = executionStartPath
+
+// SandboxResumePreferredNodes exposes (*SandboxResume).preferredNodes.
+func SandboxResumePreferredNodes(r *SandboxResume) []string { return r.preferredNodes() }

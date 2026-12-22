@@ -296,6 +296,30 @@ func (q *Queries) InsertSandboxCredentialSealAudit(ctx context.Context, db DBTX,
 	return err
 }
 
+const insertSandboxRegistryCredentialSealAudit = `-- name: InsertSandboxRegistryCredentialSealAudit :exec
+INSERT INTO sandbox_registry_credential_seal_audit (account_id, project_id, registry, credential_set, created_by)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::uuid, $5::text)
+`
+
+type InsertSandboxRegistryCredentialSealAuditParams struct {
+	AccountID     pgtype.UUID
+	ProjectID     pgtype.UUID
+	Registry      string
+	CredentialSet pgtype.UUID
+	CreatedBy     string
+}
+
+func (q *Queries) InsertSandboxRegistryCredentialSealAudit(ctx context.Context, db DBTX, arg InsertSandboxRegistryCredentialSealAuditParams) error {
+	_, err := db.Exec(ctx, insertSandboxRegistryCredentialSealAudit,
+		arg.AccountID,
+		arg.ProjectID,
+		arg.Registry,
+		arg.CredentialSet,
+		arg.CreatedBy,
+	)
+	return err
+}
+
 const insertSecretOpenAudit = `-- name: InsertSecretOpenAudit :exec
 INSERT INTO secret_open_audit (node_id, app_id, via, entries)
 VALUES ($1::uuid, $2::uuid, $3::text, $4::integer)

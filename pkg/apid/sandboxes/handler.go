@@ -79,6 +79,12 @@ type Handler struct {
 	PipelineChanges   ci.AutomationChangesResolver
 	JobClient         *api.Client
 	JobAccount        func(context.Context, string) (state.Account, error)
+	// ToolAccounts resolves sandbox tool grantees and owner handles
+	// (ADR-20261218142233 §7); nil turns grants off.
+	ToolAccounts ToolAccountStore
+	// ToolStatementExports exports sandbox tool statements to the owner's
+	// billing provider (ADR-20261218142233 §9); nil turns invoicing off.
+	ToolStatementExports ToolStatementExports
 	// PersistJobWorkspace uses the private compute gateway for job archives.
 	PersistJobWorkspace func(context.Context, string, string, string, string) (api.PersistSandboxWorkspaceResponse, error)
 	// OpenCheckout and PublishCheckout import source from a connected GitHub
@@ -196,6 +202,11 @@ type Handler struct {
 	// create {volumes} (ADR-20261209094558 §2), once agentd and vmmd mount
 	// them. They need Persistent too. Off, they are sandbox_unsupported.
 	NamedVolumes bool
+	// Tools is FAAS_SANDBOX_TOOLS: the sandbox tool routes and their
+	// publish worker (ADR-20261218142233), once agentd, schedd and vmmd boot
+	// a checkpoint's disk only. They need Checkpoints too. Off, they are
+	// sandbox_unsupported.
+	Tools bool
 	// CapabilityOn decides a product capability's flag for an account
 	// (ADR-20261023115741); nil decides on. POST /v1/sandboxes belongs to
 	// the agents capability, so a create from a checkpoint or with named
@@ -263,6 +274,14 @@ type Handler struct {
 	Credentials         bool
 	SealCredentials     func(namespace string, plain []byte) ([]byte, error)
 	SealGroupCredential GroupCredentialSealer
+	// DockerRegistryCredentials is FAAS_SANDBOX_DOCKER_REGISTRY_CREDENTIALS:
+	// a Docker session's project registry credentials (ADR-20261207161113
+	// §12), on with Credentials once vmmd and guest-init write the Docker
+	// config. SealRegistryCredential has secretd seal one; ResolveProject
+	// finds the project.
+	DockerRegistryCredentials bool
+	SealRegistryCredential    RegistryCredentialSealer
+	ResolveProject            ProjectResolver
 	// TypeSecrets is FAAS_AGENT_DESKTOP_TYPE_SECRET: typed credentials and
 	// the type_secret action on desktops (ADR-20261124075005 amendment 27).
 	TypeSecrets bool
@@ -411,7 +430,11 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 	// another image: secretd records each group value it seals, which a
 	// request refused later should not leave behind.
 	if prob == nil {
-		prob = h.credentials(ctx, acct, body.Credentials, credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r)}, &admission)
+		caller := credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r), Registry: body.RegistryCredentials}
+		if body.RegistryCredentials != nil {
+			caller.RegistryKey, caller.RegistryAccess = registryCredentialAccess(r)
+		}
+		prob = h.credentials(ctx, acct, body.Credentials, caller, &admission)
 	}
 	if prob == nil && body.Image != "" {
 		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)

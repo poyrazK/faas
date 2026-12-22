@@ -7342,6 +7342,9 @@ from .realtime_worker_heartbeat_request import RealtimeWorkerHeartbeatRequest
 from .rebind_environment_git_source_request import RebindEnvironmentGitSourceRequest
 from .rebind_environment_git_source_request_approval_policy import RebindEnvironmentGitSourceRequestApprovalPolicy
 from .receive_inbound_webhook_body import ReceiveInboundWebhookBody
+from .receive_secret_sync_webhook_body import ReceiveSecretSyncWebhookBody
+from .receive_secret_sync_webhook_response_202 import ReceiveSecretSyncWebhookResponse202
+from .receive_secret_sync_webhook_response_202_status import ReceiveSecretSyncWebhookResponse202Status
 from .reconcile_object_storage_compute_triggers_request import ReconcileObjectStorageComputeTriggersRequest
 from .record_dev_sync_request import RecordDevSyncRequest
 from .record_dev_sync_request_status import RecordDevSyncRequestStatus
@@ -8452,6 +8455,7 @@ from .secret_sync_response import SecretSyncResponse
 from .secret_sync_status import SecretSyncStatus
 from .secret_sync_target import SecretSyncTarget
 from .secret_sync_target_kind import SecretSyncTargetKind
+from .secret_sync_webhook import SecretSyncWebhook
 from .secret_syncs_response import SecretSyncsResponse
 from .security_activity_event import SecurityActivityEvent
 from .security_activity_response import SecurityActivityResponse
@@ -16448,6 +16452,9 @@ __all__ = (
     "RebindEnvironmentGitSourceRequest",
     "RebindEnvironmentGitSourceRequestApprovalPolicy",
     "ReceiveInboundWebhookBody",
+    "ReceiveSecretSyncWebhookBody",
+    "ReceiveSecretSyncWebhookResponse202",
+    "ReceiveSecretSyncWebhookResponse202Status",
     "ReconcileObjectStorageComputeTriggersRequest",
     "RecordDevSyncRequest",
     "RecordDevSyncRequestStatus",
@@ -17511,6 +17518,7 @@ __all__ = (
     "SecretSyncStatus",
     "SecretSyncTarget",
     "SecretSyncTargetKind",
+    "SecretSyncWebhook",
     "SecurityActivityEvent",
     "SecurityActivityResponse",
     "SecurityQuarantineRecoveryRequest",

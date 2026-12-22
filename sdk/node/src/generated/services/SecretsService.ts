@@ -2795,6 +2795,433 @@ export class SecretsService {
     });
   }
   /**
+   * Replace a Doppler sync's webhook signing secret.
+   * Makes a new signing secret and returns the webhook to configure in
+   * Doppler. The old secret stops verifying at once. The secret is shown
+   * only in this response and the create response.
+   *
+   * @returns SecretSyncResponse The sync and its webhook.
+   * @throws ApiError
+   */
+  public static rotateSecretSyncWebhook({
+    id,
+  }: {
+    /**
+     * ID of the Doppler sync whose webhook secret to replace.
+     */
+    id: string,
+  }): CancelablePromise<SecretSyncResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/secret-syncs/{id}/webhook-secret',
+      path: {
+        'id': id,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Doppler's change notification for a secret sync.
+   * This route does not use a Gregale bearer key. X-Doppler-Signature
+   * must be sha256= and the hex HMAC-SHA256 of the raw body under the
+   * sync's webhook secret. A verified call only marks the sync due; the
+   * next run reads the config through Doppler's API, and the body is
+   * never read for values. An unknown sync and a bad signature both
+   * answer 401; failures count against a per-IP limit.
+   *
+   * @returns any The sync is due and runs within a minute.
+   * @throws ApiError
+   */
+  public static receiveSecretSyncWebhook({
+    id,
+    xDopplerSignature,
+    requestBody,
+  }: {
+    /**
+     * ID of the sync Doppler notifies.
+     */
+    id: string,
+    /**
+     * sha256= and the hex HMAC-SHA256 of the raw body.
+     */
+    xDopplerSignature: string,
+    requestBody?: Record<string, any>,
+  }): CancelablePromise<{
+    status: 'due';
+  }> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/secret-syncs/{id}/webhook',
+      path: {
+        'id': id,
+      },
+      headers: {
+        'X-Doppler-Signature': xDopplerSignature,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        401: `code: unauthorized`,
+        413: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List an organization's secret syncs.
+   * Ongoing syncs from a provider (Doppler) into an app's secrets.
+   * Tokens and values are never returned.
+   * On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
+   *
+   * @returns SecretSyncsResponse The syncs, on the organization's routes.
+   * @throws ApiError
+   */
+  public static listOrgSecretSyncs({
+    organization,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+  }): CancelablePromise<SecretSyncsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/secret-syncs',
+      path: {
+        'organization': organization,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Sync an app's secrets from a Doppler config (organization).
+   * Checks the token with one read, saves the sync and applies its first
+   * run. With dry_run the plan is returned and nothing is saved. An
+   * existing key is skipped and named unless adopt is set.
+   * On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
+   *
+   * @returns SecretSyncResponse The dry run's plan, on the organization's routes.
+   * @throws ApiError
+   */
+  public static createOrgSecretSync({
+    organization,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    requestBody: CreateSecretSyncRequest,
+  }): CancelablePromise<SecretSyncResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/secret-syncs',
+      path: {
+        'organization': organization,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: plan_limit_secret_syncs`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a secret sync (organization).
+   * The sync's status, last run and the keys it manages, on the organization's routes.
+   * @returns SecretSyncResponse The sync, its status and the keys it manages, on the organization's routes.
+   * @throws ApiError
+   */
+  public static getOrgSecretSync({
+    organization,
+    id,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * ID of the sync to read or delete, on the organization's routes.
+     */
+    id: string,
+  }): CancelablePromise<SecretSyncResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/secret-syncs/{id}',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Delete a secret sync (organization).
+   * Stops the organization's sync. The keys it managed stay as ordinary secrets.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteOrgSecretSync({
+    organization,
+    id,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * ID of the sync to read or delete, on the organization's routes.
+     */
+    id: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/orgs/{organization}/secret-syncs/{id}',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Run a secret sync now (organization).
+   * Reads the source and applies changes now. confirm_removals applies a
+   * run held as paused_large_removal once.
+   * On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
+   *
+   * @returns SecretSyncResponse The sync and the run's plan, on the organization's routes.
+   * @throws ApiError
+   */
+  public static runOrgSecretSync({
+    organization,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * ID of the sync to run, on the organization's routes.
+     */
+    id: string,
+    requestBody?: RunSecretSyncRequest,
+  }): CancelablePromise<SecretSyncResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/secret-syncs/{id}/run',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Replace a secret sync's provider token (organization).
+   * Checks the token with one read, saves it and re-enables a disabled sync, on the organization's routes.
+   * @returns SecretSyncResponse The sync with its new token saved, on the organization's routes.
+   * @throws ApiError
+   */
+  public static setOrgSecretSyncToken({
+    organization,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * ID of the sync whose token to replace, on the organization's routes.
+     */
+    id: string,
+    requestBody: SetSecretSyncTokenRequest,
+  }): CancelablePromise<SecretSyncResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/orgs/{organization}/secret-syncs/{id}/token',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Stop a secret sync from managing one key (organization).
+   * The key keeps its value as an ordinary secret, on the organization's routes.
+   * @returns SecretSyncResponse The sync without the detached key, on the organization's routes.
+   * @throws ApiError
+   */
+  public static detachOrgSecretSyncKey({
+    organization,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * ID of the sync to detach a key from, on the organization's routes.
+     */
+    id: string,
+    requestBody: DetachSecretSyncKeyRequest,
+  }): CancelablePromise<SecretSyncResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/secret-syncs/{id}/detach',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Replace a Doppler sync's webhook signing secret (organization).
+   * Makes a new signing secret and returns the webhook to configure in
+   * Doppler. The old secret stops verifying at once. The secret is shown
+   * only in this response and the create response.
+   * On the organization's routes the sync belongs to the organization, and its members with access to the app can use it.
+   *
+   * @returns SecretSyncResponse The sync and its webhook, on the organization's routes.
+   * @throws ApiError
+   */
+  public static rotateOrgSecretSyncWebhook({
+    organization,
+    id,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * ID of the Doppler sync whose webhook secret to replace, on the organization's routes.
+     */
+    id: string,
+  }): CancelablePromise<SecretSyncResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/secret-syncs/{id}/webhook-secret',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
    * List every sealed secret across the caller's account.
    * Replaces the per-app fan-out from `/v1/apps/{slug}/secrets`
    * with one account-scoped read. Each row carries

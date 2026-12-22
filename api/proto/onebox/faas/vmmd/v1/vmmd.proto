@@ -3837,7 +3837,7 @@ message RunSandboxStart {
   // ADR-20261128180713 §4: the browser's agents may type into payment
   // providers' frames; vmmd puts GREGALE_BROWSER_PAYMENT_FRAMES=1 in
   // gregale-browser's start command, which act asks for it.
-  bool browser_payment_frames = 49;
+  bool browser_payment_frames = 50;
   // ADR-20261206152828 §2: how the browser answers its pages' JavaScript
   // dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in
   // gregale-browser's start command.
@@ -3870,6 +3870,10 @@ message RunSandboxStart {
   // dedicated sessions only once FAAS_SANDBOX_DEDICATED_EGRESS is on, after
   // the runtime release).
   string dedicated_egress_ip = 48;
+  // disk_only: with session_capture and forked_from, boot the capture's
+  // drive1 cold without restoring its memory (ADR-20261218142233 §5). A
+  // vmmd from before it restores the memory; the booted method tells.
+  bool disk_only = 49;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches

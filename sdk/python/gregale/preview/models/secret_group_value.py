@@ -26,6 +26,10 @@ class SecretGroupValue:
     created_at: datetime.datetime
     updated_at: datetime.datetime
     value_changed_at: datetime.datetime | Unset = UNSET
+    synced_by: str | Unset = UNSET
+    """Source of the secret sync that owns this group key, such as doppler:shop/prd or op://Production/stripe.
+    Absent for a group key set by hand; a synced key can only be changed at the provider or after it is detached.
+   """
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,6 +49,8 @@ class SecretGroupValue:
         if not isinstance(self.value_changed_at, Unset):
             value_changed_at = self.value_changed_at.isoformat()
 
+        synced_by = self.synced_by
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -59,6 +65,8 @@ class SecretGroupValue:
         )
         if value_changed_at is not UNSET:
             field_dict["value_changed_at"] = value_changed_at
+        if synced_by is not UNSET:
+            field_dict["synced_by"] = synced_by
 
         return field_dict
 
@@ -84,6 +92,8 @@ class SecretGroupValue:
         else:
             value_changed_at = datetime.datetime.fromisoformat(_value_changed_at)
 
+        synced_by = d.pop("synced_by", UNSET)
+
         secret_group_value = cls(
             key=key,
             version=version,
@@ -92,6 +102,7 @@ class SecretGroupValue:
             created_at=created_at,
             updated_at=updated_at,
             value_changed_at=value_changed_at,
+            synced_by=synced_by,
         )
 
         secret_group_value.additional_properties = d
