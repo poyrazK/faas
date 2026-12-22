@@ -3,6 +3,7 @@ package state_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -72,6 +73,12 @@ func analyticsCohortEvents(t *testing.T, st state.Store, ctx context.Context) {
 
 	refresh(power, ids[0], ids[1])
 	refresh(quiet, ids[0])
+	reader := st.(state.FlagCustomerReader)
+	for i, want := range [][]string{{"power", "quiet"}, {"power"}, nil} {
+		if got, err := reader.FlagCohortsForCustomer(ctx, env.ID, ids[i]); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("cohorts of customer %d = %v, %v; want %v", i, got, err, want)
+		}
+	}
 	if got := drainPlatformEvents(ctx, t, st); len(got) != 0 {
 		t.Fatalf("first computation published %d events", len(got))
 	}
