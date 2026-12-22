@@ -90,7 +90,7 @@ func TestMetalSandboxDockerWarmRestore(t *testing.T) {
 		engines := map[string]string{}
 		for _, req := range []SandboxWakeRequest{a, b} {
 			wake(t, req, WakeRestore)
-			out := run(t, req, `docker info --format '{{.Driver}} {{.DockerRootDir}}'; stat -f -c 'data=%t' /var/lib/docker; echo "dockerd=$(pgrep -c -x dockerd)"`)
+			out := run(t, req, `docker info --format '{{.Driver}} {{.DockerRootDir}}'; stat -f -c 'data=%t' /var/lib/docker; echo "dockerd=$(pgrep -x dockerd | wc -l)"`)
 			if !strings.Contains(out, "overlay2 /var/lib/docker") || !strings.Contains(out, "data=ef53") || !strings.Contains(out, "dockerd=1") {
 				t.Fatalf("%s: docker after the restore:\n%s", req.Instance, out)
 			}
@@ -133,7 +133,7 @@ sleep 0.3`)
 	t.Run("a session without docker restores the same snapshot without an engine", func(t *testing.T) {
 		req := machine("sbx-dw-plain", false, snap)
 		wake(t, req, WakeRestore)
-		if out, _ := rootExec(t, m, req.Instance, req.SandboxID, "pgrep -c -x dockerd"); strings.TrimSpace(out) != "0" {
+		if out, _ := rootExec(t, m, req.Instance, req.SandboxID, "pgrep -x dockerd | wc -l"); strings.TrimSpace(out) != "0" {
 			t.Fatalf("dockerd processes = %q, want 0", out)
 		}
 	})
