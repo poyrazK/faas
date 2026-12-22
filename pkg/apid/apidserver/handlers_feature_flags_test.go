@@ -61,8 +61,9 @@ func TestFeatureFlagCapabilityRequiredForEnabledAttributeRules(t *testing.T) {
 // cause.
 func TestFeatureFlagsDisabledNamesTheOperatorGate(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
-	// Flags are beta and on by default (ADR-20261210122852), so switch them off.
-	(*e.S()).SeedPlatformFlag(platformflags.CustomerFlags, platformflags.Definition{Enabled: true})
+	// Flags are beta and on by default (ADR-20261210122852), so switch the
+	// whole installation's gate off.
+	(*e.S()).SeedPlatformFlag(platformflags.CustomerFlags, platformflags.Definition{})
 	// Project access resolves the addressed project first (#4882), so the gate
 	// is observed on a project the caller owns.
 	if _, err := (*e.Store()).CreateProject(t.Context(), state.Project{AccountID: (*e.Acct()).ID, Slug: "flags"}); err != nil {
