@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS tenant_connections (
     tokens_sealed       bytea CHECK (octet_length(tokens_sealed) BETWEEN 1 AND 65536),
     generation          bigint NOT NULL DEFAULT 0 CHECK (generation >= 0),
     expires_at          timestamptz,
+    refreshable         boolean NOT NULL DEFAULT false,
+    refresh_after       timestamptz NOT NULL DEFAULT now(),
     lease_id            uuid,
     lease_until         timestamptz,
     created_at          timestamptz NOT NULL DEFAULT now(),
@@ -77,11 +79,51 @@ CREATE INDEX IF NOT EXISTS tenant_connection_attempts_expiry_idx
     ON tenant_connection_attempts (expires_at) WHERE phase <> 'done';
 COMMENT ON TABLE tenant_connection_attempts IS
     'ADR-20261027090017 amendment 1: one sign-in, from the single-use link to the exchange. exchange_sealed holds the code and PKCE verifier for outboundd until it is used.';
+
+-- Tokens to revoke at the provider. No foreign keys: the row outlives a
+-- deleted connection, client, tenant or account, by at most a day.
+CREATE TABLE IF NOT EXISTS tenant_connection_revocations (
+    id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    connection_id    uuid NOT NULL,
+    account_id       uuid NOT NULL,
+    oauth_client_id  uuid NOT NULL,
+    provider         text NOT NULL,
+    tokens_sealed    bytea NOT NULL CHECK (octet_length(tokens_sealed) BETWEEN 1 AND 65536),
+    attempts         integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_at          timestamptz NOT NULL DEFAULT now(),
+    created_at       timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS tenant_connection_revocations_next_idx ON tenant_connection_revocations (next_at);
+COMMENT ON TABLE tenant_connection_revocations IS
+    'ADR-20261027090017: tokens no longer used, sealed for outboundd, until it has told the provider. Filled by trigger; rows end within a day.';
+
+CREATE INDEX IF NOT EXISTS tenant_connections_expiry_idx ON tenant_connections (expires_at) WHERE state = 'active';
+
+-- Whatever takes tokens off a connection, a cascade included, queues them
+-- for revocation. A replaced grant is left to lapse: revoking it may end
+-- the new one, which the same person gave the same client.
+CREATE OR REPLACE FUNCTION queue_tenant_connection_revocation() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO tenant_connection_revocations (connection_id, account_id, oauth_client_id, provider, tokens_sealed)
+    VALUES (OLD.id, OLD.account_id, OLD.oauth_client_id, OLD.provider, OLD.tokens_sealed);
+    RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS tenant_connections_revoke_update ON tenant_connections;
+CREATE TRIGGER tenant_connections_revoke_update AFTER UPDATE ON tenant_connections
+    FOR EACH ROW WHEN (OLD.tokens_sealed IS NOT NULL AND NEW.tokens_sealed IS NULL AND NEW.reason <> 'replaced')
+    EXECUTE FUNCTION queue_tenant_connection_revocation();
+DROP TRIGGER IF EXISTS tenant_connections_revoke_delete ON tenant_connections;
+CREATE TRIGGER tenant_connections_revoke_delete AFTER DELETE ON tenant_connections
+    FOR EACH ROW WHEN (OLD.tokens_sealed IS NOT NULL) EXECUTE FUNCTION queue_tenant_connection_revocation();
 -- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
 DROP TABLE IF EXISTS tenant_connection_attempts;
 DROP TABLE IF EXISTS tenant_connections;
+DROP TABLE IF EXISTS tenant_connection_revocations;
+DROP FUNCTION IF EXISTS queue_tenant_connection_revocation();
 DROP TABLE IF EXISTS tenant_oauth_clients;
 -- +goose StatementEnd

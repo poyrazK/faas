@@ -178,7 +178,7 @@ Neither existing kind records a tenant. The second supports only public clients 
 
 This replaces the separate callback domain of §2. The callback serves no customer content, and a `__Host-` cookie cannot be set by another host.
 
-**States:** `pending`, `active`, `refreshing`, `reconnect_required`, `revoked`. An exchange or refresh that fails or whose outcome is unknown ends in `reconnect_required`, with a webhook to the seller. Suspending a tenant stops use at once. Deleting one revokes.
+**States:** `pending`, `active`, `refreshing`, `reconnect_required`, `revoked`. An exchange that fails, a refresh the provider answers with `invalid_grant`, and either with an unknown outcome end in `reconnect_required`, with a webhook to the seller. A refresh refused for another reason, such as a wrong client secret, keeps the grant and is tried again. Suspending a tenant stops use at once. Deleting one revokes.
 
 ### What each provider requires
 
@@ -204,6 +204,9 @@ Those of §7, and:
 | `AgentPolicyConnectionToolsMax` | 32 per connection |
 | `TenantConnectionStartTTLSec` | 600 |
 | `TenantConnectionExchangeTimeoutSec` | 20 |
+| `TenantConnectionRefreshAheadSec` | 1800, how early a grant is renewed |
+| `TenantConnectionRefreshWaitSec` | 300 between refused refreshes |
+| `TenantConnectionRevocationKeepSec` | 86400, how long revoking at the provider is tried |
 | `TenantConnectionReturnWaitSec` | 8, how long the browser waits for the exchange |
 | `TenantConnectionCallTimeoutSec` | 60, connecting included |
 | `TenantConnectionListTimeoutSec` | 10 for reading the servers' tool lists |
@@ -217,7 +220,7 @@ The release is one; the pull requests are not. Everything stays behind the inter
 
 1. **Own MCP servers** (built 2026-12-22, switched off). The policy, the MCP client, modes, taint and approvals, using an integration's sealed credential.
 2. **OAuth clients and sign-in** (built 2026-12-22, switched off; not yet tried against Linear). Tables, sealing, the connect page and callback, the exchange in outboundd. Linear first, as the least restricted.
-3. **Lifecycle.** Refresh, revocation, tenant suspension and deletion, webhooks, CLI.
+3. **Lifecycle.** Refresh, revocation, tenant suspension and offboarding (built 2026-12-22, switched off); webhooks and CLI are still to come.
 4. **Providers.** GitHub, Notion, Google, then Slack, each with a live check before its preset is enabled.
 5. **Release evidence.** A journey with a fixture MCP server and a fixture OAuth provider, metal acceptance, documentation.
 

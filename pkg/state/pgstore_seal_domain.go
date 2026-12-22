@@ -80,6 +80,7 @@ const (
 	OutboundSealedCredentialTenantClient    = "tenant_client"
 	OutboundSealedCredentialTenantTokens    = "tenant_tokens"
 	OutboundSealedCredentialTenantExchanges = "tenant_exchange"
+	OutboundSealedCredentialTenantRevoked   = "tenant_revoked"
 )
 
 // OutboundSealedCredential is one sealed outbound provider credential,
@@ -113,6 +114,8 @@ func (s *PgStore) ListOutboundSealedCredentials(ctx context.Context, afterKind, 
 			UNION ALL
 			SELECT 'tenant_exchange', connection_id::text, exchange_sealed
 			  FROM tenant_connection_attempts WHERE exchange_sealed IS NOT NULL
+			UNION ALL
+			SELECT 'tenant_revoked', id::text, tokens_sealed FROM tenant_connection_revocations
 		) credential
 		 WHERE (kind, id) > ($1, $2)
 		 ORDER BY kind, id
@@ -161,6 +164,9 @@ func (s *PgStore) ResealOutboundCredential(ctx context.Context, c OutboundSealed
 	case OutboundSealedCredentialTenantExchanges:
 		query = `UPDATE tenant_connection_attempts SET exchange_sealed = $3
 		          WHERE connection_id = $1::uuid AND exchange_sealed = $2`
+	case OutboundSealedCredentialTenantRevoked:
+		query = `UPDATE tenant_connection_revocations SET tokens_sealed = $3
+		          WHERE id = $1::uuid AND tokens_sealed = $2`
 	default:
 		return false, fmt.Errorf("state: reseal outbound credential: unknown kind %q", c.Kind)
 	}

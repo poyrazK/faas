@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"filippo.io/age"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/migrations"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -41,6 +42,7 @@ type flow struct {
 	h        *tenantconnections.Handler
 	mux      *http.ServeMux
 	store    *store.Store
+	pool     *pgxpool.Pool
 	identity *age.X25519Identity
 	logs     *strings.Builder
 	// answer is the provider's token endpoint; sent is what reached it.
@@ -57,7 +59,7 @@ func newFlow(t *testing.T) *flow {
 	}
 	up, _, _ := strings.Cut(string(raw), "-- +goose Down")
 	for _, q := range []string{`CREATE TABLE accounts (id uuid PRIMARY KEY, status text NOT NULL DEFAULT 'active');
-		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), name text NOT NULL, status text NOT NULL DEFAULT 'active');`, up,
+		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, name text NOT NULL, status text NOT NULL DEFAULT 'active');`, up,
 		`INSERT INTO accounts (id) VALUES ('` + accountID + `'),('` + otherID + `');
 		INSERT INTO platform_tenants (id,account_id,name) VALUES ('` + tenantID + `','` + accountID + `','<b>Acme</b>');`} {
 		if _, err := pool.Exec(t.Context(), q); err != nil {
@@ -68,7 +70,7 @@ func newFlow(t *testing.T) *flow {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &flow{T: t, store: store.New(pool), identity: identity, mux: http.NewServeMux(), logs: &strings.Builder{}}
+	f := &flow{T: t, store: store.New(pool), pool: pool, identity: identity, mux: http.NewServeMux(), logs: &strings.Builder{}}
 	f.answer = func(url.Values) (int, string) {
 		return 200, `{"access_token":"access-secret","refresh_token":"refresh-secret","token_type":"Bearer","expires_in":86399,"scope":"read write"}`
 	}
@@ -85,13 +87,15 @@ type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// step runs outboundd's worker once.
-func (f *flow) step() bool {
-	w := &tenantoauth.Worker{Store: f.store, Identities: []*age.X25519Identity{f.identity}, Recipients: []*age.X25519Recipient{f.identity.Recipient()},
+// step exchanges one code as outboundd does.
+func (f *flow) step() bool { return f.worker().Step(f.Context()) }
+
+func (f *flow) worker() *tenantoauth.Worker {
+	return &tenantoauth.Worker{Store: f.store, Identities: []*age.X25519Identity{f.identity}, Recipients: []*age.X25519Recipient{f.identity.Recipient()},
 		Log: slog.New(slog.NewTextHandler(f.logs, nil)),
 		HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-			if r.URL.String() != "https://api.linear.app/oauth/token" {
-				f.Errorf("a code was sent to %s", r.URL)
+			if u := r.URL.String(); u != "https://api.linear.app/oauth/token" && u != "https://api.linear.app/oauth/revoke" {
+				f.Errorf("a secret was sent to %s", r.URL)
 			}
 			_ = r.ParseForm()
 			f.sent = append(f.sent, r.PostForm)
@@ -101,7 +105,6 @@ func (f *flow) step() bool {
 			}
 			return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})}}
-	return w.Step(f.Context())
 }
 
 func (f *flow) call(serve func(http.ResponseWriter, *http.Request, state.Account), plan api.Plan, method, path, body string, id string) (int, string) {
@@ -289,8 +292,20 @@ func TestSignInsThatEndWithoutAGrant(t *testing.T) {
 		}
 		for f.step() {
 		}
-		if c := f.connection(id); c.State != store.ReconnectRequired || c.Reason != tc.reason || len(f.sent) > 1 {
-			t.Errorf("%s: %+v after %d exchanges", name, c, len(f.sent))
+		if c := f.connection(id); c.State != store.ReconnectRequired || c.Reason != tc.reason {
+			t.Errorf("%s: %+v", name, c)
+		}
+		// Only a grant short of a scope is handed back.
+		exchanges, revoked := 0, 0
+		for _, form := range f.sent {
+			if form.Get("grant_type") != "" {
+				exchanges++
+			} else {
+				revoked++
+			}
+		}
+		if exchanges > 1 || (revoked == 1) != (tc.reason == tenantoauth.ReasonScopes) {
+			t.Errorf("%s: %d exchanges, %d revocations", name, exchanges, revoked)
 		}
 	}
 }

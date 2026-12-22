@@ -2359,7 +2359,7 @@ path.
 Under the same switch, a seller registers its OAuth client at a provider and
 sends a customer a link to connect their account. Linear is the only provider
 so far. **Runs cannot use these connections yet**: a policy that names a
-`provider` is refused, and an expired token is not refreshed.
+`provider` is refused.
 
 1. `POST /v1/oauth-clients` stores the client. `GET /v1/oauth-clients` also
    returns the `redirect_uri` to register with the provider.
@@ -2376,5 +2376,15 @@ so far. **Runs cannot use these connections yet**: a policy that names a
   `access_denied`, `provider_error`, `provider_rejected`,
   `scopes_not_granted`, `sign_in_expired`, `exchange_uncertain` (the answer
   was lost, so the code is not sent again) or `internal_error`.
-- **Revoking** deletes the stored tokens. It does not yet tell the provider;
-  the customer can remove the access in the provider's settings.
+  `provider_unreachable` means the code was never taken.
+- **Refresh.** outboundd renews a grant 30 minutes before it expires. When the
+  provider refuses for another reason than the grant (a wrong client secret, a
+  rate limit, no route), the grant is kept and tried again after 5 minutes.
+  `grant_ended`, `scopes_not_granted`, `expired` and `refresh_uncertain` (the
+  answer was lost, and the refresh token may be spent) need a new sign-in.
+- **Suspending** a tenant stops use and refresh at once and keeps the grant.
+- **Revoking**, offboarding the tenant or deleting the account ends the grant.
+  outboundd then tells the provider, and tries for a day. After that the
+  tokens are deleted either way: look for "did not revoke" in its log.
+- **Reconnecting** replaces the earlier grant without revoking it at the
+  provider, because that could end the new one too.

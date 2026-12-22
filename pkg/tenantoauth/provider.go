@@ -26,12 +26,12 @@ type Scope struct {
 
 // Provider is a preset.
 type Provider struct {
-	ID, Name                       string
-	AuthorizeURL, TokenURL, MCPURL string
-	Scopes                         []Scope
-	scopeSeparator                 string
-	authorizeParams                map[string]string
-	SecretRequired                 bool
+	ID, Name                                  string
+	AuthorizeURL, TokenURL, RevokeURL, MCPURL string
+	Scopes                                    []Scope
+	scopeSeparator                            string
+	authorizeParams                           map[string]string
+	SecretRequired                            bool
 	// RequiredScope is one the provider always grants, so a connection
 	// has to ask for it and the customer is told.
 	RequiredScope string
@@ -39,7 +39,7 @@ type Provider struct {
 
 var providers = []Provider{{
 	ID: "linear", Name: "Linear",
-	AuthorizeURL: "https://linear.app/oauth/authorize", TokenURL: "https://api.linear.app/oauth/token", MCPURL: "https://mcp.linear.app/mcp",
+	AuthorizeURL: "https://linear.app/oauth/authorize", TokenURL: "https://api.linear.app/oauth/token", RevokeURL: "https://api.linear.app/oauth/revoke", MCPURL: "https://mcp.linear.app/mcp",
 	Scopes: []Scope{
 		{"read", "Read your workspace's issues, projects and comments"},
 		{"write", "Create and change issues, projects and comments"},

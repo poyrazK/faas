@@ -11,7 +11,7 @@ import (
 )
 
 func TestPgPlatformTenantOffboardingApplyRevokesAndPersistsReceipt(t *testing.T) {
-	store, _, ctx := pgStoreWithPool(t)
+	store, pool, ctx := pgStoreWithPool(t)
 	accountID, appID := seedConsumerKeyAccountApp(t, ctx, store)
 	externalRef := "offboard-" + uuid.NewString()
 	created, err := store.ApplyPlatformTenant(ctx, state.ApplyPlatformTenantParams{
@@ -54,6 +54,14 @@ func TestPgPlatformTenantOffboardingApplyRevokesAndPersistsReceipt(t *testing.T)
 		t.Fatal(err)
 	}
 
+	// ADR-20261027090017: what the tenant connected has to end as well.
+	if _, err := pool.Exec(ctx, `with c as (insert into tenant_oauth_clients (account_id, provider, display_name, client_id, return_origins)
+			values ($1::uuid, 'linear', 'Seller', 'client', array['https://seller.example']) returning id)
+		insert into tenant_connections (account_id, platform_tenant_id, oauth_client_id, provider, scopes, state, tokens_sealed, connected_at)
+		select $1::uuid, $2::uuid, c.id, 'linear', array['read'], 'active', 'sealed'::bytea, now() from c`, accountID, created.Tenant.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	plan, err := store.PlanPlatformTenantOffboarding(ctx, accountID, created.Tenant.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +74,13 @@ func TestPgPlatformTenantOffboardingApplyRevokesAndPersistsReceipt(t *testing.T)
 	applied, err := store.ApplyPlatformTenantOffboarding(ctx, accountID, created.Tenant.ID, plan.PlanHash)
 	if err != nil || !applied.Applied || applied.ReceiptID == "" || applied.PlanHash != plan.PlanHash || applied.Actions != plan.Actions {
 		t.Fatalf("offboarding apply = %+v, %v", applied, err)
+	}
+	var connection string
+	var toRevoke int
+	if err := pool.QueryRow(ctx, `select state || ' ' || reason, (select count(*) from tenant_connection_revocations where account_id = $1::uuid)
+		from tenant_connections where account_id = $1::uuid and tokens_sealed is null`, accountID).Scan(&connection, &toRevoke); err != nil ||
+		connection != "revoked tenant_offboarded" || toRevoke != 1 {
+		t.Fatalf("connection after offboarding = %q with %d to revoke, %v", connection, toRevoke, err)
 	}
 	tenant, err := store.GetPlatformTenant(ctx, accountID, created.Tenant.ID)
 	if err != nil || tenant.Status != state.PlatformTenantSuspended {

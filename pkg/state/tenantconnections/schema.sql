@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS tenant_connections (
     tokens_sealed       bytea CHECK (octet_length(tokens_sealed) BETWEEN 1 AND 65536),
     generation          bigint NOT NULL DEFAULT 0 CHECK (generation >= 0),
     expires_at          timestamptz,
+    refreshable         boolean NOT NULL DEFAULT false,
+    refresh_after       timestamptz NOT NULL DEFAULT now(),
     lease_id            uuid,
     lease_until         timestamptz,
     created_at          timestamptz NOT NULL DEFAULT now(),
@@ -50,4 +52,15 @@ CREATE TABLE IF NOT EXISTS tenant_connection_attempts (
     expires_at        timestamptz NOT NULL,
     CHECK ((phase = 'authorizing') <= (state_sha256 IS NOT NULL AND browser_sha256 IS NOT NULL)),
     CHECK ((phase = 'exchanging') = (exchange_sealed IS NOT NULL))
+);
+CREATE TABLE IF NOT EXISTS tenant_connection_revocations (
+    id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    connection_id    uuid NOT NULL,
+    account_id       uuid NOT NULL,
+    oauth_client_id  uuid NOT NULL,
+    provider         text NOT NULL,
+    tokens_sealed    bytea NOT NULL CHECK (octet_length(tokens_sealed) BETWEEN 1 AND 65536),
+    attempts         integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_at          timestamptz NOT NULL DEFAULT now(),
+    created_at       timestamptz NOT NULL DEFAULT now()
 );

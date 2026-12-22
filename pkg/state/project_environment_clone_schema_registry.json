@@ -181,6 +181,21 @@
     "kind": "account_identity"
   },
   {
+    "table": "tenant_connection_revocations",
+    "columns": [
+      "account_id",
+      "attempts",
+      "connection_id",
+      "created_at",
+      "id",
+      "next_at",
+      "oauth_client_id",
+      "provider",
+      "tokens_sealed"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "tenant_connections",
     "columns": [
       "account_id",
@@ -195,6 +210,8 @@
       "platform_tenant_id",
       "provider",
       "reason",
+      "refresh_after",
+      "refreshable",
       "scopes",
       "state",
       "tokens_sealed",

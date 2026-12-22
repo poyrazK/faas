@@ -188,14 +188,14 @@ func TestExchangeActivatesOncePerTenant(t *testing.T) {
 		t.Fatalf("a code was claimed twice: %v, %v", ok, err)
 	}
 	expiry := time.Now().Add(time.Hour)
-	if err := s.FinishExchange(ctx, first, []byte("tokens one"), &expiry, ""); err != nil {
+	if err := s.FinishExchange(ctx, first, []byte("tokens one"), &expiry, true, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FinishExchange(ctx, first, []byte("again"), nil, ""); !errors.Is(err, tenantconnections.ErrLinkUsed) {
+	if err := s.FinishExchange(ctx, first, []byte("again"), nil, false, ""); !errors.Is(err, tenantconnections.ErrLinkUsed) {
 		t.Errorf("finished twice: %v", err)
 	}
 	again := signIn(t, s, tenant, "two")
-	if err := s.FinishExchange(ctx, again, []byte("tokens two"), nil, ""); err != nil {
+	if err := s.FinishExchange(ctx, again, []byte("tokens two"), nil, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	live, ok, err := s.LiveConnection(ctx, account, tenant, "linear")
@@ -231,7 +231,7 @@ func TestConcurrentSignInsLeaveOneLiveGrant(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, e := range []tenantconnections.Exchange{a, b} {
 		wg.Go(func() {
-			if err := s.FinishExchange(t.Context(), e, []byte("tokens"), nil, ""); err != nil {
+			if err := s.FinishExchange(t.Context(), e, []byte("tokens"), nil, false, ""); err != nil {
 				t.Error(err)
 			}
 		})
@@ -256,7 +256,7 @@ func TestRevokeWinsOverAnExchange(t *testing.T) {
 			t.Fatalf("%+v, %v", c, err)
 		}
 	}
-	if err := s.FinishExchange(ctx, e, []byte("tokens"), nil, ""); !errors.Is(err, tenantconnections.ErrLinkUsed) {
+	if err := s.FinishExchange(ctx, e, []byte("tokens"), nil, false, ""); !errors.Is(err, tenantconnections.ErrLinkUsed) {
 		t.Errorf("a revoked sign-in became active: %v", err)
 	}
 }
@@ -266,7 +266,7 @@ func TestSignInsThatDoNotFinish(t *testing.T) {
 	ctx := t.Context()
 	c := client(t, s, account, "", "all")
 	failed := signIn(t, s, tenant, "failed")
-	if err := s.FinishExchange(ctx, failed, nil, nil, "provider_rejected"); err != nil {
+	if err := s.FinishExchange(ctx, failed, nil, nil, false, "provider_rejected"); err != nil {
 		t.Fatal(err)
 	}
 	lost := signIn(t, s, tenant, "lost")
@@ -315,7 +315,7 @@ func TestClientWithALiveGrantStays(t *testing.T) {
 	s, _ := open(t)
 	c := client(t, s, account, "", "all")
 	e := signIn(t, s, tenant, "one")
-	if err := s.FinishExchange(t.Context(), e, []byte("tokens"), nil, ""); err != nil {
+	if err := s.FinishExchange(t.Context(), e, []byte("tokens"), nil, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteClient(t.Context(), account, c.ID); !errors.Is(err, tenantconnections.ErrClientInUse) {

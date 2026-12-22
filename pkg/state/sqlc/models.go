@@ -23060,6 +23060,8 @@ type TenantConnection struct {
 	TokensSealed     []byte
 	Generation       int64
 	ExpiresAt        pgtype.Timestamptz
+	Refreshable      bool
+	RefreshAfter     pgtype.Timestamptz
 	LeaseID          pgtype.UUID
 	LeaseUntil       pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
@@ -23080,6 +23082,19 @@ type TenantConnectionAttempt struct {
 	LeaseID        pgtype.UUID
 	LeaseUntil     pgtype.Timestamptz
 	ExpiresAt      pgtype.Timestamptz
+}
+
+// ADR-20261027090017: tokens no longer used, sealed for outboundd, until it has told the provider. Filled by trigger; rows end within a day.
+type TenantConnectionRevocation struct {
+	ID            pgtype.UUID
+	ConnectionID  pgtype.UUID
+	AccountID     pgtype.UUID
+	OauthClientID pgtype.UUID
+	Provider      string
+	TokensSealed  []byte
+	Attempts      int32
+	NextAt        pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
 }
 
 type TenantHostname struct {

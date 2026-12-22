@@ -32122,6 +32122,21 @@ $$;
 
 
 --
+-- Name: queue_tenant_connection_revocation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.queue_tenant_connection_revocation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO tenant_connection_revocations (connection_id, account_id, oauth_client_id, provider, tokens_sealed)
+    VALUES (OLD.id, OLD.account_id, OLD.oauth_client_id, OLD.provider, OLD.tokens_sealed);
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: rearm_queue_replay_receipts(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -81298,6 +81313,32 @@ COMMENT ON TABLE public.tenant_connection_attempts IS 'ADR-20261027090017 amendm
 
 
 --
+-- Name: tenant_connection_revocations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_connection_revocations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    connection_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    oauth_client_id uuid NOT NULL,
+    provider text NOT NULL,
+    tokens_sealed bytea NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tenant_connection_revocations_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT tenant_connection_revocations_tokens_sealed_check CHECK (((octet_length(tokens_sealed) >= 1) AND (octet_length(tokens_sealed) <= 65536)))
+);
+
+
+--
+-- Name: TABLE tenant_connection_revocations; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.tenant_connection_revocations IS 'ADR-20261027090017: tokens no longer used, sealed for outboundd, until it has told the provider. Filled by trigger; rows end within a day.';
+
+
+--
 -- Name: tenant_connections; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -81313,6 +81354,8 @@ CREATE TABLE public.tenant_connections (
     tokens_sealed bytea,
     generation bigint DEFAULT 0 NOT NULL,
     expires_at timestamp with time zone,
+    refreshable boolean DEFAULT false NOT NULL,
+    refresh_after timestamp with time zone DEFAULT now() NOT NULL,
     lease_id uuid,
     lease_until timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -101474,6 +101517,14 @@ ALTER TABLE ONLY public.tenant_connection_attempts
 
 
 --
+-- Name: tenant_connection_revocations tenant_connection_revocations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_revocations
+    ADD CONSTRAINT tenant_connection_revocations_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: tenant_connections tenant_connections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -117141,6 +117192,13 @@ CREATE INDEX tenant_connection_attempts_expiry_idx ON public.tenant_connection_a
 
 
 --
+-- Name: tenant_connection_revocations_next_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_connection_revocations_next_idx ON public.tenant_connection_revocations USING btree (next_at);
+
+
+--
 -- Name: tenant_connections_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -117152,6 +117210,13 @@ CREATE INDEX tenant_connections_account_idx ON public.tenant_connections USING b
 --
 
 CREATE INDEX tenant_connections_client_idx ON public.tenant_connections USING btree (oauth_client_id);
+
+
+--
+-- Name: tenant_connections_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_connections_expiry_idx ON public.tenant_connections USING btree (expires_at) WHERE (state = 'active'::text);
 
 
 --
@@ -126983,6 +127048,20 @@ CREATE TRIGGER stored_workflow_revisions_environment_key BEFORE INSERT OR UPDATE
 --
 
 CREATE TRIGGER stored_workflows_environment_key BEFORE INSERT OR UPDATE OF environment_id, environment_key ON public.stored_workflows FOR EACH ROW EXECUTE FUNCTION public.stored_workflow_environment_key();
+
+
+--
+-- Name: tenant_connections tenant_connections_revoke_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tenant_connections_revoke_delete AFTER DELETE ON public.tenant_connections FOR EACH ROW WHEN ((old.tokens_sealed IS NOT NULL)) EXECUTE FUNCTION public.queue_tenant_connection_revocation();
+
+
+--
+-- Name: tenant_connections tenant_connections_revoke_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tenant_connections_revoke_update AFTER UPDATE ON public.tenant_connections FOR EACH ROW WHEN (((old.tokens_sealed IS NOT NULL) AND (new.tokens_sealed IS NULL) AND (new.reason <> 'replaced'::text))) EXECUTE FUNCTION public.queue_tenant_connection_revocation();
 
 
 --

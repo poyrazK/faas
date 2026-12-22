@@ -111,7 +111,7 @@ UPDATE tenant_connection_attempts SET phase='done', exchange_sealed=NULL
 
 -- name: Activate :execrows
 UPDATE tenant_connections SET state='active', reason='', tokens_sealed=sqlc.arg(tokens_sealed), expires_at=sqlc.narg(expires_at),
- generation=generation+1, connected_at=now(), updated_at=now() WHERE id=sqlc.arg(id)::text::uuid AND state='pending';
+ refreshable=sqlc.arg(refreshable), refresh_after=now(), generation=generation+1, connected_at=now(), updated_at=now() WHERE id=sqlc.arg(id)::text::uuid AND state='pending';
 
 -- name: ExpireAttempts :many
 -- Links nobody finished, and exchanges whose lease lapsed without an answer.
@@ -138,3 +138,47 @@ SELECT c.id::text AS id, c.state, c.scopes, c.tokens_sealed, c.generation, c.exp
 -- Two sign-ins of one tenant may finish together; only one may be live.
 SELECT t.id FROM platform_tenants t JOIN tenant_connections c ON c.platform_tenant_id=t.id
  WHERE c.id=sqlc.arg(id)::text::uuid FOR UPDATE OF t;
+
+-- name: ClaimRefresh :one
+-- The next grant about to expire, of an active tenant and account.
+UPDATE tenant_connections c SET state='refreshing', lease_id=sqlc.arg(lease_id)::text::uuid, lease_until=now()+make_interval(secs => sqlc.arg(lease_sec)::integer), updated_at=now()
+ FROM tenant_oauth_clients o WHERE o.id=c.oauth_client_id AND c.id=(SELECT n.id FROM tenant_connections n
+  JOIN platform_tenants t ON t.id=n.platform_tenant_id AND t.status='active'
+  JOIN accounts acc ON acc.id=n.account_id AND acc.status NOT IN ('suspended','deleted_pending')
+  WHERE n.state='active' AND n.refreshable AND n.refresh_after<=now() AND n.expires_at<now()+make_interval(secs => sqlc.arg(within_sec)::integer)
+  ORDER BY n.expires_at LIMIT 1 FOR UPDATE OF n SKIP LOCKED)
+RETURNING c.id::text AS id, c.account_id::text AS account_id, c.provider, c.scopes, o.client_id, o.client_secret_sealed, c.tokens_sealed;
+
+-- name: FinishRefresh :execrows
+UPDATE tenant_connections SET state='active', tokens_sealed=sqlc.arg(tokens_sealed), expires_at=sqlc.narg(expires_at), refresh_after=now(),
+ generation=generation+1, lease_id=NULL, lease_until=NULL, updated_at=now()
+ WHERE id=sqlc.arg(id)::text::uuid AND state='refreshing' AND lease_id=sqlc.arg(lease_id)::text::uuid;
+
+-- name: PostponeRefresh :execrows
+-- The provider did not take the refresh: the grant is as it was.
+UPDATE tenant_connections SET state='active', refresh_after=now()+make_interval(secs => sqlc.arg(wait_sec)::integer), lease_id=NULL, lease_until=NULL, updated_at=now()
+ WHERE id=sqlc.arg(id)::text::uuid AND state='refreshing' AND lease_id=sqlc.arg(lease_id)::text::uuid;
+
+-- name: EndRefresh :execrows
+UPDATE tenant_connections SET state='reconnect_required', reason=sqlc.arg(reason), tokens_sealed=NULL, lease_id=NULL, lease_until=NULL, updated_at=now()
+ WHERE id=sqlc.arg(id)::text::uuid AND state='refreshing' AND lease_id=sqlc.arg(lease_id)::text::uuid;
+
+-- name: ExpireGrants :many
+-- Grants that lapsed without a way to renew them, and refreshes whose
+-- answer was lost: the old refresh token may be spent.
+UPDATE tenant_connections SET state='reconnect_required', reason=CASE WHEN state='refreshing' THEN 'refresh_uncertain' ELSE 'expired' END,
+ tokens_sealed=NULL, lease_id=NULL, lease_until=NULL, updated_at=now()
+ WHERE (state='active' AND NOT refreshable AND expires_at<now()) OR (state='refreshing' AND lease_until<now())
+RETURNING id::text AS id, reason;
+
+-- name: ClaimRevocation :one
+-- Revoking twice is harmless, so the next attempt is the lease.
+UPDATE tenant_connection_revocations r SET attempts=r.attempts+1, next_at=now()+make_interval(secs => LEAST(3600, 60*power(2,LEAST(r.attempts,6))::integer))
+ WHERE r.id=(SELECT n.id FROM tenant_connection_revocations n WHERE n.next_at<=now() ORDER BY n.next_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+RETURNING r.id::text AS id, r.connection_id::text AS connection_id, r.account_id::text AS account_id, r.provider, r.tokens_sealed;
+
+-- name: DeleteRevocation :exec
+DELETE FROM tenant_connection_revocations WHERE id=sqlc.arg(id)::text::uuid;
+
+-- name: ExpireRevocations :execrows
+DELETE FROM tenant_connection_revocations WHERE created_at<now()-make_interval(secs => sqlc.arg(keep_sec)::integer);

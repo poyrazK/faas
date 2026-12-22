@@ -13,17 +13,23 @@ import (
 
 const activate = `-- name: Activate :execrows
 UPDATE tenant_connections SET state='active', reason='', tokens_sealed=$1, expires_at=$2,
- generation=generation+1, connected_at=now(), updated_at=now() WHERE id=$3::text::uuid AND state='pending'
+ refreshable=$3, refresh_after=now(), generation=generation+1, connected_at=now(), updated_at=now() WHERE id=$4::text::uuid AND state='pending'
 `
 
 type ActivateParams struct {
 	TokensSealed []byte
 	ExpiresAt    pgtype.Timestamptz
+	Refreshable  bool
 	ID           string
 }
 
 func (q *Queries) Activate(ctx context.Context, db DBTX, arg ActivateParams) (int64, error) {
-	result, err := db.Exec(ctx, activate, arg.TokensSealed, arg.ExpiresAt, arg.ID)
+	result, err := db.Exec(ctx, activate,
+		arg.TokensSealed,
+		arg.ExpiresAt,
+		arg.Refreshable,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -87,6 +93,76 @@ func (q *Queries) ClaimExchange(ctx context.Context, db DBTX, arg ClaimExchangeP
 		&i.ClientID,
 		&i.ClientSecretSealed,
 		&i.ExchangeSealed,
+	)
+	return i, err
+}
+
+const claimRefresh = `-- name: ClaimRefresh :one
+UPDATE tenant_connections c SET state='refreshing', lease_id=$1::text::uuid, lease_until=now()+make_interval(secs => $2::integer), updated_at=now()
+ FROM tenant_oauth_clients o WHERE o.id=c.oauth_client_id AND c.id=(SELECT n.id FROM tenant_connections n
+  JOIN platform_tenants t ON t.id=n.platform_tenant_id AND t.status='active'
+  JOIN accounts acc ON acc.id=n.account_id AND acc.status NOT IN ('suspended','deleted_pending')
+  WHERE n.state='active' AND n.refreshable AND n.refresh_after<=now() AND n.expires_at<now()+make_interval(secs => $3::integer)
+  ORDER BY n.expires_at LIMIT 1 FOR UPDATE OF n SKIP LOCKED)
+RETURNING c.id::text AS id, c.account_id::text AS account_id, c.provider, c.scopes, o.client_id, o.client_secret_sealed, c.tokens_sealed
+`
+
+type ClaimRefreshParams struct {
+	LeaseID   string
+	LeaseSec  int32
+	WithinSec int32
+}
+
+type ClaimRefreshRow struct {
+	ID                 string
+	AccountID          string
+	Provider           string
+	Scopes             []string
+	ClientID           string
+	ClientSecretSealed []byte
+	TokensSealed       []byte
+}
+
+// The next grant about to expire, of an active tenant and account.
+func (q *Queries) ClaimRefresh(ctx context.Context, db DBTX, arg ClaimRefreshParams) (ClaimRefreshRow, error) {
+	row := db.QueryRow(ctx, claimRefresh, arg.LeaseID, arg.LeaseSec, arg.WithinSec)
+	var i ClaimRefreshRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Provider,
+		&i.Scopes,
+		&i.ClientID,
+		&i.ClientSecretSealed,
+		&i.TokensSealed,
+	)
+	return i, err
+}
+
+const claimRevocation = `-- name: ClaimRevocation :one
+UPDATE tenant_connection_revocations r SET attempts=r.attempts+1, next_at=now()+make_interval(secs => LEAST(3600, 60*power(2,LEAST(r.attempts,6))::integer))
+ WHERE r.id=(SELECT n.id FROM tenant_connection_revocations n WHERE n.next_at<=now() ORDER BY n.next_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+RETURNING r.id::text AS id, r.connection_id::text AS connection_id, r.account_id::text AS account_id, r.provider, r.tokens_sealed
+`
+
+type ClaimRevocationRow struct {
+	ID           string
+	ConnectionID string
+	AccountID    string
+	Provider     string
+	TokensSealed []byte
+}
+
+// Revoking twice is harmless, so the next attempt is the lease.
+func (q *Queries) ClaimRevocation(ctx context.Context, db DBTX) (ClaimRevocationRow, error) {
+	row := db.QueryRow(ctx, claimRevocation)
+	var i ClaimRevocationRow
+	err := row.Scan(
+		&i.ID,
+		&i.ConnectionID,
+		&i.AccountID,
+		&i.Provider,
+		&i.TokensSealed,
 	)
 	return i, err
 }
@@ -177,6 +253,15 @@ func (q *Queries) DeleteClientIfIdle(ctx context.Context, db DBTX, arg DeleteCli
 	return result.RowsAffected(), nil
 }
 
+const deleteRevocation = `-- name: DeleteRevocation :exec
+DELETE FROM tenant_connection_revocations WHERE id=$1::text::uuid
+`
+
+func (q *Queries) DeleteRevocation(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, deleteRevocation, id)
+	return err
+}
+
 const endAttempt = `-- name: EndAttempt :exec
 UPDATE tenant_connection_attempts SET phase='done', exchange_sealed=NULL WHERE connection_id=$1::text::uuid AND phase<>'done'
 `
@@ -184,6 +269,25 @@ UPDATE tenant_connection_attempts SET phase='done', exchange_sealed=NULL WHERE c
 func (q *Queries) EndAttempt(ctx context.Context, db DBTX, id string) error {
 	_, err := db.Exec(ctx, endAttempt, id)
 	return err
+}
+
+const endRefresh = `-- name: EndRefresh :execrows
+UPDATE tenant_connections SET state='reconnect_required', reason=$1, tokens_sealed=NULL, lease_id=NULL, lease_until=NULL, updated_at=now()
+ WHERE id=$2::text::uuid AND state='refreshing' AND lease_id=$3::text::uuid
+`
+
+type EndRefreshParams struct {
+	Reason  string
+	ID      string
+	LeaseID string
+}
+
+func (q *Queries) EndRefresh(ctx context.Context, db DBTX, arg EndRefreshParams) (int64, error) {
+	result, err := db.Exec(ctx, endRefresh, arg.Reason, arg.ID, arg.LeaseID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const expireAttempts = `-- name: ExpireAttempts :many
@@ -218,6 +322,52 @@ func (q *Queries) ExpireAttempts(ctx context.Context, db DBTX) ([]ExpireAttempts
 	return items, nil
 }
 
+const expireGrants = `-- name: ExpireGrants :many
+UPDATE tenant_connections SET state='reconnect_required', reason=CASE WHEN state='refreshing' THEN 'refresh_uncertain' ELSE 'expired' END,
+ tokens_sealed=NULL, lease_id=NULL, lease_until=NULL, updated_at=now()
+ WHERE (state='active' AND NOT refreshable AND expires_at<now()) OR (state='refreshing' AND lease_until<now())
+RETURNING id::text AS id, reason
+`
+
+type ExpireGrantsRow struct {
+	ID     string
+	Reason string
+}
+
+// Grants that lapsed without a way to renew them, and refreshes whose
+// answer was lost: the old refresh token may be spent.
+func (q *Queries) ExpireGrants(ctx context.Context, db DBTX) ([]ExpireGrantsRow, error) {
+	rows, err := db.Query(ctx, expireGrants)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExpireGrantsRow{}
+	for rows.Next() {
+		var i ExpireGrantsRow
+		if err := rows.Scan(&i.ID, &i.Reason); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const expireRevocations = `-- name: ExpireRevocations :execrows
+DELETE FROM tenant_connection_revocations WHERE created_at<now()-make_interval(secs => $1::integer)
+`
+
+func (q *Queries) ExpireRevocations(ctx context.Context, db DBTX, keepSec int32) (int64, error) {
+	result, err := db.Exec(ctx, expireRevocations, keepSec)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const failPending = `-- name: FailPending :exec
 UPDATE tenant_connections SET state='reconnect_required', reason=$1, updated_at=now()
  WHERE id=$2::text::uuid AND state='pending'
@@ -245,6 +395,32 @@ type FinishAttemptParams struct {
 
 func (q *Queries) FinishAttempt(ctx context.Context, db DBTX, arg FinishAttemptParams) (int64, error) {
 	result, err := db.Exec(ctx, finishAttempt, arg.ID, arg.LeaseID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const finishRefresh = `-- name: FinishRefresh :execrows
+UPDATE tenant_connections SET state='active', tokens_sealed=$1, expires_at=$2, refresh_after=now(),
+ generation=generation+1, lease_id=NULL, lease_until=NULL, updated_at=now()
+ WHERE id=$3::text::uuid AND state='refreshing' AND lease_id=$4::text::uuid
+`
+
+type FinishRefreshParams struct {
+	TokensSealed []byte
+	ExpiresAt    pgtype.Timestamptz
+	ID           string
+	LeaseID      string
+}
+
+func (q *Queries) FinishRefresh(ctx context.Context, db DBTX, arg FinishRefreshParams) (int64, error) {
+	result, err := db.Exec(ctx, finishRefresh,
+		arg.TokensSealed,
+		arg.ExpiresAt,
+		arg.ID,
+		arg.LeaseID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -586,6 +762,26 @@ func (q *Queries) OpenAttempt(ctx context.Context, db DBTX, linkSha256 string) (
 		&i.TenantName,
 	)
 	return i, err
+}
+
+const postponeRefresh = `-- name: PostponeRefresh :execrows
+UPDATE tenant_connections SET state='active', refresh_after=now()+make_interval(secs => $1::integer), lease_id=NULL, lease_until=NULL, updated_at=now()
+ WHERE id=$2::text::uuid AND state='refreshing' AND lease_id=$3::text::uuid
+`
+
+type PostponeRefreshParams struct {
+	WaitSec int32
+	ID      string
+	LeaseID string
+}
+
+// The provider did not take the refresh: the grant is as it was.
+func (q *Queries) PostponeRefresh(ctx context.Context, db DBTX, arg PostponeRefreshParams) (int64, error) {
+	result, err := db.Exec(ctx, postponeRefresh, arg.WaitSec, arg.ID, arg.LeaseID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const receiveCode = `-- name: ReceiveCode :one

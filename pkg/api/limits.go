@@ -14189,10 +14189,16 @@ const (
 	TenantConnectionReturnWaitSec = 8
 	// One exchange with a provider, and what it may answer.
 	TenantConnectionExchangeTimeoutSec = 20
-	TenantConnectionTokenMaxBytes      = 16 << 10
-	TenantConnectionSealedMaxBytes     = 48 << 10
-	TenantConnectionPageMax            = 100
-	TenantConnectionReturnURLMaxBytes  = 2048
+	// A grant is renewed this long before it expires. A refresh the
+	// provider did not take is tried again after the wait. Tokens to revoke
+	// are deleted after the last, whether or not the provider took them.
+	TenantConnectionRefreshAheadSec   = 1800
+	TenantConnectionRefreshWaitSec    = 300
+	TenantConnectionRevocationKeepSec = 86400
+	TenantConnectionTokenMaxBytes     = 16 << 10
+	TenantConnectionSealedMaxBytes    = 48 << 10
+	TenantConnectionPageMax           = 100
+	TenantConnectionReturnURLMaxBytes = 2048
 	// A seller's OAuth client at a provider.
 	TenantOAuthClientIDMaxBytes     = 512
 	TenantOAuthClientSecretMaxBytes = 4096

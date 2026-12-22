@@ -375,7 +375,7 @@ func (s *Store) ClaimExchange(ctx context.Context, lease time.Duration) (Exchang
 // FinishExchange stores the sealed tokens and makes the connection the
 // tenant's live one, or, when reason is set, ends it. ErrLinkUsed means the
 // connection was revoked or the lease lapsed: the tokens are not stored.
-func (s *Store) FinishExchange(ctx context.Context, e Exchange, tokens []byte, expiresAt *time.Time, reason string) error {
+func (s *Store) FinishExchange(ctx context.Context, e Exchange, tokens []byte, expiresAt *time.Time, refreshable bool, reason string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.q.LockConnectionTenant(ctx, tx, e.ConnectionID); err != nil {
 			return fmt.Errorf("lock tenant: %w", err)
@@ -393,7 +393,7 @@ func (s *Store) FinishExchange(ctx context.Context, e Exchange, tokens []byte, e
 		if err := s.q.ReplaceLive(ctx, tx, e.ConnectionID); err != nil {
 			return fmt.Errorf("replace connection: %w", err)
 		}
-		if n, err = s.q.Activate(ctx, tx, sqlc.ActivateParams{ID: e.ConnectionID, TokensSealed: tokens, ExpiresAt: timestamp(expiresAt)}); err != nil {
+		if n, err = s.q.Activate(ctx, tx, sqlc.ActivateParams{ID: e.ConnectionID, TokensSealed: tokens, ExpiresAt: timestamp(expiresAt), Refreshable: refreshable}); err != nil {
 			return fmt.Errorf("activate connection: %w", err)
 		}
 		if n == 0 {

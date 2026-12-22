@@ -33,6 +33,8 @@ type TenantConnection struct {
 	TokensSealed     []byte
 	Generation       int64
 	ExpiresAt        pgtype.Timestamptz
+	Refreshable      bool
+	RefreshAfter     pgtype.Timestamptz
 	LeaseID          pgtype.UUID
 	LeaseUntil       pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
@@ -52,6 +54,18 @@ type TenantConnectionAttempt struct {
 	LeaseID        pgtype.UUID
 	LeaseUntil     pgtype.Timestamptz
 	ExpiresAt      pgtype.Timestamptz
+}
+
+type TenantConnectionRevocation struct {
+	ID            pgtype.UUID
+	ConnectionID  pgtype.UUID
+	AccountID     pgtype.UUID
+	OauthClientID pgtype.UUID
+	Provider      string
+	TokensSealed  []byte
+	Attempts      int32
+	NextAt        pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
 }
 
 type TenantOauthClient struct {
