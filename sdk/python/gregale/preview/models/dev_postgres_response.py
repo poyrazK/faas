@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
 from typing import Any, TypeVar
 
@@ -32,6 +33,10 @@ class DevPostgresResponse:
     migration_environment_key: str | Unset = UNSET
     """The release-only migration credential the database is also bound to. Absent from a control plane that binds
     none."""
+    source_database_id: str | Unset = UNSET
+    """The managed database this one is a copy of. Absent when it is not a copy."""
+    copied_at: datetime.datetime | Unset = UNSET
+    """The point in time the copy holds. Absent when it is not a copy."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -49,6 +54,12 @@ class DevPostgresResponse:
 
         migration_environment_key = self.migration_environment_key
 
+        source_database_id = self.source_database_id
+
+        copied_at: str | Unset = UNSET
+        if not isinstance(self.copied_at, Unset):
+            copied_at = self.copied_at.isoformat()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -63,6 +74,10 @@ class DevPostgresResponse:
         )
         if migration_environment_key is not UNSET:
             field_dict["migration_environment_key"] = migration_environment_key
+        if source_database_id is not UNSET:
+            field_dict["source_database_id"] = source_database_id
+        if copied_at is not UNSET:
+            field_dict["copied_at"] = copied_at
 
         return field_dict
 
@@ -83,6 +98,15 @@ class DevPostgresResponse:
 
         migration_environment_key = d.pop("migration_environment_key", UNSET)
 
+        source_database_id = d.pop("source_database_id", UNSET)
+
+        _copied_at = d.pop("copied_at", UNSET)
+        copied_at: datetime.datetime | Unset
+        if isinstance(_copied_at, Unset):
+            copied_at = UNSET
+        else:
+            copied_at = datetime.datetime.fromisoformat(_copied_at)
+
         dev_postgres_response = cls(
             database_id=database_id,
             name=name,
@@ -91,6 +115,8 @@ class DevPostgresResponse:
             binding_state=binding_state,
             environment_key=environment_key,
             migration_environment_key=migration_environment_key,
+            source_database_id=source_database_id,
+            copied_at=copied_at,
         )
 
         dev_postgres_response.additional_properties = d
