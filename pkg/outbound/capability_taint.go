@@ -22,8 +22,11 @@ func (g *CapabilityGateway) taint(ctx context.Context, cr capabilityRun, tool st
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), capabilityChargeTimeout)
 	defer cancel()
 	first, err := g.Store.MarkTainted(ctx, cr.run, tool)
-	if err == nil && first && g.Metrics != nil {
-		g.Metrics.tainted.Inc()
+	if err == nil && first {
+		if g.Metrics != nil {
+			g.Metrics.tainted.Inc()
+		}
+		g.note(ctx, cr.run, api.AgentRunEventTainted, runEvent{Tool: tool})
 	}
 	return err
 }
