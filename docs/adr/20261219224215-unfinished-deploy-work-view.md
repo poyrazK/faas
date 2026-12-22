@@ -97,8 +97,8 @@ each read from the state its own read route uses:
 
 | Kind | Listed while | Next |
 | --- | --- | --- |
-| `release_approval` | a release waits for approval (`GET /v1/apps/{slug}/release-approvals`, read only for apps with a release in flight) | `approve` when the caller's role may decide and the policy does not refuse the deployer's own approval; otherwise `wait`, naming who can ("an admin", "a developer or admin") |
-| `environment_promotion` | the newest promotion into a project environment is running, rolling back, being verified, failed or failed verification in the last 7 days, or could not roll back | `wait`, or `inspect` (also for a run older than an hour) |
+| `release_approval` | a release waits for approval (`GET /v1/apps/{slug}/release-approvals`, read for every visible app that has an approval policy) | `approve` when the caller's role may decide and the policy does not refuse the deployer's own approval; otherwise `wait`, naming who can ("an admin", "a developer or admin") |
+| `environment_promotion` | the newest promotion into a project environment is running, rolling back (also after it succeeded), being verified, failed or failed verification in the last 7 days, or could not roll back | `wait`, or `inspect` (also for a run older than an hour) |
 | `agent_approval` | a pending agent request, as `GET /v1/agent-approvals` lists it for the caller | `approve` for a person who may decide; `wait` for the agent that asked |
 | `scheduled_release` | a release is scheduled, or its schedule was blocked and the release is still staged | `wait` (with the start time), or `inspect` |
 
@@ -116,7 +116,10 @@ each read from the state its own read route uses:
 - **Covering.** An approval or schedule item replaces the release item for
   the same deployment, as a first Git item already did.
 - **Visibility.** Approvals and schedules are read only for the caller's
-  visible apps. Promotions are read for the projects of those apps (at most
+  visible apps. Schedules come from one account read; when that page is
+  full they are read again per visible app, and a page still full sets
+  `truncated`. An MCP connection limited to some apps still sees its own
+  agent approvals, which belong to no app. Promotions are read for the projects of those apps (at most
   25 per read; more sets `truncated`), only for a project-limited key's own
   projects, and never for a key bound to one app, since a promotion moves
   every workload of its project.
