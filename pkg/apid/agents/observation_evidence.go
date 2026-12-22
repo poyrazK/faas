@@ -233,9 +233,12 @@ func (o *Observations) previousReleaseID(ctx context.Context, app state.App, id 
 		return "", err
 	}
 	prev, err := o.Previous(ctx, app.ID, d)
-	if err != nil || prev == nil || prev.AppID != app.ID || prev.ID == d.ID ||
-		prev.Scope != d.Scope && !(state.ProductionDeploymentScope(prev.Scope) && state.ProductionDeploymentScope(d.Scope)) {
+	if err != nil || prev == nil || prev.AppID != app.ID || prev.ID == d.ID {
 		return "", err
+	}
+	bothProduction := state.ProductionDeploymentScope(prev.Scope) && state.ProductionDeploymentScope(d.Scope)
+	if prev.Scope != d.Scope && !bothProduction {
+		return "", nil
 	}
 	return prev.ID, nil
 }

@@ -251,10 +251,11 @@ func inferFrameOrder(in []api.IssueFrame, stack string) ([]api.IssueFrame, strin
 // says so, and keeps both ends because either may be the failing call.
 func (e *Evidence) frames(in []api.IssueFrame, order string, limit, bytes int) ([]EvidenceFrame, string) {
 	in = slices.Clone(in)
-	if order == "oldest-first" {
+	switch order {
+	case "oldest-first":
 		slices.Reverse(in)
 		order = evidenceNewestFirst
-	} else if order == "" {
+	case "":
 		order = evidenceOrderUnknown
 	}
 	n := e.bound(len(in), limit, "frames")
