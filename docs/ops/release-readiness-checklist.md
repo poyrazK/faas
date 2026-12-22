@@ -71,7 +71,7 @@ host.
 
 Use the canonical platform workflow for production installation. It verifies
 and activates the control plane, prepares release artifacts and runtime bases
-on compute targets in parallel without draining them, then drains and activates
+on compute targets without draining them, then drains and activates
 one prepared node at a time. It finally requires full-fleet release convergence
 and production acceptance. Pass the complete active fleet as one JSON array:
 

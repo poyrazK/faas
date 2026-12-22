@@ -108,6 +108,15 @@ func AdoptionUnsupportedProblem(services []string, reason string) *api.Problem {
 		fmt.Sprintf("this deploy would adopt your standalone apps %s; %s", strings.Join(services, ", "), reason))
 }
 
+// AdoptedApps returns the adoptions' apps.
+func AdoptedApps(adoptions []Adoption) []state.App {
+	out := make([]state.App, 0, len(adoptions))
+	for _, a := range adoptions {
+		out = append(out, a.App)
+	}
+	return out
+}
+
 // AdoptedServices names the adoptions' services.
 func AdoptedServices(adoptions []Adoption) []string {
 	out := make([]string, 0, len(adoptions))

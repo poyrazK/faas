@@ -202,7 +202,7 @@ POST /v1/sandboxes
 ```
 
 - **What a GB-hour measures.** `gb_hours` counts the session's private memory (GiB held for an hour) while it runs. Paused and frozen time count nothing.
-- **The charge.** Running time draws on your plan's included GB-hours first ([plans](plans.md#sandbox-running-time)). `basis` is `included` while the month's allowance covers the session, with `amount_millicents` 0, and `overage` once part of it is past the allowance; that part costs $0.05 per GB-hour, in integer millicents (100,000 per dollar). The session is priced as the month's newest use. `billed` is `false` until sandbox billing goes live: until then the charge is what the session would cost.
+- **The charge.** Running time draws on your plan's included GB-hours first ([plans](plans.md#sandbox-running-time)). `basis` is `included` while the month's allowance covers the session, with `amount_millicents` 0, and `overage` once part of it is past the allowance; that part costs $0.05 per GB-hour, in integer millicents (100,000 per dollar). The session is priced as the month's newest use. `billed` is `true` while running time is billed; when it is `false`, the charge is what the session would cost.
 - **The estimate is deprecated.** `estimate` prices all of `gb_hours` at the overage rate and is never billed; it goes away after one release. An agent key's monthly budget is charged that amount for the sessions the key starts.
 - **How current it is.** The figures lag a running session by up to a minute. A session that has not reported yet reads as zeros, with no `updated_at`. `final` is `true` once the session has ended and its last report is in.
 - **CLI.** `gregale sandbox session usage <id>` prints the same figures.

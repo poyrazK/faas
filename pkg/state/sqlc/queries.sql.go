@@ -687,7 +687,11 @@ const activeGraphBlocksAppRollback = `-- name: ActiveGraphBlocksAppRollback :one
 SELECT EXISTS(SELECT 1 FROM apps a JOIN project_release_sets r
  ON r.project_id=a.project_id AND r.account_id=a.account_id AND r.active
  AND r.environment_slug=$1::text
- WHERE a.id=$2::uuid AND a.preview_of_slug IS NULL AND NOT EXISTS(SELECT 1 FROM project_release_members m
+ WHERE a.id=$2::uuid AND a.preview_of_slug IS NULL
+ AND (r.environment_slug <> 'production' OR NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+      AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                      WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id)))
+ AND NOT EXISTS(SELECT 1 FROM project_release_members m
  WHERE m.release_id=r.id AND m.app_id=a.id AND m.deployment_id=$3::uuid))
 `
 
@@ -1888,6 +1892,26 @@ func (q *Queries) AppOpenMonitorIncident(ctx context.Context, db DBTX, arg AppOp
 	var i AppOpenMonitorIncidentRow
 	err := row.Scan(&i.ID, &i.DeploymentID, &i.OpenedAt)
 	return i, err
+}
+
+const appOutsideProductionRelease = `-- name: AppOutsideProductionRelease :one
+SELECT EXISTS (SELECT 1 FROM apps a JOIN project_pending_members pending ON pending.app_id = a.id AND pending.project_id = a.project_id
+  WHERE a.id = $1::uuid
+    AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                    WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id))
+`
+
+// Public release selectors retain their configured access window. Private
+// execution retention is resolved only through an owned operation/workload.
+// True for an app added to its project as a pending member while the project's
+// active production release, if any, does not include it: it has not joined
+// yet, or a rollback restored a release from before it joined. It serves its
+// own weighted deployment (ADR-20261219113705 amendment 4).
+func (q *Queries) AppOutsideProductionRelease(ctx context.Context, db DBTX, appID pgtype.UUID) (bool, error) {
+	row := db.QueryRow(ctx, appOutsideProductionRelease, appID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const appPreviewDatabaseEnvKeys = `-- name: AppPreviewDatabaseEnvKeys :many
@@ -87117,6 +87141,9 @@ SELECT EXISTS(SELECT 1 FROM apps a JOIN deployments d ON d.app_id=a.id
  WHERE a.id=$1::text::uuid AND d.id=$2::text::uuid
  AND (a.project_id IS NULL OR coalesce(a.preview_of_slug,'')<>'' OR d.status IN ('snapshotting','imaging')
  OR NOT EXISTS(SELECT 1 FROM project_release_sets r WHERE r.project_id=a.project_id AND r.environment_slug=d.scope AND r.active)
+ OR (d.scope='production' AND d.traffic_percent>0 AND EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+      AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                      WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id)))
  OR EXISTS(SELECT 1 FROM project_release_sets r JOIN project_release_members m ON m.release_id=r.id
  WHERE r.project_id=a.project_id AND r.environment_slug=d.scope AND r.active AND m.app_id=a.id AND m.deployment_id=d.id)
  OR EXISTS(SELECT 1 FROM project_worker_pinned_targets p WHERE p.app_id=a.id AND p.deployment_id=d.id)
@@ -97373,7 +97400,11 @@ func (q *Queries) ReadProfileAlertState(ctx context.Context, db DBTX, arg ReadPr
 
 const readProjectCanaryRouting = `-- name: ReadProjectCanaryRouting :one
 SELECT c.account_id, c.project_id, c.attempt_id, c.policy, c.status, c.worker_app_id, c.created_at FROM apps a JOIN project_release_canaries c ON c.project_id=a.project_id AND c.account_id=a.account_id
-WHERE a.id=$1::uuid AND c.status IN ('running','needs_operator') ORDER BY (c.status='running') DESC,c.created_at DESC LIMIT 1
+WHERE a.id=$1::uuid AND c.status IN ('running','needs_operator')
+  AND NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+      AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                      WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id))
+ORDER BY (c.status='running') DESC,c.created_at DESC LIMIT 1
 `
 
 func (q *Queries) ReadProjectCanaryRouting(ctx context.Context, db DBTX, appID pgtype.UUID) (ProjectReleaseCanary, error) {
@@ -99479,7 +99510,13 @@ const readProjectEnvironmentCloneProductionValueScope = `-- name: ReadProjectEnv
 SELECT coalesce((CASE
   WHEN EXISTS (SELECT 1 FROM project_release_sets rs
       WHERE rs.project_id = $1::uuid
-        AND rs.environment_slug = 'production' AND rs.active) THEN
+        AND rs.environment_slug = 'production' AND rs.active)
+    -- A pending member outside the release serves its weighted deployment.
+    AND NOT EXISTS (SELECT 1 FROM project_pending_members pending
+      WHERE pending.app_id = $2::uuid AND pending.project_id = $1::uuid
+        AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                        WHERE production.project_id = pending.project_id AND production.environment_slug = 'production' AND production.active
+                          AND included.app_id = pending.app_id)) THEN
     (SELECT d.scope FROM project_release_sets rs
        JOIN project_release_members rm ON rm.release_id = rs.id
          AND rm.app_id = $2::uuid
@@ -99701,9 +99738,11 @@ func (q *Queries) ReadProjectEnvironmentCloneSecrets(ctx context.Context, db DBT
 
 const readProjectEnvironmentCloneSelectedArtifact = `-- name: ReadProjectEnvironmentCloneSelectedArtifact :one
 SELECT (to_jsonb(d) || jsonb_build_object('secret_reload_signal_known', d.secret_reload_signal IS NOT NULL))::jsonb AS artifact
-FROM deployments d
+FROM deployments d JOIN apps a ON a.id = d.app_id
 WHERE d.app_id = $1::uuid AND d.status = 'live'
-  AND (CASE WHEN $2::text <> '' THEN d.id =
+  AND (CASE WHEN $2::text <> '' AND NOT ($3::text IN ('production', 'default') AND EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+      AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                      WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id))) THEN d.id =
        (SELECT deployment_id FROM project_release_members WHERE release_id = nullif($2::text, '')::uuid AND app_id = d.app_id)
        ELSE d.scope = $3::text AND d.traffic_percent > 0 END)
 ORDER BY d.created_at DESC, d.id DESC LIMIT 1
@@ -100411,7 +100450,13 @@ WITH destination AS MATERIALIZED (
    ELSE coalesce((CASE
   WHEN EXISTS (SELECT 1 FROM project_release_sets rs
       WHERE rs.project_id = a.project_id
-        AND rs.environment_slug = 'production' AND rs.active) THEN
+        AND rs.environment_slug = 'production' AND rs.active)
+    -- A pending member outside the release serves its weighted deployment.
+    AND NOT EXISTS (SELECT 1 FROM project_pending_members pending
+      WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+        AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                        WHERE production.project_id = pending.project_id AND production.environment_slug = 'production' AND production.active
+                          AND included.app_id = pending.app_id)) THEN
     (SELECT d.scope FROM project_release_sets rs
        JOIN project_release_members rm ON rm.release_id = rs.id
          AND rm.app_id = a.id
@@ -101651,6 +101696,8 @@ LEFT JOIN project_release_members member ON member.release_id = rs.id AND member
 WHERE a.id = $2::uuid AND a.status <> 'deleted' AND a.deleted_at IS NULL AND rs.environment_slug = $1::text
   AND (($3::uuid IS NULL AND rs.active)
        OR (rs.id = $3::uuid AND (rs.active OR rs.expires_at > now())))
+  AND (member.deployment_id IS NOT NULL OR rs.environment_slug <> 'production'
+       OR NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id))
 ORDER BY rs.created_at DESC LIMIT 2
 `
 
@@ -101738,6 +101785,9 @@ SELECT DISTINCT ON (a.id) a.id AS app_id, c.policy,
                  WHERE rs.project_id = a.project_id AND rs.environment_slug = 'production' AND rs.active), '')::text AS active_release_id
 FROM apps a JOIN project_release_canaries c ON c.project_id = a.project_id AND c.account_id = a.account_id
 WHERE a.id = ANY($1::uuid[]) AND c.status IN ('running', 'needs_operator')
+  AND NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id
+      AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                      WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active AND included.app_id = a.id))
 ORDER BY a.id, (c.status = 'running') DESC, c.created_at DESC
 `
 
@@ -101891,6 +101941,8 @@ SELECT app_id, id, environment_slug, active, expires_at, deployment_id, target_l
     LEFT JOIN project_release_members member ON member.release_id = rs.id AND member.app_id = a.id
     WHERE a.id = ANY($2::uuid[]) AND a.status <> 'deleted' AND a.deleted_at IS NULL
       AND (rs.active OR rs.expires_at > now())
+      AND (member.deployment_id IS NOT NULL OR rs.environment_slug <> 'production'
+       OR NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id))
 ) ranked WHERE position <= $3::integer
 ORDER BY app_id, environment_slug, created_at DESC, id
 `
@@ -103565,6 +103617,13 @@ SELECT EXISTS (
     SELECT 1 FROM apps caller JOIN apps target ON target.project_id = caller.project_id
     JOIN project_release_sets rs ON rs.project_id = caller.project_id
     WHERE caller.id = $1::uuid AND target.id = $2::uuid AND rs.active
+      -- A pending member outside the production release is routed by its own weights.
+      AND NOT EXISTS (
+          SELECT 1 FROM project_pending_members pending
+          WHERE pending.project_id = caller.project_id AND pending.app_id IN (caller.id, target.id)
+            AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                            WHERE production.project_id = pending.project_id AND production.environment_slug = 'production' AND production.active
+                              AND included.app_id = pending.app_id))
 )::boolean AS active
 `
 
@@ -113914,6 +113973,8 @@ LEFT JOIN project_release_members rm ON rm.release_id=rs.id AND rm.app_id=a.id
 WHERE a.id=$1::uuid AND a.status<>'deleted' AND rs.environment_slug=$2::text
 AND (($3::uuid IS NULL AND rs.active)
     OR (rs.id=$3::uuid AND (rs.active OR rs.expires_at>now())))
+AND (rm.deployment_id IS NOT NULL OR rs.environment_slug <> 'production'
+       OR NOT EXISTS (SELECT 1 FROM project_pending_members pending WHERE pending.app_id = a.id AND pending.project_id = a.project_id))
 `
 
 type ResolvePublicProjectReleaseParams struct {
@@ -113927,8 +113988,10 @@ type ResolvePublicProjectReleaseRow struct {
 	DeploymentID string
 }
 
-// Public release selectors retain their configured access window. Private
-// execution retention is resolved only through an owned operation/workload.
+// A project app added as a pending member that a production release does not
+// include resolves to no release: it serves its own weighted deployment
+// (ADR-20261219113705 amendment 4). ReadPublicRoutingRelease and
+// ReadPublicRoutingViewReleases apply the same rule.
 func (q *Queries) ResolvePublicProjectRelease(ctx context.Context, db DBTX, arg ResolvePublicProjectReleaseParams) (ResolvePublicProjectReleaseRow, error) {
 	row := db.QueryRow(ctx, resolvePublicProjectRelease, arg.AppID, arg.Scope, arg.ReleaseID)
 	var i ResolvePublicProjectReleaseRow
