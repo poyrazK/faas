@@ -99,6 +99,14 @@ jobs:
         if: matrix.repo == 'gregale-python'
         with:
           python-version: "3.12"
+      # The tests are not in the public tree, so the install check below never
+      # compiles them.
+      - name: Node SDK tests compile
+        if: matrix.repo == 'gregale-js' && github.event_name == 'pull_request'
+        working-directory: sdk/node
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run test:build
       # What the next release tag would do with this SDK. Nothing is published.
       # It works on copies; the install check below builds inside the tree.
       - name: Pick the version a release would publish

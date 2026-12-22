@@ -10,10 +10,10 @@ name: service-binding SDK contract
 on:
   pull_request:
     paths:
-      # Binding files only: sdk-mirror.yml already builds every SDK a pull
-      # request changes. A binding schema change regenerates the *Binding*
-      # models below; other openapi.yaml and limits.go drift waits for the
-      # nightly run.
+      # Binding files only. sdk-mirror.yml builds every SDK a pull request
+      # changes and compiles the Node SDK's tests; ci-light checks the schema
+      # snapshot and the limits against api/openapi.yaml and
+      # pkg/api/limits.go on every push.
       - "sdk/go/**"
       - "sdk/service-binding-contracts/**"
       - "sdk/binding-runner-tests/**"

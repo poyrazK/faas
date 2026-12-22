@@ -2,21 +2,26 @@
 # ansible-lint at the production profile, Prometheus rules and rendered
 # config, Alertmanager routes, the notification drill, the nftables renderers.
 #
-# On dispatch only. The nightly checks job (ci.yml) runs the same gates on
-# main; pull requests do not: 372 passes
-# and no failure there in the week to 2026-12-22 (ADR-20261029121500,
-# amendment 1). The control plane converges deploy/ansible during every
-# release, and a release can be cut before the next nightly run: dispatch this
-# workflow on the branch, or run its commands locally, when changing
+#
+# Nightly (ci.yml calls it as its own job) and on dispatch, not on pull
+# requests: 372 passes and no failure there from 2026-12-15 to 2026-12-22
+# (ADR-20261029121500, amendment 1). ci.yml's checks and lint jobs hold the
+# same gates, but behind steps that failed every night that week, so they
+# were skipped; this job does not depend on them. The control plane converges
+# deploy/ansible during every release, and a release can be cut before the
+# next nightly run: dispatch this workflow on the branch when changing
 # deploy/ansible, the Prometheus rules or the nftables renderers.
 name: deploy-config
 
 on:
+  # Nightly: ci.yml calls this workflow.
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
   group: deploy-config-${{ github.ref }}
-  cancel-in-progress: true
+  # A dispatch on main must not cancel the nightly run.
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -81,7 +86,8 @@ jobs:
       - name: Notification drill evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: notification-drill
+          # ci.yml's checks job uploads `notification-drill` in the same run.
+          name: notification-drill-deploy-config
           path: ${{ runner.temp }}/notification-drill.json
           if-no-files-found: error
           retention-days: 7

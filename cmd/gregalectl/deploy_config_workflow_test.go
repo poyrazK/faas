@@ -16,6 +16,11 @@ func TestDeployConfigGatesMatchNightly(t *testing.T) {
 	if !strings.Contains(dispatched, "\n  workflow_dispatch:\n") {
 		t.Error("deploy-config.yml cannot be dispatched")
 	}
+	// Its own nightly job: ci.yml's checks job skips the gates whenever an
+	// earlier step fails.
+	if !strings.Contains(dispatched, "\n  workflow_call:\n") || !strings.Contains(nightly, "    uses: ./.github/workflows/deploy-config.yml\n") {
+		t.Error("ci.yml does not call deploy-config.yml nightly")
+	}
 	for _, gate := range []string{
 		"scripts/ci/deploy_config_gates.sh promtool-install",
 		"scripts/ci/deploy_config_gates.sh rules",

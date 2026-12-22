@@ -158,8 +158,12 @@ jobs:
     permissions:
       contents: read
   # Off pull requests, or narrowed there (ADR-20261029121500, amendment 1).
-  # guest-init-stability.yml has its own nightly schedule; the checks job
-  # below runs deploy-config.yml's gates.
+  # guest-init-stability.yml has its own nightly schedule. deploy-config is
+  # its own job because the checks job below stops at its first failing step.
+  deploy-config:
+    uses: ./.github/workflows/deploy-config.yml
+    permissions:
+      contents: read
   edge-store:
     uses: ./.github/workflows/edge-store.yml
     permissions:
