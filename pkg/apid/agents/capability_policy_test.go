@@ -111,7 +111,7 @@ func TestCreateAgentPresetDefaultPolicy(t *testing.T) {
 // sensitive, and its budget is under every paid plan's ceiling.
 func TestPresetDefaultPolicyIsReadOnlyWeb(t *testing.T) {
 	p := agents.PresetDefaultPolicy(agents.PresetDefaultTools)
-	if len(p.Sensitive) > 0 || p.TaintMode != "" || len(p.Web) > 0 || len(p.Data) > 0 || len(p.Tools) != len(agents.PresetDefaultTools) {
+	if len(p.Sensitive) > 0 || p.TaintMode != "" || len(p.Web) > 0 || p.Data != nil || len(p.Tools) != len(agents.PresetDefaultTools) {
 		t.Fatalf("PresetDefaultPolicy() = %+v, want tools and a budget only", p)
 	}
 	if p.Budgets == nil || p.Budgets.ToolCalls != api.AgentPresetDefaultToolCalls || api.AgentPresetDefaultToolCalls > api.AgentToolCallsPerRunMax[1] {

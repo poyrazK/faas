@@ -48,6 +48,9 @@ type Store interface {
 type Handler struct {
 	Store            Store
 	WebSearchEnabled bool
+	// ConnectionsEnabled accepts capability_policy.data
+	// (FAAS_OUTBOUND_AGENT_CONNECTIONS).
+	ConnectionsEnabled bool
 	// PresetDefaultTools are the tools the presets' default capability
 	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
 	PresetDefaultTools []string
@@ -499,6 +502,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrSearchIntegration):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Search integration not usable",
 			"web.search must name an enabled search integration of this account with the required route, budget and credential")
+	case errors.Is(err, agentstore.ErrConnectionIntegration):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Connection integration not usable",
+			"each connection's integration must be an enabled customer integration of this account with a stored credential, and allow POST to the connection's path")
 	case errors.As(err, &integration):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Model integration not usable",
 			fmt.Sprintf("integrations.%s must name an enabled customer %s AI integration of the account", integration.Provider, integration.Provider))

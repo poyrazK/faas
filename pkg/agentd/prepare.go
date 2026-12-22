@@ -141,14 +141,8 @@ func modelEnv(env, models, integrations, basePaths map[string]string) {
 // when the version's policy allows a tool (ADR-20261027090016 amendment 1).
 // The gateway lists only the tools that are allowed and switched on.
 func capabilityEnv(env map[string]string, policy *api.AgentCapabilityPolicy) {
-	if policy == nil {
-		return
-	}
-	for _, tool := range policy.Tools {
-		if tool.Mode == api.AgentCapabilityAllow || tool.Mode == api.AgentCapabilityApprove {
-			env[api.AgentCapabilityMCPURLEnv] = agentrunproto.OutboundRelayEndpoint + api.AgentCapabilityMCPPath
-			return
-		}
+	if len(policy.ListedTools()) > 0 {
+		env[api.AgentCapabilityMCPURLEnv] = agentrunproto.OutboundRelayEndpoint + api.AgentCapabilityMCPPath
 	}
 }
 

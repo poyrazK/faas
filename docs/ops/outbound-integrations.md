@@ -2316,3 +2316,40 @@ keyboard action per call, the computer-use loop.
 - **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_DESKTOP=1` on outboundd, and
   desktops on apid (`FAAS_SANDBOX_DESKTOP_BASE=1`). The query above lists
   these sessions too.
+
+#### Connections to a seller's own MCP servers (ADR-20261027090017 amendment 1)
+
+An agent version can name MCP servers under `capability_policy.data`. Each
+one is an outbound integration of the account: customer-owned, not an AI
+integration, with a sealed credential, and allowing `POST` to the server's
+path.
+
+```json
+{"data": {"connections": [
+  {"name": "billing", "integration": "<integration ID>", "path": "/mcp",
+   "tools": [{"name": "lookup_invoice", "read_only": true},
+             {"name": "refund"}]}
+]}}
+```
+
+- **Names.** A run calls `billing__lookup_invoice`. Tools the version does
+  not list are not offered. A listed tool the server does not have is hidden.
+- **Modes.** A `read_only` tool is allowed and any other waits for approval,
+  unless the version sets a `mode`. The server's `readOnlyHint` is ignored.
+- **Taint.** Results taint the run unless the connection is `trusted`. A tool
+  not marked `read_only` acts, so a tainted run's call follows `taint_mode`.
+- **What the server receives.** The integration's `Authorization` value,
+  `Gregale-Run`, and `Gregale-Tenant` when the run has a tenant. A run can
+  set none of them.
+- **Limits.** Each call, and each read of a server's tool list, takes one
+  admission from the integration, so its rate, concurrency, daily limit,
+  cooldown and circuit breaker apply. The integration's request timeout
+  bounds the whole exchange, at most 60 seconds. A tool list is reused for
+  60 seconds.
+- **Lost replies.** A call is never repeated. When the reply is lost, the run
+  is told that the call may have happened.
+- **Metrics.** `source="connection"` on `outbound_capability_calls_total` and
+  `outbound_capability_call_seconds`.
+- **Switch.** `FAAS_OUTBOUND_AGENT_CONNECTIONS=1` on outboundd, then on apid.
+  Both are off by default. To stop it, clear outboundd's first: runs lose the
+  tools at once, and stored versions keep their policy.

@@ -73,7 +73,7 @@ func TestTaints(t *testing.T) {
 		{NameSandbox, `{"action":"exec"}`, false},
 		{NameSandbox, `[`, true},
 	} {
-		if got := Taints(tc.tool, json.RawMessage(tc.args)); got != tc.want {
+		if got := Taints(nil, tc.tool, json.RawMessage(tc.args)); got != tc.want {
 			t.Errorf("Taints(%s, %s) = %v", tc.tool, tc.args, got)
 		}
 	}

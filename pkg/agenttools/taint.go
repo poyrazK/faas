@@ -36,11 +36,19 @@ func parseTaintArguments(raw json.RawMessage) (taintArguments, bool) {
 	return a, json.Unmarshal(raw, &a) == nil
 }
 
-// Sensitive reports whether taint governs the tool: the catalog marks it, or
-// the policy names it.
+// connectionWrites reports a connection's tool the seller has not marked
+// read-only (ADR-20261027090017 amendment 1). Any call to it acts, whatever
+// its arguments say.
+func connectionWrites(policy *api.AgentCapabilityPolicy, tool string) bool {
+	_, t, ok := policy.ConnectionTool(tool)
+	return ok && !t.ReadOnly
+}
+
+// Sensitive reports whether taint governs the tool: the catalog marks it,
+// the policy names it, or it is a connection's tool that writes.
 func Sensitive(policy *api.AgentCapabilityPolicy, tool string) bool {
 	_, sensitive := taintReads[tool]
-	return sensitive || policy != nil && slices.Contains(policy.Sensitive, tool)
+	return sensitive || connectionWrites(policy, tool) || policy != nil && slices.Contains(policy.Sensitive, tool)
 }
 
 // acts reports whether the call can do more than read, for a run whose
@@ -49,6 +57,9 @@ func Sensitive(policy *api.AgentCapabilityPolicy, tool string) bool {
 func acts(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage) bool {
 	if !Sensitive(policy, tool) {
 		return false
+	}
+	if connectionWrites(policy, tool) {
+		return true
 	}
 	reads, sensitive := taintReads[tool]
 	named := policy != nil && slices.Contains(policy.Sensitive, tool)
@@ -82,8 +93,12 @@ func CallMode(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessag
 
 // Taints reports whether the call's result may carry content an outsider
 // wrote: a web result, a browser's or a desktop's screen, or a sandbox on
-// the open web, whose later output may hold anything it fetched.
-func Taints(tool string, raw json.RawMessage) bool {
+// the open web, whose later output may hold anything it fetched. A
+// connection's results taint unless the seller marked it trusted.
+func Taints(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage) bool {
+	if connection, _, ok := policy.ConnectionTool(tool); ok {
+		return !connection.Trusted
+	}
 	a, ok := parseTaintArguments(raw)
 	switch tool {
 	case api.AgentCapabilityWebFetch, api.AgentCapabilityWebSearch, NameBrowse:
@@ -110,7 +125,7 @@ func HoldsApprovals(policy *api.AgentCapabilityPolicy) bool {
 	if policy == nil {
 		return false
 	}
-	return slices.ContainsFunc(policy.Tools, func(t api.AgentCapabilityTool) bool {
-		return t.Mode == api.AgentCapabilityApprove || MayHoldForTaint(policy, t.Name)
+	return slices.ContainsFunc(policy.ListedTools(), func(tool string) bool {
+		return policy.Mode(tool) == api.AgentCapabilityApprove || MayHoldForTaint(policy, tool)
 	})
 }

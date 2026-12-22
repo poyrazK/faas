@@ -14159,6 +14159,20 @@ const (
 	// AgentWebFetchMaxBytes of one response within AgentWebFetchTimeoutSec,
 	// following at most AgentWebFetchRedirectsMax redirects.
 	AgentCapabilityPolicyToolsMax = 64
+	// Tenant connections (ADR-20261027090017 amendment 1). A version names at
+	// most AgentPolicyConnectionsMax MCP servers and
+	// AgentPolicyConnectionToolsMax tools of each. One call, its admission
+	// and connection included, takes at most TenantConnectionCallTimeoutSec
+	// and returns at most TenantConnectionResultMaxBytes of text, read from
+	// at most TenantConnectionResponseMaxBytes. A server's tool list is
+	// reused for TenantConnectionCatalogTTLSec.
+	AgentPolicyConnectionsMax        = 8
+	AgentPolicyConnectionToolsMax    = 32
+	TenantConnectionCallTimeoutSec   = 60
+	TenantConnectionListTimeoutSec   = 10
+	TenantConnectionResultMaxBytes   = 1 << 20
+	TenantConnectionResponseMaxBytes = 8 << 20
+	TenantConnectionCatalogTTLSec    = 60
 	// Agent web search bounds both the provider request and the content sent to a model.
 	AgentSearchMaxResults          = 10
 	AgentSearchDefaultResults      = 5

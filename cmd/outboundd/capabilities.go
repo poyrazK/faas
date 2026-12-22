@@ -122,3 +122,8 @@ func (r runSandboxTasks) RunSessionOfCall(ctx context.Context, run outbound.Agen
 
 // Independent of the direct web_fetch rollout.
 func webSearchEnabled() bool { return strings.TrimSpace(os.Getenv("FAAS_AGENT_WEB_SEARCH")) == "1" }
+
+// MCP servers that agent versions connect to (ADR-20261027090017).
+func agentConnectionsEnabled() bool {
+	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_CONNECTIONS")) == "1"
+}

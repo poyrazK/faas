@@ -165,7 +165,8 @@ Neither existing kind records a tenant. The second supports only public clients 
 - outboundd is the MCP client. It speaks revision 2026-07-28 and the 2025 revisions, over JSON and event streams. It connects per call and refuses sampling, elicitation and redirects.
 - Providers are presets in code: MCP URL, authorization, token and revocation endpoints, and client authentication. A seller cannot point a provider's token at another host. An integration keeps its registered origin and the public-destination guard.
 - A server of the seller's receives `Gregale-Tenant` and `Gregale-Run`, set by outboundd from the run's lease, so it knows which customer a call is for. A run cannot set them.
-- Results obey the gateway's size limit. Exact echoes of the credential are removed.
+- Results are cut at `TenantConnectionResultMaxBytes`. Exact echoes of the credential are removed.
+- Each call, and each read of a server's tool list, takes one admission from an integration, so its rate, concurrency and daily limits apply.
 - **A lost reply is not retried.** The run is told the call may have happened. The one retry is after a 401, which the server answers before acting: refresh once, then call again.
 
 ### Sign-in
@@ -202,13 +203,17 @@ Those of §7, and:
 | `AgentPolicyConnectionsMax` | 8 per version |
 | `AgentPolicyConnectionToolsMax` | 32 per connection |
 | `TenantConnectionStartTTLSec` | 600 |
-| `TenantConnectionCallTimeoutSec` | 60 |
+| `TenantConnectionCallTimeoutSec` | 60, connecting included |
+| `TenantConnectionListTimeoutSec` | 10 for reading the servers' tool lists |
+| `TenantConnectionCatalogTTLSec` | 60 for reusing a server's tool list |
+| `TenantConnectionResponseMaxBytes` | 8 MiB read from a server in one session |
+| `TenantConnectionResultMaxBytes` | 1 MiB of text given to the run |
 
 ### Slices
 
 The release is one; the pull requests are not. Everything stays behind the internal `agents` capability and `FAAS_OUTBOUND_AGENT_CONNECTIONS`, off by default.
 
-1. **Own MCP servers.** The policy, the MCP client, modes, taint and approvals, using an integration's sealed credential.
+1. **Own MCP servers** (built 2026-12-22, switched off). The policy, the MCP client, modes, taint and approvals, using an integration's sealed credential.
 2. **OAuth clients and sign-in.** Tables, sealing, the connect page and callback, the exchange in outboundd. Linear first, as the least restricted.
 3. **Lifecycle.** Refresh, revocation, tenant suspension and deletion, webhooks, CLI.
 4. **Providers.** GitHub, Notion, Google, then Slack, each with a live check before its preset is enabled.
