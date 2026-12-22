@@ -1577,6 +1577,157 @@ export async function sessionPaymentFrames(socket = captureSocket()) {
   }
 }
 
+// cardMaskScript covers the values of a document's card fields, and of its
+// same-origin iframes' and open shadow roots', with dots; the form, its
+// labels and placeholders stay as they are. all covers every field that
+// holds text (a payment provider's frame), else CARD_FIELD's (a hosted
+// checkout). mode 'shot' is for one capture and ends by itself after a
+// minute, should its action die; 'record' lasts until it is taken off, and
+// covers fields as the page adds them. It answers once the page has drawn
+// the dots, also when an earlier try had put them on. A hidden page, or a frame scrolled out of view, draws nothing
+// until it is captured, so the wait for that is short.
+export function cardMaskScript(mode, all) {
+  return `((mode, all) => {
+  const MARK = 'data-gregale-card', ON = 'data-gregale-cards';
+  const plain = /^(button|submit|reset|checkbox|radio|hidden|image|range|color|file)$/i;
+  const card = ${CARD_FIELD};
+  const roots = (each) => {
+    const list = [document];
+    for (let i = 0; i < list.length; i++) {
+      for (const el of list[i].querySelectorAll('*')) {
+        if (el.shadowRoot) list.push(el.shadowRoot);
+        if (/^I?FRAME$/.test(el.tagName)) { try { if (el.contentDocument) list.push(el.contentDocument); } catch (e) {} }
+        each(el);
+      }
+    }
+    return list;
+  };
+  const text = (el) => el.tagName === 'INPUT' ? !plain.test(el.type) : /^(SELECT|TEXTAREA)$/.test(el.tagName) ||
+    (el.hasAttribute('contenteditable') && el.isContentEditable);
+  const cover = () => {
+    let any = false;
+    const list = roots((el) => {
+      const mark = el.getAttribute(MARK);
+      if (!mark && !(text(el) && (all || card(el)))) return;
+      any = true;
+      if (mark && el.style.getPropertyValue('-webkit-text-security') === 'disc') {
+        if (mode === 'record' && mark !== mode) el.setAttribute(MARK, mode);
+        return;
+      }
+      if (!mark && getComputedStyle(el).webkitTextSecurity !== 'none') return;
+      if (!mark || mode === 'record') el.setAttribute(MARK, mode);
+      el.style.setProperty('-webkit-text-security', 'disc', 'important');
+    });
+    return { any, list };
+  };
+  const { any, list } = cover();
+  const html = document.documentElement;
+  if (mode === 'record' && !html.hasAttribute(ON)) {
+    html.setAttribute(ON, '');
+    const seen = new Set();
+    const watch = (found) => found.forEach((root) => {
+      if (seen.has(root)) return;
+      seen.add(root);
+      observer.observe(root, { childList: true, subtree: true, attributes: true,
+        attributeFilter: ['style', 'type', 'name', 'id', 'autocomplete', 'contenteditable', ON] });
+    });
+    const observer = new MutationObserver(() => {
+      if (!html.hasAttribute(ON)) { observer.disconnect(); return; }
+      watch(cover().list);
+    });
+    watch(list);
+  }
+  if (mode === 'shot') setTimeout(() => { ${cardUnmaskScript('shot')}; }, 60000);
+  if (!any || document.hidden) return true;
+  return new Promise((done) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
+    setTimeout(() => done(true), 1000);
+  });
+})('${mode}', ${all ? 'true' : 'false'})`;
+}
+
+// cardUnmaskScript takes mode's dots off again.
+export function cardUnmaskScript(mode) {
+  return `((mode) => {
+  if (mode === 'record') document.documentElement.removeAttribute('data-gregale-cards');
+  const list = [document];
+  for (let i = 0; i < list.length; i++) {
+    for (const el of list[i].querySelectorAll('*')) {
+      if (el.shadowRoot) list.push(el.shadowRoot);
+      if (/^I?FRAME$/.test(el.tagName)) { try { if (el.contentDocument) list.push(el.contentDocument); } catch (e) {} }
+      if (el.getAttribute('data-gregale-card') !== mode) continue;
+      el.removeAttribute('data-gregale-card');
+      el.style.removeProperty('-webkit-text-security');
+      if (!el.getAttribute('style')) el.removeAttribute('style');
+    }
+  }
+  return true;
+})('${mode}')`;
+}
+
+// cardMask covers the card details on the tab cdp is on while it is
+// captured (ADR-20261128180713 §4): the fields whose values snapshots leave
+// out. cover throws when it cannot tell that every one is covered; the
+// caller then keeps no image.
+export function cardMask(cdp, mode = 'shot', frames = frameIndex(cdp), ms = 5_000) {
+  let on = [];
+  const run = async (frame, expression) => {
+    const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true,
+      ...(frame ? { contextId: frame.contextId } : {}) }, frame ? frame.session : undefined);
+    if (exceptionDetails || result.value !== true) {
+      throw new Error('card details could not be covered');
+    }
+  };
+  const within = (p) => {
+    let timer;
+    return Promise.race([p, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('card details could not be covered in time')), ms);
+    })]).finally(() => clearTimeout(timer));
+  };
+  const pass = async (script) => {
+    const found = [];
+    if (paymentFrame(await evalIn(cdp, null, 'location.href'))) {
+      found.push({ frame: null, all: false });
+    }
+    for (const f of await frames.list({ max: 200, maxDepth: 10, strict: true })) {
+      if (paymentFrame(f.url) || paymentFrame(f.origin || '')) {
+        found.push({ frame: f, all: true });
+      }
+    }
+    on = found;
+    await Promise.all(found.map((t) => run(t.frame, script(t.all))));
+  };
+  const dots = () => pass((all) => cardMaskScript(mode, all));
+  return {
+    // A frame that goes away or loads while it is read fails a pass; the
+    // second one sees the page after it.
+    cover: () => within(dots().catch(dots)),
+    // uncover takes off what cover put on; uncoverAll what an earlier
+    // connection's did, too.
+    async uncover() {
+      const was = on;
+      on = [];
+      await within(Promise.all(was.map((t) => run(t.frame, cardUnmaskScript(mode)).catch(() => {})))).catch(() => {});
+    },
+    uncoverAll: () => within(pass(() => cardUnmaskScript(mode))).catch(() => {}),
+  };
+}
+
+// withCardsCovered runs capture with the masks on, and answers null without
+// running it when a tab could not be covered.
+async function withCardsCovered(masks, capture) {
+  try {
+    try {
+      await Promise.all(masks.map((m) => m.cover()));
+    } catch {
+      return null;
+    }
+    return await capture();
+  } finally {
+    await Promise.all(masks.map((m) => m.uncover()));
+  }
+}
+
 // PAYMENT_TYPING_TOOLS are the Playwright MCP tools that put text or a
 // choice into a page (ADR-20261128180713 §4).
 const PAYMENT_TYPING_TOOLS = new Set(['browser_type', 'browser_select_option', 'browser_press_key']);
@@ -1658,6 +1809,24 @@ async function mcpPaymentContext(port) {
   return out;
 }
 
+// mcpCoveredCall runs a Playwright MCP screenshot with the card details on
+// every tab covered (which one it takes is not known here), or answers null
+// without running it.
+export async function mcpCoveredCall(port, call) {
+  const sockets = [];
+  try {
+    const masks = [];
+    for (const page of await pageTargets(port)) {
+      const ws = await connect(page);
+      sockets.push(ws);
+      masks.push(cardMask(cdpSession(ws)));
+    }
+    return await withCardsCovered(masks, call);
+  } finally {
+    sockets.forEach((ws) => ws.close());
+  }
+}
+
 // CLEAR_REFS removes a snapshot's refs from a document and its rendered
 // same-origin iframes, to FRAME_DEPTH.
 const CLEAR_REFS = `(() => {
@@ -1722,12 +1891,20 @@ export function frameIndex(cdp) {
     // and FRAME_DEPTH deep: in each session (the tab's, then each
     // out-of-process frame's), its in-process frames whose origin is not
     // their parent's, then the out-of-process frames attached through it.
-    async list() {
+    // A strict list throws rather than leave out a frame: past its limits,
+    // or one it cannot read.
+    async list({ max = CROSS_FRAMES_MAX, maxDepth = FRAME_DEPTH, strict = false } = {}) {
       await attach();
       const out = [];
-      const full = () => out.length >= CROSS_FRAMES_MAX;
+      const left = () => {
+        if (strict) {
+          throw new Error('a frame of the page could not be read');
+        }
+      };
+      const full = () => out.length >= max;
       const inProcess = async (node, session, host, parentOrigin, depth) => {
-        if (full() || depth > FRAME_DEPTH) {
+        if (full() || depth > maxDepth) {
+          left();
           return;
         }
         const { frame } = node;
@@ -1749,12 +1926,16 @@ export function frameIndex(cdp) {
       const visit = async (session, host, depth) => {
         const tree = await cdp.send('Page.getFrameTree', {}, session).catch(() => null);
         if (!tree) {
+          left();
           return;
         }
         for (const child of tree.frameTree.childFrames || []) {
           await inProcess(child, session, host, tree.frameTree.frame.securityOrigin, depth + 1);
         }
-        if (depth + 1 > FRAME_DEPTH) {
+        if (depth + 1 > maxDepth) {
+          if ([...remotes.values()].some((r) => r.parent === session)) {
+            left();
+          }
           return;
         }
         // In the order they sit on the page, so refs keep their numbers
@@ -1772,6 +1953,7 @@ export function frameIndex(cdp) {
         for (const { frameId, r, at } of here) {
           const own = full() ? null : await cdp.send('Page.getFrameTree', {}, r.session).catch(() => null);
           if (!own) {
+            left();
             continue;
           }
           const entry = { url: own.frameTree.frame.url, origin: own.frameTree.frame.securityOrigin, frameId, session: r.session,
@@ -1784,6 +1966,9 @@ export function frameIndex(cdp) {
       for (const f of out) {
         const world = await cdp.send('Page.createIsolatedWorld', { frameId: f.frameId, worldName: 'gregale-act' }, f.session).catch(() => null);
         f.contextId = world ? world.executionContextId : 0;
+        if (!f.contextId) {
+          left();
+        }
       }
       return out.filter((f) => f.contextId);
     },
@@ -2627,12 +2812,14 @@ export async function actOn(port, args, dialogs = null) {
         page.challenge = challenge;
       }
       if (args.screenshot) {
-        if (args.fullPage) {
-          const view = await evaluate('({dpr: devicePixelRatio})').catch(() => null);
-          Object.assign(page, await fullPageScreenshot(cdp, watchTab, view, args.screenshot));
-        } else {
-          Object.assign(page, writeScreenshot(args.screenshot, await cdp.send('Page.captureScreenshot', { ...VIEWPORT_SCREENSHOT })));
-        }
+        const shot = await withCardsCovered([cardMask(cdp, 'shot', frames)], async () => {
+          if (args.fullPage) {
+            const view = await evaluate('({dpr: devicePixelRatio})').catch(() => null);
+            return fullPageScreenshot(cdp, watchTab, view, args.screenshot);
+          }
+          return writeScreenshot(args.screenshot, await cdp.send('Page.captureScreenshot', { ...VIEWPORT_SCREENSHOT }));
+        });
+        Object.assign(page, shot || { screenshot_withheld: true });
       }
       return page;
     })();
@@ -2913,8 +3100,13 @@ export async function mcpAct(port, args, deadline) {
   // ADR-20261208072512 §1: browser_take_screenshot's fullPage, nothing else.
   const callArgs = screenshot ? { type: 'jpeg', ...(args.arguments?.fullPage === true ? { fullPage: true } : {}) } : args.arguments;
   let result;
+  let withheld = false;
   try {
-    result = await mcpCallTool(args.tool, callArgs, deadline);
+    result = await (screenshot ? mcpCoveredCall(port, () => mcpCallTool(args.tool, callArgs, deadline)) : mcpCallTool(args.tool, callArgs, deadline));
+    if (!result) {
+      withheld = true;
+      result = { content: [{ type: 'text', text: 'No screenshot: card details on the page could not be covered. Try again once the page has settled.' }] };
+    }
     const texts = (Array.isArray(result?.content) ? result.content : []).filter((c) => c.type === 'text' && typeof c.text === 'string');
     for (const c of texts) {
       c.text = mcpInlineSnapshot(c.text);
@@ -2934,6 +3126,9 @@ export async function mcpAct(port, args, deadline) {
   const out = mcpResult(args.tool, result, args.maxChars);
   if (started) {
     out.started = true;
+  }
+  if (withheld) {
+    out.screenshot_withheld = true;
   }
   if (screenshot) {
     const image = mcpImage(result);
@@ -3685,10 +3880,11 @@ export function recordEvent(type, fields = {}, area = recordingArea(), now = Dat
 // Recorder writes a recording's frames and closes its segments. Its clock
 // and control check are injected so tests drive it.
 export class Recorder {
-  constructor(area = recordingArea(), { now = Date.now, humanControl = () => heldControl() } = {}) {
+  constructor(area = recordingArea(), { now = Date.now, humanControl = () => heldControl(), covered = () => true } = {}) {
     this.area = area;
     this.now = now;
     this.humanControl = humanControl;
+    this.covered = covered;
     this.cfg = recordingConfig(area);
     const s = readJSON(join(area, 'state.json'), {});
     this.next = Number.isInteger(s.next) && s.next > 0 ? s.next : 1;
@@ -3713,8 +3909,8 @@ export class Recorder {
   }
 
   // frame writes one screencast frame (base64 JPEG) unless a person holds
-  // control, the recording is past its size, it comes sooner than fps
-  // allows, or it repeats the last frame. It reports whether it was kept.
+  // control, card details may show (covered), the recording is past its
+  // size, it comes sooner than fps allows, or it repeats the last frame. It reports whether it was kept.
   frame(data) {
     const t = this.t();
     if (this.humanControl()) {
@@ -3722,6 +3918,9 @@ export class Recorder {
         this.paused = true;
         recordEvent('paused', { reason: 'human_control' }, this.area, this.now());
       }
+      return false;
+    }
+    if (!this.covered()) {
       return false;
     }
     if (this.paused) {
@@ -3833,10 +4032,12 @@ export function recordingAck(argv, area = recordingArea()) {
   }
 }
 
+const RECORDING_SCREENCAST = { format: 'jpeg', quality: 50, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 };
+
 // recordLoop runs in the browser's own process: once record-on wrote
 // config.json it keeps a screencast on the active tab, writes frames,
 // records navigations and tab changes, and closes segments.
-function recordLoop(area = recordingArea()) {
+export function recordLoop(area = recordingArea(), port = CDP_PORT) {
   let rec = null;
   let cast = null;
   let tabsSeen = '';
@@ -3851,13 +4052,13 @@ function recordLoop(area = recordingArea()) {
       if (!recordingConfig(area)) {
         return;
       }
-      rec = new Recorder(area);
+      rec = new Recorder(area, { covered: () => !!cast && cast.covered });
       recordEvent('started', {}, area);
     }
     rec.tick();
     let synced;
     try {
-      synced = await syncTabs(CDP_PORT);
+      synced = await syncTabs(port);
     } catch {
       return;
     }
@@ -3868,7 +4069,11 @@ function recordLoop(area = recordingArea()) {
       recordEvent('tabs', { tabs: tabs.map((t) => ({ tab: t.tab, url: t.url, active: t.active })) }, area);
     }
     const active = synced.pages.find((p) => p.id === synced.state.active);
-    if (!active || (cast && cast.target === active.id)) {
+    if (!active) {
+      return;
+    }
+    if (cast && cast.target === active.id) {
+      await guard(cast);
       return;
     }
     stopCast();
@@ -3877,13 +4082,25 @@ function recordLoop(area = recordingArea()) {
       return;
     }
     const cdp = cdpSession(ws);
-    const mine = { target: active.id, ws };
+    const mine = { target: active.id, ws, cdp, covered: false, shown: false, mask: null };
+    // A payment frame that loads is covered at once, not at the next step.
+    cdp.on('Target.attachedToTarget', () => kick());
+    cdp.on('Page.frameNavigated', (p) => {
+      if (p.frame && paymentFrame(p.frame.url || '')) {
+        mine.covered = false;
+        kick();
+      }
+    });
+    mine.mask = cardMask(cdp, 'record');
     cast = mine;
     cdp.on('Page.screencastFrame', (p) => {
       // Acknowledging after a frame interval is how Chromium is kept from
       // encoding frames the recorder would drop.
       setTimeout(() => cdp.send('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => {}), 1000 / rec.cfg.fps);
       if (cast === mine) {
+        if (heldControl()) {
+          mine.covered = false;
+        }
         try {
           rec.frame(p.data);
         } catch {
@@ -3902,17 +4119,55 @@ function recordLoop(area = recordingArea()) {
       }
     });
     await cdp.send('Page.enable').catch(() => {});
-    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 50, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 }).catch(() => {});
+    await cdp.send('Page.startScreencast', RECORDING_SCREENCAST).catch(() => {});
+    await guard(mine);
+  };
+  // guard keeps the card details a person typed out of the recording
+  // (ADR-20261128180713 §4): covered whenever no person holds control, so
+  // the one typing sees their input. Frames are kept only while covered; the
+  // screencast then starts again, for a frame drawn after the dots.
+  const guard = async (c) => {
+    if (heldControl()) {
+      c.covered = false;
+      if (!c.shown) {
+        c.shown = true;
+        await c.mask.uncoverAll();
+      }
+      return;
+    }
+    c.shown = false;
+    try {
+      await c.mask.cover();
+    } catch {
+      c.covered = false;
+      return;
+    }
+    if (!c.covered && !heldControl()) {
+      await c.cdp.send('Page.stopScreencast').catch(() => {});
+      c.covered = true;
+      await c.cdp.send('Page.startScreencast', RECORDING_SCREENCAST).catch(() => {});
+    }
   };
   let busy = false;
-  const timer = setInterval(() => {
+  let again = false;
+  const kick = () => {
     if (busy) {
+      again = true;
       return;
     }
     busy = true;
     step().catch(() => {}).finally(() => {
       busy = false;
+      if (again) {
+        again = false;
+        kick();
+      }
     });
+  };
+  const timer = setInterval(() => {
+    if (!busy) {
+      kick();
+    }
   }, 1000);
   timer.unref();
 }
@@ -6431,7 +6686,7 @@ export function writePDF(path, pdf) {
 }
 
 // printPDF prints the session's active tab to args.path.
-async function printPDF(port, args, dialogs) {
+export async function printPDF(port, args, dialogs) {
   const { state, pages } = await syncTabs(port);
   const target = pages.find((p) => p.id === state.active);
   if (!target) {
@@ -6443,8 +6698,13 @@ async function printPDF(port, args, dialogs) {
   const ws = await connect(target);
   const cdp = cdpSession(ws);
   try {
-    const { stream } = await cdp.send('Page.printToPDF', args.params);
-    const pdf = await readPDFStream(cdp, stream);
+    const pdf = await withCardsCovered([cardMask(cdp)], async () => {
+      const { stream } = await cdp.send('Page.printToPDF', args.params);
+      return readPDFStream(cdp, stream);
+    });
+    if (!pdf) {
+      throw new Error("the page was not printed: card details on it could not be covered; try again once the page has settled");
+    }
     writePDF(args.path, pdf);
     return { path: args.path, bytes: pdf.length };
   } finally {

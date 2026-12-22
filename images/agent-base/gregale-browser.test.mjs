@@ -1517,6 +1517,171 @@ async function phoneScreenshots(t, scale) {
   assert.match(await shot('--full-page'), /^\d+x3000$/, 'full page without start');
 }
 
+// ADR-20261128180713 §4, card details in pictures: values are drawn as solid
+// red blocks, so a covered one leaves only the dots' few red pixels; what
+// must stay visible is green.
+test('card details are covered in screenshots, PDFs and recordings', { skip: !CHROME && 'no Chromium here', timeout: 90_000 }, async (t) => {
+  const { PAYMENT_FRAME_SITES } = capture;
+  PAYMENT_FRAME_SITES.push('*.pay.test');
+  const dir = mkdtempSync(join(tmpdir(), 'gb-cards-'));
+  const css = '<style>body{margin:0;font:40px monospace}input,select,textarea,div{display:block;font:40px monospace;color:#f00;border:0;width:380px}' +
+    '::placeholder{color:#0a0}.ok{color:#0a0}</style>';
+  const pages = {
+    '/frame': `${css}<input id=n placeholder="████████"><input id=e name=postal><div id=h></div><script>
+      h.attachShadow({ mode: 'open' }).innerHTML = '<input id=c style="font:40px monospace;color:red;border:0">';</script>`,
+    '/shop': `${css}<p class=ok>██████</p><iframe src="http://js.pay.test:PORT/frame" style="border:0;width:400px;height:300px"></iframe>`,
+    '/below': `${css}<div style="height:2500px"></div><iframe src="http://js.pay.test:PORT/frame" style="border:0;width:400px;height:300px"></iframe>`,
+    '/checkout': `${css}<input autocomplete=cc-number id=n><select name=expiryMonth id=m><option>██████</select><input id=mail class=ok value="██████">
+      <script>addEventListener('beforeprint', () => { window.printed = getComputedStyle(n).webkitTextSecurity; });</script>`,
+    '/stuck': `${css}<input autocomplete=cc-number id=n value="████████"><script>requestAnimationFrame = () => { throw new Error('no'); };</script>`,
+    '/own': `${css}<input autocomplete=cc-number id=n value="████████">`,
+  };
+  const web = http.createServer((req, res) => {
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    res.end(`<!doctype html><title>t</title>${(pages[req.url] || '').replaceAll('PORT', web.address().port)}`);
+  });
+  await new Promise((r) => web.listen(0, '127.0.0.1', r));
+  const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--remote-debugging-port=0', '--window-size=800,600',
+    '--host-resolver-rules=MAP *.test 127.0.0.1', '--site-per-process', `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: 'ignore' });
+  const exited = new Promise((r) => chrome.once('exit', r));
+  const control = join(process.env.GREGALE_BROWSER_STATE, 'control.json');
+  t.after(async () => {
+    PAYMENT_FRAME_SITES.pop();
+    rmSync(control, { force: true });
+    chrome.kill('SIGKILL');
+    await exited;
+    web.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  const until = async (f, what, ms = 15_000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      const v = await f();
+      if (v) {
+        return v;
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`timed out: ${what}`);
+  };
+  const portFile = join(dir, 'profile', 'DevToolsActivePort');
+  const port = await until(() => existsSync(portFile) && Number(readFileSync(portFile, 'utf8').split('\n')[0]), 'the port');
+  const list = async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json());
+  const target = await until(async () => (await list()).find((x) => x.type === 'page'), 'the page');
+  const open = async (url) => {
+    const ws = new WebSocket(url);
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    t.after(() => ws.close());
+    return capture.cdpSession(ws);
+  };
+  const cdp = await open(target.webSocketDebuggerUrl);
+  // counts is an image's red and green pixels, decoded in a frame-less
+  // evaluation of the page itself.
+  const counts = async (jpeg) => (await cdp.send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `(async () => {
+    const b = await createImageBitmap(new Blob([Uint8Array.from(atob('${jpeg.toString('base64')}'), (c) => c.charCodeAt(0))]));
+    const c = new OffscreenCanvas(b.width, b.height).getContext('2d'); c.drawImage(b, 0, 0);
+    const d = c.getImageData(0, 0, b.width, b.height).data; let red = 0, green = 0;
+    for (let i = 0; i < d.length; i += 4) { if (d[i] > 180 && d[i + 1] < 90 && d[i + 2] < 90) red++; if (d[i + 1] > 120 && d[i] < 90 && d[i + 2] < 90) green++; }
+    return { red, green }; })()` })).result.value;
+  const raw = async () => counts(Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70 })).data, 'base64'));
+  const file = join(dir, 'shot.jpg');
+  const act = async (...flags) => {
+    const args = actArgs(['snapshot', '--screenshot', '/workspace/.gregale-screenshot-11111111-2222-3333-4444-555555555555.jpg', ...flags]);
+    rmSync(file, { force: true });
+    return capture.actOn(port, { ...args, screenshot: file });
+  };
+  const goto = async (host, path) => {
+    const url = `http://${host}:${web.address().port}${path}`;
+    await cdp.send('Page.navigate', { url });
+    await until(async () => (await cdp.send('Runtime.evaluate', { returnByValue: true,
+      expression: `location.href === '${url}' && document.readyState === 'complete'` })).result.value, url);
+  };
+  // fill types card details where a person would: in the payment frame, or
+  // with frame false in the page.
+  const fill = async (frame = true) => {
+    const f = frame ? await until(async () => (await list()).find((x) => x.type === 'iframe' && x.url.endsWith('/frame')), 'the frame') : null;
+    const in_ = f ? await open(f.webSocketDebuggerUrl) : cdp;
+    await in_.send('Runtime.evaluate', { expression: frame ? "n.value = e.value = h.shadowRoot.getElementById('c').value = '████████'" : "n.value = '████████'" });
+    return in_;
+  };
+  const big = 10_000; // red pixels of uncovered values; dots leave under small
+  const small = 6_000;
+  const covered = (c, what) => assert.ok(c.red < small, `${what}: ${c.red} red pixels`);
+
+  // An embedded payment frame: every field is covered, the rest stays.
+  await goto('shop.test', '/shop');
+  await fill();
+  assert.ok((await raw()).red > big, 'the values show before');
+  await act();
+  let c = await counts(readFileSync(file));
+  covered(c, 'payment frame');
+  assert.ok(c.green > 3_000, `the page around it stays: ${c.green}`);
+  assert.ok((await raw()).red > big, 'the values show again after');
+  c = await counts(Buffer.from(await capture.mcpCoveredCall(port, async () => (await cdp.send('Page.captureScreenshot', { format: 'jpeg' })).data), 'base64'));
+  covered(c, 'Playwright MCP');
+
+  // One below the fold, in a full-page capture.
+  await goto('shop.test', '/below');
+  await fill();
+  await act('--full-page');
+  covered(await counts(readFileSync(file)), 'below the fold');
+
+  // A hosted checkout: only card fields are.
+  await goto('checkout.pay.test', '/checkout');
+  await fill(false);
+  const before = await raw();
+  await act();
+  c = await counts(readFileSync(file));
+  covered(c, 'hosted checkout');
+  assert.equal(c.green, before.green, 'the email stays');
+  mkdirSync(join(dir, 'out'));
+  await capture.printPDF(port, { path: join(dir, 'out', 'p.pdf'), params: { transferMode: 'ReturnAsStream' } }, null);
+  assert.equal((await cdp.send('Runtime.evaluate', { expression: 'printed', returnByValue: true })).result.value, 'disc', 'printed with dots');
+  assert.equal((await cdp.send('Runtime.evaluate', { expression: 'document.querySelectorAll("[data-gregale-card],[style]").length', returnByValue: true })).result.value, 0,
+    'nothing is left on the page');
+
+  // No picture when they cannot be covered.
+  await goto('checkout.pay.test', '/stuck');
+  const stuck = await act();
+  assert.equal(stuck.screenshot_withheld, true);
+  assert.equal(existsSync(file), false);
+  assert.ok(stuck.elements.length > 0, 'the snapshot is still answered');
+  await assert.rejects(capture.printPDF(port, { path: join(dir, 'out', 'q.pdf'), params: { transferMode: 'ReturnAsStream' } }, null), /could not be covered/);
+  assert.equal(await capture.mcpCoveredCall(port, async () => 'ran'), null);
+
+  // A shop's own fields are not touched.
+  await goto('shop.test', '/own');
+  await act();
+  assert.ok((await counts(readFileSync(file))).red > small, "the shop's own field shows");
+
+  // A recording: the person typing sees their input, no frame does.
+  await goto('shop.test', '/shop');
+  const area = join(dir, 'rec');
+  mkdirSync(area);
+  writeFileSync(join(area, 'config.json'), JSON.stringify({ started_at: Date.now(), max_bytes: 50 << 20, fps: 10, segment_ms: 600_000 }));
+  const frames = () => (existsSync(join(area, 'current')) ? readdirSync(join(area, 'current')) : []);
+  capture.recordLoop(area, port);
+  await until(() => frames().length > 0, 'a first frame');
+  writeFileSync(control, JSON.stringify({ holder: 'person', pid: process.pid }));
+  await fill();
+  await until(async () => (await raw()).red > big, 'the person sees their input');
+  const n = frames().length;
+  rmSync(control);
+  await until(() => frames().length > n, 'a frame after the hand-back');
+  // A change sooner than fps allows after the last frame is not kept.
+  await new Promise((r) => setTimeout(r, 500));
+  const m = frames().length;
+  await cdp.send('Runtime.evaluate', { expression: "document.body.append('more')" });
+  await until(() => frames().length > m, 'another frame');
+  for (const f of frames()) {
+    covered(await counts(readFileSync(join(area, 'current', f))), `recording frame ${f}`);
+  }
+  // An agent's screenshot leaves the recording's dots on.
+  await act();
+  covered(await raw(), 'after a screenshot while recording');
+  writeFileSync(control, JSON.stringify({ holder: 'person', pid: process.pid }));
+  await until(async () => (await raw()).red > big, 'the next person sees it');
+});
+
 // ADR-20261208072512 §2: page ranges Chromium refuses are refused first.
 test('pdf page ranges start at page 1 and never run backwards', () => {
   for (const ok of ['1', '1-3, 5', '7-', ' 2 - 4 ,9']) {
