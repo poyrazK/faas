@@ -69,6 +69,9 @@ type SandboxToolCall struct {
 	// Deleted: the tool or version was deleted.
 	Deleted bool
 	Lease   string
+	// PlanLimited is set by the worker, not stored: the owner's plan limit
+	// kept the call's session from starting.
+	PlanLimited bool
 }
 
 // SandboxToolCallCreate asks for a call of AccountID's ready version
