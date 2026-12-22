@@ -69,6 +69,10 @@ func TestFunnelReleaseReviewCapturesPublishedWindow(t *testing.T) {
 		!review.RequestedFrom.Before(review.Funnel.From) || len(review.Funnel.Steps) != 2 || review.Funnel.Steps[1].Units != 1 {
 		t.Fatalf("unexpected captured window or counts: %+v", review)
 	}
+	// Collapsed telemetry carries the start of its minute.
+	if !store.query.From.Equal(publication.CreatedAt.Truncate(time.Minute)) {
+		t.Fatalf("telemetry read from %s, want the minute of %s", store.query.From, publication.CreatedAt)
+	}
 	if store.query.ConfigVersion != publication.Version || store.query.Flag != "checkout" ||
 		len(review.Requests.Variants) != 1 || review.Requests.Variants[0].Requests != 10 {
 		t.Fatalf("unexpected request evidence for %+v: %+v", store.query, review.Requests)
