@@ -23,7 +23,7 @@ import (
 // implements it.
 type RunStore interface {
 	CreateSandboxDesktopRun(ctx context.Context, accountID, sessionID, key string, req api.SandboxDesktopRunRequest,
-		typed []agentstore.SandboxDesktopRunTypedCredential, maxRuns int) (string, bool, error)
+		typed []agentstore.SandboxDesktopRunTypedCredential, maxRuns, maxActive int) (string, bool, error)
 	GetSandboxDesktopRun(ctx context.Context, accountID, sessionID, id string) (agentstore.SandboxDesktopRun, error)
 	ListSandboxDesktopRuns(ctx context.Context, accountID, sessionID string, limit int) ([]agentstore.SandboxDesktopRun, error)
 	SandboxDesktopRunSteps(ctx context.Context, runID string) ([]agentstore.SandboxDesktopRunStep, error)
@@ -82,7 +82,7 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	id, existing, err := store.CreateSandboxDesktopRun(r.Context(), acct.ID, sb.ID, key, body, runTypedCredentials(sb),
-		api.SandboxDesktopRunsPerSessionMax)
+		api.SandboxDesktopRunsPerSessionMax, api.SandboxDesktopRunsActiveMax[acct.Plan.PlanIndex()])
 	if err != nil {
 		api.WriteProblem(w, h.createRunProblem(acct, err))
 		return
@@ -149,9 +149,13 @@ func runTypedCredentials(sb agentstore.Sandbox) []agentstore.SandboxDesktopRunTy
 
 func (h *Handler) createRunProblem(acct state.Account, err error) *api.Problem {
 	active := (*agentstore.SandboxDesktopRunActiveError)(nil)
+	busy := (*agentstore.SandboxDesktopRunsBusyError)(nil)
 	switch {
 	case errors.As(err, &active):
 		return api.ErrSandboxDesktopRunActive(active.RunID)
+	case errors.As(err, &busy):
+		return api.ErrAgentLimit(acct.Plan, "SandboxDesktopRunsActiveMax",
+			api.SandboxDesktopRunsActiveMax[acct.Plan.PlanIndex()], busy.Active+1)
 	case errors.Is(err, agentstore.ErrSandboxDesktopRunsFull):
 		return api.ErrAgentLimit(acct.Plan, "SandboxDesktopRunsPerSessionMax", api.SandboxDesktopRunsPerSessionMax,
 			api.SandboxDesktopRunsPerSessionMax+1)

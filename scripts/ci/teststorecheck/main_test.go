@@ -101,6 +101,25 @@ func TestX() {
 			want: []string{"embed|local|MemStore", "embed|a type literal in TestX|Store"},
 		},
 		{
+			name: "production code: only unnamed interfaces",
+			file: "pkg/apid/apidserver/x.go",
+			src: `package apidserver
+import "github.com/onebox-faas/faas/pkg/state"
+type wrapped struct{ state.Store }
+type named interface {
+	state.Store
+	Extra() error
+}
+func (s *server) changes() {
+	_, _ = s.store.(interface {
+		state.Store
+		state.ReleaseReviewStore
+	})
+	_, _ = s.store.(interface{ state.ReleaseReviewStore })
+}`,
+			want: []string{"literal|a type literal in changes|Store"},
+		},
+		{
 			name: "no state import",
 			file: "pkg/other/x_test.go",
 			src: `package other
@@ -143,7 +162,7 @@ func TestInScope(t *testing.T) {
 		"pkg/sched/loop_test.go":            true,
 		"pkg/state/hostingtest/fixtures.go": true,
 		"pkg/state/statetest/statetest.go":  false,
-		"pkg/sched/loop.go":                 false,
+		"pkg/sched/loop.go":                 true,
 		"pkg/sched/testdata/fake_test.go":   false,
 		"docs/notes_test.md":                false,
 	} {
@@ -158,6 +177,9 @@ func TestMessageNamesTheFix(t *testing.T) {
 	iface := message(finding{kind: "iface", owner: "fooTestStore", store: "Store"})
 	if !strings.Contains(embed, "statetest.NewMem(fake)") || !strings.Contains(embed, "MemStore *state.MemStore") {
 		t.Fatalf("embed message: %s", embed)
+	}
+	if literal := message(finding{kind: "literal", owner: "a type literal in changes", store: "Store"}); !strings.Contains(literal, "name the interface type") {
+		t.Fatalf("literal message: %s", literal)
 	}
 	if !strings.Contains(iface, "contractTestStore") {
 		t.Fatalf("iface message: %s", iface)
