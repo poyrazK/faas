@@ -358,8 +358,12 @@ iframe's button is in the snapshot and its ref clicks; `tab_open` lists the
 new tab with its url; a 100-entry network read past 64 KiB comes back whole; a
 viewport screenshot is the whole 393x852 CSS viewport; `gregale sandbox
 browser action run ... wait` exits 1 when its text never appears; and
-navigating to a closed port fails with `page_load_failed`. The guest fixes
-ship with the agent-base image, so an older image fails these checks.
+navigating to a closed port fails with `page_load_failed`. Its
+`cross_origin_frame` check (ADR-20261128180713 §4) loads a cross-site iframe
+(`localhost` inside a `127.0.0.1` page, out of process): its elements are in
+the snapshot with `frame` set to its origin, and their refs click and type.
+The guest fixes ship with the agent-base image, so an older image fails these
+checks.
 
 `TestSandboxBrowserRecording` (full tier) starts a browser session with
 `record: true` (ADR-20261201081510), loads a few pages it serves on the
@@ -379,6 +383,22 @@ labelled session, and checks the function's log for `sandbox.ready` and
 carrying the session's label, and that the webhook payload's `event_id`
 equals the bus event's `id` (ADR-20261210083328 amendment 1). It skips where
 events, account webhooks or sessions are not offered.
+
+`TestSandboxTools` (full tier, ADR-20261218142233) checks that `gregale sandbox
+tool list` follows the account's capability view, then writes a small program
+into a session, publishes the session (`gregale sandbox tool publish`, one
+example) and closes it. It calls the version over the CLI: the result is right
+and lacks the session's `/tmp` (disk only), the same `--key` answers with the
+first call, a failing command is `tool_error` with its exit code, an input the
+schema refuses is `sandbox_tool_input_invalid`, and a file the command leaves
+downloads as an archive. An agent key lists the tool under its own name on
+`/mcp` (toolset `sandbox-tools`) and calls it. With a second account
+(`GREGALE_E2E_OTHER_TOKEN`) it grants the tool, calls it there as `OWNER.NAME`
+for the version's price, sees one charge on the owner's open statement and none
+for a failed call, and a call after the revoke is refused. Then it deletes the
+tool. It skips where the capability is hidden or the plan has none
+(`SandboxToolsMax`); it has not run against production yet, where the switch is
+off.
 
 `TestSandboxJobs` (full tier, ADR-20261206154100) runs multi-step sandbox
 jobs from a version 1 definition (`gregale sandbox job run --file`):
@@ -635,7 +655,7 @@ custom metric history, SLOs and synthetic checks were hidden for it.
 | — | Jobs over a bucket prefix (preview, `job-object-prefix-runs`) | `TestJobOverBucketPrefix`: `bucket_with_inputs` (S3 SDK puts `in/a.txt`, `in/b.txt`, `in/c.bin` and an existing `out/b.txt`), `create_job` (`amazon/aws-cli`, reads and writes through the run-scoped container credential), `run_over_prefix` (`job run --prefix --match '*.txt' --skip-if-exists 'out/{stem}.txt' --output-prefix out/ --wait`: one object selected, one skipped, one task), `task_wrote_its_output`, `credential_writes_only_under_output_prefix` (a write to `escaped/` is refused), `rerun_skips_done_outputs` (listing `empty`, no task) | `--per-task` batches, `--presign`, size and time filters, version pinning, incremental scheduled runs and checkpoints, cancelling while listing. It skips while the preview is not released to the account (`job_prefix_unavailable`) |
 | 181 | Environment branches (beta; ADR-20261031193635) | `TestEnvironmentBranches`: `deploy_project`, `branch_production`, `branch_lists_under_parent`, `first_request_starts_the_branch`, `status_names_the_branch`, `extend_moves_the_expiry`, `reset_keeps_the_url` (the workload serves at the same URL after a reset), `delete_branch`, `production_unchanged`. `TestEnvironmentBranchData` (needs managed PostgreSQL and release commands): `attach_and_migrate`, `write_in_production`, `branch_production` (database copy ready), `branch_reads_production_rows`, `writes_stay_on_their_side` (a branch write stays out of production; a later production write stays out of the branch), `reset_copies_production_again`, `delete_branch`, `production_rows_unchanged`. `TestEnvironmentBranchPRPreviews` (needs `--github-repo`; ADR-20261113121342): `base_branch` (a two-service project branch of the fixture: web depends on api, each in its own directory), `deploy_project_from_base`, `branch_previews_on` (`github setup --preview-mode branch`), `open_pull_request`, `branch_serves_the_pull_request` (the GitHub App makes `pr-<N>`; production keeps the base), `push_rebuilds_only_the_changed_service` (a web-only push reaches the same branch URL and leaves api's branch deployment in place), `close_starts_the_grace`. All skip while branches are off | object-storage overlays, contained and simulated egress, private networks, capture restore, company projects, branch-preview fallback to app previews at the branch limit (would fill the plan's branch allowance), branch deletion when previews are turned off |
 | 182 | Unfinished deploy work: `gregale resume` without a URL, `GET /v1/unfinished` (ADR-20261219224215) | `TestUnfinishedDeployWork`: `review_first_deploy` (an unsubmitted first deploy saved locally), `resume_lists_it` (`--json resume` lists it with `start --resume RUN_ID`; every item names a next step), `plain_list_prints_commands` | first Git previews, staged/split/rolling releases and `gregale_context` `unfinished` (covered by apid, CLI and MCP unit tests; no deployed fixture leaves them unfinished) |
-| — | Disposable runs: `gregale run` (code runs preview, ADR-171; image runs ADR-1161) | `TestDisposableCodeRuns` (full tier): `code_runs_enabled` (`runs capabilities`; skips when the plan has no runs), `python_run`, `node_run`, `default_runs_start_from_templates` (a default-shape run in each runtime reports `start_path: template` within 6 tries; skips when receipts have no `start_path`), `no_network` (an outbound connection fails), `failing_program` (exit 3 is not succeeded), `detached_run_listed_and_read` (`runs get`, `runs list`), `cancel` (`runs cancel` ends a sleeping run cancelled). `TestImageRuns` (full tier): `image_runs_enabled` (`run --image alpine:3.20 echo`: output and pinned digest; skips when the plan has no jobs), `exit_code_passes_through`, `env_user_workdir` (`-e`, `-u`, `-w`), `detached_cancel` (`run -d`, `job cancel`). `TestImageRunsPrivateRegistry` (full tier, needs the private-image fixture): `no_credential_refused` (runs first; a leftover runner job is deleted), `username_and_password_stdin`, `docker_config`; the password never appears in output and the runner job is deleted afterwards. `TestRunsFreePlanRefused` (Free accounts only, daily in `free-plan-journeys`): `image_run_refused` (402 `jobs_not_allowed` with a plans link), `code_runs_not_entitled`. `code_runs_enabled` is a known failure while code runs are off on production; image runs are on (TestImageRuns 4/4 on production 2026-12-10) | interactive `-it` (needs a terminal), `--dir` bundles, input/result schemas, artifacts |
+| — | Disposable runs: `gregale run` (code runs preview, ADR-171; image runs ADR-1161) | `TestDisposableCodeRuns` (full tier): `code_runs_enabled` (`runs capabilities`; skips when the plan has no runs), `python_run`, `node_run`, `runs_execute_concurrently` (4 runs overlap; skips on plans allowing fewer), `timed_out_run_is_billed` (nonzero `usage.wall_time_ms`), `default_runs_start_from_templates` (a default-shape run in each runtime reports `start_path: template` within 6 tries; skips when receipts have no `start_path`), `no_network` (an outbound connection fails), `failing_program` (exit 3 is not succeeded), `detached_run_listed_and_read` (`runs get`, `runs list`), `cancel` (`runs cancel` ends a sleeping run cancelled). `TestImageRuns` (full tier): `image_runs_enabled` (`run --image alpine:3.20 echo`: output and pinned digest; skips when the plan has no jobs), `exit_code_passes_through`, `env_user_workdir` (`-e`, `-u`, `-w`), `detached_cancel` (`run -d`, `job cancel`). `TestImageRunsPrivateRegistry` (full tier, needs the private-image fixture): `no_credential_refused` (runs first; a leftover runner job is deleted), `username_and_password_stdin`, `docker_config`; the password never appears in output and the runner job is deleted afterwards. `TestRunsFreePlanRefused` (Free accounts only, daily in `free-plan-journeys`): `image_run_refused` (402 `jobs_not_allowed` with a plans link), `code_runs_not_entitled`. `code_runs_enabled` is a known failure while code runs are off on production; image runs are on (TestImageRuns 4/4 on production 2026-12-10) | interactive `-it` (needs a terminal), `--dir` bundles, input/result schemas, artifacts |
 
 ## Regression journeys
 

@@ -277,6 +277,18 @@ func TestExecutionDataProfileAdmissionAndReceiptProvenance(t *testing.T) {
 	e := setup(t, api.PlanPro)
 	identity := enableExecutionAPIForTest(t, &e)
 	req := api.CreateExecutionRequest{Runtime: api.ExecutionRuntimePython313, Profile: api.ExecutionProfilePythonDataV1, Source: "def main(input, context): return input"}
+	// ADR-171 amendment 8: without the profile's base the API neither offers
+	// nor admits it; production listed it and failed every run.
+	if rec := e.do(t, http.MethodPost, "/v1/executions", req, nil); rec.Code != http.StatusNotImplemented {
+		t.Fatalf("admission without the profile=%d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.do(t, http.MethodGet, "/v1/executions/capabilities", nil, nil); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), string(req.Profile)) {
+		t.Fatalf("capabilities without the profile=%d: %s", rec.Code, rec.Body.String())
+	}
+	(*e.S()).WithPythonDataProfileEnabled(true)
+	if rec := e.do(t, http.MethodGet, "/v1/executions/capabilities", nil, nil); !strings.Contains(rec.Body.String(), string(req.Profile)) {
+		t.Fatalf("capabilities with the profile: %s", rec.Body.String())
+	}
 	rec := e.do(t, http.MethodPost, "/v1/executions", req, nil)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("admission=%d: %s", rec.Code, rec.Body.String())

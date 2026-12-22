@@ -3844,6 +3844,10 @@ message RunSandboxStart {
   // up to the plan's budget; vmmd puts both in gregale-browser's start
   // command.
   bool browser_capture_bodies = 37;
+  // ADR-20261128180713 §4: the browser's agents may type into payment
+  // providers' frames; vmmd puts GREGALE_BROWSER_PAYMENT_FRAMES=1 in
+  // gregale-browser's start command, which act asks for it.
+  bool browser_payment_frames = 50;
   // ADR-20261206152828 §2: how the browser answers its pages' JavaScript
   // dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in
   // gregale-browser's start command.

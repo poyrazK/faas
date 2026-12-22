@@ -618,6 +618,7 @@ func (m *MemStore) CompleteExecution(_ context.Context, params CompleteExecution
 		return Execution{}, err
 	}
 	finishedAt := params.FinishedAt.UTC()
+	params.Usage.WallTimeMS = interruptedExecutionWallMS(row, params.Status, params.Usage.WallTimeMS, finishedAt)
 	row.Status = params.Status
 	row.LeaseToken = nil
 	row.LeaseOwner = nil
@@ -922,6 +923,7 @@ func sweepTerminal(row Execution, at time.Time, timeoutMessage string) (api.Exec
 }
 
 func finishExecutionForSweep(row *Execution, status api.ExecutionStatus, at time.Time, code, message string) {
+	row.Usage.WallTimeMS = interruptedExecutionWallMS(*row, status, row.Usage.WallTimeMS, at)
 	row.Status = status
 	row.LeaseToken = nil
 	row.LeaseOwner = nil

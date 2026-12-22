@@ -6195,6 +6195,7 @@ var cliCommands = []cliCommand{
 				{Name: "user-agent", Short: "the browser's user agent, over the device's; {chrome} is its version", Value: "UA"},
 				{Name: "cli-app", Short: "grant the guest CLI read-only access to this personal app"},
 				{Name: "capture-bodies", Short: "the browser also keeps response and request bodies in its network capture", Bool: true},
+				{Name: "allow-payment-frames", Short: "let agents type into payment providers' frames (Stripe, Adyen, PayPal...); without it they only read them", Bool: true},
 				{Name: "dialogs", Short: "how the browser answers pages' JavaScript dialogs (default: OK alerts, cancel questions)", Value: "POLICY",
 					ClosedSet: []string{"accept", "dismiss", "leave"}},
 				{Name: "request-rules", Short: "the browser's request rules from its first page: a JSON file (see sandbox browser rules)", Value: "FILE"},
