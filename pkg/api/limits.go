@@ -13750,6 +13750,10 @@ var (
 	// command left under SandboxToolFilesDir.
 	SandboxToolCallFilesSec   = 600
 	SandboxToolCallWaitMaxSec = 60
+	// SandboxToolCallsPageDefault and SandboxToolCallsPageMax bound one page
+	// of a tool's call history (ADR-20261218142233 amendment 3).
+	SandboxToolCallsPageDefault = 50
+	SandboxToolCallsPageMax     = 200
 	// SandboxToolGrantsMax bounds a tool's live grants to other accounts
 	// and orgs (ADR-20261218142233 §7). A grant's daily call cap is 1 to
 	// SandboxToolGrantCallsPerDayMax, since the owner pays for every call;

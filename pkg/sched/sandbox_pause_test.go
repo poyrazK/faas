@@ -134,11 +134,13 @@ func TestVMMClientRelaysAPauseAndEndsCleanly(t *testing.T) {
 		Paused:       func(_ context.Context, p sched.SandboxPaused) error { paused = p; return nil },
 	}
 	snap := sched.AgentRunSnapshot{StorageKey: sessionCapture, VMStateStorageKey: "v", FCVersion: "1.10.0", MemBytes: 9}
-	spec := sched.SandboxSpec{Instance: "sandbox-1", SandboxID: "1", Snapshot: &snap, SessionCapture: true}
+	spec := sched.SandboxSpec{Instance: "sandbox-1", SandboxID: "1", Snapshot: &snap, SessionCapture: true,
+		ForkedFrom: "2", DiskOnly: true}
 	if err := sched.NewVMMClient(conn).RunSandbox(ctx, spec, hooks, control); err != nil {
 		t.Fatalf("a paused stream's end: %v", err)
 	}
-	if !fake.start.GetSessionCapture() || fake.start.GetSnapshot().GetStorageKey() != sessionCapture || fake.pause.GetCaptureId() != "c1" {
+	if !fake.start.GetSessionCapture() || fake.start.GetSnapshot().GetStorageKey() != sessionCapture || fake.pause.GetCaptureId() != "c1" ||
+		fake.start.GetForkedFrom() != "2" || !fake.start.GetDiskOnly() {
 		t.Fatalf("start %v, pause %v", fake.start, fake.pause)
 	}
 	if refused != "busy" || paused.Snapshot != snap || paused.VMStateBytes != 3 || paused.PauseMs != 4 {
@@ -152,15 +154,15 @@ func TestVMMClientRelaysAPauseAndEndsCleanly(t *testing.T) {
 func TestSandboxRunnerPinnedForkStaysOnItsCapturesNode(t *testing.T) {
 	runner, router, ledger, full := sandboxRunnerPoolFixture(t, "base/sandbox-layer-v1-amd64.ext4", "agents-1", "agents-2")
 	a := sandboxAdmission()
-	a.Resume = &sched.SandboxResume{NodeID: full, RequireNode: true, Fork: true,
+	a.Resume = &sched.SandboxResume{NodeID: full, RequireNode: true, Fork: true, ForkedFrom: "src", DiskOnly: true,
 		Snapshot: sched.AgentRunSnapshot{StorageKey: sessionCapture, FCVersion: "1.10.0", MemBytes: 1}}
 
 	// Room on the capture's node: the fork starts there.
 	ctx, cancel := context.WithCancel(context.Background())
 	booted := func(context.Context, sched.SandboxBooted) error { cancel(); return nil }
 	_ = runner.RunSandbox(ctx, a, nil, sched.SandboxHooks{Booted: booted}, nil)
-	if router.nodeID != full || router.spec.Snapshot == nil {
-		t.Fatalf("pinned fork placed on %q with %+v, want %q", router.nodeID, router.spec.Snapshot, full)
+	if router.nodeID != full || router.spec.Snapshot == nil || router.spec.ForkedFrom != "src" || !router.spec.DiskOnly {
+		t.Fatalf("pinned disk-only fork placed on %q with %+v, want %q", router.nodeID, router.spec, full)
 	}
 
 	var problem *api.Problem

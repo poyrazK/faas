@@ -47,7 +47,7 @@ target reports the same release.
 
 Use the `cd-platform` workflow for production releases and pass every active
 compute node in its `compute_targets` JSON array. It runs the control-plane
-stage, prepares compute nodes in parallel while they continue serving the old
+stage, prepares compute nodes while they continue serving the old
 release, activates the prepared nodes serially, and always publishes the
 `release-status` report in the workflow summary. A successful preparation or
 stage workflow alone is not a successful platform rollout.
