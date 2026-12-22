@@ -73839,7 +73839,7 @@ paths:
         - $ref: '#/components/parameters/HostedAgentRunID'
         - { name: after, in: query, required: false, schema: { type: integer, format: int64, minimum: 0, default: 0 }, description: "Return events after this `seq`. With `Last-Event-ID`, the later of the two applies." }
         - { name: Last-Event-ID, in: header, required: false, schema: { type: integer, format: int64, minimum: 0 }, description: The last event ID a reconnecting stream received. }
-        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 50 }, description: Events per page. }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 50 }, description: Timeline events to return per page. }
       responses:
         '200':
           description: A page of events, oldest first, or the live stream.
