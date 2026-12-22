@@ -241,7 +241,7 @@ func renderSecretsByScope(w io.Writer, app string, resp *api.AppSecretListRespon
 			_, _ = fmt.Fprintf(w, "  %-48s %-10s · %s · %s%s\n", s+"/"+row.Key, secretClassLabel(row.SecretClass),
 				secretDeliveryRowLabel(secretClassDeliveryStatus(row.SecretClass, row.DeliveryStatus), row.RuntimeReloadTargetsComplete, row.RuntimeReloadObservations), secretRuntimeReloadLabel(row.DeliveryVersion,
 					row.LastRuntimeReloadVersion, row.LastRuntimeReloadProjection, row.LastRuntimeReloadSignal, row.LastRuntimeReloadInstanceID,
-					row.RuntimeReloadObservations, row.RuntimeReloadTargetsComplete), secretUpdatedAtSuffix(row.UpdatedAt)+secretValueAgeSuffix(row.ValueChangedAt, time.Now()))
+					row.RuntimeReloadObservations, row.RuntimeReloadTargetsComplete), secretUpdatedAtSuffix(row.UpdatedAt)+secretValueAgeSuffix(row.ValueChangedAt, time.Now())+secretSyncedSuffix(row.SyncedBy))
 		}
 	}
 }
