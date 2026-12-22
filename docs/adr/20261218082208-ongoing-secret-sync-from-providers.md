@@ -220,3 +220,23 @@ after the journey in §9.
 - **Allow edits in Gregale and overwrite on the next sync.** The edit
   silently reverts within minutes. Rejected for an explicit refusal plus
   detach (owner).
+
+## Amendment 1 (2026-12-21): how the 1Password read is built
+
+The 1Password Go SDK (v0.5.0, `pkg/secretsync/opsdk`) runs 1Password's
+WebAssembly core under wazero and makes its own HTTPS calls, so §1's "through
+apid's outbound client" holds for Doppler only. For 1Password:
+
+- The SDK allows only 1Password's own hosts (`*.1password.com`, `.ca`,
+  `.eu`, and 1Password's internal test domains), fixed in the SDK; the source
+  names a vault and item, never an address. There is still no
+  customer-supplied URL and no Connect server.
+- Each read is bounded by the same 30 s timeout through its context. The
+  SDK's response size can't be capped from outside; the item it returns is
+  capped at import's 8 MiB before parsing.
+- Every read checks that the service account sees exactly one vault, the
+  one named, and refuses the token otherwise (`provider_auth_failed`), so a
+  sync never holds more than it reads — the 1Password form of refusing
+  Doppler personal tokens.
+- The SDK sits in its own package so only apid links the core (about 13 MB);
+  `pkg/secretsync` and its tests see a small interface and a fake.

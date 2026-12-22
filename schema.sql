@@ -79684,6 +79684,7 @@ CREATE TABLE public.secret_syncs (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     secret_group_id uuid,
+    failure_notified_at timestamp with time zone,
     CONSTRAINT secret_syncs_applied_digest_shape CHECK (((applied_digest = ''::text) OR (applied_digest ~ '^[0-9a-f]{64}$'::text))),
     CONSTRAINT secret_syncs_failing_since_status CHECK (((status = 'failing'::text) = (failing_since IS NOT NULL))),
     CONSTRAINT secret_syncs_interval_range CHECK (((interval_seconds >= 300) AND (interval_seconds <= 3600))),
