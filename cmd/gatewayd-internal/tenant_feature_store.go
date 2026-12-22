@@ -51,8 +51,11 @@ func (a tenantFeatureStore) TenantFeatures(ctx context.Context, tenantID string)
 // invocationTenantFeatures returns the features header of asynchronous
 // runs: requests are checked when accepted, but the app may ask when it runs.
 func (d *runDeps) invocationTenantFeatures(ctx context.Context, accountID, tenantID string) string {
-	if d.tenantFeatures == nil || tenantID == "" || !(d.apiMonetization != nil && d.apiMonetization() ||
-		d.platformFlags.Enabled(platformflags.APIMonetization, platformflags.Subject{AccountID: accountID})) {
+	if d.tenantFeatures == nil || tenantID == "" {
+		return ""
+	}
+	monetized := d.apiMonetization != nil && d.apiMonetization()
+	if !monetized && !d.platformFlags.Enabled(platformflags.APIMonetization, platformflags.Subject{AccountID: accountID}) {
 		return ""
 	}
 	return d.tenantFeatures.Header(ctx, tenantID)
