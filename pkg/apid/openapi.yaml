@@ -73790,7 +73790,7 @@ paths:
       tags: [workflows]
       operationId: getHostedAgentRun
       summary: Read a hosted run.
-      description: Available after the run finishes. Requires hosted agent access and read scope.
+      description: The run's state and what it has used so far. Requires hosted agent access and read scope.
       parameters:
         - $ref: '#/components/parameters/HostedAgentRunID'
       responses:
@@ -73821,12 +73821,45 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/agent-runs/{id}/events:
+    get:
+      tags: [workflows]
+      operationId: listHostedAgentRunEvents
+      summary: Read or follow a run's timeline.
+      description: |
+        The run's state changes, tool calls, approvals, model calls and
+        output volume in one order. Events hold metadata only: no prompts,
+        tool arguments, results or output text. With `Accept:
+        text/event-stream` the response follows the run: each event is sent
+        with its `seq` as the event ID, and an `end` event closes the stream
+        once the run has ended. A stream closes after 5 minutes; reconnect
+        with `Last-Event-ID` to continue without a gap. Requires hosted
+        agent access and read scope.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentRunID'
+        - { name: after, in: query, required: false, schema: { type: integer, format: int64, minimum: 0, default: 0 }, description: "Return events after this `seq`. With `Last-Event-ID`, the later of the two applies." }
+        - { name: Last-Event-ID, in: header, required: false, schema: { type: integer, format: int64, minimum: 0 }, description: The last event ID a reconnecting stream received. }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 50 }, description: Timeline events to return per page. }
+      responses:
+        '200':
+          description: A page of events, oldest first, or the live stream.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostedAgentRunEventList' }
+            text/event-stream:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/agent-runs/{id}/outputs:
     get:
       tags: [workflows]
       operationId: getHostedAgentRunOutputs
       summary: Read the result, file manifest and log tail of a finished run.
-      description: Includes open, decided and expired requests. Requires hosted agent access and read scope.
+      description: Available after the run finishes. Requires hosted agent access and read scope.
       parameters:
         - $ref: '#/components/parameters/HostedAgentRunID'
       responses:
@@ -73846,7 +73879,7 @@ paths:
       tags: [workflows]
       operationId: listHostedAgentRunApprovals
       summary: Read the tool requests and decisions for a run.
-      description: Requires hosted agent access and read scope.
+      description: Includes open, decided and expired requests. Requires hosted agent access and read scope.
       parameters:
         - $ref: '#/components/parameters/HostedAgentRunID'
       responses:
@@ -133457,7 +133490,7 @@ components:
 
     UnfinishedWork:
       type: object
-      description: Deploy flows left in progress.
+      description: Deploy flows left in progress, and the approvals, schedules and promotions they wait on.
       required: [items]
       properties:
         items:
@@ -133474,11 +133507,16 @@ components:
       properties:
         kind:
           type: string
-          enum: [first_git_preview, release]
+          enum: [first_git_preview, release, release_approval, environment_promotion, agent_approval, scheduled_release]
           description: The flow. New kinds may be added; skip unknown ones.
         operation_id:
           type: string
           description: First Git preview operation to continue.
+        id:
+          type: string
+          description: The agent approval request, release schedule or environment promotion the item names.
+        project: {type: string, description: Project slug of an environment promotion.}
+        environment: {type: string, description: Target environment of an environment promotion.}
         deployment_id: {type: string}
         app: {type: string, description: Slug of the app the flow deploys.}
         status: {type: string, description: The flow's own status.}
@@ -133492,9 +133530,13 @@ components:
       properties:
         action:
           type: string
-          enum: [review, apply, verify, stage_production, activate_production, promote, wait, inspect]
-          description: Clients map the action to their own command or tool. New actions may be added; treat unknown ones as inspect.
+          enum: [review, apply, verify, stage_production, activate_production, promote, wait, inspect, approve]
+          description: Clients map the action to their own command or tool. New actions may be added; treat unknown ones as inspect. A person gives an approve decision on the page in url.
         label: {type: string}
+        url:
+          type: string
+          format: uri
+          description: Page where a person takes the step, such as an approval page.
         arguments:
           type: object
           additionalProperties: {type: boolean}
@@ -161959,6 +162001,40 @@ components:
         cancel_requested_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
         outcome: { $ref: '#/components/schemas/HostedAgentOutcome' }
+        usage: { $ref: '#/components/schemas/HostedAgentRunUsage' }
+
+    HostedAgentRunUsage:
+      description: What a hosted run has used so far. Only reading one run returns it.
+      type: object
+      required: [model_spend_millicents, model_calls, tool_calls, refused_tool_calls]
+      properties:
+        model_spend_millicents: { type: integer, format: int64 }
+        model_budget_millicents: { type: integer, format: int64, description: "The run's model spend cap, once it is running." }
+        model_calls: { type: integer, format: int64 }
+        tool_calls: { type: integer }
+        refused_tool_calls: { type: integer }
+        boot_ms: { type: integer }
+        peak_memory_mb: { type: integer, format: int64, description: "Set once the run's VM has stopped." }
+
+    HostedAgentRunEventList:
+      description: A page of a hosted run's timeline, oldest first.
+      type: object
+      required: [items, next_after, dropped, finished]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/HostedAgentRunEvent' } }
+        next_after: { type: integer, format: int64, description: "The `after` value of the next page." }
+        dropped: { type: integer, format: int64, description: Events left out because the timeline was full. }
+        finished: { type: boolean, description: The run has ended and this page reaches the end of its timeline. }
+
+    HostedAgentRunEvent:
+      description: One entry of a hosted run's timeline.
+      type: object
+      required: [seq, type, at, data]
+      properties:
+        seq: { type: integer, format: int64, description: "The event's position, from 1 without gaps." }
+        type: { type: string, enum: [state, boot, cancel_requested, output, tool_started, tool_finished, tool_refused, approval_requested, approval_closed, tainted, model_call] }
+        at: { type: string, format: date-time }
+        data: { type: object, additionalProperties: true, description: Metadata of the event; its keys depend on the type. }
 
     HostedAgentApprovalList:
       description: The tool requests of one hosted run.
@@ -163056,6 +163132,7 @@ components:
       required: [scope, key, secret_class, created_at, updated_at, delivery_version, delivery_status]
       properties:
         value_changed_at: { type: string, format: date-time }
+        synced_by: { type: string, description: "Source of the provider sync that owns this key in this scope, such as doppler:shop/prd. Absent for a key set by hand." }
         scope:
           type: string
           pattern: '^([a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?|__all__)$'

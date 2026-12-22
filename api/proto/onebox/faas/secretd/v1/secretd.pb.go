@@ -2817,6 +2817,103 @@ func (x *OpenVerificationSecretsResponse) GetMissing() []string {
 	return nil
 }
 
+type OpenPostgresDatabaseTaskLoginRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TaskId        string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	LeaseToken    string                 `protobuf:"bytes,2,opt,name=lease_token,json=leaseToken,proto3" json:"lease_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenPostgresDatabaseTaskLoginRequest) Reset() {
+	*x = OpenPostgresDatabaseTaskLoginRequest{}
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenPostgresDatabaseTaskLoginRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenPostgresDatabaseTaskLoginRequest) ProtoMessage() {}
+
+func (x *OpenPostgresDatabaseTaskLoginRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenPostgresDatabaseTaskLoginRequest.ProtoReflect.Descriptor instead.
+func (*OpenPostgresDatabaseTaskLoginRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *OpenPostgresDatabaseTaskLoginRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *OpenPostgresDatabaseTaskLoginRequest) GetLeaseToken() string {
+	if x != nil {
+		return x.LeaseToken
+	}
+	return ""
+}
+
+type OpenPostgresDatabaseTaskLoginResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// value is the DATABASE_URL the task VM receives as its only secret.
+	Value         string `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenPostgresDatabaseTaskLoginResponse) Reset() {
+	*x = OpenPostgresDatabaseTaskLoginResponse{}
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenPostgresDatabaseTaskLoginResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenPostgresDatabaseTaskLoginResponse) ProtoMessage() {}
+
+func (x *OpenPostgresDatabaseTaskLoginResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenPostgresDatabaseTaskLoginResponse.ProtoReflect.Descriptor instead.
+func (*OpenPostgresDatabaseTaskLoginResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *OpenPostgresDatabaseTaskLoginResponse) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
 var File_onebox_faas_secretd_v1_secretd_proto protoreflect.FileDescriptor
 
 const file_onebox_faas_secretd_v1_secretd_proto_rawDesc = "" +
@@ -3044,13 +3141,19 @@ const file_onebox_faas_secretd_v1_secretd_proto_rawDesc = "" +
 	"\amissing\x18\x02 \x03(\tR\amissing\x1a9\n" +
 	"\vValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01*\xcb\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"`\n" +
+	"$OpenPostgresDatabaseTaskLoginRequest\x12\x17\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x1f\n" +
+	"\vlease_token\x18\x02 \x01(\tR\n" +
+	"leaseToken\"=\n" +
+	"%OpenPostgresDatabaseTaskLoginResponse\x12\x14\n" +
+	"\x05value\x18\x01 \x01(\tR\x05value*\xcb\x01\n" +
 	"\x13RegistryImageStatus\x12%\n" +
 	"!REGISTRY_IMAGE_STATUS_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eREGISTRY_IMAGE_STATUS_PULLABLE\x10\x01\x12!\n" +
 	"\x1dREGISTRY_IMAGE_STATUS_REFUSED\x10\x02\x12#\n" +
 	"\x1fREGISTRY_IMAGE_STATUS_NOT_FOUND\x10\x03\x12!\n" +
-	"\x1dREGISTRY_IMAGE_STATUS_UNKNOWN\x10\x042\x91\x13\n" +
+	"\x1dREGISTRY_IMAGE_STATUS_UNKNOWN\x10\x042\xb0\x14\n" +
 	"\aSecretd\x12\x84\x01\n" +
 	"\x15VerifyPostgresCutover\x124.onebox.faas.secretd.v1.VerifyPostgresCutoverRequest\x1a5.onebox.faas.secretd.v1.VerifyPostgresCutoverResponse\x12o\n" +
 	"\x0eOpenAppSecrets\x12-.onebox.faas.secretd.v1.OpenAppSecretsRequest\x1a..onebox.faas.secretd.v1.OpenAppSecretsResponse\x12`\n" +
@@ -3070,6 +3173,7 @@ const file_onebox_faas_secretd_v1_secretd_proto_rawDesc = "" +
 	"\x13CheckRegistryImages\x122.onebox.faas.secretd.v1.CheckRegistryImagesRequest\x1a3.onebox.faas.secretd.v1.CheckRegistryImagesResponse\x12\x84\x01\n" +
 	"\x15SealSandboxCredential\x124.onebox.faas.secretd.v1.SealSandboxCredentialRequest\x1a5.onebox.faas.secretd.v1.SealSandboxCredentialResponse\x12x\n" +
 	"\x11OpenA2ACredential\x120.onebox.faas.secretd.v1.OpenA2ACredentialRequest\x1a1.onebox.faas.secretd.v1.OpenA2ACredentialResponse\x12\x9c\x01\n" +
+	"\x1dOpenPostgresDatabaseTaskLogin\x12<.onebox.faas.secretd.v1.OpenPostgresDatabaseTaskLoginRequest\x1a=.onebox.faas.secretd.v1.OpenPostgresDatabaseTaskLoginResponse\x12\x9c\x01\n" +
 	"\x1dSealSandboxRegistryCredential\x12<.onebox.faas.secretd.v1.SealSandboxRegistryCredentialRequest\x1a=.onebox.faas.secretd.v1.SealSandboxRegistryCredentialResponseBHZFgithub.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1;secretdpbb\x06proto3"
 
 var (
@@ -3085,7 +3189,7 @@ func file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP() []byte {
 }
 
 var file_onebox_faas_secretd_v1_secretd_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_onebox_faas_secretd_v1_secretd_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
+var file_onebox_faas_secretd_v1_secretd_proto_msgTypes = make([]protoimpl.MessageInfo, 55)
 var file_onebox_faas_secretd_v1_secretd_proto_goTypes = []any{
 	(RegistryImageStatus)(0),                      // 0: onebox.faas.secretd.v1.RegistryImageStatus
 	(*CheckRegistryImagesRequest)(nil),            // 1: onebox.faas.secretd.v1.CheckRegistryImagesRequest
@@ -3134,32 +3238,34 @@ var file_onebox_faas_secretd_v1_secretd_proto_goTypes = []any{
 	(*GrantPeerResponse)(nil),                     // 44: onebox.faas.secretd.v1.GrantPeerResponse
 	(*OpenVerificationSecretsRequest)(nil),        // 45: onebox.faas.secretd.v1.OpenVerificationSecretsRequest
 	(*OpenVerificationSecretsResponse)(nil),       // 46: onebox.faas.secretd.v1.OpenVerificationSecretsResponse
-	nil,                                           // 47: onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse.ValuesEntry
-	nil,                                           // 48: onebox.faas.secretd.v1.StorageObjectRequest.MetadataEntry
-	nil,                                           // 49: onebox.faas.secretd.v1.StorageObjectGrant.HeadersEntry
-	nil,                                           // 50: onebox.faas.secretd.v1.MintWorkflowIdentityRequest.QueryTemplateEntry
-	nil,                                           // 51: onebox.faas.secretd.v1.OpenSidecarEnvResponse.ValuesEntry
-	nil,                                           // 52: onebox.faas.secretd.v1.OpenAppSecretsResponse.ValuesEntry
-	nil,                                           // 53: onebox.faas.secretd.v1.OpenVerificationSecretsResponse.ValuesEntry
+	(*OpenPostgresDatabaseTaskLoginRequest)(nil),  // 47: onebox.faas.secretd.v1.OpenPostgresDatabaseTaskLoginRequest
+	(*OpenPostgresDatabaseTaskLoginResponse)(nil), // 48: onebox.faas.secretd.v1.OpenPostgresDatabaseTaskLoginResponse
+	nil, // 49: onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse.ValuesEntry
+	nil, // 50: onebox.faas.secretd.v1.StorageObjectRequest.MetadataEntry
+	nil, // 51: onebox.faas.secretd.v1.StorageObjectGrant.HeadersEntry
+	nil, // 52: onebox.faas.secretd.v1.MintWorkflowIdentityRequest.QueryTemplateEntry
+	nil, // 53: onebox.faas.secretd.v1.OpenSidecarEnvResponse.ValuesEntry
+	nil, // 54: onebox.faas.secretd.v1.OpenAppSecretsResponse.ValuesEntry
+	nil, // 55: onebox.faas.secretd.v1.OpenVerificationSecretsResponse.ValuesEntry
 }
 var file_onebox_faas_secretd_v1_secretd_proto_depIdxs = []int32{
 	2,  // 0: onebox.faas.secretd.v1.CheckRegistryImagesRequest.images:type_name -> onebox.faas.secretd.v1.RegistryImageCheck
 	3,  // 1: onebox.faas.secretd.v1.CheckRegistryImagesRequest.credentials:type_name -> onebox.faas.secretd.v1.RegistryCheckCredential
 	5,  // 2: onebox.faas.secretd.v1.CheckRegistryImagesResponse.results:type_name -> onebox.faas.secretd.v1.RegistryImageResult
 	0,  // 3: onebox.faas.secretd.v1.RegistryImageResult.status:type_name -> onebox.faas.secretd.v1.RegistryImageStatus
-	47, // 4: onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse.values:type_name -> onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse.ValuesEntry
-	48, // 5: onebox.faas.secretd.v1.StorageObjectRequest.metadata:type_name -> onebox.faas.secretd.v1.StorageObjectRequest.MetadataEntry
+	49, // 4: onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse.values:type_name -> onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse.ValuesEntry
+	50, // 5: onebox.faas.secretd.v1.StorageObjectRequest.metadata:type_name -> onebox.faas.secretd.v1.StorageObjectRequest.MetadataEntry
 	14, // 6: onebox.faas.secretd.v1.GrantStorageObjectsRequest.objects:type_name -> onebox.faas.secretd.v1.StorageObjectRequest
-	49, // 7: onebox.faas.secretd.v1.StorageObjectGrant.headers:type_name -> onebox.faas.secretd.v1.StorageObjectGrant.HeadersEntry
+	51, // 7: onebox.faas.secretd.v1.StorageObjectGrant.headers:type_name -> onebox.faas.secretd.v1.StorageObjectGrant.HeadersEntry
 	16, // 8: onebox.faas.secretd.v1.GrantStorageObjectsResponse.grants:type_name -> onebox.faas.secretd.v1.StorageObjectGrant
-	50, // 9: onebox.faas.secretd.v1.MintWorkflowIdentityRequest.query_template:type_name -> onebox.faas.secretd.v1.MintWorkflowIdentityRequest.QueryTemplateEntry
+	52, // 9: onebox.faas.secretd.v1.MintWorkflowIdentityRequest.query_template:type_name -> onebox.faas.secretd.v1.MintWorkflowIdentityRequest.QueryTemplateEntry
 	24, // 10: onebox.faas.secretd.v1.RegistryFetchRequest.headers:type_name -> onebox.faas.secretd.v1.RegistryHeader
 	24, // 11: onebox.faas.secretd.v1.RegistryFetchHead.headers:type_name -> onebox.faas.secretd.v1.RegistryHeader
 	26, // 12: onebox.faas.secretd.v1.RegistryFetchResponse.head:type_name -> onebox.faas.secretd.v1.RegistryFetchHead
-	51, // 13: onebox.faas.secretd.v1.OpenSidecarEnvResponse.values:type_name -> onebox.faas.secretd.v1.OpenSidecarEnvResponse.ValuesEntry
+	53, // 13: onebox.faas.secretd.v1.OpenSidecarEnvResponse.values:type_name -> onebox.faas.secretd.v1.OpenSidecarEnvResponse.ValuesEntry
 	40, // 14: onebox.faas.secretd.v1.OpenAppSecretsRequest.entries:type_name -> onebox.faas.secretd.v1.SealedEntry
-	52, // 15: onebox.faas.secretd.v1.OpenAppSecretsResponse.values:type_name -> onebox.faas.secretd.v1.OpenAppSecretsResponse.ValuesEntry
-	53, // 16: onebox.faas.secretd.v1.OpenVerificationSecretsResponse.values:type_name -> onebox.faas.secretd.v1.OpenVerificationSecretsResponse.ValuesEntry
+	54, // 15: onebox.faas.secretd.v1.OpenAppSecretsResponse.values:type_name -> onebox.faas.secretd.v1.OpenAppSecretsResponse.ValuesEntry
+	55, // 16: onebox.faas.secretd.v1.OpenVerificationSecretsResponse.values:type_name -> onebox.faas.secretd.v1.OpenVerificationSecretsResponse.ValuesEntry
 	22, // 17: onebox.faas.secretd.v1.Secretd.VerifyPostgresCutover:input_type -> onebox.faas.secretd.v1.VerifyPostgresCutoverRequest
 	41, // 18: onebox.faas.secretd.v1.Secretd.OpenAppSecrets:input_type -> onebox.faas.secretd.v1.OpenAppSecretsRequest
 	43, // 19: onebox.faas.secretd.v1.Secretd.GrantPeer:input_type -> onebox.faas.secretd.v1.GrantPeerRequest
@@ -3178,28 +3284,30 @@ var file_onebox_faas_secretd_v1_secretd_proto_depIdxs = []int32{
 	1,  // 32: onebox.faas.secretd.v1.Secretd.CheckRegistryImages:input_type -> onebox.faas.secretd.v1.CheckRegistryImagesRequest
 	8,  // 33: onebox.faas.secretd.v1.Secretd.SealSandboxCredential:input_type -> onebox.faas.secretd.v1.SealSandboxCredentialRequest
 	10, // 34: onebox.faas.secretd.v1.Secretd.OpenA2ACredential:input_type -> onebox.faas.secretd.v1.OpenA2ACredentialRequest
-	12, // 35: onebox.faas.secretd.v1.Secretd.SealSandboxRegistryCredential:input_type -> onebox.faas.secretd.v1.SealSandboxRegistryCredentialRequest
-	23, // 36: onebox.faas.secretd.v1.Secretd.VerifyPostgresCutover:output_type -> onebox.faas.secretd.v1.VerifyPostgresCutoverResponse
-	42, // 37: onebox.faas.secretd.v1.Secretd.OpenAppSecrets:output_type -> onebox.faas.secretd.v1.OpenAppSecretsResponse
-	44, // 38: onebox.faas.secretd.v1.Secretd.GrantPeer:output_type -> onebox.faas.secretd.v1.GrantPeerResponse
-	39, // 39: onebox.faas.secretd.v1.Secretd.OpenCaptureKey:output_type -> onebox.faas.secretd.v1.OpenCaptureKeyResponse
-	37, // 40: onebox.faas.secretd.v1.Secretd.OpenSidecarEnv:output_type -> onebox.faas.secretd.v1.OpenSidecarEnvResponse
-	35, // 41: onebox.faas.secretd.v1.Secretd.OpenLogDrainHeader:output_type -> onebox.faas.secretd.v1.OpenLogDrainHeaderResponse
-	33, // 42: onebox.faas.secretd.v1.Secretd.OpenTriggerConfig:output_type -> onebox.faas.secretd.v1.OpenTriggerConfigResponse
-	29, // 43: onebox.faas.secretd.v1.Secretd.OpenEdgeHeaderSecret:output_type -> onebox.faas.secretd.v1.OpenEdgeHeaderSecretResponse
-	31, // 44: onebox.faas.secretd.v1.Secretd.OpenConsumerCredential:output_type -> onebox.faas.secretd.v1.OpenConsumerCredentialResponse
-	27, // 45: onebox.faas.secretd.v1.Secretd.RegistryFetch:output_type -> onebox.faas.secretd.v1.RegistryFetchResponse
-	21, // 46: onebox.faas.secretd.v1.Secretd.MintInternalServiceToken:output_type -> onebox.faas.secretd.v1.MintInternalServiceTokenResponse
-	19, // 47: onebox.faas.secretd.v1.Secretd.MintWorkflowIdentity:output_type -> onebox.faas.secretd.v1.MintWorkflowIdentityResponse
-	17, // 48: onebox.faas.secretd.v1.Secretd.GrantStorageObjects:output_type -> onebox.faas.secretd.v1.GrantStorageObjectsResponse
-	46, // 49: onebox.faas.secretd.v1.Secretd.OpenVerificationSecrets:output_type -> onebox.faas.secretd.v1.OpenVerificationSecretsResponse
-	7,  // 50: onebox.faas.secretd.v1.Secretd.OpenAppSecretsForDeveloper:output_type -> onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse
-	4,  // 51: onebox.faas.secretd.v1.Secretd.CheckRegistryImages:output_type -> onebox.faas.secretd.v1.CheckRegistryImagesResponse
-	9,  // 52: onebox.faas.secretd.v1.Secretd.SealSandboxCredential:output_type -> onebox.faas.secretd.v1.SealSandboxCredentialResponse
-	11, // 53: onebox.faas.secretd.v1.Secretd.OpenA2ACredential:output_type -> onebox.faas.secretd.v1.OpenA2ACredentialResponse
-	13, // 54: onebox.faas.secretd.v1.Secretd.SealSandboxRegistryCredential:output_type -> onebox.faas.secretd.v1.SealSandboxRegistryCredentialResponse
-	36, // [36:55] is the sub-list for method output_type
-	17, // [17:36] is the sub-list for method input_type
+	47, // 35: onebox.faas.secretd.v1.Secretd.OpenPostgresDatabaseTaskLogin:input_type -> onebox.faas.secretd.v1.OpenPostgresDatabaseTaskLoginRequest
+	12, // 36: onebox.faas.secretd.v1.Secretd.SealSandboxRegistryCredential:input_type -> onebox.faas.secretd.v1.SealSandboxRegistryCredentialRequest
+	23, // 37: onebox.faas.secretd.v1.Secretd.VerifyPostgresCutover:output_type -> onebox.faas.secretd.v1.VerifyPostgresCutoverResponse
+	42, // 38: onebox.faas.secretd.v1.Secretd.OpenAppSecrets:output_type -> onebox.faas.secretd.v1.OpenAppSecretsResponse
+	44, // 39: onebox.faas.secretd.v1.Secretd.GrantPeer:output_type -> onebox.faas.secretd.v1.GrantPeerResponse
+	39, // 40: onebox.faas.secretd.v1.Secretd.OpenCaptureKey:output_type -> onebox.faas.secretd.v1.OpenCaptureKeyResponse
+	37, // 41: onebox.faas.secretd.v1.Secretd.OpenSidecarEnv:output_type -> onebox.faas.secretd.v1.OpenSidecarEnvResponse
+	35, // 42: onebox.faas.secretd.v1.Secretd.OpenLogDrainHeader:output_type -> onebox.faas.secretd.v1.OpenLogDrainHeaderResponse
+	33, // 43: onebox.faas.secretd.v1.Secretd.OpenTriggerConfig:output_type -> onebox.faas.secretd.v1.OpenTriggerConfigResponse
+	29, // 44: onebox.faas.secretd.v1.Secretd.OpenEdgeHeaderSecret:output_type -> onebox.faas.secretd.v1.OpenEdgeHeaderSecretResponse
+	31, // 45: onebox.faas.secretd.v1.Secretd.OpenConsumerCredential:output_type -> onebox.faas.secretd.v1.OpenConsumerCredentialResponse
+	27, // 46: onebox.faas.secretd.v1.Secretd.RegistryFetch:output_type -> onebox.faas.secretd.v1.RegistryFetchResponse
+	21, // 47: onebox.faas.secretd.v1.Secretd.MintInternalServiceToken:output_type -> onebox.faas.secretd.v1.MintInternalServiceTokenResponse
+	19, // 48: onebox.faas.secretd.v1.Secretd.MintWorkflowIdentity:output_type -> onebox.faas.secretd.v1.MintWorkflowIdentityResponse
+	17, // 49: onebox.faas.secretd.v1.Secretd.GrantStorageObjects:output_type -> onebox.faas.secretd.v1.GrantStorageObjectsResponse
+	46, // 50: onebox.faas.secretd.v1.Secretd.OpenVerificationSecrets:output_type -> onebox.faas.secretd.v1.OpenVerificationSecretsResponse
+	7,  // 51: onebox.faas.secretd.v1.Secretd.OpenAppSecretsForDeveloper:output_type -> onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse
+	4,  // 52: onebox.faas.secretd.v1.Secretd.CheckRegistryImages:output_type -> onebox.faas.secretd.v1.CheckRegistryImagesResponse
+	9,  // 53: onebox.faas.secretd.v1.Secretd.SealSandboxCredential:output_type -> onebox.faas.secretd.v1.SealSandboxCredentialResponse
+	11, // 54: onebox.faas.secretd.v1.Secretd.OpenA2ACredential:output_type -> onebox.faas.secretd.v1.OpenA2ACredentialResponse
+	48, // 55: onebox.faas.secretd.v1.Secretd.OpenPostgresDatabaseTaskLogin:output_type -> onebox.faas.secretd.v1.OpenPostgresDatabaseTaskLoginResponse
+	13, // 56: onebox.faas.secretd.v1.Secretd.SealSandboxRegistryCredential:output_type -> onebox.faas.secretd.v1.SealSandboxRegistryCredentialResponse
+	37, // [37:57] is the sub-list for method output_type
+	17, // [17:37] is the sub-list for method input_type
 	17, // [17:17] is the sub-list for extension type_name
 	17, // [17:17] is the sub-list for extension extendee
 	0,  // [0:17] is the sub-list for field type_name
@@ -3220,7 +3328,7 @@ func file_onebox_faas_secretd_v1_secretd_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_onebox_faas_secretd_v1_secretd_proto_rawDesc), len(file_onebox_faas_secretd_v1_secretd_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   53,
+			NumMessages:   55,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

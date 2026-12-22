@@ -64,6 +64,8 @@ const (
 	rpcGrantStorageObjects  = "GrantStorageObjects"
 	// rpcOpenVerificationSecrets is ADR-20261122220000 amendment 2.
 	rpcOpenVerificationSecrets = "OpenVerificationSecrets"
+	// rpcOpenPostgresDatabaseTaskLogin is ADR-20261204214006 amendment 2.
+	rpcOpenPostgresDatabaseTaskLogin = "OpenPostgresDatabaseTaskLogin"
 )
 
 var (
@@ -109,7 +111,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	}
 	// Pre-create the series alerts read, so increase() sees the first
 	// refusal instead of a series appearing at 1.
-	for _, rpc := range []string{rpcOpenAppSecrets, rpcGrantPeer, rpcOpenCaptureKey, rpcOpenSidecarEnv, rpcOpenLogDrainHeader, rpcOpenTriggerConfig, rpcOpenEdgeHeaderSecret, rpcOpenConsumerCredential, rpcRegistryFetch, rpcVerifyPostgresCutover, rpcMintInternalServiceToken, rpcMintWorkflowIdentity, rpcGrantStorageObjects, rpcOpenVerificationSecrets, rpcSealSandboxCredential, rpcSealSandboxRegistryCredential, rpcOpenA2ACredential} {
+	for _, rpc := range []string{rpcOpenAppSecrets, rpcGrantPeer, rpcOpenCaptureKey, rpcOpenSidecarEnv, rpcOpenLogDrainHeader, rpcOpenTriggerConfig, rpcOpenEdgeHeaderSecret, rpcOpenConsumerCredential, rpcRegistryFetch, rpcVerifyPostgresCutover, rpcMintInternalServiceToken, rpcMintWorkflowIdentity, rpcGrantStorageObjects, rpcOpenVerificationSecrets, rpcSealSandboxCredential, rpcOpenPostgresDatabaseTaskLogin, rpcSealSandboxRegistryCredential, rpcOpenA2ACredential} {
 		for _, reason := range []string{ReasonUnauthenticated, ReasonUnknownNode, ReasonNotAuthorized,
 			ReasonBudgetExhausted, ReasonUnreferenced, ReasonWrongAccount, ReasonOtherApp, ReasonEnvelope, ReasonOutOfScope} {
 			m.refusals.WithLabelValues(rpc, reason)

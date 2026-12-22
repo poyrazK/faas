@@ -13745,6 +13745,10 @@ var (
 	// command left under SandboxToolFilesDir.
 	SandboxToolCallFilesSec   = 600
 	SandboxToolCallWaitMaxSec = 60
+	// SandboxToolCallsPageDefault and SandboxToolCallsPageMax bound one page
+	// of a tool's call history (ADR-20261218142233 amendment 3).
+	SandboxToolCallsPageDefault = 50
+	SandboxToolCallsPageMax     = 200
 	// SandboxToolGrantsMax bounds a tool's live grants to other accounts
 	// and orgs (ADR-20261218142233 §7). A grant's daily call cap is 1 to
 	// SandboxToolGrantCallsPerDayMax, since the owner pays for every call;
@@ -13873,6 +13877,10 @@ var (
 
 	// AgentOutputRetentionDays is how long a run's outputs are kept.
 	AgentOutputRetentionDays = [4]int{0, 7, 30, 90}
+
+	// AgentRunEventStreamsPerAccount is how many run timelines an account may
+	// follow live at once on one apid (ADR-20261222121500), by plan.
+	AgentRunEventStreamsPerAccount = [4]int{0, 5, 20, 50}
 
 	// AgentRunAIBudgetDefaultMillicents is one run's model spend cap when its
 	// agent version names none (ADR-20261027090010 Limits: $0.50 / $2 / $5). The AI
@@ -14047,6 +14055,22 @@ const (
 	// AgentRunInputFilesMaxBytes keeps a run's start frame, base64 in JSON,
 	// under gRPC's default 4 MB receive limit on schedd and vmmd.
 	AgentRunInputFilesMaxBytes = 2 << 20
+	// One run's timeline (ADR-20261222121500). AgentRunTimelineEventsMax is
+	// how many events it holds before tool, model and output events are
+	// counted instead of kept; it fits two events for each of Scale's
+	// 20,000 tool calls. State changes are always kept.
+	// AgentRunTimelinePruneBatch is how many events of expired timelines
+	// agentd deletes in one transaction.
+	AgentRunTimelineEventsMax  = 50_000
+	AgentRunTimelinePruneBatch = 5_000
+	// AgentRunOutputEventSec is how often a run that writes output records
+	// how much it wrote.
+	AgentRunOutputEventSec = 10
+	// A followed timeline is read every AgentRunEventStreamPollSec. The
+	// stream closes after AgentRunEventStreamMaxSec; the client reconnects
+	// with Last-Event-ID, which checks its key again.
+	AgentRunEventStreamPollSec = 1
+	AgentRunEventStreamMaxSec  = 300
 	// AgentRunLogMaxBytes bounds the stdout and stderr streamed from one
 	// run; output past it is dropped and the run reports log_truncated.
 	AgentRunLogMaxBytes = 8 << 20

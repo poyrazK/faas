@@ -18,6 +18,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
+const hostedIssueID = "55555555-5555-4555-8555-555555555555"
+
 type evidenceStore struct {
 	*state.MemStore // teststorecheck:allow statetest.Mem does not dispatch the optional trace and log reader overrides
 	app             state.App
@@ -44,6 +46,22 @@ func (s *evidenceStore) ListIssues(_ context.Context, id string, f state.IssueLi
 		return api.ListIssuesResponse{}, state.ErrInvalidArgument
 	}
 	return api.ListIssuesResponse{Items: []api.Issue{{ID: "i", AppID: id, Title: "Fault for hidden@example.com", EventCount: 8}}}, nil
+}
+func (s *evidenceStore) GetIssueDetail(_ context.Context, app, id string, since, until time.Time, _ state.IssueDetailCursors) (api.IssueDetail, error) {
+	s.reads++
+	if app != s.app.ID || until.Sub(since) < 24*time.Hour {
+		return api.IssueDetail{}, state.ErrInvalidArgument
+	}
+	if id != hostedIssueID {
+		return api.IssueDetail{}, state.ErrNotFound
+	}
+	// Quotes double in size at each of the inbox's two JSON encodings.
+	event := api.IssueEvent{ExceptionType: "TypeError", Message: "mail hidden@example.com " + strings.Repeat("\"", 2000)}
+	for range 32 {
+		event.Frames = append(event.Frames, api.IssueFrame{File: "handler.js" + strings.Repeat("\"", 400), InApp: true})
+	}
+	return api.IssueDetail{Issue: api.Issue{ID: id, AppID: app, Title: "Fault"}, Releases: []api.IssueRelease{{DeploymentID: s.deployment.ID}},
+		Events: []api.IssueOccurrence{{DeploymentID: s.deployment.ID, VerifiedConsumerID: "hidden", IssueEvent: event}}}, nil
 }
 func (s *evidenceStore) ListLogEvents(_ context.Context, f state.LogEventFilter) ([]state.LogEvent, bool, error) {
 	s.reads++
@@ -104,19 +122,28 @@ func TestAgentObservations(t *testing.T) {
 	dep := map[string]string{"deployment_id": store.deployment.ID}
 	trace := map[string]string{"trace_id": "123456789012345678901234567890ab"}
 	logs := map[string]string{"query": "timeout"}
+	issue := map[string]string{"issue_id": hostedIssueID}
 	for _, tc := range []struct {
 		op   string
 		args map[string]string
 		want string
 	}{
 		{"get_app_health", empty, "unhealthy"}, {"search_logs", logs, "timeout"}, {"query_metrics", empty, `"requests":19`},
-		{"get_trace", trace, "503"}, {"list_issues", empty, "Fault"}, {"get_deployment_diff", dep, "commit"}, {"diagnose_failure", dep, "unhealthy"},
+		{"get_trace", trace, "503"}, {"list_issues", empty, "Fault"}, {"get_issue", issue, "handler.js"}, {"get_issue", issue, "previous_release_id"}, {"get_deployment_diff", dep, "commit"}, {"diagnose_failure", dep, "unhealthy"},
 	} {
 		body := run(tc.op, tc.args)
 		if !strings.Contains(body, tc.want) || strings.Contains(body, "hidden") {
 			t.Fatal(tc.op, body)
 		}
 	}
+	previous := f.h.Observations.Previous
+	f.h.Observations.Previous = func(context.Context, string, state.Deployment) (*state.Deployment, error) {
+		return nil, state.ErrConflict
+	}
+	if body := run("get_issue", issue); !strings.Contains(body, "handler.js") || !strings.Contains(body, `"previous_release"`) {
+		t.Fatal("failed baseline lookup lost the issue or went unnamed", body)
+	}
+	f.h.Observations.Previous = previous
 	f.h.Observations.RecoveryEnabled = true
 	store.deployment.Status, store.deployment.TrafficPercent = state.DeployLive, 100
 	health := api.AppHealthResponse{AppID: id, Scope: api.DefaultEnvScope, Status: "healthy", EvaluatedAt: time.Now().UTC().Format(time.RFC3339Nano),
@@ -146,9 +173,11 @@ func TestAgentObservations(t *testing.T) {
 	run("query_metrics", map[string]string{"range": "1y"})
 	run("list_issues", map[string]string{"account_id": "other"})
 	run("get_trace", map[string]string{"trace_id": "not-a-trace"})
+	run("get_issue", map[string]string{"issue_id": "not-an-issue"})
 	caller.AppID = id
 	run("get_app_health", map[string]string{"app": "other"})
 	run("search_logs", logs)
+	run("get_issue", issue)
 	run("get_trace", trace)
 	if store.reads != before {
 		t.Fatal("unauthorized or malformed request read evidence")

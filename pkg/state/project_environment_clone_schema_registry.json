@@ -24190,6 +24190,7 @@
       "job_id",
       "node_id",
       "opened_at",
+      "postgres_database_task_id",
       "via"
     ],
     "kind": "operational"
@@ -26635,6 +26636,29 @@
       "released_at",
       "run_id",
       "tool"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_timelines",
+    "columns": [
+      "account_id",
+      "created_at",
+      "dropped",
+      "finished_at",
+      "last_seq",
+      "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_events",
+    "columns": [
+      "created_at",
+      "data",
+      "run_id",
+      "seq",
+      "type"
     ],
     "kind": "operational"
   },

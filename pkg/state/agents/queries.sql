@@ -663,6 +663,38 @@ UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=NULLIF(s
  AND state IN ('starting','ready','frozen','pausing','paused','resuming')
 RETURNING id::text AS id, account_id::text AS account_id;
 
+-- name: ListFreeQuotaSuspendedAccountsWithRunningSandboxSessions :many
+-- ADR-20261214155209 amendment 1, decision 2: accounts (or organizations)
+-- meterd suspended for a used-up Free allowance that still have a session
+-- StopAccountSandboxesForAllowance would act on.
+SELECT DISTINCT sb.account_id::text AS account_id FROM sandbox_sessions sb
+ WHERE sb.closed_at IS NULL AND sb.close_requested_at IS NULL
+ AND (sb.state='queued'
+   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','resuming'))
+   OR (sb.kind='persistent' AND sb.state IN ('ready','frozen') AND sb.pause_requested_at IS NULL))
+ AND (EXISTS (SELECT 1 FROM accounts a WHERE a.id=sb.account_id AND a.status='suspended' AND a.suspended_reason='free_quota')
+   OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sb.account_id AND NOT o.personal_org AND o.status='suspended' AND o.suspended_reason='free_quota'))
+ LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: RequestRunningSandboxSessionsCloseByAccount :many
+-- The account's running sessions that keep nothing (not persistent) are
+-- asked to close with the reason; a session already asked is not returned
+-- again. Persistent sessions are paused instead
+-- (RequestPersistentSandboxSessionsPauseByAccount).
+UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=NULLIF(sqlc.arg(outcome_code)::text, ''),
+  close_reason_message=NULLIF(sqlc.arg(outcome_message)::text, ''), updated_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND close_requested_at IS NULL
+ AND kind<>'persistent' AND state IN ('starting','ready','frozen','resuming')
+RETURNING id::text AS id, account_id::text AS account_id;
+
+-- name: RequestPersistentSandboxSessionsPauseByAccount :many
+-- The account's running persistent sessions are asked to pause, as
+-- RequestSandboxSessionPause: their disk and memory are kept.
+UPDATE sandbox_sessions SET pause_requested_at=now(), resume_requested_at=NULL, updated_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND kind='persistent' AND state IN ('ready','frozen')
+ AND pause_requested_at IS NULL AND close_requested_at IS NULL
+RETURNING id::text AS id, account_id::text AS account_id;
+
 -- name: RequestSandboxSessionsCloseByKey :many
 -- ADR-20261209153953 §2: the key's claimed sessions are agentd's, so apid
 -- asks for their close with the reason their end records (amendment 1); a
@@ -6669,6 +6701,40 @@ SELECT c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS to
  WHERE (c.account_id=sqlc.arg(account_id)::text::uuid OR c.caller_account_id=sqlc.arg(account_id)::text::uuid)
    AND c.id=sqlc.arg(id)::text::uuid;
 
+-- name: ListSandboxToolCalls :many
+-- The owner's history of one tool's calls, newest first, by who made them:
+-- the grantee as the owner named it, or the owner itself (no grant).
+-- before_id is the last call of the page before.
+SELECT c.id::text AS id, v.n, c.state, coalesce(g.grantee_kind, '')::text AS grantee_kind,
+  coalesce(g.grantee_label, '')::text AS grantee_label, c.exit_code, coalesce(c.error_code, '')::text AS error_code,
+  coalesce(c.error_message, '')::text AS error_message, c.created_at, c.started_at, c.finished_at, c.price_millicents
+  FROM sandbox_tool_calls c
+  JOIN sandbox_tool_versions v ON v.id=c.version_id
+  LEFT JOIN sandbox_tool_grants g ON g.id=c.grant_id
+ WHERE c.tool_id=sqlc.arg(tool_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid
+   AND (sqlc.arg(state)::text='' OR c.state=sqlc.arg(state)::text)
+   AND (sqlc.arg(caller)::text='' OR g.grantee_label=sqlc.arg(caller)::text)
+   AND (NOT sqlc.arg(own)::boolean OR c.grant_id IS NULL)
+   AND (sqlc.arg(before_id)::text='' OR (c.created_at, c.id) < (
+     SELECT b.created_at, b.id FROM sandbox_tool_calls b
+      WHERE b.id=NULLIF(sqlc.arg(before_id)::text, '')::uuid AND b.tool_id=c.tool_id))
+ ORDER BY c.created_at DESC, c.id DESC
+ LIMIT sqlc.arg(max_rows)::int;
+
+-- name: SandboxToolCallTotals :one
+-- What ListSandboxToolCalls covers in every state, added up. charged is
+-- what grantees owe: only succeeded calls cost their price.
+SELECT count(*)::bigint AS calls, (count(*) FILTER (WHERE c.state='succeeded'))::bigint AS succeeded,
+  (count(*) FILTER (WHERE c.state='failed'))::bigint AS failed,
+  (count(*) FILTER (WHERE c.state IN ('queued','running')))::bigint AS active,
+  coalesce(sum(c.price_millicents) FILTER (WHERE c.state='succeeded'), 0)::bigint AS charged_millicents,
+  coalesce(avg(extract(epoch FROM c.finished_at - c.started_at) * 1000) FILTER (WHERE c.state='succeeded'), 0)::bigint AS average_ms
+  FROM sandbox_tool_calls c
+  LEFT JOIN sandbox_tool_grants g ON g.id=c.grant_id
+ WHERE c.tool_id=sqlc.arg(tool_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid
+   AND (sqlc.arg(caller)::text='' OR g.grantee_label=sqlc.arg(caller)::text)
+   AND (NOT sqlc.arg(own)::boolean OR c.grant_id IS NULL);
+
 -- name: SandboxDiskOnlyBooted :one
 -- The publish worker checkpoints a clean session only once an agentd that
 -- checks disk-only starts saw it boot its disk only (ADR-20261218142233 §5).
@@ -6858,3 +6924,62 @@ SELECT id::text AS id, account_id::text AS account_id, grantee_kind, grantee_id:
 UPDATE sandbox_tool_statements SET handoff_invoice_id=sqlc.arg(invoice_id)::text
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND id=sqlc.arg(id)::text::uuid
    AND (handoff_invoice_id IS NULL OR handoff_invoice_id=sqlc.arg(invoice_id)::text);
+
+-- Run timelines (ADR-20261222121500).
+
+-- name: AppendAgentRunOutputEvent :execrows
+-- Only the replica holding the run's lease records its output. The lock
+-- keeps the event ahead of the run's end.
+WITH held AS MATERIALIZED (
+ SELECT r.id, r.account_id FROM agent_runs r
+  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+    AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running'
+  FOR SHARE)
+SELECT append_agent_run_event(held.id, held.account_id, 'output', sqlc.arg(data)::jsonb, sqlc.arg(max_events)::bigint) FROM held;
+
+-- name: ListAgentRunEvents :many
+SELECT e.seq, e.type, e.data, e.created_at
+  FROM agent_run_events e JOIN agent_run_timelines t ON t.run_id=e.run_id
+ WHERE e.run_id=sqlc.arg(run_id)::text::uuid AND t.account_id=sqlc.arg(account_id)::text::uuid
+   AND e.seq > sqlc.arg(after_seq)::bigint
+ ORDER BY e.seq LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: GetAgentRunEventsDropped :one
+SELECT dropped FROM agent_run_timelines
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: TryLockAgentRunTimelinePrune :one
+-- One replica prunes at a time.
+SELECT pg_try_advisory_xact_lock(hashtextextended('agent-run-timeline-prune', 0))::boolean;
+
+-- name: PruneAgentRunEvents :execrows
+-- A plan without a retention (an account that downgraded) keeps a day, so a
+-- reader still sees the run end. Bounded by events: one run may hold
+-- thousands.
+DELETE FROM agent_run_events WHERE (run_id, seq) IN (
+ SELECT e.run_id, e.seq FROM agent_run_timelines t JOIN accounts a ON a.id=t.account_id
+   JOIN agent_run_events e ON e.run_id=t.run_id
+  WHERE t.finished_at < now() - interval '1 day'
+    AND t.finished_at < now() - make_interval(days=>greatest(1,
+      coalesce((sqlc.arg(retention_days)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)], 1)))
+  ORDER BY t.finished_at, e.run_id, e.seq LIMIT sqlc.arg(max_rows)::integer);
+
+-- name: PruneAgentRunTimelines :execrows
+-- Only timelines with no events left, so the cascade has nothing to delete.
+DELETE FROM agent_run_timelines WHERE run_id IN (
+ SELECT t.run_id FROM agent_run_timelines t JOIN accounts a ON a.id=t.account_id
+  WHERE t.finished_at < now() - interval '1 day'
+    AND t.finished_at < now() - make_interval(days=>greatest(1,
+      coalesce((sqlc.arg(retention_days)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)], 1)))
+    AND NOT EXISTS (SELECT 1 FROM agent_run_events e WHERE e.run_id=t.run_id)
+  ORDER BY t.finished_at LIMIT sqlc.arg(max_rows)::integer);
+
+-- name: GetAgentRunTotals :one
+SELECT coalesce(s.spent_millicents, 0)::bigint AS spent_millicents, coalesce(s.calls, 0)::bigint AS model_calls,
+  coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents, coalesce(c.tool_calls, 0)::integer AS tool_calls,
+  coalesce(c.refused_calls, 0)::integer AS refused_calls, r.boot_ms, u.peak_private_mb
+  FROM agent_runs r
+  LEFT JOIN agent_run_ai_spend s ON s.run_id=r.id
+  LEFT JOIN agent_run_capability_summaries c ON c.run_id=r.id
+  LEFT JOIN agent_run_usage u ON u.run_id=r.id
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;

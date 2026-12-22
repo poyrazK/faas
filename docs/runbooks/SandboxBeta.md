@@ -4,7 +4,8 @@ This runbook adds one account to the private sandbox beta, or takes it out.
 Sandbox sessions, their SDK download and the agent API all belong to the
 `agents` product capability (ADR-20261027090013, ADR-20261023115741). The
 capability is not released by default, so an account the flag is off for
-sees no sandbox route: they answer 404.
+sees no sandbox route: they answer 404. Sandbox pipelines are saved as stored
+workflows, so the beta also needs the `stored_workflows` flag.
 
 `scripts/sandbox-beta-account.sh` runs each step below through `gregalectl`,
 so apid's MFA step-up, operator allowlist and audit apply as for any flag
@@ -31,8 +32,9 @@ scripts/sandbox-beta-account.sh enable --account-id <uuid> --yes
 
 `check` prints the plan, the account status and the flag decisions.
 `enable` refuses a Free or non-active account, runs
-`gregalectl flags allow --key agents`, and fails unless the decision then
-reads on. `--reason` overrides the audit reason (default `sandbox beta`).
+`gregalectl flags allow` for `agents` and `stored_workflows`, and fails unless
+both decisions then read on. For an account let in before `enable` set both
+flags, run it again. `--reason` overrides the audit reason (default `sandbox beta`).
 
 Then send the account:
 
@@ -43,9 +45,10 @@ Then send the account:
    `--kind python`.
 3. How to make a key: `gregale key create sandbox --scopes sandboxes:write`.
 
-The `agents` flag also releases the agent API (`/v1/agents`, `/v1/agent-runs`).
-Checkpoints and named volumes are separate flags (`sandbox-checkpoints`,
-`sandbox-named-volumes`) and stay off in the beta; `check` shows them.
+The `agents` flag also releases the agent API (`/v1/agents`, `/v1/agent-runs`),
+and `stored_workflows` releases every stored workflow, not only pipelines.
+Checkpoints and named volumes are separate flags (`sandbox_checkpoints`,
+`sandbox_named_volumes`) and stay off in the beta; `check` shows them.
 
 ## Checking it worked
 
@@ -58,7 +61,8 @@ gregale sandbox sdk list                   # the version and files
 
 A 404 on either means the flag is not on for the account (or for the
 organization it acts under): `gregalectl flags inspect --key agents
---account-id <uuid> --org-id <org-uuid>` names the rule that decided.
+--account-id <uuid> --org-id <org-uuid>` names the rule that decided. If only
+`gregale workflow stored` commands answer 404, inspect `stored_workflows`.
 
 ## Taking an account out
 
@@ -66,11 +70,17 @@ organization it acts under): `gregalectl flags inspect --key agents
 scripts/sandbox-beta-account.sh disable --account-id <uuid> --yes
 ```
 
-`disable` runs `gregalectl flags revoke --key agents`, which removes the
-account from the explicit allow and deny lists, and fails if another rule (an
-organization, plan or rollout rule) still releases the flag to it.
+`disable` runs `gregalectl flags revoke` for `agents` and `stored_workflows`,
+which removes the account from their explicit allow and deny lists, and fails
+if another rule (an organization, plan or rollout rule) still releases either
+flag to it. If the account had stored workflows before the beta, allow that
+flag again afterwards.
 
-Revoking the flag hides the routes. It does not end sessions:
+Revoking `stored_workflows` hides its routes only. A workflow with a schedule
+or an event trigger is not paused by it, so ask the account to run
+`gregale workflow stored pause` on those first.
+
+Revoking `agents` hides the sandbox routes. It does not end sessions:
 
 - Ephemeral sessions end on their own, within their idle expiry (600 s
   without a call) or their plan lifetime.
@@ -96,6 +106,6 @@ does not delete the account's checkpoints or named volumes.
 
 ## Rolling back
 
-`enable` and `disable` change one flag rule. `gregalectl flags history --key
-agents` lists the versions, and `gregalectl flags rollback --key agents
---version <n>` returns the flag to one.
+`enable` and `disable` change one rule on each of the two flags. For each,
+`gregalectl flags history --key <flag>` lists the versions, and `gregalectl
+flags rollback --key <flag> --version <n>` returns the flag to one.

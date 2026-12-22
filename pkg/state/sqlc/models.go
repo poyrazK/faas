@@ -1337,6 +1337,15 @@ type AgentRunCapabilitySummary struct {
 	TaintSource pgtype.Text
 }
 
+// ADR-20261222121500: append-only metadata of an agent run; never a prompt, tool arguments, a result or output text.
+type AgentRunEvent struct {
+	RunID     pgtype.UUID
+	Seq       int64
+	Type      string
+	Data      []byte
+	CreatedAt pgtype.Timestamptz
+}
+
 // ADR-20261027090010 agent run outputs written by agentd: inline result.json, the output file manifest and the log tail.
 type AgentRunOutput struct {
 	RunID        pgtype.UUID
@@ -1366,6 +1375,16 @@ type AgentRunSandboxTaskCall struct {
 	CallID    string
 	Tool      string
 	CreatedAt pgtype.Timestamptz
+}
+
+type AgentRunTimeline struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	LastSeq   int64
+	// ADR-20261222121500: events refused because the timeline was full.
+	Dropped    int64
+	FinishedAt pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
 }
 
 // ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd's usage frame; not billed yet.
@@ -22608,13 +22627,14 @@ type SecretGroupValueVersion struct {
 }
 
 type SecretOpenAudit struct {
-	ID       int64
-	NodeID   pgtype.UUID
-	AppID    pgtype.UUID
-	Via      string
-	Entries  int32
-	OpenedAt pgtype.Timestamptz
-	JobID    pgtype.UUID
+	ID                     int64
+	NodeID                 pgtype.UUID
+	AppID                  pgtype.UUID
+	Via                    string
+	Entries                int32
+	OpenedAt               pgtype.Timestamptz
+	JobID                  pgtype.UUID
+	PostgresDatabaseTaskID pgtype.UUID
 }
 
 // Weekly secret rotation digests mailed, one per owner, recipient and ISO week; written only by apid.
