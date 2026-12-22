@@ -1,10 +1,10 @@
--- filename: 20261221220958100_platform_tenant_features.sql
+-- filename: 20261222072308100_platform_tenant_features.sql
 -- migration-compat: expand
 -- ADR-20261221215854: tenant plans include named features.
 -- platform_tenant_features is the account's catalog.
 -- platform_tenant_feature_routes says which of an app's requests need a
 -- feature, and platform_tenant_feature_grants gives one customer a feature
--- its plan does not include. 20261221220958150 adds the plans' features.
+-- its plan does not include. 20261222072308200 adds the plans' features.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

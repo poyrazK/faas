@@ -1,9 +1,9 @@
--- filename: 20261221220958150_platform_tenant_plan_features.sql
+-- filename: 20261222072308200_platform_tenant_plan_features.sql
 -- migration-compat: expand
 -- ADR-20261221215854: the features a tenant plan includes. Null: the plan
 -- does not restrict features. The list names platform_tenant_features keys;
 -- the store checks them, because an array cannot carry a foreign key. The
--- CHECK is validated by 20261221220958200.
+-- CHECK is validated by 20261222072308300.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
