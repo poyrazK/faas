@@ -25,6 +25,8 @@ on:
       - "scripts/sdk_mirror_test.py"
       - "scripts/sdk_install_check.py"
       - "scripts/sdk_install_check_test.py"
+      - "scripts/sdk_release.py"
+      - "scripts/sdk_release_test.py"
       - ".github/workflows/sdk-mirror.yml"
   push:
     branches: [main]
@@ -41,6 +43,8 @@ on:
       - "scripts/sdk_mirror.py"
       - "scripts/sdk_install_check.py"
       - "scripts/sdk_install_check_test.py"
+      - "scripts/sdk_release.py"
+      - "scripts/sdk_release_test.py"
       - ".github/workflows/sdk-mirror.yml"
   workflow_dispatch:
 
@@ -73,6 +77,7 @@ jobs:
         run: |
           python3 scripts/sdk_mirror_test.py
           python3 scripts/sdk_install_check_test.py
+          python3 scripts/sdk_release_test.py
       - name: Build the public tree
         run: python3 scripts/sdk_mirror.py build --repo "${{ matrix.repo }}" --out "$RUNNER_TEMP/tree"
 
@@ -95,6 +100,15 @@ jobs:
         if: matrix.repo == 'gregale-python'
         with:
           python-version: "3.12"
+      # What the next release tag would do with this SDK. Nothing is published.
+      # It works on copies; the install check below builds inside the tree.
+      - name: Pick the version a release would publish
+        if: matrix.repo != 'gregale-go'
+        run: >-
+          python3 scripts/sdk_release.py
+          --repo "${{ matrix.repo }}"
+          --tree "$RUNNER_TEMP/tree"
+          --out "$RUNNER_TEMP/sdk-release"
       - name: Install and exercise the SDK from an independent consumer
         run: >-
           python3 scripts/sdk_install_check.py
