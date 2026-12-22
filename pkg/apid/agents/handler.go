@@ -546,7 +546,7 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 // notFound names what was missing: a run, or an agent or its version.
 func notFound(operation string) *api.Problem {
 	switch operation {
-	case "agent_run.get", "agent_run.cancel", "agent_run.list":
+	case "agent_run.get", "agent_run.cancel", "agent_run.list", "agent_run.events":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunNotFound, "Agent run not found", "the account has no such agent run")
 	case "agent_run.approval":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunApprovalNotFound, "Approval not found",
