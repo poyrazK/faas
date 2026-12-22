@@ -177,7 +177,8 @@ func TestSharedRuntimeBaseDiffIDsUsesRecordedBase(t *testing.T) {
 				store = statetest.NewMem(&provenanceErrStore{MemStore: f.store})
 			}
 			h := &Handler{store: store, oci: f.puller, deployBaseRefOverride: tt.redirect}
-			ids, err := h.sharedRuntimeBaseDiffIDs(ctx, RuntimeNode24, tt.dep)
+			base, err := h.sharedRuntimeBaseLayers(ctx, RuntimeNode24, tt.dep)
+			ids := base.DiffIDs
 			if err != nil {
 				t.Fatal(err)
 			}

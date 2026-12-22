@@ -74,7 +74,7 @@ func runtimeFromBaseRef(ref string) string {
 	return runtime
 }
 
-// sharedRuntimeBaseDiffIDs returns the layer diff IDs of the runner base
+// sharedRuntimeBaseLayers returns the layers of the runner base
 // dep's build artifact was made FROM, so the artifact splits at that base.
 // builderd records the digest-pinned base in the build's provenance. A
 // release that moves the node's runner-base pin while a build is in flight
@@ -87,7 +87,7 @@ func runtimeFromBaseRef(ref string) string {
 // (deployBaseRefOverride) replaces every base reference, so it wins. drive0
 // stays the node's current runner base either way (ADR-1500 §4): the /app
 // layer holds no Node, and the base keeps the build's major.
-func (h *Handler) sharedRuntimeBaseDiffIDs(ctx context.Context, runtime string, dep state.Deployment) ([]string, error) {
+func (h *Handler) sharedRuntimeBaseLayers(ctx context.Context, runtime string, dep state.Deployment) (runnerBaseLayers, error) {
 	builtFrom := ""
 	if dep.BuildID != "" && h.deployBaseRefOverride == "" {
 		prov, err := h.store.BuildProvenanceByBuildID(ctx, dep.BuildID)
@@ -102,8 +102,8 @@ func (h *Handler) sharedRuntimeBaseDiffIDs(ctx context.Context, runtime string, 
 			builtFrom = prov.RuntimeBaseRef
 		}
 	}
-	_, ids, err := h.runtimeBaseDiffIDs(ctx, runtime, builtFrom)
-	return ids, err
+	_, base, err := h.runtimeBaseLayers(ctx, runtime, builtFrom)
+	return base, err
 }
 
 // recordedRunnerBase reports whether ref is a digest-pinned runner base for
