@@ -10500,6 +10500,40 @@ func (q *Queries) ListEndedSandboxVolumes(ctx context.Context, db DBTX, maxRows 
 	return items, nil
 }
 
+const listFreeQuotaSuspendedAccountsWithRunningSandboxSessions = `-- name: ListFreeQuotaSuspendedAccountsWithRunningSandboxSessions :many
+SELECT DISTINCT sb.account_id::text AS account_id FROM sandbox_sessions sb
+ WHERE sb.closed_at IS NULL AND sb.close_requested_at IS NULL
+ AND (sb.state='queued'
+   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','resuming'))
+   OR (sb.kind='persistent' AND sb.state IN ('ready','frozen') AND sb.pause_requested_at IS NULL))
+ AND (EXISTS (SELECT 1 FROM accounts a WHERE a.id=sb.account_id AND a.status='suspended' AND a.suspended_reason='free_quota')
+   OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sb.account_id AND NOT o.personal_org AND o.status='suspended' AND o.suspended_reason='free_quota'))
+ LIMIT $1::integer
+`
+
+// ADR-20261214155209 amendment 1, decision 2: accounts (or organizations)
+// meterd suspended for a used-up Free allowance that still have a session
+// StopAccountSandboxesForAllowance would act on.
+func (q *Queries) ListFreeQuotaSuspendedAccountsWithRunningSandboxSessions(ctx context.Context, db DBTX, maxRows int32) ([]string, error) {
+	rows, err := db.Query(ctx, listFreeQuotaSuspendedAccountsWithRunningSandboxSessions, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var account_id string
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLiveAgentGitHubSubscriptions = `-- name: ListLiveAgentGitHubSubscriptions :many
 SELECT id::text AS id, endpoint_id::text AS endpoint_id, thread_id, tool_call_id, issued_at
  FROM agent_github_subscriptions
@@ -16308,6 +16342,83 @@ func (q *Queries) RequestPendingSandboxWorkspaceCaptureDelete(ctx context.Contex
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const requestPersistentSandboxSessionsPauseByAccount = `-- name: RequestPersistentSandboxSessionsPauseByAccount :many
+UPDATE sandbox_sessions SET pause_requested_at=now(), resume_requested_at=NULL, updated_at=now()
+ WHERE account_id=$1::text::uuid AND kind='persistent' AND state IN ('ready','frozen')
+ AND pause_requested_at IS NULL AND close_requested_at IS NULL
+RETURNING id::text AS id, account_id::text AS account_id
+`
+
+type RequestPersistentSandboxSessionsPauseByAccountRow struct {
+	ID        string
+	AccountID string
+}
+
+// The account's running persistent sessions are asked to pause, as
+// RequestSandboxSessionPause: their disk and memory are kept.
+func (q *Queries) RequestPersistentSandboxSessionsPauseByAccount(ctx context.Context, db DBTX, accountID string) ([]RequestPersistentSandboxSessionsPauseByAccountRow, error) {
+	rows, err := db.Query(ctx, requestPersistentSandboxSessionsPauseByAccount, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RequestPersistentSandboxSessionsPauseByAccountRow{}
+	for rows.Next() {
+		var i RequestPersistentSandboxSessionsPauseByAccountRow
+		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const requestRunningSandboxSessionsCloseByAccount = `-- name: RequestRunningSandboxSessionsCloseByAccount :many
+UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=NULLIF($1::text, ''),
+  close_reason_message=NULLIF($2::text, ''), updated_at=now()
+ WHERE account_id=$3::text::uuid AND close_requested_at IS NULL
+ AND kind<>'persistent' AND state IN ('starting','ready','frozen','resuming')
+RETURNING id::text AS id, account_id::text AS account_id
+`
+
+type RequestRunningSandboxSessionsCloseByAccountParams struct {
+	OutcomeCode    string
+	OutcomeMessage string
+	AccountID      string
+}
+
+type RequestRunningSandboxSessionsCloseByAccountRow struct {
+	ID        string
+	AccountID string
+}
+
+// The account's running sessions that keep nothing (not persistent) are
+// asked to close with the reason; a session already asked is not returned
+// again. Persistent sessions are paused instead
+// (RequestPersistentSandboxSessionsPauseByAccount).
+func (q *Queries) RequestRunningSandboxSessionsCloseByAccount(ctx context.Context, db DBTX, arg RequestRunningSandboxSessionsCloseByAccountParams) ([]RequestRunningSandboxSessionsCloseByAccountRow, error) {
+	rows, err := db.Query(ctx, requestRunningSandboxSessionsCloseByAccount, arg.OutcomeCode, arg.OutcomeMessage, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RequestRunningSandboxSessionsCloseByAccountRow{}
+	for rows.Next() {
+		var i RequestRunningSandboxSessionsCloseByAccountRow
+		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const requestSandboxBrowserProfileDelete = `-- name: RequestSandboxBrowserProfileDelete :execrows
