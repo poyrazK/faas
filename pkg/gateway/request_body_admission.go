@@ -73,14 +73,6 @@ func nativeGRPCBody(r *http.Request, app App) bool {
 		(mediaType == "application/grpc" || strings.HasPrefix(mediaType, "application/grpc+"))
 }
 
-// requestBodyStreams reports a body admission does not read to the end
-// before the app wakes: native gRPC and upgrades. Anything that reads a body
-// before admission (the in-path WAF body check) must leave these alone, as
-// the client may wait for a reply before sending more.
-func requestBodyStreams(r *http.Request, app App) bool {
-	return isUpgradeRequest(r) || nativeGRPCBody(r, app)
-}
-
 func admitRequestBodyWithin(w http.ResponseWriter, r *http.Request, limit int64, allowance time.Duration) bool {
 	return admitRequestBodyBudgeted(w, r, limit, allowance, nil, "")
 }

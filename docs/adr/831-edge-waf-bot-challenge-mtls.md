@@ -1897,3 +1897,53 @@ locations. Tests: `TestMatchLocation`, `TestMatchLocationsBounded`,
 Release: an expand migration adds the column with an empty default, so an
 N-1 apid's inserts and reads keep working; an N-1 gateway sends no
 locations.
+
+## Amendment 28 (2026-12-22): score the bodies the checks still missed
+
+**Context.** A review found three kinds of body an app parses but the WAF did
+not score:
+
+- The checks skipped the body of any request with `Connection: Upgrade`
+  (amendment 22), because an upgraded client may wait for a reply. Any client
+  can add that header, and a server that does not speak the named protocol
+  runs the request as usual. `kind=validate` closed the same gap in
+  ADR-20261103090000. On an app with WebSockets on (the default on paid
+  plans) such a body reached the app past `kind=waf` rules and the WAF
+  emergency rules' body checks alike.
+- Decoding (ADR-20261202210153 amendment 9) was in-path only. The sampled
+  check, which is all an `observe` rule runs, scored a compressed body's
+  compressed bytes, so observe did not report what block would refuse.
+- A multipart part can declare its own charset or
+  `Content-Transfer-Encoding`, and multipart parsers undo it. Only the
+  body's own `Content-Type` was read.
+
+It also found that CRS rule 920450 (restricted headers) scored every request
+with `Content-Encoding`, `Content-Range` or `Expect` as critical, so observe
+reported ordinary compressed, resumable and large curl uploads as attacks.
+
+**Decision.**
+
+1. An upgrade request that declares a body has it read and sampled like any
+   other, under the same deadlines and bounds, and put back. A handshake has
+   no body, so WebSocket connections are not affected. Native gRPC to a gRPC
+   app is still not read.
+2. The sampled check decodes the body as the in-path check does, up to the
+   rule's `inspect_body_bytes`, and scores it as sent when the decoded form
+   is clean. The inspector's worker decodes, so the time is charged to the
+   app's sampling budget and never to the request.
+3. Multipart parts are decoded by their own charset (the charsets of
+   amendment 9, and `base64`, which busboy takes as one) and transfer
+   encoding (`base64`, `quoted-printable`). Text that decodes into the
+   body's delimiter has it removed, so it cannot end the part early for the
+   WAF alone. As before, the bytes as sent are scored too.
+4. Those three headers leave `tx.restricted_headers_basic`. The headers with
+   a known abuse stay: `Proxy`, the method overrides,
+   `x-middleware-subrequest`, `Lock-Token` and `If`.
+
+**Consequences.** Observe and warn rules may report detections in compressed
+bodies they did not before. A client that sends an upgrade request with a
+chunked body and waits for a reply before finishing it waits for the bound,
+the end of the body or the idle deadline. Zstandard bodies are still scored
+as sent only. Tests: `TestApplyEdgeRuleWAFInlineBody`,
+`TestSampledWAFBodyDecodes`, `TestDecodeWAFMultipart` (pkg/gateway),
+`TestSampledCheckDecodesBody`, `TestRestrictedHeaders` (pkg/edgewaf).

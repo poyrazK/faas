@@ -35,6 +35,9 @@ import (
 //   - a body declared in a charset that is not ASCII-compatible (UTF-16,
 //     UTF-32, UTF-7, EBCDIC…) is converted to UTF-8, as body parsers decode
 //     the declared charset;
+//   - a multipart part that declares its own charset or transfer encoding
+//     is decoded the same way, as multipart parsers do (ADR-831 amendment
+//     28);
 //   - a leading byte order mark is dropped, as body parsers drop it before
 //     JSON.parse, so the WAF's JSON parser does not reject the body and its
 //     values.
@@ -55,11 +58,36 @@ func decodeWAFBody(raw []byte, rawTruncated bool, contentEncoding, contentType s
 	if decoded := decodeWAFCharset(body, contentType); !bytes.Equal(decoded, body) {
 		body, changed = decoded, true
 	}
+	if decoded, ok := decodeWAFMultipart(body, contentType); ok {
+		body, changed = decoded, true
+	}
 	body = bytes.TrimPrefix(body, utf8BOM)
 	if len(body) > limit {
 		body, truncated = body[:limit], true
 	}
 	return body, truncated, changed
+}
+
+// DecodeBody returns s with Body decoded as the in-path checks decode it,
+// and SentBody set to the bytes as sent when they differ. An off-path sample
+// carries the body as sent, so the inspector's worker, not the request, pays
+// for the decode (ADR-831 amendment 28). A sample already decoded is
+// returned as it is.
+func (s WAFSample) DecodeBody() WAFSample {
+	if len(s.Body) == 0 || s.SentBody != nil {
+		return s
+	}
+	limit := s.bodyLimit
+	if limit < 1 {
+		limit = api.EdgeWAFDefaultInspectBodyBytes
+	}
+	limit = max(limit, len(s.Body))
+	body, truncated, changed := decodeWAFBody(s.Body, s.BodyTruncated, s.Header.Get("Content-Encoding"), s.Header.Get("Content-Type"), limit)
+	if changed {
+		s.SentBody, s.SentBodyTruncated = s.Body, s.BodyTruncated
+	}
+	s.Body, s.BodyTruncated = body, truncated
+	return s
 }
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}

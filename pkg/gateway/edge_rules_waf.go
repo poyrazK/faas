@@ -83,6 +83,9 @@ type WAFSample struct {
 	Header           http.Header
 	Body             []byte
 	BodyTruncated    bool
+	// bodyLimit is how much decoded body the off-path check scores
+	// (DecodeBody); 0 applies api.EdgeWAFDefaultInspectBodyBytes.
+	bodyLimit int
 	// SentBody is the body as sent when Body is a decoding of it that
 	// differs (inflated, or converted from the declared charset;
 	// ADR-20261202210153 amendment 9), else nil. Not every app decodes what
@@ -341,11 +344,14 @@ func (v wafBodyView) apply(s *WAFSample) {
 // longer, and puts the bytes it read back in front of the rest, so the app
 // and the off-path sample receive the body unchanged.
 //
-// It reads only a body that upload admission (admitRequestBody) would read
-// to the end before the app wakes anyway, under the same deadlines: the
-// size-derived total and the sliding idle read deadline. So a client that
-// stalls is held no longer than admission would hold it, and a stream that
-// expects a reply before it ends (native gRPC, an upgrade) is never read.
+// It reads under upload admission's deadlines (admitRequestBody): the
+// size-derived total and the sliding idle read deadline, so a client that
+// stalls is held no longer than admission would hold it. Native gRPC, which
+// expects a reply before its body ends, is never read. An upgrade request is
+// read when it declares a body, though admission leaves it alone: a real
+// handshake has none, any client can add Connection: Upgrade, and servers
+// that do not speak the named protocol run the request as usual (ADR-831
+// amendment 28).
 // Every Content-Encoding is read: one the WAF cannot undo is scored as sent
 // (ADR-20261202210153 amendment 9). It returns nothing when the connection
 // cannot take a read deadline, and
@@ -354,7 +360,7 @@ func (v wafBodyView) apply(s *WAFSample) {
 func (b *wafInlineBody) read(w http.ResponseWriter, r *http.Request, app App, limit int) ([]byte, bool) {
 	if !b.started {
 		b.started = true
-		if !requestHasBody(r) || requestBodyStreams(r, app) {
+		if !requestHasBody(r) || nativeGRPCBody(r, app) {
 			b.skip = true
 		}
 		b.rest = r.Body
@@ -606,18 +612,21 @@ func (h *Handler) sampleEdgeRuleWAF(r *http.Request, rule *EdgeRuleWAFResolved, 
 		return nil
 	}
 	var recorder *wafBodyRecorder
-	if r.Body != nil && r.Body != http.NoBody && !isUpgradeRequest(r) {
+	if requestHasBody(r) {
 		limit := rule.InspectBodyBytes
 		if limit < 1 || limit > api.MaxEdgeWAFInspectBodyBytes {
 			limit = api.EdgeWAFDefaultInspectBodyBytes
 		}
+		sample.bodyLimit = limit
 		recorder = &wafBodyRecorder{ReadCloser: r.Body, limit: limit}
 		r.Body = recorder
 	}
 	inspector := h.wafInspector
 	return func() {
 		if recorder != nil {
+			// As sent: the inspector decodes it on its own time (DecodeBody).
 			sample.Body, sample.BodyTruncated = recorder.snapshot()
+			sample.SentBody, sample.SentBodyTruncated = nil, false
 		}
 		inspector.Submit(sample)
 	}

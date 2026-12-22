@@ -203,7 +203,7 @@ func (i *Inspector) inspect(s gateway.WAFSample) time.Duration {
 		return 0
 	}
 	start := time.Now()
-	res, err := evaluate(waf, graphqlValues(s))
+	res, err := evaluateDecoded(waf, s)
 	took := time.Since(start)
 	elapsed := took.Seconds()
 	if err != nil {
@@ -238,6 +238,19 @@ func (i *Inspector) inspect(s gateway.WAFSample) time.Duration {
 		"crs_rule_ids", res.RuleIDs, "categories", res.Categories,
 		"body_truncated", s.BodyTruncated)
 	return took
+}
+
+// evaluateDecoded scores a sample's body as the app's framework parses it
+// and, when that differs and is clean, as sent, like the in-path check
+// (ADR-831 amendment 28), so observe reports what block would refuse.
+func evaluateDecoded(waf coraza.WAF, s gateway.WAFSample) (Result, error) {
+	s = s.DecodeBody()
+	res, err := evaluate(waf, graphqlValues(s))
+	if err != nil || res.Detected || s.SentBody == nil {
+		return res, err
+	}
+	s.Body, s.BodyTruncated = s.SentBody, s.SentBodyTruncated
+	return evaluate(waf, graphqlValues(s))
 }
 
 func pathOnly(uri string) string {
