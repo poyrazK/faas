@@ -70,11 +70,19 @@ type toolRefusal struct {
 // stepToolRun advances run by one step and returns the delay until the
 // next. Once the run ends it returns its result, with the session closed
 // and run cleared. fence records run durably, keeping the caller's lease,
-// once its session starts and before the command is sent.
+// before its session starts and before the command is sent.
 func (h *Handler) stepToolRun(ctx context.Context, store ToolStore, acct state.Account, spec toolRunSpec,
 	run *agentstore.SandboxToolRun, fence func() error) (time.Duration, *toolRunResult, error) {
 	if run.SessionID == "" {
-		id, refused, err := h.startToolSession(ctx, store, acct, spec, false)
+		// Record the session's id before it starts: a worker that stops at
+		// any point after leaves a session the next one finds and closes.
+		run.SessionID, run.Starting = uuid.NewString(), true
+		if err := fence(); err != nil {
+			return 0, nil, err
+		}
+	}
+	if run.Starting {
+		refused, err := h.startToolSession(ctx, store, acct, spec, run.SessionID, false)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -83,13 +91,7 @@ func (h *Handler) stepToolRun(ctx context.Context, store ToolStore, acct state.A
 				PlanLimited: refused.PlanLimited})
 		}
 		now := h.now().UTC()
-		run.SessionID, run.StartedAt = id, &now
-		// Record the session before anything else: a step that lost it
-		// would start a second one and leak this one until it expires.
-		if err := fence(); err != nil {
-			run.SessionID, run.StartedAt = "", nil
-			return 0, nil, errors.Join(err, h.abandonToolSession(ctx, store, spec.AccountID, id))
-		}
+		run.Starting, run.StartedAt = false, &now
 		return toolStepDelay, nil, nil
 	}
 	ready, ended, err := h.toolSession(ctx, spec.AccountID, run.SessionID)
@@ -144,28 +146,24 @@ func (h *Handler) endExitedToolRun(ctx context.Context, store ToolStore, spec to
 	return h.endToolRun(ctx, store, spec, run, judgeToolRun(spec, run, run.ExitCode, run.Signal))
 }
 
-// startToolSession starts one ephemeral session from a checkpoint the
-// version owns (disk only for the clean boot), labelled with the tool. A
+// startToolSession starts one ephemeral session, with the id the caller
+// recorded for it, from a checkpoint the version owns (disk only for the clean boot), labelled with the tool. A
 // plan limit refuses it with the problem's detail.
 func (h *Handler) startToolSession(ctx context.Context, store ToolStore, acct state.Account, spec toolRunSpec,
-	diskOnly bool) (string, *toolRefusal, error) {
+	sessionID string, diskOnly bool) (*toolRefusal, error) {
 	idx := acct.Plan.PlanIndex()
-	sessions, err := store.StartSandboxCheckpoint(ctx, agentstore.SandboxCheckpointStart{AccountID: spec.AccountID,
-		Ref: spec.CheckpointID, Count: 1, Kind: api.SandboxKindEphemeral, ToolVersionID: spec.VersionID, DiskOnly: diskOnly,
+	_, err := store.StartSandboxCheckpoint(ctx, agentstore.SandboxCheckpointStart{AccountID: spec.AccountID,
+		Ref: spec.CheckpointID, Count: 1, Kind: api.SandboxKindEphemeral, ToolVersionID: spec.VersionID, DiskOnly: diskOnly, SessionID: sessionID,
 		Labels:    map[string]string{"gregale.tool": spec.ToolName, "gregale.tool_version": strconv.Itoa(spec.N)},
 		ExpiresAt: spec.ExpiresAt, QueuedMax: api.AgentRunQueuedPerAccount[idx], PersistentMax: api.SandboxPersistentMax[idx]})
 	var limit *agentstore.LimitError
 	switch {
 	case errors.As(err, &limit):
-		return "", &toolRefusal{Reason: h.problem(acct, "sandbox.tool.run", err).Detail, PlanLimited: true}, nil
+		return &toolRefusal{Reason: h.problem(acct, "sandbox.tool.run", err).Detail, PlanLimited: true}, nil
 	case errors.Is(err, agentstore.ErrNotFound):
-		return "", &toolRefusal{Reason: "the version's ready checkpoint is gone"}, nil
-	case err != nil:
-		return "", nil, err
-	case len(sessions) != 1:
-		return "", nil, errors.New("sandbox tool: checkpoint start returned no session")
+		return &toolRefusal{Reason: "the version's ready checkpoint is gone"}, nil
 	}
-	return sessions[0].ID, nil, nil
+	return nil, err
 }
 
 // heldByPlan reports whether session id never started because the account's
@@ -200,14 +198,6 @@ func (h *Handler) toolSession(ctx context.Context, accountID, id string) (bool, 
 		return false, "the session ended before it was ready", nil
 	}
 	return sb.State == agentstore.SandboxReady || sb.State == agentstore.SandboxFrozen, "", nil
-}
-
-// abandonToolSession closes a session the step could not record, with its
-// own deadline: the step's may be what ran out.
-func (h *Handler) abandonToolSession(ctx context.Context, store ToolStore, accountID, id string) error {
-	closeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	defer stop()
-	return h.closeToolSession(closeCtx, store, accountID, id)
 }
 
 func (h *Handler) closeToolSession(ctx context.Context, store ToolStore, accountID, id string) error {

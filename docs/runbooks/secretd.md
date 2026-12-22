@@ -226,8 +226,12 @@ secretd. The edge never holds it.
    (`SEAL_DOMAIN_EDGE_ON_CONTROL_PLANE=true`), so secretd answers
    `OpenEdgeHeaderSecret`.
 2. **Every compute node's vmmd:** set `faas_vmmd_edge_header_secrets: true`
-   (needs `faas_secretd_target`) and converge every compute node. Until a
-   gateway sends references nothing changes.
+   (needs `faas_secretd_target`, and `faas_schedd_secretd_grants: true` on
+   every compute node: a value opens on a peer only under the owner's grant)
+   and converge every compute node. Until a gateway sends references nothing
+   changes. API consumers' credentials (ADR-20261206150000) use this path as
+   soon as it is on. A 503 with `the caller neither owns the app nor holds a
+   grant for it` in vmmd's journal means the owner's schedd does not grant.
 3. **Gateways, one node first:** set `faas_gateway_edge_header_secrets:
    inject` on one node and converge it. Check
    `faas_secretd_opens_total{rpc="OpenEdgeHeaderSecret"}` rises when such a

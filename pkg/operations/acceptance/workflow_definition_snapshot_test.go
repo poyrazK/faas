@@ -217,7 +217,7 @@ func TestPgOperationWorkflowDefinitionTargetConstraints(t *testing.T) {
 			}
 			_, err = q.InsertCustomerOperationDefinition(ctx, pool, params)
 			var constraint *pgconn.PgError
-			if !errors.As(err, &constraint) || constraint.Code != "23514" || constraint.ConstraintName != "customer_operation_definition_target" {
+			if !errors.As(err, &constraint) || constraint.Code != "23514" || constraint.ConstraintName != "customer_operation_definition_target_v2" {
 				t.Fatalf("invalid target did not hit its shape constraint: %v", err)
 			}
 		})

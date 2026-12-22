@@ -6,12 +6,13 @@
 #   scripts/sandbox-beta-account.sh enable  --account-id UUID [--reason TEXT] --yes
 #   scripts/sandbox-beta-account.sh disable --account-id UUID [--reason TEXT] --yes
 #
-# check   prints the account's plan and status and whether the agents
-#         capability (sandbox sessions, agents, the SDK download) and the
-#         sandbox-checkpoints / sandbox-named-volumes flags are on for it.
+# check   prints the account's plan and status and whether the beta's flags,
+#         agents (sandbox sessions and jobs, agents, the SDK download) and
+#         stored_workflows (sandbox pipelines), and the sandbox_checkpoints /
+#         sandbox_named_volumes flags are on for it.
 # enable  refuses a Free or non-active account (Free plans hold no sandbox
-#         sessions), allows the agents flag for it, and checks the decision.
-# disable revokes the account's explicit agents rule and checks the decision.
+#         sessions), allows both beta flags for it, and checks each decision.
+# disable revokes the account's explicit rule on both and checks each decision.
 #
 # Every change goes through gregalectl's flags commands, so apid's MFA
 # step-up, operator allowlist and audit apply. GREGALECTL overrides the
@@ -19,8 +20,8 @@
 set -euo pipefail
 
 GREGALECTL="${GREGALECTL:-gregalectl}"
-FLAG="agents"
-INFO_FLAGS=(sandbox-checkpoints sandbox-named-volumes)
+BETA_FLAGS=(agents stored_workflows)
+INFO_FLAGS=(sandbox_checkpoints sandbox_named_volumes)
 
 usage() {
 	sed -n '4,7p' "$0" | sed 's/^# \{0,1\}//' >&2
@@ -80,7 +81,9 @@ report() {
 	plan="$(field "$tmp/account.json" account plan)"
 	status="$(field "$tmp/account.json" account status)"
 	printf 'account %s plan=%s status=%s\n' "$account" "${plan:-?}" "${status:-?}"
-	printf '  %-22s %s (%s)\n' "$FLAG" "$(decision "$FLAG")" "$(field "$tmp/decision.json" reason)"
+	for f in "${BETA_FLAGS[@]}"; do
+		printf '  %-22s %s (%s)\n' "$f" "$(decision "$f")" "$(field "$tmp/decision.json" reason)"
+	done
 	for f in "${INFO_FLAGS[@]}"; do
 		printf '  %-22s %s\n' "$f" "$(decision "$f")"
 	done
@@ -98,9 +101,12 @@ enable)
 	[[ "$plan" != "free" && -n "$plan" ]] ||
 		die "plan is '${plan:-unknown}': Free holds no sandbox sessions (SandboxPersistentMax 0); move the account to Hobby or above first"
 	[[ "$status" == "active" ]] || die "account status is '${status:-unknown}', not active"
-	"$GREGALECTL" flags allow --key "$FLAG" --account-id "$account" --reason "${reason:-sandbox beta}" --yes
-	[[ "$(decision "$FLAG")" == "true" ]] ||
-		die "allowed, but the decision for $account is still off: $(field "$tmp/decision.json" reason)"
+	for f in "${BETA_FLAGS[@]}"; do
+		"$GREGALECTL" flags allow --key "$f" --account-id "$account" --reason "${reason:-sandbox beta}" --yes ||
+			die "gregalectl flags allow --key $f failed; run enable again once it is fixed"
+		[[ "$(decision "$f")" == "true" ]] ||
+			die "allowed $f, but the decision for $account is still off: $(field "$tmp/decision.json" reason)"
+	done
 	report
 	cat <<EOF
 
@@ -112,15 +118,20 @@ EOF
 	;;
 disable)
 	[[ -n "$yes" ]] || die "disable changes a production flag; add --yes"
-	"$GREGALECTL" flags revoke --key "$FLAG" --account-id "$account" --reason "${reason:-sandbox beta over}" --yes
-	if [[ "$(decision "$FLAG")" == "true" ]]; then
-		printf 'note: %s is still on for %s through another rule: %s\n' "$FLAG" "$account" "$(field "$tmp/decision.json" reason)" >&2
-		exit 1
-	fi
+	still_on=""
+	for f in "${BETA_FLAGS[@]}"; do
+		"$GREGALECTL" flags revoke --key "$f" --account-id "$account" --reason "${reason:-sandbox beta over}" --yes ||
+			die "gregalectl flags revoke --key $f failed; run disable again once it is fixed"
+		if [[ "$(decision "$f")" == "true" ]]; then
+			printf 'note: %s is still on for %s through another rule: %s\n' "$f" "$account" "$(field "$tmp/decision.json" reason)" >&2
+			still_on=1
+		fi
+	done
+	[[ -z "$still_on" ]] || exit 1
 	report
 	cat <<EOF
 
-The sandbox routes now answer 404 for this account. Sessions it still holds
+The sandbox and stored workflow routes now answer 404 for this account. Sessions it still holds
 run until their lifetime or idle timeout ends, and paused persistent sessions
 keep their storage: see "Taking an account out" in docs/runbooks/SandboxBeta.md.
 EOF

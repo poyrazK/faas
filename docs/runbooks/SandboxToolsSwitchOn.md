@@ -72,8 +72,8 @@ passes.
       AND state NOT IN ('closed', 'expired', 'failed');
    ```
 
-   A worker that died between starting a session and saving its id leaves one
-   until its `expires_at`.
+   One that stays is a bug: a worker records a session's id before starting
+   it, so a publish or call that ended has closed it.
 4. Watch the agent runs dashboard's sandbox tool panels for a day, and the
    alerts in [FaasSandboxToolsFailing](FaasSandboxToolsFailing.md).
 

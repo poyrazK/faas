@@ -7,8 +7,8 @@ lines such as `/app/dist/index.js:1:495`. Source maps let
 location.
 
 Source maps work with the `failure-site-v1` and `cause-chain-v1` grouping
-strategies. With the default `legacy` strategy the reporter refuses source-map
-options at startup. See [Control how errors group](issues-grouping.md).
+strategies, so they work with the Node reporter's default. With `legacy` the
+reporter refuses source-map options at startup. See [Control how errors group](issues-grouping.md).
 
 ## Pick where the mapping happens
 

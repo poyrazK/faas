@@ -44,7 +44,7 @@ func TestAITaskCanaries(t *testing.T) {
 	t.Parallel()
 	j := &aiTaskRolloutsJourney{tg: tg, tasks: map[string]string{}}
 	// Apps are made here, not in a step: a step's cleanups run when it ends.
-	j.stack = &aiStack{tg: tg, key: tg.scopedKey(t, "canary"), app: tg.app(t, "ai-canary")}
+	j.stack = newAIStackWithApp(t, tg, "canary", "ai-canary")
 	j.prompt = tg.slug("canary")
 	t.Cleanup(func() { j.cleanup(t) })
 	s := newStory(t)
