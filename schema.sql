@@ -79046,6 +79046,49 @@ CREATE TABLE public.sandbox_volumes (
 
 
 --
+-- Name: sandbox_warm_snapshots; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_warm_snapshots (
+    node_id uuid NOT NULL,
+    capture_id text NOT NULL,
+    account_id uuid,
+    base_key text NOT NULL,
+    drive_id text NOT NULL,
+    drive_key text NOT NULL,
+    vcpu integer NOT NULL,
+    ram_mb integer NOT NULL,
+    cpu_millicores integer NOT NULL,
+    network text NOT NULL,
+    browser boolean NOT NULL,
+    storage_key text NOT NULL,
+    vmstate_storage_key text NOT NULL,
+    fc_version text NOT NULL,
+    mem_bytes bigint NOT NULL,
+    captured_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_warm_snapshots_base_key_check CHECK ((base_key <> ''::text)),
+    CONSTRAINT sandbox_warm_snapshots_capture_id_check CHECK ((capture_id ~ '^[0-9a-f]{32}$'::text)),
+    CONSTRAINT sandbox_warm_snapshots_cpu_millicores_check CHECK ((cpu_millicores > 0)),
+    CONSTRAINT sandbox_warm_snapshots_drive_id_check CHECK ((drive_id <> ''::text)),
+    CONSTRAINT sandbox_warm_snapshots_drive_key_check CHECK ((drive_key <> ''::text)),
+    CONSTRAINT sandbox_warm_snapshots_fc_version_check CHECK ((fc_version <> ''::text)),
+    CONSTRAINT sandbox_warm_snapshots_mem_bytes_check CHECK ((mem_bytes > 0)),
+    CONSTRAINT sandbox_warm_snapshots_network_check CHECK ((network = ANY (ARRAY['none'::text, 'registries'::text, 'web'::text]))),
+    CONSTRAINT sandbox_warm_snapshots_ram_mb_check CHECK ((ram_mb > 0)),
+    CONSTRAINT sandbox_warm_snapshots_storage_key_check CHECK ((storage_key <> ''::text)),
+    CONSTRAINT sandbox_warm_snapshots_vcpu_check CHECK ((vcpu > 0)),
+    CONSTRAINT sandbox_warm_snapshots_vmstate_storage_key_check CHECK ((vmstate_storage_key <> ''::text))
+);
+
+
+--
+-- Name: TABLE sandbox_warm_snapshots; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_warm_snapshots IS 'ADR-20261128180407 amendment 3 warm sandbox snapshot slots, written by schedd and checked with the node before use.';
+
+
+--
 -- Name: sandbox_workflow_stages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -100202,6 +100245,14 @@ ALTER TABLE ONLY public.sandbox_volumes
 
 
 --
+-- Name: sandbox_warm_snapshots sandbox_warm_snapshots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_warm_snapshots
+    ADD CONSTRAINT sandbox_warm_snapshots_pkey PRIMARY KEY (node_id, capture_id);
+
+
+--
 -- Name: sandbox_workflow_stages sandbox_workflow_stages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -116150,6 +116201,13 @@ CREATE UNIQUE INDEX sandbox_tools_name ON public.sandbox_tools USING btree (acco
 --
 
 CREATE INDEX sandbox_volume_backups_session ON public.sandbox_volume_backups USING btree (session_id, created_at) WHERE (state <> 'deleted'::text);
+
+
+--
+-- Name: sandbox_warm_snapshots_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_warm_snapshots_account_idx ON public.sandbox_warm_snapshots USING btree (account_id) WHERE (account_id IS NOT NULL);
 
 
 --
@@ -147680,6 +147738,22 @@ ALTER TABLE ONLY public.sandbox_volumes
 
 ALTER TABLE ONLY public.sandbox_volumes
     ADD CONSTRAINT sandbox_volumes_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_warm_snapshots sandbox_warm_snapshots_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_warm_snapshots
+    ADD CONSTRAINT sandbox_warm_snapshots_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_warm_snapshots sandbox_warm_snapshots_node_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_warm_snapshots
+    ADD CONSTRAINT sandbox_warm_snapshots_node_id_fkey FOREIGN KEY (node_id) REFERENCES public.compute_nodes(id) ON DELETE CASCADE;
 
 
 --
