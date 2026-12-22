@@ -1663,3 +1663,29 @@ CREATE TABLE sandbox_warm_snapshots (
  last_used_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX sandbox_warm_snapshots_live_slot ON sandbox_warm_snapshots (slot_id) WHERE state IN ('capturing', 'ready');
+
+CREATE TABLE agent_run_ai_spend (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ spent_millicents bigint NOT NULL DEFAULT 0,
+ calls bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_run_timelines (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ last_seq bigint NOT NULL DEFAULT 0,
+ dropped bigint NOT NULL DEFAULT 0,
+ finished_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_run_events (
+ run_id uuid NOT NULL,
+ seq bigint NOT NULL,
+ type text NOT NULL,
+ data jsonb NOT NULL DEFAULT '{}',
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY (run_id, seq)
+);
+CREATE FUNCTION append_agent_run_event(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint)
+RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$;

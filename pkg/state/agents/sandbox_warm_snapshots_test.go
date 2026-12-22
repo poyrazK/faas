@@ -16,7 +16,7 @@ import (
 func TestSandboxWarmSnapshots(t *testing.T) {
 	pool, s := agentdFixture(t)
 	ctx := context.Background()
-	raw, err := migrations.FS.ReadFile("20261222163109851_sandbox_warm_snapshots.sql")
+	raw, err := migrations.FS.ReadFile("20261222214647534_sandbox_warm_snapshots.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

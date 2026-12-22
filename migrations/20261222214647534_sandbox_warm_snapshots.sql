@@ -1,4 +1,4 @@
--- filename: 20261222163109851_sandbox_warm_snapshots.sql
+-- filename: 20261222214647534_sandbox_warm_snapshots.sql
 -- migration-compat: expand
 -- ADR-20261128180407 amendment 3: the warm sandbox snapshots schedd holds, so
 -- a schedd that restarts keeps those its nodes can still restore. A row is

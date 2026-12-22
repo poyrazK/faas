@@ -169,12 +169,16 @@ func cmdSandboxBrowserScreenshot(args []string) int {
 	var snap struct {
 		Clipped  bool `json:"screenshot_clipped"`
 		TooLarge bool `json:"screenshot_too_large"`
+		Withheld bool `json:"screenshot_withheld"`
 	}
 	_ = json.Unmarshal(res.Result, &snap)
 	if res.ScreenshotURL == "" {
 		why := "the page could not be captured"
 		if snap.TooLarge {
 			why = fmt.Sprintf("the page's image is over %d MiB; take the viewport instead", api.SandboxScreenshotMaxBytes>>20)
+		}
+		if snap.Withheld {
+			why = "card details on the page could not be covered; try again once the page has settled"
 		}
 		return printErr("Could not take the screenshot", errors.New(why))
 	}
