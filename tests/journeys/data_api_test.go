@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +71,7 @@ func TestDataAPI(t *testing.T) {
 	s.step("create_single_app_api", j.createAPI)
 	s.check("health_reports_ready", j.health)
 	s.check("anonymous_read_of_public_relation", j.anonymousRead)
+	s.check("engine_batching_in_use", j.engineBatching)
 	s.check("other_relations_need_a_token", j.tokenRequired)
 	s.check("exact_numeric_types", j.exactTypes)
 	s.check("app_delete_refused_while_bound", j.appDeleteRefused)
@@ -153,6 +155,22 @@ func (j *dataAPIJourney) anonymousRead(t *testing.T) {
 	if !strings.Contains(string(r.body), `"id":"run"`) {
 		t.Fatalf("the public relation does not return the migrated row: %s", r)
 	}
+}
+
+// engineBatching checks that a deployed API sends its transactions to the
+// managed database through the batching proxy (ADR-20261220183129), and that
+// the database refuses none of the read commits it does not wait for. Counts
+// start over with each instance, so a read precedes every look at them.
+func (j *dataAPIJourney) engineBatching(t *testing.T) {
+	url := j.tg.appURL(j.app) + "/rest/v1/journey_notes?select=id"
+	eventually(t, "Data API "+j.app+" batching", 2*time.Minute, 5*time.Second, func() (bool, string) {
+		if r := get(url); r.status != http.StatusOK {
+			return false, r.String()
+		}
+		batching := field(object(t, j.tg.run(t, time.Minute, "data-api", "health", j.app).stdout), "readiness.engine_batching")
+		transactions, _ := strconv.Atoi(str(batching, "transactions"))
+		return str(batching, "state") == "on" && transactions > 0 && str(batching, "background_end_errors") == "0", compact(batching)
+	})
 }
 
 // Exact numeric generation keeps the serving schema fingerprint while using
