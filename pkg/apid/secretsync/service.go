@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/apid/secretgroups"
 	core "github.com/onebox-faas/faas/pkg/secretsync"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -61,7 +62,13 @@ func (s Service) Create(w http.ResponseWriter, r *http.Request, acct state.Accou
 		return
 	}
 	out := s.runNow(r, created, opts)
-	s.writeSync(w, r, http.StatusCreated, created.AccountID, created.ID, out.Plan)
+	// A Doppler sync gets its webhook at once; the secret is shown only now.
+	// A failure here leaves the schedule running: rotate the webhook later.
+	var webhook *api.SecretSyncWebhook
+	if created.Provider == state.SecretSyncProviderDoppler {
+		webhook, _ = s.issueWebhook(r, created)
+	}
+	s.writeSyncWith(w, r, http.StatusCreated, created.AccountID, created.ID, out.Plan, webhook)
 }
 
 // newSync resolves the target and builds the unsaved sync. A nil sync with
@@ -77,12 +84,20 @@ func (s Service) newSync(w http.ResponseWriter, r *http.Request, acct state.Acco
 			return nil, nil
 		}
 		sync.Provider, sync.SourceRef, sync.KeyPrefix, sync.OnlyKeys = provider, req.Source, req.Prefix, only
-		sync.RestartOnChange, sync.IntervalSeconds, sync.CreatedBy = req.RestartOnChange, api.SecretSyncIntervalDefaultSeconds, acct.ID
+		sync.RestartOnChange, sync.IntervalSeconds, sync.CreatedBy = req.RestartOnChange, api.SecretSyncIntervalDefaultSeconds, secretgroups.ActorID(r, acct)
 		return &sync, nil
 	}
 	app, ok := s.Host.LoadApp(w, r, acct, req.Target.App)
 	if !ok {
 		return nil, nil
+	}
+	owner := app.AccountID
+	if r.PathValue("organization") != "" {
+		// Behind the organization routes acct is the organization's
+		// resource account: the sync lives there, where members find it.
+		owner = acct.ID
+	} else if prob := s.orgOwnedApp(r, acct, app); prob != nil {
+		return nil, prob
 	}
 	scope, prob := s.Host.AppScope(r.Context(), app, req.Target.Scope)
 	if prob == nil {
@@ -91,9 +106,32 @@ func (s Service) newSync(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if prob != nil {
 		return nil, prob
 	}
-	return &state.SecretSync{AccountID: app.AccountID, Provider: provider, SourceRef: req.Source,
+	return &state.SecretSync{AccountID: owner, Provider: provider, SourceRef: req.Source,
 		TargetKind: state.SecretSyncTargetApp, AppID: app.ID, Scope: scope, KeyPrefix: req.Prefix, OnlyKeys: only,
-		RestartOnChange: req.RestartOnChange, IntervalSeconds: api.SecretSyncIntervalDefaultSeconds, CreatedBy: acct.ID}, nil
+		RestartOnChange: req.RestartOnChange, IntervalSeconds: api.SecretSyncIntervalDefaultSeconds, CreatedBy: secretgroups.ActorID(r, acct)}, nil
+}
+
+// orgOwnedApp refuses a personal-route sync of an app an organization owns
+// through resource ownership: it belongs on the organization's routes, where
+// its members can see and run it. An organization that hasn't adopted
+// resource ownership keeps the member-owned (legacy) behavior.
+func (s Service) orgOwnedApp(r *http.Request, acct state.Account, app state.App) *api.Problem {
+	if app.AccountID == acct.ID || app.OrgID == "" {
+		return nil
+	}
+	org, err := s.Host.Store().OrgByID(r.Context(), app.OrgID)
+	if errors.Is(err, state.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return api.NewProblem(http.StatusServiceUnavailable, api.CodeCapacity, "Organization lookup failed",
+			"could not check the app's organization; try again")
+	}
+	if org.Personal || !org.ResourceOwnershipEnabled {
+		return nil
+	}
+	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization app",
+		"this app belongs to the organization "+org.Slug+"; create the sync with gregale env sync create --org "+org.Slug)
 }
 
 // save seals the token and inserts the sync under the owner's plan limit.
@@ -204,7 +242,7 @@ func (s Service) SetToken(w http.ResponseWriter, r *http.Request, acct state.Acc
 		api.WriteProblem(w, api.ErrCapacity("could not save the provider token"))
 		return
 	}
-	s.Host.Audit(r.Context(), "secret.sync.token_set", &acct.ID, map[string]any{"sync_id": sync.ID})
+	s.Host.Audit(r.Context(), "secret.sync.token_set", &acct.ID, map[string]any{"sync_id": sync.ID, "actor_account_id": secretgroups.ActorID(r, acct)})
 	s.writeSync(w, r, http.StatusOK, acct.ID, sync.ID, nil)
 }
 
@@ -233,7 +271,7 @@ func (s Service) Detach(w http.ResponseWriter, r *http.Request, acct state.Accou
 		api.WriteProblem(w, api.ErrCapacity("could not detach the key"))
 		return
 	}
-	s.Host.Audit(r.Context(), "secret.sync.detached", &acct.ID, map[string]any{"sync_id": sync.ID, "key": req.Key})
+	s.Host.Audit(r.Context(), "secret.sync.detached", &acct.ID, map[string]any{"sync_id": sync.ID, "key": req.Key, "actor_account_id": secretgroups.ActorID(r, acct)})
 	s.writeSync(w, r, http.StatusOK, acct.ID, sync.ID, nil)
 }
 
@@ -244,7 +282,7 @@ func (s Service) Delete(w http.ResponseWriter, r *http.Request, acct state.Accou
 		writeLoadError(w, err)
 		return
 	}
-	s.Host.Audit(r.Context(), "secret.sync.deleted", &acct.ID, map[string]any{"sync_id": id})
+	s.Host.Audit(r.Context(), "secret.sync.deleted", &acct.ID, map[string]any{"sync_id": id, "actor_account_id": secretgroups.ActorID(r, acct)})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -258,13 +296,17 @@ func (s Service) load(w http.ResponseWriter, r *http.Request, acct state.Account
 }
 
 func (s Service) writeSync(w http.ResponseWriter, r *http.Request, status int, accountID, id string, plan *core.Plan) {
+	s.writeSyncWith(w, r, status, accountID, id, plan, nil)
+}
+
+func (s Service) writeSyncWith(w http.ResponseWriter, r *http.Request, status int, accountID, id string, plan *core.Plan, webhook *api.SecretSyncWebhook) {
 	sync, err := s.Host.Store().GetSecretSync(r.Context(), accountID, id)
 	if err != nil {
 		writeLoadError(w, err)
 		return
 	}
 	view := s.view(r, sync)
-	httpkit.WriteJSON(w, status, api.SecretSyncResponse{Sync: &view, Plan: planView(plan)})
+	httpkit.WriteJSON(w, status, api.SecretSyncResponse{Sync: &view, Plan: planView(plan), Webhook: webhook})
 }
 
 func (s Service) writePreview(w http.ResponseWriter, out Outcome, dryRun bool) {
@@ -285,7 +327,7 @@ func (s Service) view(r *http.Request, sync state.SecretSync) api.SecretSync {
 		Only: nonNil(sync.OnlyKeys), RestartOnChange: sync.RestartOnChange, IntervalSeconds: int(s.Host.Interval().Seconds()),
 		Status: sync.Status, LastErrorCode: sync.LastErrorCode, LastChangedKeys: nonNil(sync.LastChangedKeys),
 		LastRunAt: timePtr(sync.LastRunAt), LastSuccessAt: timePtr(sync.LastSuccessAt), FailingSince: timePtr(sync.FailingSince),
-		NextRunAt: sync.NextRunAt, CreatedAt: sync.CreatedAt, Keys: []string{},
+		NextRunAt: sync.NextRunAt, CreatedAt: sync.CreatedAt, Keys: []string{}, WebhookConfigured: len(sync.WebhookSecretSealed) > 0,
 		Target: api.SecretSyncTarget{Kind: sync.TargetKind, Scope: sync.Scope}}
 	if sync.TargetKind != state.SecretSyncTargetApp {
 		v.Target = s.Host.SharedLabel(r.Context(), sync)
@@ -306,9 +348,14 @@ func checkToken(provider, token string) *api.Problem {
 		return api.NewProblem(http.StatusBadRequest, api.CodeSecretSyncTokenRefused, "Provider token required",
 			"send the provider token in token (the CLI reads it from stdin)")
 	}
-	if provider == state.SecretSyncProviderDoppler {
+	switch provider {
+	case state.SecretSyncProviderDoppler:
 		if err := core.ValidateDopplerToken(token); err != nil {
 			return api.NewProblem(http.StatusBadRequest, api.CodeSecretSyncTokenRefused, "Doppler service token required", err.Error())
+		}
+	case state.SecretSyncProviderOnePasswd:
+		if err := core.ValidateOnePasswordToken(token); err != nil {
+			return api.NewProblem(http.StatusBadRequest, api.CodeSecretSyncTokenRefused, "1Password service account token required", err.Error())
 		}
 	}
 	return nil
@@ -316,8 +363,8 @@ func checkToken(provider, token string) *api.Problem {
 
 func unreadable(code string) *api.Problem {
 	detail := map[string]string{
-		core.CodeProviderAuthFailed:  "the provider refused the token; check it is a service token for this config",
-		core.CodeProviderNotFound:    "the provider has no such config for this token",
+		core.CodeProviderAuthFailed:  "the provider refused the token; check it is a service token (Doppler) or service account token (1Password) that reads this source",
+		core.CodeProviderNotFound:    "the token sees no such Doppler config, or 1Password vault or item",
 		core.CodeProviderRateLimited: "the provider is rate limiting reads; retry in a minute",
 		core.CodeProviderUnavailable: "the provider could not be reached; retry in a minute",
 		core.CodeSourceInvalid:       "the source answered with nothing Gregale can sync",
