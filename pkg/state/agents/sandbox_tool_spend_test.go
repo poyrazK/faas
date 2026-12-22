@@ -19,8 +19,17 @@ func TestSandboxToolSpendCapHoldsThenSettles(t *testing.T) {
 	ctx := t.Context()
 	store := agents.New(pool)
 	var checkpointID, toolID, versionID string
-	if err := pool.QueryRow(ctx, `INSERT INTO sandbox_checkpoints (account_id, name, source_session_id, state, kind, preset, ram_mb, network_mode, ready_at)
-		VALUES ($1, 'ready', gen_random_uuid(), 'ready', 'ephemeral', 'codex', 1024, 'none', now()) RETURNING id::text`, account).Scan(&checkpointID); err != nil {
+	newSession := func() string {
+		t.Helper()
+		var id string
+		if err := pool.QueryRow(ctx, `INSERT INTO sandbox_sessions (account_id, preset, ram_mb, idle_timeout_sec, expires_at)
+			VALUES ($1, 'codex', 1024, 60, now() + interval '1 hour') RETURNING id::text`, account).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO sandbox_checkpoints (account_id, name, source_session_id, kind, preset, ram_mb, network_mode)
+		VALUES ($1, 'ready', $2, 'ephemeral', 'codex', 1024, 'none') RETURNING id::text`, account, newSession()).Scan(&checkpointID); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `INSERT INTO sandbox_tools (account_id, name) VALUES ($1, 'analyze-report') RETURNING id::text`,
@@ -83,11 +92,7 @@ func TestSandboxToolSpendCapHoldsThenSettles(t *testing.T) {
 	if err != nil || c.ID != first.ID {
 		t.Fatalf("claim = %+v, %v", c, err)
 	}
-	var session string
-	if err := pool.QueryRow(ctx, `INSERT INTO sandbox_sessions (account_id, preset, ram_mb, idle_timeout_sec, expires_at)
-		VALUES ($1, 'codex', 1024, 60, now() + interval '1 hour') RETURNING id::text`, account).Scan(&session); err != nil {
-		t.Fatal(err)
-	}
+	session := newSession()
 	c.State, c.Run.SessionID = api.SandboxToolCallRunning, session
 	if err := store.SaveSandboxToolCall(ctx, c, 0, false); err != nil {
 		t.Fatal(err)
