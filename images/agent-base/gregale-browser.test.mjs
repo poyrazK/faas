@@ -1440,7 +1440,12 @@ function jpegSize(b) {
   return 'no frame';
 }
 
-test('phone screenshots are one pixel per CSS pixel and keep the device', { skip: !CHROME && 'no Chromium here', timeout: 60_000 }, async (t) => {
+for (const scale of [3, 1]) {
+  test(`phone screenshots at scale ${scale} are one pixel per CSS pixel and keep the device`, { skip: !CHROME && 'no Chromium here', timeout: 60_000 },
+    (t) => phoneScreenshots(t, scale));
+}
+
+async function phoneScreenshots(t, scale) {
   const profile = mkdtempSync(join(tmpdir(), 'gb-shot-'));
   const meta = '<meta name=viewport content="width=device-width,initial-scale=1">';
   const web = http.createServer((req, res) => {
@@ -1479,7 +1484,7 @@ test('phone screenshots are one pixel per CSS pixel and keep the device', { skip
     const gb = await import(${JSON.stringify(new URL('./gregale-browser.mjs', import.meta.url).href)});
     const shots = gb.deviceShots();
     gb.captureServer(gb.captureStore(), gb.captureSocket(), undefined, null, null, undefined, shots);
-    await gb.watchLocale(${port}, { viewport: { width: 393, height: 852, scale: 3, mobile: true } }, undefined, undefined, undefined, shots);`],
+    await gb.watchLocale(${port}, { viewport: { width: 393, height: 852, scale: ${scale}, mobile: true } }, undefined, undefined, undefined, shots);`],
   { stdio: ['ignore', 'ignore', 'inherit'] });
   const target = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'));
   const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -1487,7 +1492,6 @@ test('phone screenshots are one pixel per CSS pixel and keep the device', { skip
   t.after(() => ws.close());
   const cdp = capture.cdpSession(ws);
   const page = async () => (await cdp.send('Runtime.evaluate', { expression: '`${innerWidth}@${devicePixelRatio}`', returnByValue: true })).result.value;
-  await until(async () => (await page()).endsWith('@3'));
   const file = join(profile, 'shot.jpg');
   const shot = async (...flags) => {
     const args = actArgs(['snapshot', '--screenshot', '/workspace/.gregale-screenshot-11111111-2222-3333-4444-555555555555.jpg', ...flags]);
@@ -1497,16 +1501,21 @@ test('phone screenshots are one pixel per CSS pixel and keep the device', { skip
   };
   for (const [path, width, full] of [['/phone', 393, '393x3000'], ['/wide', 980, '980x3000']]) {
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${web.address().port}${path}` });
-    await until(async () => (await page()) === `${width}@3`);
+    await until(async () => (await page()) === `${width}@${scale}`);
     // Twice: a capture that dropped the device's metrics gives another size
     // the second time.
     for (const round of [1, 2]) {
       assert.equal(await shot(), '393x852', `${path} viewport ${round}`);
       assert.equal(await shot('--full-page'), full, `${path} full page ${round}`);
-      assert.equal(await page(), `${width}@3`, `${path} device after ${round}`);
+      assert.equal(await page(), `${width}@${scale}`, `${path} device after ${round}`);
     }
   }
-});
+  // With start gone an action still answers, with a screenshot.
+  const watcher = children[1];
+  watcher.child.kill('SIGKILL');
+  await watcher.exited;
+  assert.match(await shot('--full-page'), /^\d+x3000$/, 'full page without start');
+}
 
 // ADR-20261208072512 §2: page ranges Chromium refuses are refused first.
 test('pdf page ranges start at page 1 and never run backwards', () => {

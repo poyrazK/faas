@@ -464,14 +464,14 @@ export function deviceShots() {
 }
 
 // captureClip captures params, which hold a clip, of the tab: on its device
-// session when it has one, else on cdp, where the page is already at one
-// image pixel per CSS pixel and the clip is not scaled.
+// session when it has one, whatever its density, else on cdp, where the page
+// is already at one image pixel per CSS pixel and the clip is not scaled. A
+// start that does not answer leaves the capture to cdp too: the action has
+// run by now, and its result must not be lost to its screenshot.
 async function captureClip(cdp, tab, params) {
-  if (params.clip.scale !== 1) {
-    const { data } = await captureWrite('/device-screenshot', { tab, params });
-    if (data) {
-      return { data };
-    }
+  const { data } = await captureWrite('/device-screenshot', { tab, params }).catch(() => ({}));
+  if (data) {
+    return { data };
   }
   return cdp.send('Page.captureScreenshot', { ...params, clip: { ...params.clip, scale: 1 } });
 }
