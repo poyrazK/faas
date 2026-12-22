@@ -420,7 +420,7 @@ func TestLocalOCIArchiveChecksSkippedBaseLayersByDigest(t *testing.T) {
 
 func readManifestForTest(t *testing.T, archive string) oci.Manifest {
 	t.Helper()
-	f, err := os.Open(archive)
+	f, err := openLocalOCIArchive(archive)
 	if err != nil {
 		t.Fatal(err)
 	}
