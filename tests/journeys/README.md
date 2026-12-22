@@ -291,10 +291,10 @@ that safe on a shared production fleet:
 - **App slots.** Before the first app is created the suite reads the
   account's deployed-app limit and current count, and holds at most that
   many test apps at once (`--max-apps` caps it lower). A journey waits for a
-  slot instead of failing on `plan_limit_apps`. One slot is set
-  aside for the shared probe app, so journeys that hold their own app while
-  they ask for the probe never wait on each other. With a single slot those
-  journeys fail at once and say so.
+  slot instead of failing on `plan_limit_apps`. A journey
+  that already holds a slot may wait for another; when every slot is held by
+  a journey that is itself waiting, one of them fails and says so instead of
+  all of them hanging.
 - **Deploy slots.** At most four deploys run at once (`--max-deploys`). The
   probe app's sources are fixed, so after the first run every deploy is a
   build-cache hit that skips the builder VM; a cache-miss build reserves a

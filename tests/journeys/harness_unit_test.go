@@ -216,24 +216,6 @@ func TestHarnessAppSlotCount(t *testing.T) {
 	}
 }
 
-// The shared probe's slot is set aside, so journeys holding every slot of
-// their own can still start the probe.
-func TestHarnessSplitAppSlots(t *testing.T) {
-	tests := []struct {
-		slots, own int
-		shared     bool
-	}{
-		{13, 12, true},
-		{2, 1, true},
-		{1, 1, false}, // sharedProbe fails instead of waiting forever
-	}
-	for _, tc := range tests {
-		if own, shared := splitAppSlots(tc.slots); own != tc.own || shared != tc.shared {
-			t.Errorf("splitAppSlots(%d) = %d, %v; want %d, %v", tc.slots, own, shared, tc.own, tc.shared)
-		}
-	}
-}
-
 func TestHarnessPositiveEnv(t *testing.T) {
 	env := map[string]string{"A": "3", "B": "0", "C": "x"}
 	get := func(k string) string { return env[k] }
