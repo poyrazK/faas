@@ -18,6 +18,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -102,8 +103,10 @@ func ParseRef(s string) (Ref, error) {
 	if m[3] == "live" {
 		return Ref{Name: m[1]}, nil
 	}
-	var v int
-	fmt.Sscanf(m[3], "%d", &v)
+	v, err := strconv.Atoi(m[3])
+	if err != nil {
+		return Ref{}, problem("agent_context_invalid_manifest", ManifestPath, "requires entry %q must be name@N or name@live", s)
+	}
 	return Ref{Name: m[1], Version: v}, nil
 }
 
@@ -123,16 +126,15 @@ func ReadArchive(name string, r io.Reader) (Bundle, error) {
 		return Bundle{}, problem("agent_context_invalid_name", "", "package name %q must be a DNS label", name)
 	}
 	br := &limitedReader{r: r, left: api.AgentContextArchiveMaxBytes}
-	var src io.Reader = br
 	head := make([]byte, 2)
 	n, _ := io.ReadFull(br, head)
-	src = io.MultiReader(bytes.NewReader(head[:n]), br)
+	src := io.MultiReader(bytes.NewReader(head[:n]), br)
 	if n == 2 && head[0] == 0x1f && head[1] == 0x8b {
 		gz, err := gzip.NewReader(src)
 		if err != nil {
 			return Bundle{}, problem("agent_context_invalid_archive", "", "the archive is not valid gzip: %v", err)
 		}
-		defer gz.Close()
+		defer func() { _ = gz.Close() }()
 		src = gz
 	}
 	tr := tar.NewReader(src)

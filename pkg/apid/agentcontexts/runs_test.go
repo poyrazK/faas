@@ -94,7 +94,7 @@ func TestHandlerContextRuns(t *testing.T) {
 		if tc.body != "" {
 			body = strings.NewReader(tc.body)
 		}
-		var resp *http.Response
+		var resp *reply
 		var got string
 		if body != nil {
 			resp, got = do(t, tc.method, tc.url, body, nil)

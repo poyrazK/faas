@@ -243,7 +243,7 @@ func LockfileDigest(dir string, lockfiles []string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(h, "%s\x00%x\n", name, fh.Sum(nil))
+		_, _ = fmt.Fprintf(h, "%s\x00%x\n", name, fh.Sum(nil))
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -251,7 +251,7 @@ func LockfileDigest(dir string, lockfiles []string) (string, error) {
 func digest(parts ...string) string {
 	h := sha256.New()
 	for _, p := range parts {
-		fmt.Fprintf(h, "%d:%s\n", len(p), p)
+		_, _ = fmt.Fprintf(h, "%d:%s\n", len(p), p)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -370,7 +370,7 @@ func DepsBuildSource(dir, command, baseImage string, out io.Writer) error {
 			return err
 		}
 		if info.Mode().IsRegular() {
-			f, err := os.Open(p)
+			f, err := os.Open(p) //nolint:forbidigo // p walks the source tree builderd itself staged; symlinks are tar headers, never followed
 			if err != nil {
 				return err
 			}
@@ -416,16 +416,16 @@ func StageDeps(exportTar, tmpDir string, source Tree, dst string, maxBytes int64
 		err = cerr
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrBadOutput, err)
+		return fmt.Errorf("%w: %w", ErrBadOutput, err)
 	}
-	f, err := os.Open(imageTar)
+	f, err := os.Open(imageTar) //nolint:forbidigo // imageTar is the canonical archive this function just wrote in tmpDir
 	if err != nil {
 		return err
 	}
 	summary, err := ociarchive.Inspect(f)
 	_ = f.Close()
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrBadOutput, err)
+		return fmt.Errorf("%w: %w", ErrBadOutput, err)
 	}
 	if len(summary.LayerDescriptors) == 0 {
 		return fmt.Errorf("%w: the image has no layers", ErrBadOutput)
@@ -443,7 +443,7 @@ func StageDeps(exportTar, tmpDir string, source Tree, dst string, maxBytes int64
 }
 
 func stageLayer(imageTar, blob string, source Tree, dst string, b *budget) error {
-	f, err := os.Open(imageTar)
+	f, err := os.Open(imageTar) //nolint:forbidigo // imageTar is the canonical archive StageDeps wrote in tmpDir
 	if err != nil {
 		return err
 	}
@@ -455,7 +455,7 @@ func stageLayer(imageTar, blob string, source Tree, dst string, b *budget) error
 			return fmt.Errorf("%w: layer %s missing", ErrBadOutput, blob)
 		}
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrBadOutput, err)
+			return fmt.Errorf("%w: %w", ErrBadOutput, err)
 		}
 		if strings.TrimPrefix(hdr.Name, "./") == blob {
 			break
@@ -463,7 +463,7 @@ func stageLayer(imageTar, blob string, source Tree, dst string, b *budget) error
 	}
 	lr, err := rootfs.OpenCompressedLayer(outer)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrBadOutput, err)
+		return fmt.Errorf("%w: %w", ErrBadOutput, err)
 	}
 	defer func() { _ = lr.Close() }()
 	tr := tar.NewReader(lr)

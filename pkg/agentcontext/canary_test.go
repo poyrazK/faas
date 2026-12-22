@@ -2,6 +2,7 @@ package agentcontext
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -85,7 +86,7 @@ func TestReplaceInjected(t *testing.T) {
 	if _, err := ReplaceInjected(escaped, live, cand); err != nil {
 		t.Fatalf("HTML-escaped body: %v", err)
 	}
-	if _, err := ReplaceInjected(body, live, cand); err != ErrInjectedBlockNotFound {
+	if _, err := ReplaceInjected(body, live, cand); !errors.Is(err, ErrInjectedBlockNotFound) {
 		t.Fatalf("uninjected body: %v", err)
 	}
 }

@@ -2,6 +2,7 @@ package agentcontext
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -91,7 +92,7 @@ func TestInjectPlacement(t *testing.T) {
 		format Format
 		body   string
 	}{{FormatOpenAI, `{"prompt":"x"}`}, {FormatAnthropic, `not json`}, {FormatConverse, `{"system":"x"}`}, {FormatUnknown, `{}`}} {
-		if _, err := Inject(bad.format, []byte(bad.body), text); err != ErrInjectUnsupported {
+		if _, err := Inject(bad.format, []byte(bad.body), text); !errors.Is(err, ErrInjectUnsupported) {
 			t.Errorf("Inject(%v, %s) err = %v; want ErrInjectUnsupported", bad.format, bad.body, err)
 		}
 	}

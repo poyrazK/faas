@@ -133,13 +133,20 @@ func tgz(t *testing.T, files map[string]string) io.Reader {
 	return &buf
 }
 
-func do(t *testing.T, method, url string, body io.Reader, out any) (*http.Response, string) {
+// reply is the part of a response the tests read; the body is already
+// read and closed.
+type reply struct {
+	StatusCode int
+	Header     http.Header
+}
+
+func do(t *testing.T, method, url string, body io.Reader, out any) (*reply, string) {
 	t.Helper()
 	return doRun(t, method, url, "", body, out)
 }
 
 // doRun is do with an X-Gregale-Context-Run header when run is set.
-func doRun(t *testing.T, method, url, run string, body io.Reader, out any) (*http.Response, string) {
+func doRun(t *testing.T, method, url, run string, body io.Reader, out any) (*reply, string) {
 	t.Helper()
 	req, _ := http.NewRequest(method, url, body)
 	if run != "" {
@@ -156,7 +163,7 @@ func doRun(t *testing.T, method, url, run string, body io.Reader, out any) (*htt
 			t.Fatalf("%s %s: %v: %s", method, url, err, raw)
 		}
 	}
-	return resp, string(raw)
+	return &reply{StatusCode: resp.StatusCode, Header: resp.Header}, string(raw)
 }
 
 func TestHandlerLifecycle(t *testing.T) {
@@ -230,7 +237,12 @@ func TestHandlerLifecycle(t *testing.T) {
 	}
 	req, _ := http.NewRequest("GET", srv.URL+"/v1/agent-context-resolutions/"+res.ID+"/files/knowledge/go.md", nil)
 	req.Header.Set("If-None-Match", resp.Header.Get("ETag"))
-	if r2, _ := http.DefaultClient.Do(req); r2.StatusCode != http.StatusNotModified {
+	r2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r2.Body.Close()
+	if r2.StatusCode != http.StatusNotModified {
 		t.Fatalf("conditional read: %d", r2.StatusCode)
 	}
 	if resp, body := do(t, "GET", base+"/frontend/versions/1/files/nope.md", nil, nil); resp.StatusCode != 404 || !strings.Contains(body, "agent_context_not_found") {
