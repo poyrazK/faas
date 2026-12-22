@@ -1520,20 +1520,27 @@ async function phoneScreenshots(t, scale) {
 // ADR-20261128180713 §4, card details in pictures: values are drawn as solid
 // red blocks, so a covered one leaves only the dots' few red pixels; what
 // must stay visible is green.
-test('card details are covered in screenshots, PDFs and recordings', { skip: !CHROME && 'no Chromium here', timeout: 90_000 }, async (t) => {
+test('card details are covered in screenshots, PDFs and recordings', { skip: !CHROME && 'no Chromium here', timeout: 120_000 }, async (t) => {
   const { PAYMENT_FRAME_SITES } = capture;
   PAYMENT_FRAME_SITES.push('*.pay.test');
   const dir = mkdtempSync(join(tmpdir(), 'gb-cards-'));
   const css = '<style>body{margin:0;font:40px monospace}input,select,textarea,div{display:block;font:40px monospace;color:#f00;border:0;width:380px}' +
     '::placeholder{color:#0a0}.ok{color:#0a0}</style>';
   const pages = {
-    '/frame': `${css}<input id=n placeholder="████████"><input id=e name=postal><div id=h></div><script>
-      h.attachShadow({ mode: 'open' }).innerHTML = '<input id=c style="font:40px monospace;color:red;border:0">';</script>`,
+    '/frame': `${css}<input id=n placeholder="████████"><input id=e name=postal><div id=h></div><div id=k></div><script>
+      const field = '<input style="font:40px monospace;color:red;border:0">';
+      h.attachShadow({ mode: 'open' }).innerHTML = field;
+      const closed = k.attachShadow({ mode: 'closed' }); closed.innerHTML = field;
+      window.fill = () => { for (const f of [n, e, h.shadowRoot.firstChild, closed.firstChild]) f.value = '████████'; };</script>`,
     '/shop': `${css}<p class=ok>██████</p><iframe src="http://js.pay.test:PORT/frame" style="border:0;width:400px;height:300px"></iframe>`,
+    '/hidden': `${css}<p class=ok>██████</p><iframe id=f src="http://js.pay.test:PORT/frame" style="border:0;width:400px;height:300px"></iframe>`,
     '/below': `${css}<div style="height:2500px"></div><iframe src="http://js.pay.test:PORT/frame" style="border:0;width:400px;height:300px"></iframe>`,
     '/checkout': `${css}<input autocomplete=cc-number id=n><select name=expiryMonth id=m><option>██████</select><input id=mail class=ok value="██████">
-      <script>addEventListener('beforeprint', () => { window.printed = getComputedStyle(n).webkitTextSecurity; });</script>`,
-    '/stuck': `${css}<input autocomplete=cc-number id=n value="████████"><script>requestAnimationFrame = () => { throw new Error('no'); };</script>`,
+      <script>const again = () => { const v = n.value; n.outerHTML = '<input autocomplete=cc-number id=n>'; n.value = v; };
+      addEventListener('resize', again);
+      addEventListener('beforeprint', () => { again(); window.printed = getComputedStyle(n).webkitTextSecurity; });</script>`,
+    '/stuck': `${css}<input autocomplete=cc-number id=n value="████████" style="-webkit-text-security:none!important">`,
+    '/still': `${css}<input autocomplete=cc-number id=n value="████████">`,
     '/own': `${css}<input autocomplete=cc-number id=n value="████████">`,
   };
   const web = http.createServer((req, res) => {
@@ -1600,7 +1607,7 @@ test('card details are covered in screenshots, PDFs and recordings', { skip: !CH
   const fill = async (frame = true) => {
     const f = frame ? await until(async () => (await list()).find((x) => x.type === 'iframe' && x.url.endsWith('/frame')), 'the frame') : null;
     const in_ = f ? await open(f.webSocketDebuggerUrl) : cdp;
-    await in_.send('Runtime.evaluate', { expression: frame ? "n.value = e.value = h.shadowRoot.getElementById('c').value = '████████'" : "n.value = '████████'" });
+    await in_.send('Runtime.evaluate', { expression: frame ? 'fill()' : "n.value = '████████'" });
     return in_;
   };
   const big = 10_000; // red pixels of uncovered values; dots leave under small
@@ -1618,12 +1625,28 @@ test('card details are covered in screenshots, PDFs and recordings', { skip: !CH
   assert.ok((await raw()).red > big, 'the values show again after');
   c = await counts(Buffer.from(await capture.mcpCoveredCall(port, async () => (await cdp.send('Page.captureScreenshot', { format: 'jpeg' })).data), 'base64'));
   covered(c, 'Playwright MCP');
+  // A tab an alert blocks is in no picture, and stops none.
+  const other = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
+  const blocked = await open(other.webSocketDebuggerUrl);
+  await blocked.send('Page.enable');
+  blocked.send('Runtime.evaluate', { expression: "alert('hi')" }).catch(() => {});
+  await cdp.send('Page.bringToFront');
+  c = await counts(Buffer.from(await capture.mcpCoveredCall(port, async () => (await cdp.send('Page.captureScreenshot', { format: 'jpeg' })).data), 'base64'));
+  covered(c, 'with a blocked tab');
+  await blocked.send('Page.handleJavaScriptDialog', { accept: true });
+  await fetch(`http://127.0.0.1:${port}/json/close/${other.id}`);
 
   // One below the fold, in a full-page capture.
   await goto('shop.test', '/below');
   await fill();
   await act('--full-page');
   covered(await counts(readFileSync(file)), 'below the fold');
+  // Typed into while in view, then scrolled away.
+  await cdp.send('Runtime.evaluate', { expression: 'scrollTo(0, 9999)' });
+  await until(async () => (await raw()).red > big, 'it is in view');
+  await cdp.send('Runtime.evaluate', { expression: 'scrollTo(0, 0)' });
+  await act('--full-page');
+  covered(await counts(readFileSync(file)), 'scrolled away');
 
   // A hosted checkout: only card fields are.
   await goto('checkout.pay.test', '/checkout');
@@ -1633,10 +1656,12 @@ test('card details are covered in screenshots, PDFs and recordings', { skip: !CH
   c = await counts(readFileSync(file));
   covered(c, 'hosted checkout');
   assert.equal(c.green, before.green, 'the email stays');
+  await act('--full-page');
+  covered(await counts(readFileSync(file)), 'hosted checkout, full page');
   mkdirSync(join(dir, 'out'));
   await capture.printPDF(port, { path: join(dir, 'out', 'p.pdf'), params: { transferMode: 'ReturnAsStream' } }, null);
   assert.equal((await cdp.send('Runtime.evaluate', { expression: 'printed', returnByValue: true })).result.value, 'disc', 'printed with dots');
-  assert.equal((await cdp.send('Runtime.evaluate', { expression: 'document.querySelectorAll("[data-gregale-card],[style]").length', returnByValue: true })).result.value, 0,
+  assert.equal((await cdp.send('Runtime.evaluate', { expression: 'document.querySelectorAll("[data-gregale-plain]").length + document.adoptedStyleSheets.length', returnByValue: true })).result.value, 0,
     'nothing is left on the page');
 
   // No picture when they cannot be covered.
@@ -1657,7 +1682,7 @@ test('card details are covered in screenshots, PDFs and recordings', { skip: !CH
   await goto('shop.test', '/shop');
   const area = join(dir, 'rec');
   mkdirSync(area);
-  writeFileSync(join(area, 'config.json'), JSON.stringify({ started_at: Date.now(), max_bytes: 50 << 20, fps: 10, segment_ms: 600_000 }));
+  writeFileSync(join(area, 'config.json'), JSON.stringify({ started_at: Date.now(), max_bytes: 50 << 20, fps: 2, segment_ms: 600_000 }));
   const frames = () => (existsSync(join(area, 'current')) ? readdirSync(join(area, 'current')) : []);
   capture.recordLoop(area, port);
   await until(() => frames().length > 0, 'a first frame');
@@ -1668,18 +1693,111 @@ test('card details are covered in screenshots, PDFs and recordings', { skip: !CH
   rmSync(control);
   await until(() => frames().length > n, 'a frame after the hand-back');
   // A change sooner than fps allows after the last frame is not kept.
-  await new Promise((r) => setTimeout(r, 500));
+  await new Promise((r) => setTimeout(r, 1000));
   const m = frames().length;
   await cdp.send('Runtime.evaluate', { expression: "document.body.append('more')" });
   await until(() => frames().length > m, 'another frame');
-  for (const f of frames()) {
-    covered(await counts(readFileSync(join(area, 'current', f))), `recording frame ${f}`);
-  }
+  const allCovered = async (what) => {
+    for (const f of frames()) {
+      covered(await counts(readFileSync(join(area, 'current', f))), `${what}, frame ${f}`);
+    }
+  };
+  await allCovered('hand-back');
   // An agent's screenshot leaves the recording's dots on.
   await act();
   covered(await raw(), 'after a screenshot while recording');
   writeFileSync(control, JSON.stringify({ holder: 'person', pid: process.pid }));
   await until(async () => (await raw()).red > big, 'the next person sees it');
+
+  // A frame hidden at the hand-back and shown later.
+  await goto('shop.test', '/hidden');
+  const inner = await fill();
+  const show = (v) => cdp.send('Runtime.evaluate', { expression: `f.style.display = '${v}'` });
+  await show('none');
+  rmSync(control);
+  await new Promise((r) => setTimeout(r, 1500));
+  let k = frames().length;
+  await show('block');
+  await until(() => frames().length > k, 'a frame with it shown');
+  await new Promise((r) => setTimeout(r, 1000));
+  // Chromium shows a frame's last drawing first. The recorder covers the
+  // hidden frame, waits a second for it to draw and starts the screencast
+  // again: show it around then.
+  for (let i = 0; i < 6; i++) {
+    writeFileSync(control, JSON.stringify({ holder: 'person', pid: process.pid }));
+    await until(async () => (await raw()).red > big, 'the person sees it again');
+    await show('none');
+    rmSync(control);
+    await until(async () => (await inner.send('Runtime.evaluate', { expression: 'document.adoptedStyleSheets.length', returnByValue: true })).result.value > 0,
+      'the hidden frame is covered');
+    await new Promise((r) => setTimeout(r, 930 + i * 15));
+    await show('block');
+    await new Promise((r) => setTimeout(r, 700));
+  }
+  await allCovered('shown later');
+
+  // A checkout that loads filled in and then never changes is recorded.
+  k = frames().length;
+  await goto('checkout.pay.test', '/still');
+  await until(() => frames().length > k, 'a frame of the still page');
+  await new Promise((r) => setTimeout(r, 1000));
+  await allCovered('loads filled in');
+  const last = await counts(readFileSync(join(area, 'current', frames().sort().at(-1))));
+  assert.ok(last.red > 0 && last.green === 0, 'the last frame is the still page');
+});
+
+// The first frame after the dots went on may be the only one a still page
+// sends, however soon it comes.
+test('a recorder keeps a fresh frame sooner than fps allows', () => {
+  const area = mkdtempSync(join(tmpdir(), 'gb-fresh-'));
+  writeFileSync(join(area, 'config.json'), JSON.stringify({ started_at: 1000, max_bytes: 1 << 20, fps: 2, segment_ms: 60_000 }));
+  let now = 2000;
+  const rec = new capture.Recorder(area, { now: () => now, humanControl: () => false });
+  const frame = (text, opts) => rec.frame(Buffer.from(text).toString('base64'), opts);
+  assert.equal(frame('a'), true);
+  now += 100;
+  assert.equal(frame('b'), false);
+  assert.equal(frame('c', { fresh: true }), true);
+});
+
+// ADR-20261128180713 §4: a screenshot's dots are its own, so an earlier
+// one's timer never takes off a later one's; late covers are undone.
+test('card masks have owners and stop when they are done', async () => {
+  const calls = [];
+  let hold = null;
+  const fake = { send: async (method, params) => {
+    if (method === 'DOM.resolveNode') {
+      return { object: { objectId: 'o' + params.backendNodeId } };
+    }
+    calls.push([params.arguments[0].value, params.arguments[1].value, params.arguments.length]);
+    if (params.arguments[0].value === 'cover' && hold) {
+      await hold;
+    }
+    return { result: { value: true } };
+  } };
+  const frames = { payments: async () => [{ contextId: 1, all: true, closed: [7] }] };
+  const a = capture.cardMask(fake, frames);
+  const b = capture.cardMask(fake, frames);
+  assert.equal(await a.cover(), true);
+  assert.equal(await b.cover(), true);
+  assert.notEqual(calls[0][1], calls[1][1]);
+  assert.equal(calls[0][2], 4, 'closed shadow roots go to the script');
+  await a.uncover();
+  assert.deepEqual(calls.at(-1).slice(0, 2), ['uncover', calls[0][1]]);
+  // Out of time: the picture is withheld, and what ran is taken off.
+  hold = new Promise(() => {});
+  assert.equal(await b.cover(20), null);
+  assert.equal(await capture.captureCovered([b], async () => 'picture', Date.now() + 60), null);
+  assert.equal(calls.at(-1)[0], 'uncover');
+  // Uncovered during the capture: withheld after the last try.
+  let tries = 0;
+  const bad = { cover: async () => true, check: async () => false, uncover: async () => {} };
+  assert.equal(await capture.captureCovered([bad], async () => ++tries, Date.now() + 10_000), null);
+  assert.equal(tries, 3);
+  // A frame that cannot be read is no reason to cover nothing.
+  const broken = capture.cardMask(fake, { payments: async () => { throw new Error('gone'); } });
+  assert.equal(await broken.cover(1_000), false);
+  assert.equal(await broken.uncoverAll(), false);
 });
 
 // ADR-20261208072512 §2: page ranges Chromium refuses are refused first.
