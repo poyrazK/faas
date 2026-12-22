@@ -39,6 +39,12 @@ vmmd_sandbox_reclaim_watermark_percent: 0
 # after the thaw 78-153 ms, re-read 45-49 ms.
 vmmd_sandbox_freeze_drop_caches: true
 
+# vmmd_prepared_sandbox_networks (ADR-149 amendment 2026-12-21): registries-
+# and web-mode sandbox sessions claim prepared networks rendered for their
+# mode instead of building one inline. Off until measured; turning it on is
+# the owner's call.
+vmmd_prepared_sandbox_networks: false
+
 # vmmd_sandbox_cpu_slice (ADR-20261205174347 amendment 2): vmmd launches
 # sandbox session VMs in faas-tenant-sandbox.slice (cpu.weight 2 against 16
 # for each plan sub-slice, raised to 16 while a session starts), so a busy
