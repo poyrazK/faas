@@ -79839,8 +79839,9 @@ CREATE TABLE public.secret_open_audit (
     entries integer NOT NULL,
     opened_at timestamp with time zone DEFAULT now() NOT NULL,
     job_id uuid,
+    postgres_database_task_id uuid,
     CONSTRAINT secret_open_audit_entries_check CHECK ((entries >= 0)),
-    CONSTRAINT secret_open_audit_subject_check CHECK (((app_id IS NULL) <> (job_id IS NULL))),
+    CONSTRAINT secret_open_audit_one_subject_check CHECK ((num_nonnulls(app_id, job_id, postgres_database_task_id) = 1)),
     CONSTRAINT secret_open_audit_via_check CHECK ((via = ANY (ARRAY['owner'::text, 'grant'::text])))
 );
 
@@ -116535,6 +116536,13 @@ CREATE INDEX secret_open_audit_job_idx ON public.secret_open_audit USING btree (
 --
 
 CREATE INDEX secret_open_audit_node_idx ON public.secret_open_audit USING btree (node_id, opened_at);
+
+
+--
+-- Name: secret_open_audit_postgres_database_task_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX secret_open_audit_postgres_database_task_idx ON public.secret_open_audit USING btree (postgres_database_task_id, opened_at) WHERE (postgres_database_task_id IS NOT NULL);
 
 
 --

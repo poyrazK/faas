@@ -378,7 +378,7 @@ func (h *Handler) browserEndPost(grant CallbackToken, inv rapInvocation, end age
 	switch {
 	case end.ScreenshotBytes > 0:
 		result.ScreenshotURL = result.ResultURL + "/screenshot"
-	case end.Args.Screenshot && result.Error == "":
+	case end.Args.Screenshot && result.Error == "" && result.ScreenshotError == "":
 		result.ScreenshotError = fmt.Sprintf("the screenshot was not kept: the page could not be captured, or it was over %d bytes",
 			api.SandboxScreenshotMaxBytes)
 	}
