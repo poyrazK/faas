@@ -41,6 +41,7 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 			e.do(t, http.MethodGet, run, nil, nil),
 			e.do(t, http.MethodDelete, run, nil, nil),
 			e.do(t, http.MethodGet, run+"/outputs", nil, nil),
+			e.do(t, http.MethodGet, run+"/events", nil, nil),
 			e.do(t, http.MethodGet, run+"/outputs/files/report.md", nil, nil),
 			e.do(t, http.MethodPut, "/v1/agents/triage", nil, nil),
 			e.do(t, http.MethodPost, "/v1/sandboxes", nil, nil),

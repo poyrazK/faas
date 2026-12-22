@@ -801,6 +801,7 @@ func (r *fakeVMM) SnapDeadline() (time.Time, bool) {
 
 // SetColdBootHook runs h at the start of every CreateColdBoot.
 func (r *fakeVMM) SetColdBootHook(h func()) { r.coldBootHook = h }
+func (r *fakeVMM) SetSnapshotHook(h func()) { r.snapshotHook = h }
 func (r *fakeVMM) Snapshots() *int          { return &r.snapshots }
 func (r *fakeVMM) StatsHook() *func(context.Context, string) (*StatsSnapshot, error) {
 	return &r.statsHook
