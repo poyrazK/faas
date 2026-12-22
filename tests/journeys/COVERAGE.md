@@ -34,6 +34,23 @@ token acting as its key, narrowed to its run scopes, with its run named in
 activity, are unit-tested in `pkg/oidc`, `pkg/state` and
 `pkg/auth/middleware`), and `mcp connect --ci`, which needs `gh`.
 
+Agent run tools (internal `agents` capability, ADR-20261027090016) have
+`TestAgentRunTools` (full tier; skips while `agents` is hidden for the account
+or `gregale_browse` is switched off for agent runs). A run of the `codex`
+preset makes scripted tool calls, so no model is used:
+`allow_within_budget` (the allowed tool is the only one listed and reads the
+probe page; the call past `budgets.tool_calls` is refused),
+`denied_tool_refused`, `approve_then_deny` (each call waits with reason
+`policy`; the approved one runs, the denied one is refused, a decision is
+final), `taint_holds_next_call` (after reading a page, the next call to a
+`sensitive` tool waits with reason `taint`), `taint_mode_deny_refuses` (a run
+started with `input_untrusted` is refused, not asked) and
+`cancel_closes_approval`. Not covered: a model choosing the calls through a
+preset's own command; `gregale_browser`, `gregale_sandbox`, `gregale_desktop`,
+`web_fetch` and `web_search`; the `agent_run.approval_requested` webhook;
+approval expiry and deadline credit; a run on a GitHub issue; the presets'
+default policy.
+
 Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),
 `preflight` (capability and developer-slot checks; fails when the account has
