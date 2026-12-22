@@ -184,7 +184,7 @@ func TestSandboxToolSharing(t *testing.T) {
 		t.Fatalf("grants = %v %s", failed, text)
 	}
 	grant := map[string]any{"name": "analyze-report", "grantee": "b@example.com", "calls_per_day": 5}
-	if failed, text = call(grantSandboxToolTool, grant); !failed || !strings.Contains(text, api.CodeApprovalRequired) || !strings.Contains(text, waitForApprovalTool) {
+	if failed, text = call(grantSandboxToolTool, grant); !failed || !strings.Contains(text, api.CodeApprovalRequired) || !strings.Contains(text, `"action":"await_approval"`) {
 		t.Fatalf("grant without approval = %v %s", failed, text)
 	}
 	if f.grantTerms != "calls_per_day=5&grantee=b%40example.com" {
