@@ -1,4 +1,4 @@
--- filename: 20261221215025100_sandbox_browser_payment_frames.sql
+-- filename: 20261222073826100_sandbox_browser_payment_frames.sql
 -- migration-compat: expand
 
 -- +goose Up

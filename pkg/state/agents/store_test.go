@@ -207,7 +207,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261218142233: sandbox tools, their calls and grants; disk-only checkpoint boots.
 		"20261221232534100_sandbox_tools.sql",
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
-		"20261221215025100_sandbox_browser_payment_frames.sql"} {
+		"20261222073826100_sandbox_browser_payment_frames.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
