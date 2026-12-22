@@ -147,6 +147,17 @@ gregale product customers keys --app exports --tenant TENANT_UUID
 gregale product customers revoke-key --app exports --tenant TENANT_UUID --id KEY_UUID
 ```
 
+Each listed key carries `usage` for the current UTC month: `starts`,
+`succeeded`, `units` and `amount_millicents`, counted as the month's review
+counts them. `usage.period` names the month covered; the totals start again
+from zero each UTC month, and a closed month is on its statement. Every start
+counts in `starts`. Only a verified success that was not waived adds to
+`succeeded`, `units` and the amount, so a run that is still in progress,
+failed, was cancelled or was waived shows in `starts` alone. Your customers
+see the same totals when they list their own keys, but `amount_millicents` is
+left out for a member whose role lacks `billing:view`. Runs a signed-in
+member starts belong to no key.
+
 ## 4. Close the month
 
 Usage is provisional until the UTC month ends. Then review it and finalize

@@ -69,3 +69,16 @@ func productKeyOwnerID(id string) bool {
 func productCustomerKeyRevoker(by string) bool {
 	return by == api.ProductCustomerKeyRevokedByCustomer || by == api.ProductCustomerKeyRevokedByOwner
 }
+
+// productKeyUsage is a listed key's month: its totals, or zeros for a key
+// that started nothing.
+func productKeyUsage(totals map[string]api.ProductCustomerKeyUsage, id, period string) *api.ProductCustomerKeyUsage {
+	u, ok := totals[id]
+	if !ok {
+		u = api.ProductCustomerKeyUsage{Period: period}
+	}
+	if u.AmountMillicents == nil {
+		u.AmountMillicents = new(int64)
+	}
+	return &u
+}

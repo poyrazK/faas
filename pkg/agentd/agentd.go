@@ -42,6 +42,8 @@ type Store interface {
 	FinishRun(ctx context.Context, accountID, runID, token string, f agentstore.Finish) error
 	ExpireLeases(ctx context.Context) (int64, int64, error)
 	QueueStats(ctx context.Context) (int, time.Duration, error)
+	RecordOutput(ctx context.Context, accountID, runID, token string, n int64) error
+	PruneTimelines(ctx context.Context) (int64, error)
 }
 
 // Schedd opens RunAgent streams; scheddpb.ScheddClient implements it.
@@ -150,6 +152,7 @@ func (a *Agentd) WithMetrics(m *Metrics) *Agentd {
 // delivers when deliveries are on.
 func (a *Agentd) Run(ctx context.Context) error {
 	go a.sweep(ctx)
+	go a.prune(ctx)
 	if a.deliverer != nil {
 		go a.deliverer.Run(ctx)
 	}
@@ -298,6 +301,8 @@ type run struct {
 	creditMaxSec int
 	// runCtx ends when the run's stream does.
 	runCtx context.Context
+	// output is what the run wrote for its timeline; only receive uses it.
+	output outputNote
 }
 
 // drive takes one claimed run from starting to a terminal state, or back to
@@ -498,6 +503,7 @@ func (r *run) receive(ctx context.Context) {
 			}
 		case event.GetOutput() != nil:
 			r.tail.write(event.GetOutput().GetChunk())
+			r.noteOutput(ctx, len(event.GetOutput().GetChunk()))
 		case event.GetUsage() != nil:
 			r.usage(ctx, event.GetUsage())
 		case event.GetResult() != nil:
@@ -631,6 +637,7 @@ func (a *Agentd) finish(ctx context.Context, claim agentstore.Claim, f agentstor
 
 // finish ends the run and, once schedd had placed it, records how long it ran.
 func (r *run) finish(ctx context.Context, f agentstore.Finish) {
+	r.flushOutput(ctx)
 	r.mu.Lock()
 	placedAt := r.placedAt
 	r.mu.Unlock()

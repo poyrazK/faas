@@ -428,6 +428,9 @@ func TestBrowserEnd(t *testing.T) {
 		{"an open dialog", end("click", 2, code(0), `{"url":"https://a.example/","dialog_open":{"type":"confirm"},"challenge":null}`, ""),
 			`{"session_id":"sb","action":"click","seq":2,"url":"https://a.example/","notice":` +
 				strconv.Quote(agenttools.BrowserDialogNotice) + `,"dialog_open":{"type":"confirm"}}`},
+		{"a screenshot withheld for card details", end("snapshot", 2, code(0), `{"url":"https://a.example/","screenshot_withheld":true}`, ""),
+			`{"session_id":"sb","action":"snapshot","seq":2,"url":"https://a.example/","screenshot_error":` +
+				strconv.Quote(agenttools.BrowserScreenshotWithheld) + `}`},
 		{"the action failed", end("click", 2, code(2), "no element has ref 9\n", ""),
 			`{"session_id":"sb","action":"click","seq":2,"error":"no element has ref 9"}`},
 		{"it failed silently", end("click", 2, code(3), "", ""), `{"session_id":"sb","action":"click","seq":2,"error":"the action exited 3"}`},
