@@ -105,11 +105,66 @@ SDK) from their public registries.
   buildx.
 - **Templates.** Build one from a Dockerfile with
   `gregale sandbox template publish`, or start from your own OCI image.
+- **Jobs.** Run commands in a fresh sandbox that closes itself, and keep the
+  logs, files and outputs. See [Run a sandbox job](#run-a-sandbox-job).
 - **Usage and stats.** `gregale sandbox session usage|stats <id>` shows
   measured running time, what it would cost, and live CPU, memory, network
   and disk.
 - **Events.** Sessions publish `sandbox.ready`, `paused`, `resumed` and
   `ended` to account webhooks and the event bus.
+
+## Run a sandbox job
+
+A job starts a sandbox, runs your commands on your source and closes the
+sandbox. You do not need to stay connected: read the state, logs and saved
+files later by job ID.
+
+```sh
+gregale sandbox job run --source . --artifact test-results -- npm test
+gregale sandbox job run --repo acme/api --ref main --detach -- npm test
+gregale sandbox job list
+gregale sandbox job logs <id>
+gregale sandbox job cancel <id>
+```
+
+For more than one command, write a job file and run it with
+`gregale sandbox job run --file sandbox-job.json`. Add `--check` to validate it
+without starting anything:
+
+```json
+{
+  "version": 1,
+  "source": ".",
+  "timeout_seconds": 300,
+  "steps": [
+    {"name": "install", "command": ["npm", "ci", "--cache", ".npm"]},
+    {"name": "test", "command": ["npm", "test"]}
+  ],
+  "cache": [{"key": "npm-v1-${hashFiles(package-lock.json)}", "paths": [".npm"]}],
+  "artifacts": ["coverage"],
+  "output_file": "report.json",
+  "concurrency": {"group": "service-tests", "policy": "queue"}
+}
+```
+
+- **Steps.** Up to 16, in order, in one sandbox. Files carry over between
+  steps; the working directory and exported variables do not.
+- **Cache.** Later jobs with the same key start with the saved files.
+- **Results.** Save up to 4 directories as artifacts. A JSON `output_file` of
+  up to 16 KiB comes back as the job's `outputs`.
+- **Queue.** Jobs in one `queue` group run one at a time, in order. A waiting
+  job can be cancelled.
+- **Secrets.** `gregale sandbox job secret set PROJECT/ENVIRONMENT/KEY
+  --from-stdin` stores a credential that only sandbox jobs can use. Pass it with
+  `--secret ENV=PROJECT/ENVIRONMENT/KEY`. The key that starts the job needs the
+  `secrets:read` scope. Commands can print the value, so take care with logs.
+- **Templates.** `--template NAME` runs the job in one of your sandbox
+  templates.
+- **Pipelines.** A stored workflow can run saved job definitions as stages and
+  hand files and outputs from one to the next.
+
+A job counts as one of your running sessions, and the limits and prices below
+apply to it.
 
 ## Limits by plan
 
@@ -134,16 +189,14 @@ error that names the limit, the value it saw and a docs link.
 
 ## Billing during the beta
 
-Running time is measured but not billed yet. `gregale sandbox session usage
-<id>` shows what a session would cost (`billed: false`). Before billing starts,
-we email you the date at least 14 days ahead. Once it starts:
+`gregale sandbox session usage <id>` shows what a session used and cost.
 
 - Running time is compute: the session's memory (256 MB floor, plus 8 MB),
   billed per running second against your plan's included GB-hours, then at
-  $0.05 per GB-hour.
+  $0.05 per GB-hour. It counts toward your spend cap.
 - Paused and frozen time is free.
-- Paused-session storage beyond the free amount above costs $0.03 per
-  GiB-month.
+- Paused-session storage is measured but not billed yet. Once it is, storage
+  beyond the free amount above costs $0.03 per GiB-month.
 
 See [plans](plans.md#sandbox-running-time).
 
