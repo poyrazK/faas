@@ -89,10 +89,10 @@ func TestManagedProjectAppAdditionsFollowRuntimeKey(t *testing.T) {
 		}, http.StatusConflict, projectapps.CodeManaged},
 		{"create, repository-linked", linked, "create-linked", func() result {
 			return post("/v1/apps", api.CreateAppRequest{Slug: "create-linked", ProjectID: linked.ID})
-		}, http.StatusUnprocessableEntity, api.CodeValidation},
+		}, http.StatusConflict, projectapps.CodeManaged},
 		{"create, released", released, "create-released", func() result {
 			return post("/v1/apps", api.CreateAppRequest{Slug: "create-released", ProjectID: released.ID})
-		}, http.StatusUnprocessableEntity, api.CodeValidation},
+		}, http.StatusConflict, projectapps.CodeManaged},
 		{"deploy --adopt, released", released, "adopt-managed", func() result {
 			t.Helper()
 			scan := localImagesRequest(t, e, "/v1/projects/scan", source, map[string]string{"project_slug": released.Slug, "adopt": "true"})
