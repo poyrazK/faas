@@ -315,7 +315,6 @@ func TestContextImageBuildPublishesSourceAndDeps(t *testing.T) {
 // Package sources become the /context image: one at the image root, several
 // under their source names, each with a generated INDEX.md.
 func TestContextImageBuildPublishesPackages(t *testing.T) {
-	ctx := context.Background()
 	docs := api.AgentContextRevision{Source: "docs", Kind: api.AgentContextSourcePackage, Package: "docs", PackageVersion: 2}
 	style := api.AgentContextRevision{Source: "style", Kind: api.AgentContextSourcePackage, Package: "style", PackageVersion: 1}
 	build := func(revs ...api.AgentContextRevision) *contextBuildEnv {
@@ -323,7 +322,7 @@ func TestContextImageBuildPublishesPackages(t *testing.T) {
 		env.store.packages = map[string]map[string]string{"docs@2": {"guide/a.md": "A", "INDEX.md": "own"}, "style@1": {"tone.md": "T"}}
 		env.claim.Revisions = revs
 		env.store.claim = &env.claim
-		if _, err := env.b.ProcessNext(ctx); err != nil {
+		if _, err := env.b.ProcessNext(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		return env
@@ -340,7 +339,7 @@ func TestContextImageBuildPublishesPackages(t *testing.T) {
 	if !agentrunproto.ValidContextImageKey(pkg.StorageKey, one.claim.AccountID, agentrunproto.ContextImagePackages) || pkg.Bytes <= 0 || one.store.finished[1] != (agentcontexts.Image{}) {
 		t.Fatalf("images %+v", one.store.finished)
 	}
-	rc, err := one.backend.Get(ctx, pkg.StorageKey)
+	rc, err := one.backend.Get(t.Context(), pkg.StorageKey)
 	if err != nil {
 		t.Fatalf("package image not published: %v", err)
 	}

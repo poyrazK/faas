@@ -386,7 +386,7 @@ func TestAgentContextSuite(t *testing.T) {
 	}
 }
 
-// With --json the command prints the API's answer and nothing else.
+// With --json the list prints one JSON object per package and nothing else.
 func TestAgentContextListPrintsJSON(t *testing.T) {
 	srv := (&fakeAgentContextAPI{}).serve(t)
 	main.ResetJSONOut(t)
@@ -397,8 +397,8 @@ func TestAgentContextListPrintsJSON(t *testing.T) {
 	out, restore := main.CaptureStdout(t)
 	code := main.Run([]string{"agent", "context", "package", "list", "--json"})
 	restore()
-	var list api.AgentContextList
-	if err := json.Unmarshal([]byte(out.String()), &list); err != nil || code != 0 || len(list.Packages) != 1 || list.Packages[0].Name != "frontend" {
+	var pkg api.AgentContextPackage
+	if err := json.Unmarshal([]byte(out.String()), &pkg); err != nil || code != 0 || pkg.Name != "frontend" || pkg.LatestVersion != 2 {
 		t.Fatalf("list --json: code %d, err %v, out %q", code, err, out.String())
 	}
 }

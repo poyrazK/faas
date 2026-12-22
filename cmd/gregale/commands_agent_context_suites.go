@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	agentContextSuiteUsage    = "usage: gregale agent context package suite <run|list|show|cancel> <name> [args]"
-	agentContextSuiteRunUsage = "usage: gregale agent context package suite run <name> --file suite.yaml [--version N | --proposal ID] [--no-wait]"
+	agentContextSuiteUsage    = "usage: gregale agent package suite <run|list|show|cancel> <name> [args]"
+	agentContextSuiteRunUsage = "usage: gregale agent package suite run <name> --file suite.yaml [--version N | --proposal ID] [--no-wait]"
 	// agentContextSuiteFileMax bounds the suite file the CLI reads; the API
 	// bounds what the file may hold.
 	agentContextSuiteFileMax = 1 << 20
@@ -138,7 +138,7 @@ func cmdAgentContextSuiteRun(args []string) int {
 	deadline := time.Now().Add(agentContextSuiteWait)
 	for !*noWait && (s.State == api.AgentContextSuitePending || s.State == api.AgentContextSuiteRunning) {
 		if time.Now().After(deadline) {
-			return printErr("Suite still running", fmt.Errorf("check later with gregale agent context package suite show %s %s", name, s.ID))
+			return printErr("Suite still running", fmt.Errorf("check later with gregale agent package suite show %s %s", name, s.ID))
 		}
 		time.Sleep(5 * time.Second)
 		if s, err = client.GetAgentContextSuite(context.Background(), name, s.ID); err != nil {
@@ -186,7 +186,7 @@ func printAgentContextSuite(s api.AgentContextSuite) int {
 		_, _ = fmt.Fprintln(osStdout, line)
 	}
 	if s.Pass != nil && *s.Pass {
-		_, _ = fmt.Fprintf(osStdout, "  canary: gregale agent context package canary set %s --version %d --percent 10\n", s.Package, s.CandidateVersion)
+		_, _ = fmt.Fprintf(osStdout, "  canary: gregale agent package canary set %s --version %d --percent 10\n", s.Package, s.CandidateVersion)
 	}
 	return code
 }

@@ -85,7 +85,7 @@ func cmdAgentContextUnbind(args []string) int {
 
 func cmdAgentContextBindings(args []string) int {
 	if len(args) != 0 {
-		PrintUsage(os.Stderr, "usage: gregale agent context bindings", "agent-contexts")
+		PrintUsage(os.Stderr, "usage: gregale agent context binding list", "agent-contexts")
 		return 1
 	}
 	client, err := authedClient()

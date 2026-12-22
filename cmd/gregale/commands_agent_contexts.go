@@ -25,8 +25,8 @@ import (
 
 const (
 	agentContextsUsage       = "usage: gregale agent context <create|list|get|build|builds|versions|rm|package|runs|bind|unbind|bindings|needs> [args]"
-	agentContextPackageUsage = "usage: gregale agent context package <push|list|get|diff|resolve|render|read|search|promote|rollback|rm|propose|proposals|evaluate|evaluations|suite|canary> [args]"
-	agentContextPushUsage    = "usage: gregale agent context package push <dir> [--name NAME] [--note TEXT] [--live]"
+	agentContextPackageUsage = "usage: gregale agent package <push|list|get|diff|resolve|render|read|search|promote|rollback|rm|propose|proposals|evaluate|evaluations|suite|canary> [args]"
+	agentContextPushUsage    = "usage: gregale agent package push <dir> [--name NAME] [--note TEXT] [--live]"
 	agentContextVersionHelp  = "version number, or live (default)"
 )
 
@@ -244,7 +244,7 @@ func cmdAgentContextPush(args []string) int {
 	if !res.Created {
 		PrintOK(osStdout, "%s@%d is unchanged; nothing pushed", v.Package, v.Version)
 	} else {
-		state := "not live; promote it with gregale agent context package promote " + v.Package + " " + strconv.Itoa(v.Version)
+		state := "not live; promote it with gregale agent package promote " + v.Package + " " + strconv.Itoa(v.Version)
 		if v.Live {
 			state = "live"
 		}
@@ -258,7 +258,7 @@ func cmdAgentContextPush(args []string) int {
 
 func cmdAgentContextList(args []string) int {
 	if len(args) > 1 {
-		PrintUsage(os.Stderr, "usage: gregale agent context package list [<name>]", "agent-contexts")
+		PrintUsage(os.Stderr, "usage: gregale agent package list [<name>]", "agent-contexts")
 		return 1
 	}
 	client, err := authedClient()
@@ -295,7 +295,7 @@ func cmdAgentContextList(args []string) int {
 		return jsonOut(writeNDJSON(out.Packages))
 	}
 	if len(out.Packages) == 0 {
-		printEmptyResult("agent context packages", "", "gregale agent context package push ./context")
+		printEmptyResult("agent context packages", "", "gregale agent package push ./context")
 		return 0
 	}
 	for _, p := range out.Packages {
@@ -330,7 +330,7 @@ func agentContextTarget(name string, args []string, extra int, usage string) (st
 }
 
 func cmdAgentContextGet(args []string) int {
-	name, version, rest, ok := agentContextTarget("get", args, 0, "usage: gregale agent context package get <name> [--version N|live]")
+	name, version, rest, ok := agentContextTarget("get", args, 0, "usage: gregale agent package get <name> [--version N|live]")
 	if !ok || len(rest) != 0 {
 		return 1
 	}
@@ -368,7 +368,7 @@ func cmdAgentContextDiff(args []string) int {
 		return 1
 	}
 	if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 || *from == "" {
-		PrintUsage(os.Stderr, "usage: gregale agent context package diff <name> --from N [--to N|live]", "agent-contexts")
+		PrintUsage(os.Stderr, "usage: gregale agent package diff <name> --from N [--to N|live]", "agent-contexts")
 		return 1
 	}
 	f, err1 := parseAgentContextVersion(*from)
@@ -405,7 +405,7 @@ func cmdAgentContextDiff(args []string) int {
 }
 
 func cmdAgentContextResolve(args []string) int {
-	name, version, rest, ok := agentContextTarget("resolve", args, 0, "usage: gregale agent context package resolve <name> [--version N|live]")
+	name, version, rest, ok := agentContextTarget("resolve", args, 0, "usage: gregale agent package resolve <name> [--version N|live]")
 	if !ok || len(rest) != 0 {
 		return 1
 	}
@@ -433,7 +433,7 @@ func cmdAgentContextResolve(args []string) int {
 }
 
 func cmdAgentContextRender(args []string) int {
-	name, version, rest, ok := agentContextTarget("render", args, 0, "usage: gregale agent context package render <name> [--version N|live]")
+	name, version, rest, ok := agentContextTarget("render", args, 0, "usage: gregale agent package render <name> [--version N|live]")
 	if !ok || len(rest) != 0 {
 		return 1
 	}
@@ -453,7 +453,7 @@ func cmdAgentContextRender(args []string) int {
 }
 
 func cmdAgentContextRead(args []string) int {
-	name, version, rest, ok := agentContextTarget("read", args, 1, "usage: gregale agent context package read <name> <path> [--version N|live]")
+	name, version, rest, ok := agentContextTarget("read", args, 1, "usage: gregale agent package read <name> <path> [--version N|live]")
 	if !ok || len(rest) != 1 {
 		return 1
 	}
@@ -478,7 +478,7 @@ func cmdAgentContextSearch(args []string) int {
 		return 1
 	}
 	if rejectUnexpectedFlagArgs(fs) || len(positional) < 2 {
-		PrintUsage(os.Stderr, "usage: gregale agent context package search <name> <words...> [--version N|live] [--limit N]", "agent-contexts")
+		PrintUsage(os.Stderr, "usage: gregale agent package search <name> <words...> [--version N|live] [--limit N]", "agent-contexts")
 		return 1
 	}
 	v, err := parseAgentContextVersion(*version)
@@ -513,7 +513,7 @@ func cmdAgentContextSearch(args []string) int {
 
 func cmdAgentContextPromote(args []string) int {
 	if len(args) != 2 {
-		PrintUsage(os.Stderr, "usage: gregale agent context package promote <name> <version>", "agent-contexts")
+		PrintUsage(os.Stderr, "usage: gregale agent package promote <name> <version>", "agent-contexts")
 		return 1
 	}
 	v, err := strconv.Atoi(args[1])
@@ -534,7 +534,7 @@ func cmdAgentContextPromote(args []string) int {
 
 func cmdAgentContextRollback(args []string) int {
 	if len(args) != 1 {
-		PrintUsage(os.Stderr, "usage: gregale agent context package rollback <name>", "agent-contexts")
+		PrintUsage(os.Stderr, "usage: gregale agent package rollback <name>", "agent-contexts")
 		return 1
 	}
 	client, err := authedClient()
@@ -562,7 +562,7 @@ func printAgentContextPointers(p api.AgentContextPackage) int {
 
 func cmdAgentContextRm(args []string) int {
 	if len(args) != 1 {
-		PrintUsage(os.Stderr, "usage: gregale agent context package delete <name>", "agent-contexts")
+		PrintUsage(os.Stderr, "usage: gregale agent package delete <name>", "agent-contexts")
 		return 1
 	}
 	client, err := authedClient()

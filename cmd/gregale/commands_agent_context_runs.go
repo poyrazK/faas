@@ -45,7 +45,7 @@ func cmdAgentContextRunsList(args []string) int {
 		return 1
 	}
 	if rejectUnexpectedFlagArgs(fs) || len(positional) != 0 || *limit < 0 || *limit > api.AgentContextRunsListMax {
-		PrintUsage(os.Stderr, "usage: gregale agent context runs list [--limit N] [--before CURSOR]", "agent-contexts")
+		PrintUsage(os.Stderr, "usage: gregale agent context runs list [--limit N] [--cursor CURSOR]", "agent-contexts")
 		return 1
 	}
 	client, err := authedClient()
@@ -68,7 +68,7 @@ func cmdAgentContextRunsList(args []string) int {
 			orDash(run.Context), run.Turns, run.InputTokens, run.OutputTokens, formatMillicentsUSD(run.CostMillicents), outcomeLabel(run.Outcome))
 	}
 	if out.Next != "" {
-		_, _ = fmt.Fprintf(os.Stderr, "more: gregale agent context runs list --before %s\n", out.Next)
+		_, _ = fmt.Fprintf(os.Stderr, "more: gregale agent context runs list --cursor %s\n", out.Next)
 	}
 	return 0
 }
@@ -225,7 +225,7 @@ func cmdAgentContextRunsOutcome(args []string) int {
 		return 1
 	}
 	if rejectUnexpectedFlagArgs(fs) || len(positional) != 2 {
-		PrintUsage(os.Stderr, "usage: gregale agent context runs outcome <key> <success|failure|abandoned> [--score S] [--note TEXT]", "agent-contexts")
+		PrintUsage(os.Stderr, "usage: gregale agent context outcome set <key> <success|failure|abandoned> [--score S] [--note TEXT]", "agent-contexts")
 		return 1
 	}
 	req := api.AgentContextOutcomeRequest{Result: positional[1], Note: *note}

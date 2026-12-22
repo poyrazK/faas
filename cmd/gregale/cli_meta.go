@@ -6433,7 +6433,7 @@ var cliCommands = []cliCommand{
 					{Name: "name", Short: "the package name (default: name in context.yaml, else the directory name)", Value: "NAME"},
 					{Name: "note", Short: "a note stored with the version", Value: "TEXT"},
 					{Name: "live", Short: "make the new version live (the first version always is)", Bool: true},
-				}, Examples: []string{"gregale agent context package push ./context --note 'Dialog rule'"}},
+				}, Examples: []string{"gregale agent package push ./context --note 'Dialog rule'"}},
 				{Name: subList, Short: "List packages, or one package's versions", Positionals: []string{"[<name>]"}},
 				{Name: subGet, Short: "Show a version and its files", Positionals: []string{"<name>"}, Flags: []cliFlag{
 					{Name: "version", Short: "version number, or live (default)", Value: "N"},
@@ -6441,7 +6441,7 @@ var cliCommands = []cliCommand{
 				{Name: "diff", Short: "Compare two versions by file", Positionals: []string{"<name>"}, Flags: []cliFlag{
 					{Name: "from", Short: "the older version", Value: "N", Req: true},
 					{Name: "to", Short: "the newer version, or live (default)", Value: "N"},
-				}, Examples: []string{"gregale agent context package diff frontend --from 3"}},
+				}, Examples: []string{"gregale agent package diff frontend --from 3"}},
 				{Name: "resolve", Short: "Pin a version and its dependencies to exact versions", Positionals: []string{"<name>"}, Flags: []cliFlag{
 					{Name: "version", Short: "version number, or live (default)", Value: "N"},
 				}},
@@ -6450,11 +6450,11 @@ var cliCommands = []cliCommand{
 				}},
 				{Name: "read", Short: "Print one file of a version's resolution", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
 					{Name: "version", Short: "version number, or live (default)", Value: "N"},
-				}, Examples: []string{"gregale agent context package read frontend instructions/ui.md"}},
+				}, Examples: []string{"gregale agent package read frontend instructions/ui.md"}},
 				{Name: "search", Short: "Keyword search over a version's resolution", Positionals: []string{"<name>", "<words...>"}, Flags: []cliFlag{
 					{Name: "version", Short: "version number, or live (default)", Value: "N"},
 					{Name: "limit", Short: "most hits to show", Value: "N"},
-				}, Examples: []string{"gregale agent context package search frontend mobile navigation"}},
+				}, Examples: []string{"gregale agent package search frontend mobile navigation"}},
 				{Name: "promote", Short: "Make a version live", Positionals: []string{"<name>", "<version>"}},
 				{Name: "rollback", Short: "Put the previous live version back", Positionals: []string{"<name>"}},
 				{Name: subRm, Short: "Delete a package and all its versions", Positionals: []string{"<name>"}},
@@ -6467,7 +6467,7 @@ var cliCommands = []cliCommand{
 					{Name: "draft-with", Short: "an AI integration ID whose model drafts the edit as a diff", Value: "INTEGRATION_ID"},
 					{Name: "model", Short: "the drafting model (with --draft-with)", Value: "MODEL"},
 					{Name: "no-wait", Short: "with --draft-with, do not wait for the draft", Bool: true},
-				}, Examples: []string{"gregale agent context package propose frontend --run task-142 --correction 'Never use alert(); use Dialog.'"}},
+				}, Examples: []string{"gregale agent package proposals create frontend --run task-142 --correction 'Never use alert(); use Dialog.'"}},
 				{Name: "proposals", Short: "List, show, promote or discard a package's proposals", Subcommands: []cliSub{
 					{Name: subList, Short: "List a package's proposals, newest first", Positionals: []string{"<name>"}},
 					{Name: "show", Short: "Show a proposal and the runs of its base version", Positionals: []string{"<name>", "<id>"}},
@@ -6484,7 +6484,7 @@ var cliCommands = []cliCommand{
 					{Name: "max-loss-rate", Short: "losses and errors allowed, in percent (default 20)", Value: "PCT"},
 					{Name: "no-wait", Short: "do not wait for the result", Bool: true},
 				}, Notes: []string{"Only turns that had the live version injected and were captured whole can be replayed."},
-					Examples: []string{"gregale agent context package evaluate support --version 4 --judge 6f1c... --judge-model gpt-4.1-mini"}},
+					Examples: []string{"gregale agent package evaluate support --version 4 --judge 6f1c... --judge-model gpt-4.1-mini"}},
 				{Name: "evaluations", Short: "List or show a package's replay evaluations", Subcommands: []cliSub{
 					{Name: subList, Short: "List a package's evaluations, newest first", Positionals: []string{"<name>"}},
 					{Name: "show", Short: "Show an evaluation and its replayed turns", Positionals: []string{"<name>", "<id>"}},
@@ -6499,7 +6499,7 @@ var cliCommands = []cliCommand{
 					}, Notes: []string{
 						"Each trial is a new sandbox session from the file's checkpoint, billed as any session.",
 						"The run command finds the context's files under $GREGALE_CONTEXT_DIR and the task in $GREGALE_TASK_PROMPT.",
-					}, Examples: []string{"gregale agent context package suite run support --file suite.yaml --version 4"}},
+					}, Examples: []string{"gregale agent package suite run support --file suite.yaml --version 4"}},
 					{Name: subList, Short: "List a package's suites, newest first", Positionals: []string{"<name>"}},
 					{Name: "show", Short: "Show a suite, both versions' totals and its trials", Positionals: []string{"<name>", "<id>"}},
 					{Name: "cancel", Short: "Stop a pending or running suite", Positionals: []string{"<name>", "<id>"}},
@@ -6513,7 +6513,7 @@ var cliCommands = []cliCommand{
 						{Name: "max-cost-increase", Short: "cost-per-run increase that rolls back, in percent (default 25)", Value: "PCT"},
 						{Name: "min-runs", Short: "runs per arm before tokens and cost are judged (default 50)", Value: "N"},
 						{Name: "min-runs-with-outcome", Short: "runs with an outcome per arm before success rate is judged (default 20)", Value: "N"},
-					}, Examples: []string{"gregale agent context package canary set support --version 4 --percent 10"}},
+					}, Examples: []string{"gregale agent package canary set support --version 4 --percent 10"}},
 					{Name: "show", Short: "Show the package's latest canary and both arms", Positionals: []string{"<name>"}},
 					{Name: "stop", Short: "Stop the package's active canary", Positionals: []string{"<name>"}},
 				}},
@@ -6538,7 +6538,7 @@ var cliCommands = []cliCommand{
 					{Name: "path", Short: "the file the answer is added to", Value: "PATH", Req: true},
 					{Name: "answer", Short: "the answer", Value: "TEXT"},
 					{Name: "answer-file", Short: "a file holding the answer", Value: "FILE"},
-				}, Examples: []string{"gregale agent context needs answer 'shipping times' --context support --path knowledge/shipping.md --answer 'US and Canada, 3-5 days'"}},
+				}, Examples: []string{"gregale agent context needs respond 'shipping times' --context support --path knowledge/shipping.md --answer 'US and Canada, 3-5 days'"}},
 				{Name: "dismiss", Short: "Close a topic's open needs without an answer", Positionals: []string{"<topic>"}},
 			}},
 			// ADR-20261218233807 §4–5.
@@ -6554,7 +6554,7 @@ var cliCommands = []cliCommand{
 				{Name: "outcome", Short: "Record a run's result; a later one replaces it", Positionals: []string{"<key>", "<success|failure|abandoned>"}, Flags: []cliFlag{
 					{Name: "score", Short: "a score from 0 to 1", Value: "S"},
 					{Name: "note", Short: "a note stored with the outcome", Value: "TEXT"},
-				}, Examples: []string{"gregale agent context runs outcome task-142 success --score 0.9"}},
+				}, Examples: []string{"gregale agent context outcome set task-142 success --score 0.9"}},
 			}},
 		},
 	},

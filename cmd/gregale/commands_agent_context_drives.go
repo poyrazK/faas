@@ -19,7 +19,7 @@ import (
 
 const (
 	agentContextCreateUsage = "usage: gregale agent context create <name> (--git OWNER/REPO@REF [--path DIR] [--installation ID] [--deps CMD --lockfile FILE...] [--package NAME@VERSION...] | --file SPEC.json) [--deliver pr:PATTERN...] [--refresh push|manual] [--description TEXT]"
-	agentContextBuildUsage  = "usage: gregale agent context build <name> [--no-wait]"
+	agentContextBuildUsage  = "usage: gregale agent context refresh <name> [--no-wait]"
 )
 
 // agentContextCreateRequest builds the request from flags, or reads it whole
@@ -221,7 +221,7 @@ func printAgentContextBuild(b *api.AgentContextBuild) {
 
 func cmdAgentContextDriveRm(args []string) int {
 	if len(args) != 1 {
-		PrintUsage(os.Stderr, "usage: gregale agent context rm <name>", "agent-contexts")
+		PrintUsage(os.Stderr, "usage: gregale agent context delete <name>", "agent-contexts")
 		return 1
 	}
 	client, err := authedClient()
@@ -282,7 +282,7 @@ func cmdAgentContextBuild(args []string) int {
 
 func cmdAgentContextBuilds(args []string) int {
 	if len(args) != 1 {
-		PrintUsage(os.Stderr, "usage: gregale agent context builds <name>", "agent-contexts")
+		PrintUsage(os.Stderr, "usage: gregale agent context build list <name>", "agent-contexts")
 		return 1
 	}
 	client, err := authedClient()
@@ -304,7 +304,7 @@ func cmdAgentContextBuilds(args []string) int {
 
 func cmdAgentContextDriveVersions(args []string) int {
 	if len(args) != 1 {
-		PrintUsage(os.Stderr, "usage: gregale agent context versions <name>", "agent-contexts")
+		PrintUsage(os.Stderr, "usage: gregale agent context version list <name>", "agent-contexts")
 		return 1
 	}
 	client, err := authedClient()
