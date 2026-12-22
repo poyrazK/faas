@@ -13,6 +13,10 @@ import (
 // Creating a sync and setting its token stay CLI and API only, so a provider
 // token is never pasted into an agent transcript, and a run here cannot
 // confirm a large removal: only a person applies one.
+//
+// The syncs are those of the connection's owner: the organization it acts
+// in, or the personal account. An app in an organization is synced by the
+// organization, so its syncs are not on the personal routes.
 
 type secretSyncListArgs struct {
 	App string `json:"app" jsonschema:"app slug whose syncs to list"`
@@ -35,7 +39,7 @@ func (m *management) listSecretSyncs(ctx context.Context, a secretSyncListArgs) 
 	if a.App == "" {
 		return nil, invalid("invalid_argument", "app is required")
 	}
-	out, err := m.client.ListSecretSyncs(ctx, "")
+	out, err := m.client.ListSecretSyncs(ctx, m.opts.Org)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +64,7 @@ func (m *management) runSecretSync(ctx context.Context, a secretSyncArgs) (any, 
 	if _, err := m.secretSyncOfApp(ctx, a); err != nil {
 		return nil, err
 	}
-	return m.client.RunSecretSync(ctx, "", a.SyncID, api.RunSecretSyncRequest{})
+	return m.client.RunSecretSync(ctx, m.opts.Org, a.SyncID, api.RunSecretSyncRequest{})
 }
 
 // secretSyncOfApp reads a sync and refuses one that writes to another app,
@@ -69,7 +73,7 @@ func (m *management) secretSyncOfApp(ctx context.Context, a secretSyncArgs) (api
 	if a.App == "" || a.SyncID == "" {
 		return api.SecretSyncResponse{}, invalid("invalid_argument", "app and sync_id are required")
 	}
-	out, err := m.client.GetSecretSync(ctx, "", a.SyncID)
+	out, err := m.client.GetSecretSync(ctx, m.opts.Org, a.SyncID)
 	if err != nil {
 		return api.SecretSyncResponse{}, err
 	}

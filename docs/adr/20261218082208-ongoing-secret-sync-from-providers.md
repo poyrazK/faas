@@ -240,3 +240,12 @@ apid's outbound client" holds for Doppler only. For 1Password:
   Doppler personal tokens.
 - The SDK sits in its own package so only apid links the core (about 13 MB);
   `pkg/secretsync` and its tests see a small interface and a fake.
+
+## Amendment 2 (2026-12-22): MCP tools act for the connection's owner
+
+`gregale_list_secret_syncs`, `gregale_get_secret_sync` and
+`gregale_run_secret_sync` call the organization routes when the connection
+acts in an organization, and the personal routes otherwise. They take no
+organization argument: a connection reaches only the owner it was approved
+for, and the tools stay limited to syncs of the app they name. Creating a
+sync, setting its token and confirming a large removal stay out of MCP.
