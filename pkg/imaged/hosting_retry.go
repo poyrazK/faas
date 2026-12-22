@@ -102,6 +102,9 @@ func (h *Handler) candidateCrashLoop(ctx context.Context, app state.App, dep sta
 	if err != nil || current.ParkedReason != string(state.ParkReasonLivenessExhausted) {
 		return apihostingreceipt.SmokeResult{}, false
 	}
+	if smoke, ok := h.candidateOutOfMemory(ctx, app, dep, routeChecks); ok {
+		return smoke, true
+	}
 	detail := "the app's process kept exiting after it started, so the platform stopped restarting it"
 	if current.LivenessRestartCount > 0 {
 		detail = fmt.Sprintf("the app's process exited %d times after it started, so the platform stopped restarting it", current.LivenessRestartCount)
@@ -112,6 +115,42 @@ func (h *Handler) candidateCrashLoop(ctx context.Context, app state.App, dep sta
 	detail += "; read why with: " + crashLogsCommand(app.Slug, dep.CreatedAt)
 	smoke := apihostingreceipt.SmokeResult{Status: apihostingreceipt.SmokeFailed, Path: HostingHealthPath(app, dep),
 		Authentication: apihostingreceipt.AuthenticationPlatformChallenge, ErrorCode: apihostingreceipt.SmokeErrorCandidateCrashLoop, Error: detail}
+	if routeChecks != nil {
+		copied := *routeChecks
+		copied.Checks = append([]apihostingreceipt.RouteCheckResult(nil), routeChecks.Checks...)
+		smoke.RouteChecks = &copied
+	}
+	return smoke, true
+}
+
+// candidateOutOfMemory names the cause of a liveness-exhausted candidate
+// whose guest reported memory pressure during this deployment: it stopped
+// answering its liveness probe because it had almost no memory left, not
+// because the platform failed. Without it the owner saw "verification
+// unavailable" and a retry hint (prod 2026-12-20: a Flask app at 128 MB had 9
+// of 103 MiB free and failed twice as a platform outage). A missing rollup or
+// a failed read keeps the crash-loop verdict.
+func (h *Handler) candidateOutOfMemory(ctx context.Context, app state.App, dep state.Deployment, routeChecks *apihostingreceipt.RouteCheckSet) (apihostingreceipt.SmokeResult, bool) {
+	store, ok := h.store.(state.AppMemoryPressureStore)
+	if !ok {
+		return apihostingreceipt.SmokeResult{}, false
+	}
+	pressure, found, err := store.AppMemoryPressure(ctx, app.ID)
+	if err != nil || !found || pressure.LastAt.Before(dep.CreatedAt) {
+		return apihostingreceipt.SmokeResult{}, false
+	}
+	detail := "the app ran out of memory after it started and stopped answering, so the platform stopped restarting it"
+	if pressure.TotalMB > 0 {
+		detail = fmt.Sprintf("the app ran out of memory after it started (%d of %d MiB free) and stopped answering, so the platform stopped restarting it",
+			pressure.LowestAvailableMB, pressure.TotalMB)
+	}
+	ram := "a larger size"
+	if app.RAMMB > 0 {
+		ram = fmt.Sprintf("more than its %d MB", app.RAMMB)
+	}
+	detail += fmt.Sprintf("; give it %s with: gregale app %s --ram <MB>, or lower its startup memory (fewer workers or preloaded modules)", ram, app.Slug)
+	smoke := apihostingreceipt.SmokeResult{Status: apihostingreceipt.SmokeFailed, Path: HostingHealthPath(app, dep),
+		Authentication: apihostingreceipt.AuthenticationPlatformChallenge, ErrorCode: apihostingreceipt.SmokeErrorCandidateOutOfMemory, Error: detail}
 	if routeChecks != nil {
 		copied := *routeChecks
 		copied.Checks = append([]apihostingreceipt.RouteCheckResult(nil), routeChecks.Checks...)

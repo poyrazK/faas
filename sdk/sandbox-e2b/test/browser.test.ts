@@ -104,6 +104,7 @@ test('browser create options reach apid only with browser: true', async () => {
   await create(fake, {
     browserProfile: { name: 'shop', mode: 'read_only' },
     captureBodies: true,
+    allowPaymentFrames: true,
     dialogs: 'leave',
     requestRules: [{ id: 'ads', url: '**/ads/**', action: 'block' }],
     blockResourceTypes: ['font'],
@@ -111,6 +112,7 @@ test('browser create options reach apid only with browser: true', async () => {
   assert.equal(fake.created?.browser, true);
   assert.deepEqual(fake.created?.browser_profile, { name: 'shop', mode: 'read_only' });
   assert.equal(fake.created?.capture_bodies, true);
+  assert.equal(fake.created?.allow_payment_frames, true);
   assert.equal(fake.created?.dialogs, 'leave');
   assert.deepEqual(fake.created?.request_rules, [{ id: 'ads', url: '**/ads/**', action: 'block' }]);
   assert.deepEqual(fake.created?.block_resource_types, ['font']);

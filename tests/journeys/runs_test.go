@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -201,6 +202,57 @@ func TestDisposableCodeRuns(t *testing.T) {
 			got := object(t, tg.ok(t, time.Minute, "runs", "get", id).stdout)
 			return str(got, "status") == "cancelled", str(got, "status")
 		})
+	})
+
+	s.check("runs_execute_concurrently", func(t *testing.T) {
+		// ADR-171 amendment 8: each node once ran a single code run at a time,
+		// so runs an account may have at once queued behind each other.
+		const together = 4
+		caps := object(t, tg.ok(t, time.Minute, "runs", "capabilities").stdout)
+		if n, _ := strconv.Atoi(str(caps, "limits.max_concurrent_runs")); n < together {
+			t.Skipf("the plan runs %d at once, this step needs %d", n, together)
+		}
+		src := "import time\ndef main(input, context):\n    time.sleep(6)\n"
+		ids := make([]string, 0, together)
+		for range together {
+			doc := object(t, tg.ok(t, time.Minute, "run", "--runtime", "python313", "--source", src, "--timeout-ms", maxTimeoutMS).stdout)
+			ids = append(ids, str(doc, "id"))
+		}
+		var lastStart, firstFinish time.Time
+		for _, id := range ids {
+			eventually(t, "run "+id+" finished", 2*time.Minute, 2*time.Second, func() (bool, string) {
+				got := object(t, tg.ok(t, time.Minute, "runs", "get", id).stdout)
+				if str(got, "status") != "succeeded" {
+					return false, compact(got)
+				}
+				started, startErr := time.Parse(time.RFC3339Nano, str(got, "started_at"))
+				finished, finishErr := time.Parse(time.RFC3339Nano, str(got, "finished_at"))
+				if startErr != nil || finishErr != nil {
+					return false, compact(got)
+				}
+				if started.After(lastStart) {
+					lastStart = started
+				}
+				if firstFinish.IsZero() || finished.Before(firstFinish) {
+					firstFinish = finished
+				}
+				return true, ""
+			})
+		}
+		if !lastStart.Before(firstFinish) {
+			t.Fatalf("%d runs did not overlap: the last started at %s, after the first finished at %s", together, lastStart, firstFinish)
+		}
+	})
+
+	s.check("timed_out_run_is_billed", func(t *testing.T) {
+		// ADR-171 amendment 8: a run its deadline ends records the time it ran.
+		src := "import time\ndef main(input, context):\n    time.sleep(600)\n"
+		res := tg.run(t, time.Minute, "run", "--runtime", "python313", "--source", src, "--timeout-ms", "3000", "--wait")
+		doc := object(t, res.stdout)
+		wall, _ := strconv.Atoi(str(doc, "usage.wall_time_ms"))
+		if str(doc, "status") != "timed_out" || str(doc, "started_at") == "" || wall <= 0 {
+			t.Fatalf("timed-out run = %s, want status timed_out with its running time in usage.wall_time_ms", compact(doc))
+		}
 	})
 
 	s.check("usage_recorded", func(t *testing.T) {

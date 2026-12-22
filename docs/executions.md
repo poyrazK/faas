@@ -483,7 +483,8 @@ Set `profile` in the API/SDK request or `--profile` on the CLI. Omission selects
 `standard`, which retains the standard-library-only Python environment.
 `python-data-v1` requires `python313` and provides NumPy 2.5.3, pandas 3.0.6,
 python-dateutil 2.9.0.post0, and six 1.17.0. This versioned package set is built
-into a shared read-only image; packages are available without downloads or
+into a shared read-only image where the installation offers the profile
+(`gregale sandbox capabilities` lists it); packages are available without downloads or
 per-run installation. Source bundles can include local modules, but a run
 cannot request arbitrary third-party dependencies.
 
@@ -525,6 +526,9 @@ The scheduler reads all eight artifact fields from
 `FAAS_EXECUTION_PYTHON313_PYTHON_DATA_V1_`: `ARCH`, `KERNEL_DIGEST`,
 `EXECUTOR_DIGEST`, `BASE_DIGEST`, `KERNEL_KEY`, `BASE_KEY`, `LAYER_KEY`, and
 `FC_VERSION`. Digests are lowercase SHA-256 hex without the `sha256:` prefix.
+Then set `FAAS_EXECUTION_PYTHON_DATA_V1_ENABLED=1` on apid: until then
+`GET /v1/executions/capabilities` omits the profile and requests for it answer
+501 `not_implemented`.
 This namespace never falls back to plain `FAAS_EXECUTION_PYTHON313_*` values.
 Dependency profiles require guest protocol v3 and native KVM/leak acceptance;
 see [ADR-383](adr/383-curated-stateless-execution-profiles.md) for rollout.
@@ -544,7 +548,9 @@ MB-seconds. Wall time starts when the VM starts booting or restoring and ends
 when it is torn down. Time spent queued is free, and a run cancelled before it
 starts costs nothing. Every run that reached a VM is billed for the time it
 used, whatever its outcome (succeeded, failed, timed out, out of memory or
-cancelled while running). Run usage counts toward your plan's included
+cancelled while running). A timed-out run is billed until its deadline and a
+cancelled run until you asked for the cancellation; a run Gregale loses is not
+billed. Run usage counts toward your plan's included
 GB-hours and is charged at the same $0.05/GB-hour overage as other workloads;
 there is no separate price.
 
