@@ -184,10 +184,6 @@ record carrying the number of failures it represents.
 
 ## Runtime failures
 
-> **Rolling out.** Runtime failure issues are being turned on account by
-> account. Until they reach yours, these failures appear only in
-> `gregale debug status` and the app's logs.
-
 Gregale opens an issue when your app fails while it runs, with no SDK or code
 change. There is one issue per app for each kind of failure, across releases, so
 a failure that returns after you fixed it shows as a regression:
