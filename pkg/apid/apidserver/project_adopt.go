@@ -5,12 +5,14 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/projectaccess"
 	"github.com/onebox-faas/faas/pkg/apid/projectapps"
+	"github.com/onebox-faas/faas/pkg/apid/serviceadditions"
 	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -37,12 +39,9 @@ func resolveProjectAdoptions(req *scanPlanRequest, workloads []reposcan.Workload
 	}
 	services := projectapps.AdoptedServices(adoptions)
 	switch {
-	case req.RepoFullName != "":
+	case serviceadditions.JoinsUnsupported(req.SafeRelease) != "":
 		return nil, projectapps.AdoptionUnsupportedProblem(services,
-			"a project linked to a repository takes its apps from the repository's release workflow; deploy the project without a repository link, or rename the services")
-	case req.SafeRelease != nil:
-		return nil, projectapps.AdoptionUnsupportedProblem(services,
-			"an atomic release publishes the project's whole membership, which cannot take in moved apps yet; deploy without --atomic, or move them with `gregale project add-app` while the project has no release")
+			serviceadditions.JoinsUnsupported(req.SafeRelease)+"; adopt the apps first with a plain deploy or --atomic")
 	case !reconcileProductionEnvironment(req.Environment):
 		return nil, projectapps.AdoptionUnsupportedProblem(services,
 			"apps join a project through its production deploy; deploy production with --adopt first, then the environment")
@@ -53,12 +52,17 @@ func resolveProjectAdoptions(req *scanPlanRequest, workloads []reposcan.Workload
 // checkProjectAdoptions refuses in the plan what the apply's move would
 // refuse: the caller's permission, and every store check, run as a dry run
 // (the project's own checks only once it exists).
-func (s *server) checkProjectAdoptions(r *http.Request, acct state.Account, projectID, projectSlug string, adoptions []projectapps.Adoption) *api.Problem {
+func (s *server) checkProjectAdoptions(r *http.Request, acct state.Account, projectID, projectSlug, repo string, adoptions []projectapps.Adoption) *api.Problem {
 	if len(adoptions) == 0 {
 		return nil
 	}
 	if problem := s.authorizeProjectAdoption(r, acct); problem != nil {
 		return problem
+	}
+	// The dry run checks an existing project. One this deploy creates linked
+	// to a repository is managed from the start.
+	if projectID == "" && repo != "" && !s.runtimeBool(runtimeConfigProjectAddAppManaged, false) {
+		return projectapps.Problem(state.ErrProjectAppManaged, adoptions[0].App.Slug, projectSlug)
 	}
 	adder, ok := s.store.(state.ProjectAppAdder)
 	if !ok {
@@ -141,6 +145,55 @@ func (s *server) adoptProjectApps(r *http.Request, acct state.Account, project s
 		})
 	}
 	return moved, nil
+}
+
+// joinSafeProjectRelease moves the adopted apps into the project and gives
+// every pending member the atomic release names the settings it is built
+// with. The apps keep serving their old deployment until the release
+// activates, and again if it rolls back; they stay in the project either way
+// (ADR-20261219113705 amendment 4).
+func (s *server) joinSafeProjectRelease(r *http.Request, acct state.Account, req *scanPlanRequest, scan reposcan.Result, adoptions []projectapps.Adoption) *api.Problem {
+	if serviceadditions.JoinsUnsupported(req.SafeRelease) != "" {
+		return nil
+	}
+	project, err := s.store.ProjectBySlug(r.Context(), acct.ID, req.ProjectSlug)
+	if err != nil {
+		return api.ErrValidation("safe deploy project changed")
+	}
+	if _, problem := s.adoptProjectApps(r, acct, project, adoptions); problem != nil {
+		return problem
+	}
+	apps, err := s.store.AppsForProject(r.Context(), acct.ID, project.ID)
+	if err != nil {
+		return api.ErrCapacity("safe deploy workloads could not be read")
+	}
+	joining, _, err := serviceadditions.Joins(r.Context(), s.store, project, req.SafeRelease, apps, scan, nil)
+	if err != nil {
+		return api.ErrValidation(err.Error())
+	}
+	// A marked app the active release already includes, and this source names,
+	// now belongs to the source.
+	named := map[string]bool{}
+	for _, w := range scan.Workloads {
+		named[w.Name] = true
+	}
+	for _, app := range apps {
+		if _, joins := joining[app.ID]; !joins && named[app.WorkloadName] && app.Manifest.AddedToProject {
+			app.Manifest.AddedToProject = false
+			joining[app.ID] = app
+		}
+	}
+	for id, app := range joining {
+		if _, err := s.store.UpdateApp(r.Context(), id, state.UpdateAppParams{
+			RootDir: &app.RootDir, WorkloadClass: &app.WorkloadClass, StartCommand: &app.StartCommand, Manifest: &app.Manifest,
+			RAMMB: &app.RAMMB, CPUMillicores: &app.CPUMillicores, MaxConcurrency: &app.MaxConcurrency,
+		}); err != nil {
+			return customerInternalProblem(s.log, "apply settings to joining app",
+				fmt.Sprintf("Gregale could not apply the project's settings to app %s.", app.Slug),
+				"Retry the deployment in a moment; if it continues, contact support.", err)
+		}
+	}
+	return nil
 }
 
 // markAdoptedPartition shows each adoption as "adopt" with the app's ID: it
