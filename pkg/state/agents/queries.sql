@@ -5264,6 +5264,16 @@ SELECT id::text AS id FROM sandbox_desktop_runs
  WHERE session_id = sqlc.arg(session_id)::text::uuid
  AND state IN ('queued', 'thinking', 'acting', 'waiting_for_person');
 
+-- name: CountActiveAccountSandboxDesktopRuns :one
+-- The account's active runs across its live sessions (amendment 4), counted
+-- under LockAccountAgents. A run of an ended session holds no slot while it
+-- waits for outboundd's sweep to fail it.
+SELECT count(*)::integer FROM sandbox_desktop_runs r
+ JOIN sandbox_sessions sb ON sb.id = r.session_id
+ WHERE r.account_id = sqlc.arg(account_id)::text::uuid
+ AND r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
+ AND sb.state NOT IN ('closed', 'expired', 'failed');
+
 -- name: SandboxDesktopRunCount :one
 SELECT count(*)::integer FROM sandbox_desktop_runs WHERE session_id = sqlc.arg(session_id)::text::uuid;
 

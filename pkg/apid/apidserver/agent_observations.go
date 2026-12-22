@@ -81,8 +81,10 @@ func (s *server) agentProductionAccess(r *http.Request, c agents.CallbackCaller)
 		agentconnections.Kind(*p.Key) == "" || !httpkit.APIKeyCarriesScope(*p.Key, api.ScopeDeployWrite) {
 		return nil
 	}
+	// Not state.Store: see agentAppChanges.
 	store, ok := s.store.(interface {
-		state.Store
+		GetAPIKey(context.Context, string, string) (state.APIKey, error)
+		OrgByPersonalAccount(context.Context, string) (state.Org, error)
 		state.AgentApprovalStore
 		ConsumeHostedAgentApproval(context.Context, state.AgentApproval, state.HostedApprovalScope) error
 		state.CheckedRollbackStore
