@@ -140,6 +140,18 @@ func TestPendingLayerWaitsForTheUploadOrRefusesWhenLost(t *testing.T) {
 		t.Fatalf("pending on another node: pin = %q, %v; want none after the upload", r.PendingLayerNodeID, err)
 	}
 
+	// The control plane's schedd has no owner node and is on no compute node,
+	// so it waits for the upload too.
+	central, err := sched.NewEngine(ctx, f.store, sched.NewNodeLedger(), nil, nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key = f.pend(t, f.devDep, f.owner)
+	f.clearAfter(t, f.devDep, key, 30*time.Millisecond)
+	if r, err := central.WithPendingLayerPlacementForTest(ctx, base, f.devApp, f.devDep); err != nil || r.PendingLayerNodeID != "" {
+		t.Fatalf("control plane scheduler: pin = %q, %v; want none after the upload", r.PendingLayerNodeID, err)
+	}
+
 	// Lost: refused with layer_lost, also while waiting.
 	key = f.pend(t, f.devDep, f.owner)
 	if _, err := f.store.MarkDeploymentLayerLost(ctx, f.devDep.ID, key); err != nil {

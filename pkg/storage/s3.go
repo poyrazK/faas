@@ -162,7 +162,7 @@ func newS3StorageBackendWithLimits(cfg S3Config, snapshotCompression string, lim
 	// streams for minutes. A stalled server is caught by the write stall
 	// limit, by the header timeout and by the caller's context.
 	transport.ResponseHeaderTimeout = 60 * time.Second
-	transport.DialContext = withWriteStall(transport.DialContext, limits.writeStall)
+	transport.DialContext = withWriteStall(transport.DialContext, limits.writeStall, limits.unacked)
 	var creds aws.CredentialsProvider = credentials.NewStaticCredentialsProvider(cfg.AccessKeyID, cfg.SecretAccessKey, "")
 	if cfg.AccessKeyID == "" {
 		creds = aws.AnonymousCredentials{}

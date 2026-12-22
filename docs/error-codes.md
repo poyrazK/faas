@@ -4646,7 +4646,7 @@ HTTP 409 Conflict · Release staging changed
 
 ### `request_body_read_failed`
 
-HTTP 400 Bad Request · Request body could not be read
+HTTP 400 Bad Request or 411 Length Required · Length required; Request body could not be read
 
 See [Functions and runtimes](functions.md).
 

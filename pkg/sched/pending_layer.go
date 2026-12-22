@@ -61,7 +61,7 @@ func (e *Engine) pendingLayerPlacement(ctx context.Context, r Request, app state
 	if rec.State == state.DeploymentLayerLost {
 		return r, layerLostProblem(deploymentID)
 	}
-	if e.ownerNodeID != "" && rec.NodeID != e.ownerNodeID {
+	if own := e.claimNodeID(); own != "" && rec.NodeID != own {
 		if !wait {
 			return r, layerUploadingProblem()
 		}
