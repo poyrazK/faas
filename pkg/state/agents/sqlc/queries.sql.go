@@ -1206,18 +1206,26 @@ const appendAgentRunOutputEvent = `-- name: AppendAgentRunOutputEvent :execrows
 
 WITH held AS MATERIALIZED (
  SELECT r.id, r.account_id FROM agent_runs r
-  WHERE r.id=$3::text::uuid AND r.account_id=$4::text::uuid
-    AND r.lease_token=$5::text AND r.state='running'
+  WHERE r.id=$8::text::uuid AND r.account_id=$9::text::uuid
+    AND r.lease_token=$10::text AND r.state='running'
   FOR SHARE)
-SELECT append_agent_run_event(held.id, held.account_id, 'output', $1::jsonb, $2::bigint) FROM held
+SELECT append_agent_run_event_content(held.id, held.account_id, 'output', $1::jsonb, $2::bigint,
+  NULL, false, $3::text, $4::boolean, $5::bigint,
+  coalesce(($6::bigint[])[array_position($7::text[], a.plan)], 0))
+ FROM held JOIN accounts a ON a.id=held.account_id
 `
 
 type AppendAgentRunOutputEventParams struct {
-	Data       []byte
-	MaxEvents  int64
-	RunID      string
-	AccountID  string
-	LeaseToken string
+	Data            []byte
+	MaxEvents       int64
+	Output          pgtype.Text
+	OutputTruncated bool
+	RunBytes        int64
+	DayBytes        []int64
+	Plans           []string
+	RunID           string
+	AccountID       string
+	LeaseToken      string
 }
 
 // Run timelines (ADR-20261222121500).
@@ -1227,6 +1235,11 @@ func (q *Queries) AppendAgentRunOutputEvent(ctx context.Context, db DBTX, arg Ap
 	result, err := db.Exec(ctx, appendAgentRunOutputEvent,
 		arg.Data,
 		arg.MaxEvents,
+		arg.Output,
+		arg.OutputTruncated,
+		arg.RunBytes,
+		arg.DayBytes,
+		arg.Plans,
 		arg.RunID,
 		arg.AccountID,
 		arg.LeaseToken,
@@ -5978,7 +5991,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.queued_at, v.pause_during_model_calls,
-  v.capability_policy
+  v.capability_policy, v.record_content
  FROM agent_runs r JOIN accounts a ON a.id=r.account_id JOIN agents ag ON ag.id=r.agent_id
   JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
  WHERE r.id=$1::text::uuid
@@ -6010,6 +6023,7 @@ type GetAgentRunClaimRow struct {
 	QueuedAt               pgtype.Timestamptz
 	PauseDuringModelCalls  bool
 	CapabilityPolicy       []byte
+	RecordContent          bool
 }
 
 func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (GetAgentRunClaimRow, error) {
@@ -6041,6 +6055,7 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 		&i.QueuedAt,
 		&i.PauseDuringModelCalls,
 		&i.CapabilityPolicy,
+		&i.RecordContent,
 	)
 	return i, err
 }
@@ -6083,8 +6098,51 @@ func (q *Queries) GetAgentRunDeliveryPlan(ctx context.Context, db DBTX, arg GetA
 	return i, err
 }
 
+const getAgentRunEventContent = `-- name: GetAgentRunEventContent :one
+SELECT e.type, c.input, c.input_truncated, c.output, c.output_truncated, c.created_at
+  FROM agent_run_event_contents c JOIN agent_run_events e ON e.run_id=c.run_id AND e.seq=c.seq
+  JOIN agent_run_timelines t ON t.run_id=c.run_id
+ WHERE c.run_id=$1::text::uuid AND t.account_id=$2::text::uuid AND c.seq=$3::bigint
+   AND c.created_at > now() - make_interval(days=>$4::integer)
+`
+
+type GetAgentRunEventContentParams struct {
+	RunID         string
+	AccountID     string
+	Seq           int64
+	RetentionDays int32
+}
+
+type GetAgentRunEventContentRow struct {
+	Type            string
+	Input           pgtype.Text
+	InputTruncated  bool
+	Output          pgtype.Text
+	OutputTruncated bool
+	CreatedAt       pgtype.Timestamptz
+}
+
+func (q *Queries) GetAgentRunEventContent(ctx context.Context, db DBTX, arg GetAgentRunEventContentParams) (GetAgentRunEventContentRow, error) {
+	row := db.QueryRow(ctx, getAgentRunEventContent,
+		arg.RunID,
+		arg.AccountID,
+		arg.Seq,
+		arg.RetentionDays,
+	)
+	var i GetAgentRunEventContentRow
+	err := row.Scan(
+		&i.Type,
+		&i.Input,
+		&i.InputTruncated,
+		&i.Output,
+		&i.OutputTruncated,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getAgentRunEventsDropped = `-- name: GetAgentRunEventsDropped :one
-SELECT dropped FROM agent_run_timelines
+SELECT dropped, content_dropped FROM agent_run_timelines
  WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid
 `
 
@@ -6093,11 +6151,16 @@ type GetAgentRunEventsDroppedParams struct {
 	AccountID string
 }
 
-func (q *Queries) GetAgentRunEventsDropped(ctx context.Context, db DBTX, arg GetAgentRunEventsDroppedParams) (int64, error) {
+type GetAgentRunEventsDroppedRow struct {
+	Dropped        int64
+	ContentDropped int64
+}
+
+func (q *Queries) GetAgentRunEventsDropped(ctx context.Context, db DBTX, arg GetAgentRunEventsDroppedParams) (GetAgentRunEventsDroppedRow, error) {
 	row := db.QueryRow(ctx, getAgentRunEventsDropped, arg.RunID, arg.AccountID)
-	var dropped int64
-	err := row.Scan(&dropped)
-	return dropped, err
+	var i GetAgentRunEventsDroppedRow
+	err := row.Scan(&i.Dropped, &i.ContentDropped)
+	return i, err
 }
 
 const getAgentRunOutputs = `-- name: GetAgentRunOutputs :one
@@ -6214,7 +6277,7 @@ func (q *Queries) GetAgentRunUsage(ctx context.Context, db DBTX, arg GetAgentRun
 
 const getAgentVersion = `-- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content FROM agent_versions
  WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid AND version=$3::integer
 `
 
@@ -6239,6 +6302,7 @@ type GetAgentVersionRow struct {
 	Deliveries            []byte
 	PauseDuringModelCalls bool
 	CapabilityPolicy      []byte
+	RecordContent         bool
 }
 
 func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVersionParams) (GetAgentVersionRow, error) {
@@ -6259,6 +6323,7 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 		&i.Deliveries,
 		&i.PauseDuringModelCalls,
 		&i.CapabilityPolicy,
+		&i.RecordContent,
 	)
 	return i, err
 }
@@ -8392,14 +8457,14 @@ func (q *Queries) InsertAgentRunOutputs(ctx context.Context, db DBTX, arg Insert
 
 const insertAgentVersion = `-- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content)
  VALUES ($1::text::uuid,$2::integer,$3::text::uuid,
   $4::text,$5::text,$6::text[],$7::jsonb,
   $8::text,$9::integer,$10::integer,
   $11::jsonb,$12::bigint,$13::jsonb,
-  $14::boolean,$15::jsonb)
+  $14::boolean,$15::jsonb,$16::boolean)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content
 `
 
 type InsertAgentVersionParams struct {
@@ -8418,6 +8483,7 @@ type InsertAgentVersionParams struct {
 	Deliveries            []byte
 	PauseDuringModelCalls bool
 	CapabilityPolicy      []byte
+	RecordContent         bool
 }
 
 type InsertAgentVersionRow struct {
@@ -8435,6 +8501,7 @@ type InsertAgentVersionRow struct {
 	Deliveries            []byte
 	PauseDuringModelCalls bool
 	CapabilityPolicy      []byte
+	RecordContent         bool
 }
 
 func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAgentVersionParams) (InsertAgentVersionRow, error) {
@@ -8454,6 +8521,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		arg.Deliveries,
 		arg.PauseDuringModelCalls,
 		arg.CapabilityPolicy,
+		arg.RecordContent,
 	)
 	var i InsertAgentVersionRow
 	err := row.Scan(
@@ -8471,6 +8539,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		&i.Deliveries,
 		&i.PauseDuringModelCalls,
 		&i.CapabilityPolicy,
+		&i.RecordContent,
 	)
 	return i, err
 }
@@ -10215,7 +10284,8 @@ func (q *Queries) ListAgentRunDeliveries(ctx context.Context, db DBTX, arg ListA
 }
 
 const listAgentRunEvents = `-- name: ListAgentRunEvents :many
-SELECT e.seq, e.type, e.data, e.created_at
+SELECT e.seq, e.type, e.data, e.created_at,
+  EXISTS (SELECT 1 FROM agent_run_event_contents c WHERE c.run_id=e.run_id AND c.seq=e.seq) AS has_content
   FROM agent_run_events e JOIN agent_run_timelines t ON t.run_id=e.run_id
  WHERE e.run_id=$1::text::uuid AND t.account_id=$2::text::uuid
    AND e.seq > $3::bigint
@@ -10230,10 +10300,11 @@ type ListAgentRunEventsParams struct {
 }
 
 type ListAgentRunEventsRow struct {
-	Seq       int64
-	Type      string
-	Data      []byte
-	CreatedAt pgtype.Timestamptz
+	Seq        int64
+	Type       string
+	Data       []byte
+	CreatedAt  pgtype.Timestamptz
+	HasContent bool
 }
 
 func (q *Queries) ListAgentRunEvents(ctx context.Context, db DBTX, arg ListAgentRunEventsParams) ([]ListAgentRunEventsRow, error) {
@@ -10255,6 +10326,7 @@ func (q *Queries) ListAgentRunEvents(ctx context.Context, db DBTX, arg ListAgent
 			&i.Type,
 			&i.Data,
 			&i.CreatedAt,
+			&i.HasContent,
 		); err != nil {
 			return nil, err
 		}
@@ -14776,6 +14848,26 @@ func (q *Queries) PromoteSandboxJobDefinition(ctx context.Context, db DBTX, arg 
 		arg.Name,
 		arg.Revision,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const pruneAgentRunEventContents = `-- name: PruneAgentRunEventContents :execrows
+DELETE FROM agent_run_event_contents WHERE (run_id, seq) IN (
+ SELECT c.run_id, c.seq FROM agent_run_event_contents c
+  WHERE c.created_at < now() - make_interval(days=>$1::integer)
+  ORDER BY c.created_at LIMIT $2::integer)
+`
+
+type PruneAgentRunEventContentsParams struct {
+	RetentionDays int32
+	MaxRows       int32
+}
+
+func (q *Queries) PruneAgentRunEventContents(ctx context.Context, db DBTX, arg PruneAgentRunEventContentsParams) (int64, error) {
+	result, err := db.Exec(ctx, pruneAgentRunEventContents, arg.RetentionDays, arg.MaxRows)
 	if err != nil {
 		return 0, err
 	}

@@ -1057,6 +1057,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		responseCheck = &aiResponseCheck{}
 	}
 	if aiObserver := observeAIResponse(integration, r, resp, cacheHit, aiReq, aiPlan); aiObserver != nil {
+		if agentRunGrant.RecordContent {
+			aiObserver.runCapture = newRunModelCapture(aiReq, resp.Header.Get("Content-Type"))
+		}
 		// Deferred so an aborted stream still settles the tokens it used.
 		defer h.settleAIUsage(ctx, integration, appID, aiSettlementFor(resp.StatusCode, responseCheck), aiObserver, dependencySpan, metricIntegrationID)
 	}

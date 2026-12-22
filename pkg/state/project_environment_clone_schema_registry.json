@@ -25790,6 +25790,7 @@
       "pause_during_model_calls",
       "prompt_template",
       "ram_mb",
+      "record_content",
       "timeout_sec",
       "version"
     ],
@@ -26643,6 +26644,8 @@
     "table": "agent_run_timelines",
     "columns": [
       "account_id",
+      "content_bytes",
+      "content_dropped",
       "created_at",
       "dropped",
       "finished_at",
@@ -26659,6 +26662,19 @@
       "run_id",
       "seq",
       "type"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_event_contents",
+    "columns": [
+      "created_at",
+      "input",
+      "input_truncated",
+      "output",
+      "output_truncated",
+      "run_id",
+      "seq"
     ],
     "kind": "operational"
   },

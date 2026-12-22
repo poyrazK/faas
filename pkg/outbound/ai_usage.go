@@ -956,6 +956,9 @@ type aiUsageObserver struct {
 	// capture keeps the call's bodies when the integration opted in
 	// (ADR-996); observedBody feeds it.
 	capture *aiContentCapture
+	// runCapture keeps an agent run's call for its timeline, when its
+	// version records content.
+	runCapture *runModelCapture
 	// media is the endpoint's media kind. A JSON response larger than the
 	// parse limit is read from its tail for usage, and its images are
 	// counted by marker (ADR-997).

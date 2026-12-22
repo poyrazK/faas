@@ -24,6 +24,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
+	"github.com/onebox-faas/faas/pkg/agentcontent"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -42,7 +43,7 @@ type Store interface {
 	FinishRun(ctx context.Context, accountID, runID, token string, f agentstore.Finish) error
 	ExpireLeases(ctx context.Context) (int64, int64, error)
 	QueueStats(ctx context.Context) (int, time.Duration, error)
-	RecordOutput(ctx context.Context, accountID, runID, token string, n int64) error
+	RecordOutput(ctx context.Context, accountID, runID, token string, n int64, text agentcontent.Part) error
 	PruneTimelines(ctx context.Context) (int64, error)
 }
 
@@ -503,7 +504,7 @@ func (r *run) receive(ctx context.Context) {
 			}
 		case event.GetOutput() != nil:
 			r.tail.write(event.GetOutput().GetChunk())
-			r.noteOutput(ctx, len(event.GetOutput().GetChunk()))
+			r.noteOutput(ctx, event.GetOutput().GetChunk())
 		case event.GetUsage() != nil:
 			r.usage(ctx, event.GetUsage())
 		case event.GetResult() != nil:
@@ -637,7 +638,7 @@ func (a *Agentd) finish(ctx context.Context, claim agentstore.Claim, f agentstor
 
 // finish ends the run and, once schedd had placed it, records how long it ran.
 func (r *run) finish(ctx context.Context, f agentstore.Finish) {
-	r.flushOutput(ctx)
+	r.flushOutput(ctx, true)
 	r.mu.Lock()
 	placedAt := r.placedAt
 	r.mu.Unlock()

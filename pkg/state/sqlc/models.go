@@ -1079,6 +1079,17 @@ type AgentRunEvent struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+// ADR-20261222121500 amendment 1: redacted content of a run's events, only for versions with record_content.
+type AgentRunEventContent struct {
+	RunID           pgtype.UUID
+	Seq             int64
+	Input           pgtype.Text
+	InputTruncated  bool
+	Output          pgtype.Text
+	OutputTruncated bool
+	CreatedAt       pgtype.Timestamptz
+}
+
 // ADR-20261027090010 agent run outputs written by agentd: inline result.json, the output file manifest and the log tail.
 type AgentRunOutput struct {
 	RunID        pgtype.UUID
@@ -1115,9 +1126,12 @@ type AgentRunTimeline struct {
 	AccountID pgtype.UUID
 	LastSeq   int64
 	// ADR-20261222121500: events refused because the timeline was full.
-	Dropped    int64
-	FinishedAt pgtype.Timestamptz
-	CreatedAt  pgtype.Timestamptz
+	Dropped      int64
+	FinishedAt   pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	ContentBytes int64
+	// ADR-20261222121500 amendment 1: events kept without their content because the run or the account reached its content limit.
+	ContentDropped int64
 }
 
 // ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd's usage frame; not billed yet.
@@ -1194,6 +1208,7 @@ type AgentVersion struct {
 	PauseDuringModelCalls bool
 	// ADR-20261027090016 amendment 1: the tools a run of this version may call over the capability gateway, and its per-run tool-call budget. Written by apid; read by outboundd.
 	CapabilityPolicy []byte
+	RecordContent    bool
 }
 
 type AgentWebhookReceipt struct {

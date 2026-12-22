@@ -25,12 +25,18 @@ type timelineStore struct {
 	tmu    sync.Mutex
 	events []string
 	raw    []string
-	fail   error
+	// content is each event's recorded content, by type.
+	content map[string]RunEventContent
+	fail    error
 }
 
-func (s *timelineStore) AppendRunEvent(_ context.Context, _, _, eventType string, data []byte) error {
+func (s *timelineStore) AppendRunEvent(_ context.Context, _, _, eventType string, data []byte, content RunEventContent) error {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
+	if s.content == nil {
+		s.content = map[string]RunEventContent{}
+	}
+	s.content[eventType] = content
 	var e runEvent
 	if err := json.Unmarshal(data, &e); err != nil {
 		return err
@@ -77,6 +83,11 @@ func TestCapabilityGatewayTimeline(t *testing.T) {
 			for _, raw := range store.raw {
 				if strings.Contains(raw, "ran for") {
 					t.Errorf("event holds the tool's result: %s", raw)
+				}
+			}
+			for kind, content := range store.content {
+				if content != (RunEventContent{}) {
+					t.Errorf("%s has content the version did not ask for: %+v", kind, content)
 				}
 			}
 		})
@@ -126,11 +137,11 @@ func TestPostgresAppendRunEvent(t *testing.T) {
 	h := &Handler{AgentRunSpend: a}
 	identity := AgentRunIdentity{AccountID: account, RunID: run.ID}
 	h.noteModelCall(withRelayPrincipal(ctx, relayPrincipal{agentRun: &identity}), Integration{AIProvider: "openai"},
-		AIUsage{Model: "gpt\x00-5" + strings.Repeat("x", 500), InputTokens: 7, OutputTokens: 3}, AIUsageOutcomeKnown, 12)
+		AIUsage{Model: "gpt\x00-5" + strings.Repeat("x", 500), InputTokens: 7, OutputTokens: 3}, AIUsageOutcomeKnown, 12, nil)
 	types := []string{api.AgentRunEventToolStarted, api.AgentRunEventToolFinished, api.AgentRunEventToolRefused,
 		api.AgentRunEventApprovalRequested, api.AgentRunEventApprovalClosed, api.AgentRunEventTainted}
 	for _, eventType := range types {
-		if err := a.AppendRunEvent(ctx, account, run.ID, eventType, []byte(`{}`)); err != nil {
+		if err := a.AppendRunEvent(ctx, account, run.ID, eventType, []byte(`{}`), RunEventContent{}); err != nil {
 			t.Errorf("%s: %v", eventType, err)
 		}
 	}

@@ -32,6 +32,8 @@ var (
 	ErrSearchIntegration = errors.New("agents: invalid web search integration")
 	// ErrNotFound means the account has no such agent, version or run.
 	ErrNotFound = errors.New("agents: not found")
+	// ErrNoContent: the run's event has no recorded content.
+	ErrNoContent = errors.New("agents: no recorded content")
 	// ErrTenantNotFound means the account has no such platform tenant.
 	ErrTenantNotFound = errors.New("agents: tenant not found")
 	// ErrNameTaken means the account already has an active agent of that name.
@@ -151,6 +153,9 @@ type VersionSpec struct {
 	// CapabilityPolicy is what a run may do over the capability gateway
 	// (ADR-20261027090016 amendment 1); nil allows only the models.
 	CapabilityPolicy *api.AgentCapabilityPolicy
+	// RecordContent keeps what the version's runs read and wrote, redacted
+	// (ADR-20261222121500 amendment 1).
+	RecordContent bool
 }
 
 // Agent is an agent definition.
@@ -404,7 +409,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		HarnessRun: run, HarnessModels: models, PromptTemplate: spec.PromptTemplate,
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
-		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy,
+		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -870,6 +875,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
+			RecordContent: row.RecordContent,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil

@@ -290,6 +290,12 @@ func (s *server) listAgentRunEvents(w http.ResponseWriter, r *http.Request, acct
 	}
 }
 
+func (s *server) getAgentRunEventContent(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.GetRunEventContent(w, r, acct)
+	}
+}
+
 // agentCallbackCallerRoute authenticates an issue or revoke request
 // (ADR-20261030125501 step 4). A JWT-shaped bearer is a gregale:agents
 // workload token from a live instance of an app, which reaches only that

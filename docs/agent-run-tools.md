@@ -150,6 +150,31 @@ what a model call cost. They never hold prompts, tool arguments, results or
 output text. `GET /v1/agent-runs/{id}` also returns `usage`, the run's totals:
 model spend and cap, model and tool calls, boot time and peak memory.
 
+### Record what a run read and wrote
+
+Set `"record_content": true` on an agent version to also keep the content of its
+runs. Events with `has_content` then have it at
+`GET /v1/agent-runs/{id}/events/{seq}/content`:
+
+| Event | `input` | `output` |
+|---|---|---|
+| `tool_started` | the tool's arguments | |
+| `tool_finished` | | its result |
+| `model_call` | the messages added since the model's last answer | the answer and its tool calls |
+| `output` | | the text the harness printed |
+
+It is off by default, and versions are immutable: create a new version to turn
+it on or off. Anyone who can read the run can read its content.
+
+Gregale replaces known key formats, values with secret names, email addresses,
+card numbers and IBANs before it stores anything. This is best effort: a recorded
+text can still hold personal data in other forms. Pictures and files are never
+kept, only their type or size. System prompts and tool declarations are left out.
+
+Content is deleted after 7 days, even when the timeline stays longer. Each side
+of an event is shortened to 32 KiB, and one run keeps 4 MiB. Past a limit the
+events continue without content, and `content_dropped` counts them.
+
 ## Limits
 
 | Limit | Free | Hobby | Pro | Scale |
@@ -158,6 +183,7 @@ model spend and cap, model and tool calls, boot time and peak memory.
 | Sessions one run holds open (`AgentRunToolSessionsMax`) | 0 | 1 | 2 | 4 |
 | Runs followed live at once (`AgentRunEventStreamsPerAccount`) | 0 | 5 | 20 | 50 |
 | Days a run's events are kept after it ends (`AgentOutputRetentionDays`) | 0 | 7 | 30 | 90 |
+| Recorded content of the last day's runs, in MiB (`AgentRunContentDayMaxBytes`) | 0 | 32 | 256 | 1,024 |
 | Longest `gregale_sandbox` command, in seconds (`AgentRunToolExecTimeoutSec`) | 0 | 45 | 100 | 100 |
 
 One tool result is at most 256 KiB, and longer results are shortened. A

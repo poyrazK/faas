@@ -33,7 +33,7 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 	}
 	var grant AgentRunGrant
 	err := a.pool.QueryRow(ctx, `
-		SELECT coalesce(run.tenant_id::text, ''), run.ai_budget_millicents
+		SELECT coalesce(run.tenant_id::text, ''), run.ai_budget_millicents, version.record_content
 		  FROM agent_runs run
 		  JOIN agent_versions version
 		    ON version.agent_id = run.agent_id AND version.version = run.agent_version
@@ -54,7 +54,7 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		   AND integration.ai_provider IS NOT NULL
 		   AND version.model_integrations ->> integration.ai_provider = integration.id::text`,
 		identity.RunID, identity.AccountID, identity.LeaseToken, identity.AgentID, integrationID, identity.AgentVersion, identity.TenantID,
-	).Scan(&grant.TenantID, &grant.AIBudgetMillicents)
+	).Scan(&grant.TenantID, &grant.AIBudgetMillicents, &grant.RecordContent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AgentRunGrant{}, false, nil
 	}

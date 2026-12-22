@@ -13882,6 +13882,11 @@ var (
 	// follow live at once on one apid (ADR-20261222121500), by plan.
 	AgentRunEventStreamsPerAccount = [4]int{0, 5, 20, 50}
 
+	// AgentRunContentDayMaxBytes is how much recorded content an account's
+	// runs of the last 24 hours may hold before a further run records none
+	// (ADR-20261222121500 amendment 1), by plan.
+	AgentRunContentDayMaxBytes = [4]int64{0, 32 << 20, 256 << 20, 1 << 30}
+
 	// AgentRunAIBudgetDefaultMillicents is one run's model spend cap when its
 	// agent version names none (ADR-20261027090010 Limits: $0.50 / $2 / $5). The AI
 	// gateway enforces it like an ADR-991 hard cap: settled spend plus live
@@ -14071,6 +14076,18 @@ const (
 	// with Last-Event-ID, which checks its key again.
 	AgentRunEventStreamPollSec = 1
 	AgentRunEventStreamMaxSec  = 300
+	// Recorded content (ADR-20261222121500 amendment 1), for versions with
+	// record_content. AgentRunContentPartMaxBytes bounds an event's input
+	// and its output, each; the CHECKs on agent_run_event_contents hold the
+	// same value. AgentRunContentRunMaxBytes bounds one run.
+	// AgentRunContentCaptureMaxBytes is how much of a model's response the
+	// gateway reads to find its text, and AgentRunContentRetentionDays how
+	// long content is kept, on every plan.
+	AgentRunContentPartMaxBytes    = 32 << 10
+	AgentRunContentRunMaxBytes     = 4 << 20
+	AgentRunContentCaptureMaxBytes = 1 << 20
+	AgentRunContentRetentionDays   = 7
+	AgentRunContentPruneBatch      = 1_000
 	// AgentRunLogMaxBytes bounds the stdout and stderr streamed from one
 	// run; output past it is dropped and the run reports log_truncated.
 	AgentRunLogMaxBytes = 8 << 20

@@ -30,18 +30,18 @@ UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
 
 -- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,
   sqlc.narg(harness_preset)::text,sqlc.narg(harness_image)::text,sqlc.arg(harness_run)::text[],sqlc.arg(harness_models)::jsonb,
   sqlc.arg(prompt_template)::text,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.arg(model_integrations)::jsonb,sqlc.narg(ai_budget_millicents)::bigint,sqlc.arg(deliveries)::jsonb,
-  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb)
+  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy;
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content;
 
 -- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content FROM agent_versions
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND version=sqlc.arg(version)::integer;
 
 -- name: ListAgentModelIntegrations :many
@@ -182,7 +182,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.queued_at, v.pause_during_model_calls,
-  v.capability_policy
+  v.capability_policy, v.record_content
  FROM agent_runs r JOIN accounts a ON a.id=r.account_id JOIN agents ag ON ag.id=r.agent_id
   JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
  WHERE r.id=sqlc.arg(run_id)::text::uuid;
@@ -5890,17 +5890,34 @@ WITH held AS MATERIALIZED (
   WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
     AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running'
   FOR SHARE)
-SELECT append_agent_run_event(held.id, held.account_id, 'output', sqlc.arg(data)::jsonb, sqlc.arg(max_events)::bigint) FROM held;
+SELECT append_agent_run_event_content(held.id, held.account_id, 'output', sqlc.arg(data)::jsonb, sqlc.arg(max_events)::bigint,
+  NULL, false, sqlc.narg(output)::text, sqlc.arg(output_truncated)::boolean, sqlc.arg(run_bytes)::bigint,
+  coalesce((sqlc.arg(day_bytes)::bigint[])[array_position(sqlc.arg(plans)::text[], a.plan)], 0))
+ FROM held JOIN accounts a ON a.id=held.account_id;
 
 -- name: ListAgentRunEvents :many
-SELECT e.seq, e.type, e.data, e.created_at
+SELECT e.seq, e.type, e.data, e.created_at,
+  EXISTS (SELECT 1 FROM agent_run_event_contents c WHERE c.run_id=e.run_id AND c.seq=e.seq) AS has_content
   FROM agent_run_events e JOIN agent_run_timelines t ON t.run_id=e.run_id
  WHERE e.run_id=sqlc.arg(run_id)::text::uuid AND t.account_id=sqlc.arg(account_id)::text::uuid
    AND e.seq > sqlc.arg(after_seq)::bigint
  ORDER BY e.seq LIMIT sqlc.arg(max_rows)::integer;
 
+-- name: GetAgentRunEventContent :one
+SELECT e.type, c.input, c.input_truncated, c.output, c.output_truncated, c.created_at
+  FROM agent_run_event_contents c JOIN agent_run_events e ON e.run_id=c.run_id AND e.seq=c.seq
+  JOIN agent_run_timelines t ON t.run_id=c.run_id
+ WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND t.account_id=sqlc.arg(account_id)::text::uuid AND c.seq=sqlc.arg(seq)::bigint
+   AND c.created_at > now() - make_interval(days=>sqlc.arg(retention_days)::integer);
+
+-- name: PruneAgentRunEventContents :execrows
+DELETE FROM agent_run_event_contents WHERE (run_id, seq) IN (
+ SELECT c.run_id, c.seq FROM agent_run_event_contents c
+  WHERE c.created_at < now() - make_interval(days=>sqlc.arg(retention_days)::integer)
+  ORDER BY c.created_at LIMIT sqlc.arg(max_rows)::integer);
+
 -- name: GetAgentRunEventsDropped :one
-SELECT dropped FROM agent_run_timelines
+SELECT dropped, content_dropped FROM agent_run_timelines
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: TryLockAgentRunTimelinePrune :one

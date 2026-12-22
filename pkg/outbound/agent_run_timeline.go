@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agentcontent"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/safetext"
 )
@@ -17,10 +18,10 @@ import (
 // approvals and model calls to its ordered history. An event is best effort:
 // it never fails or refuses a call.
 
-// AgentRunTimeline appends to a run's timeline. The capability store and the
-// spend ledger may implement it.
+// AgentRunTimeline appends to a run's timeline, with the event's content when
+// it has any. The capability store and the spend ledger may implement it.
 type AgentRunTimeline interface {
-	AppendRunEvent(ctx context.Context, accountID, runID, eventType string, data []byte) error
+	AppendRunEvent(ctx context.Context, accountID, runID, eventType string, data []byte, content RunEventContent) error
 }
 
 // runEvent is an event's metadata. It must never hold a prompt, a tool's
@@ -64,7 +65,7 @@ const (
 	runEventModelMax = 128
 )
 
-func appendRunEvent(ctx context.Context, store any, run AgentRunIdentity, eventType string, event any) {
+func appendRunEvent(ctx context.Context, store any, run AgentRunIdentity, eventType string, event any, content RunEventContent) {
 	timeline, ok := store.(AgentRunTimeline)
 	if !ok {
 		return
@@ -75,28 +76,39 @@ func appendRunEvent(ctx context.Context, store any, run AgentRunIdentity, eventT
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), runEventTimeout)
 	defer cancel()
-	_ = timeline.AppendRunEvent(ctx, run.AccountID, run.RunID, eventType, data)
+	_ = timeline.AppendRunEvent(ctx, run.AccountID, run.RunID, eventType, data, content)
 }
 
 func (g *CapabilityGateway) note(ctx context.Context, run AgentRunIdentity, eventType string, event runEvent) {
-	appendRunEvent(ctx, g.Store, run, eventType, event)
+	appendRunEvent(ctx, g.Store, run, eventType, event, RunEventContent{})
 }
 
 // noteToolCall records that a call started and returns the func that records
-// how it ended.
-func (g *CapabilityGateway) noteToolCall(ctx context.Context, run AgentRunIdentity, tool string) func(status string) {
+// how it ended. The arguments and the result are kept only for a version that
+// records content; a result the run never saw has no text.
+func (g *CapabilityGateway) noteToolCall(ctx context.Context, cr capabilityRun, tool string, args []byte) func(status, result string) {
 	began := time.Now()
-	event := runEvent{CallID: uuid.NewString(), Tool: tool, ApprovalID: runToolApproval(ctx)}
-	g.note(ctx, run, api.AgentRunEventToolStarted, event)
-	return func(status string) {
+	started := runEvent{CallID: uuid.NewString(), Tool: tool, ApprovalID: runToolApproval(ctx)}
+	var content RunEventContent
+	if cr.caps.RecordContent {
+		content.Input = agentcontent.Text(string(args))
+	}
+	appendRunEvent(ctx, g.Store, cr.run, api.AgentRunEventToolStarted, started, content)
+	return func(status, result string) {
 		took := time.Since(began).Milliseconds()
-		g.note(ctx, run, api.AgentRunEventToolFinished, runEvent{CallID: event.CallID, Tool: tool, Status: status, DurationMillis: &took})
+		var content RunEventContent
+		if cr.caps.RecordContent {
+			content.Output = agentcontent.Text(result)
+		}
+		appendRunEvent(ctx, g.Store, cr.run, api.AgentRunEventToolFinished,
+			runEvent{CallID: started.CallID, Tool: tool, Status: status, DurationMillis: &took}, content)
 	}
 }
 
 // noteModelCall records a run's settled model call at the cost its spend cap
-// was charged.
-func (h *Handler) noteModelCall(ctx context.Context, integration Integration, usage AIUsage, outcome AIUsageOutcome, cost int64) {
+// was charged. capture is nil unless the run's version records content.
+func (h *Handler) noteModelCall(ctx context.Context, integration Integration, usage AIUsage, outcome AIUsageOutcome, cost int64,
+	capture *runModelCapture) {
 	run, ok := relayAgentRunFromContext(ctx)
 	if !ok {
 		return
@@ -105,14 +117,27 @@ func (h *Handler) noteModelCall(ctx context.Context, integration Integration, us
 	model := strings.ReplaceAll(strings.ToValidUTF8(usage.Model, ""), "\x00", "")
 	appendRunEvent(ctx, h.AgentRunSpend, run, api.AgentRunEventModelCall, modelCallEvent{Provider: string(integration.AIProvider),
 		Model: safetext.Truncate(model, runEventModelMax), Outcome: string(outcome),
-		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CostMillicents: max(cost, 0)})
+		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CostMillicents: max(cost, 0)}, capture.content())
 }
 
 // AppendRunEvent adds one event to the run's timeline; a full timeline counts
-// it instead.
-func (a *PostgresAgentRuns) AppendRunEvent(ctx context.Context, accountID, runID, eventType string, data []byte) error {
-	if _, err := a.pool.Exec(ctx, `SELECT append_agent_run_event($1::uuid, $2::uuid, $3, $4::jsonb, $5)`,
-		runID, accountID, eventType, string(data), int64(api.AgentRunTimelineEventsMax)); err != nil {
+// it instead. The database keeps content only for a version that opted in and
+// within the run's and the account's limits.
+func (a *PostgresAgentRuns) AppendRunEvent(ctx context.Context, accountID, runID, eventType string, data []byte, content RunEventContent) error {
+	var err error
+	if content == (RunEventContent{}) {
+		_, err = a.pool.Exec(ctx, `SELECT append_agent_run_event($1::uuid, $2::uuid, $3, $4::jsonb, $5)`,
+			runID, accountID, eventType, string(data), int64(api.AgentRunTimelineEventsMax))
+	} else {
+		plans, days := agentcontent.DayLimits()
+		_, err = a.pool.Exec(ctx, `
+			SELECT append_agent_run_event_content($1::uuid, $2::uuid, $3, $4::jsonb, $5, nullif($6::text, ''), $7, nullif($8::text, ''), $9,
+			       $10, coalesce(($11::bigint[])[array_position($12::text[], plan)], 0))
+			  FROM accounts WHERE id = $2::uuid`,
+			runID, accountID, eventType, string(data), int64(api.AgentRunTimelineEventsMax), content.Input.Text, content.Input.Truncated,
+			content.Output.Text, content.Output.Truncated, int64(api.AgentRunContentRunMaxBytes), days, plans)
+	}
+	if err != nil {
 		return fmt.Errorf("append agent run event: %w", err)
 	}
 	return nil

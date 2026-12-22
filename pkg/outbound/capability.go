@@ -101,6 +101,9 @@ type AgentRunCapabilities struct {
 	// of the run (amendment 5): a tool's name, api.AgentRunTaintInput or
 	// api.AgentRunTaintGitHub. Empty while the run is not tainted.
 	Taint string
+	// RecordContent: the run's version keeps its tool calls' arguments and
+	// results (ADR-20261222121500 amendment 1).
+	RecordContent bool
 }
 
 // AgentCapabilityStore authorizes a run for the gateway and keeps its
@@ -441,15 +444,15 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		if !ok {
 			return g.budgetExhausted(ctx, cr.run, tool.Name(), budget, began), nil
 		}
-		finished := g.noteToolCall(ctx, cr.run, tool.Name())
+		finished := g.noteToolCall(ctx, cr, tool.Name(), req.Params.Arguments)
 		text, isError, err := call.invoke(ctx)
 		if err != nil {
-			finished(toolCallFailed)
+			finished(toolCallFailed, "")
 			g.Metrics.observe(source, CapabilityFailed, began)
 			return errorResult(tool.Name() + " is unavailable; try again later"), nil
 		}
 		if err := g.taint(ctx, cr, tool.Name(), req.Params.Arguments); err != nil {
-			finished(toolCallWithheld)
+			finished(toolCallWithheld, "")
 			g.Metrics.observe(source, CapabilityFailed, began)
 			return errorResult(tool.Name() + " ran, but its result is withheld: Gregale could not record that this run read outside content; try again later"), nil
 		}
@@ -457,7 +460,7 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		if isError {
 			status = toolCallError
 		}
-		finished(status)
+		finished(status, text)
 		g.Metrics.observe(source, CapabilityAllowed, began)
 		res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: isError}
 		if image != nil && len(image.Data) > 0 && len(image.Data) <= api.AgentCapabilityImageMaxBytes {

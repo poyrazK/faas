@@ -109,13 +109,31 @@ func (h *Handler) runEvents(ctx context.Context, acct state.Account, runID strin
 	if err != nil {
 		return api.AgentRunEventList{}, err
 	}
-	out := api.AgentRunEventList{Items: make([]api.AgentRunEvent, 0, len(events.Items)), NextAfter: after, Dropped: events.Dropped,
+	out := api.AgentRunEventList{Items: make([]api.AgentRunEvent, 0, len(events.Items)), NextAfter: after, Dropped: events.Dropped, ContentDropped: events.ContentDropped,
 		Finished: events.Finished && len(events.Items) < limit}
 	for _, e := range events.Items {
-		out.Items = append(out.Items, api.AgentRunEvent{Seq: e.Seq, Type: e.Type, At: e.At, Data: e.Data})
+		out.Items = append(out.Items, api.AgentRunEvent{Seq: e.Seq, Type: e.Type, At: e.At, Data: e.Data, HasContent: e.HasContent})
 		out.NextAfter = e.Seq
 	}
 	return out, nil
+}
+
+// GetRunEventContent serves GET /v1/agent-runs/{id}/events/{seq}/content: what
+// one event read and wrote, for versions with record_content.
+func (h *Handler) GetRunEventContent(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	seq, err := strconv.ParseInt(r.PathValue("seq"), 10, 64)
+	if err != nil || seq < 1 {
+		api.WriteProblem(w, api.ErrValidation("seq must be a positive integer"))
+		return
+	}
+	c, err := h.Store.RunEventContent(r.Context(), acct.ID, r.PathValue("id"), seq)
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent_run.content", err))
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpkit.WriteJSON(w, http.StatusOK, api.AgentRunEventContent{Seq: seq, Type: c.Type, Input: c.Input, InputTruncated: c.InputTruncated,
+		Output: c.Output, OutputTruncated: c.OutputTruncated, ExpiresAt: c.RecordedAt.AddDate(0, 0, api.AgentRunContentRetentionDays)})
 }
 
 // eventCursor is the seq to read after: the later of the after parameter and

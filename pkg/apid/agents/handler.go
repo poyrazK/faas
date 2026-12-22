@@ -41,6 +41,7 @@ type Store interface {
 	CancelRun(ctx context.Context, accountID, id string) (agentstore.Run, error)
 	RunOutputs(ctx context.Context, accountID, id string) (agentstore.Outputs, error)
 	RunEvents(ctx context.Context, accountID, runID string, after int64, limit int) (agentstore.RunEvents, error)
+	RunEventContent(ctx context.Context, accountID, runID string, seq int64) (agentstore.RunEventContent, error)
 	RunTotals(ctx context.Context, accountID, runID string) (agentstore.RunTotals, error)
 	RunApprovals(ctx context.Context, accountID, runID string) ([]agentstore.Approval, error)
 	DecideRunApproval(ctx context.Context, accountID, runID, approvalID, decision, note, decidedBy string) (agentstore.Approval, error)
@@ -517,6 +518,10 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 			fmt.Sprintf("integrations.%s must name an enabled customer %s AI integration of the account", integration.Provider, integration.Provider))
 	case errors.Is(err, agentstore.ErrNotFound):
 		return notFound(operation)
+	case errors.Is(err, agentstore.ErrNoContent):
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunContentNotFound, "No recorded content",
+			fmt.Sprintf("the event has no recorded content: its agent version does not set record_content, a content limit was reached, or it is older than %d days",
+				api.AgentRunContentRetentionDays))
 	case errors.Is(err, agentstore.ErrNameTaken):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentNameTaken, "Agent name taken", "the account already has an agent of that name")
 	case errors.Is(err, agentstore.ErrBusy):
@@ -546,7 +551,7 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 // notFound names what was missing: a run, or an agent or its version.
 func notFound(operation string) *api.Problem {
 	switch operation {
-	case "agent_run.get", "agent_run.cancel", "agent_run.list", "agent_run.events":
+	case "agent_run.get", "agent_run.cancel", "agent_run.list", "agent_run.events", "agent_run.content":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunNotFound, "Agent run not found", "the account has no such agent run")
 	case "agent_run.approval":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunApprovalNotFound, "Approval not found",

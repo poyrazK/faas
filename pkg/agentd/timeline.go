@@ -1,9 +1,11 @@
 package agentd
 
 import (
+	"bytes"
 	"context"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentcontent"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -22,32 +24,56 @@ const (
 	pruneBatchTimeout = 30 * time.Second
 )
 
-// outputNote counts the output a run wrote since its last timeline event.
+// outputTextMax is how much output text waits for the next note: one part,
+// and slack so a secret cut at the front is dropped with the slack.
+const outputTextMax = api.AgentRunContentPartMaxBytes + 4<<10
+
+// outputNote is the output a run wrote since its last timeline event. text
+// is only kept for a version that records content.
 type outputNote struct {
 	bytes   int64
 	notedAt time.Time
+	text    []byte
+	cut     bool
 }
 
-// noteOutput counts n more bytes and records them at most every
-// api.AgentRunOutputEventSec, starting with the run's first output.
-func (r *run) noteOutput(ctx context.Context, n int) {
-	r.output.bytes += int64(n)
+// noteOutput counts one more chunk and records the output at most every
+// api.AgentRunOutputEventSec, starting with the run's first.
+func (r *run) noteOutput(ctx context.Context, chunk []byte) {
+	r.output.bytes += int64(len(chunk))
+	if r.claim.RecordContent {
+		r.output.text = append(r.output.text, chunk...)
+		if over := len(r.output.text) - outputTextMax; over > 0 {
+			r.output.text = append(r.output.text[:0], r.output.text[over:]...)
+			r.output.cut = true
+		}
+	}
 	if time.Since(r.output.notedAt) >= api.AgentRunOutputEventSec*time.Second {
-		r.flushOutput(ctx)
+		r.flushOutput(ctx, false)
 	}
 }
 
-// flushOutput records the bytes not recorded yet. A failed write only costs
-// the timeline that event.
-func (r *run) flushOutput(ctx context.Context) {
-	if r.output.bytes == 0 {
+// flushOutput records the output not recorded yet. Unless last, a line still
+// being written waits for the next note, so a secret on it is seen whole. A
+// failed write only costs the timeline that event.
+func (r *run) flushOutput(ctx context.Context, last bool) {
+	var held []byte
+	text := r.output.text
+	if end := bytes.LastIndexByte(text, '\n') + 1; !last && end < len(text) && len(text)-end < outputTextMax/2 {
+		text, held = text[:end], bytes.Clone(text[end:])
+	}
+	n := r.output.bytes - int64(len(held))
+	if n <= 0 {
 		return
 	}
-	n := r.output.bytes
-	r.output = outputNote{notedAt: time.Now()}
+	var part agentcontent.Part
+	if len(text) > 0 {
+		part = agentcontent.Tail(string(text), r.output.cut)
+	}
+	r.output = outputNote{bytes: int64(len(held)), text: held, notedAt: time.Now()}
 	ctx, cancel := context.WithTimeout(ctx, outputNoteTimeout)
 	defer cancel()
-	if err := r.a.store.RecordOutput(ctx, r.claim.AccountID, r.claim.RunID, r.claim.LeaseToken, n); err != nil {
+	if err := r.a.store.RecordOutput(ctx, r.claim.AccountID, r.claim.RunID, r.claim.LeaseToken, n, part); err != nil {
 		r.a.log.Warn("agentd: record output", "run_id", r.claim.RunID, "err", err)
 	}
 }

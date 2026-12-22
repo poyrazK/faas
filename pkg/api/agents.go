@@ -42,6 +42,9 @@ const (
 	CodeAgentRunApprovalClosed   = "agent_run_approval_closed"
 	// CodeAgentRunNotFinished: the run has no outputs until it finishes.
 	CodeAgentRunNotFinished = "agent_run_not_finished"
+	// CodeAgentRunContentNotFound: the event has no recorded content, or it
+	// has expired.
+	CodeAgentRunContentNotFound = "agent_run_content_not_found"
 	// CodeAgentOutputFileNotFound: the run kept no such output file.
 	CodeAgentOutputFileNotFound = "agent_output_file_not_found"
 	CodeAgentTenantNotFound     = "agent_tenant_not_found"
@@ -186,6 +189,10 @@ type AgentVersionSpec struct {
 	// without one, or any version created with an empty policy ({}),
 	// reaches nothing but its models.
 	CapabilityPolicy *AgentCapabilityPolicy `json:"capability_policy,omitempty"`
+	// RecordContent keeps what the version's runs read and wrote, redacted,
+	// beside their timelines (ADR-20261222121500 amendment 1). Off by
+	// default.
+	RecordContent bool `json:"record_content,omitempty"`
 }
 
 // Capability tool modes (ADR-20261027090016 §3). A tool in approve mode
@@ -581,23 +588,43 @@ const (
 )
 
 // AgentRunEvent is one entry of a run's timeline. Data is metadata: it never
-// holds a prompt, a tool's arguments or result, or output text.
+// holds a prompt, a tool's arguments or result, or output text. HasContent:
+// the version records content, and AgentRunEventContent holds this event's.
 type AgentRunEvent struct {
 	Seq  int64           `json:"seq"`
 	Type string          `json:"type"`
 	At   time.Time       `json:"at"`
 	Data json.RawMessage `json:"data"`
+
+	HasContent bool `json:"has_content,omitempty"`
+}
+
+// AgentRunEventContent is what one event of a run read and wrote, redacted:
+// a tool's arguments (Input, on tool_started) or result (Output, on
+// tool_finished), a model call's new messages and answer, or the text the
+// harness printed (Output, on output). A nil side was not recorded.
+type AgentRunEventContent struct {
+	Seq             int64     `json:"seq"`
+	Type            string    `json:"type"`
+	Input           *string   `json:"input,omitempty"`
+	InputTruncated  bool      `json:"input_truncated,omitempty"`
+	Output          *string   `json:"output,omitempty"`
+	OutputTruncated bool      `json:"output_truncated,omitempty"`
+	ExpiresAt       time.Time `json:"expires_at"`
 }
 
 // AgentRunEventList is a page of a run's timeline, oldest first. NextAfter
 // is the cursor of the next page. Finished: the run has ended and this page
 // reaches the end of its timeline. Dropped counts events left out because
-// the timeline was full.
+// the timeline was full, and ContentDropped events kept without their
+// content because a content limit was reached.
 type AgentRunEventList struct {
 	Items     []AgentRunEvent `json:"items"`
 	NextAfter int64           `json:"next_after"`
 	Dropped   int64           `json:"dropped"`
-	Finished  bool            `json:"finished"`
+
+	ContentDropped int64 `json:"content_dropped,omitempty"`
+	Finished       bool  `json:"finished"`
 }
 
 // ErrAgentRunEventStreams refuses following one more run live.

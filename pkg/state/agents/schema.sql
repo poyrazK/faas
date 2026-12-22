@@ -109,6 +109,7 @@ CREATE TABLE agent_versions (
  deliveries jsonb NOT NULL DEFAULT '[]',
  pause_during_model_calls boolean NOT NULL DEFAULT true,
  capability_policy jsonb,
+ record_content boolean NOT NULL DEFAULT false,
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_runs (
@@ -1654,7 +1655,9 @@ CREATE TABLE agent_run_timelines (
  last_seq bigint NOT NULL DEFAULT 0,
  dropped bigint NOT NULL DEFAULT 0,
  finished_at timestamptz,
- created_at timestamptz NOT NULL DEFAULT now()
+ created_at timestamptz NOT NULL DEFAULT now(),
+ content_bytes bigint NOT NULL DEFAULT 0,
+ content_dropped bigint NOT NULL DEFAULT 0
 );
 CREATE TABLE agent_run_events (
  run_id uuid NOT NULL,
@@ -1664,5 +1667,18 @@ CREATE TABLE agent_run_events (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY (run_id, seq)
 );
+CREATE TABLE agent_run_event_contents (
+ run_id uuid NOT NULL,
+ seq bigint NOT NULL,
+ input text,
+ input_truncated boolean NOT NULL DEFAULT false,
+ output text,
+ output_truncated boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY (run_id, seq)
+);
+CREATE FUNCTION append_agent_run_event_content(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint,
+ p_input text, p_input_truncated boolean, p_output text, p_output_truncated boolean, p_run_bytes bigint, p_day_bytes bigint)
+RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$;
 CREATE FUNCTION append_agent_run_event(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint)
 RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$;
