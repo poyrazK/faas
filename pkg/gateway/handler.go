@@ -7330,6 +7330,10 @@ haveApp:
 	} else if submitWAF != nil {
 		defer submitWAF()
 	}
+	if wafBody.refuseUpgradeReadError(w, r) {
+		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
+		return
+	}
 
 	// PR-B / kind=validate body gate. Runs AFTER rewrite /
 	// headers / CORS / JWT / IP (so a rewritten path is matched
