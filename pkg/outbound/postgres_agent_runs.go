@@ -25,8 +25,9 @@ func NewPostgresAgentRuns(pool *pgxpool.Pool) (*PostgresAgentRuns, error) {
 }
 
 // AuthorizeAgentRun allows the call when the run is running under the
-// identity's lease, its tenant and version match, and its version names the
-// integration for the integration's provider.
+// identity's lease, its tenant and version match, its tenant (if any) is
+// active, and its version names the integration for the integration's
+// provider. A suspended customer's run is refused at its next call.
 func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity AgentRunIdentity, integrationID string) (AgentRunGrant, bool, error) {
 	if !validAgentRunIDs(identity, integrationID) {
 		return AgentRunGrant{}, false, nil
@@ -45,6 +46,9 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		   AND run.agent_id = $4::uuid
 		   AND run.agent_version = $6
 		   AND coalesce(run.tenant_id::text, '') = $7
+		   AND (run.tenant_id IS NULL OR EXISTS (
+		       SELECT 1 FROM platform_tenants tenant
+		        WHERE tenant.id = run.tenant_id AND tenant.account_id = run.account_id AND tenant.status = 'active'))
 		   AND run.state = 'running'
 		   AND run.lease_expires_at > clock_timestamp()
 		   AND run.cancel_requested_at IS NULL

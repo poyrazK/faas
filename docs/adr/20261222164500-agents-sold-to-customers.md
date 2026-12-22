@@ -1,6 +1,6 @@
 # ADR-20261222164500 · A seller offers hosted agents to its own customers
 
-- **Status:** proposed (owner decisions 2026-12-22)
+- **Status:** accepted (owner, 2026-12-22); slice 1 built, see Amendment 1
 - **Date:** 2026-12-22
 - **Builds:** ADR-20261027090010 §11 and rollout step 14 (tenant attribution,
   meters, seller API), which are not built
@@ -64,8 +64,10 @@ to the customer.
   book its spend to another customer of the same seller. Slice 1 closes this.
 - The call then uses the existing customer rollups, daily limits, plan limits
   and `gregale.ai` events.
-- The two customer rollups gain `agent_id` and `key_owner`. Statements need
-  both, to keep an agent's calls apart from the app's own (§4).
+- A run's calls count in the customer's daily rollup but are left out of the
+  per-minute rollup that statements bill (Amendment 1). The run's own ledger
+  holds their cost.
+- A run cannot create an AI batch (`outbound_agent_run_batch_unsupported`).
 - When a tenant is suspended, its queued runs are cancelled and a running
   run's next model call is refused.
 
@@ -99,8 +101,9 @@ twice.
 
 - A tenant statement gains the source kind `agent_id`: one line per agent and
   offer revision, with the runs charged and the amount.
-- A tenant card's `ai_markup_basis_points` skips rollup rows that have an
-  `agent_id`. Without this, a per-run agent's AI use would be billed twice.
+- A tenant card's `ai_markup_basis_points` never sees an agent's calls, because
+  the rollup it reads leaves them out. Otherwise a per-run agent's AI use would
+  be billed twice.
 - Customer 360 gains an `agents` part: runs by outcome, revenue, AI cost,
   compute cost and margin per agent. Failed runs count as cost, since the
   seller pays for them.
@@ -239,12 +242,12 @@ Plans without agents get none of these.
 Each is dark behind a new internal capability, `agent-offers`, which also needs
 `agents`. Both pricing models and both key modes are released together.
 
-1. **Attribution:** the AI customer from the run identity, the rollup columns,
-   the Customer 360 `agents` part without revenue, and tenant usage.
+1. **Attribution:** the AI customer from the run identity, suspended customers,
+   and the Customer 360 `agents` part without revenue.
 2. **Offers and per-run charges:** offers, revisions, charges, included runs,
    statement lines and waivers.
 3. **Customer keys.**
-4. **Customer API:** scopes, reads, starts, limits and approvals.
+4. **Customer API:** scopes, reads, usage, starts, limits and approvals.
 5. **Hosted page.**
 6. **Usage pricing:** blocked on ADR-20261027090011's conversion factor.
 7. **Production journey:** two customers, one per pricing model. The second
@@ -292,3 +295,23 @@ Slice 1 is useful alone: sellers see what each customer's runs cost.
    start?
 3. Who asks Anthropic for the written confirmation? Without it, offers launch
    with Codex, OpenCode and custom images only.
+
+## Amendment 1 (2026-12-22): slice 1 as built
+
+- **No new rollup columns.** The accepted text added `agent_id` and `key_owner`
+  to both customer rollups. That changes the unique key of live tables, and an
+  older outboundd's `ON CONFLICT` would fail during a release. Leaving a run's
+  calls out of `platform_tenant_ai_usage_minutes` gives the same guarantee. The
+  key owner will come from the offer revision (slice 3).
+- **Batches are refused.** A batch settles after its run has ended, outside the
+  run's spend cap and cost.
+- **Suspended customers.** agentd does not start their queued runs and cancels
+  them with the outcome `tenant_suspended`. A running run is refused at its next
+  model call.
+- **Customer 360.** Runs count when they finish. Their model spend is part of
+  the customer's cost and margin when the cost currency is USD. Compute is shown
+  as a quantity only, until ADR-20261027090011 sets its rate.
+- **Moved:** the customer's own usage view goes to slice 4, with the other
+  customer reads.
+- Slice 1 needs no `agent-offers` capability: it changes only accounts that run
+  agents for platform tenants.

@@ -104,6 +104,11 @@ type AIUsageRecord struct {
 	// PlatformTenantID is the platform tenant the call's
 	// X-Gregale-AI-Customer resolved to, or empty (ADR-20261212122309).
 	PlatformTenantID string
+	// AgentRun marks a hosted agent run's call. It counts toward its
+	// tenant's daily limits but not toward the per-minute rows that tenant
+	// statements bill: the run's own ledger holds its cost
+	// (ADR-20261222164500 §2).
+	AgentRun bool
 	// Tags are the call's usage tags, sorted by key (ADR-1436).
 	Tags []string
 	// TraceID is the call's AI trace, set when its integration records

@@ -377,11 +377,13 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	if caller == appID {
 		instanceID = settlement.instanceID
 	}
+	_, isAgentRun := relayAgentRunFromContext(ctx)
 	record := AIUsageRecord{
 		IntegrationID: integration.ID, Caller: caller, Outcome: outcome, Usage: usage, CostMillicents: exact.Millicents,
 		CostFraction: exact.Fraction,
 		EndUser:      settlement.endUser, Tags: settlement.tags, LeaseID: settlement.leaseID,
 		PlatformTenantID:           settlement.customer,
+		AgentRun:                   isAgentRun,
 		PromptCacheSavedMillicents: promptCacheSavedMillicents(integration, usage, cost),
 		TraceID:                    settlement.traceID, ToolCalls: settled.toolCalls, ToolSignature: settled.toolSignature,
 		CallID: settlement.callID, QualityFlags: settled.qualityFlags, InstanceID: instanceID,
@@ -450,9 +452,10 @@ func (h *Handler) settleAICacheHit(ctx context.Context, integration Integration,
 	if caller == "" {
 		caller = AIUsageCallerRuns
 	}
+	_, isAgentRun := relayAgentRunFromContext(ctx)
 	record := AIUsageRecord{IntegrationID: integration.ID, Caller: caller, Outcome: AIUsageOutcomeKnown,
 		Usage: AIUsage{Model: usage.Model, Known: true}, Cached: true, CacheSavedMillicents: saved, LeaseID: settlement.leaseID,
-		PlatformTenantID: settlement.customer}
+		PlatformTenantID: settlement.customer, AgentRun: isAgentRun}
 	record.task = h.taskCall(integration, settlement, record)
 	record.rollout = rolloutSettlement(ctx, integration, settlement, record)
 	write := func(ctx context.Context) ([]AIBudgetAlert, error) { return nil, recorder.RecordAIUsage(ctx, record) }

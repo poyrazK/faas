@@ -436,7 +436,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// ADR-20261212122309: the platform tenant the call serves.
-	aiCustomer, customerProblem := h.aiCallCustomer(r.Context(), r, integration)
+	// An agent run's customer is the tenant agentd started it for, never a
+	// value the guest sends (ADR-20261222164500 §2).
+	aiCustomer, customerProblem := agentRunGrant.TenantID, (*aiCustomerProblem)(nil)
+	if !isAgentRun {
+		aiCustomer, customerProblem = h.aiCallCustomer(r.Context(), r, integration)
+	}
 	if customerProblem != nil {
 		h.Metrics.ObserveRejection(metricIntegrationID, customerProblem.code)
 		writeProblem(w, customerProblem.status, customerProblem.code, customerProblem.title, "")
@@ -551,6 +556,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// ADR-1431: a batch creation is admitted at the batch's estimate.
 	var batch *AIBatch
 	if aiPlan != nil && aiPlan.endpoint.batch {
+		if isAgentRun {
+			// A batch settles after its run has ended, outside the run's
+			// spend cap and cost (ADR-20261222164500 §2).
+			h.Metrics.ObserveRejection(metricIntegrationID, "outbound_agent_run_batch_unsupported")
+			writeProblem(w, http.StatusForbidden, "outbound_agent_run_batch_unsupported",
+				"Agent runs cannot create AI batches: a batch would settle after the run and outside its spend cap", "")
+			return
+		}
 		if batch, ok = h.planBatch(w, r, integration, aiPlan, aiReq, path, appID, bindingAppID, metricIntegrationID); !ok {
 			return
 		}

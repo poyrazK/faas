@@ -41,6 +41,7 @@ type Store interface {
 	Requeue(ctx context.Context, runID, token string) error
 	FinishRun(ctx context.Context, accountID, runID, token string, f agentstore.Finish) error
 	ExpireLeases(ctx context.Context) (int64, int64, error)
+	CancelSuspendedTenantRuns(ctx context.Context) (int64, error)
 	QueueStats(ctx context.Context) (int, time.Duration, error)
 }
 
@@ -209,14 +210,19 @@ func (a *Agentd) claim(ctx context.Context) (agentstore.Claim, bool, error) {
 	})
 }
 
-// SweepOnce handles expired leases once and refreshes the queue gauges.
+// SweepOnce handles expired leases once, cancels suspended tenants' queued
+// runs and refreshes the queue gauges.
 func (a *Agentd) SweepOnce(ctx context.Context) error {
 	requeued, failed, err := a.store.ExpireLeases(ctx)
 	if requeued+failed > 0 {
 		a.log.Info("agentd: expired leases", "requeued", requeued, "failed", failed)
 	}
+	cancelled, cancelErr := a.store.CancelSuspendedTenantRuns(ctx)
+	if cancelled > 0 {
+		a.log.Info("agentd: cancelled suspended tenants' queued runs", "cancelled", cancelled)
+	}
 	a.observeQueue(ctx)
-	return err
+	return errors.Join(err, cancelErr)
 }
 
 func (a *Agentd) sweep(ctx context.Context) {

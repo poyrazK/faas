@@ -102661,6 +102661,13 @@ CREATE INDEX agent_runs_account_queued_idx ON public.agent_runs USING btree (acc
 
 
 --
+-- Name: agent_runs_customer_finished_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_runs_customer_finished_idx ON public.agent_runs USING btree (account_id, tenant_id, finished_at) WHERE ((tenant_id IS NOT NULL) AND (finished_at IS NOT NULL));
+
+
+--
 -- Name: agent_runs_dedupe_idx; Type: INDEX; Schema: public; Owner: -
 --
 

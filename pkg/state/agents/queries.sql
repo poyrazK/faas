@@ -148,9 +148,11 @@ UPDATE agent_runs SET cancel_requested_at=coalesce(cancel_requested_at,now()), u
 -- agentd (ADR-20261027090014 §1) owns every transition after queued.
 
 -- name: ListClaimableAgentRuns :many
--- Oldest first. Rows another replica holds are skipped, not waited on.
+-- Oldest first. Rows another replica holds are skipped, not waited on. A
+-- suspended tenant's run never starts (ADR-20261222164500 §2).
 SELECT id::text AS id, account_id::text AS account_id FROM agent_runs
- WHERE state='queued' ORDER BY queued_at, id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED;
+ WHERE state='queued' AND NOT EXISTS (SELECT 1 FROM platform_tenants t
+   WHERE t.id=agent_runs.tenant_id AND t.account_id=agent_runs.account_id AND t.status<>'active') ORDER BY queued_at, id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED;
 
 -- name: AgentRunQueueStats :one
 -- Every account's queued runs and how long the oldest has waited, for
@@ -275,6 +277,15 @@ UPDATE agent_runs SET state='failed', outcome_code='lease_lost',
   finished_at=now(), lease_token=NULL, lease_expires_at=NULL, updated_at=now()
  WHERE state IN ('running','delivering') AND lease_expires_at < now()
  RETURNING id::text AS id, account_id::text AS account_id;
+
+-- name: CancelSuspendedTenantAgentRuns :many
+-- A suspended tenant's queued runs end here; a running one is refused at its
+-- next model call (ADR-20261222164500 §2).
+UPDATE agent_runs r SET state='cancelled', cancel_requested_at=now(), finished_at=now(), outcome_code='tenant_suspended',
+  outcome_message='the customer this run was queued for is suspended', updated_at=now()
+ FROM platform_tenants t
+ WHERE r.state='queued' AND t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active'
+ RETURNING r.id::text AS id, r.account_id::text AS account_id;
 
 -- name: GetAgentRunOutputs :one
 SELECT result, files, log_tail, log_truncated FROM agent_run_outputs

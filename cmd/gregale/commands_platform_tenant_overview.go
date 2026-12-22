@@ -80,6 +80,9 @@ func printCustomer360(out api.Customer360Response) {
 		_, _ = fmt.Fprintf(osStdout, "  compute %s, AI gateway %s\n", formatMillicents(out.Cost.Currency, out.Cost.ComputeCostMillicents),
 			formatMillicents(out.AI.Currency, out.Cost.AICostMillicents))
 	}
+	if out.Cost.AgentAICostMillicents > 0 {
+		_, _ = fmt.Fprintf(osStdout, "  agent runs' models %s\n", formatMillicents(api.BillingCurrency, out.Cost.AgentAICostMillicents))
+	}
 	if out.Cost.MarginMillicents != nil {
 		_, _ = fmt.Fprintf(osStdout, "Margin: %s\n", formatMillicents(out.Cost.Currency, *out.Cost.MarginMillicents))
 	}
@@ -99,6 +102,7 @@ func printCustomer360(out api.Customer360Response) {
 		_ = tw.Flush()
 	}
 	printCustomer360AI(out.AI)
+	printCustomer360Agents(out.Agents)
 	printCustomer360User(out.User)
 	if len(out.Flags) > 0 {
 		_, _ = fmt.Fprintln(osStdout)
@@ -168,6 +172,22 @@ func printCustomer360AI(ai api.Customer360AI) {
 	for _, u := range ai.Usage {
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%d\t%s\n", firstNonEmpty(u.IntegrationName, u.IntegrationID),
 			firstNonEmpty(u.AppName, u.AppID, "-"), u.Requests, u.ErrorRequests, u.Tokens, formatMillicents(ai.Currency, u.CostMillicents))
+	}
+	_ = tw.Flush()
+}
+
+// printCustomer360Agents prints the customer's hosted agent runs
+// (ADR-20261222164500); nothing when it had none.
+func printCustomer360Agents(a *api.Customer360Agents) {
+	if a == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(osStdout, "\nAgent runs: %d finished, %d succeeded, %s\n", a.Runs, a.Succeeded, formatMillicents(a.Currency, a.AICostMillicents))
+	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "AGENT\tRUNS\tSUCCEEDED\tFAILED\tCANCELLED\tMODEL COST\tNOT SUCCEEDED")
+	for _, u := range a.Usage {
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%s\t%s\n", firstNonEmpty(u.AgentName, u.AgentID), u.Runs, u.Succeeded, u.Failed,
+			u.Cancelled, formatMillicents(a.Currency, u.AICostMillicents), formatMillicents(a.Currency, u.UnsuccessfulAICostMillicents))
 	}
 	_ = tw.Flush()
 }

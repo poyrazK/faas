@@ -1478,6 +1478,41 @@ func (q *Queries) CancelSandboxSessionPause(ctx context.Context, db DBTX, arg Ca
 	return result.RowsAffected(), nil
 }
 
+const cancelSuspendedTenantAgentRuns = `-- name: CancelSuspendedTenantAgentRuns :many
+UPDATE agent_runs r SET state='cancelled', cancel_requested_at=now(), finished_at=now(), outcome_code='tenant_suspended',
+  outcome_message='the customer this run was queued for is suspended', updated_at=now()
+ FROM platform_tenants t
+ WHERE r.state='queued' AND t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active'
+ RETURNING r.id::text AS id, r.account_id::text AS account_id
+`
+
+type CancelSuspendedTenantAgentRunsRow struct {
+	ID        string
+	AccountID string
+}
+
+// A suspended tenant's queued runs end here; a running one is refused at its
+// next model call (ADR-20261222164500 §2).
+func (q *Queries) CancelSuspendedTenantAgentRuns(ctx context.Context, db DBTX) ([]CancelSuspendedTenantAgentRunsRow, error) {
+	rows, err := db.Query(ctx, cancelSuspendedTenantAgentRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CancelSuspendedTenantAgentRunsRow{}
+	for rows.Next() {
+		var i CancelSuspendedTenantAgentRunsRow
+		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const chargeSandboxSessionBudgets = `-- name: ChargeSandboxSessionBudgets :many
 WITH totals AS (
   SELECT sb.id AS sandbox_id, sb.created_by_key_id AS key_id, k.account_id,
@@ -10248,7 +10283,8 @@ func (q *Queries) ListAgentRuns(ctx context.Context, db DBTX, arg ListAgentRunsP
 const listClaimableAgentRuns = `-- name: ListClaimableAgentRuns :many
 
 SELECT id::text AS id, account_id::text AS account_id FROM agent_runs
- WHERE state='queued' ORDER BY queued_at, id LIMIT $1::integer FOR UPDATE SKIP LOCKED
+ WHERE state='queued' AND NOT EXISTS (SELECT 1 FROM platform_tenants t
+   WHERE t.id=agent_runs.tenant_id AND t.account_id=agent_runs.account_id AND t.status<>'active') ORDER BY queued_at, id LIMIT $1::integer FOR UPDATE SKIP LOCKED
 `
 
 type ListClaimableAgentRunsRow struct {
@@ -10257,7 +10293,8 @@ type ListClaimableAgentRunsRow struct {
 }
 
 // agentd (ADR-20261027090014 §1) owns every transition after queued.
-// Oldest first. Rows another replica holds are skipped, not waited on.
+// Oldest first. Rows another replica holds are skipped, not waited on. A
+// suspended tenant's run never starts (ADR-20261222164500 §2).
 func (q *Queries) ListClaimableAgentRuns(ctx context.Context, db DBTX, maxRows int32) ([]ListClaimableAgentRunsRow, error) {
 	rows, err := db.Query(ctx, listClaimableAgentRuns, maxRows)
 	if err != nil {
