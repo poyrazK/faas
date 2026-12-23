@@ -29704,6 +29704,32 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_warm_snapshots",
+    "columns": [
+      "account_id",
+      "base_key",
+      "browser",
+      "capture_id",
+      "changed_at",
+      "cpu_millicores",
+      "cpu_platform",
+      "drive_id",
+      "drive_key",
+      "fc_version",
+      "last_used_at",
+      "mem_bytes",
+      "network",
+      "node_id",
+      "ram_mb",
+      "slot_id",
+      "state",
+      "storage_key",
+      "vcpu",
+      "vmstate_storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_context_packages",
     "columns": [
       "account_id",

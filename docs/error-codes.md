@@ -1360,6 +1360,16 @@ HTTP 409 Conflict · Workload is in both --only and --exclude
 
 HTTP 400 Bad Request · Exclude slug is not a workload in this commit
 
+### `execution_limit_exceeded`
+
+HTTP 403 Forbidden · Execution limit exceeds plan
+
+See [Disposable isolated runs](executions.md#limits).
+
+### `execution_limit_invalid`
+
+HTTP 422 Unprocessable Entity · Invalid execution request
+
 ### `execution_mode_conflict`
 
 HTTP 422 Unprocessable Entity · Execution mode conflicts with the app's behavior
@@ -1367,6 +1377,38 @@ HTTP 422 Unprocessable Entity · Execution mode conflicts with the app's behavio
 Your app did not behave like its execution mode
 
 See [Errors](errors.md).
+
+### `execution_network_invalid`
+
+HTTP 422 Unprocessable Entity · Invalid execution request
+
+### `execution_payload_invalid`
+
+HTTP 422 Unprocessable Entity · Many operations send this code; the response's `title` and `detail` name the failure.
+
+### `execution_payload_too_large`
+
+HTTP 413 Request Entity Too Large · Execution payload too large
+
+See [Disposable isolated runs](executions.md#limits).
+
+### `execution_runtime_invalid`
+
+HTTP 422 Unprocessable Entity · Invalid execution request
+
+### `execution_source_invalid`
+
+HTTP 422 Unprocessable Entity · Invalid execution request
+
+### `execution_workflow_step_exists`
+
+HTTP 409 Conflict · Workflow step already submitted
+
+### `executions_not_allowed`
+
+HTTP 403 Forbidden · Executions are not available
+
+See [Plans and pricing](plans.md).
 
 ### `export_rate_limited`
 

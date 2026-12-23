@@ -2,9 +2,8 @@ package sched
 
 // Pre-captured warm sandbox snapshots (ADR-20261128180407 amendment 2 §5).
 // A session's warm snapshot is otherwise captured only after the shape's
-// first cold-booted session on a node ends cleanly, and schedd keeps the
-// slots in memory, so every first session of a shape on a node, and every
-// session after a restart, cold-boots. The operator lists the shapes worth
+// first cold-booted session on a node ends cleanly, so every first session of
+// a shape on a node, and after a release that changes the base, cold-boots. The operator lists the shapes worth
 // keeping warm; schedd captures each on each active agent-pool node whose
 // slot is empty, at start and every SandboxPrewarmEverySec. A capture is
 // admitted like a session pinned to its node, so a node without room is
@@ -144,7 +143,7 @@ func (r *AgentRunner) prewarmNode(ctx context.Context, node state.ComputeNode, s
 	// (sandbox measured charge): the admission figure counts their charge.
 	used := max(r.engine.Ledger().ResidentRAMForNode(node.ID), r.engine.Ledger().AdmissionUsedMB(node.ID))
 	if r.sandboxSnapshotFor(slot, spec) != nil || !prewarmHasHeadroom(used, node.AdmissionCeilingMB, spec.MemSizeMiB) ||
-		!r.claimSandboxCapture(slot, spec) {
+		!r.claimSandboxCapture(ctx, slot, spec) {
 		return false
 	}
 	req := Request{Instance: spec.Instance, Plan: spec.Plan, RAMMB: spec.MemSizeMiB, VCPU: spec.VCPU,
@@ -172,21 +171,49 @@ func prewarmHasHeadroom(residentMB, ceilingMB, ramMB int) bool {
 	return ceilingMB > 0 && (residentMB+api.BillableRAMMB(ramMB))*100 <= ceilingMB*api.SandboxPrewarmMaxResidencyPct
 }
 
-// RunSandboxPrewarm keeps the listed shapes warm until ctx ends.
+// prewarmShapes are the listed shapes' slots, with no node.
+func (r *AgentRunner) prewarmShapes() map[sandboxSnapshotShape]bool {
+	out := map[sandboxSnapshotShape]bool{}
+	for _, shape := range r.cfg.SandboxPrewarm {
+		if spec, ok := r.prewarmSpec(shape); ok {
+			out[r.sandboxShape("", spec)] = true
+		}
+	}
+	return out
+}
+
+func anyNode(shape sandboxSnapshotShape) sandboxSnapshotShape {
+	shape.node = ""
+	return shape
+}
+
+// sandboxSnapshotRetryEvery is how soon recorded slots a node did not check
+// are asked about again.
+const sandboxSnapshotRetryEvery = time.Minute
+
+// RunSandboxPrewarm settles the recorded slots, keeps the listed shapes warm,
+// and deletes retired captures, until ctx ends.
 func (r *AgentRunner) RunSandboxPrewarm(ctx context.Context) {
-	if !r.cfg.SandboxSnapshots || len(r.cfg.SandboxPrewarm) == 0 {
+	if !r.cfg.SandboxSnapshots || r.cfg.SandboxSnapshotStore == nil && len(r.cfg.SandboxPrewarm) == 0 {
 		return
 	}
-	t := time.NewTicker(time.Duration(api.SandboxPrewarmEverySec) * time.Second)
-	defer t.Stop()
 	for {
+		restored, pending := r.SettleSandboxSnapshots(ctx)
+		if restored > 0 {
+			slog.Default().Info("sched: took back recorded sandbox snapshots", "restored", restored)
+		}
 		if n := r.PrewarmSandboxesOnce(ctx); n > 0 {
 			slog.Default().Info("sched: prewarmed sandbox snapshots", "captured", n)
+		}
+		r.ReapSandboxSnapshots(ctx)
+		wait := time.Duration(api.SandboxPrewarmEverySec) * time.Second
+		if pending {
+			wait = sandboxSnapshotRetryEvery
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(wait):
 		}
 	}
 }
