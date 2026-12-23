@@ -610,7 +610,42 @@ Native/provider deployment qualification remains separate.
 
 ## Event substrate benchmark (V12) — 2026-10-22
 
-## Managed PostgreSQL GA — 2026-10-31 (not released)
+## Managed PostgreSQL GA — 2026-10-31 (on production for the owner's account)
+
+**2026-12-23 public-release gate ([ADR-20261031091607](adr/20261031091607-managed-postgres-ga.md)):**
+
+- **PG-01, lifecycle evidence: journey green, release checks open.**
+  `TestManagedPostgres` passed 16 of 16 steps against production on 2026-12-20
+  (rc.415, `9f8ec90abc`, owner account, Scale). Seconds per step, including the
+  journey's own waits:
+
+  | Step | Seconds |
+  |---|---|
+  | create database | 20.9 |
+  | attach to the app | 8.7 |
+  | migrate | 84.8 |
+  | credential rotation | 24.4 |
+  | resize to `burstable` | 47.3 |
+  | idle suspend and wake (6-minute idle; first read 1.6 s) | 363.0 |
+  | restore to a point in time | 41.1 |
+  | restore drill | 80.2 |
+  | scheduled delete | 6.3 |
+  | recover | 13.4 |
+  | purge | 6.5 |
+
+  This closes the three failures of 2026-11-15 below. Still open:
+  - the qualification evidence is not part of the release checks: the full
+    qualification tests run in the nightly tier (`ci.yml`), which gates no release
+    (ADR-20261018104452). Its managed PostgreSQL jobs (pg shards 2b and 2c) passed
+    on 2026-12-23, although the nightly run as a whole failed in other jobs;
+  - the journey restarts the app but not the platform's daemons, so restart
+    recovery rests on the October qualification runs, not on production.
+- **PG-03, customer recovery: open.** The first production run of
+  `TestManagedPostgresRestoreSwitch` (2026-12-22, rc.417) failed with
+  `drain_timeout`, and the app was unavailable for almost 11 minutes. The fix
+  ([ADR-20261222135238](adr/20261222135238-observed-postgres-drain-retirement.md))
+  is merged but not released, and `database_rollbacks` is off on production until
+  it is. PG-03 then needs three production runs within the targets of amendment 2.
 
 **2026-11-15 production journey (rc.344, owner account):**
 `TestManagedPostgres` ran against production for the first time. It passed:
@@ -623,7 +658,7 @@ Three steps failed:
 - after a point-in-time restore (ready in 24 s) was attached, `app restart --fresh --wait` did not finish in 10 minutes.
 
 The later steps (delete, recover, purge) were skipped. The journey's app and
-databases were cleaned up. PG-01 lifecycle evidence is not green.
+databases were cleaned up. PG-01 lifecycle evidence was not green at this point.
 
 **2026-11-15 update ([ADR-20261031091607 amendment 1](adr/20261031091607-managed-postgres-ga.md)):**
 `database-rollbacks` is GA and now includes `gregale postgres restore --switch`,
@@ -647,10 +682,7 @@ of [#6146](https://github.com/poyrazK/faas/issues/6146) (lifecycle evidence,
 sustained production use with priced continuation, customer recovery).
 
 Open evidence:
-- `tests/journeys/postgres_test.go::TestManagedPostgres` has not run against
-  production yet. It needs the release, an approved production backend and
-  the owner's account released by the `managed_postgres` flag (the
-  [GA rollout](managed-postgres.md#ga-rollout)).
+- The gate's remaining work is listed under 2026-12-23 above.
 - The compute and storage cap qualifications, the deletion hold check and the
   enforcement switches are operator steps in the same rollout.
 - Free and Hobby restore into the restore slot
