@@ -4034,6 +4034,18 @@ func (q *Queries) DeleteSandboxTool(ctx context.Context, db DBTX, arg DeleteSand
 	return i, err
 }
 
+const deleteSandboxToolBillingPolicy = `-- name: DeleteSandboxToolBillingPolicy :execrows
+DELETE FROM sandbox_tool_billing_policies WHERE account_id=$1::text::uuid
+`
+
+func (q *Queries) DeleteSandboxToolBillingPolicy(ctx context.Context, db DBTX, accountID string) (int64, error) {
+	result, err := db.Exec(ctx, deleteSandboxToolBillingPolicy, accountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteSandboxToolVersion = `-- name: DeleteSandboxToolVersion :one
 UPDATE sandbox_tool_versions sv SET deleted_at=now(), updated_at=now(), next_at=now(),
   step=CASE WHEN sv.step='done' AND sv.state='ready' THEN 'cleanup' ELSE sv.step END
@@ -7449,6 +7461,17 @@ func (q *Queries) GetSandboxTaskResult(ctx context.Context, db DBTX, arg GetSand
 	return i, err
 }
 
+const getSandboxToolBillingPolicy = `-- name: GetSandboxToolBillingPolicy :one
+SELECT block_overdue_after_days FROM sandbox_tool_billing_policies WHERE account_id=$1::text::uuid
+`
+
+func (q *Queries) GetSandboxToolBillingPolicy(ctx context.Context, db DBTX, accountID string) (int32, error) {
+	row := db.QueryRow(ctx, getSandboxToolBillingPolicy, accountID)
+	var block_overdue_after_days int32
+	err := row.Scan(&block_overdue_after_days)
+	return block_overdue_after_days, err
+}
+
 const getSandboxToolCall = `-- name: GetSandboxToolCall :one
 SELECT c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS tool_id, c.version_id::text AS version_id,
   c.caller_account_id::text AS caller_account_id, coalesce(c.grant_id::text, '')::text AS grant_id,
@@ -7767,6 +7790,24 @@ func (q *Queries) HandoffSandboxToolStatement(ctx context.Context, db DBTX, arg 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const hastenStatementInvoiceSync = `-- name: HastenStatementInvoiceSync :exec
+UPDATE usage_statement_invoice_exports SET next_status_sync_at=now() + make_interval(secs => $1::int)
+ WHERE id=$2::text::uuid
+   AND next_status_sync_at > now() + make_interval(secs => $1::int)
+`
+
+type HastenStatementInvoiceSyncParams struct {
+	WaitSeconds int32
+	ExportID    string
+}
+
+// An invoice that refuses calls has its payment read again within
+// wait_seconds, so paying it lets the grantee back in soon.
+func (q *Queries) HastenStatementInvoiceSync(ctx context.Context, db DBTX, arg HastenStatementInvoiceSyncParams) error {
+	_, err := db.Exec(ctx, hastenStatementInvoiceSync, arg.WaitSeconds, arg.ExportID)
+	return err
 }
 
 const holdSandboxBrowserProfile = `-- name: HoldSandboxBrowserProfile :exec
@@ -9757,11 +9798,12 @@ func (q *Queries) InsertSandboxTool(ctx context.Context, db DBTX, arg InsertSand
 
 const insertSandboxToolCall = `-- name: InsertSandboxToolCall :one
 INSERT INTO sandbox_tool_calls (account_id, tool_id, version_id, caller_account_id, grant_id, idempotency_key, input,
-  price_millicents)
+  price_millicents, reserved_mb_ms)
 SELECT v.account_id, v.tool_id, v.id, $1::text::uuid, NULLIF($2::text, '')::uuid,
-  NULLIF($3::text, ''), $4::jsonb, $5::bigint
+  NULLIF($3::text, ''), $4::jsonb, $5::bigint,
+  $6::bigint
   FROM sandbox_tool_versions v
- WHERE v.id=$6::text::uuid AND v.account_id=$7::text::uuid
+ WHERE v.id=$7::text::uuid AND v.account_id=$8::text::uuid
    AND v.state='ready' AND v.deleted_at IS NULL
 RETURNING id::text AS id
 `
@@ -9772,6 +9814,7 @@ type InsertSandboxToolCallParams struct {
 	IdempotencyKey  string
 	Input           []byte
 	PriceMillicents int64
+	ReservedMbMs    int64
 	VersionID       string
 	AccountID       string
 }
@@ -9785,6 +9828,7 @@ func (q *Queries) InsertSandboxToolCall(ctx context.Context, db DBTX, arg Insert
 		arg.IdempotencyKey,
 		arg.Input,
 		arg.PriceMillicents,
+		arg.ReservedMbMs,
 		arg.VersionID,
 		arg.AccountID,
 	)
@@ -12637,7 +12681,7 @@ func (q *Queries) ListSandboxToolVersions(ctx context.Context, db DBTX, arg List
 }
 
 const listSandboxTools = `-- name: ListSandboxTools :many
-SELECT t.id::text AS id, t.name, t.created_at,
+SELECT t.id::text AS id, t.name, t.created_at, coalesce(t.spend_cap_millicents, 0)::bigint AS spend_cap_millicents,
   coalesce((SELECT max(v.n) FROM sandbox_tool_versions v WHERE v.tool_id=t.id AND v.state='ready'
     AND v.deleted_at IS NULL), 0)::integer AS latest_n
  FROM sandbox_tools t
@@ -12653,10 +12697,11 @@ type ListSandboxToolsParams struct {
 }
 
 type ListSandboxToolsRow struct {
-	ID        string
-	Name      string
-	CreatedAt pgtype.Timestamptz
-	LatestN   int32
+	ID                 string
+	Name               string
+	CreatedAt          pgtype.Timestamptz
+	SpendCapMillicents int64
+	LatestN            int32
 }
 
 // An account's live tools, newest first; name narrows to one. latest_n is
@@ -12674,6 +12719,7 @@ func (q *Queries) ListSandboxTools(ctx context.Context, db DBTX, arg ListSandbox
 			&i.ID,
 			&i.Name,
 			&i.CreatedAt,
+			&i.SpendCapMillicents,
 			&i.LatestN,
 		); err != nil {
 			return nil, err
@@ -14814,6 +14860,78 @@ func (q *Queries) OpenSandboxByLabel(ctx context.Context, db DBTX, arg OpenSandb
 	return id, err
 }
 
+const overdueSandboxToolStatements = `-- name: OverdueSandboxToolStatements :many
+SELECT DISTINCT ON (st.grantee_kind, st.grantee_id) st.id::text AS id, st.grantee_kind, st.grantee_id::text AS grantee_id,
+  st.grantee_label, st.period_start, st.total_millicents, e.id::text AS export_id, e.due_at::timestamptz AS due_at
+  FROM sandbox_tool_billing_policies p
+  JOIN sandbox_tool_statements st ON st.account_id=p.account_id
+  JOIN usage_statement_invoice_exports e ON e.account_id=st.account_id AND e.source_kind='sandbox_tool' AND e.statement_id=st.id
+ WHERE p.account_id=$1::text::uuid
+   AND ($2::text='' OR (st.grantee_kind=$3::text
+        AND st.grantee_id=NULLIF($2::text, '')::uuid))
+   AND e.status='completed' AND e.payment_status IN ('open','uncollectible') AND coalesce(e.amount_remaining_minor, 1) > 0
+   AND e.due_at + make_interval(days => p.block_overdue_after_days) <= now()
+   AND e.status_synced_at > now() - make_interval(secs => $4::int)
+ ORDER BY st.grantee_kind, st.grantee_id, e.due_at, st.id
+ LIMIT 500
+`
+
+type OverdueSandboxToolStatementsParams struct {
+	AccountID     string
+	GranteeID     string
+	GranteeKind   string
+	MaxAgeSeconds int32
+}
+
+type OverdueSandboxToolStatementsRow struct {
+	ID              string
+	GranteeKind     string
+	GranteeID       string
+	GranteeLabel    string
+	PeriodStart     pgtype.Timestamptz
+	TotalMillicents int64
+	ExportID        string
+	DueAt           pgtype.Timestamptz
+}
+
+// The oldest unpaid statement invoice of each grantee that the owner's rule
+// refuses calls for; grantee_id narrows to one. A payment status read
+// longer ago than max_age_seconds holds no one, as for API consumers
+// (ADR-20261019180000).
+func (q *Queries) OverdueSandboxToolStatements(ctx context.Context, db DBTX, arg OverdueSandboxToolStatementsParams) ([]OverdueSandboxToolStatementsRow, error) {
+	rows, err := db.Query(ctx, overdueSandboxToolStatements,
+		arg.AccountID,
+		arg.GranteeID,
+		arg.GranteeKind,
+		arg.MaxAgeSeconds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OverdueSandboxToolStatementsRow{}
+	for rows.Next() {
+		var i OverdueSandboxToolStatementsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.GranteeKind,
+			&i.GranteeID,
+			&i.GranteeLabel,
+			&i.PeriodStart,
+			&i.TotalMillicents,
+			&i.ExportID,
+			&i.DueAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pauseExpiredPersistentSandboxSessions = `-- name: PauseExpiredPersistentSandboxSessions :execrows
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
   durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
@@ -15377,6 +15495,22 @@ func (q *Queries) PutSandboxPipelineAppPolicy(ctx context.Context, db DBTX, arg 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const putSandboxToolBillingPolicy = `-- name: PutSandboxToolBillingPolicy :exec
+INSERT INTO sandbox_tool_billing_policies (account_id, block_overdue_after_days)
+VALUES ($1::text::uuid, $2::int)
+ON CONFLICT (account_id) DO UPDATE SET block_overdue_after_days=EXCLUDED.block_overdue_after_days, updated_at=now()
+`
+
+type PutSandboxToolBillingPolicyParams struct {
+	AccountID             string
+	BlockOverdueAfterDays int32
+}
+
+func (q *Queries) PutSandboxToolBillingPolicy(ctx context.Context, db DBTX, arg PutSandboxToolBillingPolicyParams) error {
+	_, err := db.Exec(ctx, putSandboxToolBillingPolicy, arg.AccountID, arg.BlockOverdueAfterDays)
+	return err
 }
 
 const putSandboxWorkspaceCancellation = `-- name: PutSandboxWorkspaceCancellation :exec
@@ -19684,6 +19818,34 @@ func (q *Queries) SandboxToolCallIDByKey(ctx context.Context, db DBTX, arg Sandb
 	return id, err
 }
 
+const sandboxToolCallReserve = `-- name: SandboxToolCallReserve :one
+SELECT v.tool_id::text AS tool_id,
+  (coalesce(k.ram_mb, 0)::bigint * (v.timeout_sec + $1::int) * 1000)::bigint AS reserved_mb_ms
+  FROM sandbox_tool_versions v
+  LEFT JOIN sandbox_checkpoints k ON k.id=NULLIF(v.progress->>'ready_checkpoint_id', '')::uuid
+ WHERE v.id=$2::text::uuid AND v.account_id=$3::text::uuid
+`
+
+type SandboxToolCallReserveParams struct {
+	GraceSeconds int32
+	VersionID    string
+	AccountID    string
+}
+
+type SandboxToolCallReserveRow struct {
+	ToolID       string
+	ReservedMbMs int64
+}
+
+// A grantee's call may use its version's memory for its whole timeout and
+// grace_seconds of start and close.
+func (q *Queries) SandboxToolCallReserve(ctx context.Context, db DBTX, arg SandboxToolCallReserveParams) (SandboxToolCallReserveRow, error) {
+	row := db.QueryRow(ctx, sandboxToolCallReserve, arg.GraceSeconds, arg.VersionID, arg.AccountID)
+	var i SandboxToolCallReserveRow
+	err := row.Scan(&i.ToolID, &i.ReservedMbMs)
+	return i, err
+}
+
 const sandboxToolCallStateForUpdate = `-- name: SandboxToolCallStateForUpdate :one
 SELECT state FROM sandbox_tool_calls WHERE id=$1::text::uuid FOR UPDATE
 `
@@ -19795,6 +19957,30 @@ func (q *Queries) SandboxToolCharges(ctx context.Context, db DBTX, arg SandboxTo
 		return nil, err
 	}
 	return items, nil
+}
+
+const sandboxToolSpend = `-- name: SandboxToolSpend :one
+SELECT coalesce((SELECT s.billable_mb_ms FROM sandbox_tool_spend s WHERE s.tool_id=t.id
+     AND s.period_start=date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'), 0)::bigint AS settled_mb_ms,
+  coalesce((SELECT sum(c.reserved_mb_ms) FROM sandbox_tool_calls c WHERE c.tool_id=t.id AND c.grant_id IS NOT NULL
+     AND c.settled_at IS NULL AND c.created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'), 0)::bigint AS held_mb_ms,
+  coalesce(t.spend_cap_millicents, 0)::bigint AS spend_cap_millicents
+  FROM sandbox_tools t WHERE t.id=$1::text::uuid
+`
+
+type SandboxToolSpendRow struct {
+	SettledMbMs        int64
+	HeldMbMs           int64
+	SpendCapMillicents int64
+}
+
+// What grantees' calls of a tool used this UTC month: settled, and held for
+// the calls not settled yet (ADR-20261218142233 amendment 4).
+func (q *Queries) SandboxToolSpend(ctx context.Context, db DBTX, toolID string) (SandboxToolSpendRow, error) {
+	row := db.QueryRow(ctx, sandboxToolSpend, toolID)
+	var i SandboxToolSpendRow
+	err := row.Scan(&i.SettledMbMs, &i.HeldMbMs, &i.SpendCapMillicents)
+	return i, err
 }
 
 const sandboxToolVersionCounts = `-- name: SandboxToolVersionCounts :one
@@ -20020,7 +20206,8 @@ func (q *Queries) SaveSandboxJob(ctx context.Context, db DBTX, arg SaveSandboxJo
 
 const saveSandboxToolCall = `-- name: SaveSandboxToolCall :execrows
 UPDATE sandbox_tool_calls
-SET state=$1::text, progress=$2::jsonb, output=$3::jsonb,
+SET state=$1::text, progress=$2::jsonb,
+  session_id=coalesce(session_id, NULLIF($2::jsonb->>'session_id', '')::uuid), output=$3::jsonb,
   files=$4::jsonb,
   exit_code=$5::int, stderr_tail=NULLIF($6::text, ''),
   error_code=NULLIF($7::text, ''), error_message=NULLIF($8::text, ''),
@@ -20048,7 +20235,7 @@ type SaveSandboxToolCallParams struct {
 }
 
 // The worker records a call's step under its lease; a final state stamps
-// finished_at.
+// finished_at. session_id outlives the progress the run clears.
 func (q *Queries) SaveSandboxToolCall(ctx context.Context, db DBTX, arg SaveSandboxToolCallParams) (int64, error) {
 	result, err := db.Exec(ctx, saveSandboxToolCall,
 		arg.NewState,
@@ -20357,6 +20544,26 @@ func (q *Queries) SetSandboxTCPPublicPort(ctx context.Context, db DBTX, arg SetS
 	return i, err
 }
 
+const setSandboxToolSpendCap = `-- name: SetSandboxToolSpendCap :execrows
+UPDATE sandbox_tools SET spend_cap_millicents=NULLIF($1::bigint, 0), updated_at=now()
+ WHERE id=$2::text::uuid AND account_id=$3::text::uuid AND deleted_at IS NULL
+`
+
+type SetSandboxToolSpendCapParams struct {
+	SpendCapMillicents int64
+	ToolID             string
+	AccountID          string
+}
+
+// spend_cap_millicents 0 removes the cap.
+func (q *Queries) SetSandboxToolSpendCap(ctx context.Context, db DBTX, arg SetSandboxToolSpendCapParams) (int64, error) {
+	result, err := db.Exec(ctx, setSandboxToolSpendCap, arg.SpendCapMillicents, arg.ToolID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setSandboxToolVersionPrice = `-- name: SetSandboxToolVersionPrice :one
 UPDATE sandbox_tool_versions SET price_millicents=$1::bigint, updated_at=now()
  WHERE tool_id=$2::text::uuid AND account_id=$3::text::uuid
@@ -20479,6 +20686,37 @@ func (q *Queries) SettleSandboxPipelineAttempt(ctx context.Context, db DBTX, arg
 		arg.JobID,
 	)
 	return err
+}
+
+const settleSandboxToolCalls = `-- name: SettleSandboxToolCalls :execrows
+WITH due AS (
+  SELECT c.id, c.tool_id, date_trunc('month', c.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS period_start,
+         coalesce(u.billable_mb_ms, 0) AS mb_ms
+    FROM sandbox_tool_calls c
+    LEFT JOIN sandbox_sessions s ON s.id=c.session_id
+    LEFT JOIN sandbox_session_usage u ON u.sandbox_id=c.session_id
+   WHERE c.grant_id IS NOT NULL AND c.settled_at IS NULL AND c.state IN ('succeeded','failed')
+     AND (s.id IS NULL OR (s.closed_at IS NOT NULL
+          AND (coalesce(u.final, false) OR s.closed_at < now() - make_interval(secs => $1::int))))
+   ORDER BY c.created_at LIMIT 500 FOR UPDATE OF c SKIP LOCKED
+), settled AS (
+  UPDATE sandbox_tool_calls c SET settled_at=now() FROM due WHERE c.id=due.id
+)
+INSERT INTO sandbox_tool_spend AS t (tool_id, period_start, billable_mb_ms)
+SELECT due.tool_id, due.period_start, sum(due.mb_ms)::bigint FROM due GROUP BY due.tool_id, due.period_start
+ON CONFLICT (tool_id, period_start) DO UPDATE SET billable_mb_ms=t.billable_mb_ms + EXCLUDED.billable_mb_ms, updated_at=now()
+`
+
+// Finished grantee calls whose session closed move from what was held to
+// what it measured, in the month the call was made. A session's last usage
+// frame normally comes with its close; one that never comes is waited for
+// wait_seconds. A call that never had a session used nothing.
+func (q *Queries) SettleSandboxToolCalls(ctx context.Context, db DBTX, waitSeconds int32) (int64, error) {
+	result, err := db.Exec(ctx, settleSandboxToolCalls, waitSeconds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const shareAgentArtifact = `-- name: ShareAgentArtifact :one

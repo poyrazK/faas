@@ -18,6 +18,8 @@ type aiComparisonsJourney struct {
 	quote        string
 	comparison   string
 	canaryActive bool
+	losingRoute  string
+	losingRun    string
 }
 
 // aiComparisonFixtures are the text cases the comparison runs: each one is
@@ -32,7 +34,9 @@ var aiComparisonFixtures = []string{"Say hello to a new customer.", "Thank a cus
 // two text fixtures, approves the quote and reads the worker's verdict, then
 // starts a 5% canary from the passing comparison (`ai routes canary
 // --comparison`) and stops it. The stand-in answers the judge with a
-// tie, so the comparison passes without a real model or provider key.
+// tie, so the comparison passes without a real model or provider key. A
+// second route's candidate gives answers the stand-in's judge rejects: its
+// comparison fails and cannot start a canary.
 // Like TestAIManagedPrompts, it does not skip while comparisons are off for
 // the account: `comparisons_enabled` fails and the steps after it report
 // blocked.
@@ -54,11 +58,16 @@ func TestAIModelComparisons(t *testing.T) {
 	s.step("canary_from_comparison", j.startCanary)
 	s.check("comparison_used_once", j.comparisonUsedOnce)
 	s.step("stop_canary", j.stopCanary)
+	s.step("worse_model_fails_comparison", j.losingComparison)
+	s.check("failing_comparison_starts_no_canary", j.losingCanaryRefused)
 }
 
 func (j *aiComparisonsJourney) cleanup(t *testing.T) {
 	if j.canaryActive {
 		j.tg.apiCall(http.MethodDelete, "/v1/outbound/ai-routes/"+j.route+"/canary", nil, j.key)
+	}
+	if j.losingRoute != "" {
+		j.tg.apiCall(http.MethodDelete, "/v1/outbound/ai-routes/"+j.losingRoute+"/canary", nil, j.key)
 	}
 	j.stack.cleanup(t)
 }
@@ -89,8 +98,8 @@ func (j *aiComparisonsJourney) createRoute(t *testing.T) {
 
 // compareArgs compares the route's second target against its first, judged
 // on the first integration, within a USD 0.50 test budget.
-func (j *aiComparisonsJourney) compareArgs(lossRate string, more ...string) []string {
-	args := []string{"ai", "routes", "compare", j.route, "--position", "2", "--judge", j.baseline + ":" + aiProbeModel,
+func (j *aiComparisonsJourney) compareArgs(route, lossRate string, more ...string) []string {
+	args := []string{"ai", "routes", "compare", route, "--position", "2", "--judge", j.baseline + ":" + aiProbeModel,
 		"--budget", "0.50", "--max-loss-rate", lossRate}
 	for _, text := range aiComparisonFixtures {
 		args = append(args, "--fixture", text)
@@ -101,7 +110,7 @@ func (j *aiComparisonsJourney) compareArgs(lossRate string, more ...string) []st
 // preview asks for an estimate without approving it: nothing runs or is
 // charged.
 func (j *aiComparisonsJourney) preview(t *testing.T) {
-	doc := object(t, j.tg.ok(t, time.Minute, j.compareArgs("20")...).stdout)
+	doc := object(t, j.tg.ok(t, time.Minute, j.compareArgs(j.route, "20")...).stdout)
 	j.quote = str(doc, "quote")
 	if j.quote == "" || str(doc, "id") != "" || str(doc, "candidate.estimate_millicents") == "0" {
 		t.Fatalf("a preview should quote an estimate and queue nothing: %s", compact(doc))
@@ -111,34 +120,43 @@ func (j *aiComparisonsJourney) preview(t *testing.T) {
 // changedQuote approves the quote for a different request: the approval
 // covers exactly what was estimated.
 func (j *aiComparisonsJourney) changedQuote(t *testing.T) {
-	res := j.tg.run(t, time.Minute, j.compareArgs("30", "--approve", j.quote, "--no-wait")...)
+	res := j.tg.run(t, time.Minute, j.compareArgs(j.route, "30", "--approve", j.quote, "--no-wait")...)
 	if res.exit == 0 || res.problemCode() != "conflict" {
 		t.Fatalf("a quote for another request should be refused as a conflict (exit %d): %s", res.exit, j.tg.redact(res.problem()))
 	}
 }
 
 func (j *aiComparisonsJourney) approve(t *testing.T) {
-	doc := object(t, j.tg.ok(t, time.Minute, j.compareArgs("20", "--approve", j.quote, "--no-wait")...).stdout)
+	doc := object(t, j.tg.ok(t, time.Minute, j.compareArgs(j.route, "20", "--approve", j.quote, "--no-wait")...).stdout)
 	j.comparison = str(doc, "id")
 	if j.comparison == "" || str(doc, "state") != "pending" {
 		t.Fatalf("an approved quote should queue a pending run: %s", compact(doc))
 	}
 }
 
-// waitForVerdict reads the run until the worker finishes: both fixtures
-// scored, no losses, a pass, and the spend within the test budget. A run
-// that finished without passing makes `show` exit 1, so its output is read
-// whatever the exit code.
-func (j *aiComparisonsJourney) waitForVerdict(t *testing.T) {
+// finished reads the run until the worker finishes, and returns the run and
+// the exit code of the `show` that saw it. A run that finished without
+// passing makes `show` exit 1, so its output is read whatever the exit code.
+func (j *aiComparisonsJourney) finished(t *testing.T, route, comparison string) (map[string]any, int) {
+	t.Helper()
 	var doc map[string]any
+	var exit int
 	eventually(t, "comparison finished", 5*time.Minute, 5*time.Second, func() (bool, string) {
-		res := j.tg.run(t, time.Minute, "ai", "routes", "compare", j.route, "show", j.comparison)
+		res := j.tg.run(t, time.Minute, "ai", "routes", "compare", route, "show", comparison)
+		doc, exit = nil, res.exit
 		if json.Unmarshal(res.stdout, &doc) != nil {
 			return false, j.tg.redact(res.problem())
 		}
 		state := str(doc, "state")
 		return state == "done" || state == "failed", compact(doc)
 	})
+	return doc, exit
+}
+
+// waitForVerdict expects both fixtures scored, no losses, a pass, and the
+// run's spend.
+func (j *aiComparisonsJourney) waitForVerdict(t *testing.T) {
+	doc, _ := j.finished(t, j.route, j.comparison)
 	if str(doc, "verdict") != "pass" || str(doc, "scored") != "2" || str(doc, "losses") != "0" {
 		t.Fatalf("two tied cases should pass: %s", compact(doc))
 	}
@@ -177,4 +195,28 @@ func (j *aiComparisonsJourney) stopCanary(t *testing.T) {
 	if r.status == http.StatusOK && str(jsonBody(t, r), "canary.state") == "active" {
 		t.Fatalf("the canary should no longer be active: %s", r)
 	}
+}
+
+// losingComparison compares a candidate whose every answer loses: the run
+// finishes with a fail verdict, and `show` exits 1 so a CI job stops there.
+func (j *aiComparisonsJourney) losingComparison(t *testing.T) {
+	j.losingRoute = j.stack.routeTo(t, "cmp-worse", j.baseline+":"+aiProbeModel, j.candidate+":"+aiWorseModel)
+	quote := str(object(t, j.tg.ok(t, time.Minute, j.compareArgs(j.losingRoute, "20")...).stdout), "quote")
+	j.losingRun = str(object(t, j.tg.ok(t, time.Minute, j.compareArgs(j.losingRoute, "20", "--approve", quote, "--no-wait")...).stdout), "id")
+	if j.losingRun == "" {
+		t.Fatal("an approved quote should queue a run with an ID")
+	}
+	doc, exit := j.finished(t, j.losingRoute, j.losingRun)
+	if str(doc, "state") != "done" || str(doc, "verdict") != "fail" || str(doc, "scored") != "2" || str(doc, "losses") != "2" {
+		t.Fatalf("two lost cases should fail the comparison: %s", compact(doc))
+	}
+	if exit != 1 {
+		t.Errorf("show of a failed comparison should exit 1, got %d", exit)
+	}
+}
+
+// losingCanaryRefused starts a canary from the failed comparison.
+func (j *aiComparisonsJourney) losingCanaryRefused(t *testing.T) {
+	res := j.tg.run(t, time.Minute, "ai", "routes", "canary", j.losingRoute, "--position", "2", "--comparison", j.losingRun)
+	refused(t, j.tg, res, "conflict", "a canary from a failed comparison")
 }

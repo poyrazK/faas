@@ -210,6 +210,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261221110913200_agent_run_sandbox_sessions.sql",
 		// ADR-20261218142233: sandbox tools, their calls and grants; disk-only checkpoint boots.
 		"20261221232534100_sandbox_tools.sql",
+		"20261223095508100_sandbox_tool_spend.sql", "20261223095508200_sandbox_tool_calls_unsettled.sql",
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
 		"20261222073826100_sandbox_browser_payment_frames.sql"} {
 
