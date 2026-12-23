@@ -38,6 +38,37 @@ func (c *Client) SetSandboxToolPrice(ctx context.Context, name string, req SetSa
 	return out, c.do(ctx, "PUT", "/v1/sandbox-tools/"+url.PathEscape(name)+"/price", req, &out)
 }
 
+// SetSandboxToolSpendCap caps what other accounts' calls of a tool may cost
+// the owner in a month.
+func (c *Client) SetSandboxToolSpendCap(ctx context.Context, name string, req SetSandboxToolSpendCapRequest) (SandboxTool, error) {
+	var out SandboxTool
+	return out, c.do(ctx, "PUT", "/v1/sandbox-tools/"+url.PathEscape(name)+"/spend-cap?"+req.Terms().Encode(), req, &out)
+}
+
+// DeleteSandboxToolSpendCap removes a tool's monthly cap.
+func (c *Client) DeleteSandboxToolSpendCap(ctx context.Context, name string) error {
+	return c.do(ctx, "DELETE", "/v1/sandbox-tools/"+url.PathEscape(name)+"/spend-cap", nil, nil)
+}
+
+const sandboxToolBillingPolicyPath = "/v1/sandbox-tool-statements/billing-policy"
+
+// GetSandboxToolBillingPolicy reads the overdue rule and who it refuses.
+func (c *Client) GetSandboxToolBillingPolicy(ctx context.Context) (SandboxToolBillingPolicy, error) {
+	var out SandboxToolBillingPolicy
+	return out, c.do(ctx, "GET", sandboxToolBillingPolicyPath, nil, &out)
+}
+
+// PutSandboxToolBillingPolicy sets the overdue rule.
+func (c *Client) PutSandboxToolBillingPolicy(ctx context.Context, req PutSandboxToolBillingPolicyRequest) (SandboxToolBillingPolicy, error) {
+	var out SandboxToolBillingPolicy
+	return out, c.do(ctx, "PUT", sandboxToolBillingPolicyPath+"?"+req.Terms().Encode(), req, &out)
+}
+
+// DeleteSandboxToolBillingPolicy removes the overdue rule.
+func (c *Client) DeleteSandboxToolBillingPolicy(ctx context.Context) error {
+	return c.do(ctx, "DELETE", sandboxToolBillingPolicyPath, nil, nil)
+}
+
 // DeleteSandboxTool deletes a tool and all its versions.
 func (c *Client) DeleteSandboxTool(ctx context.Context, name string) error {
 	return c.do(ctx, "DELETE", "/v1/sandbox-tools/"+url.PathEscape(name), nil, nil)
@@ -72,10 +103,30 @@ func (c *Client) GetSandboxToolCall(ctx context.Context, name, id string, waitSe
 	return out, c.do(ctx, "GET", target, nil, &out)
 }
 
+// ListSandboxToolCalls lists the calls of the account's own tool name,
+// newest first.
+func (c *Client) ListSandboxToolCalls(ctx context.Context, name string, q ListSandboxToolCallsQuery) (ListSandboxToolCallsResponse, error) {
+	var out ListSandboxToolCallsResponse
+	v := url.Values{}
+	for key, value := range map[string]string{"caller": q.Caller, "state": q.State, "cursor": q.Cursor} {
+		if value != "" {
+			v.Set(key, value)
+		}
+	}
+	if q.Limit > 0 {
+		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	target := "/v1/sandbox-tools/" + url.PathEscape(name) + "/calls"
+	if len(v) > 0 {
+		target += "?" + v.Encode()
+	}
+	return out, c.do(ctx, "GET", target, nil, &out)
+}
+
 // GrantSandboxTool grants tool name to another account or org.
 func (c *Client) GrantSandboxTool(ctx context.Context, name string, req GrantSandboxToolRequest) (SandboxToolGrant, error) {
 	var out SandboxToolGrant
-	return out, c.do(ctx, "POST", "/v1/sandbox-tools/"+url.PathEscape(name)+"/grants", req, &out)
+	return out, c.do(ctx, "POST", "/v1/sandbox-tools/"+url.PathEscape(name)+"/grants?"+req.Terms().Encode(), req, &out)
 }
 
 // ListSandboxToolGrants lists tool name's live grants.

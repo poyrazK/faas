@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copycontents"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -212,7 +212,7 @@ func TestPgClonePostgresVerificationAttemptsParentsRecipientBudgetAndCeiling(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := age.GenerateX25519Identity()
+	key, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"io"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
@@ -23,7 +23,7 @@ type Sealed copyroles.Sealed
 func (Sealed) String() string            { return "sealed private PostgreSQL database plan" }
 func (s Sealed) GoString() string        { return s.String() }
 func (s Sealed) ValidateMetadata() error { return copyroles.Sealed(s).ValidateMetadata() }
-func Seal(recipient *age.X25519Recipient, p Plan) (Sealed, error) {
+func Seal(recipient *agekey.Recipient, p Plan) (Sealed, error) {
 	if recipient == nil {
 		return Sealed{}, pgerrors.ErrInvalid
 	}
@@ -42,7 +42,7 @@ func Seal(recipient *age.X25519Recipient, p Plan) (Sealed, error) {
 
 // Original source and bootstrap pins recover the retained database/role OIDs and
 // pre-write target catalogue without target SQL, source rereads or a new recipient.
-func Open(ids []*age.X25519Identity, source copyinventory.ExportPlan, target copyarchive.RestoreTarget, s Sealed) (Plan, error) {
+func Open(ids []*agekey.Identity, source copyinventory.ExportPlan, target copyarchive.RestoreTarget, s Sealed) (Plan, error) {
 	if err := s.ValidateMetadata(); err != nil {
 		return Plan{}, err
 	}
@@ -50,7 +50,7 @@ func Open(ids []*age.X25519Identity, source copyinventory.ExportPlan, target cop
 	if err != nil || fp != s.TargetFingerprint || !target.Scope.Equal(s.Scope) {
 		return Plan{}, pgerrors.ErrConflict
 	}
-	var matching []*age.X25519Identity
+	var matching []*agekey.Identity
 	for _, id := range ids {
 		if id != nil && id.Recipient().String() == s.KeyID {
 			matching = append(matching, id)

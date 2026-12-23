@@ -61,6 +61,7 @@ import (
 	"path/filepath"
 
 	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 // Canonical install paths for off-host pg backup secrets. These
@@ -388,8 +389,8 @@ func writeBackupArchiveStub(path string, force bool) error {
 // produced in: a bare AGE-SECRET-KEY line with or without a trailing newline
 // (cd-compute writes COMPUTE_BOX_AGE_KEY with printf '%s\n'), or age-keygen
 // output with its "# created" and "# public key" comment lines. Exactly one
-// X25519 identity is accepted.
-func parseBoxAgeIdentity(data []byte) (*age.X25519Identity, error) {
+// identity is accepted, classic or hybrid (ADR-20261203090749).
+func parseBoxAgeIdentity(data []byte) (*agekey.Identity, error) {
 	ids, err := age.ParseIdentities(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
@@ -397,9 +398,9 @@ func parseBoxAgeIdentity(data []byte) (*age.X25519Identity, error) {
 	if len(ids) != 1 {
 		return nil, fmt.Errorf("want exactly one identity, found %d", len(ids))
 	}
-	id, ok := ids[0].(*age.X25519Identity)
+	id, ok := agekey.FromAge(ids[0])
 	if !ok {
-		return nil, fmt.Errorf("identity is %T, want an X25519 identity", ids[0])
+		return nil, fmt.Errorf("identity is %T, want an X25519 or hybrid identity", ids[0])
 	}
 	return id, nil
 }

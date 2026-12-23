@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/datapipeline"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -27,7 +27,7 @@ func TestDurableSetupHTTPPlanRecoveryAndForeignIsolation(t *testing.T) {
 	if _, err = pool.Exec(ctx, string(schema)); err != nil {
 		t.Fatal(err)
 	}
-	key, err := age.GenerateX25519Identity()
+	key, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

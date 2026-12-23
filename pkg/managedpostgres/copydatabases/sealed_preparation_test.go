@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
@@ -25,13 +25,13 @@ import (
 func TestCopyDatabasePreparationSealingRetainsOriginalPlanMappingAndTime(t *testing.T) {
 	f := newFixture(t)
 	r := f.prepare(t, f.ordinaryOID)
-	key, _ := age.GenerateX25519Identity()
-	other, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
+	other, _ := agekey.GenerateClassicIdentity()
 	sealed, err := SealPreparation(key.Recipient(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	recovered, err := OpenPreparation([]*age.X25519Identity{other, nil, key}, f.exports, f.plan, f.ordinaryOID, sealed)
+	recovered, err := OpenPreparation([]*agekey.Identity{other, nil, key}, f.exports, f.plan, f.ordinaryOID, sealed)
 	if err != nil || !recovered.CreatedAt().Equal(r.CreatedAt()) {
 		t.Fatal("original preparation recovery", err)
 	}
@@ -56,11 +56,11 @@ func TestCopyDatabasePreparationSealingRetainsOriginalPlanMappingAndTime(t *test
 			s := sealed
 			plan := f.plan
 			oid := f.ordinaryOID
-			ids := []*age.X25519Identity{other, key}
+			ids := []*agekey.Identity{other, key}
 			want := pgerrors.ErrConflict
 			switch fault {
 			case "missing key":
-				ids = []*age.X25519Identity{other}
+				ids = []*agekey.Identity{other}
 				want = pgerrors.ErrUnavailable
 			case "relabeled key":
 				s.KeyID = other.Recipient().String()
@@ -92,7 +92,7 @@ func TestCopyDatabasePreparationSealingRetainsOriginalPlanMappingAndTime(t *test
 					t.Fatal(e)
 				}
 			default:
-				ns, raw, e := secretbox.OpenBytesMulti([]*age.X25519Identity{key}, sealed.Ciphertext)
+				ns, raw, e := secretbox.OpenBytesMulti([]*agekey.Identity{key}, sealed.Ciphertext)
 				if e != nil {
 					t.Fatal(e)
 				}
@@ -136,7 +136,7 @@ func TestCopyDatabasePreparationSealingRetainsOriginalPlanMappingAndTime(t *test
 	}
 	oversized := sealed
 	oversized.Ciphertext = bytes.Repeat([]byte{1}, api.PostgresCopyCiphertextMaxBytes+1)
-	if _, err = OpenPreparation([]*age.X25519Identity{key}, f.exports, f.plan, f.ordinaryOID, oversized); !errors.Is(err, pgerrors.ErrQuotaExceeded) {
+	if _, err = OpenPreparation([]*agekey.Identity{key}, f.exports, f.plan, f.ordinaryOID, oversized); !errors.Is(err, pgerrors.ErrQuotaExceeded) {
 		t.Fatal("unbounded preparation", err)
 	}
 }
@@ -146,12 +146,12 @@ func TestCopyDatabaseRecoveredPreparationRequiresActualOriginalJournalWithoutRep
 		t.Run(fault, func(t *testing.T) {
 			f := newFixture(t)
 			r := f.prepare(t, f.ordinaryOID)
-			key, _ := age.GenerateX25519Identity()
+			key, _ := agekey.GenerateClassicIdentity()
 			s, err := SealPreparation(key.Recipient(), r)
 			if err != nil {
 				t.Fatal(err)
 			}
-			r, err = OpenPreparation([]*age.X25519Identity{key}, f.exports, f.plan, f.ordinaryOID, s)
+			r, err = OpenPreparation([]*agekey.Identity{key}, f.exports, f.plan, f.ordinaryOID, s)
 			if err != nil {
 				t.Fatal(err)
 			}

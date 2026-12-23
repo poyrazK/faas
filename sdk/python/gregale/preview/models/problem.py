@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from ..models.release_restore_point import ReleaseRestorePoint
     from ..models.rollback_crossed_release import RollbackCrossedRelease
     from ..models.run_budget_refusal import RunBudgetRefusal
+    from ..models.sandbox_sync_conflict import SandboxSyncConflict
     from ..models.secret_finding import SecretFinding
     from ..models.source_configuration_preflight import SourceConfigurationPreflight
 
@@ -108,6 +109,8 @@ class Problem:
     """Release commands crossed by a code rollback or undone by a database restore."""
     restore_points: list[ReleaseRestorePoint] | Unset = UNSET
     """rollback_crosses_release: how to restore each managed PostgreSQL database to before those releases."""
+    sync_conflicts: list[SandboxSyncConflict] | Unset = UNSET
+    """sandbox_sync_conflict: each path a workspace sync refused; nothing was changed."""
     restore_plan_hash: str | Unset = UNSET
     """Review hash for a database restore awaiting confirmation."""
     freezes: list[ReleaseFreeze] | Unset = UNSET
@@ -140,7 +143,12 @@ class Problem:
     """
     upgrade_url: str | Unset = UNSET
     """On a `consumer_plan_limit_exceeded` 429, the API's hosted page
-    where the consumer moves to another plan.
+    where the consumer moves to another plan. On a platform tenant's
+    request budget or missing feature refusal, the tenant's plan page.
+    """
+    feature: str | Unset = UNSET
+    """On a `tenant_feature_not_included` 403, the key of the plan
+    feature the platform tenant lacks.
     """
     billing_portal_url: str | Unset = UNSET
     paddle_checkout_url: str | Unset = UNSET
@@ -326,6 +334,13 @@ class Problem:
                 restore_points_item = restore_points_item_data.to_dict()
                 restore_points.append(restore_points_item)
 
+        sync_conflicts: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.sync_conflicts, Unset):
+            sync_conflicts = []
+            for sync_conflicts_item_data in self.sync_conflicts:
+                sync_conflicts_item = sync_conflicts_item_data.to_dict()
+                sync_conflicts.append(sync_conflicts_item)
+
         restore_plan_hash = self.restore_plan_hash
 
         freezes: list[dict[str, Any]] | Unset = UNSET
@@ -384,6 +399,8 @@ class Problem:
         checkout_url = self.checkout_url
 
         upgrade_url = self.upgrade_url
+
+        feature = self.feature
 
         billing_portal_url = self.billing_portal_url
 
@@ -494,6 +511,8 @@ class Problem:
             field_dict["crossed_releases"] = crossed_releases
         if restore_points is not UNSET:
             field_dict["restore_points"] = restore_points
+        if sync_conflicts is not UNSET:
+            field_dict["sync_conflicts"] = sync_conflicts
         if restore_plan_hash is not UNSET:
             field_dict["restore_plan_hash"] = restore_plan_hash
         if freezes is not UNSET:
@@ -528,6 +547,8 @@ class Problem:
             field_dict["checkout_url"] = checkout_url
         if upgrade_url is not UNSET:
             field_dict["upgrade_url"] = upgrade_url
+        if feature is not UNSET:
+            field_dict["feature"] = feature
         if billing_portal_url is not UNSET:
             field_dict["billing_portal_url"] = billing_portal_url
         if paddle_checkout_url is not UNSET:
@@ -579,6 +600,7 @@ class Problem:
         from ..models.release_restore_point import ReleaseRestorePoint
         from ..models.rollback_crossed_release import RollbackCrossedRelease
         from ..models.run_budget_refusal import RunBudgetRefusal
+        from ..models.sandbox_sync_conflict import SandboxSyncConflict
         from ..models.secret_finding import SecretFinding
         from ..models.source_configuration_preflight import SourceConfigurationPreflight
 
@@ -703,6 +725,15 @@ class Problem:
 
                 restore_points.append(restore_points_item)
 
+        _sync_conflicts = d.pop("sync_conflicts", UNSET)
+        sync_conflicts: list[SandboxSyncConflict] | Unset = UNSET
+        if _sync_conflicts is not UNSET:
+            sync_conflicts = []
+            for sync_conflicts_item_data in _sync_conflicts:
+                sync_conflicts_item = SandboxSyncConflict.from_dict(sync_conflicts_item_data)
+
+                sync_conflicts.append(sync_conflicts_item)
+
         restore_plan_hash = d.pop("restore_plan_hash", UNSET)
 
         _freezes = d.pop("freezes", UNSET)
@@ -781,6 +812,8 @@ class Problem:
         checkout_url = d.pop("checkout_url", UNSET)
 
         upgrade_url = d.pop("upgrade_url", UNSET)
+
+        feature = d.pop("feature", UNSET)
 
         billing_portal_url = d.pop("billing_portal_url", UNSET)
 
@@ -868,6 +901,7 @@ class Problem:
             bindings_check=bindings_check,
             crossed_releases=crossed_releases,
             restore_points=restore_points,
+            sync_conflicts=sync_conflicts,
             restore_plan_hash=restore_plan_hash,
             freezes=freezes,
             release_approval=release_approval,
@@ -885,6 +919,7 @@ class Problem:
             retry_after_seconds=retry_after_seconds,
             checkout_url=checkout_url,
             upgrade_url=upgrade_url,
+            feature=feature,
             billing_portal_url=billing_portal_url,
             paddle_checkout_url=paddle_checkout_url,
             tx_id=tx_id,

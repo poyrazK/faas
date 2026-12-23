@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -49,7 +49,7 @@ func testRenewalRecovery(t *testing.T, store state.Store) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			identity, _ := age.GenerateX25519Identity()
+			identity, _ := agekey.GenerateClassicIdentity()
 			sealed, _ := secretbox.Seal(identity.Recipient(), secretbox.Envelope{"REFRESH": "ORIGINAL_PRIVATE"})
 			if err = store.UpsertAppSecret(ctx, acct.ID, app.ID, "REFRESH", sealed); err != nil {
 				t.Fatal(err)
@@ -76,7 +76,7 @@ func testRenewalRecovery(t *testing.T, store state.Store) {
 			}
 			wrapped := &renewalSaveFailureStore{Store: store, MCPCatalogObserverStore: observers, MCPCatalogOAuthRenewalStore: store.(state.MCPCatalogOAuthRenewalStore), fail: !unknown && scenario != "rejected"}
 			calls := 0
-			runner := ObserverRunner{Store: wrapped, Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} }, Client: &http.Client{Transport: oauthRoundTripper(func(*http.Request) (*http.Response, error) {
+			runner := ObserverRunner{Store: wrapped, Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} }, Client: &http.Client{Transport: oauthRoundTripper(func(*http.Request) (*http.Response, error) {
 				calls++
 				if scenario == "lost_response" {
 					return nil, errors.New("PRIVATE_TRANSPORT_ERROR")

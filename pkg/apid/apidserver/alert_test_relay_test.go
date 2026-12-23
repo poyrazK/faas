@@ -7,8 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -19,7 +18,7 @@ import (
 
 // relayedChannel creates a Slack channel sealed to a key apid does not hold,
 // as the alerting domain seals it (ADR 20261022111812), and returns that key.
-func relayedChannel(t *testing.T, e apidserver.TestEnv) (state.NotificationChannel, *age.X25519Identity) {
+func relayedChannel(t *testing.T, e apidserver.TestEnv) (state.NotificationChannel, *agekey.Identity) {
 	t.Helper()
 	domain := mustSealIdentity(t)
 	sealed, err := secretbox.SealBytes(domain.Recipient(), alertchannels.SealNamespace, []byte(testSlackURL), 512)
@@ -50,7 +49,7 @@ func TestNotificationChannelTest_RelaysToMeterd(t *testing.T) {
 	meterd := &recordingChannelSender{}
 	ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store:    *e.Store(),
-		Identity: func() *age.X25519Identity { return domain },
+		Identity: func() *agekey.Identity { return domain },
 		Channels: meterd,
 	})
 	ctx, cancel := context.WithCancel(context.Background())

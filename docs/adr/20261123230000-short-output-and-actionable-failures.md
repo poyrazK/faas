@@ -80,3 +80,30 @@ commands) measured how agents read Gregale's output:
   dashboard, email and MCP the same lines.
 - Re-run the agent eval and compare the share of trimmed commands (59%)
   and pointer repeats (33 in one run) with this baseline.
+
+## Amendment 1 (2026-12-22): the stored explanation names the cause
+
+In the 21 days to 2026-12-22 production recorded 536 failed deployments
+outside the owner's account, 440 of them `app_startup_crash`. Most were an
+app stopping on an unset variable: the last output line named it, while the
+stored why said only that the process exited. One app repeated the same three
+failures about 300 times. Nearly all were GitHub pushes, whose owners see the
+dashboard, the email or MCP and not the CLI's crash excerpt.
+
+- `whycopy.StartupCrashCause` reads a crash's output from the end and returns
+  a why and fix for an unset variable, a client opened with no address, a
+  refused write, a missing executable bit, a missing module, a refused schema
+  change and a clean exit. On those 440 crashes it names 421. It copies only
+  variable, module and path names out of the output, never a value or a whole
+  line, and says nothing when no line is evidence.
+- The fix names the environment the deployment reads: its own scope, or the
+  production app's `pr-preview` scope for a pull request.
+- The stores fill hint, why and fix for every failure recorded
+  with a code the catalog covers, stuck builds included (`whycopy.Explain`), with the app slug and deployment ID in place. A writer
+  that passes only a code no longer leaves them empty, and
+  `FailSourceDeployment` records `deploy_failed` instead of no code.
+- The CLI and the dashboard show the stored explanation. Both replaced it
+  with the catalog's general copy, which hid the largest-parts breakdown of
+  ADR-20261130120000 as well.
+- An object store failure during preparation is described as a platform
+  problem; its raw text (keys, hosts, request IDs) goes to imaged's log only.

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -83,11 +83,11 @@ func TestUnreadableSourceSecretAllowsRevocationPauseAndDisconnect(t *testing.T) 
 	if nativeReadAs(t, f, role, "alice") != 1 {
 		t.Fatal("reader fixture was not initially accessible")
 	}
-	key, err := age.GenerateX25519Identity()
+	key, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.worker.Identities, f.service.Recipient = []*age.X25519Identity{key}, key.Recipient()
+	f.worker.Identities, f.service.Recipient = []*agekey.Identity{key}, key.Recipient()
 	approveNativeReaders(t, f, []string{"bob"})
 	f.tick(t)
 	if f.pipeline.ReaderChange.State != "applied" || nativeReadAs(t, f, role, "alice") != 0 || nativeReadAs(t, f, role, "bob") != 1 {
@@ -326,11 +326,11 @@ func TestUnavailableSourceSafetyControlsKeepOwnershipAndLeaseFences(t *testing.T
 	if !enabled() {
 		t.Fatal("stale worker disabled subscription")
 	}
-	key, err := age.GenerateX25519Identity()
+	key, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.worker.Identities = []*age.X25519Identity{key}
+	f.worker.Identities = []*agekey.Identity{key}
 	if _, err = f.target.Exec(ctx, "COMMENT ON SUBSCRIPTION "+ident(pipelineName(f.pipeline))+" IS 'foreign'"); err != nil {
 		t.Fatal(err)
 	}

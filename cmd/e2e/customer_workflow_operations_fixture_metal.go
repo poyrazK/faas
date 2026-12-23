@@ -26,8 +26,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -81,7 +81,7 @@ func newCustomerWorkflowFixture(t *testing.T, finalTimeout time.Duration) *custo
 	objectPath, backend := customerWorkflowAccounting(t)
 	configPath := filepath.Join(t.TempDir(), "apid.toml")
 	mustCustomerWorkflow(t, os.WriteFile(configPath, []byte(fmt.Sprintf("operations_preview_policy_path = %q\noperations_workload_jwks_path = %q\n", f.policyPath, jwksPath)), 0600))
-	ageKey, err := age.GenerateX25519Identity()
+	ageKey, err := agekey.GenerateClassicIdentity()
 	mustCustomerWorkflow(t, err)
 	agePath := filepath.Join(t.TempDir(), "host.age")
 	mustCustomerWorkflow(t, secretbox.WriteHostKeyAtPath(agePath, ageKey))

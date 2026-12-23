@@ -9,6 +9,7 @@ package sched_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +31,8 @@ type snapRouter struct {
 	*agentRouter
 	mu          sync.Mutex
 	failRestore bool
+	// failCapture fails the captures it reports true for.
+	failCapture func(sched.SandboxSpec) bool
 	specs       []sched.SandboxSpec
 	captured    []capture
 	resident    []bool
@@ -58,6 +61,9 @@ func (r *snapRouter) CaptureSandboxSnapshot(_ context.Context, nodeID string, sp
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.captured = append(r.captured, capture{spec: spec, node: nodeID, namespace: namespace, captureID: captureID})
+	if r.failCapture != nil && r.failCapture(spec) {
+		return nil, errors.New("capture failed")
+	}
 	r.resident = append(r.resident, r.ledger.ResidentFor(spec.Instance))
 	key := "snap/" + namespace + "/captures/" + captureID + "/v2/mem"
 	return &sched.AgentRunSnapshot{StorageKey: key, VMStateStorageKey: key + "-state", FCVersion: "1.7.0", MemBytes: 1 << 30}, nil
@@ -222,6 +228,51 @@ func TestSandboxPinnedTemplateBypassesWarmSnapshot(t *testing.T) {
 	}
 	if ledger.ResidentFor(router.lastSpec().Instance) || len(router.captures()) != 1 {
 		t.Fatal("a pinned job should not trigger a template warm capture")
+	}
+}
+
+// A session with a volume cold-boots by design: it is offered no snapshot,
+// and the shape's snapshot stays for the sessions after it.
+func TestSandboxVolumeSessionsKeepTheWarmSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		with func(*sched.SandboxAdmission)
+	}{
+		{"workspace volume", func(a *sched.SandboxAdmission) { a.Persistent, a.Volume = true, sched.SandboxVolume{GB: 10} }},
+		{"named volume", func(a *sched.SandboxAdmission) {
+			a.NamedVolumes = []sched.SandboxNamedVolume{{VolumeID: "33333333-3333-4333-8333-333333333333", MountPath: "/data", SizeGB: 10}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner, router, ledger := snapshotFixture(t, true)
+			run := func(a sched.SandboxAdmission) sched.SandboxSpec {
+				t.Helper()
+				if err := runner.RunSandbox(t.Context(), a, nil, sched.SandboxHooks{}, make(chan sched.SandboxControl)); err != nil {
+					t.Fatal(err)
+				}
+				return router.lastSpec()
+			}
+			run(sandboxAdmission())
+			deadline := time.Now().Add(5 * time.Second)
+			for (len(router.captures()) == 0 || ledger.ResidentFor(router.lastSpec().Instance)) && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
+			}
+			warm := run(sandboxAdmission()).Snapshot
+			if warm == nil {
+				t.Fatal("the shape has no warm snapshot")
+			}
+			volume := sandboxAdmission()
+			tc.with(&volume)
+			if s := run(volume); s.Snapshot != nil {
+				t.Fatal("a session with a volume was offered a warm snapshot")
+			}
+			if s := run(sandboxAdmission()); s.Snapshot != warm {
+				t.Fatal("a session with a volume dropped the shape's warm snapshot")
+			}
+			if got := len(router.captures()); got != 1 {
+				t.Fatalf("%d captures, want the first one only", got)
+			}
+		})
 	}
 }
 

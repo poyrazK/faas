@@ -5,7 +5,7 @@ import (
 	"encoding/hex"
 	"net/url"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/commit"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -33,7 +33,7 @@ func ConnectionIdentity(raw string) (string, error) {
 	h := sha256.Sum256([]byte(u.Hostname() + "\x00" + port + "\x00" + u.Path + "\x00" + u.User.Username()))
 	return hex.EncodeToString(h[:]), nil
 }
-func sealConnection(recipient *age.X25519Recipient, account, id, raw string) ([]byte, string, error) {
+func sealConnection(recipient *agekey.Recipient, account, id, raw string) ([]byte, string, error) {
 	identity, err := ConnectionIdentity(raw)
 	if recipient == nil {
 		return nil, "", ErrUnavailable
@@ -47,7 +47,7 @@ func sealConnection(recipient *age.X25519Recipient, account, id, raw string) ([]
 	}
 	return blob, identity, nil
 }
-func openConnection(identities []*age.X25519Identity, c Connection) (string, error) {
+func openConnection(identities []*agekey.Identity, c Connection) (string, error) {
 	namespace, raw, err := secretbox.OpenBytesMulti(identities, c.Ciphertext)
 	if err != nil || namespace != "gregale.pipeline.source."+c.AccountID+"."+c.ID {
 		return "", ErrUnavailable

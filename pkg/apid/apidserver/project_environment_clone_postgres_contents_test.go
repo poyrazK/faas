@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copycontents"
@@ -60,7 +60,7 @@ type contentsWorkerFixture struct {
 	provider *cloneSnapshotProvider
 	plan     copyinventory.ExportPlan
 	d        copyinventory.DatabaseExport
-	identity *age.X25519Identity
+	identity *agekey.Identity
 	read     clonePostgresContentsRead
 	reads    *int
 }
@@ -169,9 +169,9 @@ func TestPGClonePostgresContentsWorkerRecoversCommittedReplyWithOriginalKeyAndNo
 	if err != nil {
 		t.Fatal(err)
 	}
-	rotated, _ := age.GenerateX25519Identity()
-	setSecretRecipient = func() *age.X25519Recipient { return rotated.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{rotated, nil, x.identity} }
+	rotated, _ := agekey.GenerateClassicIdentity()
+	setSecretRecipient = func() *agekey.Recipient { return rotated.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{rotated, nil, x.identity} }
 	x.f.srv.managedPostgres = nil
 	manifest, err := x.capture(t.Context(), nil)
 	if err != nil || manifest.Fingerprint() != first.Sealed.Fingerprint || *x.reads != 1 {
@@ -196,12 +196,12 @@ func TestPGClonePostgresContentsWorkerMissingOriginalKeyAndTamperingNeverRecaptu
 	if _, err := x.capture(t.Context(), x.read); err != nil {
 		t.Fatal(err)
 	}
-	rotated, _ := age.GenerateX25519Identity()
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{rotated} }
+	rotated, _ := agekey.GenerateClassicIdentity()
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{rotated} }
 	if _, err := x.capture(t.Context(), x.read); !errors.Is(err, managedpostgres.ErrUnavailable) || *x.reads != 1 {
 		t.Fatal("missing old key recaptured source", err)
 	}
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{x.identity} }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{x.identity} }
 	if _, err := x.f.pool.Exec(t.Context(), "UPDATE project_environment_clone_postgres_contents SET ciphertext=decode('00','hex') WHERE operation_id=$1", x.f.lease.Operation.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -217,9 +217,9 @@ func TestPGClonePostgresContentsWorkerReservationReplyLossRetainsOriginalRecipie
 		t.Fatal("uncertain reservation dispatched source read", err)
 	}
 	first := x.owner(t)
-	rotated, _ := age.GenerateX25519Identity()
-	setSecretRecipient = func() *age.X25519Recipient { return rotated.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{rotated, x.identity} }
+	rotated, _ := agekey.GenerateClassicIdentity()
+	setSecretRecipient = func() *agekey.Recipient { return rotated.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{rotated, x.identity} }
 	if _, err := x.capture(t.Context(), x.read); err != nil || *x.reads != 1 {
 		t.Fatal("original reservation did not resume", err)
 	}

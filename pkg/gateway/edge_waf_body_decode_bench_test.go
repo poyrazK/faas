@@ -75,7 +75,7 @@ func BenchmarkDecodeWAFBody(b *testing.B) {
 			b.ReportAllocs()
 			b.SetBytes(int64(len(c.body)))
 			for b.Loop() {
-				decodeWAFBody(c.body, false, c.coding, c.ctype, limit)
+				decodeWAFBodyParts(c.body, false, c.coding, c.ctype, limit)
 			}
 		})
 	}

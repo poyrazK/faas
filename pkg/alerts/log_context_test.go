@@ -11,21 +11,20 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/webhookout"
 )
 
-func fireWithLogContext(t *testing.T, store *state.MemStore, ident *age.X25519Identity, now time.Time, enabled bool) map[string]any {
+func fireWithLogContext(t *testing.T, store *state.MemStore, ident *agekey.Identity, now time.Time, enabled bool) map[string]any {
 	t.Helper()
 	dispatcher := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
 	ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store:      store,
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return ident },
+		Identity:   func() *agekey.Identity { return ident },
 		Dispatcher: dispatcher,
 		Now:        func() time.Time { return now },
 		Log:        discardLog(),

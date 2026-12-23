@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -136,8 +136,8 @@ func TestNativeServingTenantIsolationProjectionAndRecovery(t *testing.T) {
 		t.Fatal("stale read-gate reopen restored revoked membership")
 	}
 	identities := f.worker.Identities
-	key, _ := age.GenerateX25519Identity()
-	f.worker.Identities = []*age.X25519Identity{key}
+	key, _ := agekey.GenerateClassicIdentity()
+	f.worker.Identities = []*agekey.Identity{key}
 	f.tick(t)
 	if f.pipeline.ReaderChange.State != "applied" || len(tenantAccess(f.pipeline).Memberships) != 1 || tenantAccess(f.pipeline).Memberships[0].Tenant != "b" {
 		t.Fatal("lost acknowledgement or unreadable source blocked target policy acknowledgement")

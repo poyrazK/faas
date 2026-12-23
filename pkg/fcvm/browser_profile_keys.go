@@ -11,8 +11,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/crashcrypt"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -27,7 +26,7 @@ func browserProfileKeyID(saveID string) string { return "browser_profile:" + sav
 
 // SealBrowserProfileKey returns a new key for one profile save and the key
 // sealed to the fleet recipient.
-func (m *Manager) SealBrowserProfileKey(saveID string) (*age.X25519Identity, []byte, error) {
+func (m *Manager) SealBrowserProfileKey(saveID string) (*agekey.Identity, []byte, error) {
 	if saveID == "" {
 		return nil, nil, errors.New("fcvm: a browser profile key needs its save id")
 	}
@@ -43,7 +42,7 @@ func (m *Manager) SealBrowserProfileKey(saveID string) (*age.X25519Identity, []b
 
 // OpenBrowserProfileKey opens one save's sealed key with the fleet
 // identity.
-func (m *Manager) OpenBrowserProfileKey(saveID string, sealed []byte) (*age.X25519Identity, error) {
+func (m *Manager) OpenBrowserProfileKey(saveID string, sealed []byte) (*agekey.Identity, error) {
 	if len(m.hostIdentities) == 0 {
 		return nil, ErrNoBrowserProfileKey
 	}

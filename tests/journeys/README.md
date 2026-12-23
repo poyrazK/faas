@@ -40,7 +40,8 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   The Hobby fixture is complimentary (spend cap $0), so it is never billed
   and stops at Hobby's included amounts. The `free-plan-journeys` workflow does this daily for
   `TestJSFrameworkSourceDeploys` and also requires
-  `nextjs_standalone=true`.
+  `nextjs_standalone=true`, and on Hobby for `TestSandboxJobs`, where the
+  fixture needs the `agents` capability (`docs/runbooks/SandboxBeta.md`).
 - **Session** (optional): steps only a person may take, such as approving an
   agent's request, need a signed-in dashboard session. Set
   `GREGALE_E2E_SESSION` to the value of the browser's `__Host-faas_sid`
@@ -291,7 +292,10 @@ that safe on a shared production fleet:
 - **App slots.** Before the first app is created the suite reads the
   account's deployed-app limit and current count, and holds at most that
   many test apps at once (`--max-apps` caps it lower). A journey waits for a
-  slot instead of failing on `plan_limit_apps`.
+  slot instead of failing on `plan_limit_apps`. A journey
+  that already holds a slot may wait for another; when every slot is held by
+  a journey that is itself waiting, one of them fails and says so instead of
+  all of them hanging.
 - **Deploy slots.** At most four deploys run at once (`--max-deploys`). The
   probe app's sources are fixed, so after the first run every deploy is a
   build-cache hit that skips the builder VM; a cache-miss build reserves a
@@ -538,7 +542,9 @@ than the bucket allows. 24 users calling a three-second function for 60
 seconds must get `503 data_api_overloaded` with `Retry-After`, and reads must
 be served again within 30 seconds. Then it imports 1,000,000 CSV rows and
 checks the count and sum, and checks that `data-api usage` reports exactly
-the requests sent. The probe app is the users' OIDC issuer. Run it on
+the requests sent. Last, 4, 8, 16 and 32 closed-loop readers run for ten
+seconds each with engine batching on and then off, to record what one
+instance serves. The probe app is the users' OIDC issuer. Run it on
 production only with the owner's approval. Set `GREGALE_E2E_DATA_API_LOAD_OUT`
 to a path to write the measurements as JSON:
 

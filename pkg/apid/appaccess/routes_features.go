@@ -1155,6 +1155,10 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/workflow-readiness/subscriptions/{id}/notifications/{sequence}":   authz.OrgActionReadApp,
 	"PATCH /v1/apps/{slug}/workflow-readiness/subscriptions/{id}/notifications/{sequence}": authz.OrgActionConfigureApp,
 	"GET /v1/apps/{slug}/workflow-readiness/timeline":                                      authz.OrgActionReadApp,
+	// tenant-feature-routes
+	"GET /v1/apps/{slug}/tenant-feature-routes":               authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/tenant-feature-routes":              authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/tenant-feature-routes/{route_id}": authz.OrgActionManageAppSecurity,
 }
 
 func init() {

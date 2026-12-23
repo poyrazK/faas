@@ -58,6 +58,9 @@ class PlatformTenantPlanRequest:
     """Offers the plan to tenants, who may pick it themselves; a higher rank is a bigger plan. Unique per account.
     A plan with a monthly fee or minimum needs prorate_monthly_fees. On update, null clears it and a missing key
     keeps it."""
+    features: list[str] | None | Unset = UNSET
+    """Feature keys the plan includes. Null does not restrict features; an empty list includes none. Applies at
+    once to customers on the plan. On update, null clears the list and a missing key keeps it."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -120,6 +123,15 @@ class PlatformTenantPlanRequest:
         else:
             self_serve_rank = self.self_serve_rank
 
+        features: list[str] | None | Unset
+        if isinstance(self.features, Unset):
+            features = UNSET
+        elif isinstance(self.features, list):
+            features = self.features
+
+        else:
+            features = self.features
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -155,6 +167,8 @@ class PlatformTenantPlanRequest:
             field_dict["ai_markup_basis_points"] = ai_markup_basis_points
         if self_serve_rank is not UNSET:
             field_dict["self_serve_rank"] = self_serve_rank
+        if features is not UNSET:
+            field_dict["features"] = features
 
         return field_dict
 
@@ -251,6 +265,23 @@ class PlatformTenantPlanRequest:
 
         self_serve_rank = _parse_self_serve_rank(d.pop("self_serve_rank", UNSET))
 
+        def _parse_features(data: object) -> list[str] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                features_type_0 = cast(list[str], data)
+
+                return features_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[str] | None | Unset, data)
+
+        features = _parse_features(d.pop("features", UNSET))
+
         platform_tenant_plan_request = cls(
             name=name,
             currency=currency,
@@ -268,6 +299,7 @@ class PlatformTenantPlanRequest:
             ai_customer_daily_cost_limit_millicents=ai_customer_daily_cost_limit_millicents,
             ai_markup_basis_points=ai_markup_basis_points,
             self_serve_rank=self_serve_rank,
+            features=features,
         )
 
         platform_tenant_plan_request.additional_properties = d

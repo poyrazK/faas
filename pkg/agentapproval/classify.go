@@ -258,6 +258,17 @@ var billing = map[string]bool{
 	"PUT /v1/apps/{}/consumers/{}/spend-cap": true,
 }
 
+// billingRouteOnly are billing routes api/openapi.yaml does not carry yet,
+// listed as registered. A sandbox tool grant lets another account run
+// sessions its owner pays for, and a tool's spend cap bounds them
+// (ADR-20261218142233 amendments 3 and 4).
+var billingRouteOnly = map[string]bool{
+	"POST /v1/sandbox-tools/{}/grants":                  true,
+	"PUT /v1/sandbox-tools/{}/spend-cap":                true,
+	"DELETE /v1/sandbox-tools/{}/spend-cap":             true,
+	"DELETE /v1/sandbox-tool-statements/billing-policy": true,
+}
+
 var billingPath = regexp.MustCompile(`(^|/)(billing|consumer-billing)(/|$)|/billing-[a-z-]+(/|$)|^/v1/billing/`)
 
 // budgetRoutes change an app's standing capacity, so their handlers charge
@@ -419,6 +430,9 @@ func classify(pattern string) (Rule, bool) {
 		return Rule{Category: api.AgentApprovalUndo}, true
 	case key == "DELETE /v1/apps/{}/issues/{}":
 		return Rule{Category: api.AgentApprovalDelete, Target: TargetIssue}, true
+	case billingRouteOnly[key]:
+		// Before the DELETE rule: removing a spend cap lets calls cost more.
+		return Rule{Category: api.AgentApprovalBilling}, true
 	case method == "DELETE" || destructivePosts[key]:
 		return Rule{Category: api.AgentApprovalDelete}, true
 	case billing[key] || (billingPath.MatchString(path) && !strings.HasSuffix(path, "/preview") && !strings.HasSuffix(path, "/portal")):

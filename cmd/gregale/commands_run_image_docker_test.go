@@ -29,6 +29,11 @@ func TestRunImageRequestedByPositionalImage(t *testing.T) {
 		"positional after separator":   {[]string{"--", "alpine"}, true},
 		"--image beats positional":     {[]string{"--image", "alpine", "echo"}, true},
 		"disposable flag after --wait": {[]string{"--wait", "x"}, false},
+		"runs verb is not an image":    {[]string{"list"}, false},
+		"runs verb with help":          {[]string{"capabilities", "--help"}, false},
+		"run subcommand":               {[]string{"tasks", "list"}, false},
+		"--image names the same word":  {[]string{"--image", "list"}, true},
+		"verb after an image":          {[]string{"alpine", "list"}, true},
 	}
 	for name, tc := range cases {
 		if got := runImageRequested(tc.args); got != tc.want {

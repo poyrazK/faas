@@ -12,7 +12,7 @@
 //     this handler, and is sealed by pkg/secretbox.SealOne against the
 //     host age recipient before it lands in PG. The ciphertext flows back
 //     out of apid only via schedd → vmmd at wake time.
-//   - s.recipient is the *age.X25519Recipient loaded at startup from
+//   - s.recipient is the *agekey.Recipient loaded at startup from
 //     /etc/faas/secrets/host.age.pub. apid refuses to start if the file
 //     is missing — a misconfigured box must NOT silently accept plaintext
 //     it has nowhere to seal to.
@@ -24,12 +24,12 @@ package apidserver
 import (
 	"context"
 	"errors"
-	"filippo.io/age"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/previewconfig"
@@ -43,15 +43,15 @@ import (
 // (avoids the `ctx` shadowing the local variable pattern in some handlers).
 type stdctx = context.Context
 
-// setSecretRecipient is the host X25519 recipient apid loads once at
-// startup. Held as a *age.X25519Recipient because SealOne doesn't need the
+// setSecretRecipient is the host age recipient apid loads once at
+// startup. Held as a *agekey.Recipient because SealOne doesn't need the
 // private half — only vmmd holds that (pkg/fcvm loads host.age at boot).
 //
 // Setting this is the responsibility of cmd/apid/main.go's run path. The
 // nil-default makes tests that don't seal pass without plumbing; a
 // production apid that forgets to load the recipient will surface a clear
 // 503 from every PUT (no silent accept-and-drop).
-var setSecretRecipient func() *age.X25519Recipient
+var setSecretRecipient func() *agekey.Recipient
 
 // hostHMACKey is the per-host HMAC key that secretbox.ValueFingerprint
 // uses to compute the trustworthy value-equality discriminator on the
@@ -74,7 +74,7 @@ var hostHMACKey func() []byte
 // hostSecretRecipient is setSecretRecipient's value, or nil when apid started
 // without a host recipient. Callers answer 503 on nil; calling the nil
 // setSecretRecipient directly panicked instead.
-func hostSecretRecipient() *age.X25519Recipient {
+func hostSecretRecipient() *agekey.Recipient {
 	if setSecretRecipient == nil {
 		return nil
 	}
@@ -135,7 +135,7 @@ func (s *server) listSecrets(w http.ResponseWriter, r *http.Request, acct state.
 			api.WriteProblem(w, api.ErrCapacity("could not list secret runtime status"))
 			return
 		}
-		writeSecretListAll(w, rows, limits.SecretCountMax, observations)
+		writeSecretListAll(w, rows, limits.SecretCountMax, observations, s.secretSyncedKeysByScope(r.Context(), app, rows))
 		return
 	}
 	s.listSecretsInScope(w, r, acct, app, scope, limits)
@@ -206,7 +206,7 @@ func (s *server) listSecretsInScope(w http.ResponseWriter, r *http.Request, acct
 // Mirror of writeEnvListAll (handlers_env.go:209) — the env route
 // already uses this discriminated-union shape (ADR-090 PR-B), and
 // secrets deliberately re-use the same rendering rule for symmetry.
-func writeSecretListAll(w http.ResponseWriter, rows []state.AppSecret, quota int, observations map[secretObservationKey][]api.SecretRuntimeReloadObservation) {
+func writeSecretListAll(w http.ResponseWriter, rows []state.AppSecret, quota int, observations map[secretObservationKey][]api.SecretRuntimeReloadObservation, synced map[string]map[string]string) {
 	bucket := map[string][]api.ScopedAppSecretResponse{}
 	for _, r := range rows {
 		bucket[r.Scope] = append(bucket[r.Scope], api.ScopedAppSecretResponse{
@@ -229,6 +229,7 @@ func writeSecretListAll(w http.ResponseWriter, rows []state.AppSecret, quota int
 			LastRuntimeReloadInstanceID:  r.LastRuntimeReloadInstanceID,
 			RuntimeReloadObservations:    observations[secretObservationKey{Scope: r.Scope, Key: r.Key}],
 			RuntimeReloadTargetsComplete: true,
+			SyncedBy:                     synced[r.Scope][r.Key],
 		})
 	}
 	for scope := range bucket {

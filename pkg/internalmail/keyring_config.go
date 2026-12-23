@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -30,7 +30,7 @@ func LoadMailCodec(cfg Config) (*KeyringCodec, error) {
 			return nil, errors.New("internal mail: invalid private keyring file")
 		}
 	}
-	var identities []*age.X25519Identity
+	var identities []*agekey.Identity
 	if input.LegacyKeyID == "" {
 		if len(input.IdentityPaths) >= api.InternalMailMaxEncryptionKeys {
 			return nil, ErrInvalid

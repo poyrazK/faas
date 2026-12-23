@@ -245,6 +245,14 @@ func (a *sandboxActivity) tryBegin() bool {
 	return true
 }
 
+// acceptsPassive reports whether a passive call may reach the VM: no
+// pause or handoff is under way. It begins nothing.
+func (a *sandboxActivity) acceptsPassive() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !a.pausing && !a.handingOff && !a.handedOff.Load()
+}
+
 // tryHold fences a pause while vmmd reads the guest itself, unless one is
 // under way; it marks no activity. release ends the hold.
 func (a *sandboxActivity) tryHold() bool {
@@ -1349,7 +1357,7 @@ func (s *Server) CaptureSandboxSnapshot(ctx context.Context, req *vmmdpb.Capture
 	wake, problem := sandboxStartFromProto(&vmmdpb.RunSandboxStart{Instance: req.GetInstance(), SandboxId: req.GetCaptureId(),
 		AccountId: req.GetAccountId(), Plan: req.GetPlan(), BaseKey: req.GetBaseKey(), LayerKey: req.GetLayerKey(),
 		ImageKey: req.GetImageKey(), VcpuCount: req.GetVcpuCount(), MemSizeMib: req.GetMemSizeMib(),
-		CpuMillicores: req.GetCpuMillicores(), NetworkMode: req.GetNetworkMode(), Browser: req.GetBrowser()})
+		CpuMillicores: req.GetCpuMillicores(), NetworkMode: req.GetNetworkMode(), Browser: req.GetBrowser(), Docker: req.GetDocker()})
 	if problem == nil {
 		if req.GetNamespace() != storagekey.SandboxSnapshotNamespace(wake.AccountID, wake.ImageKey != "") {
 			problem = api.NewProblem(int(codes.InvalidArgument), api.CodeValidation, "Invalid sandbox capture",

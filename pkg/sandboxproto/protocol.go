@@ -335,6 +335,16 @@ type Request struct {
 	// RegistryMirror tells docker_start that vmmd serves the node's
 	// Docker Hub cache on DockerMirrorHostPort (ADR-20261207161113 §6).
 	RegistryMirror bool `json:"registry_mirror,omitempty"`
+	// Chunked asks file_fetch to send large files as chunk lists.
+	Chunked bool `json:"chunked,omitempty"`
+	// Passive marks a file_watch that is not the session's activity
+	// (ADR-20261218140941 slice 4): vmmd neither counts it as a call nor
+	// thaws a frozen VM for it, so the session freezes and pauses as if it
+	// were not open, and a pause ends it. vmmd reads it; the guest ignores it.
+	Passive bool `json:"passive,omitempty"`
+	// Ignore are file_manifest's ignore patterns, .gitignore lines relative
+	// to Path (pkg/wsync), at most wsync.MaxPatterns.
+	Ignore []string `json:"ignore,omitempty"`
 	// IncludeUnpackedBytes opts in to the optional archive_create result field.
 	IncludeUnpackedBytes bool `json:"include_unpacked_bytes,omitempty"`
 	// Area names where an archive operation's path is: empty is the
@@ -536,6 +546,15 @@ func (r Request) Validate() error {
 		err = firstError(validPath("path", r.Path), validPath("to", r.To))
 	case OpFileWatch:
 		err = r.validateWatch()
+	case OpFileManifest:
+		err = r.validateManifest()
+	case OpChunksMissing, OpChunksGet:
+		err = validPath("path", r.Path)
+	case OpChunksPut:
+		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes))
+	case OpFileApply, OpFileFetch:
+		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes),
+			positiveInt("max_entries", r.MaxEntries, MaxArchiveEntries))
 	case OpArchiveCreate:
 		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes))
 	case OpArchiveExtract, OpArchiveInstall:
@@ -571,6 +590,15 @@ func (r Request) Validate() error {
 	}
 	if err == nil {
 		err = r.validateArea()
+	}
+	if err == nil && r.Chunked && r.Op != OpFileFetch {
+		err = errors.New("only a files fetch is chunked")
+	}
+	if err == nil && r.Passive && r.Op != OpFileWatch {
+		err = errors.New("only a files watch is passive")
+	}
+	if err == nil && len(r.Ignore) > 0 && r.Op != OpFileManifest {
+		err = errors.New("only a files manifest takes ignore patterns")
 	}
 	if err == nil && ((r.Baseline != nil && r.Op != OpWorkspaceBaseline) || (r.Diff != nil && r.Op != OpWorkspaceDiff) ||
 		(r.Restore != nil && r.Op != OpWorkspaceRestore) || (r.Apply != nil && r.Op != OpWorkspaceApply) ||

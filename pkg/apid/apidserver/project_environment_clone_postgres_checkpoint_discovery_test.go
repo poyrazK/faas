@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/checkpointselection"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -59,12 +59,12 @@ func TestPGClonePostgresCheckpointDiscoveryRetainsOriginalAcrossLostReplyAndHand
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	setSecretRecipient = func() *age.X25519Recipient { return current.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current, previous} }
+	setSecretRecipient = func() *agekey.Recipient { return current.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current, previous} }
 	provider.inventory = []string{"replacement_catalogue"}
 	if _, err := f.srv.discoverProjectEnvironmentClonePostgresCheckpointSelection(t.Context(), stale, plan); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("stale discovery recovered: %v", err)

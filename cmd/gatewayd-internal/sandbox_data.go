@@ -27,6 +27,9 @@ func newSandboxDataHandler(deps runDeps, tokens *sandboxtoken.Verifier, log *slo
 	}
 	mux := http.NewServeMux()
 	h := &sandboxdata.Handler{Tokens: tokens, Nodes: deps.nodeCache.cache, Log: log}
+	if deps.metrics != nil {
+		h.Sync = sandboxdata.NewSyncMetrics(deps.metrics.Registry())
+	}
 	// ADR-570: the public hop refuses a successful compute-owned answer
 	// without a security snapshot, so every call is enrolled under its
 	// session's account, like task attach and log reads.

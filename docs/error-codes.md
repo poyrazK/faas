@@ -552,6 +552,8 @@ See [Builds and framework detection](build.md).
 
 HTTP 503 Service Unavailable
 
+The build did not finish within its time limit and was stopped
+
 See [Troubleshooting](troubleshooting.md).
 
 ### `build_undetected`
@@ -801,6 +803,8 @@ See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 ### `deploy_failed`
 
 HTTP 422 Unprocessable Entity or 503 Service Unavailable · Deploy failed; Deployment artifact unavailable
+
+Gregale could not finish preparing this deployment
 
 See [Deploys](deploys.md).
 
@@ -1218,11 +1222,13 @@ HTTP 409 Conflict · Environment branch lifetime exceeded
 
 Reset the branch (`gregale environment branch <project> <branch> --reset`) to start a new lifetime.
 
-See [Environment branches](environment-branches.md#status-extend-and-reset).
+See [Environment branches](environment-branches.md#plans-and-limits).
 
 ### `environment_branch_managed_data_unsupported`
 
 HTTP 409 Conflict · Environment branch cannot copy the parent's managed data
+
+See [Environment branches](environment-branches.md#plans-and-limits).
 
 ### `environment_branch_not_simulated`
 
@@ -1354,6 +1360,16 @@ HTTP 409 Conflict · Workload is in both --only and --exclude
 
 HTTP 400 Bad Request · Exclude slug is not a workload in this commit
 
+### `execution_limit_exceeded`
+
+HTTP 403 Forbidden · Execution limit exceeds plan
+
+See [Disposable isolated runs](executions.md#limits).
+
+### `execution_limit_invalid`
+
+HTTP 422 Unprocessable Entity · Invalid execution request
+
 ### `execution_mode_conflict`
 
 HTTP 422 Unprocessable Entity · Execution mode conflicts with the app's behavior
@@ -1361,6 +1377,38 @@ HTTP 422 Unprocessable Entity · Execution mode conflicts with the app's behavio
 Your app did not behave like its execution mode
 
 See [Errors](errors.md).
+
+### `execution_network_invalid`
+
+HTTP 422 Unprocessable Entity · Invalid execution request
+
+### `execution_payload_invalid`
+
+HTTP 422 Unprocessable Entity · Many operations send this code; the response's `title` and `detail` name the failure.
+
+### `execution_payload_too_large`
+
+HTTP 413 Request Entity Too Large · Execution payload too large
+
+See [Disposable isolated runs](executions.md#limits).
+
+### `execution_runtime_invalid`
+
+HTTP 422 Unprocessable Entity · Invalid execution request
+
+### `execution_source_invalid`
+
+HTTP 422 Unprocessable Entity · Invalid execution request
+
+### `execution_workflow_step_exists`
+
+HTTP 409 Conflict · Workflow step already submitted
+
+### `executions_not_allowed`
+
+HTTP 403 Forbidden · Executions are not available
+
+See [Plans and pricing](plans.md).
 
 ### `export_rate_limited`
 
@@ -3196,7 +3244,7 @@ See [Plans and pricing](plans.md).
 
 ### `plan_cron_quota`
 
-HTTP 403 Forbidden · Cron limit reached; Cron over plan limit
+HTTP 403 Forbidden · Cron limit reached; Cron over plan limit; Environment branch exceeds the cron limit
 
 See [Crons](crons.md).
 
@@ -4642,7 +4690,7 @@ HTTP 409 Conflict · Release staging changed
 
 ### `request_body_read_failed`
 
-HTTP 400 Bad Request · Request body could not be read
+HTTP 400 Bad Request or 411 Length Required · Length required; Request body could not be read
 
 See [Functions and runtimes](functions.md).
 

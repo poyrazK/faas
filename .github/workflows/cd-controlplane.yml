@@ -845,7 +845,7 @@ jobs:
           set -euo pipefail
           stage="$1"
           trap 'rm -rf -- "$stage"' EXIT
-          grep -qE '^AGE-SECRET-KEY-1[0-9A-Z]+$' "$stage/fleet.age"
+          grep -qE '^AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]+$' "$stage/fleet.age"
           grep -qE '^age1[0-9a-z]+$' "$stage/fleet.age.pub"
           grep -qx -- '-----BEGIN PUBLIC KEY-----' "$stage/sign-pub.pem"
           # Rewrite host files only when their content changes. deployctl

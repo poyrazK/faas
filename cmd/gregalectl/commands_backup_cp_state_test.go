@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 func TestBackupCPStateSealAndRestore(t *testing.T) {
@@ -26,7 +26,7 @@ func TestBackupCPStateSealAndRestore(t *testing.T) {
 	if err := os.WriteFile(spec, []byte(secrets+"\n!"+filepath.Join(secrets, "host.age")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	operator, err := age.GenerateX25519Identity()
+	operator, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -62,12 +62,22 @@ var disposableRunFlags = map[string]bool{
 	"poll-interval": true, "wait-timeout": true, "idempotency-key": true,
 }
 
+// runSubcommands are the `gregale run <name>` subcommands.
+var runSubcommands = map[string]bool{
+	"controls": true, "history": true, "tasks": true, "environments": true, "deliveries": true,
+}
+
+// runRecordVerbs belong to `gregale runs`. Typed after `gregale run` they are
+// a slip, not an image: without this, `gregale run list` pulls an image named
+// "list". `--image list` still names such an image.
+var runRecordVerbs = map[string]bool{
+	"list": true, "capabilities": true, "workflow": true, "artifacts": true,
+	"get": true, "status": true, "cancel": true,
+}
+
 // runImageRequested selects image mode from its options or positional image.
 // Arguments belonging to the image command are never scanned as source flags.
 func runImageRequested(args []string) bool {
-	if len(args) > 0 && (args[0] == "controls" || args[0] == "history" || args[0] == "environments" || args[0] == "tasks" || args[0] == "deliveries") {
-		return false
-	}
 	requested, _ := imageRunArgumentBoundary(args)
 	return requested
 }
@@ -84,7 +94,7 @@ var imageRunValueFlags = map[string]bool{
 // The boundary is the positional image, or the command when --image is
 // explicit. A terminator already protects the remaining arguments.
 func imageRunArgumentBoundary(args []string) (bool, int) {
-	if len(args) > 0 && (args[0] == "controls" || args[0] == "history" || args[0] == "tasks" || args[0] == "environments" || args[0] == "deliveries") {
+	if len(args) > 0 && (runSubcommands[args[0]] || runRecordVerbs[args[0]]) {
 		return false, -1
 	}
 	image := false

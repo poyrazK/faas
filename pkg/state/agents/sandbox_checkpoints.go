@@ -258,6 +258,10 @@ type SandboxCheckpointStart struct {
 	// memory (ADR-20261218142233 §5).
 	ToolVersionID string
 	DiskOnly      bool
+	// SessionID is the id reserved for the one session (Count 1), so a
+	// caller that stopped midway finds it: starting it again returns the
+	// session already started, never a second one.
+	SessionID string
 }
 
 // StartSandboxCheckpoint queues a's sessions, each restoring the
@@ -266,6 +270,18 @@ func (s *Store) StartSandboxCheckpoint(ctx context.Context, a SandboxCheckpointS
 	labels, err := json.Marshal(nonNilLabels(a.Labels))
 	if err != nil {
 		return nil, fmt.Errorf("encode labels: %w", err)
+	}
+	if a.SessionID != "" {
+		if a.Count != 1 {
+			return nil, fmt.Errorf("start checkpoint: a reserved session id starts one session, not %d", a.Count)
+		}
+		sb, err := s.Sandbox(ctx, a.AccountID, a.SessionID)
+		if err == nil {
+			return []Sandbox{sb}, nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
 	}
 	var ids []string
 	err = s.locked(ctx, a.AccountID, func(tx pgx.Tx) error {
@@ -312,7 +328,7 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 	}
 	ids := make([]string, 0, a.Count)
 	for range a.Count {
-		id, err := s.q.InsertSandboxFromCheckpoint(ctx, tx, sqlc.InsertSandboxFromCheckpointParams{Kind: a.Kind,
+		id, err := s.q.InsertSandboxFromCheckpoint(ctx, tx, sqlc.InsertSandboxFromCheckpointParams{SessionID: a.SessionID, Kind: a.Kind,
 			IdleTimeoutSec: idle, ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels,
 			CheckpointID: k.ID, CaptureID: k.CaptureID, SourceID: k.SourceSessionID, AccountID: a.AccountID,
 			CreatedByKeyID: optText(a.CreatedByKeyID), CreatedByRunTokenID: optText(a.Caps.RunTokenID), DiskOnly: a.DiskOnly})
@@ -408,6 +424,19 @@ func truncateCheckpointMessage(m string) string {
 		cut--
 	}
 	return m[:cut]
+}
+
+// OpenSandboxByLabel returns the newest open session of the account whose
+// labels hold key=value; found is false when there is none.
+func (s *Store) OpenSandboxByLabel(ctx context.Context, accountID, key, value string) (id string, found bool, err error) {
+	id, err = s.q.OpenSandboxByLabel(ctx, s.pool, sqlc.OpenSandboxByLabelParams{AccountID: accountID, LabelKey: key, LabelValue: value})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("find sandbox by label: %w", err)
+	}
+	return id, true, nil
 }
 
 // SandboxCheckpointWarmth is what a session started from a checkpoint

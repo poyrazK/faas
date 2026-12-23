@@ -61,6 +61,8 @@ type Handler struct {
 	Admit   func(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID string) (context.Context, func(), bool)
 	Log     *slog.Logger
 	Now     func() time.Time
+	// Sync counts workspace sync calls; nil counts nothing.
+	Sync *SyncMetrics
 
 	tcp       tcpConns
 	tcpTiming tcpTiming
@@ -124,6 +126,12 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/files:mkdir", withCallState(h.fileChange(sandboxproto.OpFileMkdir)))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/files:rename", withCallState(h.fileChange(sandboxproto.OpFileRename)))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/files:watch", withCallState(h.fileWatch))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:manifest", h.Sync.observe(syncOpManifest, withCallState(h.fileManifest)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:sync", h.Sync.observe(syncOpPush, withCallState(h.fileSync)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:fetch", h.Sync.observe(syncOpFetch, withCallState(h.fileFetch)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:chunks-missing", h.Sync.observe(syncOpChunksMissing, withCallState(h.chunksMissing)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:chunks-put", h.Sync.observe(syncOpChunksPut, withCallState(h.chunksPut)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:chunks-get", h.Sync.observe(syncOpChunksGet, withCallState(h.chunksGet)))
 	// ADR-20261214155209 §2: admitted like any call, but a stats read
 	// never resumes a paused session.
 	mux.HandleFunc("GET /v1/sandboxes/{id}/stats", withAdmittedCallState(h.stats))

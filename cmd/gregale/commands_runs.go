@@ -49,6 +49,9 @@ func (f *executionArtifactInputFlags) Set(value string) error {
 }
 
 func cmdRun(args []string) int {
+	if len(args) > 0 && runRecordVerbs[args[0]] {
+		return printErr("Unknown run command", fmt.Errorf("%q is a `gregale runs` command: use `gregale runs %s`, or `gregale run --image %s` for an image with that name", args[0], args[0], args[0]))
+	}
 	if len(args) > 0 && args[0] == "deliveries" {
 		return cmdRunDeliveries(args[1:])
 	}

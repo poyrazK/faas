@@ -3,7 +3,8 @@ package sched_test
 // adr: 20261128180407 amendment 2 §5 — schedd captures each listed shape on
 // each agent-pool node whose slot is empty (a base shape only on the nodes
 // that stage the base), as a platform capture under its own reservation; the
-// first session of that shape restores it; a pass with
+// first session of that shape restores it, and a browser shape only a browser
+// session (ADR-20261116182615 §2); a pass with
 // every slot filled captures nothing; a base this schedd does not enable is
 // skipped; and nothing is prewarmed with warm snapshots off.
 
@@ -24,8 +25,16 @@ func TestParseSandboxPrewarm(t *testing.T) {
 		got[1] != (sched.SandboxPrewarmShape{Base: "ubuntu", RAMMB: 2048, VCPU: 2, Network: "none"}) {
 		t.Fatalf("parse = %+v, %v", got, err)
 	}
+	got, err = sched.ParseSandboxPrewarm("browser:2048:2:web")
+	if err != nil || len(got) != 1 || got[0] != (sched.SandboxPrewarmShape{Browser: true, RAMMB: 2048, VCPU: 2, Network: "web"}) {
+		t.Fatalf("parse browser = %+v, %v", got, err)
+	}
+	got, err = sched.ParseSandboxPrewarm("docker:1024:2:registries")
+	if err != nil || len(got) != 1 || got[0] != (sched.SandboxPrewarmShape{Docker: true, RAMMB: 1024, VCPU: 2, Network: "registries"}) {
+		t.Fatalf("parse docker = %+v, %v", got, err)
+	}
 	for _, bad := range []string{"agent:1024:1", "agent:1000:1:none", "agent:1024:0:none", "agent:1024:1:open", "agent:x:1:none",
-		"agent:1024:9:none", "agent:32768:1:none"} {
+		"agent:1024:9:none", "agent:32768:1:none", "browser:512:1:web", "docker:512:1:web"} {
 		if _, err := sched.ParseSandboxPrewarm(bad); err == nil {
 			t.Errorf("%q parsed", bad)
 		}
@@ -99,6 +108,45 @@ func TestSandboxPrewarm(t *testing.T) {
 		}
 		if s := router.lastSpec(); s.Snapshot == nil {
 			t.Fatalf("base %q: the first session cold-booted", base)
+		}
+	}
+}
+
+// A listed browser shape is captured apart from the plain shape of the same
+// machine, and each kind of session restores its own.
+func TestSandboxPrewarmBrowser(t *testing.T) {
+	plain := sched.SandboxPrewarmShape{RAMMB: 1024, VCPU: 1, Network: api.SandboxNetworkRegistries}
+	browser := plain
+	browser.Browser = true
+	runner, router, _ := prewarmFixture(t, true, []sched.SandboxPrewarmShape{plain, browser})
+	ctx := context.Background()
+	if n := runner.PrewarmSandboxesOnce(ctx); n != 4 {
+		t.Fatalf("captured %d, want both shapes on 2 pool nodes", n)
+	}
+	instances, ids, browsers, capturedBrowser := map[string]bool{}, map[string]bool{}, 0, map[string]bool{}
+	for _, c := range router.captures() {
+		instances[c.spec.Instance], ids[c.captureID] = true, true
+		capturedBrowser["snap/"+c.namespace+"/captures/"+c.captureID+"/v2/mem"] = c.spec.Browser
+		if c.spec.Browser {
+			browsers++
+		}
+	}
+	if browsers != 2 || len(instances) != 2 || len(ids) != 4 {
+		t.Fatalf("%d browser captures, instances %v, capture IDs %v", browsers, instances, ids)
+	}
+	for _, want := range []bool{true, false} {
+		a := sandboxAdmission()
+		a.Browser = want
+		if err := runner.RunSandbox(ctx, a, nil, sched.SandboxHooks{Booted: func(context.Context, sched.SandboxBooted) error { return nil }},
+			make(chan sched.SandboxControl)); err != nil {
+			t.Fatal(err)
+		}
+		s := router.lastSpec()
+		if s.Snapshot == nil {
+			t.Fatalf("browser %v: the first session cold-booted", want)
+		}
+		if got := capturedBrowser[s.Snapshot.StorageKey]; got != want {
+			t.Fatalf("browser %v session restored a snapshot captured with browser %v", want, got)
 		}
 	}
 }
