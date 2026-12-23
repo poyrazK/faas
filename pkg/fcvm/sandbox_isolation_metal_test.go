@@ -67,7 +67,7 @@ func useMetalHostFirewall(t *testing.T) {
 	}
 }
 
-// hostUDPSink records which datagram bodies reached which host port.
+// hostUDPSink records which datagram bodies reached which host address.
 type hostUDPSink struct {
 	mu   sync.Mutex
 	seen []string
@@ -79,14 +79,13 @@ func (s *hostUDPSink) got() []string {
 	return slices.Clone(s.seen)
 }
 
-// serveHostPorts listens on every host address, over TCP and UDP, as the
-// node's daemons do. A TCP port something already serves is kept as it is.
-func serveHostPorts(t *testing.T, ports []int) *hostUDPSink {
+// serveHostPorts listens on each target over TCP and UDP, as the node's
+// daemons do. A TCP target something already serves is kept as it is.
+func serveHostPorts(t *testing.T, targets []string) *hostUDPSink {
 	t.Helper()
 	sink := &hostUDPSink{}
-	for _, port := range ports {
-		addr := ":" + strconv.Itoa(port)
-		ln, err := net.Listen("tcp", addr)
+	for _, target := range targets {
+		ln, err := net.Listen("tcp", target)
 		switch {
 		case err == nil:
 			t.Cleanup(func() { _ = ln.Close() })
@@ -102,7 +101,7 @@ func serveHostPorts(t *testing.T, ports []int) *hostUDPSink {
 		case !errors.Is(err, syscall.EADDRINUSE):
 			t.Fatal(err)
 		}
-		pc, err := net.ListenPacket("udp", addr)
+		pc, err := net.ListenPacket("udp", target)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,7 +114,7 @@ func serveHostPorts(t *testing.T, ports []int) *hostUDPSink {
 					return
 				}
 				sink.mu.Lock()
-				sink.seen = append(sink.seen, fmt.Sprintf("%s:%d", buf[:n], port))
+				sink.seen = append(sink.seen, string(buf[:n])+" "+target)
 				sink.mu.Unlock()
 			}
 		}()
@@ -203,19 +202,20 @@ func TestMetalSandboxReachesNoHostServiceOrNeighbour(t *testing.T) {
 		// sshd, vmmd's gRPC and metrics, the service proxies and every
 		// bridge resolver.
 		ports := []int{22, 9091, 10080, 10085, 50051, netns.ServiceDiscoveryDNSPort, netns.SandboxRegistriesDNSPort, netns.SandboxWebDNSPort}
-		sink := serveHostPorts(t, ports)
 		hosts := []string{bridge.String(), "[" + bridge6.String() + "]", metalUplinkAddr(t)}
 		var targets []string
 		for _, host := range hosts {
 			for _, port := range ports {
-				target := host + ":" + strconv.Itoa(port)
-				c, err := net.DialTimeout("tcp", target, 3*time.Second)
-				if err != nil {
-					t.Fatalf("%s does not answer on the host itself: %v", target, err)
-				}
-				_ = c.Close()
-				targets = append(targets, target)
+				targets = append(targets, host+":"+strconv.Itoa(port))
 			}
+		}
+		sink := serveHostPorts(t, targets)
+		for _, target := range targets {
+			c, err := net.DialTimeout("tcp", target, 3*time.Second)
+			if err != nil {
+				t.Fatalf("%s does not answer on the host itself: %v", target, err)
+			}
+			_ = c.Close()
 		}
 		for _, s := range sessions {
 			resolver := bridge.String() + ":" + strconv.Itoa(s.dnsPort)
@@ -238,7 +238,7 @@ for target in sys.argv[1:]:
 			reached[got] = true
 		}
 		for _, s := range sessions {
-			own := fmt.Sprintf("%s:%d", s.req.Instance, s.dnsPort)
+			own := fmt.Sprintf("%s %s:%d", s.req.Instance, bridge, s.dnsPort)
 			if !reached[own] {
 				t.Errorf("no datagram reached the session's own resolver %s", own)
 			}
