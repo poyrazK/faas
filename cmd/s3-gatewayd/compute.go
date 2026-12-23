@@ -4,8 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/role"
 	"github.com/onebox-faas/faas/pkg/s3gateway"
@@ -17,7 +16,7 @@ import (
 // never the fleet or host identity, reaches every backend with its gateway
 // credential and never the bucket-admin one, and keeps to its share of the
 // node's port (§3).
-func checkComputeGateway(getenv func(string) string, storage []*age.X25519Identity, registry *objectstorage.Registry) error {
+func checkComputeGateway(getenv func(string) string, storage []*agekey.Identity, registry *objectstorage.Registry) error {
 	if len(storage) == 0 {
 		return errors.New("s3-gatewayd: a compute node's gateway needs the storage seal domain")
 	}

@@ -56,6 +56,17 @@ SHOW CONFIG;
 This covers the prepared statements drivers send through the PostgreSQL
 protocol. It does not cover SQL-level `PREPARE` and `EXECUTE`, or cursors.
 
+Run PgBouncer 1.26.2 or later, whichever fix you choose. In every earlier
+version, a client with one valid login can run SQL as another user when
+PgBouncer is in transaction mode
+([CVE-2026-145683](https://www.pgbouncer.org/changelog.html)). The same
+release fixes CVE-2026-145681, a memory bug in prepared statement support.
+Check your version in the admin console:
+
+```sql
+SHOW VERSION;
+```
+
 ## Fix it in your driver
 
 Use this when you run an older PgBouncer, or a hosted pooler whose settings

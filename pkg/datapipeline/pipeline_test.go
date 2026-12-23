@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 )
 
-func testService(t *testing.T) (*Service, *PostgresStore, *age.X25519Identity, string) {
+func testService(t *testing.T) (*Service, *PostgresStore, *agekey.Identity, string) {
 	t.Helper()
 	pool := pgtest.Open(t)
 
@@ -26,7 +26,7 @@ func testService(t *testing.T) (*Service, *PostgresStore, *age.X25519Identity, s
 	if _, err = pool.Exec(context.Background(), string(schema)); err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,13 +54,13 @@ func TestConnectionCustodyRotationAndTenantIsolation(t *testing.T) {
 	if strings.Contains(string(saved.Ciphertext), "sentinel-secret") {
 		t.Fatal("plaintext credential persisted")
 	}
-	opened, err := openConnection([]*age.X25519Identity{key}, saved)
+	opened, err := openConnection([]*agekey.Identity{key}, saved)
 	if err != nil || opened != raw {
 		t.Fatal("sealed credential did not recover")
 	}
 	wrong := saved
 	wrong.AccountID = uuid.NewString()
-	if _, err = openConnection([]*age.X25519Identity{key}, wrong); err == nil {
+	if _, err = openConnection([]*agekey.Identity{key}, wrong); err == nil {
 		t.Fatal("credential opened for another account")
 	}
 	if _, err = store.Connection(ctx, uuid.NewString(), c.ID); !errors.Is(err, ErrNotFound) {
@@ -100,7 +100,7 @@ func TestConnectionRotationBindsCanonicalStoredUUIDs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		opened, err := openConnection([]*age.X25519Identity{key}, saved)
+		opened, err := openConnection([]*agekey.Identity{key}, saved)
 		if err != nil || opened != raw {
 			t.Fatal("equivalent UUID spelling broke the committed credential", err)
 		}

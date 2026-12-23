@@ -18,8 +18,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/internalsvc"
@@ -59,7 +58,7 @@ func TestLoadClusterInternalSvcKey_RoundTrip(t *testing.T) {
 	hostDir := t.TempDir()
 	hostAgePath := filepath.Join(hostDir, "host.age")
 	fleetAgePath := filepath.Join(hostDir, "fleet.age")
-	fleetKey, err := age.GenerateX25519Identity()
+	fleetKey, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("gen fleet identity: %v", err)
 	}
@@ -128,7 +127,7 @@ func TestNewSchedInternalSvcMinterFailsClosedForForeignFleetEnvelope(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign, err := age.GenerateX25519Identity()
+	foreign, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +147,7 @@ func TestNewSchedInternalSvcMinterFailsClosedForForeignFleetEnvelope(t *testing.
 	}
 
 	dir := t.TempDir()
-	staged, err := age.GenerateX25519Identity()
+	staged, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +228,7 @@ func TestLoadClusterInternalSvcKey_RefusesKidMismatch(t *testing.T) {
 		t.Fatalf("gen 2: %v", err)
 	}
 	hostDir := t.TempDir()
-	hostKey, err := age.GenerateX25519Identity()
+	hostKey, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("gen host: %v", err)
 	}

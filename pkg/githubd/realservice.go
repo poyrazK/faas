@@ -31,8 +31,7 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gitfetch"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
@@ -119,11 +118,11 @@ type RealService struct {
 	// ProtectedBranches observes policy evidence without approving revisions.
 	ProtectedBranches ProtectedBranchClient
 	ReviewedMerges    ReviewedMergeClient
-	Recipient         *age.X25519Recipient
+	Recipient         *agekey.Recipient
 	// Recipients, when set, are who install tokens are sealed to in place
 	// of Recipient: the source seal domain and the fleet recipient under
 	// the domain's write mode (ADR 20261022111812).
-	Recipients []*age.X25519Recipient
+	Recipients []*agekey.Recipient
 	// Identities is the multi-identity unseal slice for rotation
 	// overlap (issue #316 / ADR-057). Pre-rotation: length 1
 	// (just the current). During the 30-day overlap window:
@@ -131,12 +130,12 @@ type RealService struct {
 	// boot path via secretbox.LoadHostKeys(dir). SetIdentity
 	// (deprecated) keeps the 1-element-slice shape for backward
 	// compat with existing callers/tests.
-	Identities []*age.X25519Identity
+	Identities []*agekey.Identity
 	// Identity is the single-identity unseal accessor. Same
 	// rotation-overlap caveat as Identities — call sites that
 	// need the multi-recipient fallback should pass
 	// service.Identities to secretbox.OpenMulti directly.
-	Identity *age.X25519Identity
+	Identity *agekey.Identity
 	Audit    AuditEvent
 
 	// bindingsCache is keyed by accountID → appID → state.GitHubBinding.
@@ -171,7 +170,7 @@ type installState struct {
 // to disable that capability — the 4-arg wrapper NewRealServiceLegacy
 // preserves the PR-B shape for tests that don't exercise the cold
 // path.
-func NewRealService(auth *AppAuth, tokens *TokenCache, checks *ChecksAPI, store BindingsStore, installs StoreInstalls, recipient *age.X25519Recipient, identity *age.X25519Identity, audit AuditEvent) *RealService {
+func NewRealService(auth *AppAuth, tokens *TokenCache, checks *ChecksAPI, store BindingsStore, installs StoreInstalls, recipient *agekey.Recipient, identity *agekey.Identity, audit AuditEvent) *RealService {
 	return &RealService{
 		Auth:          auth,
 		Tokens:        tokens,
@@ -751,7 +750,7 @@ func (s *RealService) ensureInstallTokenForInstallation(ctx context.Context, acc
 	// yet (issue #316 / ADR-057).
 	identities := s.Identities
 	if identities == nil && s.Identity != nil {
-		identities = []*age.X25519Identity{s.Identity}
+		identities = []*agekey.Identity{s.Identity}
 	}
 	if s.Installs != nil {
 		inst, ierr := s.installForAccount(ctx, accountID, installID)

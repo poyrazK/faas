@@ -9,8 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 )
@@ -106,7 +105,7 @@ func TestRunRegressionManagedWorkflowIdempotencyKeepsKeyFamiliesSeparate(t *test
 	e := apidserver.Setup(t, api.PlanPro)
 	identity := apidserver.EnableExecutionAPIForTest(t, &e)
 	old := *apidserver.MfaIdentities
-	*apidserver.MfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	*apidserver.MfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { *apidserver.MfaIdentities = old })
 	owner := apidserver.CreateRunsOnlyKey(t, e, "owner-agent")
 	other := apidserver.CreateRunsOnlyKey(t, e, "other-agent")

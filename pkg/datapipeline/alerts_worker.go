@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/datapipeline/alertwire"
 	"github.com/onebox-faas/faas/pkg/datapipeline/sqlc"
@@ -30,7 +30,7 @@ type AlertWorker struct {
 	// AccountsSource refreshes the operator's pilot scope during a long-lived
 	// process. When set, a failed refresh suspends monitoring and delivery.
 	AccountsSource func() ([]string, error)
-	Identities     func() ([]*age.X25519Identity, error)
+	Identities     func() ([]*agekey.Identity, error)
 	Sender         func(context.Context, alertwire.Attempt) alertwire.Result
 	Now            func() time.Time
 	Log            *slog.Logger

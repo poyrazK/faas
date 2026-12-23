@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -51,12 +51,12 @@ func capturedClonePostgresBindingWorkerContract(t *testing.T, srv *server, store
 	if err != nil || len(views) != 2 {
 		t.Fatalf("binding catalogue: %v", err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	previousRecipient, previousHMAC := setSecretRecipient, hostHMACKey
-	setSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
+	setSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
 	hostHMACKey = func() []byte { return []byte("0123456789abcdef0123456789abcdef") }
 	defer func() { setSecretRecipient, hostHMACKey = previousRecipient, previousHMAC }()
 	stamps := map[string]time.Time{}

@@ -15,8 +15,8 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/mailoutbox"
@@ -113,7 +113,7 @@ func TestMFADisableOutboxPublicIssuanceConfirmationAndRollback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			identity, err := age.GenerateX25519Identity()
+			identity, err := agekey.GenerateClassicIdentity()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -242,8 +242,8 @@ func TestMFADisableOutboxPublicIssuanceConfirmationAndRollback(t *testing.T) {
 			if kept.Code != http.StatusOK {
 				t.Fatal("rollback hid the page legacy links open", kept.Code)
 			}
-			apidserver.SetMFAIdentity(func() *age.X25519Identity { return nil })
-			apidserver.SetMFAIdentities(func() []*age.X25519Identity { return nil })
+			apidserver.SetMFAIdentity(func() *agekey.Identity { return nil })
+			apidserver.SetMFAIdentities(func() []*agekey.Identity { return nil })
 			wrongPurpose := resetFormPost(handler, "/auth/reset", url.Values{"token": {token}, "password": {"Wrong-Purpose!Horse-Battery-Staple-2026"}})
 			if wrongPurpose.Code != http.StatusGone || len(wrongPurpose.Result().Cookies()) != 0 {
 				t.Fatal("MFA disable token reset a password")

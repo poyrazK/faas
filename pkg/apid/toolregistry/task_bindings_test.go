@@ -11,10 +11,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
@@ -40,7 +40,7 @@ func TestHostedTaskBindingsPostgres(t *testing.T) {
 func seedHostedTaskBindingFixture(t *testing.T, store state.Store, pool *pgxpool.Pool) (*hostedSourceFixture, func(string, string, string, bool, string), toolregistry.PrivateExecutionOptions) {
 	t.Helper()
 	f := newHostedSourceFixture(t, store)
-	runtimeID, err := age.GenerateX25519Identity()
+	runtimeID, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func seedHostedTaskBindingFixture(t *testing.T, store state.Store, pool *pgxpool
 	}
 	f.review.Fingerprint = tasktoolsource.Fingerprint(f.review)
 	f.request.Review, _ = json.Marshal(f.review)
-	opts := toolregistry.PrivateExecutionOptions{SourceRetentionEnabled: true, BindingVerificationEnabled: true, ConnectionRecipients: func() ([]*age.X25519Recipient, error) { return []*age.X25519Recipient{f.identity.Recipient()}, nil }, ConnectionIdentities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{f.identity} }, Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{runtimeID} }}
+	opts := toolregistry.PrivateExecutionOptions{SourceRetentionEnabled: true, BindingVerificationEnabled: true, ConnectionRecipients: func() ([]*agekey.Recipient, error) { return []*agekey.Recipient{f.identity.Recipient()}, nil }, ConnectionIdentities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{f.identity} }, Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{runtimeID} }}
 	return f, put, opts
 }
 

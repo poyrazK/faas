@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	rolesql "github.com/onebox-faas/faas/pkg/managedpostgres/copyroles/sqlc"
@@ -206,13 +206,13 @@ func TestRoleSeedsPreserveAttributesResetPasswordsAndRecoverExactPrivatePlan(t *
 	if p.Summary().Created != 2 || p.Summary().DeferredLogins != 1 {
 		t.Fatal("incomplete role dispositions")
 	}
-	key, _ := age.GenerateX25519Identity()
-	other, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
+	other, _ := agekey.GenerateClassicIdentity()
 	sealed, err := Seal(key.Recipient(), p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	recovered, err := Open([]*age.X25519Identity{other, key}, f.sourcePlan, f.pins, sealed)
+	recovered, err := Open([]*agekey.Identity{other, key}, f.sourcePlan, f.pins, sealed)
 	if err != nil || !reflect.DeepEqual(recovered, p) {
 		t.Fatalf("original encrypted plan recovery: %v", err)
 	}
@@ -325,7 +325,7 @@ func TestRoleSeedConcurrentWorkersShareOneCommitAndRecheckAuthorityAfterWaiting(
 func TestRoleSeedCommittedLostReplyRecoversWithoutRecreatingRoles(t *testing.T) {
 	f := newFixture(t)
 	p := f.plan(t)
-	key, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
 	sealed, err := Seal(key.Recipient(), p)
 	if err != nil {
 		t.Fatal(err)
@@ -353,7 +353,7 @@ func TestRoleSeedCommittedLostReplyRecoversWithoutRecreatingRoles(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	recovered, err := Open([]*age.X25519Identity{key}, f.sourcePlan, f.pins, sealed)
+	recovered, err := Open([]*agekey.Identity{key}, f.sourcePlan, f.pins, sealed)
 	if err != nil {
 		t.Fatal(err)
 	}

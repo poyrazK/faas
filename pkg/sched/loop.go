@@ -24,8 +24,8 @@ import (
 	"syscall"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"go.opentelemetry.io/otel/attribute"
 	"google.golang.org/grpc/codes"
@@ -118,7 +118,7 @@ type Loop struct {
 	// short-lived trigger copy passed to a poller factory: the delivery
 	// seal-domain identity first, then the fleet and host identities
 	// (current and previous during a rotation).
-	triggerSecretIdentities []*age.X25519Identity
+	triggerSecretIdentities []*agekey.Identity
 	// triggerConfigOpener, when set, opens a broker trigger's credentials
 	// by reference through the control plane's secretd instead of
 	// triggerSecretIdentities (ADR-20261110210000 slice 3g).
@@ -633,8 +633,8 @@ func (l *Loop) WithGatewayHTTPClient(client *http.Client, baseURL string) *Loop 
 	return l
 }
 
-func (l *Loop) WithTriggerSecretIdentities(identities []*age.X25519Identity) *Loop {
-	l.triggerSecretIdentities = append([]*age.X25519Identity(nil), identities...)
+func (l *Loop) WithTriggerSecretIdentities(identities []*agekey.Identity) *Loop {
+	l.triggerSecretIdentities = append([]*agekey.Identity(nil), identities...)
 	return l
 }
 

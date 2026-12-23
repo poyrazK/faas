@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/object"
@@ -91,7 +91,7 @@ func TestContainedEnvironmentBranchBindsBucketsThroughRelay(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s endpoint secret: %v", scope, err)
 		}
-		envelope, _, err := secretbox.OpenMultiBound([]*age.X25519Identity{identity}, secret.Ciphertext)
+		envelope, _, err := secretbox.OpenMultiBound([]*agekey.Identity{identity}, secret.Ciphertext)
 		if err != nil {
 			t.Fatalf("open %s endpoint: %v", scope, err)
 		}

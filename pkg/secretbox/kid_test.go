@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 // TestIdentityFingerprintEmpty: precondition contract — empty
@@ -37,7 +37,7 @@ func TestIdentityFingerprintEmpty(t *testing.T) {
 // TestIdentityFingerprintNilFirst: precondition contract — nil
 // first slot. Mirrors OpenMulti's nil-filter path (seal.go:122).
 func TestIdentityFingerprintNilFirst(t *testing.T) {
-	_, err := IdentityFingerprint([]*age.X25519Identity{nil})
+	_, err := IdentityFingerprint([]*agekey.Identity{nil})
 	if err == nil {
 		t.Fatal("expected error for nil first identity")
 	}
@@ -50,11 +50,11 @@ func TestIdentityFingerprintNilFirst(t *testing.T) {
 // identity's recipient string, which is the canonical age-1...
 // bech32 representation (Recipient().String() per filippo.io/age).
 func TestIdentityFingerprintSingle(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("generate identity: %v", err)
 	}
-	got, err := IdentityFingerprint([]*age.X25519Identity{id})
+	got, err := IdentityFingerprint([]*agekey.Identity{id})
 	if err != nil {
 		t.Fatalf("IdentityFingerprint: %v", err)
 	}
@@ -73,15 +73,15 @@ func TestIdentityFingerprintSingle(t *testing.T) {
 // implementation accidentally read identities[1] this test would
 // fail with a non-empty diff.
 func TestIdentityFingerprintOrdering(t *testing.T) {
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("generate current: %v", err)
 	}
-	previous, err := age.GenerateX25519Identity()
+	previous, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("generate previous: %v", err)
 	}
-	got, err := IdentityFingerprint([]*age.X25519Identity{current, previous})
+	got, err := IdentityFingerprint([]*agekey.Identity{current, previous})
 	if err != nil {
 		t.Fatalf("IdentityFingerprint: %v", err)
 	}
@@ -106,18 +106,18 @@ func TestCurrentRecipient(t *testing.T) {
 	}
 
 	// Nil first slot.
-	if _, err := CurrentRecipient([]*age.X25519Identity{nil}); err == nil {
+	if _, err := CurrentRecipient([]*agekey.Identity{nil}); err == nil {
 		t.Fatal("expected error for nil first identity")
 	} else if !strings.Contains(err.Error(), "current identity is nil") {
 		t.Fatalf("got %v, want 'nil' error", err)
 	}
 
 	// Happy path: round-trip recipient string.
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("generate identity: %v", err)
 	}
-	r, err := CurrentRecipient([]*age.X25519Identity{id})
+	r, err := CurrentRecipient([]*agekey.Identity{id})
 	if err != nil {
 		t.Fatalf("CurrentRecipient: %v", err)
 	}
@@ -133,17 +133,17 @@ func TestCurrentRecipient(t *testing.T) {
 // across daemon restarts (the identity file is reloaded but the
 // underlying X25519 key material is identical).
 func TestIdentityFingerprintStable(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("generate identity: %v", err)
 	}
 	// Reload via age.ParseX25519Identity (the same path LoadHostKey
 	// uses, kid.go mirror).
-	reloaded, err := age.ParseX25519Identity(id.String())
+	reloaded, err := agekey.ParseIdentity(id.String())
 	if err != nil {
 		t.Fatalf("reparse identity: %v", err)
 	}
-	got, err := IdentityFingerprint([]*age.X25519Identity{reloaded})
+	got, err := IdentityFingerprint([]*agekey.Identity{reloaded})
 	if err != nil {
 		t.Fatalf("IdentityFingerprint: %v", err)
 	}

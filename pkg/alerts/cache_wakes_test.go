@@ -7,8 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -70,7 +69,7 @@ func TestEvaluatorCacheWakeAlertFiresAndResolves(t *testing.T) {
 	prom := &cacheWakePromQL{samples: []promql.VectorSample{{Value: 2.6}}}
 	eval := alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store: store, PromQL: prom, Dispatcher: dispatch, Channels: channels, Log: discardLog(),
-		Identity: func() *age.X25519Identity { return ident }, Now: func() time.Time { return now },
+		Identity: func() *agekey.Identity { return ident }, Now: func() time.Time { return now },
 		DashboardBaseURL: "https://gregale.dev",
 	})
 	run := func() alerts.Stats {

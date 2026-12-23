@@ -8,8 +8,7 @@ import (
 	"strconv"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialdelivery"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -33,7 +32,7 @@ func (r *recordingStore) RecordManagedPostgresDatabaseEndpoint(_ context.Context
 
 func sealFixture(t *testing.T, store credentialdelivery.SecretStore) (*credentialdelivery.Sink, managedpostgres.Binding, managedpostgres.CredentialMaterial) {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
