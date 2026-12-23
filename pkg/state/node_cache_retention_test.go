@@ -144,9 +144,8 @@ func TestPgStoreNodeCacheRetentionWarmSandboxSnapshots(t *testing.T) {
 }
 
 // adr: 20261122132055 §2 — a paused sandbox's capture stays on its node, so
-// a resume needs no download: only cache pressure may drop it, never the
-// sweep's age limit. A consumed one that still has a row is not evicted first:
-// a waiting fork restores it, or the next pause is a delta against it.
+// a resume needs no download. A consumed one stays only while this node may
+// still read it; the sweep takes the rest by age.
 func TestPgStoreNodeCacheRetentionSandboxSessionCaptures(t *testing.T) {
 	ctx := context.Background()
 	pool := pgtest.OpenMigrated(t)
@@ -158,38 +157,70 @@ func TestPgStoreNodeCacheRetentionSandboxSessionCaptures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var session string
-	if err := pool.QueryRow(ctx, `INSERT INTO sandbox_sessions (account_id, preset, ram_mb, idle_timeout_sec, expires_at)
-		VALUES ($1, 'codex', 1024, 60, now()+interval '1 hour') RETURNING id::text`, acct.ID).Scan(&session); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]state.CaptureUse{}
-	for _, c := range []struct {
-		purpose, state string
-		use            state.CaptureUse
-	}{{"pause", "live", state.CaptureOther}, {"fork", "live", state.CaptureOther}, {"pause", "consumed", state.CaptureOther}} {
-		var key string
-		if err := pool.QueryRow(ctx, `INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key,
-			vmstate_storage_key, fc_version, mem_bytes, purpose, state, consumed_at)
-			SELECT id, $1::uuid, $2::uuid, 'node-1', prefix || 'mem', prefix || 'vmstate', '1.17.0', 1, $3::text, $4::text,
-			  CASE WHEN $4::text = 'consumed' THEN now() END
-			  FROM (SELECT id, 'snap/sandbox-session-' || $2::text || '/captures/' || id || '/v2/' AS prefix
-			          FROM (SELECT gen_random_uuid() AS id) ids) keys
-			RETURNING storage_key`, session, acct.ID, c.purpose, c.state).Scan(&key); err != nil {
-			t.Fatal(err)
+	session := func(st, forkCapture string) string {
+		t.Helper()
+		var id string
+		if err := pool.QueryRow(ctx, `INSERT INTO sandbox_sessions (account_id, preset, ram_mb, idle_timeout_sec, expires_at, kind, state, paused_at, fork_capture_id)
+			VALUES ($1, 'codex', 1024, 60, now()+interval '1 hour', 'persistent', $2::text, CASE WHEN $2::text = 'paused' THEN now() END, NULLIF($3::text, '')::uuid)
+			RETURNING id::text`, acct.ID, st, forkCapture).Scan(&id); err != nil {
+			t.Fatalf("%s session: %v", st, err)
 		}
-		want[state.SnapshotCapturePrefix(key)] = c.use
+		return id
 	}
+	type capture struct {
+		session, purpose, state, fc, base string
+		depth, age                        int
+		uploaded                          bool
+	}
+	kept, swept := map[string]string{}, map[string]string{}
+	add := func(want map[string]string, why string, c capture) string {
+		t.Helper()
+		var id, key string
+		if err := pool.QueryRow(ctx, `INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key,
+			vmstate_storage_key, fc_version, mem_bytes, purpose, state, consumed_at, delta_base, delta_depth, created_at, uploaded_at)
+			SELECT id, $1::uuid, $2::uuid, 'node-1', prefix || 'mem', prefix || 'vmstate', $3::text, 1, $4::text, $5::text,
+			  CASE WHEN $5::text = 'consumed' THEN now() END, NULLIF($6::text, '')::uuid, $7::int,
+			  now() - $8::int * interval '1 hour', CASE WHEN $9::bool THEN now() END
+			  FROM (SELECT id, 'snap/sandbox-session-' || $2::text || '/captures/' || id || '/v2/' AS prefix
+			          FROM (SELECT gen_random_uuid() AS id OFFSET 0) ids) keys
+			RETURNING id::text, storage_key`, c.session, acct.ID, c.fc, c.purpose, c.state, c.base, c.depth, c.age, c.uploaded).Scan(&id, &key); err != nil {
+			t.Fatalf("%s: %v", why, err)
+		}
+		want[state.SnapshotCapturePrefix(key)] = why
+		return id
+	}
+
+	paused := session("paused", "")
+	oldest := add(swept, "an older base of an uploaded delta", capture{session: paused, purpose: "pause", state: "consumed", fc: "1.17.0", age: 9})
+	base := add(kept, "the base of a delta not uploaded yet", capture{session: paused, purpose: "pause", state: "consumed", fc: "1.17.0", base: oldest, depth: 1, age: 8, uploaded: true})
+	add(kept, "a paused session's capture", capture{session: paused, purpose: "pause", state: "live", fc: "1.17.0", base: base, depth: 2, age: 7})
+	add(kept, "a fork's capture", capture{session: paused, purpose: "fork", state: "live", fc: "1.17.0", age: 7})
+	add(swept, "a spent fork's capture", capture{session: paused, purpose: "fork", state: "consumed", fc: "1.17.0", age: 7})
+
+	uploaded := session("paused", "")
+	remoteBase := add(swept, "the base of an uploaded delta", capture{session: uploaded, purpose: "pause", state: "consumed", fc: "1.17.0", age: 8})
+	add(kept, "an uploaded pause", capture{session: uploaded, purpose: "pause", state: "live", fc: "1.17.0", base: remoteBase, depth: 1, age: 7, uploaded: true})
+
+	running := session("ready", "")
+	add(swept, "a running session's older pause", capture{session: running, purpose: "pause", state: "consumed", fc: "1.17.0", age: 9})
+	add(kept, "the pause a running session came from", capture{session: running, purpose: "pause", state: "consumed", fc: "1.17.0", age: 8})
+	add(swept, "an abandoned pause", capture{session: running, purpose: "pause", state: "consumed", age: 7})
+
+	closing := session("resuming", "")
+	session("queued", add(kept, "a capture a queued fork restores", capture{session: closing, purpose: "pause", state: "consumed", fc: "1.17.0", age: 8}))
+
 	got, err := store.NodeCacheRetention(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(want) != 3 {
-		t.Fatalf("captures share a prefix: %v", want)
+	for prefix, why := range kept {
+		if got.Captures[prefix] != state.CaptureOther {
+			t.Errorf("%s: use %v, want kept", why, got.Captures[prefix])
+		}
 	}
-	for prefix, use := range want {
-		if got.Captures[prefix] != use {
-			t.Errorf("captures[%s] = %v, want %v", prefix, got.Captures[prefix], use)
+	for prefix, why := range swept {
+		if use, ok := got.Captures[prefix]; ok {
+			t.Errorf("%s: use %v, want left to the sweep", why, use)
 		}
 	}
 }

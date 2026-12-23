@@ -6,9 +6,11 @@
 -- migrations, which reference captures outside the snapshots table. A warm
 -- sandbox snapshot is only in its node's cache, so it is 'live' until retired.
 -- A sandbox session's pause, fork or checkpoint capture is 'other', evicted
--- before live deployments' snapshots. That holds for a consumed one too:
--- agentd deletes its row unless a waiting fork still restores it or a later
--- pause may be a delta against it, and both want it on the node.
+-- before live deployments' snapshots. A consumed one is listed only while this
+-- node may still read it: a waiting fork restores it, a pause not yet uploaded
+-- is a delta against it, or it is the capture a running session came from,
+-- which its next pause may be a delta against. The rest (older delta bases,
+-- abandoned pauses) are needed in the shared store at most.
 SELECT storage_key::text AS key, (CASE WHEN stale THEN 'stale' ELSE 'live' END)::text AS use
   FROM snapshots
  WHERE storage_key LIKE 'snap/%'
@@ -37,9 +39,16 @@ SELECT storage_key::text, (CASE WHEN state = 'deleting' THEN 'stale' ELSE 'live'
   FROM sandbox_warm_snapshots
  WHERE storage_key LIKE 'snap/%'
 UNION ALL
-SELECT storage_key::text, 'other'::text
-  FROM sandbox_session_captures
- WHERE storage_key LIKE 'snap/%';
+SELECT cap.storage_key::text, 'other'::text
+  FROM sandbox_session_captures cap
+ WHERE cap.storage_key LIKE 'snap/%'
+   AND (cap.state = 'live'
+     OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id = cap.id AND f.state IN ('queued', 'starting'))
+     OR EXISTS (SELECT 1 FROM sandbox_session_captures d WHERE d.delta_base = cap.id AND d.state = 'live' AND d.uploaded_at IS NULL)
+     OR (cap.purpose = 'pause' AND cap.fc_version <> ''
+       AND EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.id = cap.session_id AND sb.state IN ('ready', 'frozen', 'pausing'))
+       AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures n WHERE n.session_id = cap.session_id AND n.purpose = 'pause'
+         AND n.fc_version <> '' AND (n.created_at, n.id) > (cap.created_at, cap.id))));
 
 -- name: ListRuntimeReleaseRetention :many
 -- ADR-20261114182830: every runtime release, and whether a compute node must
