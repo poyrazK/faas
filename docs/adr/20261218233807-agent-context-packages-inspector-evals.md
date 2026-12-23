@@ -325,7 +325,7 @@ Slice 2 (context runs and the inspector) is on `feat/agent-context-packages-adr`
 - **Writes.** The turn is written once per call in the settle path, after the response and after the usage record, with a 2-second bound. A failure counts `outbound_ai_usage_record_events_total{event="context_turn_error"}` and never touches the call. Writes are per call, not batched; batching follows if the usage audit before beta shows the write rate needs it.
 - **Read events.** HTTP index, file and search reads record events when they carry `X-Gregale-Context-Run`. A search event stores its query (at most 200 bytes) in the event's path. Recording never fails the read. The MCP read tools take an optional `run` argument that sends the header.
 - **Routes.** Runs live under their own prefix, `/v1/agent-context-runs`, as resolutions do: `/v1/agent-contexts/runs/{key}` would overlap `/v1/agent-contexts/{name}/versions` in Go's router. The routes are `GET` (`?before=&limit=`), `GET /{key}`, `GET /{key}/turns/{n}`, `GET /{key}/diff?against={other}` (not `:diff`, which the router cannot match) and `POST /{key}/outcome`. Reads take the read surface and the outcome the deploy-write surface.
-- **Hosted outcomes.** Hosted agent runs do not yet record `success` or `failure` from their exit status; the builder posts outcomes. This follows with agent compute billing.
+- **Hosted outcomes.** Hosted agent runs do not yet record `success` or `failure` from their exit status; the builder posts outcomes. This follows with agent compute billing. (Done in amendment 10.)
 - **Retention.** apid sweeps every 10 minutes, `AgentContextRunSweepBatch` (500) runs per plan per batch, with skip-locked deletes, until a batch comes back short.
 - **CLI.** `gregale agent context runs list|show|diff|outcome`; `show --turn N` prints one turn's segments.
 - **MCP.** `gregale_get_context_run` (the run's timeline, or one turn with `turn`) joins the opt-in `sandbox` toolset, gated on `agent-contexts`.
@@ -432,6 +432,25 @@ The owner decided on 2026-12-21, after a code review of the branch:
 - **A run's claim is read in the claim's transaction.** A failed read rolls the lease back, so the run is claimed again at once rather than after the lease expires.
 - **Globs match in linear time.** `pinned` and `overrides` globs are matched segment by segment in O(glob × path), so a manifest full of `**` cannot stall a resolution.
 - **Suite trials wait out passing problems.** A command trial whose session is briefly unavailable before its command is sent is tried again, not ended as `error`. A hosted-agent trial over `AgentRunQueuedPerAccount` or `AgentRunsPerDay` waits and tries again; the other run limits end it as `error`.
+
+## Amendment 10 (2026-12-23): adoption
+
+The owner asked on 2026-12-23 for the four steps that make packages easy to start using. They add no new way to store or serve a package.
+
+- **Import.** `gregale agent package init` turns a repository's agent instructions into a package directory: `AGENTS.md`, `CLAUDE.md` and `GEMINI.md`, Cursor, Claude and Copilot rules, and skills folders. A file an agent loads into every conversation from the repository root goes to `instructions/`; one that applies to part of the tree goes to `knowledge/`. It never reads other hidden directories, changes none of the sources, sends nothing, and prints what it left out and why.
+- **Git sync.** A package can follow a branch: `PUT`, `GET` and `DELETE /v1/agent-context-packages/{name}/git`, and `POST …/git/sync`.
+  - **The repository is the source of truth.** A push to the branch that changes the package's files stores a version, noted `<repository>@<commit>`. It is a draft unless the source says `live`; the first version is live as always. Versions pushed another way are kept, and the next sync does not undo a promotion.
+  - **What is read.** A directory with a `context.yaml` is the package. Any other has its agent instructions imported, as `init` does, so `AGENTS.md` can stay the only copy.
+  - **Pull requests.** One that changes the package gets one comment, updated in place, with the changed files and the token difference, or the reason merging would store nothing. A pull request never stores a version. Pull requests from forks, and into other branches, are skipped. File names from the pull request are shown as code, so they cannot format the comment or mention anyone.
+  - **Ownership.** apid owns both tables' rows. githubd only requests a sync from a webhook delivery, before it looks for an app, because the repository needs none. An apid worker claims the request under a lease, reads the repository through githubd's existing calls and unpacks the archive inside a temporary directory it cannot leave. A request that arrives while a sync runs is not lost, and a branch sync always reads the branch's current head, so deliveries may arrive late or out of order.
+  - **Bounds.** `AgentContextGit*` in `pkg/api/limits.go`, plus the plan's checkout and package limits. A sync fails for good on a problem the owner must fix, and is tried again up to `AgentContextGitSyncAttemptsMax` times otherwise.
+- **SDK helpers.** `agentContext()` in `@gregale/sdk-node/preview` and `agent_context()` in `gregale.preview` give an agent with its own loop the gateway headers, the read, search and need calls as ready tools, and `outcome()`. The guide is `docs/agent-context-packages.md`.
+- **Hosted agents get a binding.** `PUT` and `DELETE /v1/agent-context-agent-bindings/{agent}` name the package that every model call of the agent's runs gets, as §3's binding does for an app. `GET /v1/agent-context-bindings` lists both kinds.
+  - **It belongs to the agent, not a version**, so an agent whose versions Gregale manages, such as the issue explainer of ADR-20261223090000, keeps the customer's package when Gregale changes its prompt. The package adds text only. It gives the run no tool and no network access.
+  - **outboundd reads it with the run's authorization**, so it needs no second lookup. A package that cannot be served never stops the run's calls (amendment 9).
+- **Hosted outcomes.** This replaces amendment 2's "Hosted outcomes" gap. apid gives the context run of a finished agent run its outcome: `succeeded` is `success`, `cancelled` is `abandoned`, and `failed`, `timed_out` and `out_of_memory` are `failure`. It does so just before each canary pass. An outcome already recorded stays, and the builder can still overwrite it.
+- **Gregale's own use.** Gregale's agents run on packages through the same binding a customer uses, with no private path. The steps are in `docs/runbooks/AgentsDogfood.md`.
+- **Not in this amendment.** `refresh: push` of a code drive (ADR-20261027090019) is still stored and not acted on.
 
 ## Resolved questions
 

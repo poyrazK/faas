@@ -164,6 +164,9 @@ type WritePreviewDestroyComment = WritePreviewDestroyCommentFunc
 // silently downgrading to full fan-out.
 type Service struct {
 	DeliveryTargets DeliveryTargetStore
+	// AgentContexts requests syncs of context packages that follow a branch
+	// (ADR-20261218233807 amendment 10); nil requests none.
+	AgentContexts AgentContextSyncs
 	// eventAccountID is set only on a delivery-local copy during account fan-out.
 	eventAccountID string
 	Log            *slog.Logger
@@ -315,6 +318,9 @@ func (s *Service) HandleWebhookEvent(ctx context.Context, eventType string, body
 		if event.Installation.ID <= 0 {
 			return unprocessableWebhook(errors.New("githubd: push missing installation.id"))
 		}
+		if err := s.syncAgentContextsForPush(ctx, event); err != nil {
+			return err
+		}
 		_, err = s.HandlePushRequest(ctx, body)
 		return err
 	case "pull_request":
@@ -332,6 +338,9 @@ func (s *Service) HandleWebhookEvent(ctx context.Context, eventType string, body
 		}
 		if event.Installation.ID <= 0 {
 			return unprocessableWebhook(errors.New("githubd: pull_request missing installation.id"))
+		}
+		if err := s.syncAgentContextsForPullRequest(ctx, event); err != nil {
+			return err
 		}
 		_, err = s.handlePullRequest(ctx, body)
 		return err

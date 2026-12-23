@@ -505,3 +505,38 @@ func TestAIGatewayCanaryAssignsRunsSticky(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261218233807 amendment 10 — a hosted agent's binding injects its
+// package into its runs' model calls and pins the run's resolution, and
+// never stops them.
+func TestAgentRunCallsGetTheAgentsContext(t *testing.T) {
+	handler, _, authorizer, _ := agentRunHandler(t, true)
+	pinner := &fakePinner{files: []agentcontext.PinnedFile{{Package: "reviews", Version: 3, Path: "a.md", Text: []byte("Be kind.\n")}}}
+	recorder := &fakeContextRecorder{}
+	handler.AgentContextPins, handler.AgentContextTurns = pinner, recorder
+	handler.AgentContextsEnabled = func(string, api.Plan) bool { return true }
+	call := func() *httptest.ResponseRecorder {
+		run := AgentRunIdentity{AccountID: "account-1", RunID: "7c1e6a52-0000-4000-8000-000000000001", LeaseToken: "lease-1", AgentID: "agent-1", AgentVersion: 1}
+		req := httptest.NewRequest(http.MethodPost, Prefix+"granted/v1/chat/completions",
+			strings.NewReader(`{"model":"m","max_tokens":5,"messages":[{"role":"user","content":"Hello"}]}`)).
+			WithContext(withRelayPrincipal(context.Background(), relayPrincipal{agentRun: &run}))
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		return resp
+	}
+	if resp := call(); resp.Code != http.StatusOK || resp.Header().Get(api.AgentContextHeader) != "" {
+		t.Fatalf("an unbound agent's call = %d %q", resp.Code, resp.Header().Get(api.AgentContextHeader))
+	}
+	authorizer.grant.Context = &BindingContext{Package: "reviews"}
+	if resp := call(); resp.Code != http.StatusOK || resp.Header().Get(api.AgentContextHeader) != "reviews@3;res=res-1" {
+		t.Fatalf("a bound agent's call = %d %q %s", resp.Code, resp.Header().Get(api.AgentContextHeader), resp.Body.String())
+	}
+	if len(recorder.events) != 1 || recorder.events[0].Package != "reviews" || recorder.events[0].Source != api.AgentContextRunSourceAgentRun {
+		t.Fatalf("inject events = %+v", recorder.events)
+	}
+	handler.AgentContextPins = &fakePinner{err: agentcontextstore.ErrNotFound}
+	handler.contextRenders = contextRenders{}
+	if resp := call(); resp.Code != http.StatusOK || resp.Header().Get(api.AgentContextHeader) != "" {
+		t.Fatalf("a call whose package is gone = %d %s; want it forwarded unchanged", resp.Code, resp.Body.String())
+	}
+}

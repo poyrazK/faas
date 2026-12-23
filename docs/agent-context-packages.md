@@ -1,0 +1,187 @@
+# Agent context packages
+
+Keep the instructions and knowledge your agents read in one versioned
+package. Gregale adds the short rules to every model call, lets the agent
+look up the rest, and shows what each run read, what it cost and how it
+ended. A new version can be compared, tried on part of the traffic and
+rolled back without a deploy.
+
+This guide takes an agent that runs its own loop from nothing to its first
+run in the inspector. You need the `gregale` CLI, signed in, and an app with
+an [AI gateway](ai-gateway.md) integration.
+
+## 1. Make a package from what you have
+
+In your repository:
+
+```sh
+gregale agent package init --name shop
+```
+
+It reads `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, Cursor, Claude and Copilot
+rules, and skills folders, and writes a package to `agent-context/`. Your
+own files are not changed and nothing is sent. It prints what it left out
+and why. Add documents with `--docs docs`.
+
+| Directory | What goes there | How the agent gets it |
+|---|---|---|
+| `instructions/` | Rules that always apply | In every model call |
+| `knowledge/` | Facts, one topic per file | Read on demand |
+| `examples/` | Worked examples | Read on demand |
+| `skills/` | Agent Skills folders | Read on demand |
+
+Keep `instructions/` short: you pay for it in every call.
+
+## 2. Push it
+
+```sh
+gregale agent package push agent-context
+gregale agent package render shop     # the index an agent reads first
+```
+
+The first version goes live. Later versions are drafts until you run
+`gregale agent package promote shop 2`, or push with `--live`. Files that
+look like they hold a secret are refused.
+
+## 3. Use it in your agent
+
+Name the package and give each task its own run name. Node:
+
+```sh
+npm install @gregale/sdk-node openai
+```
+
+```ts
+import OpenAI from 'openai';
+import { agentContext, aiGatewayURL } from '@gregale/sdk-node/preview';
+
+const ctx = agentContext('shop@live', { run: `ticket-${ticket.id}` });
+const client = new OpenAI({
+  baseURL: `${aiGatewayURL({ integration: 'openai' })}/v1`,
+  apiKey: 'unused',
+  defaultHeaders: ctx.headers(),
+});
+
+const tools = ctx.tools();
+const answer = await client.chat.completions.create({
+  model: 'gpt-5-nano',
+  messages,
+  tools: tools.map((t) => ({
+    type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema },
+  })),
+});
+for (const call of answer.choices[0].message.tool_calls ?? []) {
+  const tool = tools.find((t) => t.name === call.function.name);
+  if (tool) messages.push({ role: 'tool', tool_call_id: call.id, content: await tool.run(JSON.parse(call.function.arguments)) });
+}
+
+await ctx.outcome('success');
+```
+
+Python:
+
+```python
+from openai import OpenAI
+from gregale.preview import agent_context, ai_gateway_url
+
+ctx = agent_context("shop@live", run=f"ticket-{ticket.id}")
+client = OpenAI(
+    base_url=ai_gateway_url(integration="openai") + "/v1",
+    api_key="unused",
+    default_headers=ctx.headers(),
+)
+tools = ctx.tools()
+# ... your loop, offering each tool's name, description and input_schema, and calling its run ...
+ctx.outcome("success")
+```
+
+- `headers()` makes the gateway add `instructions/` to the call and record
+  the call under the run.
+- `tools()` gives the agent four tools: read the index, read a file, search,
+  and say what is missing. They call the Gregale API, so set
+  `GREGALE_API_KEY` in the app. `headers()` does not need it.
+- `outcome()` records `success`, `failure` or `abandoned`. Canaries need it
+  to judge a version.
+
+To give an app the package without changing its code, bind it instead:
+
+```sh
+gregale agent context bind shop@live --app web --integration openai
+```
+
+## 4. See the run
+
+```sh
+gregale agent context runs list
+gregale agent context runs show ticket-142
+gregale agent context runs show ticket-142 --turn 2
+```
+
+You see each model call with its tokens, cached share and cost, which files
+the agent read, and what filled the context window. Prompt text is not
+stored.
+
+When agents ask for something the package lacks, the question shows here.
+Your answer becomes a draft version:
+
+```sh
+gregale agent context needs list
+```
+
+## 5. Keep it in your repository
+
+Commit `agent-context/`, then let the package follow your branch:
+
+```sh
+gregale agent package git connect shop --repo acme/shop --path agent-context
+```
+
+- A push to the branch that changes the package stores a new version. It is
+  a draft unless you connect with `--live`.
+- A pull request that changes the package gets one comment with the changed
+  files and the token difference. The comment is updated on each push. Pull
+  requests from forks get none, and no pull request ever stores a version.
+- `--branch` follows a branch other than `main`. `gregale agent package git
+  status shop` shows the last sync, `sync` runs one now and `disconnect`
+  stops following. The versions stay.
+
+You can also skip step 1. Without `--path`, or for a directory with no
+`context.yaml`, Gregale imports the repository's agent instructions as
+`init` does. Then `AGENTS.md` stays the only copy.
+
+This needs the Gregale GitHub App on the repository.
+
+## Agents Gregale runs
+
+A [hosted agent](agent-run-tools.md) gets a package with one command and no
+change to its prompt:
+
+```sh
+gregale agent context bind shop@live --agent pr-triage
+```
+
+Its runs show in the inspector as `agent-run:<run ID>`. Their outcome is
+recorded when the run ends: a run that succeeded is a `success`, a cancelled
+one is `abandoned`, and any other end is a `failure`. An outcome you record
+yourself wins.
+
+## Improve it
+
+```sh
+gregale agent package diff shop --from 1 --to 2
+gregale agent package canary set shop --version 2 --percent 10
+gregale agent package rollback shop
+```
+
+A canary gives the new version to part of the runs. Gregale ends it when the
+new version's runs succeed less often or cost more than the live version's.
+
+## Limits
+
+A package holds text files only. `instructions/` and other pinned files can
+be at most 128 KB together when they are added to calls. Package counts,
+sizes and how long runs are kept depend on your plan.
+
+If the package cannot be added to a call that names it with `headers()`, the
+call is refused with the reason. A bound app or agent never fails for that:
+its call goes out without the package.

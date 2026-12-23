@@ -76,6 +76,8 @@ type AgentRunIdentity struct {
 type AgentRunGrant struct {
 	TenantID           string
 	AIBudgetMillicents int64
+	// Context is the package the agent's model calls inject; nil: none.
+	Context *BindingContext
 }
 
 // AgentRunAuthorizer checks, for every request, that the run is running

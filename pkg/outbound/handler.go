@@ -522,7 +522,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var injection *contextInjection
 	if !isReplay && !isInternal {
 		_, runKey := contextRunKey(r, runCaller)
-		if injection, ok = h.injectAgentContext(w, r, integration, appID, path, aiReq, runKey); !ok {
+		if injection, ok = h.injectAgentContext(w, r, integration, boundContext(integration, appID, agentRunGrant), path, aiReq, runKey); !ok {
 			h.Metrics.ObserveRejection(metricIntegrationID, "agent_context_injection")
 			return
 		}

@@ -19,6 +19,7 @@
     {"path": "agent-approval-settings", "source": "docs/agent-approval-settings.md"},
     {"path": "agent-approval-requests", "source": "docs/agent-approval-requests.md"},
     {"path": "agent-run-tools", "source": "docs/agent-run-tools.md", "unpublished": "internal capability (agents); published when hosted agent runs reach beta"},
+    {"path": "agent-context-packages", "source": "docs/agent-context-packages.md", "unpublished": "internal capability (agent-contexts); published when it reaches beta"},
     {"path": "agent-mcp-actions", "source": "docs/agent-mcp-actions.md"},
     {"path": "agent-budget", "source": "docs/agent-budget.md"},
     {"path": "agent-budget-pricing", "source": "docs/agent-budget-pricing.md"},

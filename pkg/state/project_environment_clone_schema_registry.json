@@ -29710,6 +29710,50 @@
     }
   },
   {
+    "table": "agent_context_git_sources",
+    "columns": [
+      "account_id",
+      "branch",
+      "created_at",
+      "installation_id",
+      "live",
+      "name",
+      "path",
+      "repository",
+      "synced_at",
+      "synced_commit",
+      "synced_kind",
+      "synced_version",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "agent_context_git_syncs",
+    "columns": [
+      "account_id",
+      "attempts",
+      "commented",
+      "commit_sha",
+      "error",
+      "error_code",
+      "finished_at",
+      "lease_until",
+      "name",
+      "owner",
+      "pr_number",
+      "run_after",
+      "seq",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_context_resolutions",
     "columns": [
       "account_id",
@@ -29719,6 +29763,18 @@
       "id",
       "root_package_id",
       "root_version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_agent_bindings",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "created_at",
+      "package",
+      "updated_at",
+      "version"
     ],
     "kind": "operational"
   },

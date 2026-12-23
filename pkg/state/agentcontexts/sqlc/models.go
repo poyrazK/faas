@@ -13,6 +13,13 @@ type Account struct {
 	Plan string
 }
 
+type Agent struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	State     string
+}
+
 type AgentContext struct {
 	ID          pgtype.UUID
 	AccountID   pgtype.UUID
@@ -24,6 +31,15 @@ type AgentContext struct {
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
 	DeletedAt   pgtype.Timestamptz
+}
+
+type AgentContextAgentBinding struct {
+	AgentID   pgtype.UUID
+	AccountID pgtype.UUID
+	Package   string
+	Version   int32
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
 }
 
 type AgentContextBinding struct {
@@ -118,6 +134,39 @@ type AgentContextEvaluationItem struct {
 	CandidateStatus         int32
 	BaseCostMillicents      int64
 	CandidateCostMillicents int64
+}
+
+type AgentContextGitSource struct {
+	AccountID      pgtype.UUID
+	Name           string
+	InstallationID int64
+	Repository     string
+	Branch         string
+	Path           string
+	Live           bool
+	SyncedCommit   string
+	SyncedKind     string
+	SyncedVersion  pgtype.Int4
+	SyncedAt       pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type AgentContextGitSync struct {
+	AccountID  pgtype.UUID
+	Name       string
+	PrNumber   int32
+	CommitSha  string
+	Seq        int64
+	State      string
+	Attempts   int32
+	Owner      string
+	LeaseUntil pgtype.Timestamptz
+	RunAfter   pgtype.Timestamptz
+	Commented  bool
+	ErrorCode  string
+	Error      string
+	FinishedAt pgtype.Timestamptz
 }
 
 type AgentContextImage struct {

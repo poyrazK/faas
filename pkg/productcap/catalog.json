@@ -80,6 +80,7 @@
       "acceptance_test": "pkg/apid/agentcontexts/handler_test.go::TestHandlerLifecycle",
       "parent": "agents",
       "routes": [
+        "/v1/agent-context-agent-bindings",
         "/v1/agent-context-bindings",
         "/v1/agent-context-needs",
         "/v1/agent-context-packages",

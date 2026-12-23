@@ -188,6 +188,22 @@ func (im *importer) skipDir(p, name string) bool {
 	return false
 }
 
+// ImportCandidate reports a file an import may read: an instruction, rule or
+// skill file, or a text document one of them can import.
+func ImportCandidate(p string) bool {
+	dir := path.Dir(p)
+	for _, seg := range strings.Split(dir, "/") {
+		if slices.Contains(importIgnored, seg) && skillDir(p) == "" {
+			return false
+		}
+	}
+	return isImportSource(p) || isDocument(p)
+}
+
+func isDocument(p string) bool {
+	return slices.Contains([]string{".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc"}, path.Ext(p))
+}
+
 func isImportSource(p string) bool {
 	base := path.Base(p)
 	if _, ok := importAlways[p]; ok {
@@ -395,9 +411,7 @@ func (im *importer) docs() error {
 				}
 				return nil
 			}
-			switch path.Ext(f) {
-			case ".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc":
-			default:
+			if !isDocument(f) {
 				return nil
 			}
 			data, ok := im.read(f)

@@ -264,6 +264,46 @@ func (q *Queries) ClaimBuild(ctx context.Context, db DBTX, arg ClaimBuildParams)
 	return i, err
 }
 
+const claimGitSync = `-- name: ClaimGitSync :one
+UPDATE agent_context_git_syncs y SET state = 'running', owner = $1, attempts = y.attempts + 1,
+  lease_until = now() + make_interval(secs => $2::int)
+FROM (
+  SELECT q.account_id, q.name, q.pr_number FROM agent_context_git_syncs q
+  WHERE (q.state = 'pending' AND q.run_after <= now()) OR (q.state = 'running' AND q.lease_until < now())
+  ORDER BY q.run_after
+  FOR UPDATE SKIP LOCKED
+  LIMIT 1) due
+WHERE y.account_id = due.account_id AND y.name = due.name AND y.pr_number = due.pr_number
+RETURNING y.account_id, y.name, y.pr_number, y.commit_sha, y.seq, y.state, y.attempts, y.owner, y.lease_until, y.run_after, y.commented, y.error_code, y.error, y.finished_at
+`
+
+type ClaimGitSyncParams struct {
+	Owner        string
+	LeaseSeconds int32
+}
+
+func (q *Queries) ClaimGitSync(ctx context.Context, db DBTX, arg ClaimGitSyncParams) (AgentContextGitSync, error) {
+	row := db.QueryRow(ctx, claimGitSync, arg.Owner, arg.LeaseSeconds)
+	var i AgentContextGitSync
+	err := row.Scan(
+		&i.AccountID,
+		&i.Name,
+		&i.PrNumber,
+		&i.CommitSha,
+		&i.Seq,
+		&i.State,
+		&i.Attempts,
+		&i.Owner,
+		&i.LeaseUntil,
+		&i.RunAfter,
+		&i.Commented,
+		&i.ErrorCode,
+		&i.Error,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const claimImageBuild = `-- name: ClaimImageBuild :one
 
 UPDATE agent_context_versions v SET build_owner = $1, build_attempts = v.build_attempts + 1,
@@ -576,6 +616,24 @@ func (q *Queries) CountEvaluationsSince(ctx context.Context, db DBTX, arg CountE
 	return column_1, err
 }
 
+const countGitSources = `-- name: CountGitSources :one
+
+SELECT count(*)::int FROM agent_context_git_sources WHERE account_id = $1 AND name <> $2
+`
+
+type CountGitSourcesParams struct {
+	AccountID pgtype.UUID
+	Name      string
+}
+
+// ADR-20261218233807 amendment 10: packages that follow a branch.
+func (q *Queries) CountGitSources(ctx context.Context, db DBTX, arg CountGitSourcesParams) (int32, error) {
+	row := db.QueryRow(ctx, countGitSources, arg.AccountID, arg.Name)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countOpenNeeds = `-- name: CountOpenNeeds :one
 SELECT count(*)::int FROM agent_context_needs WHERE account_id = $1 AND status = 'open'
 `
@@ -643,6 +701,38 @@ func (q *Queries) CountSuitesSince(ctx context.Context, db DBTX, arg CountSuites
 	return column_1, err
 }
 
+const deleteAgentBinding = `-- name: DeleteAgentBinding :execrows
+DELETE FROM agent_context_agent_bindings b USING agents a
+ WHERE a.id = b.agent_id AND b.account_id = $1 AND a.name = $2 AND a.state = 'active'
+`
+
+type DeleteAgentBindingParams struct {
+	AccountID pgtype.UUID
+	Name      string
+}
+
+func (q *Queries) DeleteAgentBinding(ctx context.Context, db DBTX, arg DeleteAgentBindingParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteAgentBinding, arg.AccountID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteAgentBindingsForPackage = `-- name: DeleteAgentBindingsForPackage :exec
+DELETE FROM agent_context_agent_bindings WHERE account_id = $1 AND package = $2
+`
+
+type DeleteAgentBindingsForPackageParams struct {
+	AccountID pgtype.UUID
+	Package   string
+}
+
+func (q *Queries) DeleteAgentBindingsForPackage(ctx context.Context, db DBTX, arg DeleteAgentBindingsForPackageParams) error {
+	_, err := db.Exec(ctx, deleteAgentBindingsForPackage, arg.AccountID, arg.Package)
+	return err
+}
+
 const deleteBinding = `-- name: DeleteBinding :execrows
 DELETE FROM agent_context_bindings
  WHERE account_id = $1 AND app_id = $2 AND integration_id = $3
@@ -688,6 +778,37 @@ func (q *Queries) DeleteContext(ctx context.Context, db DBTX, id pgtype.UUID) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteGitSource = `-- name: DeleteGitSource :execrows
+DELETE FROM agent_context_git_sources WHERE account_id = $1 AND name = $2
+`
+
+type DeleteGitSourceParams struct {
+	AccountID pgtype.UUID
+	Name      string
+}
+
+func (q *Queries) DeleteGitSource(ctx context.Context, db DBTX, arg DeleteGitSourceParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteGitSource, arg.AccountID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteGitSyncs = `-- name: DeleteGitSyncs :exec
+DELETE FROM agent_context_git_syncs WHERE account_id = $1 AND name = $2
+`
+
+type DeleteGitSyncsParams struct {
+	AccountID pgtype.UUID
+	Name      string
+}
+
+func (q *Queries) DeleteGitSyncs(ctx context.Context, db DBTX, arg DeleteGitSyncsParams) error {
+	_, err := db.Exec(ctx, deleteGitSyncs, arg.AccountID, arg.Name)
+	return err
 }
 
 const deleteOrphanContextImage = `-- name: DeleteOrphanContextImage :one
@@ -1054,6 +1175,47 @@ func (q *Queries) FinishDraft(ctx context.Context, db DBTX, arg FinishDraftParam
 	return err
 }
 
+const finishGitSync = `-- name: FinishGitSync :execrows
+UPDATE agent_context_git_syncs SET
+  state = CASE WHEN seq = $1 THEN $2::text ELSE 'pending' END,
+  finished_at = CASE WHEN seq = $1 THEN now() END,
+  error_code = CASE WHEN seq = $1 THEN $3::text ELSE '' END,
+  error = CASE WHEN seq = $1 THEN $4::text ELSE '' END,
+  commented = commented OR $5::boolean, owner = '', lease_until = NULL, run_after = now()
+WHERE account_id = $6 AND name = $7 AND pr_number = $8 AND owner = $9 AND state = 'running'
+`
+
+type FinishGitSyncParams struct {
+	Seq       int64
+	State     string
+	ErrorCode string
+	Error     string
+	Commented bool
+	AccountID pgtype.UUID
+	Name      string
+	PrNumber  int32
+	Owner     string
+}
+
+// A request that came in while the sync ran (seq moved) runs again.
+func (q *Queries) FinishGitSync(ctx context.Context, db DBTX, arg FinishGitSyncParams) (int64, error) {
+	result, err := db.Exec(ctx, finishGitSync,
+		arg.Seq,
+		arg.State,
+		arg.ErrorCode,
+		arg.Error,
+		arg.Commented,
+		arg.AccountID,
+		arg.Name,
+		arg.PrNumber,
+		arg.Owner,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const finishImageBuild = `-- name: FinishImageBuild :execrows
 UPDATE agent_context_versions SET status = 'ready', src_image_key = $1, deps_image_key = $2,
   src_bytes = $3, deps_bytes = $4, pkg_image_key = $5, pkg_bytes = $6,
@@ -1289,6 +1451,57 @@ func (q *Queries) GetEvaluation(ctx context.Context, db DBTX, arg GetEvaluationP
 	return i, err
 }
 
+const getGitSource = `-- name: GetGitSource :one
+SELECT s.account_id, s.name, s.installation_id, s.repository, s.branch, s.path, s.live, s.synced_commit, s.synced_kind, s.synced_version, s.synced_at, s.created_at, s.updated_at, y.account_id, y.name, y.pr_number, y.commit_sha, y.seq, y.state, y.attempts, y.owner, y.lease_until, y.run_after, y.commented, y.error_code, y.error, y.finished_at FROM agent_context_git_sources s
+JOIN agent_context_git_syncs y ON y.account_id = s.account_id AND y.name = s.name AND y.pr_number = 0
+WHERE s.account_id = $1 AND s.name = $2
+`
+
+type GetGitSourceParams struct {
+	AccountID pgtype.UUID
+	Name      string
+}
+
+type GetGitSourceRow struct {
+	AgentContextGitSource AgentContextGitSource
+	AgentContextGitSync   AgentContextGitSync
+}
+
+func (q *Queries) GetGitSource(ctx context.Context, db DBTX, arg GetGitSourceParams) (GetGitSourceRow, error) {
+	row := db.QueryRow(ctx, getGitSource, arg.AccountID, arg.Name)
+	var i GetGitSourceRow
+	err := row.Scan(
+		&i.AgentContextGitSource.AccountID,
+		&i.AgentContextGitSource.Name,
+		&i.AgentContextGitSource.InstallationID,
+		&i.AgentContextGitSource.Repository,
+		&i.AgentContextGitSource.Branch,
+		&i.AgentContextGitSource.Path,
+		&i.AgentContextGitSource.Live,
+		&i.AgentContextGitSource.SyncedCommit,
+		&i.AgentContextGitSource.SyncedKind,
+		&i.AgentContextGitSource.SyncedVersion,
+		&i.AgentContextGitSource.SyncedAt,
+		&i.AgentContextGitSource.CreatedAt,
+		&i.AgentContextGitSource.UpdatedAt,
+		&i.AgentContextGitSync.AccountID,
+		&i.AgentContextGitSync.Name,
+		&i.AgentContextGitSync.PrNumber,
+		&i.AgentContextGitSync.CommitSha,
+		&i.AgentContextGitSync.Seq,
+		&i.AgentContextGitSync.State,
+		&i.AgentContextGitSync.Attempts,
+		&i.AgentContextGitSync.Owner,
+		&i.AgentContextGitSync.LeaseUntil,
+		&i.AgentContextGitSync.RunAfter,
+		&i.AgentContextGitSync.Commented,
+		&i.AgentContextGitSync.ErrorCode,
+		&i.AgentContextGitSync.Error,
+		&i.AgentContextGitSync.FinishedAt,
+	)
+	return i, err
+}
+
 const getProposal = `-- name: GetProposal :one
 SELECT id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at FROM agent_context_proposals WHERE id = $1 AND package_id = $2
 `
@@ -1472,6 +1685,43 @@ func (q *Queries) GetVersion(ctx context.Context, db DBTX, arg GetVersionParams)
 		&i.TotalTokens,
 		&i.Note,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const gitSourceForWork = `-- name: GitSourceForWork :one
+SELECT s.account_id, s.name, s.installation_id, s.repository, s.branch, s.path, s.live, s.synced_commit, s.synced_kind, s.synced_version, s.synced_at, s.created_at, s.updated_at, a.plan FROM agent_context_git_sources s JOIN accounts a ON a.id = s.account_id
+WHERE s.account_id = $1 AND s.name = $2
+`
+
+type GitSourceForWorkParams struct {
+	AccountID pgtype.UUID
+	Name      string
+}
+
+type GitSourceForWorkRow struct {
+	AgentContextGitSource AgentContextGitSource
+	Plan                  string
+}
+
+func (q *Queries) GitSourceForWork(ctx context.Context, db DBTX, arg GitSourceForWorkParams) (GitSourceForWorkRow, error) {
+	row := db.QueryRow(ctx, gitSourceForWork, arg.AccountID, arg.Name)
+	var i GitSourceForWorkRow
+	err := row.Scan(
+		&i.AgentContextGitSource.AccountID,
+		&i.AgentContextGitSource.Name,
+		&i.AgentContextGitSource.InstallationID,
+		&i.AgentContextGitSource.Repository,
+		&i.AgentContextGitSource.Branch,
+		&i.AgentContextGitSource.Path,
+		&i.AgentContextGitSource.Live,
+		&i.AgentContextGitSource.SyncedCommit,
+		&i.AgentContextGitSource.SyncedKind,
+		&i.AgentContextGitSource.SyncedVersion,
+		&i.AgentContextGitSource.SyncedAt,
+		&i.AgentContextGitSource.CreatedAt,
+		&i.AgentContextGitSource.UpdatedAt,
+		&i.Plan,
 	)
 	return i, err
 }
@@ -2211,6 +2461,45 @@ func (q *Queries) LatestVersion(ctx context.Context, db DBTX, packageID pgtype.U
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listAgentBindings = `-- name: ListAgentBindings :many
+SELECT a.name, b.package, b.version, b.updated_at
+  FROM agent_context_agent_bindings b JOIN agents a ON a.id = b.agent_id
+ WHERE b.account_id = $1 AND a.state = 'active'
+ ORDER BY a.name
+`
+
+type ListAgentBindingsRow struct {
+	Name      string
+	Package   string
+	Version   int32
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListAgentBindings(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAgentBindingsRow, error) {
+	rows, err := db.Query(ctx, listAgentBindings, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentBindingsRow{}
+	for rows.Next() {
+		var i ListAgentBindingsRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.Package,
+			&i.Version,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listBindings = `-- name: ListBindings :many
@@ -3119,6 +3408,8 @@ WHERE v.package_id = $1
                   WHERE su.package_id = $1 AND su.state IN ('pending', 'running') AND v.version IN (su.candidate_version, su.base_version))
   AND NOT EXISTS (SELECT 1 FROM agent_context_bindings b
                   WHERE b.account_id = p.account_id AND b.package = p.name AND b.version = v.version)
+  AND NOT EXISTS (SELECT 1 FROM agent_context_agent_bindings b
+                  WHERE b.account_id = p.account_id AND b.package = p.name AND b.version = v.version)
   AND v.version NOT IN (SELECT k.version FROM agent_context_package_versions k
                         WHERE k.package_id = $1 ORDER BY k.version DESC LIMIT $2)
 ORDER BY v.version
@@ -3131,7 +3422,7 @@ type PrunableVersionsParams struct {
 
 // Versions past the newest @keep that nothing still uses: not live or
 // previous live, not either side of an active canary or an unfinished
-// evaluation or suite, and not the version an app binding pins.
+// evaluation or suite, and not the version an app's or agent's binding pins.
 func (q *Queries) PrunableVersions(ctx context.Context, db DBTX, arg PrunableVersionsParams) ([]int32, error) {
 	rows, err := db.Query(ctx, prunableVersions, arg.PackageID, arg.Keep)
 	if err != nil {
@@ -3219,6 +3510,60 @@ func (q *Queries) RebuildContextVersion(ctx context.Context, db DBTX, id pgtype.
 	return i, err
 }
 
+const recordAgentRunOutcomes = `-- name: RecordAgentRunOutcomes :execrows
+INSERT INTO agent_context_run_outcomes (run_id, result, note)
+SELECT r.id, CASE a.state WHEN 'succeeded' THEN 'success' WHEN 'cancelled' THEN 'abandoned' ELSE 'failure' END,
+       'agent run ' || a.state
+  FROM agent_context_runs r
+  JOIN agent_runs a ON a.account_id = r.account_id
+   AND a.id = CASE WHEN r.run_key ~ '^agent-run:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN substr(r.run_key, 11)::uuid END
+ WHERE r.source = 'agent_run' AND r.last_at > $1::timestamptz
+   AND a.state IN ('succeeded', 'failed', 'timed_out', 'out_of_memory', 'cancelled')
+   AND NOT EXISTS (SELECT 1 FROM agent_context_run_outcomes o WHERE o.run_id = r.id)
+ ORDER BY r.last_at LIMIT $2
+ON CONFLICT (run_id) DO NOTHING
+`
+
+type RecordAgentRunOutcomesParams struct {
+	Since pgtype.Timestamptz
+	Lim   int32
+}
+
+// A finished agent run's context run gets its outcome from the run's state,
+// unless someone recorded one. Runs quiet for longer than since are done.
+func (q *Queries) RecordAgentRunOutcomes(ctx context.Context, db DBTX, arg RecordAgentRunOutcomesParams) (int64, error) {
+	result, err := db.Exec(ctx, recordAgentRunOutcomes, arg.Since, arg.Lim)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordGitSynced = `-- name: RecordGitSynced :exec
+UPDATE agent_context_git_sources SET synced_commit = $1, synced_kind = $2,
+  synced_version = $3, synced_at = now()
+WHERE account_id = $4 AND name = $5
+`
+
+type RecordGitSyncedParams struct {
+	SyncedCommit  string
+	SyncedKind    string
+	SyncedVersion pgtype.Int4
+	AccountID     pgtype.UUID
+	Name          string
+}
+
+func (q *Queries) RecordGitSynced(ctx context.Context, db DBTX, arg RecordGitSyncedParams) error {
+	_, err := db.Exec(ctx, recordGitSynced,
+		arg.SyncedCommit,
+		arg.SyncedKind,
+		arg.SyncedVersion,
+		arg.AccountID,
+		arg.Name,
+	)
+	return err
+}
+
 const recordTurn = `-- name: RecordTurn :one
 WITH run AS (
   INSERT INTO agent_context_runs AS r (account_id, run_key, source, turn_count, input_tokens, cached_input_tokens, output_tokens, cost_millicents)
@@ -3284,6 +3629,58 @@ func (q *Queries) RecordTurn(ctx context.Context, db DBTX, arg RecordTurnParams)
 	var i RecordTurnRow
 	err := row.Scan(&i.TurnCount, &i.Stored)
 	return i, err
+}
+
+const requestGitSync = `-- name: RequestGitSync :execrows
+INSERT INTO agent_context_git_syncs AS y (account_id, name)
+SELECT s.account_id, s.name FROM agent_context_git_sources s WHERE s.account_id = $1 AND s.name = $2
+ON CONFLICT (account_id, name, pr_number) DO UPDATE SET seq = y.seq + 1, attempts = 0, run_after = now(),
+  state = CASE WHEN y.state = 'running' THEN 'running' ELSE 'pending' END, finished_at = NULL, error_code = '', error = ''
+`
+
+type RequestGitSyncParams struct {
+	AccountID pgtype.UUID
+	Name      string
+}
+
+// The branch request of one source, by its owner.
+func (q *Queries) RequestGitSync(ctx context.Context, db DBTX, arg RequestGitSyncParams) (int64, error) {
+	result, err := db.Exec(ctx, requestGitSync, arg.AccountID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const requestGitSyncs = `-- name: RequestGitSyncs :execrows
+INSERT INTO agent_context_git_syncs AS y (account_id, name, pr_number, commit_sha)
+SELECT s.account_id, s.name, $1::int, $2::text FROM agent_context_git_sources s
+WHERE s.installation_id = $3 AND lower(s.repository) = lower($4::text) AND s.branch = $5
+ON CONFLICT (account_id, name, pr_number) DO UPDATE SET commit_sha = excluded.commit_sha, seq = y.seq + 1, attempts = 0, run_after = now(),
+  state = CASE WHEN y.state = 'running' THEN 'running' ELSE 'pending' END, finished_at = NULL, error_code = '', error = ''
+`
+
+type RequestGitSyncsParams struct {
+	PrNumber       int32
+	CommitSha      string
+	InstallationID int64
+	Repository     string
+	Branch         string
+}
+
+// githubd: a push to, or a pull request into, a branch that packages follow.
+func (q *Queries) RequestGitSyncs(ctx context.Context, db DBTX, arg RequestGitSyncsParams) (int64, error) {
+	result, err := db.Exec(ctx, requestGitSyncs,
+		arg.PrNumber,
+		arg.CommitSha,
+		arg.InstallationID,
+		arg.Repository,
+		arg.Branch,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const requestSuiteCancel = `-- name: RequestSuiteCancel :one
@@ -3383,6 +3780,38 @@ type RetireContextVersionsParams struct {
 // versions, and every version of a deleted context, are retired.
 func (q *Queries) RetireContextVersions(ctx context.Context, db DBTX, arg RetireContextVersionsParams) (int64, error) {
 	result, err := db.Exec(ctx, retireContextVersions, arg.Keeps, arg.Lim)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const retryGitSync = `-- name: RetryGitSync :execrows
+UPDATE agent_context_git_syncs SET state = 'pending', owner = '', lease_until = NULL,
+  run_after = now() + make_interval(secs => $1::int), error_code = $2, error = $3
+WHERE account_id = $4 AND name = $5 AND pr_number = $6 AND owner = $7 AND state = 'running'
+`
+
+type RetryGitSyncParams struct {
+	DelaySeconds int32
+	ErrorCode    string
+	Error        string
+	AccountID    pgtype.UUID
+	Name         string
+	PrNumber     int32
+	Owner        string
+}
+
+func (q *Queries) RetryGitSync(ctx context.Context, db DBTX, arg RetryGitSyncParams) (int64, error) {
+	result, err := db.Exec(ctx, retryGitSync,
+		arg.DelaySeconds,
+		arg.ErrorCode,
+		arg.Error,
+		arg.AccountID,
+		arg.Name,
+		arg.PrNumber,
+		arg.Owner,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -3827,6 +4256,27 @@ func (q *Queries) SweepEvaluations(ctx context.Context, db DBTX, arg SweepEvalua
 	return result.RowsAffected(), nil
 }
 
+const sweepGitSyncs = `-- name: SweepGitSyncs :execrows
+DELETE FROM agent_context_git_syncs y USING (
+  SELECT account_id, name, pr_number FROM agent_context_git_syncs
+  WHERE finished_at < $1::timestamptz AND pr_number > 0
+  ORDER BY finished_at LIMIT $2 FOR UPDATE SKIP LOCKED) old
+WHERE y.account_id = old.account_id AND y.name = old.name AND y.pr_number = old.pr_number
+`
+
+type SweepGitSyncsParams struct {
+	Cutoff pgtype.Timestamptz
+	Batch  int32
+}
+
+func (q *Queries) SweepGitSyncs(ctx context.Context, db DBTX, arg SweepGitSyncsParams) (int64, error) {
+	result, err := db.Exec(ctx, sweepGitSyncs, arg.Cutoff, arg.Batch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const sweepNeeds = `-- name: SweepNeeds :execrows
 DELETE FROM agent_context_needs WHERE id IN (
   SELECT n.id FROM agent_context_needs n WHERE n.created_at < $1::timestamptz ORDER BY n.created_at LIMIT $2 FOR UPDATE SKIP LOCKED)
@@ -3998,6 +4448,39 @@ func (q *Queries) UpdatePackage(ctx context.Context, db DBTX, arg UpdatePackageP
 	return i, err
 }
 
+const upsertAgentBinding = `-- name: UpsertAgentBinding :one
+INSERT INTO agent_context_agent_bindings (agent_id, account_id, package, version)
+SELECT a.id, a.account_id, $1::text, $2::int FROM agents a
+ WHERE a.account_id = $3 AND a.name = $4 AND a.state = 'active'
+ON CONFLICT (agent_id) DO UPDATE SET package = EXCLUDED.package, version = EXCLUDED.version, updated_at = now()
+RETURNING package, version, updated_at
+`
+
+type UpsertAgentBindingParams struct {
+	Package   string
+	Version   int32
+	AccountID pgtype.UUID
+	Name      string
+}
+
+type UpsertAgentBindingRow struct {
+	Package   string
+	Version   int32
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) UpsertAgentBinding(ctx context.Context, db DBTX, arg UpsertAgentBindingParams) (UpsertAgentBindingRow, error) {
+	row := db.QueryRow(ctx, upsertAgentBinding,
+		arg.Package,
+		arg.Version,
+		arg.AccountID,
+		arg.Name,
+	)
+	var i UpsertAgentBindingRow
+	err := row.Scan(&i.Package, &i.Version, &i.UpdatedAt)
+	return i, err
+}
+
 const upsertBinding = `-- name: UpsertBinding :one
 INSERT INTO agent_context_bindings (app_id, integration_id, account_id, package, version, inject)
 SELECT binding.app_id, binding.integration_id, binding.account_id, $1::text, $2::int, $3::text
@@ -4049,6 +4532,38 @@ func (q *Queries) UpsertBinding(ctx context.Context, db DBTX, arg UpsertBindingP
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const upsertGitSource = `-- name: UpsertGitSource :exec
+INSERT INTO agent_context_git_sources AS s (account_id, name, installation_id, repository, branch, path, live)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (account_id, name) DO UPDATE SET installation_id = excluded.installation_id, repository = excluded.repository,
+  branch = excluded.branch, path = excluded.path, live = excluded.live, updated_at = now(),
+  synced_commit = '', synced_kind = '', synced_version = NULL, synced_at = NULL
+`
+
+type UpsertGitSourceParams struct {
+	AccountID      pgtype.UUID
+	Name           string
+	InstallationID int64
+	Repository     string
+	Branch         string
+	Path           string
+	Live           bool
+}
+
+// A source that moves to another place forgets what it synced.
+func (q *Queries) UpsertGitSource(ctx context.Context, db DBTX, arg UpsertGitSourceParams) error {
+	_, err := db.Exec(ctx, upsertGitSource,
+		arg.AccountID,
+		arg.Name,
+		arg.InstallationID,
+		arg.Repository,
+		arg.Branch,
+		arg.Path,
+		arg.Live,
+	)
+	return err
 }
 
 const upsertOutcome = `-- name: UpsertOutcome :one

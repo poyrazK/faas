@@ -1,0 +1,81 @@
+package githubd
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
+)
+
+type syncRequests struct {
+	got []agentcontexts.GitChange
+	err error
+}
+
+func (s *syncRequests) RequestGitSyncs(_ context.Context, c agentcontexts.GitChange) (int64, error) {
+	s.got = append(s.got, c)
+	return 1, s.err
+}
+
+const contextSHA = "0123456789abcdef0123456789abcdef01234567"
+
+func contextPullBody(action, state, headRepo string) string {
+	return `{"action":"` + action + `","number":7,"pull_request":{"state":"` + state + `","head":{"sha":"` + contextSHA +
+		`","ref":"feature","repo":{"full_name":"` + headRepo + `"}},"base":{"ref":"main","repo":{"full_name":"octo/api"}}},` +
+		`"repository":{"full_name":"octo/api"},"installation":{"id":42}}`
+}
+
+func contextPushBody(ref string, deleted bool) string {
+	body := `{"ref":"` + ref + `","after":"` + contextSHA + `","repository":{"full_name":"octo/api"},"installation":{"id":42}`
+	if deleted {
+		body += `,"deleted":true`
+	}
+	return body + "}"
+}
+
+func TestWebhookRequestsAgentContextSyncs(t *testing.T) {
+	branch := agentcontexts.GitChange{InstallationID: 42, Repository: "octo/api", Branch: "main"}
+	pull := branch
+	pull.PullRequest, pull.Commit = 7, contextSHA
+	for name, tc := range map[string]struct {
+		kind, body string
+		want       *agentcontexts.GitChange
+	}{
+		"push":               {"push", contextPushBody("refs/heads/main", false), &branch},
+		"deleted branch":     {"push", contextPushBody("refs/heads/main", true), nil},
+		"tag":                {"push", contextPushBody("refs/tags/v1.2.3", false), nil},
+		"opened":             {"pull_request", contextPullBody("opened", "open", "octo/api"), &pull},
+		"new commits":        {"pull_request", contextPullBody("synchronize", "open", "octo/api"), &pull},
+		"fork":               {"pull_request", contextPullBody("opened", "open", "stranger/api"), nil},
+		"closed":             {"pull_request", contextPullBody("closed", "closed", "octo/api"), nil},
+		"pushed when closed": {"pull_request", contextPullBody("synchronize", "closed", "octo/api"), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := NewService(slog.New(slog.NewTextHandler(io.Discard, nil)))
+			svc.Bindings = &stubBindings{}
+			syncs := &syncRequests{}
+			svc.AgentContexts = syncs
+			// No app is bound; the sync is requested all the same.
+			if err := svc.HandleWebhookEvent(context.Background(), tc.kind, []byte(tc.body)); err != nil && !IsNoBinding(err) && !errors.Is(err, ErrIgnored) {
+				t.Fatal(err)
+			}
+			if tc.want == nil && len(syncs.got) != 0 || tc.want != nil && (len(syncs.got) != 1 || syncs.got[0] != *tc.want) {
+				t.Fatalf("requested %+v, want %+v", syncs.got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWebhookRetriesWhenTheSyncRequestFails(t *testing.T) {
+	svc := NewService(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	svc.Bindings = &stubBindings{}
+	svc.AgentContexts = &syncRequests{err: errors.New("database is down")}
+	err := svc.HandleWebhookEvent(context.Background(), "push", []byte(contextPushBody("refs/heads/main", false)))
+	if err == nil || !strings.Contains(err.Error(), "database is down") || IsNoBinding(err) {
+		t.Fatalf("err = %v", err)
+	}
+}

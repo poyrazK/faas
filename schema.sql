@@ -39928,6 +39928,22 @@ COMMENT ON TABLE public.agent_connection_pauses IS 'ADR-20261213183141 §4: the 
 
 
 --
+-- Name: agent_context_agent_bindings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_agent_bindings (
+    agent_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    package text NOT NULL,
+    version integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_agent_bindings_package_check CHECK ((package ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT agent_context_agent_bindings_version_check CHECK ((version >= 0))
+);
+
+
+--
 -- Name: agent_context_bindings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -40144,6 +40160,68 @@ CREATE TABLE public.agent_context_evaluations (
 --
 
 COMMENT ON TABLE public.agent_context_evaluations IS 'ADR-20261218233807 §7.1 replay evaluations of a candidate version against live; apid creates, outboundd runs.';
+
+
+--
+-- Name: agent_context_git_sources; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_git_sources (
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    installation_id bigint NOT NULL,
+    repository text NOT NULL,
+    branch text NOT NULL,
+    path text DEFAULT ''::text NOT NULL,
+    live boolean DEFAULT false NOT NULL,
+    synced_commit text DEFAULT ''::text NOT NULL,
+    synced_kind text DEFAULT ''::text NOT NULL,
+    synced_version integer,
+    synced_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_git_sources_branch_check CHECK (((branch <> ''::text) AND (octet_length(branch) <= 255))),
+    CONSTRAINT agent_context_git_sources_check CHECK (((synced_commit = ''::text) = (synced_at IS NULL))),
+    CONSTRAINT agent_context_git_sources_installation_id_check CHECK ((installation_id > 0)),
+    CONSTRAINT agent_context_git_sources_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT agent_context_git_sources_path_check CHECK ((octet_length(path) <= 512)),
+    CONSTRAINT agent_context_git_sources_repository_check CHECK (((repository ~ '^[^/[:space:]]+/[^/[:space:]]+$'::text) AND (octet_length(repository) <= 255))),
+    CONSTRAINT agent_context_git_sources_synced_commit_check CHECK ((synced_commit ~ '^([0-9a-f]{40})?$'::text)),
+    CONSTRAINT agent_context_git_sources_synced_kind_check CHECK ((synced_kind = ANY (ARRAY[''::text, 'package'::text, 'import'::text]))),
+    CONSTRAINT agent_context_git_sources_synced_version_check CHECK ((synced_version >= 1))
+);
+
+
+--
+-- Name: agent_context_git_syncs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_git_syncs (
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    pr_number integer DEFAULT 0 NOT NULL,
+    commit_sha text DEFAULT ''::text NOT NULL,
+    seq bigint DEFAULT 1 NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    owner text DEFAULT ''::text NOT NULL,
+    lease_until timestamp with time zone,
+    run_after timestamp with time zone DEFAULT now() NOT NULL,
+    commented boolean DEFAULT false NOT NULL,
+    error_code text DEFAULT ''::text NOT NULL,
+    error text DEFAULT ''::text NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT agent_context_git_syncs_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT agent_context_git_syncs_check CHECK (((pr_number = 0) = (commit_sha = ''::text))),
+    CONSTRAINT agent_context_git_syncs_check1 CHECK (((state = 'running'::text) = (lease_until IS NOT NULL))),
+    CONSTRAINT agent_context_git_syncs_check2 CHECK (((state = ANY (ARRAY['done'::text, 'failed'::text])) = (finished_at IS NOT NULL))),
+    CONSTRAINT agent_context_git_syncs_commit_sha_check CHECK ((commit_sha ~ '^([0-9a-f]{40})?$'::text)),
+    CONSTRAINT agent_context_git_syncs_error_check CHECK ((octet_length(error) <= 1024)),
+    CONSTRAINT agent_context_git_syncs_error_code_check CHECK ((octet_length(error_code) <= 64)),
+    CONSTRAINT agent_context_git_syncs_pr_number_check CHECK ((pr_number >= 0)),
+    CONSTRAINT agent_context_git_syncs_seq_check CHECK ((seq >= 1)),
+    CONSTRAINT agent_context_git_syncs_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'running'::text, 'done'::text, 'failed'::text])))
+);
 
 
 --
@@ -83919,6 +83997,14 @@ ALTER TABLE ONLY public.agent_connection_pauses
 
 
 --
+-- Name: agent_context_agent_bindings agent_context_agent_bindings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_agent_bindings
+    ADD CONSTRAINT agent_context_agent_bindings_pkey PRIMARY KEY (agent_id);
+
+
+--
 -- Name: agent_context_bindings agent_context_bindings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -83972,6 +84058,22 @@ ALTER TABLE ONLY public.agent_context_evaluation_items
 
 ALTER TABLE ONLY public.agent_context_evaluations
     ADD CONSTRAINT agent_context_evaluations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_context_git_sources agent_context_git_sources_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_git_sources
+    ADD CONSTRAINT agent_context_git_sources_pkey PRIMARY KEY (account_id, name);
+
+
+--
+-- Name: agent_context_git_syncs agent_context_git_syncs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_git_syncs
+    ADD CONSTRAINT agent_context_git_syncs_pkey PRIMARY KEY (account_id, name, pr_number);
 
 
 --
@@ -103277,6 +103379,13 @@ CREATE INDEX agent_callback_revocations_account_idx ON public.agent_callback_rev
 
 
 --
+-- Name: agent_context_agent_bindings_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_agent_bindings_account_idx ON public.agent_context_agent_bindings USING btree (account_id);
+
+
+--
 -- Name: agent_context_bindings_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -103344,6 +103453,27 @@ CREATE INDEX agent_context_evaluations_package_idx ON public.agent_context_evalu
 --
 
 CREATE INDEX agent_context_evaluations_pending_idx ON public.agent_context_evaluations USING btree (created_at) WHERE (state = ANY (ARRAY['pending'::text, 'running'::text]));
+
+
+--
+-- Name: agent_context_git_sources_repository_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_git_sources_repository_idx ON public.agent_context_git_sources USING btree (installation_id, lower(repository));
+
+
+--
+-- Name: agent_context_git_syncs_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_git_syncs_open_idx ON public.agent_context_git_syncs USING btree (run_after) WHERE (state = ANY (ARRAY['pending'::text, 'running'::text]));
+
+
+--
+-- Name: agent_context_git_syncs_sweep_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_git_syncs_sweep_idx ON public.agent_context_git_syncs USING btree (finished_at) WHERE ((finished_at IS NOT NULL) AND (pr_number > 0));
 
 
 --
@@ -128852,6 +128982,22 @@ ALTER TABLE ONLY public.agent_connection_pauses
 
 
 --
+-- Name: agent_context_agent_bindings agent_context_agent_bindings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_agent_bindings
+    ADD CONSTRAINT agent_context_agent_bindings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_agent_bindings agent_context_agent_bindings_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_agent_bindings
+    ADD CONSTRAINT agent_context_agent_bindings_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_context_bindings agent_context_bindings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -128945,6 +129091,22 @@ ALTER TABLE ONLY public.agent_context_evaluations
 
 ALTER TABLE ONLY public.agent_context_evaluations
     ADD CONSTRAINT agent_context_evaluations_package_id_fkey FOREIGN KEY (package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_git_sources agent_context_git_sources_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_git_sources
+    ADD CONSTRAINT agent_context_git_sources_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_git_syncs agent_context_git_syncs_account_id_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_git_syncs
+    ADD CONSTRAINT agent_context_git_syncs_account_id_name_fkey FOREIGN KEY (account_id, name) REFERENCES public.agent_context_git_sources(account_id, name) ON DELETE CASCADE;
 
 
 --

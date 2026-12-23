@@ -44,6 +44,10 @@ func server(t *testing.T, h *agentcontexts.Handler) *httptest.Server {
 	route("GET /v1/agent-context-packages/{name}/versions/{version}/index", h.Index)
 	route("GET /v1/agent-context-packages/{name}/versions/{version}/files/{path...}", h.File)
 	route("POST /v1/agent-context-packages/{name}/versions/{version}/search", h.Search)
+	route("PUT /v1/agent-context-packages/{name}/git", h.PutGitSource)
+	route("GET /v1/agent-context-packages/{name}/git", h.GetGitSource)
+	route("DELETE /v1/agent-context-packages/{name}/git", h.DeleteGitSource)
+	route("POST /v1/agent-context-packages/{name}/git/sync", h.SyncGitSource)
 	route("GET /v1/agent-context-resolutions/{id}", h.Resolve)
 	route("GET /v1/agent-context-resolutions/{id}/index", h.Index)
 	route("GET /v1/agent-context-resolutions/{id}/files/{path...}", h.File)
@@ -56,6 +60,8 @@ func server(t *testing.T, h *agentcontexts.Handler) *httptest.Server {
 	route("GET /v1/agent-context-bindings", h.ListBindings)
 	route("PUT /v1/agent-context-bindings/{slug}/{integration}", h.PutBinding)
 	route("DELETE /v1/agent-context-bindings/{slug}/{integration}", h.DeleteBinding)
+	route("PUT /v1/agent-context-agent-bindings/{agent}", h.PutAgentBinding)
+	route("DELETE /v1/agent-context-agent-bindings/{agent}", h.DeleteAgentBinding)
 	route("POST /v1/agent-context-runs/{key}/needs", h.RecordNeed)
 	route("GET /v1/agent-context-needs", h.ListNeeds)
 	route("POST /v1/agent-context-needs/answer", h.AnswerNeeds)
@@ -104,17 +110,21 @@ func openStoreWithPool(t *testing.T) (*store.Store, *pgxpool.Pool) {
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid, name text NOT NULL, ai_provider text);
 		CREATE TABLE outbound_app_bindings (account_id uuid NOT NULL, app_id uuid NOT NULL, integration_id uuid NOT NULL,
 			PRIMARY KEY (app_id, integration_id));
-		CREATE TABLE agent_runs (id uuid PRIMARY KEY, state text NOT NULL DEFAULT 'queued');
+		CREATE TABLE agents (id uuid PRIMARY KEY, account_id uuid NOT NULL, name text NOT NULL, state text NOT NULL DEFAULT 'active');
+		CREATE TABLE agent_runs (id uuid PRIMARY KEY, account_id uuid, state text NOT NULL DEFAULT 'queued');
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL, sealed_at timestamptz NOT NULL DEFAULT now());`); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := migrations.FS.ReadFile("20261222214633100_agent_context_packages.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	up, _, _ := strings.Cut(string(raw), "-- +goose Down")
-	if _, err := pool.Exec(ctx, up); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"20261222214633100_agent_context_packages.sql", "20261223080553167_agent_context_git_sync.sql",
+		"20261223081811380_agent_context_agent_bindings.sql"} {
+		raw, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
+		if _, err := pool.Exec(ctx, up); err != nil {
+			t.Fatalf("apply %s: %v", name, err)
+		}
 	}
 	return store.New(pool), pool
 }

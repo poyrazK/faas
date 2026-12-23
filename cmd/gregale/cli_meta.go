@@ -6487,6 +6487,23 @@ var cliCommands = []cliCommand{
 					{Name: "note", Short: "a note stored with the version", Value: "TEXT"},
 					{Name: "live", Short: "make the new version live (the first version always is)", Bool: true},
 				}, Examples: []string{"gregale agent package push ./context --note 'Dialog rule'"}},
+				{Name: "git", Short: "Keep a package in step with a branch of a GitHub repository", Subcommands: []cliSub{
+					{Name: "connect", Short: "Follow a branch: each push stores a version, and pull requests get a comment with the change", Positionals: []string{"<name>"}, Flags: []cliFlag{
+						{Name: "repo", Short: "the GitHub repository", Value: "OWNER/REPO", Req: true},
+						{Name: "branch", Short: "the branch to follow (default main)", Value: "BRANCH"},
+						{Name: "path", Short: "the directory to read (default: the whole repository)", Value: "DIR"},
+						{Name: "installation", Short: "GitHub installation ID (default: the account's most recent)", Value: "ID"},
+						{Name: "live", Short: "make each synced version live", Bool: true},
+						{Name: "no-wait", Short: "do not wait for the first sync", Bool: true},
+					}, Notes: []string{
+						"A directory with a context.yaml is the package. Without one, its AGENTS.md, CLAUDE.md, rules and skills are imported, as init does.",
+					}, Examples: []string{"gregale agent package git connect shop --repo acme/shop --path agent-context"}},
+					{Name: "status", Short: "Show the branch a package follows and its last sync", Positionals: []string{"<name>"}},
+					{Name: "sync", Short: "Read the branch's newest commit now", Positionals: []string{"<name>"}, Flags: []cliFlag{
+						{Name: "no-wait", Short: "do not wait for the result", Bool: true},
+					}},
+					{Name: "disconnect", Short: "Stop following the branch; the versions stay", Positionals: []string{"<name>"}},
+				}},
 				{Name: subList, Short: "List packages, or one package's versions", Positionals: []string{"[<name>]"}},
 				{Name: subGet, Short: "Show a version and its files", Positionals: []string{"<name>"}, Flags: []cliFlag{
 					{Name: "version", Short: "version number, or live (default)", Value: "N"},
@@ -6572,15 +6589,17 @@ var cliCommands = []cliCommand{
 				}},
 			}},
 			// ADR-20261218233807 §3.
-			{Name: "bind", Short: "Inject a context into every call an app makes through an AI integration", Positionals: []string{"<name>@<version|live>"}, Flags: []cliFlag{
-				{Name: "app", Short: "the bound app's slug", Value: "SLUG", Req: true},
-				{Name: "integration", Short: "the AI integration's ID or name", Value: "ID|NAME", Req: true},
-			}, Examples: []string{"gregale agent context bind frontend@live --app web --integration openai"}},
-			{Name: "unbind", Short: "Stop injecting a context into an app's AI calls", Flags: []cliFlag{
-				{Name: "app", Short: "the bound app's slug", Value: "SLUG", Req: true},
-				{Name: "integration", Short: "the AI integration's ID or name", Value: "ID|NAME", Req: true},
+			{Name: "bind", Short: "Inject a context into every model call of an app or a hosted agent", Positionals: []string{"<name>@<version|live>"}, Flags: []cliFlag{
+				{Name: "app", Short: "the bound app's slug; needs --integration", Value: "SLUG"},
+				{Name: "integration", Short: "the AI integration's ID or name", Value: "ID|NAME"},
+				{Name: "agent", Short: "a hosted agent's name, instead of --app and --integration", Value: "NAME"},
+			}, Examples: []string{"gregale agent context bind frontend@live --app web --integration openai", "gregale agent context bind reviews@live --agent pr-triage"}},
+			{Name: "unbind", Short: "Stop injecting a context into an app's or a hosted agent's model calls", Flags: []cliFlag{
+				{Name: "app", Short: "the bound app's slug; needs --integration", Value: "SLUG"},
+				{Name: "integration", Short: "the AI integration's ID or name", Value: "ID|NAME"},
+				{Name: "agent", Short: "a hosted agent's name, instead of --app and --integration", Value: "NAME"},
 			}},
-			{Name: "bindings", Short: "List the contexts AI bindings inject"},
+			{Name: "bindings", Short: "List the contexts apps and hosted agents get"},
 			// ADR-20261218233807 §6.
 			{Name: "needs", Short: "See what agents said their context lacks, and answer it into a draft version", Subcommands: []cliSub{
 				{Name: subList, Short: "List needs grouped by topic", Flags: []cliFlag{

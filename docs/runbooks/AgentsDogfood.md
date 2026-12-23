@@ -266,6 +266,46 @@ SELECT r.id, r.ram_mb, u.samples, u.expected_samples, u.peak_private_mb, u.cold_
  ORDER BY u.recorded_at DESC LIMIT 20"
 ```
 
+## 9. Put the agents on a context package
+
+Gregale's own agents get their rules the way a customer's do: from a context
+package bound to the agent (ADR-20261218233807 amendment 10). Nothing in the
+agents' prompts or versions changes. It needs a release with that amendment
+on apid, githubd and outboundd, and the `agent-contexts` capability released
+to the account as in step 6.
+
+1. Make a package from the repository's own instructions and let it follow
+   `main`. Without `--path`, Gregale imports `CLAUDE.md`:
+
+   ```bash
+   gregale agent package git connect gregale --repo poyrazK/faas
+   gregale agent package render gregale
+   ```
+
+2. Check the size of the part every call gets. `CLAUDE.md` is about 4,000
+   tokens, and the account pays for them on each model call. If it is too much, commit a
+   directory with a shorter `instructions/` and connect with `--path`.
+3. Bind it to an agent. The issue explainer of ADR-20261223090000, once
+   released, is named `gregale-issue-explainer-<first 8 of its integration ID>`:
+
+   ```bash
+   gregale agent context bind gregale@live --agent pr-triage
+   gregale agent context binding list
+   ```
+
+4. Start a run, then read it in the inspector. The run's outcome is recorded
+   within a minute of its end:
+
+   ```bash
+   gregale agent context runs show agent-run:<run-id>
+   ```
+
+5. Compare the token cost and the outcomes with runs from before the binding.
+   Try later changes to the package with a canary.
+
+To back out, `gregale agent context unbind --agent pr-triage`. Runs in
+progress stop getting the package on their next call.
+
 ## When it does not work
 
 | What you see | Where to look |

@@ -443,6 +443,14 @@ func (s *Store) Delete(ctx context.Context, accountID, name string) error {
 		if err := s.q.DeletePackage(ctx, tx, p.ID); err != nil {
 			return err
 		}
+		// A package that still followed its branch would come back on the
+		// next push.
+		if _, err := s.q.DeleteGitSource(ctx, tx, sqlc.DeleteGitSourceParams{AccountID: acct, Name: name}); err != nil {
+			return err
+		}
+		if err := s.q.DeleteAgentBindingsForPackage(ctx, tx, sqlc.DeleteAgentBindingsForPackageParams{AccountID: acct, Package: name}); err != nil {
+			return err
+		}
 		if err := s.q.DeleteBindingsForPackage(ctx, tx, sqlc.DeleteBindingsForPackageParams{AccountID: acct, Package: name}); err != nil {
 			return err
 		}

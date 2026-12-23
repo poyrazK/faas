@@ -32,13 +32,17 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		return AgentRunGrant{}, false, nil
 	}
 	var grant AgentRunGrant
+	var contextPackage *string
+	var contextVersion *int
 	err := a.pool.QueryRow(ctx, `
-		SELECT coalesce(run.tenant_id::text, ''), run.ai_budget_millicents
+		SELECT coalesce(run.tenant_id::text, ''), run.ai_budget_millicents, context.package, context.version
 		  FROM agent_runs run
 		  JOIN agent_versions version
 		    ON version.agent_id = run.agent_id AND version.version = run.agent_version
 		  JOIN outbound_integrations integration
 		    ON integration.id = $5::uuid AND integration.account_id = run.account_id
+		  LEFT JOIN agent_context_agent_bindings context
+		    ON context.agent_id = run.agent_id AND context.account_id = run.account_id
 		 WHERE run.id = $1::uuid
 		   AND run.account_id = $2::uuid
 		   AND run.lease_token = $3
@@ -54,12 +58,15 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		   AND integration.ai_provider IS NOT NULL
 		   AND version.model_integrations ->> integration.ai_provider = integration.id::text`,
 		identity.RunID, identity.AccountID, identity.LeaseToken, identity.AgentID, integrationID, identity.AgentVersion, identity.TenantID,
-	).Scan(&grant.TenantID, &grant.AIBudgetMillicents)
+	).Scan(&grant.TenantID, &grant.AIBudgetMillicents, &contextPackage, &contextVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AgentRunGrant{}, false, nil
 	}
 	if err != nil {
 		return AgentRunGrant{}, false, fmt.Errorf("authorize agent run: %w", err)
+	}
+	if contextPackage != nil && contextVersion != nil {
+		grant.Context = &BindingContext{Package: *contextPackage, Version: *contextVersion}
 	}
 	return grant, true, nil
 }

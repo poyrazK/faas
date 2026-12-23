@@ -71,7 +71,7 @@ ORDER BY path;
 -- name: PrunableVersions :many
 -- Versions past the newest @keep that nothing still uses: not live or
 -- previous live, not either side of an active canary or an unfinished
--- evaluation or suite, and not the version an app binding pins.
+-- evaluation or suite, and not the version an app's or agent's binding pins.
 SELECT v.version FROM agent_context_package_versions v
 JOIN agent_context_packages p ON p.id = v.package_id
 WHERE v.package_id = @package_id
@@ -84,6 +84,8 @@ WHERE v.package_id = @package_id
   AND NOT EXISTS (SELECT 1 FROM agent_context_suites su
                   WHERE su.package_id = @package_id AND su.state IN ('pending', 'running') AND v.version IN (su.candidate_version, su.base_version))
   AND NOT EXISTS (SELECT 1 FROM agent_context_bindings b
+                  WHERE b.account_id = p.account_id AND b.package = p.name AND b.version = v.version)
+  AND NOT EXISTS (SELECT 1 FROM agent_context_agent_bindings b
                   WHERE b.account_id = p.account_id AND b.package = p.name AND b.version = v.version)
   AND v.version NOT IN (SELECT k.version FROM agent_context_package_versions k
                         WHERE k.package_id = @package_id ORDER BY k.version DESC LIMIT @keep)
@@ -771,3 +773,120 @@ SELECT s.* FROM agent_context_suites s
 -- name: FinishSuite :execrows
 UPDATE agent_context_suites SET state = @state, pass = @pass, error_code = @error_code, finished_at = now()
  WHERE id = @id AND state IN ('pending', 'running');
+
+-- ADR-20261218233807 amendment 10: packages that follow a branch.
+
+-- name: CountGitSources :one
+SELECT count(*)::int FROM agent_context_git_sources WHERE account_id = @account_id AND name <> @name;
+
+-- name: GetGitSource :one
+SELECT sqlc.embed(s), sqlc.embed(y) FROM agent_context_git_sources s
+JOIN agent_context_git_syncs y ON y.account_id = s.account_id AND y.name = s.name AND y.pr_number = 0
+WHERE s.account_id = @account_id AND s.name = @name;
+
+-- name: UpsertGitSource :exec
+-- A source that moves to another place forgets what it synced.
+INSERT INTO agent_context_git_sources AS s (account_id, name, installation_id, repository, branch, path, live)
+VALUES (@account_id, @name, @installation_id, @repository, @branch, @path, @live)
+ON CONFLICT (account_id, name) DO UPDATE SET installation_id = excluded.installation_id, repository = excluded.repository,
+  branch = excluded.branch, path = excluded.path, live = excluded.live, updated_at = now(),
+  synced_commit = '', synced_kind = '', synced_version = NULL, synced_at = NULL;
+
+-- name: DeleteGitSyncs :exec
+DELETE FROM agent_context_git_syncs WHERE account_id = @account_id AND name = @name;
+
+-- name: DeleteGitSource :execrows
+DELETE FROM agent_context_git_sources WHERE account_id = @account_id AND name = @name;
+
+-- name: RequestGitSync :execrows
+-- The branch request of one source, by its owner.
+INSERT INTO agent_context_git_syncs AS y (account_id, name)
+SELECT s.account_id, s.name FROM agent_context_git_sources s WHERE s.account_id = @account_id AND s.name = @name
+ON CONFLICT (account_id, name, pr_number) DO UPDATE SET seq = y.seq + 1, attempts = 0, run_after = now(),
+  state = CASE WHEN y.state = 'running' THEN 'running' ELSE 'pending' END, finished_at = NULL, error_code = '', error = '';
+
+-- name: RequestGitSyncs :execrows
+-- githubd: a push to, or a pull request into, a branch that packages follow.
+INSERT INTO agent_context_git_syncs AS y (account_id, name, pr_number, commit_sha)
+SELECT s.account_id, s.name, @pr_number::int, @commit_sha::text FROM agent_context_git_sources s
+WHERE s.installation_id = @installation_id AND lower(s.repository) = lower(@repository::text) AND s.branch = @branch
+ON CONFLICT (account_id, name, pr_number) DO UPDATE SET commit_sha = excluded.commit_sha, seq = y.seq + 1, attempts = 0, run_after = now(),
+  state = CASE WHEN y.state = 'running' THEN 'running' ELSE 'pending' END, finished_at = NULL, error_code = '', error = '';
+
+-- name: ClaimGitSync :one
+UPDATE agent_context_git_syncs y SET state = 'running', owner = @owner, attempts = y.attempts + 1,
+  lease_until = now() + make_interval(secs => @lease_seconds::int)
+FROM (
+  SELECT q.account_id, q.name, q.pr_number FROM agent_context_git_syncs q
+  WHERE (q.state = 'pending' AND q.run_after <= now()) OR (q.state = 'running' AND q.lease_until < now())
+  ORDER BY q.run_after
+  FOR UPDATE SKIP LOCKED
+  LIMIT 1) due
+WHERE y.account_id = due.account_id AND y.name = due.name AND y.pr_number = due.pr_number
+RETURNING y.*;
+
+-- name: GitSourceForWork :one
+SELECT sqlc.embed(s), a.plan FROM agent_context_git_sources s JOIN accounts a ON a.id = s.account_id
+WHERE s.account_id = @account_id AND s.name = @name;
+
+-- name: FinishGitSync :execrows
+-- A request that came in while the sync ran (seq moved) runs again.
+UPDATE agent_context_git_syncs SET
+  state = CASE WHEN seq = @seq THEN @state::text ELSE 'pending' END,
+  finished_at = CASE WHEN seq = @seq THEN now() END,
+  error_code = CASE WHEN seq = @seq THEN @error_code::text ELSE '' END,
+  error = CASE WHEN seq = @seq THEN @error::text ELSE '' END,
+  commented = commented OR @commented::boolean, owner = '', lease_until = NULL, run_after = now()
+WHERE account_id = @account_id AND name = @name AND pr_number = @pr_number AND owner = @owner AND state = 'running';
+
+-- name: RetryGitSync :execrows
+UPDATE agent_context_git_syncs SET state = 'pending', owner = '', lease_until = NULL,
+  run_after = now() + make_interval(secs => @delay_seconds::int), error_code = @error_code, error = @error
+WHERE account_id = @account_id AND name = @name AND pr_number = @pr_number AND owner = @owner AND state = 'running';
+
+-- name: RecordGitSynced :exec
+UPDATE agent_context_git_sources SET synced_commit = @synced_commit, synced_kind = @synced_kind,
+  synced_version = @synced_version, synced_at = now()
+WHERE account_id = @account_id AND name = @name;
+
+-- name: SweepGitSyncs :execrows
+DELETE FROM agent_context_git_syncs y USING (
+  SELECT account_id, name, pr_number FROM agent_context_git_syncs
+  WHERE finished_at < @cutoff::timestamptz AND pr_number > 0
+  ORDER BY finished_at LIMIT @batch FOR UPDATE SKIP LOCKED) old
+WHERE y.account_id = old.account_id AND y.name = old.name AND y.pr_number = old.pr_number;
+
+-- name: UpsertAgentBinding :one
+INSERT INTO agent_context_agent_bindings (agent_id, account_id, package, version)
+SELECT a.id, a.account_id, @package::text, @version::int FROM agents a
+ WHERE a.account_id = @account_id AND a.name = @name AND a.state = 'active'
+ON CONFLICT (agent_id) DO UPDATE SET package = EXCLUDED.package, version = EXCLUDED.version, updated_at = now()
+RETURNING package, version, updated_at;
+
+-- name: DeleteAgentBinding :execrows
+DELETE FROM agent_context_agent_bindings b USING agents a
+ WHERE a.id = b.agent_id AND b.account_id = @account_id AND a.name = @name AND a.state = 'active';
+
+-- name: ListAgentBindings :many
+SELECT a.name, b.package, b.version, b.updated_at
+  FROM agent_context_agent_bindings b JOIN agents a ON a.id = b.agent_id
+ WHERE b.account_id = @account_id AND a.state = 'active'
+ ORDER BY a.name;
+
+-- name: DeleteAgentBindingsForPackage :exec
+DELETE FROM agent_context_agent_bindings WHERE account_id = @account_id AND package = @package;
+
+-- name: RecordAgentRunOutcomes :execrows
+-- A finished agent run's context run gets its outcome from the run's state,
+-- unless someone recorded one. Runs quiet for longer than since are done.
+INSERT INTO agent_context_run_outcomes (run_id, result, note)
+SELECT r.id, CASE a.state WHEN 'succeeded' THEN 'success' WHEN 'cancelled' THEN 'abandoned' ELSE 'failure' END,
+       'agent run ' || a.state
+  FROM agent_context_runs r
+  JOIN agent_runs a ON a.account_id = r.account_id
+   AND a.id = CASE WHEN r.run_key ~ '^agent-run:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN substr(r.run_key, 11)::uuid END
+ WHERE r.source = 'agent_run' AND r.last_at > @since::timestamptz
+   AND a.state IN ('succeeded', 'failed', 'timed_out', 'out_of_memory', 'cancelled')
+   AND NOT EXISTS (SELECT 1 FROM agent_context_run_outcomes o WHERE o.run_id = r.id)
+ ORDER BY r.last_at LIMIT @lim
+ON CONFLICT (run_id) DO NOTHING;

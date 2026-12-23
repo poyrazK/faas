@@ -14511,6 +14511,21 @@ const (
 	AgentContextCanaryMinOutcomesDefault   = 20
 	AgentContextCanaryJudgeIntervalSeconds = 30
 
+	// Packages that follow a branch (ADR-20261218233807 amendment 10): how
+	// often apid looks for a due sync, how long one may run, how often a
+	// failing one is tried, what may be unpacked from the repository besides
+	// the package's own limits, the files a pull request comment lists, and
+	// how long a finished pull request's row is kept.
+	AgentContextGitSyncPollSeconds    = 5
+	AgentContextGitSyncLeaseSeconds   = 300
+	AgentContextGitSyncAttemptsMax    = 5
+	AgentContextGitSyncRetrySeconds   = 30
+	AgentContextGitImportFilesMax     = 5000
+	AgentContextGitImportBytesMax     = 64 << 20
+	AgentContextGitImportFileMaxBytes = 1 << 20
+	AgentContextGitCommentFilesMax    = 50
+	AgentContextGitSyncRetentionDays  = 30
+
 	// Agent contexts (ADR-20261027090019 §2, §5): a build gets the ADR-791
 	// build VM limit, a node's context cache stays within this share of its
 	// data disk, and an account's build history is listed and kept this far.
