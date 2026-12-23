@@ -165,6 +165,14 @@ func AppStatementInvoice(statement state.APIConsumerUsageStatement, cards []stat
 	if err := addFeeLines(statement.Fees, false, lines); err != nil {
 		return inv, err
 	}
+	// Paid agent tasks (ADR-20261218143724 slice 3c): one line per skill
+	// and card price, each task one unit.
+	for _, task := range statement.AgentTasks {
+		key := invoiceLineKey{price: task.AmountMillicents, label: fmt.Sprintf("runs of agent skill %q", task.Skill)}
+		if err := inv.add(key, 1, lines); err != nil {
+			return inv, err
+		}
+	}
 	inv, err := finishStatementInvoice(inv, lines, statement.AmountMillicents)
 	if err != nil || statement.CreditAppliedMillicents == 0 {
 		return inv, err

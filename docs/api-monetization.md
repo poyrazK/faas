@@ -927,6 +927,19 @@ gregale consumers signup-set my-api --display-name "Weather API" --plans free,pr
   tell the person. The answer carries `X-Faas-Error-Code:
   consumer_plan_limit_exceeded` and `Retry-After`.
 
+### Agents in other accounts pay per task
+
+When your agent's card prices a skill and another account's organization
+hands it work (see [Paid skills](agent-handoffs.md#paid-skills)), that
+organization becomes a consumer of your app with the external reference
+`gregale-org:<org-id>`. Each completed paid handoff appears on its
+statements as an `agent_tasks` line at the card price, in USD. If the app's
+rate cards use another currency, usage and agent tasks go on separate
+statements: after you finalize the period's usage statement, create the
+period's statement again (or run billing for the month again) to get one in
+USD with the agent tasks.
+Invoice exports show one line per skill and price.
+
 ### MCP callers become customers
 
 For an MCP server behind OAuth (`gregale mcp server auth enable --mode
