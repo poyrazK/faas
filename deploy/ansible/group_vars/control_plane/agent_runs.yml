@@ -25,6 +25,14 @@ faas_schedd_sandbox_ephemeral_detach: true
 # control-plane host until it leaves from an agent egress address. The tools
 # that act (browser, sandbox, desktop) wait for amendment 5's release.
 faas_agent_run_browse: true
+# Agent connections (ADR-20261027090017): a run calls the seller's own MCP
+# servers, and GitHub, Slack, Google, Linear and Notion as the customer it
+# works for. One switch for outboundd, which holds the grants, and apid,
+# which takes the policy and serves the sign-in pages. Turn it on only after
+# the live check of each provider preset and the metal run; a preset that has
+# not passed is removed first. Turning it off stops use at once and keeps the
+# connections.
+faas_agent_connections: false
 # The tools a new preset agent gets when it names no policy, comma
 # separated. Set it to gregale_browse once a production run has used it.
 faas_agent_preset_default_tools: ""

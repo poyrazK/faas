@@ -102,6 +102,11 @@ func printAgentRunApprovals(items []api.AgentRunApproval) {
 			terminalSafe(terminalSafeLine(a.ArgumentsSummary, agentRunArgumentsWidth)))
 	}
 	_ = tw.Flush()
+	for _, a := range items {
+		if a.ArgumentsIncomplete && a.State == api.AgentRunApprovalPending {
+			_, _ = fmt.Fprintf(osStdout, "\nWarning: %s sends more than its arguments show: they are too long or hold bytes that cannot be shown. Deny it unless you know what the rest is.\n", terminalSafe(a.ID))
+		}
+	}
 }
 
 // cmdAgentRunDecide approves or denies one pending approval of a run.

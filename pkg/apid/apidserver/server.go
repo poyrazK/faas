@@ -654,6 +654,10 @@ type server struct {
 	// apiAuthLimiter + dashboardAuthLimiter (test-only nil-fallbacks
 	// live in the chain methods).
 	cliAuthSubmitLimiter *middleware.Limiter
+	// connectPageLimiter is the per-IP bucket for the anonymous tenant
+	// connection pages (ADR-20261027090017): it counts links and sign-ins
+	// that are not valid.
+	connectPageLimiter *middleware.Limiter
 	// dashboardExportLimiter caps /dashboard/account/export at
 	// 3/min/IP (PR #83 review #14). Pulling the export touches ≥7
 	// PG queries + a JSON encode; a stuck-refresh tab at a customer
@@ -1821,6 +1825,7 @@ func newServerWithDeps(
 	// the same user can hit both surfaces).
 	cliAuthLimiter := middleware.NewLimiter(middleware.AuthLimitConfig{Log: log})
 	cliAuthSubmitLimiter := middleware.NewLimiter(middleware.AuthLimitConfig{Log: log})
+	connectPageLimiter := middleware.NewLimiter(middleware.AuthLimitConfig{Log: log})
 	// PR #83 review #14: /dashboard/account/export is expensive
 	// (≥7 PG queries + JSON encode) and lives behind sessionAuth,
 	// not /v1/* auth — so it needs its own per-IP bucket separate
@@ -1874,6 +1879,7 @@ func newServerWithDeps(
 		dashboardAuthLimiter:   dashboardAuthLimiter,
 		cliAuthLimiter:         cliAuthLimiter,
 		cliAuthSubmitLimiter:   cliAuthSubmitLimiter,
+		connectPageLimiter:     connectPageLimiter,
 		dashboardExportLimiter: dashboardExportLimiter,
 		securityMail:           newSecurityMailLimiter(),
 		signups:                newSignupNetworkLimiter(),
@@ -4471,9 +4477,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/tenant-connections/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantConnectionRoute((*tenantconnections.Handler).Revoke)))))
 	// The customer's browser: the link, then the provider's cookie-bound
 	// answer, authorize it.
-	mux.HandleFunc("GET "+tenantconnections.ConnectPath, s.tenantConnectionPage((*tenantconnections.Handler).ConnectPage))
-	mux.HandleFunc("POST "+tenantconnections.ConnectPath, s.tenantConnectionPage((*tenantconnections.Handler).Connect))
-	mux.HandleFunc("GET "+tenantoauth.CallbackPath, s.tenantConnectionPage((*tenantconnections.Handler).Callback))
+	mux.Handle("GET "+tenantconnections.ConnectPath, s.tenantConnectionPage((*tenantconnections.Handler).ConnectPage))
+	mux.Handle("POST "+tenantconnections.ConnectPath, s.tenantConnectionPage((*tenantconnections.Handler).Connect))
+	mux.Handle("GET "+tenantoauth.CallbackPath, s.tenantConnectionPage((*tenantconnections.Handler).Callback))
 	// ADR-20261218233807 §1–§2: agent context packages and the pull API.
 	// ADR-20261027090019 rollout step 2: agent contexts (code and dependency drives).
 	mux.HandleFunc("POST /v1/agent-contexts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).CreateContext)))))

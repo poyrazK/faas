@@ -8,6 +8,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/tenantconnections"
+	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 	tenantconnectionstore "github.com/onebox-faas/faas/pkg/state/tenantconnections"
 )
@@ -36,12 +37,20 @@ func (s *server) tenantConnectionRoute(serve func(*tenantconnections.Handler, ht
 	}
 }
 
-func (s *server) tenantConnectionPage(serve func(*tenantconnections.Handler, http.ResponseWriter, *http.Request)) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+// tenantConnectionPage serves a page to a customer's browser, which has no
+// key. Each address gets a few links and sign-ins that are not valid.
+func (s *server) tenantConnectionPage(serve func(*tenantconnections.Handler, http.ResponseWriter, *http.Request)) http.Handler {
+	h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.tenantConnections == nil {
 			http.NotFound(w, r)
 			return
 		}
 		serve(s.tenantConnections, w, r)
-	}
+	}))
+	h = middleware.RequestID(h)
+	h = middleware.Recovery(s.log)(h)
+	return middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{
+		CountStatuses: []int{http.StatusTooManyRequests, http.StatusForbidden, http.StatusGone},
+		Log:           s.log,
+	}, s.connectPageLimiter)(h)
 }

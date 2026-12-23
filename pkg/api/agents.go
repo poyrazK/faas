@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -400,6 +402,8 @@ type AgentRunApproval struct {
 	Tool             string `json:"tool"`
 	ArgumentsSHA256  string `json:"arguments_sha256"`
 	ArgumentsSummary string `json:"arguments_summary"`
+	// ArgumentsIncomplete says the summary is not all of what the call sends.
+	ArgumentsIncomplete bool `json:"arguments_incomplete,omitempty"`
 	// Reason is why the call waits: policy or taint.
 	Reason    string     `json:"reason,omitempty"`
 	State     string     `json:"state"`
@@ -423,15 +427,26 @@ type DecideAgentRunApprovalRequest struct {
 
 // AgentRunApprovalRequestedWebhookPayload is agent_run.approval_requested.
 type AgentRunApprovalRequestedWebhookPayload struct {
-	ApprovalID       string    `json:"approval_id"`
-	RunID            string    `json:"run_id"`
-	AgentID          string    `json:"agent_id"`
-	Tenant           string    `json:"tenant,omitempty"`
-	Tool             string    `json:"tool"`
-	ArgumentsSHA256  string    `json:"arguments_sha256"`
-	ArgumentsSummary string    `json:"arguments_summary"`
-	Reason           string    `json:"reason,omitempty"`
-	ExpiresAt        time.Time `json:"expires_at"`
+	ApprovalID       string `json:"approval_id"`
+	RunID            string `json:"run_id"`
+	AgentID          string `json:"agent_id"`
+	Tenant           string `json:"tenant,omitempty"`
+	Tool             string `json:"tool"`
+	ArgumentsSHA256  string `json:"arguments_sha256"`
+	ArgumentsSummary string `json:"arguments_summary"`
+	// ArgumentsIncomplete says the summary is not all of what the call sends.
+	ArgumentsIncomplete bool      `json:"arguments_incomplete,omitempty"`
+	Reason              string    `json:"reason,omitempty"`
+	ExpiresAt           time.Time `json:"expires_at"`
+}
+
+// AgentRunArgumentsIncomplete reports whether an approval's summary differs
+// from the arguments its digest names: it was cut at
+// AgentRunApprovalSummaryMaxBytes, or it held bytes that cannot be shown. The
+// approver must know, because the call sends all of them.
+func AgentRunArgumentsIncomplete(summary, argumentsSHA256 string) bool {
+	sum := sha256.Sum256([]byte(summary))
+	return hex.EncodeToString(sum[:]) != argumentsSHA256
 }
 
 // ToolCallBudget is the run's tool-call budget on plan: the policy's, capped

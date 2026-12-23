@@ -24,6 +24,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
+	"github.com/onebox-faas/faas/pkg/apid/tenantconnections"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/objectreadprobe"
@@ -3230,3 +3231,9 @@ var ErrEnvironmentBranchPreviewDatabaseLimitForTest = errEnvironmentBranchPrevie
 // DirectLoopback exposes directLoopback, the capability gateway's exemption
 // from the run-call routes' rate limit.
 var DirectLoopback = directLoopback
+
+// ConfigureTenantConnectionPagesForTest mounts the connection pages without a
+// database: a link that cannot be one is refused before the store is read.
+func (s *server) ConfigureTenantConnectionPagesForTest() {
+	s.tenantConnections = &tenantconnections.Handler{Origin: "https://api.gregale.dev", Log: s.log}
+}

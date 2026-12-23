@@ -10,8 +10,10 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/safetext"
 	store "github.com/onebox-faas/faas/pkg/state/tenantconnections"
 	"github.com/onebox-faas/faas/pkg/tenantoauth"
 )
@@ -100,7 +102,7 @@ func (h *Handler) ConnectPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	render(w, http.StatusOK, page{Provider: provider.Name, Seller: in.SellerName, Site: host(in.ReturnURL), Tenant: in.TenantName,
+	render(w, http.StatusOK, page{Provider: provider.Name, Seller: in.SellerName, Site: host(in.ReturnURL), Tenant: tenantLabel(in.TenantName),
 		Access: provider.Describe(in.Scopes), Link: r.URL.Query().Get("link"), Action: ConnectPath}, "https:")
 }
 
@@ -254,6 +256,28 @@ func (h *Handler) cookieName() string {
 func (h *Handler) setCookie(w http.ResponseWriter, value string, maxAge int) {
 	// Lax, not Strict: the provider's redirect has to carry it.
 	http.SetCookie(w, &http.Cookie{Name: h.cookieName(), Value: value, Path: "/", HttpOnly: true, Secure: h.secure(), SameSite: http.SameSiteLaxMode, MaxAge: maxAge})
+}
+
+// tenantLabel is the customer's name as the seller stored it, made safe to
+// read: one line, without characters that hide or reorder the text around
+// it. The seller's own name is checked when the client is registered.
+func tenantLabel(name string) string {
+	name = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case !unicode.IsPrint(r):
+			return -1
+		}
+		return r
+	}, safetext.Clean(name))
+	if name = strings.Join(strings.Fields(name), " "); name == "" {
+		return "your account"
+	}
+	if short := safetext.TruncateRunes(name, api.TenantOAuthClientNameMaxChars); short != name {
+		return short + "…"
+	}
+	return name
 }
 
 func host(raw string) string {
