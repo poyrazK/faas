@@ -546,6 +546,29 @@ c, err := faas.NewClient(baseURL, token,
 )
 ```
 
+## Sandbox workspace sync
+
+`sandboxsync` keeps a local directory and a sandbox session's `/workspace`
+directory in step (ADR-20261218140941). Go 1.25 or later (it uses `os.Root`).
+
+```go
+c := sandboxsync.New("", "") // GREGALE_API_BASE, GREGALE_API_KEY
+res, err := c.Sync(ctx, sandboxID, "./repo", sandboxsync.Options{})
+if err == nil && !res.Applied {
+	// res.Conflicts: paths both sides changed; nothing was changed.
+}
+```
+
+It is two-way by default (`Direction`: both, push or pull), three-way
+against the base the last sync agreed on, kept in the same file the
+`gregale sandbox session sync` CLI keeps, so the two can take turns.
+`OnConflict` is fail (default), local, remote or keep-both; `DryRun`
+plans only. It skips `node_modules/` and the like, `.gitignore` /
+`.gregaleignore` patterns and `.git`, and sends whole files: the CLI adds
+chunked, resumable transfers, the git fast path and `--watch`.
+`internal/wsync` is a copy of the platform's `pkg/wsync`; rewrite it with
+`python3 scripts/sync_wsync_sdk.py`, never by hand.
+
 ## Local development
 
 ```sh
