@@ -18,34 +18,45 @@ To add a chat to a website without writing the server, start from
 
 ## Put an agent on your website
 
-The `web-agent` starter is a ready agent with a chat page, a script tag for
-your site and limits for anonymous visitors. It needs no database:
+One command gives you an agent with a chat page, a script tag for your site and
+limits for anonymous visitors. It needs an Anthropic key and a Hobby, Pro or
+Scale plan, and no database:
 
 ```bash
-gregale init --template web-agent --path my-agent
-cd my-agent
-gregale deploy --create-only --name my-agent
-ANTHROPIC_API_KEY=sk-ant-... gregale add ai --app my-agent --provider anthropic
-(umask 077 && echo "AGENT_SECRET=$(openssl rand -hex 32)" > ../web-agent.secrets)
-gregale deploy --name my-agent --secrets-file ../web-agent.secrets --no-require-authn
+export ANTHROPIC_API_KEY=sk-ant-...
+gregale agent create support --site https://www.example.com
 ```
 
-Write its instructions in `agent.md`, put what it should know in `knowledge/`,
-and list your site in `allowed_origins` in `agent.json`. Then add one line to
-your pages, with your app's URL:
+It writes the agent to `./support`, deploys it as a public app, and prints its
+URL and the line to add to your pages:
 
 ```html
 <script src="https://<your-app-url>/agent.js" data-label="Ask us" defer></script>
 ```
 
-For a desktop or mobile app, open the app's URL in a webview. The model key
-stays in the [AI gateway](ai-gateway.md), which needs a Hobby, Pro or Scale
-plan. Cap what the agent can spend, in total and per visitor, before you share
-it:
+For a desktop or mobile app, open the URL in a webview.
+
+Then make it yours: write its instructions in `agent.md`, put what it should
+know in `knowledge/`, add functions in `tools.js`, and run
+`gregale deploy --rollout immediate` in that directory. Without the flag, an
+update on a paid plan reaches visitors gradually. `--prompt` sets the
+instructions from the start. To allow another site, add it to
+`allowed_origins` in `agent.json` and deploy.
+
+**What it can cost you.** The key goes to the [AI gateway](ai-gateway.md), not
+into the app, and the agent stops at $5 a day in all and 200,000 tokens a day
+per visitor. Set your own with `--daily-cost` and `--visitor-daily-tokens`, or
+later:
 
 ```bash
-gregale ai policy <integration-id> --daily-cost 5 --user-daily-tokens 200000
+gregale ai policy <integration-id> --daily-cost 25 --user-daily-tokens 100000
+gregale ai users <integration-id>    # who used how much today
+gregale ai traces <integration-id>   # one line per answer, with its cost and tool calls
 ```
+
+If the command stops halfway, run it again: it continues where it stopped. To
+set up the steps yourself, start from `gregale init --template web-agent` and
+follow its README.
 
 The rest of this page covers an agent API you write yourself.
 

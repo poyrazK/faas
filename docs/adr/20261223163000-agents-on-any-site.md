@@ -1,6 +1,6 @@
 # ADR-20261223163000: Put an agent on any site or app
 
-- **Status:** accepted (owner decisions 2026-12-23); slice 1 built
+- **Status:** accepted (owner decisions 2026-12-23); slices 1 and 2 built
 - **Date:** 2026-12-23
 - **Amends:** ADR-20261030125501 and ADR-20261027090010 on one point: owner
   decision D2 ("Gregale supplies the platform around the loop, not the loop")
@@ -115,9 +115,20 @@ with the visitor's own sign-in and confirmation.
 
 1. **The starter** (built): loop, chat page, script tag, limits, gateway
    headers, docs.
-2. **One command.** `gregale agent create <name>` reserves the app, sets up the
-   gateway and its caps, creates the secret, deploys, and prints the URL and
-   the script tag. `gregale agent model` changes the provider or key.
+2. **One command** (built): `gregale agent create <name>` writes the starter,
+   reserves the app, sets up the gateway and its caps, creates the secret,
+   deploys, and prints the URL and the script tag.
+   - It checks the directory, name, plan and key before it changes anything,
+     and running it again continues an unfinished run.
+   - Each agent gets an AI integration of its own, because the caps belong to
+     the integration. They are set before the deploy, so an agent is never live
+     without them. `--integration` uses a shared one and leaves its caps alone.
+   - It turns on the gateway's request log (metadata, no messages), which
+     `gregale ai traces` reads.
+   - There is no `agent model` command: `agent.json` names the model, and
+     running `agent create` again with a key flag replaces the key.
+   - The command is separate from the `agents` command, which belongs to an
+     internal capability.
 3. **Trial model.** A Gregale-paid integration with the caps of decision 2, and
    the gateway on Free for agents. It needs its own amendment first for the
    amount, the abuse checks and the provider's terms.
@@ -130,7 +141,7 @@ with the visitor's own sign-in and confirmation.
 ## Consequences
 
 - Agents already created do not get later fixes to the starter by themselves.
-  Slice 2 needs an update path before it is announced.
+  An update path is still needed before this is announced.
 - Until slice 3, a developer needs a paid plan for the gateway and a provider
   key. That is not yet the two-minute start this ADR aims for.
 - The starter supports Claude only. Other providers can follow through the

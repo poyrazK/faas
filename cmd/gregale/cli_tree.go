@@ -79,7 +79,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"audit", "Search your account's audit log", "Observe"},
 	{"alert", "Manage alert rules, channels, incidents, SLOs and checks", "Observe"},
 	{"mcp", "Connect agents, host MCP servers, or call MCP tools", "Agents"},
-	{"agent", "Configure hosted MCP connections, answer agent questions and decide run approvals", "Agents"},
+	{"agent", "Put an agent on your website or in your app, and manage hosted agents", "Agents"},
 	{"account", "Manage your account, MFA and data exports", "Account"},
 	{"org", "Manage orgs, members and invitations", "Account"},
 	{"key", "Manage your account's API keys", "Account"},
@@ -515,6 +515,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp client wait", "mcp task-wait"},
 	{"mcp client respond", "mcp task-respond"},
 	{"mcp client cancel", "mcp task-cancel"},
+	{"agent create", "web-agents create"}, // ADR-20261223163000
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to

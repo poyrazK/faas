@@ -73,6 +73,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`audit`](#audit) | Search your account&#39;s audit log |
 | [`alert`](#alert) | Manage alert rules, channels, incidents, SLOs and checks |
 | [`mcp`](#mcp) | Connect agents, host MCP servers, or call MCP tools |
+| [`agent`](#agent) | Put an agent on your website or in your app, and manage hosted agents |
 | [`account`](#account) | Manage your account, MFA and data exports |
 | [`org`](#org) | Manage orgs, members and invitations |
 | [`key`](#key) | Manage your account&#39;s API keys |
@@ -20691,6 +20692,46 @@ Read observer configuration and heartbeat freshness
 | `--app <SLUG>` | observer slug (defaults to linked observer) |  |
 | `--worker-app <SLUG>` | task worker app slug | required |
 | `--config <PATH>` | optional local MCP source config |  |
+
+
+## agent
+
+Put an agent on your website or in your app, and manage hosted agents
+
+`gregale agent [<subcommand>]`
+
+### agent create
+
+Create and deploy an agent with a chat page, a script tag and spending caps
+
+`gregale agent create [--path <DIR>] [--prompt <TEXT>] [--site <ORIGIN>] [--daily-cost <USD>] [--visitor-daily-tokens <N>] [--key-env <NAME>] [--key-stdin] [--key-file <PATH>] [--integration <ID>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <DIR>` | project directory (default ./&lt;name&gt;) |  |
+| `--prompt <TEXT>` | the agent&#39;s instructions, written to agent.md |  |
+| `--site <ORIGIN>` | site that may show the chat, such as https://www.example.com (repeat) |  |
+| `--daily-cost <USD>` | what the agent may spend per UTC day, in USD (default 5) |  |
+| `--visitor-daily-tokens <N>` | tokens one visitor may use per UTC day (default 200000) |  |
+| `--key-env <NAME>` | environment variable holding the Anthropic key |  |
+| `--key-stdin` | read the Anthropic key from stdin |  |
+| `--key-file <PATH>` | file holding the Anthropic key |  |
+| `--integration <ID>` | existing Anthropic AI integration to use; its key and caps stay as they are |  |
+
+Examples:
+
+```sh
+gregale agent create support --site https://www.example.com
+gregale agent create support --prompt "Answer questions about our store." --daily-cost 2
+```
+
+Writes the agent to ./&lt;name&gt;, creates its app and an AI integration of its own, caps what it may spend, and deploys it.
+
+The app is public: visitors have no Gregale key. The caps and the starter&#39;s limits protect it.
+
+The Anthropic key comes from ANTHROPIC_API_KEY, a key flag or a hidden prompt. It goes to the AI gateway, not into the app.
+
+If it stops halfway, run the same command again. The AI gateway needs a Hobby, Pro or Scale plan.
 
 
 ## account

@@ -7,7 +7,10 @@ messages the app parks.
 
 ## Deploy
 
-Run these in this directory. Your model key goes to the Gregale AI gateway,
+`gregale agent create <name>` does all of this section for you. Did it make this
+directory? Then `gregale deploy` is all you need after a change.
+
+To do it step by step, run these in this directory. Your model key goes to the Gregale AI gateway,
 not into the app.
 
 ```sh

@@ -157,6 +157,21 @@ func findOutboundIntegration(client *api.Client, integrationID string) (api.Outb
 	return api.OutboundIntegrationOffer{}, fmt.Errorf("integration %s was not found on this account", integrationID)
 }
 
+// currentOutboundAIPolicy is the policy an integration has, so a change to
+// one setting keeps the others.
+func currentOutboundAIPolicy(current api.OutboundIntegrationOffer) api.PutOutboundAIPolicyRequest {
+	return api.PutOutboundAIPolicyRequest{AIProvider: current.AIProvider, DailyTokenLimit: current.AIDailyTokenLimit,
+		DailyCostLimitMillicents: current.AIDailyCostLimitMillicents, MonthlyCostLimitMillicents: current.AIMonthlyCostLimitMillicents,
+		RequestLogEnabled: current.AIRequestLogEnabled, UserDailyTokenLimit: current.AIUserDailyTokenLimit,
+		UserDailyCostLimitMillicents: current.AIUserDailyCostLimitMillicents, RequestLogContent: current.AIRequestLogContent,
+		CustomerDailyTokenLimit: current.AICustomerDailyTokenLimit, CustomerDailyCostLimitMillicents: current.AICustomerDailyCostLimitMillicents,
+		CustomerLimitsSet: true,
+		LogExport:         current.AILogExport, AllowUnmetered: current.AIAllowUnmetered, AutoPromptCache: current.AIAutoPromptCache,
+		TraceMaxCalls: current.AITraceMaxCalls, TraceMaxCostMillicents: current.AITraceMaxCostMillicents,
+		TraceMaxRepeatedToolCalls: current.AITraceMaxRepeatedToolCalls, OnlineEvaluation: current.AIOnlineEvaluation,
+		QualityAlerts: current.AIQualityAlerts, SemanticCache: current.AISemanticCache}
+}
+
 const aiPolicyUsage = "usage: gregale ai policy <integration-id> [--provider openai|anthropic|gemini|azure_openai|bedrock|vertex|off] " +
 	"[--daily-tokens N|none] [--daily-cost USD|none] [--monthly-cost USD|none] [--request-log on|off] " +
 	"[--request-log-content on|off] [--user-daily-tokens N|none] [--user-daily-cost USD|none] [--customer-daily-tokens N|none] " +
@@ -202,16 +217,7 @@ func cmdAIPolicy(args []string) int {
 	if err != nil {
 		return printErr("Could not read integration", err)
 	}
-	req := api.PutOutboundAIPolicyRequest{AIProvider: current.AIProvider, DailyTokenLimit: current.AIDailyTokenLimit,
-		DailyCostLimitMillicents: current.AIDailyCostLimitMillicents, MonthlyCostLimitMillicents: current.AIMonthlyCostLimitMillicents,
-		RequestLogEnabled: current.AIRequestLogEnabled, UserDailyTokenLimit: current.AIUserDailyTokenLimit,
-		UserDailyCostLimitMillicents: current.AIUserDailyCostLimitMillicents, RequestLogContent: current.AIRequestLogContent,
-		CustomerDailyTokenLimit: current.AICustomerDailyTokenLimit, CustomerDailyCostLimitMillicents: current.AICustomerDailyCostLimitMillicents,
-		CustomerLimitsSet: true,
-		LogExport:         current.AILogExport, AllowUnmetered: current.AIAllowUnmetered, AutoPromptCache: current.AIAutoPromptCache,
-		TraceMaxCalls: current.AITraceMaxCalls, TraceMaxCostMillicents: current.AITraceMaxCostMillicents,
-		TraceMaxRepeatedToolCalls: current.AITraceMaxRepeatedToolCalls, OnlineEvaluation: current.AIOnlineEvaluation,
-		QualityAlerts: current.AIQualityAlerts, SemanticCache: current.AISemanticCache}
+	req := currentOutboundAIPolicy(current)
 	switch *provider {
 	case "":
 	case "off":

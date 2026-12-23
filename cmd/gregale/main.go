@@ -723,6 +723,9 @@ func run(args []string) (status int) {
 	case "agents":
 		// Hosted agent runs' approvals (ADR-20261027090016 amendment 2).
 		return cmdAgents(args[1:])
+	case "web-agents":
+		// Agents for websites and apps (ADR-20261223163000).
+		return cmdWebAgents(args[1:])
 	case "sites":
 		return cmdSites(args[1:])
 	case "tenant-surfaces":
