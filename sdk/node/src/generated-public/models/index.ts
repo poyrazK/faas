@@ -129,8 +129,12 @@ export type { AnalyticsDashboardUpdateRequest } from './AnalyticsDashboardUpdate
 export type { AnalyticsExportDestination } from './AnalyticsExportDestination.js';
 export type { AnalyticsExportDestinationList } from './AnalyticsExportDestinationList.js';
 export type { AnalyticsExportEvent } from './AnalyticsExportEvent.js';
+export type { AnalyticsIdentify } from './AnalyticsIdentify.js';
+export type { AnalyticsIdentitiesResult } from './AnalyticsIdentitiesResult.js';
 export type { AnalyticsIngestKey } from './AnalyticsIngestKey.js';
 export type { AnalyticsIngestKeyList } from './AnalyticsIngestKeyList.js';
+export type { AnalyticsProfileSet } from './AnalyticsProfileSet.js';
+export type { AnalyticsProfilesResult } from './AnalyticsProfilesResult.js';
 export type { AnalyticsReleaseReview } from './AnalyticsReleaseReview.js';
 export type { AnalyticsReleaseReviewList } from './AnalyticsReleaseReviewList.js';
 export type { AnalyticsReleaseReviewRequest } from './AnalyticsReleaseReviewRequest.js';

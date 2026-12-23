@@ -76,17 +76,17 @@ func (r retentionRun) periodEnded(cohort time.Time, period int, now time.Time) b
 // prepareRetention defines the same population and grouping for reports and account drill-down.
 func prepareRetention(ctx context.Context, store Store, q RetentionQuery) (retentionRun, error) {
 	req := q.Request
-	if err := validStep(req.Start); err != nil {
-		return retentionRun{}, err
-	}
-	if err := validStep(req.Return); err != nil {
-		return retentionRun{}, err
-	}
 	unit, err := Unit(req.Unit)
 	if err != nil {
 		return retentionRun{}, err
 	}
-	by, err := ParseBreakdown(req.By)
+	if err := validUnitStep(req.Start, unit); err != nil {
+		return retentionRun{}, err
+	}
+	if err := validUnitStep(req.Return, unit); err != nil {
+		return retentionRun{}, err
+	}
+	by, err := ParseUnitBreakdown(req.By, unit)
 	if err != nil {
 		return retentionRun{}, err
 	}

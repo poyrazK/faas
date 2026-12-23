@@ -43979,6 +43979,18 @@ CREATE TABLE public.analytics_ingest_keys (
 
 
 --
+-- Name: analytics_profile_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_profile_keys (
+    environment_id uuid NOT NULL,
+    key text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT analytics_profile_keys_chk CHECK ((key ~ '^[a-z][a-z0-9_]{0,63}$'::text))
+);
+
+
+--
 -- Name: analytics_property_keys; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43987,6 +43999,34 @@ CREATE TABLE public.analytics_property_keys (
     key text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT analytics_property_keys_chk CHECK ((key ~ '^[a-z][a-z0-9_]{0,63}$'::text))
+);
+
+
+--
+-- Name: analytics_subject_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_subject_links (
+    environment_id uuid NOT NULL,
+    anonymous_hash bytea NOT NULL,
+    subject_hash bytea NOT NULL,
+    source text NOT NULL,
+    linked_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT analytics_subject_links_chk CHECK (((length(anonymous_hash) = 32) AND (length(subject_hash) = 32) AND (anonymous_hash <> subject_hash) AND (source = ANY (ARRAY['app'::text, 'server'::text, 'browser'::text]))))
+);
+
+
+--
+-- Name: analytics_subject_profiles; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_subject_profiles (
+    environment_id uuid NOT NULL,
+    subject_hash bytea NOT NULL,
+    properties jsonb DEFAULT '{}'::jsonb NOT NULL,
+    first_seen timestamp with time zone DEFAULT now() NOT NULL,
+    last_seen timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT analytics_subject_profiles_chk CHECK (((length(subject_hash) = 32) AND (jsonb_typeof(properties) = 'object'::text)))
 );
 
 
@@ -86236,11 +86276,35 @@ ALTER TABLE ONLY public.analytics_ingest_keys
 
 
 --
+-- Name: analytics_profile_keys analytics_profile_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_profile_keys
+    ADD CONSTRAINT analytics_profile_keys_pkey PRIMARY KEY (environment_id, key);
+
+
+--
 -- Name: analytics_property_keys analytics_property_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.analytics_property_keys
     ADD CONSTRAINT analytics_property_keys_pkey PRIMARY KEY (environment_id, key);
+
+
+--
+-- Name: analytics_subject_links analytics_subject_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_subject_links
+    ADD CONSTRAINT analytics_subject_links_pkey PRIMARY KEY (environment_id, anonymous_hash);
+
+
+--
+-- Name: analytics_subject_profiles analytics_subject_profiles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_subject_profiles
+    ADD CONSTRAINT analytics_subject_profiles_pkey PRIMARY KEY (environment_id, subject_hash);
 
 
 --
@@ -106129,6 +106193,27 @@ CREATE INDEX analytics_ingest_keys_env_idx ON public.analytics_ingest_keys USING
 --
 
 CREATE UNIQUE INDEX analytics_ingest_keys_hash_idx ON public.analytics_ingest_keys USING btree (key_hash);
+
+
+--
+-- Name: analytics_subject_links_linked_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_subject_links_linked_at_idx ON public.analytics_subject_links USING btree (linked_at);
+
+
+--
+-- Name: analytics_subject_links_subject_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_subject_links_subject_idx ON public.analytics_subject_links USING btree (environment_id, subject_hash);
+
+
+--
+-- Name: analytics_subject_profiles_last_seen_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_subject_profiles_last_seen_idx ON public.analytics_subject_profiles USING btree (last_seen);
 
 
 --
@@ -132377,11 +132462,35 @@ ALTER TABLE ONLY public.analytics_ingest_keys
 
 
 --
+-- Name: analytics_profile_keys analytics_profile_keys_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_profile_keys
+    ADD CONSTRAINT analytics_profile_keys_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: analytics_property_keys analytics_property_keys_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.analytics_property_keys
     ADD CONSTRAINT analytics_property_keys_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_subject_links analytics_subject_links_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_subject_links
+    ADD CONSTRAINT analytics_subject_links_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_subject_profiles analytics_subject_profiles_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_subject_profiles
+    ADD CONSTRAINT analytics_subject_profiles_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
 
 
 --
