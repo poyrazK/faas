@@ -1100,6 +1100,8 @@ from .diff_response_plan import DiffResponsePlan
 from .dns_record_instruction import DNSRecordInstruction
 from .dns_record_instruction_purpose import DNSRecordInstructionPurpose
 from .dns_record_instruction_type import DNSRecordInstructionType
+from .docs_feedback_receipt import DocsFeedbackReceipt
+from .docs_feedback_request import DocsFeedbackRequest
 from .domain_apply_request import DomainApplyRequest
 from .domain_apply_response import DomainApplyResponse
 from .domain_binding_change import DomainBindingChange
@@ -6085,6 +6087,8 @@ __all__ = (
     "DNSRecordInstruction",
     "DNSRecordInstructionPurpose",
     "DNSRecordInstructionType",
+    "DocsFeedbackReceipt",
+    "DocsFeedbackRequest",
     "DomainApplyRequest",
     "DomainApplyResponse",
     "DomainBindingChange",

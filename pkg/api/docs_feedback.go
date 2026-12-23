@@ -55,7 +55,7 @@ func ErrDocsFeedbackLimit(limit, used int) *Problem {
 	return NewProblem(http.StatusTooManyRequests, CodeDocsFeedbackLimit, "Docs feedback limit reached",
 		fmt.Sprintf("An account can send %d docs reports in 24 hours; this one has sent %d. Try again tomorrow.", limit, used)).
 		WithLimit(int64(limit), int64(used)).
-		WithDocs(docsBase + "/mcp#report-a-problem-with-the-docs")
+		WithDocs(docsBase + "/agents#documentation-for-agents")
 }
 
 // SubmitDocsFeedback reports a docs page via POST /v1/docs/feedback.
