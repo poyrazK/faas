@@ -33,6 +33,10 @@ const (
 	agentUID = 1000
 )
 
+// agentWorkspaceSkip is what a kept workspace leaves out, by its path in
+// the archive.
+var agentWorkspaceSkip = map[string]bool{agentrunproto.WorkspaceWork + "/output/" + agentResultName: true}
+
 type agentManifest struct {
 	Kind    string `json:"kind"`
 	Version int    `json:"version"`

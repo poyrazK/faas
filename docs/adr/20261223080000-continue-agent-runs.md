@@ -1,0 +1,76 @@
+# ADR-20261223080000 · A run can continue a finished one
+
+- **Status:** proposed
+- **Date:** 2026-12-23
+- **Extends:** ADR-20261027090010 (agent runs), ADR-20261027090016 amendment 5 (taint)
+
+## Context
+
+An agent run gets a fresh microVM that is destroyed when the run ends. Whatever
+it did but did not deliver is lost: a run that times out at 90%, or a user who wants
+one more change, pays for the whole run again. ADR-20261027090010 left sessions out
+because they need persistent disks, reattach and longer caps.
+
+## Decision
+
+1. **Continuing is a new run**, not a longer one. `continue_from` names a finished
+   run of the same agent and `prompt` says what to do next. The new run has its own
+   VM, budget, timeline, timeout and place in the queue. At-most-once stays: nothing
+   replays the earlier run.
+2. **Files, not a VM.** `keep_workspace` on an agent version, off by default, has
+   guest-init archive `/work`, the checkout as edited and the preset harness's
+   session files once the harness has exited, however the run ended. A memory
+   snapshot would carry stale connections and a CPU and Firecracker version, and
+   would cost the run's whole RAM.
+3. **The preset resumes its own conversation.** `presets.json` gains `continue`, the
+   harness's resume command, and `session_paths`. Gregale still builds no agent
+   loop. A seller's own command or image gets the files and
+   `GREGALE_CONTINUED_FROM`.
+4. **The existing path carries it.** The archive is a new guest frame, relayed by
+   vmmd and schedd as an output stream named `workspace`, spooled and
+   checked by agentd, and stored as an input image. The follow-up gets it on the input
+   drive in place of a checkout, so preset snapshots need no new drive and no gRPC
+   message changes. Nothing outside a VM opens the archive.
+5. **The follow-up inherits** version, tenant, checkout and GitHub target, so a
+   request cannot move one tenant's files to another. It inherits taint too: the
+   workspace may repeat what an outsider wrote.
+6. **Kept for 7 days**, up to a count per plan, oldest expired first. agentd deletes
+   the object and then its row. A workspace that a queued or running follow-up
+   needs is not deleted. The row has no foreign key, so removing an account
+   cannot leave an object nobody knows about.
+
+| Limit (`pkg/api/limits.go`) | Free / Hobby / Pro / Scale |
+|---|---|
+| `AgentRunWorkspaceMaxBytes` | 0 / 64 / 128 / 128 MiB compressed |
+| `AgentRunWorkspacesKept` | 0 / 10 / 50 / 200 |
+| `AgentRunWorkspaceRetentionDays` | 7 |
+| `AgentRunWorkspaceSaveSec` | 20 |
+
+## Rollout
+
+Deploy every agentd, schedd, vmmd and agent guest first, then set
+`FAAS_AGENTD_RUN_WORKSPACES=1`, then turn on the `agent_run_workspaces` platform
+flag. An older schedd or vmmd drops the request's `keep_workspace`, so nothing is kept;
+an older guest refuses the request, which is why agentd has its own switch.
+
+## Consequences
+
+- The run finishes after its workspace is stored, which adds up to 20 s of
+  archiving and 60 s of upload at the limits.
+- The archive crosses schedd on the control plane, at most 128 MiB a run.
+- An agent node that ran a follow-up may hold the archive in its artifact cache
+  after the store's copy is deleted, until the cache evicts it, as for checkouts.
+- A harness update must keep `continue` and `session_paths` working. On
+  2026-12-23 all three pinned versions resumed on a fresh home holding only those
+  paths, against a stand-in model server on macOS.
+- Runs with an agent context keep no workspace: their working directory is an
+  overlay over the context's drives.
+
+## Rejected
+
+- **Keeping the VM paused for a while.** It holds RAM or a snapshot per run for
+  every run, most of which are never continued.
+- **Always on.** The archive can hold whatever the agent wrote, secrets included,
+  so the seller decides.
+- **Automatic retry of failed runs from the workspace.** It needs rules for what
+  is safe to repeat; it can be built on this.

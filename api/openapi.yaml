@@ -162339,6 +162339,19 @@ components:
         finished_at: { type: string, format: date-time }
         outcome: { $ref: '#/components/schemas/HostedAgentOutcome' }
         usage: { $ref: '#/components/schemas/HostedAgentRunUsage' }
+        continued_from: { type: string, format: uuid, description: "The finished run this run continues." }
+        workspace: { $ref: '#/components/schemas/HostedAgentRunWorkspace' }
+
+    HostedAgentRunWorkspace:
+      description: Whether a finished run can be continued. Absent when its agent version does not set `keep_workspace`.
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [kept, not_kept, expired] }
+        reason: { type: string, description: "Why the files were not kept, such as `too_large`." }
+        bytes: { type: integer, format: int64, description: "Compressed size of the kept files." }
+        session: { type: boolean, description: "The harness's conversation was kept, so a follow-up run resumes it." }
+        expires_at: { type: string, format: date-time, description: "When the kept files are deleted." }
 
     HostedAgentRunUsage:
       description: What a hosted run has used so far. Only reading one run returns it.

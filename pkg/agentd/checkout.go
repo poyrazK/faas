@@ -150,11 +150,8 @@ func (c *Checkouts) fetch(ctx context.Context, accountID string, co *agentstore.
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return checkoutRef{}, fmt.Errorf("agentd: checkout: rewind archive: %w", err)
 	}
-	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(agentrunproto.WriteInputImage(pw, tmp, n, sum)) }()
-	if err := c.Storage.Put(ctx, inputImageKey(accountID, ref.SHA256), pr); err != nil {
-		_ = pr.CloseWithError(err)
-		return checkoutRef{}, fmt.Errorf("agentd: checkout: store input image: %w", err)
+	if err := putInputImage(ctx, c.Storage, inputImageKey(accountID, ref.SHA256), tmp, n, sum); err != nil {
+		return checkoutRef{}, fmt.Errorf("agentd: checkout: %w", err)
 	}
 	return ref, nil
 }

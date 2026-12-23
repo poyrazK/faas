@@ -171,6 +171,7 @@ func forwardAgentRunControl(ctx context.Context, stream vmmdpb.Vmmd_RunAgentClie
 
 func receiveAgentRun(ctx context.Context, stream vmmdpb.Vmmd_RunAgentClient, run agentrunproto.Request, hooks AgentRunHooks) (agentrunproto.Result, error) {
 	var stdout, stderr []byte
+	var saved int64
 	for {
 		event, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
@@ -188,6 +189,17 @@ func receiveAgentRun(ctx context.Context, stream vmmdpb.Vmmd_RunAgentClient, run
 			}
 		case event.GetOutput() != nil:
 			name, chunk := event.GetOutput().GetStream(), event.GetOutput().GetChunk()
+			if name == agentrunproto.StreamWorkspace {
+				if saved += int64(len(chunk)); run.KeepWorkspace == nil || saved > run.KeepWorkspace.MaxBytes {
+					return agentrunproto.Result{}, agentrunproto.ErrOutputLimitExceeded
+				}
+				if hooks.Output != nil {
+					if err := hooks.Output(ctx, name, chunk); err != nil {
+						return agentrunproto.Result{}, err
+					}
+				}
+				continue
+			}
 			if name != "stdout" && name != "stderr" {
 				return agentrunproto.Result{}, errors.New("sched: agent run stream returned an invalid output stream")
 			}

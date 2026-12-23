@@ -103,15 +103,16 @@ const recvMaxBytes = (api.AgentRunOutputFilesMaxBytes+agentrunproto.MaxResultByt
 
 // Agentd is one replica.
 type Agentd struct {
-	store     Store
-	schedd    Schedd
-	cfg       Config
-	log       *slog.Logger
-	checkouts *Checkouts
-	contexts  RunContextStore
-	deliverer *Deliverer
-	outputs   *OutputFiles
-	metrics   *Metrics
+	store      Store
+	schedd     Schedd
+	cfg        Config
+	log        *slog.Logger
+	checkouts  *Checkouts
+	contexts   RunContextStore
+	deliverer  *Deliverer
+	outputs    *OutputFiles
+	workspaces *Workspaces
+	metrics    *Metrics
 
 	mu           sync.Mutex
 	backoffUntil time.Time
@@ -356,6 +357,8 @@ type run struct {
 	runCtx context.Context
 	// output is what the run wrote for its timeline; only receive uses it.
 	output outputNote
+	// workspace spools the run's workspace archive; only receive uses it.
+	workspace workspaceSpool
 }
 
 // drive takes one claimed run from starting to a terminal state, or back to
@@ -369,8 +372,13 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
 		return
 	}
-	var inputKey string
-	if claim.Checkout != nil {
+	inputKey, err := a.wireWorkspace(claim, &req)
+	if err != nil {
+		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: outcomeWorkspaceUnavailable, OutcomeMessage: err.Error()})
+		return
+	}
+	// A continued run's workspace holds its checkout as the last run left it.
+	if claim.Checkout != nil && claim.Continue == nil {
 		prepared := time.Now()
 		key, checkout, err := a.prepareCheckout(ctx, claim)
 		if err != nil {
@@ -545,6 +553,7 @@ func (r *run) keepLease(ctx context.Context) {
 }
 
 func (r *run) receive(ctx context.Context) {
+	defer r.dropWorkspaceSpool()
 	for {
 		event, err := r.stream.Recv()
 		if err != nil {
@@ -562,6 +571,8 @@ func (r *run) receive(ctx context.Context) {
 			if err := r.a.store.RecordBoot(ctx, r.claim.RunID, r.claim.LeaseToken, boot); err != nil {
 				r.a.log.Warn("agentd: record boot", "run_id", r.claim.RunID, "err", err)
 			}
+		case event.GetOutput().GetStream() == agentrunproto.StreamWorkspace:
+			r.spoolWorkspace(event.GetOutput().GetChunk())
 		case event.GetOutput() != nil:
 			r.tail.write(event.GetOutput().GetChunk())
 			r.noteOutput(ctx, event.GetOutput().GetChunk())
@@ -627,11 +638,13 @@ func (r *run) result(ctx context.Context, body []byte) {
 	if signal != 0 {
 		f.Signal = &signal
 	}
+	f.Workspace = r.keepWorkspace(ctx, result.Workspace)
 	if len(result.Files) > 0 && r.a.outputs != nil {
 		files, err := r.a.outputs.Store(ctx, r.claim.AccountID, r.claim.RunID, result.Files)
 		if err != nil {
 			r.finish(ctx, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: outcomeOutputsUnavailable,
-				OutcomeMessage: err.Error(), ExitCode: &exit, LogTail: r.tail.String(), LogTruncated: f.LogTruncated})
+				OutcomeMessage: err.Error(), ExitCode: &exit, LogTail: r.tail.String(), LogTruncated: f.LogTruncated,
+				Workspace: f.Workspace})
 			return
 		}
 		f.Files = files

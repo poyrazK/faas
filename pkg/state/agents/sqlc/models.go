@@ -524,6 +524,13 @@ type AgentRunContext struct {
 	CreatedAt        pgtype.Timestamptz
 }
 
+type AgentRunContinuation struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	FromRunID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 type AgentRunEvent struct {
 	RunID     pgtype.UUID
 	Seq       int64
@@ -597,6 +604,19 @@ type AgentRunUsage struct {
 	RecordedAt          pgtype.Timestamptz
 }
 
+type AgentRunWorkspace struct {
+	RunID      pgtype.UUID
+	AccountID  pgtype.UUID
+	Status     string
+	Reason     pgtype.Text
+	StorageKey pgtype.Text
+	Sha256     pgtype.Text
+	SizeBytes  pgtype.Int8
+	HasSession bool
+	CreatedAt  pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
+}
+
 type AgentSandboxSpend struct {
 	KeyID           pgtype.UUID
 	Month           pgtype.Date
@@ -633,6 +653,7 @@ type AgentVersion struct {
 	PauseDuringModelCalls bool
 	CapabilityPolicy      []byte
 	RecordContent         bool
+	KeepWorkspace         bool
 }
 
 type AgentWebhookReceipt struct {

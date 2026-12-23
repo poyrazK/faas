@@ -52,6 +52,12 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	if len(command) == 0 && isPreset {
 		command = preset.Run
 	}
+	presetCommand := isPreset && slices.Equal(command, preset.Run)
+	if c := claim.Continue; c != nil && c.Session && presetCommand && len(preset.Continue) > 0 && claim.Prompt != nil {
+		// The harness resumes its own conversation, which already holds the
+		// template: it only needs the new prompt (ADR-20261223080000).
+		command, prompt = preset.Continue, *claim.Prompt
+	}
 	if len(command) == 0 {
 		return Machine{}, agentrunproto.Request{}, errors.New("the agent version has no command")
 	}
@@ -71,8 +77,10 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	}
 	modelEnv(env, claim.Harness.Models, claim.Integrations, basePaths)
 	capabilityEnv(env, claim.CapabilityPolicy)
-	presetCommand := isPreset && slices.Equal(command, preset.Run)
-	command = wireCapabilities(env, command, preset, isPreset)
+	if claim.Continue != nil {
+		env[continuedFromEnv] = claim.Continue.FromRunID
+	}
+	command = wireCapabilities(env, command, preset, presetCommand)
 	command = wireModels(env, command, preset, presetCommand)
 	args := make([]string, len(command))
 	for i, arg := range command {

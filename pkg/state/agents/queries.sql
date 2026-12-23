@@ -30,18 +30,18 @@ UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
 
 -- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,
   sqlc.narg(harness_preset)::text,sqlc.narg(harness_image)::text,sqlc.arg(harness_run)::text[],sqlc.arg(harness_models)::jsonb,
   sqlc.arg(prompt_template)::text,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.arg(model_integrations)::jsonb,sqlc.narg(ai_budget_millicents)::bigint,sqlc.arg(deliveries)::jsonb,
-  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean)
+  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content;
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace;
 
 -- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace FROM agent_versions
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND version=sqlc.arg(version)::integer;
 
 -- name: ListAgentModelIntegrations :many
@@ -122,8 +122,13 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
   r.prompt,r.inputs,r.state,r.ram_mb,r.timeout_sec,r.attempt,r.cancel_requested_at,r.outcome_code,r.outcome_message,
   r.queued_at,r.started_at,r.running_at,r.finished_at,r.updated_at,
   r.checkout_repository,r.checkout_commit,r.checkout_installation_id,
-  r.exit_code,r.github_repository,r.github_number,r.github_installation_id
+  r.exit_code,r.github_repository,r.github_number,r.github_installation_id,
+  coalesce(cont.from_run_id::text, '')::text AS continued_from,
+  w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
+  w.expires_at AS workspace_expires_at
  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+ LEFT JOIN agent_run_continuations cont ON cont.run_id=r.id
+ LEFT JOIN agent_run_workspaces w ON w.run_id=r.id AND w.status IN ('kept','not_kept')
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListAgentRuns :many
@@ -132,8 +137,13 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
   r.prompt,r.inputs,r.state,r.ram_mb,r.timeout_sec,r.attempt,r.cancel_requested_at,r.outcome_code,r.outcome_message,
   r.queued_at,r.started_at,r.running_at,r.finished_at,r.updated_at,
   r.checkout_repository,r.checkout_commit,r.checkout_installation_id,
-  r.exit_code,r.github_repository,r.github_number,r.github_installation_id
+  r.exit_code,r.github_repository,r.github_number,r.github_installation_id,
+  coalesce(cont.from_run_id::text, '')::text AS continued_from,
+  w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
+  w.expires_at AS workspace_expires_at
  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+ LEFT JOIN agent_run_continuations cont ON cont.run_id=r.id
+ LEFT JOIN agent_run_workspaces w ON w.run_id=r.id AND w.status IN ('kept','not_kept')
  WHERE r.account_id=sqlc.arg(account_id)::text::uuid
  AND (sqlc.narg(agent_id)::text::uuid IS NULL OR r.agent_id=sqlc.narg(agent_id)::text::uuid)
  AND (sqlc.narg(state)::text IS NULL OR r.state=sqlc.narg(state)::text)
@@ -196,7 +206,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.queued_at, v.pause_during_model_calls,
-  v.capability_policy, v.record_content
+  v.capability_policy, v.record_content, v.keep_workspace
  FROM agent_runs r JOIN accounts a ON a.id=r.account_id JOIN agents ag ON ag.id=r.agent_id
   JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
  WHERE r.id=sqlc.arg(run_id)::text::uuid;
@@ -5988,3 +5998,78 @@ SELECT coalesce(s.spent_millicents, 0)::bigint AS spent_millicents, coalesce(s.c
   LEFT JOIN agent_run_capability_summaries c ON c.run_id=r.id
   LEFT JOIN agent_run_usage u ON u.run_id=r.id
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: GetContinuableAgentRun :one
+-- What a follow-up run takes from the run it continues (ADR-20261223080000):
+-- its version, tenant, inputs, checkout and delivery target, and whether it
+-- ever read untrusted content, which its workspace may repeat.
+SELECT r.agent_version, r.state, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.inputs,
+  r.checkout_repository, r.checkout_commit, r.checkout_installation_id,
+  r.github_repository, r.github_number, r.github_installation_id,
+  (r.input_untrusted OR r.github_repository IS NOT NULL OR s.taint_source IS NOT NULL)::boolean AS tainted,
+  coalesce(w.status='kept' AND w.expires_at > now(), false)::boolean AS available,
+  coalesce(w.has_session, false)::boolean AS has_session
+ FROM agent_runs r
+ LEFT JOIN agent_run_capability_summaries s ON s.run_id=r.id
+ LEFT JOIN agent_run_workspaces w ON w.run_id=r.id
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+ AND r.agent_id=sqlc.arg(agent_id)::text::uuid;
+
+-- name: InsertAgentRunContinuation :exec
+INSERT INTO agent_run_continuations (run_id, account_id, from_run_id)
+VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(from_run_id)::text::uuid);
+
+-- name: GetAgentRunContinuation :one
+-- The run a claimed run continues and that run's workspace, whatever its
+-- expiry: a workspace a queued run needs is not deleted.
+SELECT c.from_run_id::text AS from_run_id, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.sha256, '')::text AS sha256,
+  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session
+ FROM agent_run_continuations c
+ LEFT JOIN agent_run_workspaces w ON w.run_id=c.from_run_id AND w.account_id=c.account_id AND w.status='kept'
+ WHERE c.run_id=sqlc.arg(run_id)::text::uuid;
+
+-- name: ReserveAgentRunWorkspace :execrows
+-- Names a workspace's object before it is written, so an upload cut short
+-- is still found and deleted. Fenced by the run's lease.
+INSERT INTO agent_run_workspaces (run_id, account_id, status, storage_key, expires_at)
+SELECT r.id, r.account_id, 'saving', sqlc.arg(storage_key)::text, now() + make_interval(days=>sqlc.arg(retention_days)::integer)
+  FROM agent_runs r
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+ AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running'
+ON CONFLICT (run_id) DO NOTHING;
+
+-- name: KeepAgentRunWorkspace :execrows
+UPDATE agent_run_workspaces SET status='kept', sha256=sqlc.arg(sha256)::text, size_bytes=sqlc.arg(size_bytes)::bigint,
+  has_session=sqlc.arg(has_session)::boolean
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND status='saving';
+
+-- name: RefuseAgentRunWorkspace :exec
+-- Records why a run left no workspace. A reserved object keeps its key, so
+-- pruning still deletes it.
+INSERT INTO agent_run_workspaces (run_id, account_id, status, reason, expires_at)
+VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, 'not_kept', sqlc.arg(reason)::text,
+  now() + make_interval(days=>sqlc.arg(retention_days)::integer))
+ON CONFLICT (run_id) DO UPDATE SET status='not_kept', reason=excluded.reason WHERE agent_run_workspaces.status='saving';
+
+-- name: ExpireExtraAgentRunWorkspaces :exec
+-- Expires the account's oldest kept workspaces past what its plan holds.
+UPDATE agent_run_workspaces w SET expires_at=now()
+ WHERE w.run_id IN (
+  SELECT k.run_id FROM agent_run_workspaces k
+   WHERE k.account_id=sqlc.arg(account_id)::text::uuid AND k.status='kept' AND k.expires_at > now()
+   ORDER BY k.created_at DESC, k.run_id DESC OFFSET sqlc.arg(kept)::integer);
+
+-- name: ListExpiredAgentRunWorkspaces :many
+-- Expired workspaces no unfinished run continues. The five minutes cover an
+-- admission that read the workspace just before it expired.
+SELECT w.run_id::text AS run_id, coalesce(w.storage_key, '')::text AS storage_key FROM agent_run_workspaces w
+ WHERE w.expires_at < now() - interval '5 minutes'
+ AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
+   WHERE c.from_run_id=w.run_id AND r.state IN ('queued','starting','running'))
+ ORDER BY w.expires_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: DeleteAgentRunWorkspace :exec
+DELETE FROM agent_run_workspaces WHERE run_id=sqlc.arg(run_id)::text::uuid;
+
+-- name: AgentRunAccountPlan :one
+SELECT plan FROM accounts WHERE id=sqlc.arg(account_id)::text::uuid;

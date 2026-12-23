@@ -51,6 +51,10 @@ const (
 	// (ADR-20261027090019 amendment 5). Off until every agentd, schedd and
 	// vmmd runs a release that attaches context drives.
 	AgentRunContexts = "agent_run_contexts"
+	// AgentRunWorkspaces lets agent versions keep their runs' workspaces and
+	// runs continue one (ADR-20261223080000). Off until every agentd, schedd,
+	// vmmd and agent guest runs a release that saves and restores them.
+	AgentRunWorkspaces = "agent_run_workspaces"
 
 	CustomerFlags        = "customer_flags"
 	ApplicationAuth      = "application_auth"
@@ -298,6 +302,15 @@ var catalog = []Spec{
 			"release that attaches context drives: an older one starts the run without them.",
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261027090019",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentRunWorkspaces,
+		Label: "Continue agent runs",
+		Description: "Let agent versions keep their runs' workspaces, and runs continue a finished one. Turn it on only after every agentd, schedd, vmmd " +
+			"and agent guest runs a release with run workspaces, and agentd has FAAS_AGENTD_RUN_WORKSPACES=1: otherwise nothing is kept.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261223080000",
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{

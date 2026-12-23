@@ -1,0 +1,512 @@
+package agentrunproto
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// A run's workspace (ADR-20261223080000) is what a follow-up run continues
+// from: the working directory, the checkout as the run left it, and the
+// harness's session files. When the request asks for it, guest-init sends
+// it after the harness has exited, as one tar.gz over workspace frames; the
+// follow-up run gets the same archive back on its input drive. Hosts store
+// and return the archive without opening it.
+
+// StreamWorkspace is the OutputReceiver stream name of workspace chunks.
+const StreamWorkspace = "workspace"
+
+// Top-level directories of a workspace archive.
+const (
+	WorkspaceWork = "work"
+	WorkspaceRepo = "repo"
+	WorkspaceHome = "home"
+)
+
+// maxWorkspaceHomePaths bounds a request's session paths.
+const maxWorkspaceHomePaths = 8
+
+// Reasons a run's workspace was not kept.
+const (
+	WorkspaceTooLarge = "too_large"
+	WorkspaceTimeout  = "timeout"
+	WorkspaceFailed   = "failed"
+)
+
+var (
+	// ErrWorkspaceTooLarge means the workspace is past the run's limits.
+	ErrWorkspaceTooLarge = errors.New("agentrunproto: workspace exceeds the run's limits")
+	// ErrWorkspaceTimeout means the archive was not written in time.
+	ErrWorkspaceTimeout = errors.New("agentrunproto: workspace took too long to save")
+)
+
+// KeepWorkspace asks the guest for the run's workspace and bounds it.
+type KeepWorkspace struct {
+	MaxBytes          int64 `json:"max_bytes"`
+	MaxExtractedBytes int64 `json:"max_extracted_bytes"`
+	MaxEntries        int   `json:"max_entries"`
+	// HomePaths are the harness's session files, relative to its home.
+	HomePaths []string `json:"home_paths,omitempty"`
+}
+
+// Validate checks the bounds and the session paths.
+func (k KeepWorkspace) Validate() error {
+	if k.MaxBytes < 1 || k.MaxBytes > InputDriveBytes-InputHeaderBytes || k.MaxExtractedBytes < 1 || k.MaxEntries < 1 {
+		return fmt.Errorf("%w: workspace limits are out of range", ErrInvalidRequest)
+	}
+	if len(k.HomePaths) > maxWorkspaceHomePaths {
+		return fmt.Errorf("%w: at most %d workspace home paths", ErrInvalidRequest, maxWorkspaceHomePaths)
+	}
+	for _, p := range k.HomePaths {
+		if err := ValidRelativePath(p); err != nil {
+			return fmt.Errorf("%w: workspace home path %q: %w", ErrInvalidRequest, p, err)
+		}
+	}
+	return nil
+}
+
+// Workspace reports the archive the guest sent before its result, or why it
+// sent none. With a Reason the chunks already received are not an archive.
+type Workspace struct {
+	SHA256 string `json:"sha256,omitempty"`
+	Bytes  int64  `json:"bytes,omitempty"`
+	// Session: the archive holds harness session files.
+	Session bool   `json:"session,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+func (s Workspace) validate(k *KeepWorkspace) error {
+	switch {
+	case k == nil:
+		return fmt.Errorf("%w: a workspace the request did not ask for", ErrInvalidResult)
+	case s.Reason != "":
+		if !failureCode.MatchString(s.Reason) {
+			return fmt.Errorf("%w: workspace reason %q", ErrInvalidResult, safeText(s.Reason))
+		}
+		return nil
+	case !sha256Digest.MatchString("sha256:"+s.SHA256) || s.Bytes < 1 || s.Bytes > k.MaxBytes:
+		return fmt.Errorf("%w: workspace digest or size", ErrInvalidResult)
+	}
+	return nil
+}
+
+// WorkspaceDirs are where a workspace lives in the guest.
+type WorkspaceDirs struct {
+	Work, Repo, Home string
+}
+
+func (d WorkspaceDirs) at(top string) string {
+	switch top {
+	case WorkspaceWork:
+		return d.Work
+	case WorkspaceRepo:
+		return d.Repo
+	case WorkspaceHome:
+		return d.Home
+	}
+	return ""
+}
+
+// WriteWorkspace writes the archive to w: regular files, directories and
+// symlinks, with their permissions and times. skip names paths of the
+// archive to leave out. It reports whether any session file was written. It
+// stops at the limits in k and at deadline.
+func WriteWorkspace(w io.Writer, dirs WorkspaceDirs, k KeepWorkspace, skip map[string]bool, deadline time.Time) (session bool, err error) {
+	gz, err := gzip.NewWriterLevel(w, gzip.BestSpeed)
+	if err != nil {
+		return false, err
+	}
+	a := &workspaceWriter{tw: tar.NewWriter(gz), limits: k, skip: skip, deadline: deadline}
+	if _, err := a.tree(dirs.Work, WorkspaceWork, "."); err != nil {
+		return false, err
+	}
+	if _, err := a.tree(dirs.Repo, WorkspaceRepo, "."); err != nil {
+		return false, err
+	}
+	for _, p := range k.HomePaths {
+		files, err := a.tree(dirs.Home, WorkspaceHome, p)
+		if err != nil {
+			return false, err
+		}
+		session = session || files > 0
+	}
+	if err := errors.Join(a.tw.Close(), gz.Close()); err != nil {
+		return false, fmt.Errorf("agentrunproto: finish workspace: %w", err)
+	}
+	return session, nil
+}
+
+type workspaceWriter struct {
+	tw       *tar.Writer
+	limits   KeepWorkspace
+	skip     map[string]bool
+	deadline time.Time
+	entries  int
+	bytes    int64
+}
+
+// tree archives dir's subtree at start under top, and returns how many
+// regular files it wrote. A missing tree is empty. os.Root keeps every read
+// inside dir and symlinks are stored, never followed.
+func (a *workspaceWriter) tree(dir, top, start string) (files int, err error) {
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("agentrunproto: open workspace %s: %w", top, err)
+	}
+	defer func() { _ = root.Close() }()
+	err = fs.WalkDir(root.FS(), start, func(name string, entry fs.DirEntry, walkErr error) error {
+		if errors.Is(walkErr, fs.ErrNotExist) {
+			return nil // never written, or removed by a process still exiting
+		}
+		if walkErr != nil {
+			return walkErr
+		}
+		full := path.Join(top, name)
+		if name == "." {
+			return nil
+		}
+		if a.skip[full] {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		wrote, err := a.entry(root, name, full)
+		if wrote {
+			files++
+		}
+		return err
+	})
+	if err != nil {
+		return files, fmt.Errorf("agentrunproto: archive workspace %s: %w", top, err)
+	}
+	return files, nil
+}
+
+func (a *workspaceWriter) entry(root *os.Root, name, full string) (file bool, err error) {
+	if !time.Now().Before(a.deadline) {
+		return false, ErrWorkspaceTimeout
+	}
+	info, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	hdr := &tar.Header{Name: full, Mode: int64(info.Mode().Perm()), ModTime: info.ModTime(), Format: tar.FormatPAX}
+	switch {
+	case info.IsDir():
+		hdr.Typeflag, hdr.Name = tar.TypeDir, full+"/"
+	case info.Mode()&fs.ModeSymlink != 0:
+		hdr.Typeflag = tar.TypeSymlink
+		if hdr.Linkname, err = root.Readlink(name); err != nil {
+			return false, err
+		}
+	case info.Mode().IsRegular():
+		hdr.Typeflag, hdr.Size = tar.TypeReg, info.Size()
+	default:
+		return false, nil // sockets, pipes and devices do not outlive the VM
+	}
+	a.entries++
+	a.bytes += hdr.Size
+	if a.entries > a.limits.MaxEntries || a.bytes > a.limits.MaxExtractedBytes {
+		return false, ErrWorkspaceTooLarge
+	}
+	if hdr.Typeflag != tar.TypeReg {
+		return false, a.tw.WriteHeader(hdr)
+	}
+	f, err := root.Open(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	if err := a.tw.WriteHeader(hdr); err != nil {
+		return false, err
+	}
+	// The header fixed the size: a file still being written is cut there, or
+	// filled with zeros when it shrank.
+	_, err = io.CopyN(a.tw, io.MultiReader(&deadlineReader{f, a.deadline}, zeros{}), hdr.Size)
+	return true, err
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+type deadlineReader struct {
+	r        io.Reader
+	deadline time.Time
+}
+
+func (d *deadlineReader) Read(p []byte) (int, error) {
+	if !time.Now().Before(d.deadline) {
+		return 0, ErrWorkspaceTimeout
+	}
+	return d.r.Read(p)
+}
+
+// ExtractWorkspace unpacks a workspace archive into dirs, giving everything
+// it creates to uid. Writes stay inside each directory (os.Root); entry
+// count and unpacked bytes are bounded by c.
+func ExtractWorkspace(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout) error {
+	gz, err := gzip.NewReader(archive)
+	if err != nil {
+		return fmt.Errorf("agentrunproto: workspace is not gzip: %w", err)
+	}
+	defer func() { _ = gz.Close() }()
+	x := &workspaceReader{tr: tar.NewReader(gz), dirs: dirs, uid: uid, roots: map[string]*os.Root{}, limits: c}
+	defer x.close()
+	for entries := 1; ; entries++ {
+		hdr, err := x.tr.Next()
+		if errors.Is(err, io.EOF) {
+			return x.finish()
+		}
+		if err != nil {
+			return fmt.Errorf("agentrunproto: read workspace: %w", err)
+		}
+		if entries > c.MaxEntries {
+			return fmt.Errorf("%w: more than %d entries", ErrWorkspaceTooLarge, c.MaxEntries)
+		}
+		if err := x.entry(hdr); err != nil {
+			return fmt.Errorf("agentrunproto: restore workspace: %w", err)
+		}
+	}
+}
+
+type workspaceReader struct {
+	tr     *tar.Reader
+	dirs   WorkspaceDirs
+	uid    int
+	roots  map[string]*os.Root
+	limits Checkout
+	bytes  int64
+	// made are the directories to finish last: writing into one changes its
+	// time, and its mode may forbid writes.
+	made []madeDir
+}
+
+type madeDir struct {
+	root *os.Root
+	name string
+	hdr  *tar.Header
+}
+
+func (x *workspaceReader) close() {
+	for _, r := range x.roots {
+		_ = r.Close()
+	}
+}
+
+func (x *workspaceReader) root(top string) (*os.Root, error) {
+	if r := x.roots[top]; r != nil {
+		return r, nil
+	}
+	dir := x.dirs.at(top)
+	if dir == "" {
+		return nil, fmt.Errorf("unknown directory %q", top)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.Lchown(dir, x.uid, x.uid); err != nil {
+		return nil, err
+	}
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	x.roots[top] = r
+	return r, nil
+}
+
+func (x *workspaceReader) entry(hdr *tar.Header) error {
+	top, name, _ := strings.Cut(strings.TrimSuffix(hdr.Name, "/"), "/")
+	if name == "" || !fs.ValidPath(name) {
+		return fmt.Errorf("invalid path %q", hdr.Name)
+	}
+	root, err := x.root(top)
+	if err != nil {
+		return err
+	}
+	if err := x.mkdirAll(root, path.Dir(name)); err != nil {
+		return err
+	}
+	switch hdr.Typeflag {
+	case tar.TypeDir:
+		x.made = append(x.made, madeDir{root, name, hdr})
+		return x.mkdirAll(root, name)
+	case tar.TypeSymlink:
+		if err := root.Symlink(hdr.Linkname, name); err != nil {
+			return err
+		}
+		return root.Lchown(name, x.uid, x.uid)
+	case tar.TypeReg:
+		return x.file(root, name, hdr)
+	}
+	return nil
+}
+
+func (x *workspaceReader) file(root *os.Root, name string, hdr *tar.Header) error {
+	if x.bytes += hdr.Size; hdr.Size < 0 || x.bytes > x.limits.MaxExtractedBytes {
+		return fmt.Errorf("%w: more than %d bytes", ErrWorkspaceTooLarge, x.limits.MaxExtractedBytes)
+	}
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.CopyN(f, x.tr, hdr.Size)
+	if err := errors.Join(copyErr, f.Close()); err != nil {
+		return err
+	}
+	return x.meta(root, name, hdr)
+}
+
+func (x *workspaceReader) meta(root *os.Root, name string, hdr *tar.Header) error {
+	return errors.Join(root.Lchown(name, x.uid, x.uid), root.Chmod(name, fs.FileMode(hdr.Mode)&fs.ModePerm),
+		root.Chtimes(name, hdr.ModTime, hdr.ModTime))
+}
+
+// mkdirAll creates name and its parents, each owned by uid.
+func (x *workspaceReader) mkdirAll(root *os.Root, name string) error {
+	if name == "." {
+		return nil
+	}
+	if info, err := root.Stat(name); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("%s is not a directory", filepath.ToSlash(name))
+		}
+		return nil
+	}
+	if err := x.mkdirAll(root, path.Dir(name)); err != nil {
+		return err
+	}
+	if err := root.Mkdir(name, 0o755); err != nil {
+		return err
+	}
+	return root.Lchown(name, x.uid, x.uid)
+}
+
+// finish sets the directories' modes and times, deepest first.
+func (x *workspaceReader) finish() error {
+	for i := len(x.made) - 1; i >= 0; i-- {
+		d := x.made[i]
+		if err := x.meta(d.root, d.name, d.hdr); err != nil {
+			return fmt.Errorf("agentrunproto: restore workspace directory %s: %w", d.name, err)
+		}
+	}
+	return nil
+}
+
+// sendWorkspace streams what save writes as workspace frames and reports
+// it. Only a broken connection is an error: a workspace that cannot be
+// saved never changes how the run ended.
+func sendWorkspace(ctx context.Context, w *frameWriter, k KeepWorkspace, save func(io.Writer) (bool, error)) (*Workspace, error) {
+	out := &workspaceStream{ctx: ctx, w: w, max: k.MaxBytes, hash: sha256.New(), buf: make([]byte, 0, workspaceChunkBytes)}
+	session, err := save(out)
+	if err == nil {
+		err = out.flush()
+	}
+	switch {
+	case out.sendErr != nil:
+		return nil, fmt.Errorf("send workspace: %w", out.sendErr)
+	case errors.Is(err, ErrWorkspaceTooLarge):
+		return &Workspace{Reason: WorkspaceTooLarge}, nil
+	case errors.Is(err, ErrWorkspaceTimeout):
+		return &Workspace{Reason: WorkspaceTimeout}, nil
+	case err != nil || out.sent == 0:
+		return &Workspace{Reason: WorkspaceFailed}, nil
+	}
+	return &Workspace{SHA256: hex.EncodeToString(out.hash.Sum(nil)), Bytes: out.sent, Session: session}, nil
+}
+
+// workspaceChunkBytes is one workspace frame.
+const workspaceChunkBytes = 512 << 10
+
+type hasher interface {
+	io.Writer
+	Sum([]byte) []byte
+}
+
+type workspaceStream struct {
+	ctx       context.Context
+	w         *frameWriter
+	hash      hasher
+	buf       []byte
+	sent, max int64
+	sendErr   error
+}
+
+func (s *workspaceStream) Write(p []byte) (int, error) {
+	n := len(p)
+	if s.sent+int64(len(s.buf))+int64(n) > s.max {
+		return 0, ErrWorkspaceTooLarge
+	}
+	for len(p) > 0 {
+		take := min(len(p), cap(s.buf)-len(s.buf))
+		s.buf, p = append(s.buf, p[:take]...), p[take:]
+		if len(s.buf) == cap(s.buf) {
+			if err := s.flush(); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return n, nil
+}
+
+func (s *workspaceStream) flush() error {
+	if len(s.buf) == 0 {
+		return nil
+	}
+	if s.sendErr = s.w.write(s.ctx, FrameWorkspace, s.buf); s.sendErr != nil {
+		return s.sendErr
+	}
+	_, _ = s.hash.Write(s.buf)
+	s.sent += int64(len(s.buf))
+	s.buf = s.buf[:0]
+	return nil
+}
+
+// WorkspaceImageKey is the storage key of a run's kept workspace, an input
+// image of its own.
+func WorkspaceImageKey(accountID, runID string) string {
+	return InputKeyPrefix + "workspaces/" + accountID + "/" + runID + ".img"
+}
+
+// ValidWorkspaceKey reports whether key names one of the account's kept
+// workspaces and nothing else.
+func ValidWorkspaceKey(key, accountID string) bool {
+	rest, ok := strings.CutPrefix(key, InputKeyPrefix+"workspaces/"+accountID+"/")
+	id, isImage := strings.CutSuffix(rest, ".img")
+	return ok && accountID != "" && !strings.Contains(accountID, "/") && isImage && uuidShape.MatchString(id)
+}
+
+// ValidInputKey reports whether key is what the run's input drive may hold:
+// one of the account's checkouts for a run with a checkout, one of its kept
+// workspaces for a run that continues another, and nothing otherwise.
+func (r Request) ValidInputKey(key, accountID string) bool {
+	switch {
+	case r.Checkout != nil:
+		return ValidInputKey(key, accountID)
+	case r.Restore != nil:
+		return ValidWorkspaceKey(key, accountID)
+	}
+	return key == ""
+}

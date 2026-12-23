@@ -111,7 +111,7 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,
 		NoModelWaitPause: in.PauseDuringModelCalls != nil && !*in.PauseDuringModelCalls, CapabilityPolicy: policy,
-		RecordContent: in.RecordContent}, nil
+		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace}, nil
 }
 
 // validDeliveries allows each known destination once. A comment or an email
@@ -253,6 +253,12 @@ var runContextRef = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(?:
 func runRequest(in api.CreateAgentRunRequest) (agentstore.Admission, *api.Problem) {
 	a := agentstore.Admission{Version: in.Version, DedupeKey: in.DedupeKey, Prompt: in.Prompt, Trigger: "api",
 		InputUntrusted: in.InputUntrusted}
+	if in.ContinueFrom != "" {
+		if prob := validContinuation(in); prob != nil {
+			return a, prob
+		}
+		a.ContinueFrom = strings.ToLower(in.ContinueFrom)
+	}
 	if in.Version < 0 {
 		return a, api.ErrValidation("version must be positive, or omitted for the latest")
 	}
@@ -312,6 +318,21 @@ func runRequest(in api.CreateAgentRunRequest) (agentstore.Admission, *api.Proble
 	}
 	a.Inputs = json.RawMessage(inputs)
 	return a, nil
+}
+
+// validContinuation refuses what a follow-up run takes from the run it
+// continues, so a request never seems to change it.
+func validContinuation(in api.CreateAgentRunRequest) *api.Problem {
+	if _, err := uuid.Parse(in.ContinueFrom); err != nil {
+		return api.ErrValidation("continue_from must be an agent run ID")
+	}
+	if in.Version != 0 || in.Tenant != "" || in.Checkout != nil || in.Context != "" || in.GitHub != nil {
+		return api.ErrValidation("a run with continue_from takes its version, tenant, checkout and github target from that run; omit them, and context")
+	}
+	if in.Prompt == nil || strings.TrimSpace(*in.Prompt) == "" {
+		return api.ErrValidation("a run with continue_from needs a prompt: what the agent should do next")
+	}
+	return nil
 }
 
 func validCheckout(in api.AgentCheckout) (agentstore.Checkout, *api.Problem) {

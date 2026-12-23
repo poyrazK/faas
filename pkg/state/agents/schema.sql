@@ -110,6 +110,7 @@ CREATE TABLE agent_versions (
  pause_during_model_calls boolean NOT NULL DEFAULT true,
  capability_policy jsonb,
  record_content boolean NOT NULL DEFAULT false,
+ keep_workspace boolean NOT NULL DEFAULT false,
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_runs (
@@ -1693,6 +1694,24 @@ CREATE TABLE agent_run_event_contents (
  output_truncated boolean NOT NULL DEFAULT false,
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY (run_id, seq)
+);
+CREATE TABLE agent_run_workspaces (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ status text NOT NULL,
+ reason text,
+ storage_key text,
+ sha256 text,
+ size_bytes bigint,
+ has_session boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL
+);
+CREATE TABLE agent_run_continuations (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ from_run_id uuid NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE FUNCTION append_agent_run_event_content(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint,
  p_input text, p_input_truncated boolean, p_output text, p_output_truncated boolean, p_run_bytes bigint, p_day_bytes bigint)

@@ -13955,6 +13955,14 @@ var (
 	// agent base (drive0) is not counted. Matches AppLayerMaxMB.
 	AgentImageLayerMaxMB = [4]int{0, 512, 1024, 2048}
 
+	// AgentRunWorkspaceMaxBytes caps a run's kept workspace, compressed
+	// (ADR-20261223080000); a larger one is not kept. Unpacked it is bounded
+	// like a checkout.
+	AgentRunWorkspaceMaxBytes = [4]int64{0, 64 << 20, 128 << 20, 128 << 20}
+	// AgentRunWorkspacesKept is how many kept workspaces an account may
+	// hold; a newer one expires the oldest.
+	AgentRunWorkspacesKept = [4]int{0, 10, 50, 200}
+
 	// AgentResultMaxBytes caps a run's inline output/result.json.
 	AgentResultMaxBytes = [4]int{0, 64 << 10, 256 << 10, 1 << 20}
 
@@ -14178,6 +14186,13 @@ const (
 	// regular files under /work/output returned inline with a run's result.
 	AgentRunOutputFilesMax      = 64
 	AgentRunOutputFilesMaxBytes = 16 << 20
+	// AgentRunWorkspaceSaveSec bounds how long a finished run's VM spends
+	// saving its workspace, AgentRunWorkspaceRetentionDays how long a kept
+	// one can be continued, and AgentRunWorkspacePruneBatch how many are
+	// deleted at once (ADR-20261223080000).
+	AgentRunWorkspaceSaveSec       = 20
+	AgentRunWorkspaceRetentionDays = 7
+	AgentRunWorkspacePruneBatch    = 100
 	// AgentRunStopGraceSec is how long a timed-out or cancelled harness has
 	// between SIGTERM and SIGKILL.
 	AgentRunStopGraceSec = 10

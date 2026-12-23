@@ -1,0 +1,145 @@
+package agents_test
+
+// adr: 20261223080000 — a follow-up run takes over a finished run's
+// workspace, tenant, version and taint, and nothing after it expired.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+func TestContinueRun(t *testing.T) {
+	pool := open(t)
+	s := agents.New(pool)
+	ctx := context.Background()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	account := uuid.NewString()
+	exec(`INSERT INTO accounts (id, plan) VALUES ($1, 'hobby')`, account)
+	version := spec()
+	version.KeepWorkspace = true
+	for _, name := range []string{"triage", "other"} {
+		if _, v, err := s.CreateAgent(ctx, account, name, "", version, 10); err != nil || !v.KeepWorkspace {
+			t.Fatalf("version %+v %v", v, err)
+		}
+	}
+	base := agents.Admission{AccountID: account, Agent: "triage", Trigger: "api", Limits: roomy}
+	digest := strings.Repeat("ab", 32)
+	// finish claims the oldest queued run and ends it with a workspace.
+	finish := func(w *agents.SavedWorkspace) agents.Claim {
+		t.Helper()
+		lease := uuid.NewString()
+		claim, found, err := s.ClaimRun(ctx, "agentd-1", lease, time.Minute, func(string) int { return 5 })
+		if err != nil || !found || !claim.KeepWorkspace {
+			t.Fatalf("claim %+v %v %v", claim, found, err)
+		}
+		if err := s.MarkRunning(ctx, claim.RunID, lease, "agents-1", "agent-"+claim.RunID, 1000); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ReserveWorkspace(ctx, account, claim.RunID, uuid.NewString(), "k/"+claim.RunID); !errors.Is(err, agents.ErrLeaseLost) {
+			t.Fatalf("reserved without the lease: %v", err)
+		}
+		if w.Reason == "" {
+			if err := s.ReserveWorkspace(ctx, account, claim.RunID, lease, "k/"+claim.RunID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.FinishRun(ctx, account, claim.RunID, lease, agents.Finish{State: agents.StateFailed, Workspace: w}); err != nil {
+			t.Fatal(err)
+		}
+		return claim
+	}
+	first := base
+	first.Inputs = json.RawMessage(`{"pr": 7}`)
+	run := admit(t, s, first)
+
+	next := base
+	prompt := "now fix the tests"
+	next.Prompt, next.ContinueFrom = &prompt, run.ID
+	try := func(a agents.Admission) error { _, _, err := s.AdmitRun(ctx, a); return err }
+	if err := try(next); !errors.Is(err, agents.ErrNotFinished) {
+		t.Fatalf("continued an unfinished run: %v", err)
+	}
+	finish(&agents.SavedWorkspace{SHA256: digest, Bytes: 42, Session: true})
+	got, err := s.Run(ctx, account, run.ID)
+	if err != nil || got.Workspace == nil || !got.Workspace.Kept || got.Workspace.Bytes != 42 || !got.Workspace.Session {
+		t.Fatalf("workspace %+v %v", got.Workspace, err)
+	}
+	// The first run read the web; a new version must not change its follow-up.
+	exec(`INSERT INTO agent_run_capability_summaries (run_id, account_id, tainted_at, taint_source) VALUES ($1, $2, now(), 'web_fetch')`, run.ID, account)
+	if _, _, err := s.AddVersion(ctx, account, "triage", version, 10); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*agents.Admission){
+		"another agent":   func(a *agents.Admission) { a.Agent = "other" },
+		"an unknown run":  func(a *agents.Admission) { a.ContinueFrom = uuid.NewString() },
+		"not even a UUID": func(a *agents.Admission) { a.ContinueFrom = "x" },
+	} {
+		a := next
+		change(&a)
+		if err := try(a); !errors.Is(err, agents.ErrNotFound) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	second := admit(t, s, next)
+	if second.ContinuedFrom != run.ID || second.AgentVersion != 1 || string(second.Inputs) != `{"pr": 7}` || second.Workspace != nil {
+		t.Fatalf("follow-up %+v", second)
+	}
+	if tainted, err := s.RunTainted(ctx, account, second.ID); err != nil || !tainted {
+		t.Errorf("the follow-up lost its taint: %v %v", tainted, err)
+	}
+
+	// An expired workspace a queued run needs is not deleted, and cannot be
+	// continued again.
+	exec(`UPDATE agent_run_workspaces SET expires_at=now() - interval '1 hour'`)
+	if due, err := s.ExpiredWorkspaces(ctx); err != nil || len(due) != 0 {
+		t.Fatalf("deleting a workspace in use: %+v %v", due, err)
+	}
+	if err := try(next); !errors.Is(err, agents.ErrWorkspaceUnavailable) {
+		t.Errorf("continued an expired run: %v", err)
+	}
+	claim := finish(&agents.SavedWorkspace{Reason: "too_large"})
+	if c := claim.Continue; c == nil || *c != (agents.Continuation{FromRunID: run.ID, Key: "k/" + run.ID, SHA256: digest, Bytes: 42, Session: true}) {
+		t.Fatalf("claimed continuation %+v", c)
+	}
+	if got, err := s.Run(ctx, account, second.ID); err != nil || got.Workspace == nil || got.Workspace.Kept || got.Workspace.Reason != "too_large" {
+		t.Errorf("refused workspace %+v %v", got.Workspace, err)
+	}
+	next.ContinueFrom = second.ID
+	if err := try(next); !errors.Is(err, agents.ErrWorkspaceUnavailable) {
+		t.Errorf("continued a run without a workspace: %v", err)
+	}
+	due, err := s.ExpiredWorkspaces(ctx)
+	if err != nil || len(due) != 1 || due[0] != (agents.ExpiredWorkspace{RunID: run.ID, Key: "k/" + run.ID}) {
+		t.Fatalf("due %+v %v", due, err)
+	}
+	if err := s.DeleteWorkspace(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Past the plan's count the oldest expires, and only the account's own.
+	limit := api.AgentRunWorkspacesKept[api.PlanHobby.PlanIndex()]
+	exec(`INSERT INTO agent_run_workspaces (run_id, account_id, status, storage_key, sha256, size_bytes, created_at, expires_at)
+		SELECT gen_random_uuid(), a, 'kept', 'k', $3, 1, now() - make_interval(mins=>i), now() + interval '1 day'
+		  FROM generate_series(1, $4::int) i, unnest(ARRAY[$1::uuid, $2::uuid]) a`, account, uuid.NewString(), digest, limit)
+	admit(t, s, base)
+	finish(&agents.SavedWorkspace{SHA256: digest, Bytes: 1})
+	var mine, theirs int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE account_id=$1), count(*) FILTER (WHERE account_id<>$1)
+		FROM agent_run_workspaces WHERE status='kept' AND expires_at > now()`, account).Scan(&mine, &theirs); err != nil || mine != limit || theirs != limit {
+		t.Errorf("kept %d and %d of %d: %v", mine, theirs, limit, err)
+	}
+}

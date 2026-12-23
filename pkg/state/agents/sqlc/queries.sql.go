@@ -1004,6 +1004,17 @@ func (q *Queries) AgentPlatformTarget(ctx context.Context, db DBTX, arg AgentPla
 	return i, err
 }
 
+const agentRunAccountPlan = `-- name: AgentRunAccountPlan :one
+SELECT plan FROM accounts WHERE id=$1::text::uuid
+`
+
+func (q *Queries) AgentRunAccountPlan(ctx context.Context, db DBTX, accountID string) (string, error) {
+	row := db.QueryRow(ctx, agentRunAccountPlan, accountID)
+	var plan string
+	err := row.Scan(&plan)
+	return plan, err
+}
+
 const agentRunContextName = `-- name: AgentRunContextName :one
 SELECT c.name, coalesce(rc.requested_version, 0)::integer AS requested_version
  FROM agent_run_contexts rc JOIN agent_contexts c ON c.id=rc.context_id
@@ -3678,6 +3689,15 @@ func (q *Queries) DeleteAgentArtifact(ctx context.Context, db DBTX, arg DeleteAg
 	return result.RowsAffected(), nil
 }
 
+const deleteAgentRunWorkspace = `-- name: DeleteAgentRunWorkspace :exec
+DELETE FROM agent_run_workspaces WHERE run_id=$1::text::uuid
+`
+
+func (q *Queries) DeleteAgentRunWorkspace(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, deleteAgentRunWorkspace, runID)
+	return err
+}
+
 const deleteExpiredAgentGitHubSubscriptions = `-- name: DeleteExpiredAgentGitHubSubscriptions :execrows
 DELETE FROM agent_github_subscriptions WHERE id IN (
   SELECT id FROM agent_github_subscriptions WHERE expires_at < $1::timestamptz
@@ -4552,6 +4572,25 @@ func (q *Queries) ExpireAgentDeliveries(ctx context.Context, db DBTX) ([]ExpireA
 		return nil, err
 	}
 	return items, nil
+}
+
+const expireExtraAgentRunWorkspaces = `-- name: ExpireExtraAgentRunWorkspaces :exec
+UPDATE agent_run_workspaces w SET expires_at=now()
+ WHERE w.run_id IN (
+  SELECT k.run_id FROM agent_run_workspaces k
+   WHERE k.account_id=$1::text::uuid AND k.status='kept' AND k.expires_at > now()
+   ORDER BY k.created_at DESC, k.run_id DESC OFFSET $2::integer)
+`
+
+type ExpireExtraAgentRunWorkspacesParams struct {
+	AccountID string
+	Kept      int32
+}
+
+// Expires the account's oldest kept workspaces past what its plan holds.
+func (q *Queries) ExpireExtraAgentRunWorkspaces(ctx context.Context, db DBTX, arg ExpireExtraAgentRunWorkspacesParams) error {
+	_, err := db.Exec(ctx, expireExtraAgentRunWorkspaces, arg.AccountID, arg.Kept)
+	return err
 }
 
 const expireQueuedSandboxSessions = `-- name: ExpireQueuedSandboxSessions :execrows
@@ -5896,8 +5935,13 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
   r.prompt,r.inputs,r.state,r.ram_mb,r.timeout_sec,r.attempt,r.cancel_requested_at,r.outcome_code,r.outcome_message,
   r.queued_at,r.started_at,r.running_at,r.finished_at,r.updated_at,
   r.checkout_repository,r.checkout_commit,r.checkout_installation_id,
-  r.exit_code,r.github_repository,r.github_number,r.github_installation_id
+  r.exit_code,r.github_repository,r.github_number,r.github_installation_id,
+  coalesce(cont.from_run_id::text, '')::text AS continued_from,
+  w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
+  w.expires_at AS workspace_expires_at
  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+ LEFT JOIN agent_run_continuations cont ON cont.run_id=r.id
+ LEFT JOIN agent_run_workspaces w ON w.run_id=r.id AND w.status IN ('kept','not_kept')
  WHERE r.id=$1::text::uuid AND r.account_id=$2::text::uuid
 `
 
@@ -5935,6 +5979,12 @@ type GetAgentRunRow struct {
 	GithubRepository       pgtype.Text
 	GithubNumber           pgtype.Int8
 	GithubInstallationID   pgtype.Int8
+	ContinuedFrom          string
+	WorkspaceStatus        pgtype.Text
+	WorkspaceReason        pgtype.Text
+	WorkspaceBytes         pgtype.Int8
+	WorkspaceSession       pgtype.Bool
+	WorkspaceExpiresAt     pgtype.Timestamptz
 }
 
 func (q *Queries) GetAgentRun(ctx context.Context, db DBTX, arg GetAgentRunParams) (GetAgentRunRow, error) {
@@ -5969,6 +6019,12 @@ func (q *Queries) GetAgentRun(ctx context.Context, db DBTX, arg GetAgentRunParam
 		&i.GithubRepository,
 		&i.GithubNumber,
 		&i.GithubInstallationID,
+		&i.ContinuedFrom,
+		&i.WorkspaceStatus,
+		&i.WorkspaceReason,
+		&i.WorkspaceBytes,
+		&i.WorkspaceSession,
+		&i.WorkspaceExpiresAt,
 	)
 	return i, err
 }
@@ -6028,7 +6084,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.queued_at, v.pause_during_model_calls,
-  v.capability_policy, v.record_content
+  v.capability_policy, v.record_content, v.keep_workspace
  FROM agent_runs r JOIN accounts a ON a.id=r.account_id JOIN agents ag ON ag.id=r.agent_id
   JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
  WHERE r.id=$1::text::uuid
@@ -6061,6 +6117,7 @@ type GetAgentRunClaimRow struct {
 	PauseDuringModelCalls  bool
 	CapabilityPolicy       []byte
 	RecordContent          bool
+	KeepWorkspace          bool
 }
 
 func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (GetAgentRunClaimRow, error) {
@@ -6093,6 +6150,38 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 		&i.PauseDuringModelCalls,
 		&i.CapabilityPolicy,
 		&i.RecordContent,
+		&i.KeepWorkspace,
+	)
+	return i, err
+}
+
+const getAgentRunContinuation = `-- name: GetAgentRunContinuation :one
+SELECT c.from_run_id::text AS from_run_id, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.sha256, '')::text AS sha256,
+  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session
+ FROM agent_run_continuations c
+ LEFT JOIN agent_run_workspaces w ON w.run_id=c.from_run_id AND w.account_id=c.account_id AND w.status='kept'
+ WHERE c.run_id=$1::text::uuid
+`
+
+type GetAgentRunContinuationRow struct {
+	FromRunID  string
+	StorageKey string
+	Sha256     string
+	SizeBytes  int64
+	HasSession bool
+}
+
+// The run a claimed run continues and that run's workspace, whatever its
+// expiry: a workspace a queued run needs is not deleted.
+func (q *Queries) GetAgentRunContinuation(ctx context.Context, db DBTX, runID string) (GetAgentRunContinuationRow, error) {
+	row := db.QueryRow(ctx, getAgentRunContinuation, runID)
+	var i GetAgentRunContinuationRow
+	err := row.Scan(
+		&i.FromRunID,
+		&i.StorageKey,
+		&i.Sha256,
+		&i.SizeBytes,
+		&i.HasSession,
 	)
 	return i, err
 }
@@ -6314,7 +6403,7 @@ func (q *Queries) GetAgentRunUsage(ctx context.Context, db DBTX, arg GetAgentRun
 
 const getAgentVersion = `-- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace FROM agent_versions
  WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid AND version=$3::integer
 `
 
@@ -6340,6 +6429,7 @@ type GetAgentVersionRow struct {
 	PauseDuringModelCalls bool
 	CapabilityPolicy      []byte
 	RecordContent         bool
+	KeepWorkspace         bool
 }
 
 func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVersionParams) (GetAgentVersionRow, error) {
@@ -6361,6 +6451,67 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 		&i.PauseDuringModelCalls,
 		&i.CapabilityPolicy,
 		&i.RecordContent,
+		&i.KeepWorkspace,
+	)
+	return i, err
+}
+
+const getContinuableAgentRun = `-- name: GetContinuableAgentRun :one
+SELECT r.agent_version, r.state, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.inputs,
+  r.checkout_repository, r.checkout_commit, r.checkout_installation_id,
+  r.github_repository, r.github_number, r.github_installation_id,
+  (r.input_untrusted OR r.github_repository IS NOT NULL OR s.taint_source IS NOT NULL)::boolean AS tainted,
+  coalesce(w.status='kept' AND w.expires_at > now(), false)::boolean AS available,
+  coalesce(w.has_session, false)::boolean AS has_session
+ FROM agent_runs r
+ LEFT JOIN agent_run_capability_summaries s ON s.run_id=r.id
+ LEFT JOIN agent_run_workspaces w ON w.run_id=r.id
+ WHERE r.id=$1::text::uuid AND r.account_id=$2::text::uuid
+ AND r.agent_id=$3::text::uuid
+`
+
+type GetContinuableAgentRunParams struct {
+	RunID     string
+	AccountID string
+	AgentID   string
+}
+
+type GetContinuableAgentRunRow struct {
+	AgentVersion           int32
+	State                  string
+	TenantID               string
+	Inputs                 []byte
+	CheckoutRepository     pgtype.Text
+	CheckoutCommit         pgtype.Text
+	CheckoutInstallationID pgtype.Int8
+	GithubRepository       pgtype.Text
+	GithubNumber           pgtype.Int8
+	GithubInstallationID   pgtype.Int8
+	Tainted                bool
+	Available              bool
+	HasSession             bool
+}
+
+// What a follow-up run takes from the run it continues (ADR-20261223080000):
+// its version, tenant, inputs, checkout and delivery target, and whether it
+// ever read untrusted content, which its workspace may repeat.
+func (q *Queries) GetContinuableAgentRun(ctx context.Context, db DBTX, arg GetContinuableAgentRunParams) (GetContinuableAgentRunRow, error) {
+	row := db.QueryRow(ctx, getContinuableAgentRun, arg.RunID, arg.AccountID, arg.AgentID)
+	var i GetContinuableAgentRunRow
+	err := row.Scan(
+		&i.AgentVersion,
+		&i.State,
+		&i.TenantID,
+		&i.Inputs,
+		&i.CheckoutRepository,
+		&i.CheckoutCommit,
+		&i.CheckoutInstallationID,
+		&i.GithubRepository,
+		&i.GithubNumber,
+		&i.GithubInstallationID,
+		&i.Tainted,
+		&i.Available,
+		&i.HasSession,
 	)
 	return i, err
 }
@@ -8468,6 +8619,22 @@ func (q *Queries) InsertAgentRunContext(ctx context.Context, db DBTX, arg Insert
 	return result.RowsAffected(), nil
 }
 
+const insertAgentRunContinuation = `-- name: InsertAgentRunContinuation :exec
+INSERT INTO agent_run_continuations (run_id, account_id, from_run_id)
+VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid)
+`
+
+type InsertAgentRunContinuationParams struct {
+	RunID     string
+	AccountID string
+	FromRunID string
+}
+
+func (q *Queries) InsertAgentRunContinuation(ctx context.Context, db DBTX, arg InsertAgentRunContinuationParams) error {
+	_, err := db.Exec(ctx, insertAgentRunContinuation, arg.RunID, arg.AccountID, arg.FromRunID)
+	return err
+}
+
 const insertAgentRunFinishedDeliveries = `-- name: InsertAgentRunFinishedDeliveries :execrows
 INSERT INTO app_webhook_deliveries (webhook_id, app_id, account_id, event, payload, source_event_id)
 SELECT w.id, NULL, w.account_id, 'agent_run.finished', $1::jsonb, $2::text::uuid
@@ -8523,14 +8690,14 @@ func (q *Queries) InsertAgentRunOutputs(ctx context.Context, db DBTX, arg Insert
 
 const insertAgentVersion = `-- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace)
  VALUES ($1::text::uuid,$2::integer,$3::text::uuid,
   $4::text,$5::text,$6::text[],$7::jsonb,
   $8::text,$9::integer,$10::integer,
   $11::jsonb,$12::bigint,$13::jsonb,
-  $14::boolean,$15::jsonb,$16::boolean)
+  $14::boolean,$15::jsonb,$16::boolean,$17::boolean)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace
 `
 
 type InsertAgentVersionParams struct {
@@ -8550,6 +8717,7 @@ type InsertAgentVersionParams struct {
 	PauseDuringModelCalls bool
 	CapabilityPolicy      []byte
 	RecordContent         bool
+	KeepWorkspace         bool
 }
 
 type InsertAgentVersionRow struct {
@@ -8568,6 +8736,7 @@ type InsertAgentVersionRow struct {
 	PauseDuringModelCalls bool
 	CapabilityPolicy      []byte
 	RecordContent         bool
+	KeepWorkspace         bool
 }
 
 func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAgentVersionParams) (InsertAgentVersionRow, error) {
@@ -8588,6 +8757,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		arg.PauseDuringModelCalls,
 		arg.CapabilityPolicy,
 		arg.RecordContent,
+		arg.KeepWorkspace,
 	)
 	var i InsertAgentVersionRow
 	err := row.Scan(
@@ -8606,6 +8776,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		&i.PauseDuringModelCalls,
 		&i.CapabilityPolicy,
 		&i.RecordContent,
+		&i.KeepWorkspace,
 	)
 	return i, err
 }
@@ -9898,6 +10069,34 @@ func (q *Queries) InsertSandboxToolVersion(ctx context.Context, db DBTX, arg Ins
 	return id, err
 }
 
+const keepAgentRunWorkspace = `-- name: KeepAgentRunWorkspace :execrows
+UPDATE agent_run_workspaces SET status='kept', sha256=$1::text, size_bytes=$2::bigint,
+  has_session=$3::boolean
+ WHERE run_id=$4::text::uuid AND account_id=$5::text::uuid AND status='saving'
+`
+
+type KeepAgentRunWorkspaceParams struct {
+	Sha256     string
+	SizeBytes  int64
+	HasSession bool
+	RunID      string
+	AccountID  string
+}
+
+func (q *Queries) KeepAgentRunWorkspace(ctx context.Context, db DBTX, arg KeepAgentRunWorkspaceParams) (int64, error) {
+	result, err := db.Exec(ctx, keepAgentRunWorkspace,
+		arg.Sha256,
+		arg.SizeBytes,
+		arg.HasSession,
+		arg.RunID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const lastSandboxStorageSweep = `-- name: LastSandboxStorageSweep :one
 SELECT max(hour)::timestamptz AS hour FROM sandbox_storage_sweeps
 `
@@ -10409,8 +10608,13 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
   r.prompt,r.inputs,r.state,r.ram_mb,r.timeout_sec,r.attempt,r.cancel_requested_at,r.outcome_code,r.outcome_message,
   r.queued_at,r.started_at,r.running_at,r.finished_at,r.updated_at,
   r.checkout_repository,r.checkout_commit,r.checkout_installation_id,
-  r.exit_code,r.github_repository,r.github_number,r.github_installation_id
+  r.exit_code,r.github_repository,r.github_number,r.github_installation_id,
+  coalesce(cont.from_run_id::text, '')::text AS continued_from,
+  w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
+  w.expires_at AS workspace_expires_at
  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+ LEFT JOIN agent_run_continuations cont ON cont.run_id=r.id
+ LEFT JOIN agent_run_workspaces w ON w.run_id=r.id AND w.status IN ('kept','not_kept')
  WHERE r.account_id=$1::text::uuid
  AND ($2::text::uuid IS NULL OR r.agent_id=$2::text::uuid)
  AND ($3::text IS NULL OR r.state=$3::text)
@@ -10467,6 +10671,12 @@ type ListAgentRunsRow struct {
 	GithubRepository       pgtype.Text
 	GithubNumber           pgtype.Int8
 	GithubInstallationID   pgtype.Int8
+	ContinuedFrom          string
+	WorkspaceStatus        pgtype.Text
+	WorkspaceReason        pgtype.Text
+	WorkspaceBytes         pgtype.Int8
+	WorkspaceSession       pgtype.Bool
+	WorkspaceExpiresAt     pgtype.Timestamptz
 }
 
 // Newest first, keyset-paged on (queued_at, id).
@@ -10517,6 +10727,12 @@ func (q *Queries) ListAgentRuns(ctx context.Context, db DBTX, arg ListAgentRunsP
 			&i.GithubRepository,
 			&i.GithubNumber,
 			&i.GithubInstallationID,
+			&i.ContinuedFrom,
+			&i.WorkspaceStatus,
+			&i.WorkspaceReason,
+			&i.WorkspaceBytes,
+			&i.WorkspaceSession,
+			&i.WorkspaceExpiresAt,
 		); err != nil {
 			return nil, err
 		}
@@ -10773,6 +10989,41 @@ func (q *Queries) ListEndedSandboxVolumes(ctx context.Context, db DBTX, maxRows 
 			&i.NodeID,
 			&i.Held,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listExpiredAgentRunWorkspaces = `-- name: ListExpiredAgentRunWorkspaces :many
+SELECT w.run_id::text AS run_id, coalesce(w.storage_key, '')::text AS storage_key FROM agent_run_workspaces w
+ WHERE w.expires_at < now() - interval '5 minutes'
+ AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
+   WHERE c.from_run_id=w.run_id AND r.state IN ('queued','starting','running'))
+ ORDER BY w.expires_at LIMIT $1::integer
+`
+
+type ListExpiredAgentRunWorkspacesRow struct {
+	RunID      string
+	StorageKey string
+}
+
+// Expired workspaces no unfinished run continues. The five minutes cover an
+// admission that read the workspace just before it expired.
+func (q *Queries) ListExpiredAgentRunWorkspaces(ctx context.Context, db DBTX, maxRows int32) ([]ListExpiredAgentRunWorkspacesRow, error) {
+	rows, err := db.Query(ctx, listExpiredAgentRunWorkspaces, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListExpiredAgentRunWorkspacesRow{}
+	for rows.Next() {
+		var i ListExpiredAgentRunWorkspacesRow
+		if err := rows.Scan(&i.RunID, &i.StorageKey); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -16322,6 +16573,32 @@ func (q *Queries) RecordSandboxVolumeBackup(ctx context.Context, db DBTX, arg Re
 	return recorded, err
 }
 
+const refuseAgentRunWorkspace = `-- name: RefuseAgentRunWorkspace :exec
+INSERT INTO agent_run_workspaces (run_id, account_id, status, reason, expires_at)
+VALUES ($1::text::uuid, $2::text::uuid, 'not_kept', $3::text,
+  now() + make_interval(days=>$4::integer))
+ON CONFLICT (run_id) DO UPDATE SET status='not_kept', reason=excluded.reason WHERE agent_run_workspaces.status='saving'
+`
+
+type RefuseAgentRunWorkspaceParams struct {
+	RunID         string
+	AccountID     string
+	Reason        string
+	RetentionDays int32
+}
+
+// Records why a run left no workspace. A reserved object keeps its key, so
+// pruning still deletes it.
+func (q *Queries) RefuseAgentRunWorkspace(ctx context.Context, db DBTX, arg RefuseAgentRunWorkspaceParams) error {
+	_, err := db.Exec(ctx, refuseAgentRunWorkspace,
+		arg.RunID,
+		arg.AccountID,
+		arg.Reason,
+		arg.RetentionDays,
+	)
+	return err
+}
+
 const registerAgentLock = `-- name: RegisterAgentLock :exec
 UPDATE agent_resource_locks SET registered=true WHERE id=$1 AND NOT registered
 `
@@ -17179,6 +17456,39 @@ type RequeueSandboxSessionParams struct {
 // Only a starting session, which has no VM, goes back to the queue.
 func (q *Queries) RequeueSandboxSession(ctx context.Context, db DBTX, arg RequeueSandboxSessionParams) (int64, error) {
 	result, err := db.Exec(ctx, requeueSandboxSession, arg.SessionID, arg.LeaseToken)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const reserveAgentRunWorkspace = `-- name: ReserveAgentRunWorkspace :execrows
+INSERT INTO agent_run_workspaces (run_id, account_id, status, storage_key, expires_at)
+SELECT r.id, r.account_id, 'saving', $1::text, now() + make_interval(days=>$2::integer)
+  FROM agent_runs r
+ WHERE r.id=$3::text::uuid AND r.account_id=$4::text::uuid
+ AND r.lease_token=$5::text AND r.state='running'
+ON CONFLICT (run_id) DO NOTHING
+`
+
+type ReserveAgentRunWorkspaceParams struct {
+	StorageKey    string
+	RetentionDays int32
+	RunID         string
+	AccountID     string
+	LeaseToken    string
+}
+
+// Names a workspace's object before it is written, so an upload cut short
+// is still found and deleted. Fenced by the run's lease.
+func (q *Queries) ReserveAgentRunWorkspace(ctx context.Context, db DBTX, arg ReserveAgentRunWorkspaceParams) (int64, error) {
+	result, err := db.Exec(ctx, reserveAgentRunWorkspace,
+		arg.StorageKey,
+		arg.RetentionDays,
+		arg.RunID,
+		arg.AccountID,
+		arg.LeaseToken,
+	)
 	if err != nil {
 		return 0, err
 	}

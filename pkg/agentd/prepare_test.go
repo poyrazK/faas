@@ -269,3 +269,46 @@ func TestPrepareRoutesCodexThroughTheRelay(t *testing.T) {
 		t.Errorf("the preset's command was modified: %q", preset.Run)
 	}
 }
+
+// adr: 20261223080000 — a follow-up resumes the harness's own session with
+// the new prompt alone, wired like a first run; without a session it is a
+// fresh conversation on the same files.
+func TestPrepareContinuesASession(t *testing.T) {
+	prompt := "now fix the tests"
+	policy := &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityWebFetch, Mode: api.AgentCapabilityAllow}}}
+	for _, preset := range agentpresets.All() {
+		claim := agentstore.Claim{RunID: "run-2", AccountID: "acct", Plan: "pro", TimeoutSec: 120, Template: "You triage. {{prompt}}", Prompt: &prompt,
+			Harness: agentstore.Harness{Preset: preset.Name, Models: preset.Models}, Continue: &agentstore.Continuation{FromRunID: "run-1", Session: true},
+			Integrations: map[string]string{api.AgentModelOpenAI: "integration"}, CapabilityPolicy: policy}
+		_, req, err := prepare(claim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := strings.Join(req.Command, " ")
+		if !slices.Contains(req.Command, prompt) || strings.Contains(cmd, "You triage") || req.Env["GREGALE_CONTINUED_FROM"] != "run-1" {
+			t.Errorf("%s: %q %v", preset.Name, cmd, req.Env)
+		}
+		switch preset.Name {
+		case "codex":
+			if !strings.HasSuffix(cmd, "resume --last "+prompt) || !strings.Contains(cmd, "mcp_servers.gregale.url") || !strings.Contains(cmd, `model_provider="gregale"`) {
+				t.Errorf("codex: %q", cmd)
+			}
+		case "claude-code":
+			if !strings.HasPrefix(cmd, "claude --continue -p "+prompt) || !strings.Contains(cmd, "--mcp-config") {
+				t.Errorf("claude-code: %q", cmd)
+			}
+		case "opencode":
+			if cmd != "opencode run --continue "+prompt {
+				t.Errorf("opencode: %q", cmd)
+			}
+		}
+		claim.Continue.Session = false
+		if _, req, err := prepare(claim); err != nil || !slices.Contains(req.Command, "You triage. "+prompt) || slices.Contains(req.Command, "--continue") || slices.Contains(req.Command, "resume") {
+			t.Errorf("%s without a session: %q %v", preset.Name, req.Command, err)
+		}
+		claim.Continue.Session, claim.Harness.Run = true, []string{preset.Run[0], "mine", "{prompt}"}
+		if _, req, err := prepare(claim); err != nil || !slices.Equal(req.Command, []string{preset.Run[0], "mine", "You triage. " + prompt}) {
+			t.Errorf("%s with the seller's command: %q %v", preset.Name, req.Command, err)
+		}
+	}
+}

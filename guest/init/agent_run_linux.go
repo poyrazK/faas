@@ -87,6 +87,13 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: code}, nil
 			}
 		}
+		dirs := agentrunproto.WorkspaceDirs{Work: agentWorkDir, Repo: filepath.Join(agentInputDir, agentrunproto.CheckoutDir), Home: home}
+		if req.Restore != nil {
+			if err := restoreAgentWorkspace(*req.Restore, dirs); err != nil {
+				log.Error("agent run: restore workspace", "err", err)
+				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureWorkspace}, nil
+			}
+		}
 		env := agentRunEnv(home, req.Env)
 		argv := append([]string(nil), req.Command...)
 		argv[0] = resolveWorkloadCommandPath("/", argv[0], env)
@@ -114,6 +121,9 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		status, failure := agentRunStatus(payload, readOOMKills() > oomBefore)
 		result := agentrunproto.Result{Status: status, ExitCode: payload.ExitCode, Signal: payload.Signal, FailureCode: failure,
 			StartedAtUnixNano: started.UnixNano(), FinishedAtUnixNano: payload.FinishedAtUnixNano}
+		if req.KeepWorkspace != nil && failure != agentrunproto.FailureInfra {
+			result.SaveWorkspace = saveAgentWorkspace(log, *req.KeepWorkspace, dirs)
+		}
 		if status != agentrunproto.StatusSucceeded {
 			return result, nil
 		}
@@ -201,18 +211,11 @@ const agentReadyStage = "agent-ready"
 // unpacks it at /input/repo, owned by the harness's user so it can edit the
 // tree. It returns the failure code to report on error.
 func stageAgentCheckout(c agentrunproto.Checkout) (string, error) {
-	//nolint:forbidigo // guest-init reads its own input drive.
-	drive, err := os.Open(blkDriveDevice(agentInputDrive, bootRootOnPmem()))
+	drive, err := openAgentInputDrive()
 	if err != nil {
-		return agentrunproto.FailureCheckout, fmt.Errorf("open input drive: %w", err)
+		return agentrunproto.FailureCheckout, err
 	}
 	defer func() { _ = drive.Close() }()
-	// A restored guest's page cache still holds the drive's sectors from
-	// the capture boot's partition scan; drop them so the read reaches this
-	// run's image.
-	if err := unix.IoctlSetInt(int(drive.Fd()), unix.BLKFLSBUF, 0); err != nil {
-		return agentrunproto.FailureCheckout, fmt.Errorf("flush input drive cache: %w", err)
-	}
 	archive, err := agentrunproto.OpenInputArchive(drive, c)
 	if err != nil {
 		return agentrunproto.FailureCheckout, err
@@ -234,6 +237,53 @@ func stageAgentCheckout(c agentrunproto.Checkout) (string, error) {
 		return agentrunproto.FailureCheckout, fmt.Errorf("chown checkout: %w", err)
 	}
 	return "", nil
+}
+
+// openAgentInputDrive opens the run's input drive.
+func openAgentInputDrive() (*os.File, error) {
+	//nolint:forbidigo // guest-init reads its own input drive.
+	drive, err := os.Open(blkDriveDevice(agentInputDrive, bootRootOnPmem()))
+	if err != nil {
+		return nil, fmt.Errorf("open input drive: %w", err)
+	}
+	// A restored guest's page cache still holds the drive's sectors from
+	// the capture boot's partition scan; drop them so the read reaches this
+	// run's image.
+	if err := unix.IoctlSetInt(int(drive.Fd()), unix.BLKFLSBUF, 0); err != nil {
+		_ = drive.Close()
+		return nil, fmt.Errorf("flush input drive cache: %w", err)
+	}
+	return drive, nil
+}
+
+// restoreAgentWorkspace verifies the input drive against the request and
+// puts the workspace the run continues from back where it was
+// (ADR-20261223080000).
+func restoreAgentWorkspace(c agentrunproto.Checkout, dirs agentrunproto.WorkspaceDirs) error {
+	drive, err := openAgentInputDrive()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = drive.Close() }()
+	archive, err := agentrunproto.OpenInputArchive(drive, c)
+	if err != nil {
+		return err
+	}
+	return agentrunproto.ExtractWorkspace(archive, dirs, agentUID, c)
+}
+
+// saveAgentWorkspace archives what a follow-up run continues from, after
+// the harness has exited, however the run ended. result.json stays out: the
+// follow-up writes its own, or has none.
+func saveAgentWorkspace(log *slog.Logger, k agentrunproto.KeepWorkspace, dirs agentrunproto.WorkspaceDirs) func(io.Writer) (bool, error) {
+	return func(w io.Writer) (bool, error) {
+		deadline := time.Now().Add(api.AgentRunWorkspaceSaveSec * time.Second)
+		session, err := agentrunproto.WriteWorkspace(w, dirs, k, agentWorkspaceSkip, deadline)
+		if err != nil {
+			log.Warn("agent run: workspace not kept", "err", err)
+		}
+		return session, err
+	}
 }
 
 // readOOMKills is the guest kernel's oom_kill counter (Linux 4.13+); zero

@@ -24,6 +24,7 @@ type agentRunVmmd struct {
 	start  *vmmdpb.RunAgentStart
 	result agentrunproto.Result
 	output string
+	saved  []string // workspace chunks
 	usage  *vmmdpb.AgentRunUsage
 }
 
@@ -35,6 +36,10 @@ func (v *agentRunVmmd) RunAgent(stream vmmdpb.Vmmd_RunAgentServer) error {
 	v.start = first.GetStart()
 	_ = stream.Send(&vmmdpb.RunAgentEvent{Frame: &vmmdpb.RunAgentEvent_Booted{Booted: &vmmdpb.RunAgentBooted{Method: vmmdpb.WakeMethod_WAKE_COLD_BOOT, BootMs: 900}}})
 	_ = stream.Send(&vmmdpb.RunAgentEvent{Frame: &vmmdpb.RunAgentEvent_Output{Output: &vmmdpb.ExecuteExecutionOutputChunk{Stream: "stdout", Chunk: []byte(v.output)}}})
+	for _, chunk := range v.saved {
+		_ = stream.Send(&vmmdpb.RunAgentEvent{Frame: &vmmdpb.RunAgentEvent_Output{Output: &vmmdpb.ExecuteExecutionOutputChunk{
+			Stream: agentrunproto.StreamWorkspace, Chunk: []byte(chunk)}}})
+	}
 	result := v.result
 	if result.Status == agentrunproto.StatusCancelled {
 		if frame, err := stream.Recv(); err != nil || frame.GetCancel() == nil {
@@ -149,5 +154,34 @@ func TestVMMClientCapturesAndRestoresSnapshots(t *testing.T) {
 	}
 	if got := fake.start.GetSnapshot(); got.GetVmstateStorageKey() != snap.VMStateStorageKey || got.GetFcVersion() != "1.7.0" {
 		t.Fatalf("snapshot frame %+v", got)
+	}
+}
+
+// adr: 20261223080000 — a workspace passes through schedd apart from the
+// run's output, and only when the run asked for one, within its limit.
+func TestVMMClientRunAgentRelaysTheWorkspace(t *testing.T) {
+	run := func(keep *agentrunproto.KeepWorkspace) (string, agentrunproto.Result, error) {
+		fake := &agentRunVmmd{output: "log", saved: []string{"arch", "ive"}, result: agentrunproto.Result{Status: agentrunproto.StatusFailed}}
+		req := agentRunRequest()
+		req.KeepWorkspace = keep
+		var got string
+		result, err := agentRunClient(t, fake).RunAgent(context.Background(), sched.AgentRunSpec{Plan: api.PlanPro}, req, sched.AgentRunHooks{
+			Output: func(_ context.Context, stream string, chunk []byte) error {
+				if stream == agentrunproto.StreamWorkspace {
+					got += string(chunk)
+				}
+				return nil
+			}}, nil)
+		return got, result, err
+	}
+	limits := agentrunproto.KeepWorkspace{MaxBytes: 7, MaxExtractedBytes: 1, MaxEntries: 1}
+	if got, result, err := run(&limits); err != nil || got != "archive" || string(result.Stdout) != "log" {
+		t.Fatalf("relayed %q, log %q, %v", got, result.Stdout, err)
+	}
+	limits.MaxBytes = 6
+	for name, keep := range map[string]*agentrunproto.KeepWorkspace{"past the limit": &limits, "unasked": nil} {
+		if _, _, err := run(keep); !errors.Is(err, agentrunproto.ErrOutputLimitExceeded) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

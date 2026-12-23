@@ -166,6 +166,9 @@ type VersionSpec struct {
 	// RecordContent keeps what the version's runs read and wrote, redacted
 	// (ADR-20261222121500 amendment 1).
 	RecordContent bool
+	// KeepWorkspace has each finished run leave its workspace for a
+	// follow-up run (ADR-20261223080000).
+	KeepWorkspace bool
 }
 
 // Agent is an agent definition.
@@ -187,17 +190,21 @@ type Version struct {
 
 // Run is one agent run.
 type Run struct {
-	ID                string
-	AgentID           string
-	AgentName         string
-	AgentVersion      int
-	TenantID          string
-	Trigger           string
-	DedupeKey         string
-	Prompt            *string
-	Inputs            json.RawMessage
-	Checkout          *Checkout
-	Context           *RunContext
+	ID           string
+	AgentID      string
+	AgentName    string
+	AgentVersion int
+	TenantID     string
+	Trigger      string
+	DedupeKey    string
+	Prompt       *string
+	Inputs       json.RawMessage
+	Checkout     *Checkout
+	Context      *RunContext
+	// ContinuedFrom is the run this one continues, and Workspace what this
+	// one left for the next (ADR-20261223080000).
+	ContinuedFrom     string
+	Workspace         *Workspace
 	GitHub            *GitHubTarget
 	State             string
 	RAMMB             int
@@ -252,6 +259,10 @@ type Admission struct {
 	// Context is the agent context whose drives the run's VM gets.
 	Context *RunContext
 	GitHub  *GitHubTarget
+	// ContinueFrom is the finished run whose workspace the run starts from
+	// (ADR-20261223080000). Its version, tenant, checkout and delivery
+	// target come from that run, and its inputs too unless Inputs is set.
+	ContinueFrom string
 	// InputUntrusted starts the run tainted (ADR-20261027090016 amendment 5).
 	InputUntrusted bool
 	// Workflow links a run an automation's agent step admitted to its step.
@@ -422,7 +433,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		HarnessRun: run, HarnessModels: models, PromptTemplate: spec.PromptTemplate,
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
-		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent,
+		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -566,6 +577,13 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 		if err != nil {
 			return err
 		}
+		var from continued
+		if a.ContinueFrom != "" {
+			if from, err = s.continued(ctx, tx, a.AccountID, agent.ID, a.ContinueFrom); err != nil {
+				return err
+			}
+			a.TenantID = from.tenantID
+		}
 		if a.DedupeKey != "" {
 			found, err := s.q.FindDedupedRun(ctx, tx, sqlc.FindDedupedRunParams{AgentID: agent.ID, TenantID: optText(a.TenantID), DedupeKey: a.DedupeKey})
 			if err == nil {
@@ -574,6 +592,11 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 			}
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("find deduped run: %w", err)
+			}
+		}
+		if a.ContinueFrom != "" {
+			if err := from.apply(&a); err != nil {
+				return err
 			}
 		}
 		number := a.Version
@@ -601,6 +624,9 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 			return err
 		}
 		if err := s.linkContext(ctx, tx, a, id); err != nil {
+			return err
+		}
+		if err := s.linkContinuation(ctx, tx, a, id); err != nil {
 			return err
 		}
 		return s.linkCallback(ctx, tx, a, id)
@@ -923,7 +949,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil
@@ -959,6 +985,7 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 		prompt := row.Prompt.String
 		run.Prompt = &prompt
 	}
+	run.ContinuedFrom, run.Workspace = row.ContinuedFrom, workspaceFrom(row)
 	run.Checkout = checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID)
 	if row.GithubRepository.Valid {
 		run.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,

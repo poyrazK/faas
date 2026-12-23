@@ -25838,6 +25838,7 @@
       "harness_models",
       "harness_preset",
       "harness_run",
+      "keep_workspace",
       "model_integrations",
       "pause_during_model_calls",
       "prompt_template",
@@ -26714,6 +26715,32 @@
       "run_id",
       "seq",
       "type"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_workspaces",
+    "columns": [
+      "account_id",
+      "created_at",
+      "expires_at",
+      "has_session",
+      "reason",
+      "run_id",
+      "sha256",
+      "size_bytes",
+      "status",
+      "storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_continuations",
+    "columns": [
+      "account_id",
+      "created_at",
+      "from_run_id",
+      "run_id"
     ],
     "kind": "operational"
   },

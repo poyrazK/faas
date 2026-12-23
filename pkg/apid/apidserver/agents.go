@@ -154,6 +154,9 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	// ADR-20261027090019 amendment 5: runs name contexts once every agent
 	// node attaches their drives.
 	h.RunContextsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunContexts, acct) }
+	// ADR-20261223080000: versions keep workspaces, and runs continue them,
+	// once every agent node saves and restores them.
+	h.RunWorkspacesEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunWorkspaces, acct) }
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
 		if errors.Is(err, state.ErrNotFound) {

@@ -1,0 +1,205 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+)
+
+// A version with keep_workspace has each finished run leave its workspace,
+// and a follow-up run may continue it for
+// api.AgentRunWorkspaceRetentionDays (ADR-20261223080000).
+
+var (
+	// ErrNotFinished means a run cannot be continued before it has ended.
+	ErrNotFinished = errors.New("agents: run has not finished")
+	// ErrWorkspaceUnavailable means the run left no workspace, or it expired.
+	ErrWorkspaceUnavailable = errors.New("agents: the run has no workspace to continue from")
+)
+
+// Workspace is what a finished run left for a follow-up run, or why it left
+// nothing.
+type Workspace struct {
+	Kept      bool
+	Reason    string // why it was not kept
+	Bytes     int64
+	Session   bool // the harness's session came with it
+	ExpiresAt time.Time
+}
+
+// Continuation is the workspace a claimed run starts from. Key is empty when
+// the workspace is gone.
+type Continuation struct {
+	FromRunID string
+	Key       string
+	SHA256    string
+	Bytes     int64
+	Session   bool
+}
+
+// SavedWorkspace is what FinishRun records about a run's workspace: the
+// digest and size of the object ReserveWorkspace named, or a Reason.
+type SavedWorkspace struct {
+	SHA256  string
+	Bytes   int64
+	Session bool
+	Reason  string
+}
+
+// continued is what a follow-up run takes over from the run it continues.
+type continued struct {
+	version   int
+	tenantID  string
+	inputs    json.RawMessage
+	checkout  *Checkout
+	github    *GitHubTarget
+	tainted   bool
+	terminal  bool
+	available bool
+}
+
+func (s *Store) continued(ctx context.Context, tx pgx.Tx, accountID, agentID, runID string) (continued, error) {
+	if !isUUID(runID) {
+		return continued{}, ErrNotFound
+	}
+	row, err := s.q.GetContinuableAgentRun(ctx, tx, sqlc.GetContinuableAgentRunParams{RunID: runID, AccountID: accountID, AgentID: agentID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return continued{}, ErrNotFound
+	}
+	if err != nil {
+		return continued{}, fmt.Errorf("read the run to continue: %w", err)
+	}
+	c := continued{version: int(row.AgentVersion), tenantID: row.TenantID, inputs: row.Inputs, tainted: row.Tainted,
+		checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
+		terminal: terminalState(row.State), available: row.Available}
+	if row.GithubRepository.Valid {
+		c.github = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,
+			InstallationID: row.GithubInstallationID.Int64}
+	}
+	return c, nil
+}
+
+// apply makes a the follow-up of c. A run that read untrusted content may
+// have written it into its workspace, so its follow-up starts tainted.
+func (c continued) apply(a *Admission) error {
+	if !c.terminal {
+		return ErrNotFinished
+	}
+	if !c.available {
+		return ErrWorkspaceUnavailable
+	}
+	a.Version, a.Checkout, a.GitHub = c.version, c.checkout, c.github
+	a.InputUntrusted = a.InputUntrusted || c.tainted
+	if len(a.Inputs) == 0 {
+		a.Inputs = c.inputs
+	}
+	return nil
+}
+
+func (s *Store) linkContinuation(ctx context.Context, tx pgx.Tx, a Admission, runID string) error {
+	if a.ContinueFrom == "" {
+		return nil
+	}
+	if err := s.q.InsertAgentRunContinuation(ctx, tx, sqlc.InsertAgentRunContinuationParams{RunID: runID, AccountID: a.AccountID,
+		FromRunID: a.ContinueFrom}); err != nil {
+		return fmt.Errorf("link the continued run: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) continuation(ctx context.Context, tx pgx.Tx, runID string) (*Continuation, error) {
+	row, err := s.q.GetAgentRunContinuation(ctx, tx, runID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the continued run: %w", err)
+	}
+	return &Continuation{FromRunID: row.FromRunID, Key: row.StorageKey, SHA256: row.Sha256, Bytes: row.SizeBytes, Session: row.HasSession}, nil
+}
+
+// ReserveWorkspace records the object a run's workspace is about to be
+// written to. It returns ErrLeaseLost once token no longer holds the run.
+func (s *Store) ReserveWorkspace(ctx context.Context, accountID, runID, token, key string) error {
+	n, err := s.q.ReserveAgentRunWorkspace(ctx, s.pool, sqlc.ReserveAgentRunWorkspaceParams{RunID: runID, AccountID: accountID,
+		LeaseToken: token, StorageKey: key, RetentionDays: api.AgentRunWorkspaceRetentionDays})
+	return fenced(n, err, "reserve run workspace")
+}
+
+// recordWorkspace writes a finishing run's workspace in the finishing
+// transaction, and expires the account's oldest past its plan's count.
+func (s *Store) recordWorkspace(ctx context.Context, tx pgx.Tx, accountID, runID string, w *SavedWorkspace) error {
+	if w == nil {
+		return nil
+	}
+	if w.Reason != "" {
+		if err := s.q.RefuseAgentRunWorkspace(ctx, tx, sqlc.RefuseAgentRunWorkspaceParams{RunID: runID, AccountID: accountID, Reason: w.Reason,
+			RetentionDays: api.AgentRunWorkspaceRetentionDays}); err != nil {
+			return fmt.Errorf("record refused workspace: %w", err)
+		}
+		return nil
+	}
+	n, err := s.q.KeepAgentRunWorkspace(ctx, tx, sqlc.KeepAgentRunWorkspaceParams{RunID: runID, AccountID: accountID, Sha256: w.SHA256,
+		SizeBytes: w.Bytes, HasSession: w.Session})
+	if err != nil {
+		return fmt.Errorf("keep run workspace: %w", err)
+	}
+	if n != 1 {
+		return errors.New("keep run workspace: it was not reserved")
+	}
+	plan, err := s.q.AgentRunAccountPlan(ctx, tx, accountID)
+	if err != nil {
+		return fmt.Errorf("read plan: %w", err)
+	}
+	kept := 0
+	if p := api.Plan(plan); p.Valid() {
+		kept = api.AgentRunWorkspacesKept[p.PlanIndex()]
+	}
+	if err := s.q.ExpireExtraAgentRunWorkspaces(ctx, tx, sqlc.ExpireExtraAgentRunWorkspacesParams{AccountID: accountID, Kept: int32(kept)}); err != nil {
+		return fmt.Errorf("expire older workspaces: %w", err)
+	}
+	return nil
+}
+
+// ExpiredWorkspace is a workspace to delete; Key is empty when it has no
+// object.
+type ExpiredWorkspace struct {
+	RunID, Key string
+}
+
+// ExpiredWorkspaces lists up to api.AgentRunWorkspacePruneBatch expired
+// workspaces that no unfinished run continues.
+func (s *Store) ExpiredWorkspaces(ctx context.Context) ([]ExpiredWorkspace, error) {
+	rows, err := s.q.ListExpiredAgentRunWorkspaces(ctx, s.pool, api.AgentRunWorkspacePruneBatch)
+	if err != nil {
+		return nil, fmt.Errorf("list expired workspaces: %w", err)
+	}
+	out := make([]ExpiredWorkspace, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, ExpiredWorkspace{RunID: r.RunID, Key: r.StorageKey})
+	}
+	return out, nil
+}
+
+// DeleteWorkspace forgets a workspace whose object is gone.
+func (s *Store) DeleteWorkspace(ctx context.Context, runID string) error {
+	if err := s.q.DeleteAgentRunWorkspace(ctx, s.pool, runID); err != nil {
+		return fmt.Errorf("delete run workspace: %w", err)
+	}
+	return nil
+}
+
+func workspaceFrom(row sqlc.GetAgentRunRow) *Workspace {
+	if !row.WorkspaceStatus.Valid {
+		return nil
+	}
+	return &Workspace{Kept: row.WorkspaceStatus.String == "kept", Reason: row.WorkspaceReason.String, Bytes: row.WorkspaceBytes.Int64,
+		Session: row.WorkspaceSession.Bool, ExpiresAt: row.WorkspaceExpiresAt.Time}
+}

@@ -139,12 +139,10 @@ func agentRunStartFromProto(start *vmmdpb.RunAgentStart) (fcvm.AgentRunWakeReque
 		wake.Snapshot = &fcvm.Snapshot{StorageKey: snap.GetStorageKey(), VMStateStorageKey: snap.GetVmstateStorageKey(),
 			FCVersion: snap.GetFcVersion(), MemBytes: snap.GetMemBytes(), Networkless: true}
 	}
-	if key := start.GetInputKey(); key != "" || run.Checkout != nil {
-		if !agentrunproto.ValidInputKey(key, wake.AccountID) || run.Checkout == nil {
-			return fcvm.AgentRunWakeRequest{}, agentrunproto.Request{}, invalid("a checkout and its input drive key go together")
-		}
-		wake.InputKey = key
+	if !run.ValidInputKey(start.GetInputKey(), wake.AccountID) {
+		return fcvm.AgentRunWakeRequest{}, agentrunproto.Request{}, invalid("a checkout or workspace and its input drive key go together")
 	}
+	wake.InputKey = start.GetInputKey()
 	if src, deps, pkg := start.GetContextSrcKey(), start.GetContextDepsKey(), start.GetContextPkgKey(); src != "" || deps != "" || pkg != "" || run.Context != nil {
 		if run.Context == nil || !agentrunproto.ValidContextImageKey(src, wake.AccountID, agentrunproto.ContextImageSource) ||
 			run.Context.Deps != (deps != "") || run.Context.Packages != (pkg != "") ||
