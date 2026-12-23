@@ -53,9 +53,15 @@ func TestProjectEnvironmentCloneDeploymentPreparationActivatesDarkWithoutPrime(t
 	}
 	notifier := &capturingNotifier{}
 	srv.notif = notifier
+	cards := &cardCopyStore{Store: store, copied: map[string]string{}}
+	srv.store = cards
 	updated, ready, err := srv.prepareProjectEnvironmentCloneDeployments(ctx, op)
+	srv.store = store
 	if err != nil || !ready || updated[1].TargetID == "" || updated[1].Status != "ready" {
 		t.Fatalf("prepare = %+v, %v, %v", updated, ready, err)
+	}
+	if cards.copied[updated[1].TargetID] != source.ID {
+		t.Fatalf("agent card copies = %v, want %s from %s", cards.copied, updated[1].TargetID, source.ID)
 	}
 	if len(notifier.emitted) != 0 {
 		t.Fatalf("clone deployment was handed to a prime: %+v", notifier.emitted)

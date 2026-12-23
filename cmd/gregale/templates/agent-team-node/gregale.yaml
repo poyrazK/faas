@@ -1,0 +1,85 @@
+function:
+  runtime: node22
+  handler: handler.handler
+
+# Other agents find this app by its card (gregale_find_agent) and hand it
+# work for the skill below. Remove the card from an app that should only
+# lead. Every agent in the account can read it: keep secrets out.
+agent:
+  card:
+    name: Report reviewer
+    description: Reviews the findings of a report before it is delivered.
+    accepts: [handoffs]
+    skills:
+      - id: review
+        description: Review a list of findings and approve or reject them.
+        tags: [review]
+        input_schema:
+          type: object
+          required: [title, findings]
+          properties:
+            title: {type: string}
+            findings: {type: array, items: {type: object}}
+        output:
+          result_schema:
+            type: object
+            required: [approved, notes]
+            properties:
+              approved: {type: boolean}
+              notes: {type: string}
+
+# Two inboxes. `handoffs` takes your backend's messages and other agents'
+# offers. `worker-jobs` starts one fresh thread per queued job; its slug must
+# begin with `worker-`. Both refuse client connections.
+realtime:
+  endpoints:
+    - slug: handoffs
+      auth: none
+      consumer_groups:
+        - channel: agent-inbox
+          name: slices
+          lease_seconds: 120
+          # Keep equal to AGENT_MAX_ATTEMPTS (default 5), see agent.js.
+          max_attempts: 5
+          ordering_metadata_key: thread_id
+          deduplication_metadata_key: message_id
+          dead_letter_policy: block
+    - slug: worker-jobs
+      auth: none
+      consumer_groups:
+        - channel: agent-inbox
+          name: slices
+          lease_seconds: 120
+          max_attempts: 5
+          ordering_metadata_key: thread_id
+          deduplication_metadata_key: message_id
+          dead_letter_policy: block
+
+triggers:
+  - kind: realtime
+    slug: agent-inbox
+    config:
+      endpoint: handoffs
+      channel: agent-inbox
+      group: slices
+      max_concurrency: 4
+  - kind: realtime
+    slug: worker-inbox
+    config:
+      endpoint: worker-jobs
+      channel: agent-inbox
+      group: slices
+      max_concurrency: 4
+
+# The lead's jobs. Agent threads claim them (mode: pull); the function's
+# instances do not.
+queue_bindings:
+  - name: jobs
+    queue_name: jobs
+    mode: pull
+    workload_class: worker
+    max_concurrency: 4
+    retry_policy:
+      max_attempts: 3
+      base_seconds: 1
+      max_seconds: 30

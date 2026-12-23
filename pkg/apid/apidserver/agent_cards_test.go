@@ -2,8 +2,11 @@ package apidserver
 
 import (
 	"context"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -117,5 +120,36 @@ func TestPromotionCopiesAgentCard(t *testing.T) {
 	}
 	if store.copied[target.ID] != source.ID {
 		t.Fatalf("copied cards %v, want %s from %s", store.copied, target.ID, source.ID)
+	}
+}
+
+// adr: 20261218143724 §2.1 — a GitOps candidate gets the card of its
+// workload's own manifest, or the repository's. A manifest without a usable
+// card does not stop the sync: GitOps reads nothing else from that file.
+func TestEnvironmentGitAgentCard(t *testing.T) {
+	card := func(name string) string {
+		return "agent:\n  card:\n    name: " + name + "\n    description: Reviews.\n    skills:\n      - id: review\n        description: Review.\n"
+	}
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{"workload manifest wins", map[string]string{"shop/gregale.yaml": card("Root"), "shop/apps/api/gregale.yaml": card("Local"), "shop/apps/api/x": "x"}, "Local"},
+		{"repository manifest", map[string]string{"shop/gregale.yaml": card("Root"), "shop/apps/api/x": "x"}, "Root"},
+		{"no manifest", map[string]string{"shop/apps/api/x": "x"}, ""},
+		{"manifest without a card", map[string]string{"shop/apps/api/gregale.yaml": "name: api\n"}, ""},
+		{"unusable manifest", map[string]string{"shop/apps/api/gregale.yaml": "agent: ["}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv(sourceSpoolRootEnv, root)
+			path := filepath.Join(root, "source.tar.gz")
+			writeBridgeSourceArchive(t, path, tc.files)
+			got := (&server{}).environmentGitAgentCard(t.Context(), path, state.EnvironmentWorkloadSourceRequest{Source: api.EnvironmentWorkloadSource{Directory: "apps/api"}})
+			if tc.want == "" && got != nil || tc.want != "" && !strings.Contains(string(got), `"`+tc.want+`"`) {
+				t.Fatalf("card %s, want %q", got, tc.want)
+			}
+		})
 	}
 }
