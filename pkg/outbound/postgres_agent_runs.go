@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/onebox-faas/faas/pkg/agentcontext"
 )
 
 // PostgresAgentRuns authorizes agent run calls against agentd's live lease
@@ -26,7 +28,8 @@ func NewPostgresAgentRuns(pool *pgxpool.Pool) (*PostgresAgentRuns, error) {
 
 // AuthorizeAgentRun allows the call when the run is running under the
 // identity's lease, its tenant and version match, and its version names the
-// integration for the integration's provider.
+// integration for the integration's provider. A suite evaluation's trial run
+// gets its arm's package only: the agent's own would reach both arms.
 func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity AgentRunIdentity, integrationID string) (AgentRunGrant, bool, error) {
 	if !validAgentRunIDs(identity, integrationID) {
 		return AgentRunGrant{}, false, nil
@@ -43,6 +46,8 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		    ON integration.id = $5::uuid AND integration.account_id = run.account_id
 		  LEFT JOIN agent_context_agent_bindings context
 		    ON context.agent_id = run.agent_id AND context.account_id = run.account_id
+		   AND NOT EXISTS (SELECT 1 FROM agent_run_contexts trial JOIN agent_contexts arm ON arm.id = trial.context_id
+		                    WHERE trial.run_id = run.id AND starts_with(arm.name, $8))
 		 WHERE run.id = $1::uuid
 		   AND run.account_id = $2::uuid
 		   AND run.lease_token = $3
@@ -57,7 +62,7 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		   AND integration.owner_kind = 'customer'
 		   AND integration.ai_provider IS NOT NULL
 		   AND version.model_integrations ->> integration.ai_provider = integration.id::text`,
-		identity.RunID, identity.AccountID, identity.LeaseToken, identity.AgentID, integrationID, identity.AgentVersion, identity.TenantID,
+		identity.RunID, identity.AccountID, identity.LeaseToken, identity.AgentID, integrationID, identity.AgentVersion, identity.TenantID, agentcontext.SuiteContextPrefix,
 	).Scan(&grant.TenantID, &grant.AIBudgetMillicents, &contextPackage, &contextVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AgentRunGrant{}, false, nil

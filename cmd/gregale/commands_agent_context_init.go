@@ -19,6 +19,8 @@ import (
 const (
 	agentContextInitUsage = "usage: gregale agent package init [<dir>] [--name NAME] [--out DIR] [--docs PATH]... [--force]"
 	agentContextInitOut   = "agent-context"
+	// agentContextLeftoversShown is how many old files init names.
+	agentContextLeftoversShown = 20
 )
 
 // agentContextInitResult is the --json answer of init.
@@ -81,6 +83,11 @@ func cmdAgentContextInit(args []string) int {
 	if err := writeAgentContext(*out, im.Bundle); err != nil {
 		return printErr("Could not write the package", err)
 	}
+	left, err := agentContextLeftovers(*out, im.Bundle)
+	if err != nil {
+		return printErr("Could not read "+*out, err)
+	}
+	im.Bundle.Warnings = append(im.Bundle.Warnings, left...)
 	if im.PinnedBytes > api.AgentContextInjectMaxBytes {
 		im.Bundle.Warnings = append(im.Bundle.Warnings, fmt.Sprintf(
 			"instructions/ holds %d bytes and at most %d can be injected; move what is not always needed to knowledge/", im.PinnedBytes, api.AgentContextInjectMaxBytes))
@@ -134,6 +141,38 @@ func writeAgentContext(out string, b agentcontext.Bundle) error {
 		}
 	}
 	return nil
+}
+
+// agentContextLeftovers warns about files in out that this import did not
+// write. They stay part of the package, and nothing tells an earlier
+// import's file from one the user added, so they are named and not removed.
+func agentContextLeftovers(out string, b agentcontext.Bundle) ([]string, error) {
+	wrote := map[string]bool{agentcontext.ManifestPath: true}
+	for _, f := range b.Files {
+		wrote[f.Path] = true
+	}
+	var warnings []string
+	more := 0
+	err := fs.WalkDir(os.DirFS(out), ".", func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case p != "." && strings.HasPrefix(d.Name(), "."): // A push skips it too.
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+		case d.IsDir() || wrote[p]:
+		case len(warnings) == agentContextLeftoversShown:
+			more++
+		default:
+			warnings = append(warnings, p+" was there before and is still part of the package; delete it if its source is gone")
+		}
+		return nil
+	})
+	if more > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d more files were there before", more))
+	}
+	return warnings, err
 }
 
 func printAgentContextInit(out string, im agentcontext.Import) int {

@@ -6,7 +6,9 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,7 +64,7 @@ type gitWorkFake struct {
 	retried  string
 	pushed   []agentcontext.Bundle
 	note     string
-	live     bool
+	pushErr  error
 }
 
 func (f *gitWorkFake) ClaimGitSync(context.Context, string) (store.GitSyncWork, error) {
@@ -84,9 +86,9 @@ func (f *gitWorkFake) RetryGitSync(_ context.Context, _ store.GitSyncWork, _ tim
 	return nil
 }
 
-func (f *gitWorkFake) Push(_ context.Context, _ string, _ api.Plan, b agentcontext.Bundle, note string, live bool) (api.AgentContextPushResult, error) {
-	f.pushed, f.note, f.live = append(f.pushed, b), note, live
-	return api.AgentContextPushResult{Created: true, Version: api.AgentContextVersion{Version: 5}}, nil
+func (f *gitWorkFake) PushGitSync(_ context.Context, _ store.GitSyncWork, b agentcontext.Bundle, note string) (int, error) {
+	f.pushed, f.note = append(f.pushed, b), note
+	return 5, f.pushErr
 }
 
 type gitCase struct {
@@ -101,6 +103,8 @@ type gitCase struct {
 	headErr error
 	trees   map[string]map[string]string
 	changes *agentcontexts.ChangedPaths
+	base    string // the merge base when changes is nil
+	reads   []string
 	denied  bool
 
 	push    string
@@ -117,7 +121,21 @@ func TestGitWorker(t *testing.T) {
 		{name: "first sync pushes the directory", path: "ctx", trees: map[string]map[string]string{sha2: pkg},
 			push: "instructions/a.md", finish: store.GitSyncResult{Commit: sha2, Kind: "package", Version: &version}},
 		{name: "a repository without a manifest is imported", trees: map[string]map[string]string{sha2: {"CLAUDE.md": "Rules.", "AGENTS.md": "-> CLAUDE.md", "GEMINI.md": "-> ../../../etc/passwd", "src/a.go": "x"}},
+			push: "instructions/agents.md", finish: store.GitSyncResult{Commit: sha2, Kind: "import", Version: &version, Reads: []string{"CLAUDE.md"}}},
+		{name: "imports of any type are found, by link too", trees: map[string]map[string]string{sha2: {
+			"CLAUDE.md": "-> docs/agents.md", "docs/agents.md": "Rules. @package.json @more.txt", "package.json": "{}", "more.txt": "@deep.yaml x", "deep.yaml": "a: b", "docs/other.md": "no"}},
+			push:   "instructions/claude.mdinstructions/imported/deep.yamlinstructions/imported/more.txtinstructions/imported/package.json",
+			finish: store.GitSyncResult{Commit: sha2, Kind: "import", Version: &version, Reads: []string{"docs/agents.md", "package.json", "more.txt", "deep.yaml"}}},
+		{name: "a repository full of documents is imported", trees: map[string]map[string]string{sha2: manyDocuments()},
 			push: "instructions/agents.md", finish: store.GitSyncResult{Commit: sha2, Kind: "import", Version: &version}},
+		{name: "a change to an imported file is read", kind: "import", reads: []string{"package.json"}, synced: sha1,
+			changes: &agentcontexts.ChangedPaths{MergeBase: sha1, Paths: []string{"package.json"}},
+			trees:   map[string]map[string]string{sha2: {"AGENTS.md": "x @package.json", "package.json": "{}"}},
+			push:    "instructions/agents.mdinstructions/imported/package.json",
+			finish:  store.GitSyncResult{Commit: sha2, Kind: "import", Version: &version, Reads: []string{"package.json"}}},
+		{name: "an unrelated push keeps what the import read", kind: "import", reads: []string{"package.json"}, synced: sha1,
+			changes: &agentcontexts.ChangedPaths{MergeBase: sha1, Paths: []string{"docs/a.md"}},
+			finish:  store.GitSyncResult{Commit: sha2, Kind: "import", Reads: []string{"package.json"}}},
 		{name: "an unrelated push reads nothing", path: "ctx", kind: "package", synced: sha1, changes: &agentcontexts.ChangedPaths{MergeBase: sha1, Paths: []string{"src/main.go"}},
 			finish: store.GitSyncResult{Commit: sha2, Kind: "package"}},
 		{name: "a forced push is read", path: "ctx", kind: "package", synced: sha1, changes: &agentcontexts.ChangedPaths{MergeBase: sha3, Paths: []string{"src/main.go"}},
@@ -142,15 +160,47 @@ func TestGitWorker(t *testing.T) {
 			trees: map[string]map[string]string{sha1: {"README.md": "x"}, sha3: pkg}, comment: "| `instructions/a.md` | added, always read | +1 |", finish: store.GitSyncResult{Commented: true}},
 		{name: "a pull request that breaks the package", pr: true, path: "ctx", changes: &agentcontexts.ChangedPaths{MergeBase: sha1, Paths: []string{"ctx/context.yaml"}},
 			trees: map[string]map[string]string{sha1: pkg, sha3: {"ctx/context.yaml": "nope: 1\n", "ctx/a.md": "x"}}, comment: "would not store a version", finish: store.GitSyncResult{Commented: true}},
+		{name: "a pull request into a broken package stays quiet", pr: true, path: "ctx", changes: &agentcontexts.ChangedPaths{MergeBase: sha1, Paths: []string{"ctx/a.md"}},
+			trees: map[string]map[string]string{sha1: {"ctx/context.yaml": "nope: 1\n"}, sha3: {"ctx/context.yaml": "nope: 1\n", "ctx/a.md": "x"}}},
+		{name: "a pull request that breaks it another way is told", pr: true, path: "ctx", changes: &agentcontexts.ChangedPaths{MergeBase: sha1, Paths: []string{"ctx/context.yaml"}},
+			trees:   map[string]map[string]string{sha1: {"ctx/context.yaml": "nope: 1\n"}, sha3: {"ctx/context.yaml": "name: other\n", "ctx/a.md": "x"}},
+			comment: "would not store a version", finish: store.GitSyncResult{Commented: true}},
+		{name: "a pull request too large to list is compared by its trees", pr: true, path: "ctx", base: sha1,
+			trees: map[string]map[string]string{sha1: pkg, sha3: edited}, comment: "changed, always read", finish: store.GitSyncResult{Commented: true}},
+		{name: "a large pull request that leaves the package alone stays quiet", pr: true, path: "ctx", base: sha1,
+			trees: map[string]map[string]string{sha1: pkg, sha3: pkg}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
 
+// manyDocuments is a repository with more documents than an import reads.
+func manyDocuments() map[string]string {
+	files := map[string]string{"AGENTS.md": "Rules."}
+	for i := range api.AgentContextGitImportFilesMax + 1 {
+		files[fmt.Sprintf("docs/%d.md", i)] = "x"
+	}
+	return files
+}
+
+// A source changed while its sync ran: the sync ends without a result.
+func TestGitWorkerDropsALostSync(t *testing.T) {
+	src := api.AgentContextGitSource{Package: "shop", Repository: "acme/shop", Branch: "main"}
+	f := &gitWorkFake{work: &store.GitSyncWork{AccountID: acctID, Plan: api.PlanPro, Source: src, Attempts: 1}, pushErr: store.ErrGitSyncLost}
+	w := &agentcontexts.GitWorker{Store: f, TempDir: t.TempDir(), Allowed: func(context.Context, string) (bool, error) { return true, nil }}
+	w.Repos.Head = func(context.Context, string, int64, string, string) (string, bool, error) { return sha2, true, nil }
+	w.Repos.Archive = func(context.Context, string, int64, string, string, int64) (io.ReadCloser, func() bool, error) {
+		return io.NopCloser(bytes.NewReader(gitArchive(t, map[string]string{"AGENTS.md": "x"}))), func() bool { return false }, nil
+	}
+	if err := w.Step(context.Background()); !errors.Is(err, store.ErrGitSyncLost) || f.finished != nil || f.retried != "" {
+		t.Fatalf("err %v, finished %+v, retried %q", err, f.finished, f.retried)
+	}
+}
+
 func (tc gitCase) run(t *testing.T) {
 	src := api.AgentContextGitSource{Package: "shop", Repository: "acme/shop", Branch: "main", Path: tc.path, InstallationID: 7, Live: true, SyncedCommit: tc.synced}
-	f := &gitWorkFake{work: &store.GitSyncWork{AccountID: acctID, Plan: api.PlanPro, Source: src, SyncedKind: tc.kind, Attempts: max(tc.tried, 1), Commented: tc.noted}}
+	f := &gitWorkFake{work: &store.GitSyncWork{AccountID: acctID, Plan: api.PlanPro, Source: src, SyncedKind: tc.kind, SyncedReads: tc.reads, Attempts: max(tc.tried, 1), Commented: tc.noted}}
 	if tc.pr {
 		f.work.PullRequest, f.work.Commit = 12, sha3
 	}
@@ -172,6 +222,12 @@ func (tc gitCase) run(t *testing.T) {
 				return agentcontexts.ChangedPaths{}, errors.New("no comparison")
 			}
 			return *tc.changes, nil
+		},
+		MergeBase: func(context.Context, string, int64, string, string, string) (string, error) {
+			if tc.base == "" {
+				return "", errors.New("no merge base")
+			}
+			return tc.base, nil
 		},
 		Comment: func(_ context.Context, _ string, _ int64, _ string, number int64, marker, body string) error {
 			if number != 12 || marker != "agent-context-shop" {
@@ -196,7 +252,7 @@ func (tc gitCase) run(t *testing.T) {
 		t.Errorf("an internal error reached the owner: %s", got.Error)
 	}
 	if got.Commit != tc.finish.Commit || got.Kind != tc.finish.Kind || got.ErrorCode != tc.finish.ErrorCode || got.Commented != tc.finish.Commented ||
-		(got.Version == nil) != (tc.finish.Version == nil) {
+		(got.Version == nil) != (tc.finish.Version == nil) || !slices.Equal(got.Reads, tc.finish.Reads) {
 		t.Errorf("finished %+v, want %+v", got, tc.finish)
 	}
 	paths := ""
@@ -205,8 +261,8 @@ func (tc gitCase) run(t *testing.T) {
 			paths += file.Path
 		}
 	}
-	if paths != tc.push || tc.push != "" && (f.note != "acme/shop@222222222222" || !f.live) {
-		t.Errorf("pushed %q (note %q, live %v), want %q", paths, f.note, f.live, tc.push)
+	if paths != tc.push || tc.push != "" && (f.note != "acme/shop@222222222222") {
+		t.Errorf("pushed %q (note %q), want %q", paths, f.note, tc.push)
 	}
 	if tc.comment == "" && comment != "" || !strings.Contains(comment, tc.comment) {
 		t.Errorf("comment = %q, want %q", comment, tc.comment)

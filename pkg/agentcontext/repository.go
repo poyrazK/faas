@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -50,17 +51,25 @@ func NormalizeGitSource(req api.PutAgentContextGitSourceRequest) (api.PutAgentCo
 	return req, nil
 }
 
+// Tree is a package read from a repository's tree. Reads are the files an
+// import looked up beyond those ImportCandidate names.
+type Tree struct {
+	Bundle Bundle
+	Kind   string
+	Reads  []string
+}
+
 // ReadTree reads fsys as package name. A tree with a manifest is the
 // package, read as `package push` packs a directory; any other has its
-// agent instructions imported.
-func ReadTree(name string, fsys fs.FS) (Bundle, string, error) {
+// agent instructions imported. Kind and Reads are set on an error too.
+func ReadTree(name string, fsys fs.FS) (Tree, error) {
 	manifest, err := fs.ReadFile(fsys, ManifestPath)
 	if err != nil {
 		im, err := ImportRepository(fsys, ImportOptions{Name: name})
-		return im.Bundle, TreeImport, err
+		return Tree{Bundle: im.Bundle, Kind: TreeImport, Reads: im.Reads}, err
 	}
 	b, err := readPackageTree(name, fsys, manifest)
-	return b, TreePackage, err
+	return Tree{Bundle: b, Kind: TreePackage}, err
 }
 
 func readPackageTree(name string, fsys fs.FS, manifest []byte) (Bundle, error) {
@@ -114,12 +123,13 @@ func readPackageTree(name string, fsys fs.FS, manifest []byte) (Bundle, error) {
 }
 
 // TreeTouched reports whether a change to repository path p can change the
-// package read from dir of a tree of the given kind; kind "" is unknown.
-func TreeTouched(dir, kind, p string) bool {
+// package read from dir of a tree of the given kind and reads; kind "" is
+// unknown.
+func TreeTouched(dir, kind string, reads []string, p string) bool {
 	if dir != "" {
 		return p == dir || strings.HasPrefix(p, dir+"/")
 	}
-	return kind != TreeImport || p == ManifestPath || ImportCandidate(p)
+	return kind != TreeImport || ImportCandidate(p) || slices.Contains(reads, p)
 }
 
 // FileChange is one file two bundles differ in, with its tokens in each;

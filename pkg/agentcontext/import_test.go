@@ -2,9 +2,12 @@ package agentcontext
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func importTree(files map[string]string) fstest.MapFS {
@@ -53,6 +56,20 @@ func TestImportRepository(t *testing.T) {
 			".claude/rules/all.md":                    "D",
 			".github/instructions/py.instructions.md": "---\napplyTo: \"**\"\n---\nE",
 		}, want: "instructions/rules/all.md instructions/rules/always.md instructions/rules/py.md knowledge/rules/api/errors.md knowledge/rules/go.md"},
+		{name: "files that import each other end", files: map[string]string{
+			"CLAUDE.md": "R @a.md", "a.md": "A @b.md @a.md", "b.md": "B @a.md @CLAUDE.md",
+		}, want: "instructions/claude.md instructions/imported/a.md instructions/imported/b.md"},
+		{name: "an imported file is pinned though it is also a nested one", files: map[string]string{
+			"CLAUDE.md": "R @web/AGENTS.md", "web/AGENTS.md": "Web.",
+		}, want: "instructions/claude.md instructions/imported/web/AGENTS.md"},
+		{name: "rules below the root are never pinned", files: map[string]string{
+			"services/billing/.claude/rules/style.md": "Billing only.", ".claude/rules/style.md": "All.",
+		}, want: "instructions/rules/style.md knowledge/rules/services/billing/style.md"},
+		{name: "two skills with one name do not mix", files: map[string]string{
+			"a/.claude/skills/deploy/SKILL.md": "A", "a/.claude/skills/deploy/run.sh": "a",
+			"b/.claude/skills/deploy/SKILL.md": "B", "b/.claude/skills/deploy/only-b.sh": "b",
+		}, want: "skills/deploy/SKILL.md skills/deploy/run.sh",
+			skips: []string{"b/.claude/skills/deploy: a/.claude/skills/deploy is another skill named deploy"}},
 		{name: "skills keep their layout", files: map[string]string{
 			".claude/skills/pdf/SKILL.md": "---\nname: pdf\ndescription: d\n---\nx", ".claude/skills/pdf/scripts/build/run.py": "print()",
 			".agents/skills/pdf/SKILL.md": "---\nname: pdf\ndescription: d\n---\nx", "skills/notes/readme.md": "not a skill",
@@ -85,6 +102,19 @@ func TestImportRepository(t *testing.T) {
 				t.Errorf("skipped\n got %q\nwant %q", skips, tc.skips)
 			}
 		})
+	}
+}
+
+// An import that fans out is cut off, and one that is cut off still ends.
+func TestImportFollowsABoundedNumberOfFiles(t *testing.T) {
+	files, root := map[string]string{}, strings.Builder{}
+	for i := range api.AgentContextImportRefsMax + 5 {
+		fmt.Fprintf(&root, "@n%d.json x\n", i)
+	}
+	files["CLAUDE.md"] = root.String()
+	im, err := ImportRepository(importTree(files), ImportOptions{Name: "shop"})
+	if err != nil || len(im.Reads) != api.AgentContextImportRefsMax || len(im.Skipped) != 1 {
+		t.Fatalf("%d reads, skipped %v, %v", len(im.Reads), im.Skipped, err)
 	}
 }
 

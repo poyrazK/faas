@@ -790,7 +790,7 @@ INSERT INTO agent_context_git_sources AS s (account_id, name, installation_id, r
 VALUES (@account_id, @name, @installation_id, @repository, @branch, @path, @live)
 ON CONFLICT (account_id, name) DO UPDATE SET installation_id = excluded.installation_id, repository = excluded.repository,
   branch = excluded.branch, path = excluded.path, live = excluded.live, updated_at = now(),
-  synced_commit = '', synced_kind = '', synced_version = NULL, synced_at = NULL;
+  synced_commit = '', synced_kind = '', synced_reads = '{}', synced_version = NULL, synced_at = NULL;
 
 -- name: DeleteGitSyncs :exec
 DELETE FROM agent_context_git_syncs WHERE account_id = @account_id AND name = @name;
@@ -829,6 +829,18 @@ RETURNING y.*;
 SELECT sqlc.embed(s), a.plan FROM agent_context_git_sources s JOIN accounts a ON a.id = s.account_id
 WHERE s.account_id = @account_id AND s.name = @name;
 
+-- name: HeldGitSync :one
+-- The source of a branch sync that its worker still holds, and the digest of
+-- the version the last sync left. A changed or removed source takes its
+-- syncs with it.
+SELECT s.live, s.synced_version, v.digest AS synced_digest
+FROM agent_context_git_syncs y
+JOIN agent_context_git_sources s ON s.account_id = y.account_id AND s.name = y.name
+LEFT JOIN agent_context_packages p ON p.account_id = s.account_id AND p.name = s.name
+LEFT JOIN agent_context_package_versions v ON v.package_id = p.id AND v.version = s.synced_version
+WHERE y.account_id = @account_id AND y.name = @name AND y.pr_number = 0 AND y.owner = @owner AND y.state = 'running'
+FOR UPDATE OF y;
+
 -- name: FinishGitSync :execrows
 -- A request that came in while the sync ran (seq moved) runs again.
 UPDATE agent_context_git_syncs SET
@@ -846,7 +858,7 @@ WHERE account_id = @account_id AND name = @name AND pr_number = @pr_number AND o
 
 -- name: RecordGitSynced :exec
 UPDATE agent_context_git_sources SET synced_commit = @synced_commit, synced_kind = @synced_kind,
-  synced_version = @synced_version, synced_at = now()
+  synced_reads = @synced_reads::text[], synced_version = @synced_version, synced_at = now()
 WHERE account_id = @account_id AND name = @name;
 
 -- name: SweepGitSyncs :execrows

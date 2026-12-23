@@ -29,7 +29,7 @@ type GitWorkStore interface {
 	ClaimGitSync(ctx context.Context, owner string) (store.GitSyncWork, error)
 	FinishGitSync(ctx context.Context, w store.GitSyncWork, r store.GitSyncResult) error
 	RetryGitSync(ctx context.Context, w store.GitSyncWork, delay time.Duration, code, reason string) error
-	Push(ctx context.Context, accountID string, plan api.Plan, b agentcontext.Bundle, note string, live bool) (api.AgentContextPushResult, error)
+	PushGitSync(ctx context.Context, w store.GitSyncWork, b agentcontext.Bundle, note string) (int, error)
 }
 
 var _ GitWorkStore = (*store.Store)(nil)
@@ -47,8 +47,11 @@ type GitRepositories struct {
 	// Archive streams the commit's tar.gz; truncated reports an archive
 	// over max once the body is read.
 	Archive func(ctx context.Context, accountID string, installationID int64, repository, commit string, max int64) (body io.ReadCloser, truncated func() bool, err error)
-	Changes func(ctx context.Context, accountID string, installationID int64, repository, base, head string) (ChangedPaths, error)
-	Comment func(ctx context.Context, accountID string, installationID int64, repository string, number int64, marker, body string) error
+	// Changes fails on a comparison too large to be complete; MergeBase
+	// answers for those too.
+	Changes   func(ctx context.Context, accountID string, installationID int64, repository, base, head string) (ChangedPaths, error)
+	MergeBase func(ctx context.Context, accountID string, installationID int64, repository, base, head string) (string, error)
+	Comment   func(ctx context.Context, accountID string, installationID int64, repository string, number int64, marker, body string) error
 }
 
 // GitWorker syncs packages with their branches.
@@ -110,6 +113,9 @@ func (w *GitWorker) Step(ctx context.Context) error {
 	cancel()
 	if ctx.Err() != nil {
 		return ctx.Err() // The lease runs out and another worker continues.
+	}
+	if errors.Is(err, store.ErrGitSyncLost) {
+		return err
 	}
 	saveCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 	defer stop()
@@ -188,7 +194,7 @@ func (w *GitWorker) sync(ctx context.Context, work store.GitSyncWork) (store.Git
 
 func (w *GitWorker) branch(ctx context.Context, work store.GitSyncWork, head string) (store.GitSyncResult, error) {
 	src := work.Source
-	out := store.GitSyncResult{Commit: head, Kind: work.SyncedKind, Version: src.SyncedVersion}
+	out := store.GitSyncResult{Commit: head, Kind: work.SyncedKind, Reads: work.SyncedReads, Version: src.SyncedVersion}
 	if src.SyncedCommit != "" && src.SyncedCommit != head {
 		// A forced push has another merge base, and the comparison would
 		// miss what it dropped; an unavailable one just means reading it.
@@ -197,15 +203,19 @@ func (w *GitWorker) branch(ctx context.Context, work store.GitSyncWork, head str
 			return out, nil
 		}
 	}
-	b, kind, err := w.read(ctx, work, head)
+	tree, err := w.read(ctx, work, head)
 	if err != nil {
 		return store.GitSyncResult{}, err
 	}
-	res, err := w.Store.Push(ctx, work.AccountID, work.Plan, b, gitNote(src, head), src.Live)
+	version, err := w.Store.PushGitSync(ctx, work, tree.Bundle, gitNote(src, head))
 	if err != nil {
 		return store.GitSyncResult{}, err
 	}
-	out.Kind, out.Version = kind, &res.Version.Version
+	out.Kind, out.Reads, out.Version = tree.Kind, tree.Reads, &version
+	if len(out.Reads) > api.AgentContextImportRefsMax {
+		// Too many to keep: an unknown kind has every later change read.
+		out.Kind, out.Reads = "", nil
+	}
 	return out, nil
 }
 
@@ -220,7 +230,7 @@ func gitNote(src api.AgentContextGitSource, commit string) string {
 
 func touched(work store.GitSyncWork, paths []string) bool {
 	for _, p := range paths {
-		if agentcontext.TreeTouched(work.Source.Path, work.SyncedKind, p) {
+		if agentcontext.TreeTouched(work.Source.Path, work.SyncedKind, work.SyncedReads, p) {
 			return true
 		}
 	}
@@ -231,32 +241,39 @@ func (w *GitWorker) pullRequest(ctx context.Context, work store.GitSyncWork, bas
 	src := work.Source
 	c, err := w.Repos.Changes(ctx, work.AccountID, src.InstallationID, src.Repository, base, work.Commit)
 	if err != nil {
-		return store.GitSyncResult{}, refused(err, "pull request %d cannot be compared with %s", work.PullRequest, src.Branch)
-	}
-	// Once commented, a pull request that no longer touches the package
-	// gets its comment corrected.
-	if !work.Commented && !touched(work, c.Paths) {
+		// A pull request with too many commits or files has no complete
+		// list of paths. The packages at both ends are compared instead.
+		c = ChangedPaths{}
+		if c.MergeBase, err = w.Repos.MergeBase(ctx, work.AccountID, src.InstallationID, src.Repository, base, work.Commit); err != nil {
+			return store.GitSyncResult{}, refused(err, "pull request %d cannot be compared with %s", work.PullRequest, src.Branch)
+		}
+	} else if !work.Commented && !touched(work, c.Paths) {
+		// Once commented, a pull request that no longer touches the package
+		// gets its comment corrected.
 		return store.GitSyncResult{}, nil
 	}
-	before, _, err := w.read(ctx, work, c.MergeBase)
-	var p *agentcontext.Problem
-	if err != nil && !errors.As(err, &p) {
+	before, err := w.read(ctx, work, c.MergeBase)
+	var broken, p *agentcontext.Problem
+	if err != nil && !errors.As(err, &broken) {
 		return store.GitSyncResult{}, err
 	}
 	// A merge base without a readable package compares as an empty one.
 	var body string
-	after, _, err := w.read(ctx, work, work.Commit)
+	after, err := w.read(ctx, work, work.Commit)
 	switch {
 	case errors.As(err, &p):
+		if !work.Commented && broken != nil && broken.Code == p.Code && broken.Message == p.Message {
+			return store.GitSyncResult{}, nil // It was broken before.
+		}
 		body = agentcontext.PullRequestProblem(src.Package, p)
 	case err != nil:
 		return store.GitSyncResult{}, err
 	default:
-		change := agentcontext.CompareBundles(before, after)
+		change := agentcontext.CompareBundles(before.Bundle, after.Bundle)
 		if change.Empty() && !work.Commented {
 			return store.GitSyncResult{}, nil
 		}
-		body = agentcontext.PullRequestComment(src.Package, src.Path, src.Live, change, after.Warnings)
+		body = agentcontext.PullRequestComment(src.Package, src.Path, src.Live, change, after.Bundle.Warnings)
 	}
 	err = w.Repos.Comment(ctx, work.AccountID, src.InstallationID, src.Repository, int64(work.PullRequest), "agent-context-"+src.Package, body)
 	if err != nil {
@@ -266,30 +283,30 @@ func (w *GitWorker) pullRequest(ctx context.Context, work store.GitSyncWork, bas
 }
 
 // read fetches a commit and reads the package from it.
-func (w *GitWorker) read(ctx context.Context, work store.GitSyncWork, commit string) (agentcontext.Bundle, string, error) {
+func (w *GitWorker) read(ctx context.Context, work store.GitSyncWork, commit string) (agentcontext.Tree, error) {
 	src := work.Source
 	limit := api.AgentCheckoutArchiveMaxBytes[work.Plan.PlanIndex()]
 	body, truncated, err := w.Repos.Archive(ctx, work.AccountID, src.InstallationID, src.Repository, commit, limit)
 	if err != nil {
-		return agentcontext.Bundle{}, "", refused(err, "%s cannot be downloaded at %s", src.Repository, commit)
+		return agentcontext.Tree{}, refused(err, "%s cannot be downloaded at %s", src.Repository, commit)
 	}
 	defer func() { _ = body.Close() }()
 	dir, err := os.MkdirTemp(w.TempDir, "agent-context-git-*")
 	if err != nil {
-		return agentcontext.Bundle{}, "", fmt.Errorf("agent context sync: temp directory: %w", err)
+		return agentcontext.Tree{}, fmt.Errorf("agent context sync: temp directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	archive, err := os.Create(dir + "/archive.tar.gz")
 	if err != nil {
-		return agentcontext.Bundle{}, "", fmt.Errorf("agent context sync: temp file: %w", err)
+		return agentcontext.Tree{}, fmt.Errorf("agent context sync: temp file: %w", err)
 	}
 	defer func() { _ = archive.Close() }()
 	n, err := io.Copy(archive, io.LimitReader(body, limit+1))
 	if err != nil {
-		return agentcontext.Bundle{}, "", fmt.Errorf("agent context sync: download: %w", err)
+		return agentcontext.Tree{}, fmt.Errorf("agent context sync: download: %w", err)
 	}
 	if n > limit || truncated() {
-		return agentcontext.Bundle{}, "", &syncError{codeGitTooLarge, fmt.Sprintf("the archive of %s exceeds %d bytes", src.Repository, limit)}
+		return agentcontext.Tree{}, &syncError{codeGitTooLarge, fmt.Sprintf("the archive of %s exceeds %d bytes", src.Repository, limit)}
 	}
-	return readRepositoryArchive(archive, src.Package, strings.TrimSuffix(src.Path, "/"), dir+"/tree", api.AgentCheckoutExtractedMaxBytes[work.Plan.PlanIndex()])
+	return readRepositoryArchive(ctx, archive, src.Package, strings.TrimSuffix(src.Path, "/"), dir+"/tree", api.AgentCheckoutExtractedMaxBytes[work.Plan.PlanIndex()])
 }

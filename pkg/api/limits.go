@@ -14601,11 +14601,13 @@ const (
 	// often apid looks for a due sync, how long one may run, how often a
 	// failing one is tried, what may be unpacked from the repository besides
 	// the package's own limits, the files a pull request comment lists, and
-	// how long a finished pull request's row is kept.
+	// how long a finished pull request's row is kept. AgentContextImportRefsMax
+	// is how many @path imports an import looks up.
 	AgentContextGitSyncPollSeconds    = 5
 	AgentContextGitSyncLeaseSeconds   = 300
 	AgentContextGitSyncAttemptsMax    = 5
 	AgentContextGitSyncRetrySeconds   = 30
+	AgentContextImportRefsMax         = 1000
 	AgentContextGitImportFilesMax     = 5000
 	AgentContextGitImportBytesMax     = 64 << 20
 	AgentContextGitImportFileMaxBytes = 1 << 20

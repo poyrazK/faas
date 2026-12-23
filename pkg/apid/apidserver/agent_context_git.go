@@ -23,14 +23,16 @@ func (s *server) runAgentContextGitSync(ctx context.Context) {
 	branches, ok3 := s.githubd.(interface {
 		GetBranchHead(context.Context, string, int64, string, string) (string, bool, error)
 	})
-	if !ok || !ok1 || !ok2 || !ok3 {
+	bases, ok4 := s.githubd.(githubdgrpc.MergeBaseService)
+	if !ok || !ok1 || !ok2 || !ok3 || !ok4 {
 		s.log.Warn("agent contexts: git sync is off; the store or the githubd client cannot serve it")
 		return
 	}
 	w := &agentcontextsapi.GitWorker{Store: st, Log: s.log, Allowed: s.agentContextsAllowed}
 	w.Repos = agentcontextsapi.GitRepositories{
-		Head:    branches.GetBranchHead,
-		Archive: s.agentContextArchive,
+		Head:      branches.GetBranchHead,
+		Archive:   s.agentContextArchive,
+		MergeBase: bases.GetMergeBase,
 		Changes: func(ctx context.Context, accountID string, installationID int64, repository, base, head string) (agentcontextsapi.ChangedPaths, error) {
 			c, err := changes.GetCIChangedFiles(ctx, accountID, installationID, repository, base, head)
 			out := agentcontextsapi.ChangedPaths{MergeBase: c.MergeBaseSHA}

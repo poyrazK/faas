@@ -113,6 +113,19 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 	if grant, ok, err = a.AuthorizeAgentRun(ctx, identity, integration); err != nil || !ok || grant.Context == nil || *grant.Context != (BindingContext{Package: "reviews", Version: 2}) {
 		t.Fatalf("bound grant %+v %v %v", grant, ok, err)
 	}
+	// A suite trial keeps its arm's package apart from the agent's own.
+	for name, bound := range map[string]bool{"shop": true, "suite-6f1f-live": false} {
+		contextID := uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO agent_contexts (id, account_id, name) VALUES ($1, $2, $3)`, contextID, account, name); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO agent_run_contexts (run_id, account_id, context_id) VALUES ($1, $2, $3) ON CONFLICT (run_id) DO UPDATE SET context_id = excluded.context_id`, run.ID, account, contextID); err != nil {
+			t.Fatal(err)
+		}
+		if grant, ok, err = a.AuthorizeAgentRun(ctx, identity, integration); err != nil || !ok || (grant.Context != nil) != bound {
+			t.Fatalf("run with context %s: %+v %v %v", name, grant, ok, err)
+		}
+	}
 	refused := map[string]struct {
 		mutate      func(*AgentRunIdentity)
 		integration string

@@ -1452,7 +1452,7 @@ func (q *Queries) GetEvaluation(ctx context.Context, db DBTX, arg GetEvaluationP
 }
 
 const getGitSource = `-- name: GetGitSource :one
-SELECT s.account_id, s.name, s.installation_id, s.repository, s.branch, s.path, s.live, s.synced_commit, s.synced_kind, s.synced_version, s.synced_at, s.created_at, s.updated_at, y.account_id, y.name, y.pr_number, y.commit_sha, y.seq, y.state, y.attempts, y.owner, y.lease_until, y.run_after, y.commented, y.error_code, y.error, y.finished_at FROM agent_context_git_sources s
+SELECT s.account_id, s.name, s.installation_id, s.repository, s.branch, s.path, s.live, s.synced_commit, s.synced_kind, s.synced_reads, s.synced_version, s.synced_at, s.created_at, s.updated_at, y.account_id, y.name, y.pr_number, y.commit_sha, y.seq, y.state, y.attempts, y.owner, y.lease_until, y.run_after, y.commented, y.error_code, y.error, y.finished_at FROM agent_context_git_sources s
 JOIN agent_context_git_syncs y ON y.account_id = s.account_id AND y.name = s.name AND y.pr_number = 0
 WHERE s.account_id = $1 AND s.name = $2
 `
@@ -1480,6 +1480,7 @@ func (q *Queries) GetGitSource(ctx context.Context, db DBTX, arg GetGitSourcePar
 		&i.AgentContextGitSource.Live,
 		&i.AgentContextGitSource.SyncedCommit,
 		&i.AgentContextGitSource.SyncedKind,
+		&i.AgentContextGitSource.SyncedReads,
 		&i.AgentContextGitSource.SyncedVersion,
 		&i.AgentContextGitSource.SyncedAt,
 		&i.AgentContextGitSource.CreatedAt,
@@ -1690,7 +1691,7 @@ func (q *Queries) GetVersion(ctx context.Context, db DBTX, arg GetVersionParams)
 }
 
 const gitSourceForWork = `-- name: GitSourceForWork :one
-SELECT s.account_id, s.name, s.installation_id, s.repository, s.branch, s.path, s.live, s.synced_commit, s.synced_kind, s.synced_version, s.synced_at, s.created_at, s.updated_at, a.plan FROM agent_context_git_sources s JOIN accounts a ON a.id = s.account_id
+SELECT s.account_id, s.name, s.installation_id, s.repository, s.branch, s.path, s.live, s.synced_commit, s.synced_kind, s.synced_reads, s.synced_version, s.synced_at, s.created_at, s.updated_at, a.plan FROM agent_context_git_sources s JOIN accounts a ON a.id = s.account_id
 WHERE s.account_id = $1 AND s.name = $2
 `
 
@@ -1717,12 +1718,45 @@ func (q *Queries) GitSourceForWork(ctx context.Context, db DBTX, arg GitSourceFo
 		&i.AgentContextGitSource.Live,
 		&i.AgentContextGitSource.SyncedCommit,
 		&i.AgentContextGitSource.SyncedKind,
+		&i.AgentContextGitSource.SyncedReads,
 		&i.AgentContextGitSource.SyncedVersion,
 		&i.AgentContextGitSource.SyncedAt,
 		&i.AgentContextGitSource.CreatedAt,
 		&i.AgentContextGitSource.UpdatedAt,
 		&i.Plan,
 	)
+	return i, err
+}
+
+const heldGitSync = `-- name: HeldGitSync :one
+SELECT s.live, s.synced_version, v.digest AS synced_digest
+FROM agent_context_git_syncs y
+JOIN agent_context_git_sources s ON s.account_id = y.account_id AND s.name = y.name
+LEFT JOIN agent_context_packages p ON p.account_id = s.account_id AND p.name = s.name
+LEFT JOIN agent_context_package_versions v ON v.package_id = p.id AND v.version = s.synced_version
+WHERE y.account_id = $1 AND y.name = $2 AND y.pr_number = 0 AND y.owner = $3 AND y.state = 'running'
+FOR UPDATE OF y
+`
+
+type HeldGitSyncParams struct {
+	AccountID pgtype.UUID
+	Name      string
+	Owner     string
+}
+
+type HeldGitSyncRow struct {
+	Live          bool
+	SyncedVersion pgtype.Int4
+	SyncedDigest  pgtype.Text
+}
+
+// The source of a branch sync that its worker still holds, and the digest of
+// the version the last sync left. A changed or removed source takes its
+// syncs with it.
+func (q *Queries) HeldGitSync(ctx context.Context, db DBTX, arg HeldGitSyncParams) (HeldGitSyncRow, error) {
+	row := db.QueryRow(ctx, heldGitSync, arg.AccountID, arg.Name, arg.Owner)
+	var i HeldGitSyncRow
+	err := row.Scan(&i.Live, &i.SyncedVersion, &i.SyncedDigest)
 	return i, err
 }
 
@@ -3541,13 +3575,14 @@ func (q *Queries) RecordAgentRunOutcomes(ctx context.Context, db DBTX, arg Recor
 
 const recordGitSynced = `-- name: RecordGitSynced :exec
 UPDATE agent_context_git_sources SET synced_commit = $1, synced_kind = $2,
-  synced_version = $3, synced_at = now()
-WHERE account_id = $4 AND name = $5
+  synced_reads = $3::text[], synced_version = $4, synced_at = now()
+WHERE account_id = $5 AND name = $6
 `
 
 type RecordGitSyncedParams struct {
 	SyncedCommit  string
 	SyncedKind    string
+	SyncedReads   []string
 	SyncedVersion pgtype.Int4
 	AccountID     pgtype.UUID
 	Name          string
@@ -3557,6 +3592,7 @@ func (q *Queries) RecordGitSynced(ctx context.Context, db DBTX, arg RecordGitSyn
 	_, err := db.Exec(ctx, recordGitSynced,
 		arg.SyncedCommit,
 		arg.SyncedKind,
+		arg.SyncedReads,
 		arg.SyncedVersion,
 		arg.AccountID,
 		arg.Name,
@@ -4539,7 +4575,7 @@ INSERT INTO agent_context_git_sources AS s (account_id, name, installation_id, r
 VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (account_id, name) DO UPDATE SET installation_id = excluded.installation_id, repository = excluded.repository,
   branch = excluded.branch, path = excluded.path, live = excluded.live, updated_at = now(),
-  synced_commit = '', synced_kind = '', synced_version = NULL, synced_at = NULL
+  synced_commit = '', synced_kind = '', synced_reads = '{}', synced_version = NULL, synced_at = NULL
 `
 
 type UpsertGitSourceParams struct {

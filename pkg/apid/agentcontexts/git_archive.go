@@ -3,6 +3,7 @@ package agentcontexts
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -21,33 +22,47 @@ var errArchiveSize = &syncError{codeGitTooLarge, "the repository unpacks to more
 // readRepositoryArchive unpacks what a package needs from a GitHub archive
 // below dir into scratch, and reads it. scratch is an os.Root, so neither a
 // file name nor a link in the archive reaches outside it.
-func readRepositoryArchive(archive io.ReadSeeker, name, dir, scratch string, max int64) (agentcontext.Bundle, string, error) {
+//
+// An import is read again until it names no file that was not looked for:
+// what an instruction file imports, or links to, is only known once it is
+// unpacked.
+func readRepositoryArchive(ctx context.Context, archive io.ReadSeeker, name, dir, scratch string, max int64) (agentcontext.Tree, error) {
 	isPackage := false
-	err := walkArchive(archive, dir, max, func(p string, h *tar.Header, _ io.Reader) error {
+	err := walkArchive(ctx, archive, dir, max, func(p string, h *tar.Header, _ io.Reader) error {
 		isPackage = isPackage || p == agentcontext.ManifestPath && h.Typeflag == tar.TypeReg
 		return nil
 	})
 	if err != nil {
-		return agentcontext.Bundle{}, "", err
+		return agentcontext.Tree{}, err
 	}
 	if err := os.Mkdir(scratch, 0o700); err != nil {
-		return agentcontext.Bundle{}, "", fmt.Errorf("agent context sync: scratch: %w", err)
+		return agentcontext.Tree{}, fmt.Errorf("agent context sync: scratch: %w", err)
 	}
 	root, err := os.OpenRoot(scratch)
 	if err != nil {
-		return agentcontext.Bundle{}, "", fmt.Errorf("agent context sync: scratch: %w", err)
+		return agentcontext.Tree{}, fmt.Errorf("agent context sync: scratch: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	x := &extractor{root: root, isPackage: isPackage}
-	if err := walkArchive(archive, dir, max, x.take); err != nil {
-		return agentcontext.Bundle{}, "", err
+	x := &extractor{root: root, isPackage: isPackage, looked: map[string]bool{}, want: map[string]bool{}}
+	for pass := 1; ; pass++ {
+		if err := walkArchive(ctx, archive, dir, max, x.take); err != nil {
+			return agentcontext.Tree{}, err
+		}
+		tree, err := agentcontext.ReadTree(name, root.FS())
+		if !x.lookFor(append(tree.Reads, x.links...)) || pass == importPassesMax {
+			tree.Reads = x.reads
+			return tree, err
+		}
 	}
-	return agentcontext.ReadTree(name, root.FS())
 }
+
+// importPassesMax is how often an archive is read: once for the instruction
+// files, then for each level of what they import or link to.
+const importPassesMax = 12
 
 // walkArchive visits the files and links of a GitHub archive below dir, by
 // their path there. GitHub puts everything in one top-level directory.
-func walkArchive(archive io.ReadSeeker, dir string, max int64, visit func(p string, h *tar.Header, r io.Reader) error) error {
+func walkArchive(ctx context.Context, archive io.ReadSeeker, dir string, max int64, visit func(p string, h *tar.Header, r io.Reader) error) error {
 	if _, err := archive.Seek(0, io.SeekStart); err != nil {
 		return fmt.Errorf("agent context sync: rewind archive: %w", err)
 	}
@@ -56,15 +71,20 @@ func walkArchive(archive io.ReadSeeker, dir string, max int64, visit func(p stri
 		return fmt.Errorf("agent context sync: archive: %w", err)
 	}
 	defer func() { _ = gz.Close() }()
-	limited := &io.LimitedReader{R: gz, N: max}
+	// One byte more than allowed, so that N reaches 0 only past the limit.
+	limited := &io.LimitedReader{R: gz, N: max + 1}
 	tr := tar.NewReader(limited)
 	for {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("agent context sync: archive: %w", err)
+		}
 		h, err := tr.Next()
 		switch {
+		case err != nil && limited.N <= 0:
+			// The limit can fall between two files, which reads as the end.
+			return errArchiveSize
 		case errors.Is(err, io.EOF):
 			return nil
-		case err != nil && limited.N <= 0:
-			return errArchiveSize
 		case err != nil:
 			return fmt.Errorf("agent context sync: archive: %w", err)
 		case h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeSymlink:
@@ -90,6 +110,38 @@ type extractor struct {
 	isPackage bool
 	files     int
 	bytes     int64
+
+	// An import's first pass takes the files found by their path, each later
+	// one those in want. links are where the links taken so far lead, reads
+	// every path looked for.
+	later  bool
+	want   map[string]bool
+	looked map[string]bool
+	links  []string
+	reads  []string
+}
+
+// lookFor makes paths the files of the next pass and reports whether any of
+// them is new.
+func (x *extractor) lookFor(paths []string) bool {
+	x.later, x.links = true, nil
+	clear(x.want)
+	for _, p := range paths {
+		if !x.looked[p] {
+			x.looked[p], x.want[p] = true, true
+			x.reads = append(x.reads, p)
+		}
+	}
+	return len(x.want) > 0
+}
+
+// wanted reports whether this pass of an import takes p.
+func (x *extractor) wanted(p string) bool {
+	if x.later {
+		// The first pass took it already.
+		return x.want[p] && !agentcontext.ImportCandidate(p)
+	}
+	return agentcontext.ImportCandidate(p)
 }
 
 func (x *extractor) take(p string, h *tar.Header, r io.Reader) error {
@@ -100,7 +152,7 @@ func (x *extractor) take(p string, h *tar.Header, r io.Reader) error {
 		}
 		// ReadTree names the file that is one too many.
 		maxFiles, maxBytes = api.AgentContextFilesMax+2, api.AgentContextVersionBytesMax+api.AgentContextVersionBytesMax/2
-	} else if !agentcontext.ImportCandidate(p) || h.Size > api.AgentContextGitImportFileMaxBytes {
+	} else if !x.wanted(p) || h.Size > api.AgentContextGitImportFileMaxBytes {
 		return nil
 	}
 	if x.files++; x.files > maxFiles {
@@ -118,6 +170,9 @@ func (x *extractor) take(p string, h *tar.Header, r io.Reader) error {
 		// follow one that leads out of it.
 		if err := x.root.Symlink(filepath.FromSlash(h.Linkname), name); err != nil {
 			return fmt.Errorf("agent context sync: link %s: %w", p, err)
+		}
+		if target := path.Join(path.Dir(p), h.Linkname); !path.IsAbs(h.Linkname) && filepath.IsLocal(target) {
+			x.links = append(x.links, target)
 		}
 		return nil
 	}

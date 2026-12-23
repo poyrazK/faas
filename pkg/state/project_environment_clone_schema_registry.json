@@ -29859,6 +29859,7 @@
       "synced_at",
       "synced_commit",
       "synced_kind",
+      "synced_reads",
       "synced_version",
       "updated_at"
     ],

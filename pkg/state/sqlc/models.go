@@ -569,6 +569,7 @@ type AgentContextGitSource struct {
 	Live           bool
 	SyncedCommit   string
 	SyncedKind     string
+	SyncedReads    []string
 	SyncedVersion  pgtype.Int4
 	SyncedAt       pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz

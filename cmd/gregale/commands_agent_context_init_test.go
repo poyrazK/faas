@@ -53,6 +53,26 @@ func TestAgentPackageInitThenPush(t *testing.T) {
 	}
 }
 
+// A file whose source is gone stays in the package, so init names it.
+func TestAgentPackageInitForceNamesLeftovers(t *testing.T) {
+	srv := (&fakeAgentContextAPI{}).serve(t)
+	dir := writeTestTree(t, map[string]string{"AGENTS.md": "x", "GEMINI.md": "y"})
+	if code, out := runAgentContextCLI(t, srv, "agent", "package", "init", dir, "--name", "frontend"); code != 0 {
+		t.Fatalf("init: %d %q", code, out)
+	}
+	if err := os.Remove(filepath.Join(dir, "GEMINI.md")); err != nil {
+		t.Fatal(err)
+	}
+	code, out := runAgentContextCLI(t, srv, "agent", "package", "init", dir, "--name", "frontend", "--force", "--json")
+	var got struct{ Warnings []string }
+	if err := json.Unmarshal([]byte(out), &got); code != 0 || err != nil || len(got.Warnings) != 1 || !strings.HasPrefix(got.Warnings[0], "instructions/gemini.md was there before") {
+		t.Fatalf("init --force: %d %v %q", code, err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "agent-context/instructions/gemini.md")); err != nil {
+		t.Fatalf("init removed a file it cannot know is its own: %v", err)
+	}
+}
+
 func TestAgentPackageInitRefusals(t *testing.T) {
 	srv := (&fakeAgentContextAPI{}).serve(t)
 	if code, _ := runAgentContextCLI(t, srv, "agent", "package", "init", t.TempDir()); code != 1 {

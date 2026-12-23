@@ -441,6 +441,7 @@ CREATE TABLE agent_context_git_sources (
     live            boolean NOT NULL DEFAULT false,
     synced_commit   text NOT NULL DEFAULT '' CHECK (synced_commit ~ '^([0-9a-f]{40})?$'),
     synced_kind     text NOT NULL DEFAULT '' CHECK (synced_kind IN ('', 'package', 'import')),
+    synced_reads    text[] NOT NULL DEFAULT '{}',
     synced_version  integer CHECK (synced_version >= 1),
     synced_at       timestamptz,
     created_at      timestamptz NOT NULL DEFAULT now(),

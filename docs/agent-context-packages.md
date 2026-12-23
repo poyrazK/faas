@@ -23,6 +23,12 @@ rules, and skills folders, and writes a package to `agent-context/`. Your
 own files are not changed and nothing is sent. It prints what it left out
 and why. Add documents with `--docs docs`.
 
+A file that `CLAUDE.md` or another root file imports with `@path` comes along,
+whatever its type. Rules in a subdirectory apply to that part of the tree, so
+they go to `knowledge/`. When two skills share a name, the first one found is
+taken. Running `init` again with `--force` writes over the package and names
+the files that were already there and that it did not write.
+
 | Directory | What goes there | How the agent gets it |
 |---|---|---|
 | `instructions/` | Rules that always apply | In every model call |
@@ -137,10 +143,13 @@ gregale agent package git connect shop --repo acme/shop --path agent-context
 ```
 
 - A push to the branch that changes the package stores a new version. It is
-  a draft unless you connect with `--live`.
+  a draft unless you connect with `--live`. A push that leaves the package
+  as the last sync read it changes nothing, so a rollback stays in place.
 - A pull request that changes the package gets one comment with the changed
   files and the token difference. The comment is updated on each push. Pull
   requests from forks get none, and no pull request ever stores a version.
+  If the package was already broken before the pull request, there is no
+  comment about it.
 - `--branch` follows a branch other than `main`. `gregale agent package git
   status shop` shows the last sync, `sync` runs one now and `disconnect`
   stops following. The versions stay.

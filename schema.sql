@@ -40252,6 +40252,7 @@ CREATE TABLE public.agent_context_git_sources (
     live boolean DEFAULT false NOT NULL,
     synced_commit text DEFAULT ''::text NOT NULL,
     synced_kind text DEFAULT ''::text NOT NULL,
+    synced_reads text[] DEFAULT '{}'::text[] NOT NULL,
     synced_version integer,
     synced_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,

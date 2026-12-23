@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/agentcontext"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts/sqlc"
 )
@@ -142,6 +143,7 @@ type GitSyncWork struct {
 	Plan        api.Plan
 	Source      api.AgentContextGitSource
 	SyncedKind  string
+	SyncedReads []string
 	PullRequest int
 	Commit      string
 	Attempts    int
@@ -164,7 +166,7 @@ func (s *Store) ClaimGitSync(ctx context.Context, owner string) (GitSyncWork, er
 			return err
 		}
 		out = GitSyncWork{AccountID: idString(y.AccountID), Plan: api.Plan(src.Plan), Source: gitSourceOut(src.AgentContextGitSource, y),
-			SyncedKind: src.AgentContextGitSource.SyncedKind, PullRequest: int(y.PrNumber), Commit: y.CommitSha,
+			SyncedKind: src.AgentContextGitSource.SyncedKind, SyncedReads: src.AgentContextGitSource.SyncedReads, PullRequest: int(y.PrNumber), Commit: y.CommitSha,
 			Attempts: int(y.Attempts), Commented: y.Commented, owner: owner, seq: y.Seq}
 		return nil
 	})
@@ -172,14 +174,42 @@ func (s *Store) ClaimGitSync(ctx context.Context, owner string) (GitSyncWork, er
 }
 
 // GitSyncResult is how a sync ended. A branch sync that read the
-// repository names the commit, kind and version it left the package at.
+// repository names the commit, kind and version it left the package at, and
+// the files an import looked up.
 type GitSyncResult struct {
 	Commit    string
 	Kind      string
+	Reads     []string
 	Version   *int
 	Commented bool
 	ErrorCode string
 	Error     string
+}
+
+// PushGitSync stores what a branch sync read, unless the source was changed
+// or removed, or the lease lost, while it ran (ErrGitSyncLost). A bundle
+// equal to the version the last sync left is not pushed again, so a rollback
+// or a version pushed another way stands until the branch changes the
+// package.
+func (s *Store) PushGitSync(ctx context.Context, w GitSyncWork, b agentcontext.Bundle, note string) (int, error) {
+	version := 0
+	err := s.write(ctx, w.AccountID, func(tx pgx.Tx, acct pgtype.UUID) error {
+		held, err := s.q.HeldGitSync(ctx, tx, sqlc.HeldGitSyncParams{AccountID: acct, Name: w.Source.Package, Owner: w.owner})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrGitSyncLost
+		}
+		if err != nil {
+			return err
+		}
+		if held.SyncedVersion.Valid && held.SyncedDigest.String == b.Digest {
+			version = int(held.SyncedVersion.Int32)
+			return nil
+		}
+		out, err := s.push(ctx, tx, acct, w.Plan, b, note, held.Live)
+		version = out.Version.Version
+		return err
+	})
+	return version, err
 }
 
 // FinishGitSync ends a sync, failed when the result has an error code.
@@ -205,7 +235,7 @@ func (s *Store) FinishGitSync(ctx context.Context, w GitSyncWork, r GitSyncResul
 			return nil
 		}
 		return s.q.RecordGitSynced(ctx, tx, sqlc.RecordGitSyncedParams{AccountID: acct, Name: w.Source.Package,
-			SyncedCommit: r.Commit, SyncedKind: r.Kind, SyncedVersion: int4(r.Version)})
+			SyncedCommit: r.Commit, SyncedKind: r.Kind, SyncedReads: append([]string{}, r.Reads...), SyncedVersion: int4(r.Version)})
 	})
 }
 

@@ -196,6 +196,12 @@ service Githubd {
   // only; incomplete evidence always falls back to running CI.
   rpc GetCIChangedFiles(GetCIChangedFilesRequest) returns (GetCIChangedFilesResponse);
 
+  // The merge base of two exact commits, whatever the size of the comparison.
+  // apid compares a pull request's context package with it when
+  // GetCIChangedFiles cannot be complete (ADR-20261218233807, amendment 10).
+  // Local socket only.
+  rpc GetMergeBase(GetMergeBaseRequest) returns (GetMergeBaseResponse);
+
   // Read-only qualification of a classic review protection policy for an
   // exact repository ID and current branch head. This is not approval of a
   // merge or environment revision. Served on the local control-plane socket.
@@ -747,6 +753,18 @@ message GetCIChangedFilesRequest {
   string repo_full_name = 3;
   string base_sha = 4;
   string head_sha = 5;
+}
+
+message GetMergeBaseRequest {
+  string account_id = 1;
+  int64 installation_id = 2;
+  string repo_full_name = 3;
+  string base_sha = 4;
+  string head_sha = 5;
+}
+
+message GetMergeBaseResponse {
+  string merge_base_sha = 1;
 }
 
 message CIChangedFile {

@@ -50,9 +50,12 @@ type ImportSkip struct {
 
 // Import is the package built from a repository.
 type Import struct {
-	Bundle       Bundle
-	Files        []ImportedFile
-	Skipped      []ImportSkip
+	Bundle  Bundle
+	Files   []ImportedFile
+	Skipped []ImportSkip
+	// Reads are the @path imports that were looked up, found or not. With
+	// the files ImportCandidate names, they decide the package.
+	Reads        []string
 	PinnedTokens int
 	PinnedBytes  int
 }
@@ -89,38 +92,39 @@ type importer struct {
 	files  []File
 	byPath map[string]string
 	bySum  map[[32]byte]string
+	skills map[string]string // skill name: the first folder found
+	folder map[string]bool   // skill folder: whether its files are taken
+	reads  map[string]bool
+	queue  []alwaysFile
 	total  int64
 }
 
+// alwaysFile is a file loaded into every conversation whose imports are
+// still to be followed.
+type alwaysFile struct {
+	src   string
+	data  []byte
+	depth int
+}
+
 // ImportRepository builds a package from the agent instructions in fsys. It
-// refuses a repository that has none, and what a push would refuse.
+// refuses a repository that has none, and what a push would refuse; Reads is
+// set even then.
 func ImportRepository(fsys fs.FS, opts ImportOptions) (Import, error) {
 	if !ValidName(opts.Name) {
 		return Import{}, problem("agent_context_invalid_name", "", "package name %q must be a DNS label", opts.Name)
 	}
-	im := &importer{fsys: fsys, opts: opts, byPath: map[string]string{}, bySum: map[[32]byte]string{}}
-	found, err := im.find()
-	if err != nil {
-		return Import{}, err
-	}
-	for _, src := range found {
-		if err := im.take(src); err != nil {
-			return Import{}, err
-		}
-	}
-	if err := im.docs(); err != nil {
-		return Import{}, err
-	}
-	if len(im.files) == 0 {
-		return Import{}, problem("agent_context_nothing_to_import", "",
-			"found no AGENTS.md, CLAUDE.md, .cursor/rules, copilot instructions or skills to import")
+	im := &importer{fsys: fsys, opts: opts, byPath: map[string]string{}, bySum: map[[32]byte]string{},
+		skills: map[string]string{}, folder: map[string]bool{}, reads: map[string]bool{}}
+	if err := im.collect(); err != nil {
+		return Import{Reads: im.out.Reads}, err
 	}
 	m, err := parseManifest(opts.Name, nil)
 	if err != nil {
-		return Import{}, err
+		return Import{Reads: im.out.Reads}, err
 	}
 	if im.out.Bundle, err = checkBundle(m, im.files); err != nil {
-		return Import{}, err
+		return Import{Reads: im.out.Reads}, err
 	}
 	for _, f := range im.out.Bundle.Files {
 		if MatchAny(PinnedGlobs(m), f.Path) {
@@ -129,6 +133,37 @@ func ImportRepository(fsys fs.FS, opts ImportOptions) (Import, error) {
 		}
 	}
 	return im.out, nil
+}
+
+// collect takes every file of the package. Root files and what they import
+// go first: a file that is also a rule or a nested AGENTS.md is pinned when a
+// root file imports it.
+func (im *importer) collect() error {
+	found, err := im.find()
+	if err != nil {
+		return err
+	}
+	for _, root := range []bool{true, false} {
+		for _, src := range found {
+			if _, ok := importAlways[src]; ok != root {
+				continue
+			}
+			if err := im.take(src); err != nil {
+				return err
+			}
+		}
+		if err := im.followImports(); err != nil {
+			return err
+		}
+	}
+	if err := im.docs(); err != nil {
+		return err
+	}
+	if len(im.files) == 0 {
+		return problem("agent_context_nothing_to_import", "",
+			"found no AGENTS.md, CLAUDE.md, .cursor/rules, copilot instructions or skills to import")
+	}
+	return nil
 }
 
 // find lists the instruction and skill files, root files first so that a
@@ -188,8 +223,9 @@ func (im *importer) skipDir(p, name string) bool {
 	return false
 }
 
-// ImportCandidate reports a file an import may read: an instruction, rule or
-// skill file, or a text document one of them can import.
+// ImportCandidate reports a file an import finds by its path: an
+// instruction, rule or skill file, or the manifest that marks a directory as
+// a package. The files those import are in Import.Reads.
 func ImportCandidate(p string) bool {
 	dir := path.Dir(p)
 	for _, seg := range strings.Split(dir, "/") {
@@ -197,7 +233,7 @@ func ImportCandidate(p string) bool {
 			return false
 		}
 	}
-	return isImportSource(p) || isDocument(p)
+	return isImportSource(p) || path.Base(p) == ManifestPath
 }
 
 func isDocument(p string) bool {
@@ -213,7 +249,8 @@ func isImportSource(p string) bool {
 }
 
 // ruleName returns a rule file's name without its directory and suffix:
-// .cursor/rules/api/errors.mdc is api/errors.
+// .cursor/rules/api/errors.mdc is api/errors. A rules directory below the
+// root puts its own directory in front.
 func ruleName(p string) string {
 	for _, r := range []struct{ dir, suffix string }{
 		{".cursor/rules/", ".mdc"}, {".claude/rules/", ".md"}, {".github/instructions/", ".instructions.md"},
@@ -258,13 +295,14 @@ func (im *importer) take(src string) error {
 		return nil
 	}
 	if name := ruleName(src); name != "" {
-		if ruleAlways(data) {
+		// A nested rules directory applies to its part of the tree only.
+		if strings.HasPrefix(src, ".") && ruleAlways(data) {
 			return im.add(src, "instructions/rules/"+name+".md", data, true)
 		}
 		return im.add(src, "knowledge/rules/"+name+".md", data, false)
 	}
 	if name, ok := importAlways[src]; ok {
-		return im.takeAlways(src, "instructions/"+name, data, 0)
+		return im.takeAlways(alwaysFile{src: src, data: data}, "instructions/"+name)
 	}
 	// A nested file applies to its directory only.
 	return im.add(src, "knowledge/directories/"+strings.ToLower(src), data, false)
@@ -273,50 +311,76 @@ func (im *importer) take(src string) error {
 // importDepthMax is how far @path imports are followed, as Claude Code does.
 const importDepthMax = 5
 
-// takeAlways adds a root file and the files it imports with @path, which are
-// loaded with it. A file that is only an import adds nothing of its own.
-func (im *importer) takeAlways(src, dst string, data []byte, depth int) error {
-	refs, only := importRefs(data)
-	if !only {
-		if err := im.add(src, dst, data, true); err != nil {
-			return err
-		}
+// importRefMaxLen is the longest @path taken for a path.
+const importRefMaxLen = 1024
+
+// takeAlways adds a file that is loaded into every conversation and queues
+// it for followImports. A file that is only an import adds nothing of its
+// own.
+func (im *importer) takeAlways(f alwaysFile, dst string) error {
+	im.queue = append(im.queue, f)
+	if _, only := importRefs(f.data); only {
+		return nil
 	}
-	for _, ref := range refs {
-		target := path.Join(path.Dir(src), ref)
-		if strings.HasPrefix(ref, "~") || strings.HasPrefix(ref, "/") || !fs.ValidPath(target) {
-			im.skip(ref, src+" imports it from outside the repository")
-			continue
-		}
-		if _, root := importAlways[target]; root {
-			continue
-		}
-		if depth >= importDepthMax {
-			im.skip(target, fmt.Sprintf("imports are followed %d deep", importDepthMax))
-			continue
-		}
-		if info, err := fs.Stat(im.fsys, target); err != nil || !info.Mode().IsRegular() {
-			// Not every @word is an import: @types/node is a package.
-			if strings.HasSuffix(ref, ".md") {
-				im.skip(target, src+" imports it, and it does not exist")
+	return im.add(f.src, dst, f.data, true)
+}
+
+// followImports adds the files that queued files import with @path, which
+// are loaded with them. It goes level by level and looks at a file once, so
+// files that import each other end and each is met at its lowest depth.
+func (im *importer) followImports() error {
+	for len(im.queue) > 0 {
+		f := im.queue[0]
+		im.queue = im.queue[1:]
+		refs, _ := importRefs(f.data)
+		for _, ref := range refs {
+			target := path.Join(path.Dir(f.src), ref)
+			if strings.HasPrefix(ref, "~") || strings.HasPrefix(ref, "/") || !fs.ValidPath(target) {
+				im.skip(ref, f.src+" imports it from outside the repository")
+				continue
 			}
-			continue
-		}
-		body, ok := im.read(target)
-		if !ok {
-			continue
-		}
-		if err := im.takeAlways(target, "instructions/imported/"+target, body, depth+1); err != nil {
-			return err
+			if _, root := importAlways[target]; root || im.reads[target] {
+				continue
+			}
+			if f.depth >= importDepthMax {
+				im.skip(target, fmt.Sprintf("imports are followed %d deep", importDepthMax))
+				continue
+			}
+			if len(im.reads) >= api.AgentContextImportRefsMax {
+				im.skip(target, fmt.Sprintf("at most %d imports are followed", api.AgentContextImportRefsMax))
+				im.queue = nil
+				return nil
+			}
+			im.reads[target] = true
+			im.out.Reads = append(im.out.Reads, target)
+			if err := im.takeImport(f, ref, target); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+func (im *importer) takeImport(f alwaysFile, ref, target string) error {
+	if info, err := fs.Stat(im.fsys, target); err != nil || !info.Mode().IsRegular() {
+		// Not every @word is an import: @types/node is a package.
+		if strings.HasSuffix(ref, ".md") {
+			im.skip(target, f.src+" imports it, and it does not exist")
+		}
+		return nil
+	}
+	data, ok := im.read(target)
+	if !ok {
+		return nil
+	}
+	return im.takeAlways(alwaysFile{src: target, data: data, depth: f.depth + 1}, "instructions/imported/"+target)
 }
 
 // importRefs finds @path imports outside code, and whether the file holds
 // nothing else.
 func importRefs(data []byte) (refs []string, only bool) {
 	only, fence := true, false
+	seen := map[string]bool{}
 	for _, line := range strings.Split(string(data), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
@@ -330,11 +394,12 @@ func importRefs(data []byte) (refs []string, only bool) {
 			for _, word := range strings.Fields(part) {
 				ref, ok := strings.CutPrefix(word, "@")
 				ref = strings.TrimRight(ref, ".,;:)")
-				if i%2 == 1 || !ok || !strings.ContainsAny(ref, "./") {
+				if i%2 == 1 || !ok || !strings.ContainsAny(ref, "./") || len(ref) > importRefMaxLen {
 					only = false
 					continue
 				}
-				if !slices.Contains(refs, ref) {
+				if !seen[ref] {
+					seen[ref] = true
 					refs = append(refs, ref)
 				}
 			}
@@ -370,17 +435,40 @@ func ruleAlways(data []byte) bool {
 	return fm["paths"] == nil && fm["globs"] == nil && fm["description"] == nil
 }
 
+// takeSkill adds a file of a skill. Two folders with one name are the same
+// skill when their SKILL.md is; otherwise the first found is taken, because a
+// mix of both would be neither.
 func (im *importer) takeSkill(src, rest string) error {
 	name, _, nested := strings.Cut(rest, "/")
 	root := strings.TrimSuffix(src, rest) + name
 	if _, err := fs.Stat(im.fsys, path.Join(root, "SKILL.md")); !nested || err != nil {
 		return nil //nolint:nilerr // Without a SKILL.md it is not an Agent Skill.
 	}
+	take, known := im.folder[root]
+	if !known {
+		first, named := im.skills[name]
+		if !named {
+			im.skills[name] = root
+		}
+		take = !named || im.sameSkill(first, root)
+		if im.folder[root] = take; !take {
+			im.skip(root, fmt.Sprintf("%s is another skill named %s", first, name))
+		}
+	}
+	if !take {
+		return nil
+	}
 	data, ok := im.read(src)
 	if !ok {
 		return nil
 	}
 	return im.add(src, "skills/"+rest, data, false)
+}
+
+func (im *importer) sameSkill(a, b string) bool {
+	x, errX := fs.ReadFile(im.fsys, path.Join(a, "SKILL.md"))
+	y, errY := fs.ReadFile(im.fsys, path.Join(b, "SKILL.md"))
+	return errX == nil && errY == nil && bytes.Equal(x, y)
 }
 
 func (im *importer) docs() error {

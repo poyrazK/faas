@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentcontext"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
 )
@@ -100,6 +101,98 @@ func TestGitSourceSyncLifecycle(t *testing.T) {
 	}
 	if err := s.DeleteGitSource(ctx, acct, "shop"); !errors.Is(err, agentcontexts.ErrNotFound) {
 		t.Fatalf("second delete: %v", err)
+	}
+}
+
+// A sync stores nothing for a source that changed while it ran, and does not
+// put back what a rollback or another push replaced.
+func TestPushGitSync(t *testing.T) {
+	s, pool := open(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO github_installations (account_id, installation_id) VALUES ('`+acct+`', 7)`); err != nil {
+		t.Fatal(err)
+	}
+	req := api.PutAgentContextGitSourceRequest{Repository: "acme/shop", Branch: "main", Live: true}
+	put := func() {
+		t.Helper()
+		if _, err := s.PutGitSource(ctx, acct, api.PlanPro, "shop", req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim := func() agentcontexts.GitSyncWork {
+		t.Helper()
+		w, err := s.ClaimGitSync(ctx, "w")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	files := func(body string) agentcontext.Bundle { return bundle(t, "shop", map[string]string{"a.md": body}) }
+	sync := func(body string, want int) {
+		t.Helper()
+		w := claim()
+		got, err := s.PushGitSync(ctx, w, files(body), "n")
+		if err != nil || got != want {
+			t.Fatalf("sync of %q stored %d, %v; want %d", body, got, err, want)
+		}
+		if err := s.FinishGitSync(ctx, w, agentcontexts.GitSyncResult{Commit: commitA, Kind: "import", Reads: []string{"a.json"}, Version: &got}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.RequestGitSync(ctx, acct, "shop"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live := func(want int) {
+		t.Helper()
+		p, err := s.Get(ctx, acct, "shop")
+		if err != nil || p.LiveVersion == nil || *p.LiveVersion != want {
+			t.Fatalf("live %+v, %v; want %d", p.LiveVersion, err, want)
+		}
+	}
+	put()
+	sync("one", 1)
+	sync("two", 2)
+	live(2)
+	if _, err := s.Rollback(ctx, acct, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	sync("two", 2)
+	live(1)
+	// A version pushed by hand on top stays the newest one too.
+	if _, err := s.Push(ctx, acct, api.PlanPro, files("by hand"), "", true); err != nil {
+		t.Fatal(err)
+	}
+	sync("two", 2)
+	live(3)
+	sync("three", 4)
+	live(4)
+
+	w := claim()
+	if len(w.SyncedReads) != 1 || w.SyncedReads[0] != "a.json" {
+		t.Fatalf("reads %v", w.SyncedReads)
+	}
+	lost := func(w agentcontexts.GitSyncWork, after string) {
+		t.Helper()
+		if v, err := s.PushGitSync(ctx, w, files("late"), "n"); !errors.Is(err, agentcontexts.ErrGitSyncLost) {
+			t.Fatalf("after %s the sync stored %d, %v", after, v, err)
+		}
+	}
+	put()
+	lost(w, "a change of the source")
+	w = claim()
+	if err := s.DeleteGitSource(ctx, acct, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	lost(w, "a disconnect")
+	live(4)
+	put()
+	w = claim()
+	if err := s.Delete(ctx, acct, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	lost(w, "a delete")
+	if _, err := s.Get(ctx, acct, "shop"); !errors.Is(err, agentcontexts.ErrNotFound) {
+		t.Fatalf("the deleted package came back: %v", err)
 	}
 }
 
