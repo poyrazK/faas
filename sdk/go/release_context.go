@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -64,6 +65,33 @@ func WithGregaleCustomer(ctx context.Context, tenantID string) context.Context {
 func GregaleCustomerFromContext(ctx context.Context) (string, bool) {
 	tenantID, ok := ctx.Value(gregaleCustomerContextKey{}).(string)
 	return tenantID, ok && tenantID != ""
+}
+
+// GregalePlatformTenantFeaturesHeader is stamped by Gregale with the plan
+// features of the request's verified customer: comma-separated keys, "*" for
+// every feature or "-" for none. Clients cannot author it
+// (ADR-20261221215854).
+const GregalePlatformTenantFeaturesHeader = "X-Faas-Platform-Tenant-Features"
+
+var tenantFeaturePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
+
+// TenantHasFeature reports whether the verified customer making the request
+// has a plan feature. It is false when Gregale sent no feature list: no
+// verified customer, API monetization off, or the features could not be read.
+func TenantHasFeature(r *http.Request, feature string) bool {
+	values := r.Header.Values(GregalePlatformTenantFeaturesHeader)
+	if len(values) != 1 || !tenantFeaturePattern.MatchString(feature) {
+		return false
+	}
+	if strings.TrimSpace(values[0]) == "*" {
+		return true
+	}
+	for _, key := range strings.Split(values[0], ",") {
+		if strings.TrimSpace(key) == feature {
+			return true
+		}
+	}
+	return false
 }
 
 func cleanGregaleTenant(value string) string {
