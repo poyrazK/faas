@@ -56,7 +56,7 @@ func PresetDefaultPolicy(tools []string) *api.AgentCapabilityPolicy {
 // step has not shipped are refused, not ignored: a seller must never believe
 // a rule is enforced that is not. A policy that allows nothing and sets no
 // budget is dropped.
-func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchEnabled bool) (*api.AgentCapabilityPolicy, *api.Problem) {
+func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchEnabled, connectionsEnabled bool) (*api.AgentCapabilityPolicy, *api.Problem) {
 	if in == nil {
 		return nil, nil
 	}
@@ -64,10 +64,10 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchE
 	case in.TaintMode != "" && in.TaintMode != api.AgentCapabilityApprove && in.TaintMode != api.AgentCapabilityDeny:
 		return nil, api.ErrValidation(fmt.Sprintf("capability_policy.taint_mode must be %q (the default) or %q",
 			api.AgentCapabilityApprove, api.AgentCapabilityDeny))
-	case searchEnabled && len(in.Data) > 0:
+	case !searchEnabled && len(in.Web) > 0:
+		return nil, api.ErrValidation("capability_policy.web is not available yet; allow web_fetch under tools instead")
+	case !connectionsEnabled && in.Data != nil:
 		return nil, api.ErrValidation("capability_policy.data is not available yet")
-	case !searchEnabled && (len(in.Web) > 0 || len(in.Data) > 0):
-		return nil, api.ErrValidation("capability_policy.web and data are not available yet; allow web_fetch under tools instead")
 	case len(in.Tools) > api.AgentCapabilityPolicyToolsMax:
 		return nil, api.ErrValidation(fmt.Sprintf("capability_policy.tools has %d entries; at most %d are allowed",
 			len(in.Tools), api.AgentCapabilityPolicyToolsMax))
@@ -92,6 +92,11 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchE
 		seen[t.Name] = true
 		out.Tools = append(out.Tools, api.AgentCapabilityTool{Name: t.Name, Mode: t.Mode})
 	}
+	data, problem := validConnections(in.Data)
+	if problem != nil {
+		return nil, problem
+	}
+	out.Data = data
 	for i, name := range in.Sensitive {
 		switch {
 		case !out.Lists(name):
@@ -120,7 +125,7 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchE
 		}
 		out.Budgets = &api.AgentCapabilityBudgets{ToolCalls: b.ToolCalls}
 	}
-	if len(out.Tools) == 0 && out.Budgets == nil {
+	if len(out.Tools) == 0 && out.Data == nil && out.Budgets == nil {
 		return nil, nil
 	}
 	return out, nil

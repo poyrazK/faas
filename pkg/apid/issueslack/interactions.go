@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -24,7 +24,7 @@ func ValidSigningSecret(secret string) bool {
 	_, err := hex.DecodeString(secret)
 	return err == nil
 }
-func OpenSigningSecret(identities []*age.X25519Identity, blob []byte) (string, error) {
+func OpenSigningSecret(identities []*agekey.Identity, blob []byte) (string, error) {
 	namespace, raw, err := secretbox.OpenBytesMulti(identities, blob)
 	if err != nil || namespace != state.IssueSlackSigningSecretNamespace || !ValidSigningSecret(string(raw)) {
 		return "", state.ErrInvalidArgument

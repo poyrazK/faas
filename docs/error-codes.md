@@ -5094,6 +5094,18 @@ HTTP 503 Service Unavailable · Sandbox previews are off
 
 See [Run Docker in a sandbox](sandbox-docker.md).
 
+### `sandbox_volume_in_use`
+
+HTTP 409 Conflict · Sandbox volume in use
+
+See [Reuse a prepared sandbox and share data between sessions](sandbox-checkpoints-volumes.md).
+
+### `sandbox_volume_rw_attached`
+
+HTTP 409 Conflict · Sandbox holds named volumes
+
+See [Reuse a prepared sandbox and share data between sessions](sandbox-checkpoints-volumes.md).
+
 ### `saved_insight_changed`
 
 HTTP 409 Conflict · Saved report changed
@@ -5174,7 +5186,7 @@ HTTP 409 Conflict · Secret group is linked
 
 ### `secret_group_ownership_required`
 
-The response's `title` and `detail` describe the failure.
+HTTP 409 Conflict · Organization billing adoption required
 
 ### `secret_group_value_not_found`
 

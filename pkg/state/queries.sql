@@ -13237,6 +13237,15 @@ WITH candidate_apps AS (
  WHERE e.received_at<sqlc.arg(before) ORDER BY e.received_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF e SKIP LOCKED
 )
 DELETE FROM issue_events e USING expired x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id;
+-- name: IssueEraseExpiredExplanations :execrows
+-- ADR-20261223090000: an explanation quotes occurrences, so it leaves with
+-- them. Clearing issue_id erases the run's evidence and answer.
+WITH expired AS (
+ SELECT l.run_id FROM agent_run_issues l JOIN app_resource_accounts c ON c.app_id=l.app_id
+ WHERE l.issue_id IS NOT NULL AND c.plan=sqlc.arg(plan) AND l.created_at<sqlc.arg(before)
+ ORDER BY l.created_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF l SKIP LOCKED
+)
+UPDATE agent_run_issues l SET issue_id=NULL FROM expired x WHERE l.run_id=x.run_id;
 -- name: IssuePurgeExpiredTokens :execrows
 WITH expired AS (
  SELECT expired_token.id FROM issue_ingest_tokens expired_token WHERE expired_token.expires_at < sqlc.arg(now)
@@ -15639,6 +15648,14 @@ ON CONFLICT(deployment_id,workload_name) DO UPDATE SET artifact_id=EXCLUDED.arti
 -- name: PublishDeploymentRegistryMainRootfs :execrows
 UPDATE deployments SET rootfs_path=sqlc.arg(rootfs_path)::text,rootfs_key=sqlc.arg(storage_key)::text,rootfs_bytes=sqlc.arg(content_bytes)::bigint
 WHERE id=sqlc.arg(deployment_id)::uuid AND status IN ('pending','building','imaging','snapshotting');
+
+-- name: CopyDeploymentAgentCard :exec
+-- ADR-20261218143724 §2.1: a deployment made from another one's artifact
+-- serves the same agent card.
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, c.app_id, c.account_id, c.card, c.search FROM agent_cards c JOIN deployments d ON d.app_id = c.app_id
+ WHERE c.deployment_id = sqlc.arg(from_deployment)::uuid AND d.id = sqlc.arg(to_deployment)::uuid
+ON CONFLICT (deployment_id) DO NOTHING;
 
 -- name: StampDeploymentRuntimeBase :exec
 UPDATE deployments SET runtime_base=sqlc.arg(runtime_base)::text

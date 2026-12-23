@@ -13,11 +13,17 @@ name: free-plan-journeys
 # jobs_not_allowed and an upgrade link (image runs, ADR-1161) and that code
 # runs report the plan as not entitled.
 #
-# TestSandboxJobs runs on the Hobby fixture (Free has no sandboxes): job steps,
-# the dependency cache, the FIFO queue, job secrets, pipelines and templates
-# (ADR-20261206154100). Sandbox jobs are released per account, so the fixture
-# needs the agents capability (docs/runbooks/SandboxBeta.md). Every step must
-# pass: a skipped one means a switch went off.
+# TestSandboxFreePlan checks what Free gets of sandboxes (ADR-20261222150000):
+# a plain session works, and paid features and sandbox jobs are refused.
+#
+# TestSandboxJobs runs on the Hobby fixture (Free has no sandbox jobs): job
+# steps, the dependency cache, the FIFO queue, job secrets, pipelines and
+# templates (ADR-20261206154100).
+#
+# Sandboxes are released per account, so both fixtures need the agents
+# capability, and Hobby also needs stored_workflows for pipelines
+# (docs/runbooks/SandboxBeta.md). Every sandbox step must pass: a skipped one
+# means a switch went off.
 #
 # The fixture key is minted on the control plane, which only the fleet's
 # self-hosted runner reaches, so the whole job runs there. The key lives two
@@ -46,11 +52,15 @@ jobs:
       matrix:
         include:
           - plan: free
-            name: Free plan limits (Next.js and Bun fit, runs refused)
-            journeys: TestJSFrameworkSourceDeploys|TestRunsFreePlanRefused
+            name: Free plan limits (Next.js and Bun fit, runs and sandbox jobs refused)
+            journeys: TestJSFrameworkSourceDeploys|TestRunsFreePlanRefused|TestSandboxFreePlan
+            sandbox_test: TestSandboxFreePlan
+            sandbox_steps: plain_session paid_features_refused jobs_refused
           - plan: hobby
             name: Sandbox jobs on Hobby
             journeys: ^TestSandboxJobs$
+            sandbox_test: TestSandboxJobs
+            sandbox_steps: steps_outputs_cache_miss cache_hit fifo_queue_and_cancel_waiting secret_reference pipeline template
     runs-on: ["self-hosted", "linux", "faas-fleet-us"]
     environment: production-us
     timeout-minutes: 45
@@ -132,17 +142,18 @@ jobs:
             --token-file "$RUNNER_TEMP/journey-fixture.token" \
             --out "$RUNNER_TEMP/journeys"
 
-      - name: Every sandbox job step passed
-        if: matrix.plan == 'hobby'
+      - name: Every sandbox step passed
+        env:
+          SANDBOX_TEST: ${{ matrix.sandbox_test }}
+          SANDBOX_STEPS: ${{ matrix.sandbox_steps }}
         run: |
           set -euo pipefail
-          # The journey skips what an account is not offered; the fixture is
+          # The journeys skip what an account is not offered; the fixtures are
           # offered all of it.
-          jq -e '
+          jq -e --arg test "$SANDBOX_TEST" --arg steps "$SANDBOX_STEPS" '
             .steps as $s
-            | ["steps_outputs_cache_miss", "cache_hit", "fifo_queue_and_cancel_waiting",
-               "secret_reference", "pipeline", "template"]
-            | map(select($s["TestSandboxJobs/" + .].result != "pass"))
+            | $steps | split(" ")
+            | map(select($s[$test + "/" + .].result != "pass"))
             | if length == 0 then true else error("not passed: " + join(", ")) end
           ' "$RUNNER_TEMP/journeys/summary.json"
 

@@ -2,11 +2,13 @@ package secretbox
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // TestSealOpenRoundTrip exercises the happy path: Seal → Open returns the
@@ -67,7 +69,7 @@ func TestOpenWrongIdentity(t *testing.T) {
 // An invalid key must produce an error and NOT call age.
 func TestSealRejectsBadKey(t *testing.T) {
 	id := mustGenHostKey(t, "host.age")
-	for _, bad := range []string{"", "1STARTS_WITH_DIGIT", "lower", "WITH-DASH", "WITH SPACE"} {
+	for _, bad := range []string{"", "1STARTS_WITH_DIGIT", "_LEADING_UNDERSCORE", "WITH-DASH", "WITH SPACE"} {
 		if _, err := Seal(id.Recipient(), Envelope{bad: "v"}); err == nil {
 			t.Errorf("Seal(%q): expected error", bad)
 		}
@@ -106,7 +108,11 @@ func TestSealNilArgs(t *testing.T) {
 	if _, err := Open(nil, []byte("blob")); err == nil {
 		t.Error("Open(nil identity): expected error")
 	}
-	if _, err := Open(&age.X25519Identity{}, []byte{}); err == nil {
+	empty, err := agekey.GenerateClassicIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(empty, []byte{}); err == nil {
 		t.Error("Open(empty blob): expected error")
 	}
 }
@@ -237,7 +243,7 @@ func TestOpenMulti_CurrentAndPrevious(t *testing.T) {
 	}
 
 	// Order 1: current first, previous second — matches LoadHostKeys output.
-	env, err := OpenMulti([]*age.X25519Identity{currID, prevID}, blob)
+	env, err := OpenMulti([]*agekey.Identity{currID, prevID}, blob)
 	if err != nil {
 		t.Fatalf("OpenMulti [curr,prev]: %v", err)
 	}
@@ -247,7 +253,7 @@ func TestOpenMulti_CurrentAndPrevious(t *testing.T) {
 
 	// Order 2: previous first — must also work because the fallback
 	// is across the slice, not position-dependent.
-	env, err = OpenMulti([]*age.X25519Identity{prevID, currID}, blob)
+	env, err = OpenMulti([]*agekey.Identity{prevID, currID}, blob)
 	if err != nil {
 		t.Fatalf("OpenMulti [prev,curr]: %v", err)
 	}
@@ -267,7 +273,7 @@ func TestOpenMulti_SingleIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
-	got, err := OpenMulti([]*age.X25519Identity{id}, blob)
+	got, err := OpenMulti([]*agekey.Identity{id}, blob)
 	if err != nil {
 		t.Fatalf("OpenMulti: %v", err)
 	}
@@ -289,7 +295,7 @@ func TestOpenMulti_AllWrong(t *testing.T) {
 	}
 	// b + an unrelated c — neither matches the seal under a.
 	c := mustGenHostKey(t, "c.age")
-	if _, err := OpenMulti([]*age.X25519Identity{b, c}, blob); err == nil {
+	if _, err := OpenMulti([]*agekey.Identity{b, c}, blob); err == nil {
 		t.Fatal("OpenMulti with all-wrong identities succeeded")
 	}
 }
@@ -300,10 +306,10 @@ func TestOpenMulti_EmptyInputs(t *testing.T) {
 	if _, err := OpenMulti(nil, []byte("anything")); err == nil {
 		t.Error("OpenMulti(nil identities): expected error")
 	}
-	if _, err := OpenMulti([]*age.X25519Identity{}, []byte("anything")); err == nil {
+	if _, err := OpenMulti([]*agekey.Identity{}, []byte("anything")); err == nil {
 		t.Error("OpenMulti(empty slice): expected error")
 	}
-	if _, err := OpenMulti([]*age.X25519Identity{(*age.X25519Identity)(nil)}, nil); err == nil {
+	if _, err := OpenMulti([]*agekey.Identity{(*agekey.Identity)(nil)}, nil); err == nil {
 		t.Error("OpenMulti(empty blob): expected error")
 	}
 }
@@ -326,12 +332,12 @@ func TestOpenMulti_NilElementInSlice(t *testing.T) {
 	}
 
 	// All-nil slice: must return an error (not panic).
-	if _, err := OpenMulti([]*age.X25519Identity{nil, nil, nil}, blob); err == nil {
+	if _, err := OpenMulti([]*agekey.Identity{nil, nil, nil}, blob); err == nil {
 		t.Error("OpenMulti(all-nil identities): expected error, got nil")
 	}
 
 	// Mixed nil + valid: must succeed via the valid identity, NOT panic.
-	got, err := OpenMulti([]*age.X25519Identity{nil, id, nil}, blob)
+	got, err := OpenMulti([]*agekey.Identity{nil, id, nil}, blob)
 	if err != nil {
 		t.Fatalf("OpenMulti(mixed nil + valid): %v", err)
 	}
@@ -340,7 +346,7 @@ func TestOpenMulti_NilElementInSlice(t *testing.T) {
 	}
 
 	// Trailing-nil: must succeed via the leading valid identity.
-	got, err = OpenMulti([]*age.X25519Identity{id, nil}, blob)
+	got, err = OpenMulti([]*agekey.Identity{id, nil}, blob)
 	if err != nil {
 		t.Fatalf("OpenMulti([id, nil]): %v", err)
 	}
@@ -358,11 +364,11 @@ func TestOpenBytesMulti_NilElementInSlice(t *testing.T) {
 		t.Fatalf("SealBytes: %v", err)
 	}
 
-	if _, _, err := OpenBytesMulti([]*age.X25519Identity{nil, nil, nil}, blob); err == nil {
+	if _, _, err := OpenBytesMulti([]*agekey.Identity{nil, nil, nil}, blob); err == nil {
 		t.Error("OpenBytesMulti(all-nil identities): expected error, got nil")
 	}
 
-	gotNS, gotPlain, err := OpenBytesMulti([]*age.X25519Identity{nil, id, nil}, blob)
+	gotNS, gotPlain, err := OpenBytesMulti([]*agekey.Identity{nil, id, nil}, blob)
 	if err != nil {
 		t.Fatalf("OpenBytesMulti(mixed nil + valid): %v", err)
 	}
@@ -460,7 +466,7 @@ func TestOpenMulti_RotateEndToEnd(t *testing.T) {
 	}
 
 	// Sanity: B alone cannot unseal the A-sealed blob (recipient binding is real).
-	if _, err := OpenMulti([]*age.X25519Identity{idB}, preBlob); err == nil {
+	if _, err := OpenMulti([]*agekey.Identity{idB}, preBlob); err == nil {
 		t.Error("OpenMulti[B] of A-sealed blob succeeded — recipient binding broken")
 	}
 
@@ -543,7 +549,7 @@ func TestOpenBytesMulti_RoundTrip(t *testing.T) {
 		t.Fatalf("SealBytes under prevID: %v", err)
 	}
 
-	gotNS, gotPlain, err := OpenBytesMulti([]*age.X25519Identity{currID, prevID}, blob)
+	gotNS, gotPlain, err := OpenBytesMulti([]*agekey.Identity{currID, prevID}, blob)
 	if err != nil {
 		t.Fatalf("OpenBytesMulti: %v", err)
 	}
@@ -561,7 +567,7 @@ func TestOpenBytesMulti_EmptyInputs(t *testing.T) {
 	if _, _, err := OpenBytesMulti(nil, []byte("anything")); err == nil {
 		t.Error("OpenBytesMulti(nil identities): expected error")
 	}
-	if _, _, err := OpenBytesMulti([]*age.X25519Identity{}, []byte("anything")); err == nil {
+	if _, _, err := OpenBytesMulti([]*agekey.Identity{}, []byte("anything")); err == nil {
 		t.Error("OpenBytesMulti(empty slice): expected error")
 	}
 }
@@ -584,11 +590,91 @@ func envelopesEqual(a, b Envelope) bool {
 // mustGenHostKey generates a host key in a per-test temp dir and returns the
 // identity. Failure is fatal — every test that uses it relies on the key
 // being usable.
-func mustGenHostKey(t *testing.T, name string) *age.X25519Identity {
+func mustGenHostKey(t *testing.T, name string) *agekey.Identity {
 	t.Helper()
 	id, err := GenerateAndSaveHostKey(filepath.Join(t.TempDir(), name))
 	if err != nil {
 		t.Fatalf("generate host key: %v", err)
 	}
 	return id
+}
+
+// Hybrid keys seal and open like classic ones, and one value is never sealed
+// to both kinds (ADR-20261203090749). The slice 2 limits fit a hybrid
+// envelope, so secretbox seals to a hybrid recipient from here on.
+func TestSealHybridAndRefuseMixedKinds(t *testing.T) {
+	classic, err := agekey.GenerateClassicIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid, err := agekey.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob, err := Seal(hybrid.Recipient(), Envelope{"K": "v"})
+	if err != nil {
+		t.Fatalf("Seal(hybrid): %v", err)
+	}
+	got, err := OpenMulti([]*agekey.Identity{classic, hybrid}, blob)
+	if err != nil || got["K"] != "v" {
+		t.Fatalf("OpenMulti(classic, hybrid) = %v, %v", got, err)
+	}
+	if _, err := OpenMulti([]*agekey.Identity{classic}, blob); err == nil {
+		t.Fatal("a classic identity opened a hybrid envelope")
+	}
+	if _, err := SealTo([]*agekey.Recipient{hybrid.Recipient(), classic.Recipient()}, Envelope{"K": "v"}); !errors.Is(err, agekey.ErrMixedKinds) {
+		t.Fatalf("SealTo(mixed) err = %v, want ErrMixedKinds", err)
+	}
+	if _, err := SealBytesTo([]*agekey.Recipient{classic.Recipient(), hybrid.Recipient()}, "ns", []byte("x"), 64); !errors.Is(err, agekey.ErrMixedKinds) {
+		t.Fatalf("SealBytesTo(mixed) err = %v, want ErrMixedKinds", err)
+	}
+}
+
+// Any value that fit a sealed-value cap under a classic key still fits once
+// the cap grows by api.SealedHybridOverheadBytes and the key is hybrid
+// (ADR-20261203090749 §4). Covers single- and two-recipient envelopes.
+func TestHybridOverheadFitsEveryClassicValue(t *testing.T) {
+	classic, err := agekey.GenerateClassicIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := agekey.GenerateClassicIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid, err := agekey.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid2, err := agekey.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, recipients := range [][2][]*agekey.Recipient{
+		{{classic.Recipient()}, {hybrid.Recipient()}},
+		{{classic.Recipient(), other.Recipient()}, {hybrid.Recipient(), hybrid2.Recipient()}},
+	} {
+		for _, oldCap := range []int{4096, 8192, 16384, 65536} {
+			// The largest plaintext whose classic envelope fit oldCap.
+			probe, err := SealBytesTo(recipients[0], "ns", nil, oldCap)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plaintext := bytes.Repeat([]byte("x"), oldCap-len(probe))
+			classicBlob, err := SealBytesTo(recipients[0], "ns", plaintext, oldCap)
+			if err != nil || len(classicBlob) > oldCap {
+				t.Fatalf("cap %d: classic envelope %d bytes, %v", oldCap, len(classicBlob), err)
+			}
+			hybridBlob, err := SealBytesTo(recipients[1], "ns", plaintext, oldCap)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if newCap := oldCap + api.SealedHybridOverheadBytes; len(hybridBlob) > newCap {
+				t.Errorf("cap %d, %d recipients: hybrid envelope %d bytes exceeds %d", oldCap, len(recipients[1]), len(hybridBlob), newCap)
+			}
+		}
+	}
+	if r := hybrid.Recipient().String(); len(r) > api.AgeRecipientMaxBytes {
+		t.Errorf("hybrid recipient %d bytes exceeds api.AgeRecipientMaxBytes", len(r))
+	}
 }

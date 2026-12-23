@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/runfile"
 	"github.com/onebox-faas/faas/pkg/runfilestore"
 )
@@ -52,17 +52,17 @@ func digest(data []byte) string {
 func TestStoredFileEncryptionRoundTripAndScope(t *testing.T) {
 	ctx := context.Background()
 	account, id := uuid.NewString(), uuid.NewString()
-	root, _ := age.GenerateX25519Identity()
+	root, _ := agekey.GenerateClassicIdentity()
 	key := runfile.Key(account, id, uuid.NewString())
-	private, sealed, err := runfilestore.NewKey(account, id, key, []*age.X25519Recipient{root.Recipient()})
+	private, sealed, err := runfilestore.NewKey(account, id, key, []*agekey.Recipient{root.Recipient()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := runfilestore.OpenKey(account, id, key, sealed, []*age.X25519Identity{root})
+	opened, err := runfilestore.OpenKey(account, id, key, sealed, []*agekey.Identity{root})
 	if err != nil || opened != private {
 		t.Fatal(err)
 	}
-	if _, err = runfilestore.OpenKey(uuid.NewString(), id, key, sealed, []*age.X25519Identity{root}); err == nil {
+	if _, err = runfilestore.OpenKey(uuid.NewString(), id, key, sealed, []*agekey.Identity{root}); err == nil {
 		t.Fatal("key opened under another account")
 	}
 	data := bytes.Repeat([]byte("private-run-file"), 300000)
@@ -106,7 +106,7 @@ func TestStoredFileRejectsLengthDigestAndEarlyStorageFailure(t *testing.T) {
 			defer cancel()
 			account, id := uuid.NewString(), uuid.NewString()
 			key := runfile.Key(account, id, uuid.NewString())
-			identity, _ := age.GenerateX25519Identity()
+			identity, _ := agekey.GenerateClassicIdentity()
 			ref := runfile.Ref{Descriptor: runfile.Descriptor{ID: id}, StorageKey: key, PrivateKey: identity.String()}
 			if _, err := runfilestore.Put(ctx, &blobStore{fail: tc.fail}, account, ref, io.NopCloser(bytes.NewBufferString("abc")), tc.size, tc.sha); err == nil {
 				t.Fatal("invalid transfer succeeded")
@@ -117,7 +117,7 @@ func TestStoredFileRejectsLengthDigestAndEarlyStorageFailure(t *testing.T) {
 func TestStoredFileCancellationClosesAndJoinsSource(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	account, id := uuid.NewString(), uuid.NewString()
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	ref := runfile.Ref{Descriptor: runfile.Descriptor{ID: id}, StorageKey: runfile.Key(account, id, uuid.NewString()), PrivateKey: identity.String()}
 	reader, writer := io.Pipe()
 	defer writer.Close()

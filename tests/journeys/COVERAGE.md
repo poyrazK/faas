@@ -51,6 +51,17 @@ preset's own command; `gregale_browser`, `gregale_sandbox`, `gregale_desktop`,
 approval expiry and deadline credit; a run on a GitHub issue; the presets'
 default policy.
 
+Agent connections (internal `agents` capability, ADR-20261027090017) have
+`TestAgentConnections` (full tier; skips while `agents` is hidden for the
+account or `FAAS_OUTBOUND_AGENT_CONNECTIONS` is off). The seller's own MCP
+server is an app of the suite: `run_calls_the_server` (only listed tools are
+offered, the server learns the tenant and run, the run never sees the
+credential), `write_waits_for_approval` (approved once, denied once, one
+refund at the server), `sign_in_page` (the CLI makes a link, the page names
+seller and customer, revoking ends the link) and `run_without_a_connection`.
+Not covered: a sign-in at a real provider, and so its tokens, refresh and
+revocation; the connection webhooks.
+
 Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),
 `preflight` (capability and developer-slot checks; fails when the account has
@@ -101,6 +112,21 @@ again adds nothing), `overview_lists_linked_issue` (`api tenant overview
 tenant-attributed traffic through a consumer key or JWT rule), Auth
 organization linking, the `issue.resolved` event's `linked_customers` and the
 `issue-resolved-notify-customers` starter.
+
+Tenant self-serve plan changes (ADR-20261219084814, behind API
+monetization) have `TestTenantUpgrade` (full tier; skips while the API
+predates the ADR or API monetization is not released): `plans_ranked`
+(stable `e2e-upgrade-small`/`-large` plans on the two lowest free ranks),
+`customer_on_small_plan` (stable `e2e-tenant-upgrade`, `api tenant plan
+set`), `tenant_token` (`platform_tenant:plan:read` + `:manage`),
+`offer_lists_ranked_plans` (no AI markup shown), `upgrade_applies_now`,
+`upgrade_recorded_as_self_serve` (`api tenant plan history`),
+`downgrade_waits_for_next_month` (pending until the next UTC month),
+`cancel_by_picking_current_plan` and `hosted_page_lists_plans` (`api tenant
+plan link`; a forged token is refused). Three changes per run of the
+customer's ten per UTC day. Not covered: the scheduled downgrade applying,
+a change through the hosted page, and `upgrade_url` on 429
+`tenant_request_budget_exceeded` and `outbound_ai_customer_limit`.
 
 Tenant plan features (ADR-20261221215854, behind API monetization) have
 `TestTenantPlanFeatures` (full tier; skips while the API predates the ADR or
@@ -440,6 +466,17 @@ the snapshot with `frame` set to its origin, and their refs click and type.
 The guest fixes ship with the agent-base image, so an older image fails these
 checks.
 
+`TestSandboxBrowserCardDetails` (full tier, ADR-20261128180713 §4) starts a
+recorded web session with `allow_payment_frames` whose request rule answers
+`example.com` with a page holding Stripe's real card number field, under the
+sample key of Stripe's public docs. It types two test numbers in turn, there
+and into the page's own field, and submits nothing: screenshots, Playwright
+MCP screenshots and the recorded frames show the same dots in Stripe's field
+for both numbers while the page's own field differs, the snapshots leave the
+number out of Stripe's field, and the page still prints. It needs egress to
+`js.stripe.com` and skips where request rules or recordings are not offered.
+The guest change ships with the agent-base image, so an older image fails it.
+
 `TestSandboxBrowserRecording` (full tier) starts a browser session with
 `record: true` (ADR-20261201081510), loads a few pages it serves on the
 guest's loopback, closes the session and waits for the recording to finish:
@@ -448,6 +485,20 @@ gaps, a segment downloads as gzip, the replay page is HTML, `gregale sandbox
 browser recordings get` shows it, and `DELETE …/recording` removes it (then
 `browser_recording_not_found`). Where recordings are off or the plan has
 none, it skips.
+
+`TestSandboxDesktopRuns` (full tier, ADR-20261215080439) gives a desktop
+session goals with `gregale sandbox desktop run`. The model is the shared
+probe's Anthropic stand-in playing scripted turns, so it needs no provider key.
+`run_answers` types in a terminal and checks what the commands wrote, the
+screens the model got back and the usage; `trace_and_grouping` that a turn's
+actions ran as one, that its screenshot downloads as a JPEG and that nothing
+after a failed call ran; `schema_answer_retried` that an answer off the schema
+is asked for once more; `one_active_run_and_cancel` the refused second run
+(`sandbox_desktop_run_active`) and a cancel that sticks; `step_limit`
+(`sandbox_desktop_run_step_limit`), `unknown_integration_refused` and `list` the
+rest. `real_model` runs only with `GREGALE_E2E_DESKTOP_RUN_INTEGRATION`. It
+skips where desktops or runs are not offered. It does not cover asking a person
+for help, OpenAI's computer tool or the account's active-run cap.
 
 `TestSandboxEvents` (full tier, ADR-20261210083328) deploys
 `testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`
@@ -498,6 +549,15 @@ file through `outputs.marker` and checks `template` and `template_build_id`,
 then deletes the template). It skips where jobs, steps, queueing, job secrets,
 pipelines or job templates are not offered (`sandbox_unsupported`).
 `free-plan-journeys` runs it daily on the Hobby fixture and requires every step
+to pass.
+
+`TestSandboxFreePlan` (full tier, Free account only, ADR-20261222150000) checks
+what Free gets of sandboxes: `plain_session` (an ephemeral session starts, runs
+a command and closes), `paid_features_refused` (persistent, browser, Docker,
+`web` network and template sessions each get 403 `agent_limit` naming the limit)
+and `jobs_refused` (a sandbox job from a local directory or a repository gets
+`sandbox_unsupported` with a plans link, because Free stores no job source).
+`free-plan-journeys` runs it daily on the Free fixture and requires every step
 to pass.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
@@ -611,7 +671,7 @@ pushes and PR previews stay with the package tests.
 | 77 | App access control | `TestMaintenanceAndAccess` (require-authn, basic auth, IP allowlist) | public bearer auth |
 | 92 | Crons, fire-now | `TestCronDelivery`: `manual_run` (followed to `succeeded`), `scheduled_fire`, `trigger_inventory` (refuses `--kind cron`); `TestCronFrequencyLimit` (a five-minute cron is refused with 402 `plan_cron_too_frequent` on Free and created on every other plan) | command crons (preview); Free's one-cron account limit and the downgrade pause of a too-frequent cron |
 | 109 | Managed Postgres: create, bind, rotate, resize, idle wake, point-in-time restore, delete, recover, purge | `TestManagedPostgres`: `postgres_available` (provisioning open, region, database limit), `create_database`, `deploy_app` (`testdata/postgres-probe`, a dependency-free PostgreSQL client), `attach_database` (binding ready, fresh restart), `binding_verify`, `write_and_read` (rows through the delivered URL), `credential_rotation` (rotate --wait, fresh restart, rows still read), `resize` (to burstable on Pro and Scale, rows survive), `idle_wake` (6 min idle, then the first read's app-plus-database wake time as `postgres_idle_wake_read_s`), `restore_point_in_time` (a point between two writes, read through a second binding; on a one-database plan the copy holds the restore slot), `purge_restored`, `scheduled_delete` (undo window about 7 days, name stays taken), `recover` (rows back), `purge`; `TestManagedPostgresRollbackRestore` (#6146 PG-03, skipped while the preview `database-rollbacks` or `release-commands` is hidden, or with fewer than 10 free database slots): `create_database`, `deploy_app`, `attach_database` (`DATABASE_URL` and a `migration` binding), `release_v1` (a release command creates the table, then a row), `bad_release_v2` (a release command deletes every row; a later write), `rollback_restores_database` (`rollback --restore-databases` to v1: the row is back on the copy; `postgres_rollback_restore_s` from the rollback to the first read, `postgres_rollback_unavailable_s` from the fence), `restored_copy` (restore point recorded, no restore slot), `original_keeps_later_writes`, `undone_release_refused`; `TestManagedPostgresRollbackCancelled` (same setup and skips): `cancel_switch` (`rollback --restore-databases --no-wait`, then `rollback status --cancel --wait` ends `cancelled`; skips if the switch reached `switching` first), `current_release_keeps_serving` (v2 on the original database, the later write there), `restored_copy_kept`; `TestManagedPostgresRestoreSwitch` (same skips): `create_database`, `deploy_app`, `writes` (two good rows, a bad one 20 s later), `restore_switch` (`postgres restore --point-in-time --switch` to 1 s after the last good commit: both good rows on the copy, not the bad one; `postgres_restore_switch_s` from the command to the first read, `postgres_restore_switch_unavailable_s` from the fence), `source_keeps_every_write`, `restored_copy` | compute policy (beta), organization databases (beta), `gregale.yaml` databases and `add postgres`, the pooler's transaction-mode limits, compute and storage caps (would need a month's usage), read-only access, an interrupted database switch |
-| 109 | Custom Postgres roles (beta) | `TestPostgresCustomRoles` (full tier; skips while `postgres-custom-roles` or `release-commands` is hidden): `postgres_available`, `create_database`, `declare_roles` (`journey_user`, then `journey_admin` with `--bypass-rls --member-of journey_user --default-for read_write`; both `ready`), `deploy_app` (`testdata/postgres-probe`), `attach_database`, `migrate` (a release command on a `migration` binding creates an RLS table, its policy for `journey_user`, two rows and a function, and grants the table), `default_role` (the `read_write` login starts as `journey_admin`: both rows, the owner's function runs), `set_role` (`SET LOCAL ROLE journey_user`: only alice's row), `delete_roles` (both dropped), `purge` | the Free plan refusal, the 16-role limit, `BYPASSRLS` refused with Data API or Auth, `grant`/`revoke`, read-only and session logins |
+| 109 | Custom Postgres roles (beta) | `TestPostgresCustomRoles` (full tier; skips while `postgres-custom-roles` or `release-commands` is hidden): `postgres_available`, `create_database`, `declare_roles` (`journey_user`, then `journey_admin` with `--bypass-rls --member-of journey_user --default-for read_write`; both `ready`), `deploy_app` (`testdata/postgres-probe`), `attach_database`, `migrate` (a release command on a `migration` binding creates an RLS table, its policy for `journey_user`, two rows and a function, and grants the table), `default_role` (the `read_write` login starts as `journey_admin`: both rows, the owner's function runs), `set_role` (`SET LOCAL ROLE journey_user`: only alice's row), `restored_copy_keeps_roles` (a restored copy settles both declarations), `switch_keeps_roles` (`restore --switch` moves the app, with its `migration` binding, to a copy; both roles still read as before; skips while `database-rollbacks` is hidden, on a one-database plan, and when no database frees up within 10 minutes), `delete_roles` (both dropped), `purge` | the Free plan refusal, the 16-role limit, `BYPASSRLS` refused with Data API or Auth, `grant`/`revoke`, read-only and session logins |
 | 118 | Logs, tail, archive | `TestServeAndObserve` (runtime/HTTP logs and a structured deployment explanation), `TestLogExplanationSnapshot` (built CLI, isolated metadata/log API: bounded JSON and partial EOF), `TestTailAnalyticsAndMetrics/tail`, `TestLogArchive` | HTTP request logs while the production debugger (ADR-127) is not released for the account: the step skips on the CLI's explanation |
 | 121 | Metrics, request analytics | `TestServeAndObserve/metrics`, `TestTailAnalyticsAndMetrics`, `TestRequestAnalyticsCountsExactly` (exact count of tagged requests; p50/p95/p99 between the app delay and client latency) | service metrics |
 | 136 | Wake timeline | `TestWakeTimelineAndCosts/wake_timeline` | — |
@@ -730,8 +790,8 @@ custom metric history, SLOs and synthetic checks were hidden for it.
 | 169a | Product Control customer API keys (internal; `product_control` flag and Application Auth) | `TestProductControlKeys` (full tier; skips while `application-auth` is hidden and when the owner API answers 404 unless `GREGALE_JOURNEY_REQUIRE_PRODUCT_CONTROL=1`). Steps: `reserve_app`, `create_database`, `create_auth_app` (`auth create --autoconfirm`), `publish_catalog` (starter catalog with `auth_app`, default access roles), `owner_webhook` (names `product.key.created`/`rotated`/`revoked`), `sign_up` (Auth sign-up, `POST /authz/v1/orgs`: the customer owns a workspace), `link_customer` (`product customers assign --auth-org`), `customer_session` (portal sign-in `POST /v1/product-control/customer/{slug}/session`), `create_key` (a `work:read` key, `gpk_` secret shown once), `key_calls_product` (Bearer key, no session: 200), `new_key_usage_is_zero` (the customer's key list shows this month's zeros), `deploy_operation` (the `customer-operation-export` starter; needs Operations admission like `TestCustomerOperations`; it and `key_starts_run` are checks, so their failure does not stop the later key steps), `key_starts_run` (the key reads its quote and starts one export without a session), `key_usage_counts_run` (the customer's and the owner's key lists show one start, one verified success and its price on that key; both usage checks skip on a release without per-key usage, and when the UTC month turns after the start), `rotate_key` (both keys work), `customer_revokes_old_key` (old key 401), `owner_revokes_new_key` (`product customers revoke-key`: 401), `owner_sees_revoked_keys` (both revoked, no secrets; the run stays on the key that started it), `owner_webhook_key_events` (one created, one rotated naming the key it replaces, two revoked by customer and owner; no secret in any payload) | Per-key monthly caps and `product.cap_reached` (covered by store and apidserver tests), the charge hidden from a member without `billing:view` (apidserver test), the portal's browser UI |
 | — | Jobs over a bucket prefix (preview, `job-object-prefix-runs`) | `TestJobOverBucketPrefix`: `bucket_with_inputs` (S3 SDK puts `in/a.txt`, `in/b.txt`, `in/c.bin` and an existing `out/b.txt`), `create_job` (`amazon/aws-cli`, reads and writes through the run-scoped container credential), `run_over_prefix` (`job run --prefix --match '*.txt' --skip-if-exists 'out/{stem}.txt' --output-prefix out/ --wait`: one object selected, one skipped, one task), `task_wrote_its_output`, `credential_writes_only_under_output_prefix` (a write to `escaped/` is refused), `rerun_skips_done_outputs` (listing `empty`, no task) | `--per-task` batches, `--presign`, size and time filters, version pinning, incremental scheduled runs and checkpoints, cancelling while listing. It skips while the preview is not released to the account (`job_prefix_unavailable`) |
 | 181 | Environment branches (beta; ADR-20261031193635) | `TestEnvironmentBranches`: `deploy_project`, `branch_production`, `branch_lists_under_parent`, `first_request_starts_the_branch`, `status_names_the_branch`, `extend_moves_the_expiry`, `reset_keeps_the_url` (the workload serves at the same URL after a reset), `delete_branch`, `production_unchanged`. `TestEnvironmentBranchData` (needs managed PostgreSQL and release commands): `attach_and_migrate`, `write_in_production`, `branch_production` (database copy ready), `branch_reads_production_rows`, `writes_stay_on_their_side` (a branch write stays out of production; a later production write stays out of the branch), `reset_copies_production_again`, `delete_branch`, `production_rows_unchanged`. `TestEnvironmentBranchPRPreviews` (needs `--github-repo`; ADR-20261113121342): `base_branch` (a two-service project branch of the fixture: web depends on api, each in its own directory), `deploy_project_from_base`, `branch_previews_on` (`github setup --preview-mode branch`), `open_pull_request`, `branch_serves_the_pull_request` (the GitHub App makes `pr-<N>`; production keeps the base), `push_rebuilds_only_the_changed_service` (a web-only push reaches the same branch URL and leaves api's branch deployment in place), `close_starts_the_grace`. All skip while branches are off | object-storage overlays, contained and simulated egress, private networks, capture restore, company projects, branch-preview fallback to app previews at the branch limit (would fill the plan's branch allowance), branch deletion when previews are turned off |
-| 182 | Unfinished deploy work: `gregale resume` without a URL, `GET /v1/unfinished` (ADR-20261219224215) | `TestUnfinishedDeployWork`: `review_first_deploy` (an unsubmitted first deploy saved locally), `resume_lists_it` (`--json resume` lists it with `start --resume RUN_ID`; every item names a next step), `plain_list_prints_commands` | first Git previews, staged/split/rolling releases and `gregale_context` `unfinished` (covered by apid, CLI and MCP unit tests; no deployed fixture leaves them unfinished) |
-| — | Disposable runs: `gregale run` (code runs preview, ADR-171; image runs ADR-1161) | `TestDisposableCodeRuns` (full tier): `code_runs_enabled` (`runs capabilities`; skips when the plan has no runs), `python_run`, `node_run`, `runs_execute_concurrently` (4 runs overlap; skips on plans allowing fewer), `timed_out_run_is_billed` (nonzero `usage.wall_time_ms`), `usage_reports_cpu_and_memory` (`usage.cpu_time_ms` and `usage.peak_memory_mb` of a succeeded and a failed run), `default_runs_start_from_templates` (a default-shape run in each runtime reports `start_path: template` within 6 tries; skips when receipts have no `start_path`), `no_network` (an outbound connection fails), `failing_program` (exit 3 is not succeeded), `detached_run_listed_and_read` (`runs get`, `runs list`), `cancel` (`runs cancel` ends a sleeping run cancelled). `TestImageRuns` (full tier): `image_runs_enabled` (`run --image alpine:3.20 echo`: output and pinned digest; skips when the plan has no jobs), `exit_code_passes_through`, `env_user_workdir` (`-e`, `-u`, `-w`), `detached_cancel` (`run -d`, `job cancel`). `TestImageRunsPrivateRegistry` (full tier, needs the private-image fixture): `no_credential_refused` (runs first; a leftover runner job is deleted), `username_and_password_stdin`, `docker_config`; the password never appears in output and the runner job is deleted afterwards. `TestRunsFreePlanRefused` (Free accounts only, daily in `free-plan-journeys`): `image_run_refused` (402 `jobs_not_allowed` with a plans link), `code_runs_not_entitled`. `code_runs_enabled` is a known failure while code runs are off on production; image runs are on (TestImageRuns 4/4 on production 2026-12-10) | interactive `-it` (needs a terminal), `--dir` bundles, input/result schemas, artifacts |
+| 182 | Unfinished deploy work: `gregale resume` without a URL, `GET /v1/unfinished` (ADR-20261219224215) | `TestUnfinishedDeployWork`: `review_first_deploy` (an unsubmitted first deploy saved locally), `resume_lists_it` (`--json resume` lists it with `start --resume RUN_ID`; every item names a next step), `plain_list_prints_commands`. `TestUnfinishedWaitingWork` (full tier): `stage_v2_without_traffic`, `resume_lists_staged_release` (the promote command), `schedule_it`, `resume_lists_schedule_instead` (a `scheduled_release` item with `wait` replaces the staged one), `cancel_schedule`, `resume_lists_staged_release_again` | first Git previews, split/rolling releases, release approvals, environment promotions, agent approvals and `gregale_context` `unfinished` (covered by apid, CLI and MCP unit tests) |
+| — | Disposable runs: `gregale run` (code runs preview, ADR-171; image runs ADR-1161) | `TestDisposableCodeRuns` (full tier): `code_runs_enabled` (`runs capabilities`; skips when the plan has no runs), `python_run`, `node_run`, `runs_execute_concurrently` (4 runs overlap; skips on plans allowing fewer), `timed_out_run_is_billed` (nonzero `usage.wall_time_ms`), `usage_reports_cpu_and_memory` (`usage.cpu_time_ms` and `usage.peak_memory_mb` of a succeeded and a failed run), `default_runs_start_from_templates` (a default-shape run in each runtime reports `start_path: template` within 6 tries; skips when receipts have no `start_path`), `no_network` (an outbound connection fails), `failing_program` (exit 3 is not succeeded), `detached_run_listed_and_read` (`runs get`, `runs list`), `cancel` (`runs cancel` ends a sleeping run cancelled). `TestRunExtensions` (full tier; each check skips while `runs capabilities` does not offer the feature): `numpy_and_pandas` (profile `python-data-v1`), `stored_files_and_schemas` (2 MiB input file, stored output, input refused by its schema), `five_minute_class` (a run outlives the standard class), `own_packages` (builds a hash-pinned environment and imports from it). `TestImageRuns` (full tier): `image_runs_enabled` (`run --image alpine:3.20 echo`: output and pinned digest; skips when the plan has no jobs), `exit_code_passes_through`, `env_user_workdir` (`-e`, `-u`, `-w`), `detached_cancel` (`run -d`, `job cancel`). `TestImageRunsPrivateRegistry` (full tier, needs the private-image fixture): `no_credential_refused` (runs first; a leftover runner job is deleted), `username_and_password_stdin`, `docker_config`; the password never appears in output and the runner job is deleted afterwards. `TestRunsFreePlanRefused` (Free accounts only, daily in `free-plan-journeys`): `image_run_refused` (402 `jobs_not_allowed` with a plans link), `code_runs_not_entitled`. `code_runs_enabled` is a known failure while code runs are off on production; image runs are on (TestImageRuns 4/4 on production 2026-12-10) | interactive `-it` (needs a terminal), `--dir` bundles, inline artifacts, npm and system-package environments |
 
 ## Regression journeys
 

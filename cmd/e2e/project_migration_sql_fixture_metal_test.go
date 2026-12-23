@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/e2etest/migrationprobe"
 	probesql "github.com/onebox-faas/faas/pkg/e2etest/migrationprobe/sqlc"
@@ -40,7 +40,7 @@ func newProjectContractSQLSetup(t *testing.T) projectContractSQLSetup {
 	if os.Getenv("GREGALE_POSTGRES_NATIVE_SQL_IP") == "" {
 		t.Fatal("managed contract lane requires its isolated SQL proxy address")
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	mustProjectWorkerNative(t, err)
 	keys := t.TempDir()
 	private := filepath.Join(keys, "host.age")

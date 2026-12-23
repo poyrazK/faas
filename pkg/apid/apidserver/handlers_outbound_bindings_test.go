@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -237,12 +237,12 @@ func TestOutboundRunsGrantLifecycle(t *testing.T) {
 
 func TestOutboundCustomerCredentialLifecycle(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	previous := (*apidserver.OutboundCredentialRecipient)
-	(*apidserver.OutboundCredentialRecipient) = func() *age.X25519Recipient { return identity.Recipient() }
+	(*apidserver.OutboundCredentialRecipient) = func() *agekey.Recipient { return identity.Recipient() }
 	t.Cleanup(func() { (*apidserver.OutboundCredentialRecipient) = previous })
 	id := uuid.NewString()
 	(*e.Store()).SeedOutboundIntegrationOffer(state.OutboundIntegrationOffer{

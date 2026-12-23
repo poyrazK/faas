@@ -50,6 +50,9 @@ type Store interface {
 type Handler struct {
 	Store            Store
 	WebSearchEnabled bool
+	// ConnectionsEnabled accepts capability_policy.data
+	// (FAAS_OUTBOUND_AGENT_CONNECTIONS).
+	ConnectionsEnabled bool
 	// PresetDefaultTools are the tools the presets' default capability
 	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
 	PresetDefaultTools []string
@@ -72,7 +75,18 @@ type Handler struct {
 	Callbacks       *CallbackSigner
 	Inbox           CallbackInbox
 	CallbackBaseURL string
-	AgentsEnabled   func(ctx context.Context, accountID string) (bool, error)
+	// A2APushClient delivers A2A push notifications (slice 5b-3); nil uses
+	// the shared egress-guarded webhook client.
+	A2APushClient *http.Client
+	// A2AOAuth verifies tokens of a listing's external OAuth issuer
+	// (slice 5a-2); nil uses JWKS over the egress-guarded client.
+	A2AOAuth A2ATokenVerifier
+	// A2AClient calls outside A2A agents for outbound tasks (slice 5c); nil
+	// uses the shared egress-guarded client without redirects.
+	A2AClient     *http.Client
+	a2aTokens     a2aTokenCache
+	a2aStreams    a2aStreamSet
+	AgentsEnabled func(ctx context.Context, accountID string) (bool, error)
 	// RunContextsEnabled reports whether the account's runs may name an
 	// agent context (the agent_run_contexts platform flag, on once every
 	// agent node attaches context drives); nil refuses them.
@@ -107,8 +121,40 @@ type Handler struct {
 	TaskExecutions         TaskExecutionReader
 	StartTask              TaskStarter
 	TaskToolEnabled        bool
-	taskDeliveryMu         sync.Mutex
-	taskCallbackCursor     string
+	// MissionsReleased decides the agent_missions platform flag
+	// (ADR-20261218143724). Nil leaves the mission tools off.
+	MissionsReleased MissionsReleasedFunc
+	// DirectoryReleased decides the agent_directory platform flag
+	// (ADR-20261218143724 §2). Nil leaves the directory off.
+	DirectoryReleased DirectoryReleasedFunc
+	// MissionChannelReleased decides the agent_mission_channel platform
+	// flag (ADR-20261218143724 §4). Nil leaves the channel off.
+	MissionChannelReleased MissionsReleasedFunc
+	// CrossAccountReleased decides the agent_cross_account platform flag
+	// (ADR-20261218143724 §3). Nil keeps handoffs inside the account.
+	CrossAccountReleased MissionsReleasedFunc
+	// A2AOutboundReleased decides the agent_a2a platform flag for a sending
+	// app (ADR-20261218143724 §5.2). Nil leaves outside agents unreachable.
+	A2AOutboundReleased MissionsReleasedFunc
+	// ResumeCaller rebuilds the app credential of a call that waited for a
+	// mission budget decision (slice 1d); nil resumes without one.
+	ResumeCaller ResumeCallerFunc
+	// MissionReviewBase is the mission budget review page URL that a
+	// mission ID completes (slice 1d); empty sends no notices.
+	MissionReviewBase string
+	// A2AMissions decides the agent_missions flag for the account owning
+	// an A2A agent; inbound tasks then join context missions (slice 5d).
+	A2AMissions A2AMissionsFunc
+	// OpenA2ACredential has secretd open the secret group value an
+	// organization sends to an outside agent (amendment 14); nil refuses
+	// remotes whose credential is a secret group value.
+	OpenA2ACredential A2ACredentialOpener
+	// A2ASecretOwner authorizes naming an organization's secret group value
+	// as an outside agent's credential and returns the groups' owner
+	// account; it writes the refusal itself. nil refuses.
+	A2ASecretOwner     func(w http.ResponseWriter, r *http.Request, orgID string) (string, bool)
+	taskDeliveryMu     sync.Mutex
+	taskCallbackCursor string
 	// GitHubSubscriptions holds gregale_github_subscribe's subscriptions
 	// (github_subscribe_tool.go); nil leaves the tool unavailable.
 	GitHubSubscriptions GitHubSubscriptionStore
@@ -155,6 +201,10 @@ type Handler struct {
 	// (ADR-20261211201414 §6), FAAS_SANDBOX_BROWSER_FORM_ACTIONS. Unset, the
 	// tool neither lists nor takes them.
 	BrowserFormActions bool
+	// BrowserHelp offers gregale_browser's request_help (ADR-20261202083459
+	// amendment 1), FAAS_SANDBOX_BROWSER_HELP with the live view on. Unset,
+	// the action is refused.
+	BrowserHelp bool
 	// SandboxActionInterval is how often ended actions are looked for
 	// besides agentd's end notifications; 250 ms when zero.
 	SandboxActionInterval time.Duration
@@ -530,6 +580,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrSearchIntegration):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Search integration not usable",
 			"web.search must name an enabled search integration of this account with the required route, budget and credential")
+	case errors.Is(err, agentstore.ErrConnectionIntegration):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Connection integration not usable",
+			"each connection's integration must be an enabled customer integration of this account with a stored credential, and allow POST to the connection's path")
 	case errors.As(err, &integration):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Model integration not usable",
 			fmt.Sprintf("integrations.%s must name an enabled customer %s AI integration of the account", integration.Provider, integration.Provider))

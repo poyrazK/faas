@@ -11618,6 +11618,25 @@ func (q *Queries) ControlApplicationStandardOperation(ctx context.Context, db DB
 	return result.RowsAffected(), nil
 }
 
+const copyDeploymentAgentCard = `-- name: CopyDeploymentAgentCard :exec
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, c.app_id, c.account_id, c.card, c.search FROM agent_cards c JOIN deployments d ON d.app_id = c.app_id
+ WHERE c.deployment_id = $1::uuid AND d.id = $2::uuid
+ON CONFLICT (deployment_id) DO NOTHING
+`
+
+type CopyDeploymentAgentCardParams struct {
+	FromDeployment pgtype.UUID
+	ToDeployment   pgtype.UUID
+}
+
+// ADR-20261218143724 §2.1: a deployment made from another one's artifact
+// serves the same agent card.
+func (q *Queries) CopyDeploymentAgentCard(ctx context.Context, db DBTX, arg CopyDeploymentAgentCardParams) error {
+	_, err := db.Exec(ctx, copyDeploymentAgentCard, arg.FromDeployment, arg.ToDeployment)
+	return err
+}
+
 const copyDeploymentRuntimeUpgradeBaseline = `-- name: CopyDeploymentRuntimeUpgradeBaseline :exec
 INSERT INTO deployment_runtime_upgrade_baselines(deployment_id,serving_deployment_id,serving_rootfs_key,serving_runtime_release_id,
  target_release_id,configuration_fingerprint,secret_fingerprint,input_fingerprint,input_secret_fingerprint,captured_at)
@@ -43767,6 +43786,31 @@ func (q *Queries) IssueEnrichAttribution(ctx context.Context, db DBTX, arg Issue
 		arg.PreviousConsumerID,
 		arg.PreviousCheckedAt,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const issueEraseExpiredExplanations = `-- name: IssueEraseExpiredExplanations :execrows
+WITH expired AS (
+ SELECT l.run_id FROM agent_run_issues l JOIN app_resource_accounts c ON c.app_id=l.app_id
+ WHERE l.issue_id IS NOT NULL AND c.plan=$1 AND l.created_at<$2
+ ORDER BY l.created_at LIMIT $3 FOR UPDATE OF l SKIP LOCKED
+)
+UPDATE agent_run_issues l SET issue_id=NULL FROM expired x WHERE l.run_id=x.run_id
+`
+
+type IssueEraseExpiredExplanationsParams struct {
+	Plan       string
+	Before     pgtype.Timestamptz
+	BatchLimit int32
+}
+
+// ADR-20261223090000: an explanation quotes occurrences, so it leaves with
+// them. Clearing issue_id erases the run's evidence and answer.
+func (q *Queries) IssueEraseExpiredExplanations(ctx context.Context, db DBTX, arg IssueEraseExpiredExplanationsParams) (int64, error) {
+	result, err := db.Exec(ctx, issueEraseExpiredExplanations, arg.Plan, arg.Before, arg.BatchLimit)
 	if err != nil {
 		return 0, err
 	}

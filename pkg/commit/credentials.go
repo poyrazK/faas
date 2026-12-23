@@ -5,9 +5,9 @@ import (
 	"net/url"
 	"strings"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
@@ -44,17 +44,17 @@ func ValidateConnection(raw string) error {
 	return nil
 }
 
-func SealConnection(recipient *age.X25519Recipient, sourceID, raw string) ([]byte, error) {
+func SealConnection(recipient *agekey.Recipient, sourceID, raw string) ([]byte, error) {
 	if recipient == nil {
 		return nil, errors.New("commit: no credential recipient")
 	}
-	return SealConnectionTo([]*age.X25519Recipient{recipient}, sourceID, raw)
+	return SealConnectionTo([]*agekey.Recipient{recipient}, sourceID, raw)
 }
 
 // SealConnectionTo is SealConnection for several recipients: the delivery
 // seal domain and the fleet recipient while the domain rolls out (ADR
 // 20261022111812). Any one of them opens the connection.
-func SealConnectionTo(recipients []*age.X25519Recipient, sourceID, raw string) ([]byte, error) {
+func SealConnectionTo(recipients []*agekey.Recipient, sourceID, raw string) ([]byte, error) {
 	id, err := uuid.Parse(sourceID)
 	if err != nil {
 		return nil, errors.New("commit: invalid source ID")
@@ -73,7 +73,7 @@ func ConnectionNamespace(sourceID string) string {
 	return connectionNamespacePrefix + sourceID
 }
 
-func OpenConnection(identities []*age.X25519Identity, sourceID string, blob []byte) (string, error) {
+func OpenConnection(identities []*agekey.Identity, sourceID string, blob []byte) (string, error) {
 	namespace, plain, err := secretbox.OpenBytesMulti(identities, blob)
 	expected, expectedErr := uuid.Parse(sourceID)
 	bound, hasPrefix := strings.CutPrefix(namespace, connectionNamespacePrefix)
