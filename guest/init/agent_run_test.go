@@ -179,3 +179,13 @@ func TestAgentRunRelayEndpointMatchesGuestInit(t *testing.T) {
 		t.Fatalf("relay URL not platform-owned: %s", env)
 	}
 }
+
+func TestAgentContextLower(t *testing.T) {
+	if got := agentContextLower("/run/c", false); got != "/run/c/src" {
+		t.Fatalf("source only: %q", got)
+	}
+	// Source comes first, so it wins over a dependency path of the same name.
+	if got := agentContextLower("/run/c", true); got != "/run/c/src:/run/c/deps" {
+		t.Fatalf("with deps: %q", got)
+	}
+}
