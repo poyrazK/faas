@@ -52,6 +52,9 @@ type fakeVmmd struct {
 	// stats answers SandboxStats, or statsErr fails it.
 	stats    *vmmdpb.SandboxStatsResponse
 	statsErr error
+	// paused makes that many calls miss the VM, as a paused session's do,
+	// before it answers again under the same instance name.
+	paused int
 }
 
 func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
@@ -61,6 +64,15 @@ func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 	}
 	start := first.GetStart()
 	if start.GetInstance() != "vm-1" || start.GetSandboxId() != "sbx-1" {
+		return status.Error(codes.NotFound, "no such sandbox session")
+	}
+	f.mu.Lock()
+	miss := f.paused > 0
+	if miss {
+		f.paused--
+	}
+	f.mu.Unlock()
+	if miss {
 		return status.Error(codes.NotFound, "no such sandbox session")
 	}
 	var req sandboxproto.Request
