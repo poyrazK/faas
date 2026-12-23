@@ -19,3 +19,7 @@ builderd_build_export_dir: "{{ builderd_build_staging_root }}/out"
 # unit's ReadWritePaths=. It is a host-local content-addressed cache; the
 # build output remains in shared storage for the imaged/snapshot pipeline.
 builderd_cache_dir: /var/cache/faas/builds
+# Build customers' dependency environments for code runs. Set with
+# compute_only_service's use of the same variable (imaged) and before
+# control_plane_service's (apid), which starts accepting them.
+faas_code_runs_environments: false
