@@ -32101,6 +32101,27 @@ $$;
 
 
 --
+-- Name: publish_tenant_connection_event(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_tenant_connection_event() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE name text := CASE NEW.state WHEN 'active' THEN 'tenant_connection.connected' ELSE 'tenant_connection.reconnect_required' END;
+DECLARE event_id uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO app_webhook_deliveries (webhook_id, app_id, account_id, event, payload, source_event_id)
+    SELECT w.id, NULL, w.account_id, name, jsonb_strip_nulls(jsonb_build_object(
+        'connection_id', NEW.id, 'tenant', NEW.platform_tenant_id, 'provider', NEW.provider,
+        'scopes', to_jsonb(NEW.scopes), 'state', NEW.state, 'reason', NULLIF(NEW.reason, ''))), event_id
+      FROM app_webhooks w
+     WHERE w.account_id = NEW.account_id AND w.scope = 'account' AND w.enabled AND name = ANY(w.event_filter);
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: purge_inactive_outbound_credential(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -32182,6 +32203,21 @@ BEGIN
         END
     ON CONFLICT (cohort_id, channel_id) DO NOTHING;
     RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: queue_tenant_connection_revocation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.queue_tenant_connection_revocation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO tenant_connection_revocations (connection_id, account_id, oauth_client_id, provider, tokens_sealed)
+    VALUES (OLD.id, OLD.account_id, OLD.oauth_client_id, OLD.provider, OLD.tokens_sealed);
+    RETURN NULL;
 END;
 $$;
 
@@ -46335,7 +46371,7 @@ CREATE TABLE public.app_webhooks (
     data_change_filter jsonb,
     CONSTRAINT app_webhooks_delivery_format_chk CHECK ((delivery_format = ANY (ARRAY['json'::text, 'cloudevents'::text, 'datadog'::text]))),
     CONSTRAINT app_webhooks_retry_policy_chk CHECK ((retry_policy = ANY (ARRAY['default'::text, 'aggressive'::text, 'none'::text]))),
-    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text, 'sandbox.pipeline.finished'::text, 'sandbox.pipeline.superseded'::text, 'sandbox.stage.retry_scheduled'::text, 'sandbox.pipeline.budget_exceeded'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
+    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'agent_run.approval_requested'::text, 'tenant_connection.connected'::text, 'tenant_connection.reconnect_required'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text, 'sandbox.pipeline.finished'::text, 'sandbox.pipeline.superseded'::text, 'sandbox.stage.retry_scheduled'::text, 'sandbox.pipeline.budget_exceeded'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
     CONSTRAINT app_webhooks_target_url_len_chk CHECK (((char_length(target_url) >= 8) AND (char_length(target_url) <= 2048)))
 );
 
@@ -82320,6 +82356,108 @@ CREATE TABLE public.task_tool_release_intents (
 
 
 --
+-- Name: tenant_connection_attempts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_connection_attempts (
+    connection_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    link_sha256 text NOT NULL,
+    return_url text NOT NULL,
+    phase text DEFAULT 'open'::text NOT NULL,
+    state_sha256 text,
+    browser_sha256 text,
+    exchange_sealed bytea,
+    lease_id uuid,
+    lease_until timestamp with time zone,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT tenant_connection_attempts_browser_sha256_check CHECK ((browser_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT tenant_connection_attempts_check CHECK (((phase = 'authorizing'::text) <= ((state_sha256 IS NOT NULL) AND (browser_sha256 IS NOT NULL)))),
+    CONSTRAINT tenant_connection_attempts_check1 CHECK (((phase = 'exchanging'::text) = (exchange_sealed IS NOT NULL))),
+    CONSTRAINT tenant_connection_attempts_exchange_sealed_check CHECK (((octet_length(exchange_sealed) >= 1) AND (octet_length(exchange_sealed) <= 68608))),
+    CONSTRAINT tenant_connection_attempts_link_sha256_check CHECK ((link_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT tenant_connection_attempts_phase_check CHECK ((phase = ANY (ARRAY['open'::text, 'authorizing'::text, 'exchanging'::text, 'done'::text]))),
+    CONSTRAINT tenant_connection_attempts_return_url_check CHECK (((char_length(return_url) >= 1) AND (char_length(return_url) <= 2048))),
+    CONSTRAINT tenant_connection_attempts_state_sha256_check CHECK ((state_sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: TABLE tenant_connection_attempts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.tenant_connection_attempts IS 'ADR-20261027090017 amendment 1: one sign-in, from the single-use link to the exchange. exchange_sealed holds the code and PKCE verifier for outboundd until it is used.';
+
+
+--
+-- Name: tenant_connection_revocations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_connection_revocations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    connection_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    oauth_client_id uuid NOT NULL,
+    provider text NOT NULL,
+    tokens_sealed bytea NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tenant_connection_revocations_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT tenant_connection_revocations_tokens_sealed_check CHECK (((octet_length(tokens_sealed) >= 1) AND (octet_length(tokens_sealed) <= 68608)))
+);
+
+
+--
+-- Name: TABLE tenant_connection_revocations; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.tenant_connection_revocations IS 'ADR-20261027090017: tokens no longer used, sealed for outboundd, until it has told the provider. Filled by trigger; rows end within a day.';
+
+
+--
+-- Name: tenant_connections; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_connections (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    platform_tenant_id uuid NOT NULL,
+    oauth_client_id uuid NOT NULL,
+    provider text NOT NULL,
+    scopes text[] NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    tokens_sealed bytea,
+    generation bigint DEFAULT 0 NOT NULL,
+    expires_at timestamp with time zone,
+    refreshable boolean DEFAULT false NOT NULL,
+    refresh_after timestamp with time zone DEFAULT now() NOT NULL,
+    lease_id uuid,
+    lease_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    connected_at timestamp with time zone,
+    CONSTRAINT tenant_connections_check CHECK (((state = ANY (ARRAY['active'::text, 'refreshing'::text])) = (tokens_sealed IS NOT NULL))),
+    CONSTRAINT tenant_connections_check1 CHECK (((state = 'refreshing'::text) = ((lease_id IS NOT NULL) AND (lease_until IS NOT NULL)))),
+    CONSTRAINT tenant_connections_check2 CHECK (((state <> ALL (ARRAY['active'::text, 'refreshing'::text])) OR (connected_at IS NOT NULL))),
+    CONSTRAINT tenant_connections_generation_check CHECK ((generation >= 0)),
+    CONSTRAINT tenant_connections_provider_check CHECK ((provider ~ '^[a-z][a-z0-9_]{1,31}$'::text)),
+    CONSTRAINT tenant_connections_reason_check CHECK ((char_length(reason) <= 64)),
+    CONSTRAINT tenant_connections_scopes_check CHECK (((cardinality(scopes) >= 1) AND (cardinality(scopes) <= 50))),
+    CONSTRAINT tenant_connections_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'active'::text, 'refreshing'::text, 'reconnect_required'::text, 'revoked'::text]))),
+    CONSTRAINT tenant_connections_tokens_sealed_check CHECK (((octet_length(tokens_sealed) >= 1) AND (octet_length(tokens_sealed) <= 68608)))
+);
+
+
+--
+-- Name: TABLE tenant_connections; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.tenant_connections IS 'ADR-20261027090017: one platform tenant''s OAuth grant at a provider. Tokens are sealed for outboundd and leave no other way.';
+
+
+--
 -- Name: tenant_hostnames; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -82335,6 +82473,36 @@ CREATE TABLE public.tenant_hostnames (
     platform_tenant_managed boolean DEFAULT false NOT NULL,
     CONSTRAINT tenant_hostnames_hostname_len_chk CHECK (((hostname OPERATOR(public.<>) ''::public.citext) AND (length((hostname)::text) <= 253)))
 );
+
+
+--
+-- Name: tenant_oauth_clients; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_oauth_clients (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    platform_tenant_id uuid,
+    provider text NOT NULL,
+    display_name text NOT NULL,
+    client_id text NOT NULL,
+    client_secret_sealed bytea,
+    return_origins text[] NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tenant_oauth_clients_client_id_check CHECK (((char_length(client_id) >= 1) AND (char_length(client_id) <= 512))),
+    CONSTRAINT tenant_oauth_clients_client_secret_sealed_check CHECK (((octet_length(client_secret_sealed) >= 1) AND (octet_length(client_secret_sealed) <= 19456))),
+    CONSTRAINT tenant_oauth_clients_display_name_check CHECK (((char_length(display_name) >= 1) AND (char_length(display_name) <= 100))),
+    CONSTRAINT tenant_oauth_clients_provider_check CHECK ((provider ~ '^[a-z][a-z0-9_]{1,31}$'::text)),
+    CONSTRAINT tenant_oauth_clients_return_origins_check CHECK (((cardinality(return_origins) >= 1) AND (cardinality(return_origins) <= 10)))
+);
+
+
+--
+-- Name: TABLE tenant_oauth_clients; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.tenant_oauth_clients IS 'ADR-20261027090017: a seller''s OAuth client for a provider, for all its tenants or for one. The secret is sealed for outboundd.';
 
 
 --
@@ -102706,11 +102874,59 @@ ALTER TABLE ONLY public.task_tool_release_intents
 
 
 --
+-- Name: tenant_connection_attempts tenant_connection_attempts_link_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_attempts
+    ADD CONSTRAINT tenant_connection_attempts_link_sha256_key UNIQUE (link_sha256);
+
+
+--
+-- Name: tenant_connection_attempts tenant_connection_attempts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_attempts
+    ADD CONSTRAINT tenant_connection_attempts_pkey PRIMARY KEY (connection_id);
+
+
+--
+-- Name: tenant_connection_attempts tenant_connection_attempts_state_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_attempts
+    ADD CONSTRAINT tenant_connection_attempts_state_sha256_key UNIQUE (state_sha256);
+
+
+--
+-- Name: tenant_connection_revocations tenant_connection_revocations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_revocations
+    ADD CONSTRAINT tenant_connection_revocations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: tenant_connections tenant_connections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connections
+    ADD CONSTRAINT tenant_connections_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: tenant_hostnames tenant_hostnames_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.tenant_hostnames
     ADD CONSTRAINT tenant_hostnames_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: tenant_oauth_clients tenant_oauth_clients_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_oauth_clients
+    ADD CONSTRAINT tenant_oauth_clients_pkey PRIMARY KEY (id);
 
 
 --
@@ -118630,6 +118846,48 @@ CREATE INDEX synthetic_check_runs_started_idx ON public.synthetic_check_runs USI
 
 
 --
+-- Name: tenant_connection_attempts_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_connection_attempts_expiry_idx ON public.tenant_connection_attempts USING btree (expires_at) WHERE (phase <> 'done'::text);
+
+
+--
+-- Name: tenant_connection_revocations_next_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_connection_revocations_next_idx ON public.tenant_connection_revocations USING btree (next_at);
+
+
+--
+-- Name: tenant_connections_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_connections_account_idx ON public.tenant_connections USING btree (account_id, id);
+
+
+--
+-- Name: tenant_connections_client_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_connections_client_idx ON public.tenant_connections USING btree (oauth_client_id);
+
+
+--
+-- Name: tenant_connections_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_connections_expiry_idx ON public.tenant_connections USING btree (expires_at) WHERE (state = 'active'::text);
+
+
+--
+-- Name: tenant_connections_live_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX tenant_connections_live_idx ON public.tenant_connections USING btree (platform_tenant_id, provider) WHERE (state = ANY (ARRAY['active'::text, 'refreshing'::text]));
+
+
+--
 -- Name: tenant_hostnames_hostname_uniq; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -118669,6 +118927,20 @@ CREATE INDEX tenant_hostnames_surface_idx ON public.tenant_hostnames USING btree
 --
 
 CREATE INDEX tenant_hostnames_verified_idx ON public.tenant_hostnames USING btree (surface_id) WHERE (verified_at IS NOT NULL);
+
+
+--
+-- Name: tenant_oauth_clients_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX tenant_oauth_clients_account_idx ON public.tenant_oauth_clients USING btree (account_id, provider) WHERE (platform_tenant_id IS NULL);
+
+
+--
+-- Name: tenant_oauth_clients_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX tenant_oauth_clients_tenant_idx ON public.tenant_oauth_clients USING btree (account_id, provider, platform_tenant_id) WHERE (platform_tenant_id IS NOT NULL);
 
 
 --
@@ -128465,6 +128737,27 @@ CREATE TRIGGER stored_workflow_revisions_environment_key BEFORE INSERT OR UPDATE
 --
 
 CREATE TRIGGER stored_workflows_environment_key BEFORE INSERT OR UPDATE OF environment_id, environment_key ON public.stored_workflows FOR EACH ROW EXECUTE FUNCTION public.stored_workflow_environment_key();
+
+
+--
+-- Name: tenant_connections tenant_connections_event; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tenant_connections_event AFTER UPDATE OF state ON public.tenant_connections FOR EACH ROW WHEN ((((old.state = 'pending'::text) AND (new.state = 'active'::text)) OR ((old.state <> new.state) AND (new.state = 'reconnect_required'::text) AND (new.reason <> 'sign_in_expired'::text)))) EXECUTE FUNCTION public.publish_tenant_connection_event();
+
+
+--
+-- Name: tenant_connections tenant_connections_revoke_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tenant_connections_revoke_delete AFTER DELETE ON public.tenant_connections FOR EACH ROW WHEN ((old.tokens_sealed IS NOT NULL)) EXECUTE FUNCTION public.queue_tenant_connection_revocation();
+
+
+--
+-- Name: tenant_connections tenant_connections_revoke_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tenant_connections_revoke_update AFTER UPDATE ON public.tenant_connections FOR EACH ROW WHEN (((old.tokens_sealed IS NOT NULL) AND (new.tokens_sealed IS NULL) AND (new.reason <> 'replaced'::text))) EXECUTE FUNCTION public.queue_tenant_connection_revocation();
 
 
 --
@@ -151087,11 +151380,67 @@ ALTER TABLE ONLY public.task_tool_release_intents
 
 
 --
+-- Name: tenant_connection_attempts tenant_connection_attempts_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_attempts
+    ADD CONSTRAINT tenant_connection_attempts_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_connection_attempts tenant_connection_attempts_connection_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_attempts
+    ADD CONSTRAINT tenant_connection_attempts_connection_id_fkey FOREIGN KEY (connection_id) REFERENCES public.tenant_connections(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_connections tenant_connections_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connections
+    ADD CONSTRAINT tenant_connections_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_connections tenant_connections_oauth_client_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connections
+    ADD CONSTRAINT tenant_connections_oauth_client_id_fkey FOREIGN KEY (oauth_client_id) REFERENCES public.tenant_oauth_clients(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_connections tenant_connections_platform_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connections
+    ADD CONSTRAINT tenant_connections_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: tenant_hostnames tenant_hostnames_surface_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.tenant_hostnames
     ADD CONSTRAINT tenant_hostnames_surface_id_fkey FOREIGN KEY (surface_id) REFERENCES public.tenant_surfaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_oauth_clients tenant_oauth_clients_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_oauth_clients
+    ADD CONSTRAINT tenant_oauth_clients_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_oauth_clients tenant_oauth_clients_platform_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_oauth_clients
+    ADD CONSTRAINT tenant_oauth_clients_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
 
 
 --

@@ -277,8 +277,9 @@ func TestCapabilityGatewayRunsACatalogTool(t *testing.T) {
 	if got := g.longestCall(AgentRunCapabilities{Plan: api.PlanPro, Policy: allow("web_fetch")}); got != 0 {
 		t.Errorf("a run with built-in tools only moves the relay's deadline by %v", got)
 	}
-	if g.source(agenttools.NameBrowse) != capabilitySourceAgentTools || g.source("web_fetch") != capabilitySourceBuiltin ||
-		g.source("unknown") != capabilitySourceBuiltin {
+	source := func(name string) string { return capabilitySource(g.named(nil, name)) }
+	if source(agenttools.NameBrowse) != capabilitySourceAgentTools || source("web_fetch") != capabilitySourceBuiltin ||
+		source("unknown") != capabilitySourceBuiltin {
 		t.Error("the metric sources are wrong")
 	}
 }
