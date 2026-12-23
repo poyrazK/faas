@@ -6,11 +6,11 @@ import (
 	"log/slog"
 	"testing"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/pki"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretd"
@@ -29,7 +29,7 @@ func TestOpenA2ACredential(t *testing.T) {
 		sandboxAccount + "/partners/STOLEN":   f.seal(t, otherAccount, secretbox.Envelope{"STOLEN": "x"}),
 		sandboxAccount + "/partners/PEM":      f.seal(t, sandboxAccount, secretbox.Envelope{"PEM": "a\nb"}),
 	}}
-	server := secretd.NewServer(store, []*age.X25519Identity{f.id}, 0, slog.New(slog.NewTextHandler(io.Discard, nil))).
+	server := secretd.NewServer(store, []*agekey.Identity{f.id}, 0, slog.New(slog.NewTextHandler(io.Discard, nil))).
 		WithPeerNode(func(context.Context) (string, error) { return f.caller, nil })
 	open := func(account, group, key, remote string) (string, codes.Code) {
 		resp, err := server.OpenA2ACredential(f.ctx, &secretdpb.OpenA2ACredentialRequest{AccountId: account, Group: group, Key: key, RemoteId: remote})

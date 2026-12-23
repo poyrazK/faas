@@ -65,7 +65,7 @@ func (h *Handler) followA2AStream(ctx context.Context, remote agentstore.A2ARemo
 	}
 	// The stream outlives the delivery attempt that starts it.
 	if worker, ok := ctx.Value(a2aWorkerKey{}).(context.Context); ok {
-		ctx = worker
+		ctx = worker //nolint:contextcheck // the stream runs for the worker, not for the attempt
 	}
 	h.a2aStreams.wg.Add(1)
 	go func() {

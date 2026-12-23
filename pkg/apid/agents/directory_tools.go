@@ -214,7 +214,7 @@ func (h *Handler) checkHandoffSkill(ctx context.Context, g CallbackToken, inv ra
 		Context json.RawMessage `json:"context"`
 	}
 	if json.Unmarshal(inv.Arguments, &args) != nil || args.Skill == "" {
-		return nil, nil
+		return nil, nil //nolint:nilerr // the handoff tool itself refuses malformed arguments
 	}
 	store := h.directoryStore()
 	if store == nil {

@@ -104,7 +104,7 @@ func (h *Handler) resumeParkedMissionCalls(ctx context.Context) error {
 // its answer any more.
 func (h *Handler) parkedGrant(ctx context.Context, c agentstore.ParkedCall) (grant CallbackToken, inv rapInvocation, ok bool, err error) {
 	if json.Unmarshal(c.Invocation, &inv) != nil {
-		return grant, inv, false, nil
+		return grant, inv, false, nil //nolint:nilerr // ok is false: nobody can take the answer
 	}
 	token, found := strings.CutPrefix(inv.CallbackURL, h.CallbackBaseURL+"/v1/agent-callbacks/")
 	if !found {
@@ -114,7 +114,7 @@ func (h *Handler) parkedGrant(ctx context.Context, c agentstore.ParkedCall) (gra
 	// revoked since then is gone and gets nothing.
 	grant, err = h.Callbacks.Verify(token, c.ParkedAt)
 	if err != nil || grant.AccountID != c.AccountID || grant.EndpointID != c.EndpointID || grant.ThreadID != c.ThreadID {
-		return grant, inv, false, nil
+		return grant, inv, false, nil //nolint:nilerr // ok is false: nobody can take the answer
 	}
 	revokedAt, revoked, err := h.Revocations.CallbacksRevokedAt(ctx, grant.EndpointID, grant.ThreadID)
 	if err != nil {

@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS agent_mission_parked_calls (
     thread_id text NOT NULL CHECK (char_length(thread_id) BETWEEN 1 AND 64),
     call_id text NOT NULL CHECK (char_length(call_id) BETWEEN 1 AND 512),
     operation text NOT NULL CHECK (char_length(operation) BETWEEN 1 AND 64),
-    invocation bytea NOT NULL CHECK (octet_length(invocation) BETWEEN 1 AND 1048576),
+    invocation bytea NOT NULL CHECK (octet_length(invocation) BETWEEN 1 AND 1052672),
     park_budget_cents bigint NOT NULL CHECK (park_budget_cents >= 1),
     -- The mission had reached its budget, rather than one price not fitting:
     -- the call runs again once the budget has room.

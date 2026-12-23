@@ -46,7 +46,7 @@ var ErrArtifactCopyRemoving = errors.New("an earlier copy of this file expired a
 // account that account takes part in.
 func (s *Store) CrossAccountHandoff(ctx context.Context, id, accountID string) (bool, error) {
 	if _, err := uuid.Parse(id); err != nil {
-		return false, nil
+		return false, nil //nolint:nilerr // an ID of another shape is no handoff
 	}
 	return s.q.IsCrossAccountHandoff(ctx, s.pool, sqlc.IsCrossAccountHandoffParams{ID: eventID(id), AccountID: eventID(accountID)})
 }

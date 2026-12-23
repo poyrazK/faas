@@ -317,7 +317,9 @@ func TestA2AMissionIdleKeepsRunningWork(t *testing.T) {
 		if err := f.store.SweepMissions(ctx, f.now); err != nil {
 			t.Fatal(err)
 		}
-		f.scan(t, &s, `SELECT state FROM agent_missions WHERE id = $1`, m)
+		if err := f.pool.QueryRow(ctx, `SELECT state FROM agent_missions WHERE id = $1`, m).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
 		return s
 	}
 	if s := sweep(); s != "open" {

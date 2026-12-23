@@ -89,8 +89,8 @@ func TestStatementAgentTasksCurrency(t *testing.T) {
 
 // cardCopyStore is a store whose deployments have cards.
 type cardCopyStore struct {
-	state.Store
-	copied map[string]string
+	state.Store // teststorecheck:allow implements the optional DeploymentAgentCardStore, which a statetest wrapper hides
+	copied      map[string]string
 }
 
 func (c *cardCopyStore) CopyDeploymentAgentCard(_ context.Context, from, to string) error {

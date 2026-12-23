@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS agent_a2a_remotes (
     token_url text NOT NULL DEFAULT '' CHECK (char_length(token_url) <= 2048),
     client_id text NOT NULL DEFAULT '' CHECK (char_length(client_id) <= 512),
     scopes text NOT NULL DEFAULT '' CHECK (char_length(scopes) <= 1024),
-    credential bytea CHECK (octet_length(credential) <= 8192),
+    credential bytea CHECK (octet_length(credential) <= 11264),
     -- Slice 5c-2: or a secret group value of the organization, opened by
     -- secretd for each call (secret_account is the group's owner).
     secret_account uuid,
@@ -113,7 +113,7 @@ DO $$ BEGIN
       AND (a2a_turns = 0 OR a2a_consumer_id IS NOT NULL OR a2a_remote_id IS NOT NULL)
       AND char_length(a2a_question_key) <= 400
       AND (a2a_question IS NULL) = (a2a_turns = 0) AND (a2a_answer IS NULL) = (a2a_answered = 0)
-      AND (a2a_question IS NULL OR octet_length(a2a_question) <= 2304) AND (a2a_answer IS NULL OR octet_length(a2a_answer) <= 2304)
+      AND (a2a_question IS NULL OR octet_length(a2a_question) <= 5376) AND (a2a_answer IS NULL OR octet_length(a2a_answer) <= 5376)
       AND char_length(a2a_answer_message) <= 400) NOT VALID;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_distinct_apps_check') THEN

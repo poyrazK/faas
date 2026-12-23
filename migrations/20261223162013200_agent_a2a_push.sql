@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS agent_a2a_push_configs (
     url text NOT NULL CHECK (char_length(url) BETWEEN 8 AND 2048 AND url ~ '^https?://'),
     token text NOT NULL DEFAULT '' CHECK (char_length(token) <= 512),
     auth_scheme text NOT NULL DEFAULT '' CHECK (auth_scheme IN ('', 'Bearer', 'Basic')),
-    credentials bytea CHECK (credentials IS NULL OR octet_length(credentials) <= 2304),
+    credentials bytea CHECK (credentials IS NULL OR octet_length(credentials) <= 5120),
     created_at timestamptz NOT NULL,
     delivered_key text NOT NULL DEFAULT '' CHECK (char_length(delivered_key) <= 64),
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 16),
