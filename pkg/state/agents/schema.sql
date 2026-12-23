@@ -1687,6 +1687,29 @@ CREATE TABLE usage_statement_invoice_exports (
  status_synced_at timestamptz,
  next_status_sync_at timestamptz
 );
+CREATE TABLE sandbox_warm_snapshots (
+ capture_id text PRIMARY KEY,
+ slot_id text NOT NULL,
+ state text NOT NULL,
+ node_id uuid NOT NULL,
+ account_id uuid,
+ base_key text NOT NULL,
+ drive_id text NOT NULL,
+ drive_key text NOT NULL,
+ vcpu integer NOT NULL,
+ ram_mb integer NOT NULL,
+ cpu_millicores integer NOT NULL,
+ network text NOT NULL,
+ browser boolean NOT NULL,
+ cpu_platform text NOT NULL,
+ storage_key text NOT NULL,
+ vmstate_storage_key text NOT NULL,
+ fc_version text NOT NULL DEFAULT '',
+ mem_bytes bigint NOT NULL DEFAULT 0,
+ changed_at timestamptz NOT NULL DEFAULT now(),
+ last_used_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX sandbox_warm_snapshots_live_slot ON sandbox_warm_snapshots (slot_id) WHERE state IN ('capturing', 'ready');
 
 CREATE TABLE agent_run_ai_spend (
  run_id uuid PRIMARY KEY,
