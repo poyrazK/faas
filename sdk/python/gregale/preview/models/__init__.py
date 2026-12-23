@@ -3241,9 +3241,14 @@ from .hosted_agent_outputs_deliveries_item import HostedAgentOutputsDeliveriesIt
 from .hosted_agent_outputs_files_item import HostedAgentOutputsFilesItem
 from .hosted_agent_run import HostedAgentRun
 from .hosted_agent_run_checkout import HostedAgentRunCheckout
+from .hosted_agent_run_event import HostedAgentRunEvent
+from .hosted_agent_run_event_data import HostedAgentRunEventData
+from .hosted_agent_run_event_list import HostedAgentRunEventList
+from .hosted_agent_run_event_type import HostedAgentRunEventType
 from .hosted_agent_run_github import HostedAgentRunGithub
 from .hosted_agent_run_list import HostedAgentRunList
 from .hosted_agent_run_state import HostedAgentRunState
+from .hosted_agent_run_usage import HostedAgentRunUsage
 from .hosted_task_binding_check import HostedTaskBindingCheck
 from .hosted_task_binding_result import HostedTaskBindingResult
 from .hosted_task_binding_result_name import HostedTaskBindingResultName
@@ -12619,9 +12624,14 @@ __all__ = (
     "HostedAgentOutputsFilesItem",
     "HostedAgentRun",
     "HostedAgentRunCheckout",
+    "HostedAgentRunEvent",
+    "HostedAgentRunEventData",
+    "HostedAgentRunEventList",
+    "HostedAgentRunEventType",
     "HostedAgentRunGithub",
     "HostedAgentRunList",
     "HostedAgentRunState",
+    "HostedAgentRunUsage",
     "HostedTaskBindingCheck",
     "HostedTaskBindingResult",
     "HostedTaskBindingResultName",
