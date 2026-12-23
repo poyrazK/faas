@@ -222,6 +222,7 @@ export type { APIConsumerResponse } from './models/APIConsumerResponse.js';
 export type { APIConsumerRouteUsage } from './models/APIConsumerRouteUsage.js';
 export type { APIConsumerSignedUpWebhookPayload } from './models/APIConsumerSignedUpWebhookPayload.js';
 export type { APIConsumerSpendCapResponse } from './models/APIConsumerSpendCapResponse.js';
+export type { APIConsumerStatementAgentTaskResponse } from './models/APIConsumerStatementAgentTaskResponse.js';
 export type { APIConsumerStatementFeeResponse } from './models/APIConsumerStatementFeeResponse.js';
 export type { APIConsumerTrialResponse } from './models/APIConsumerTrialResponse.js';
 export type { APIConsumerUsageAlertListResponse } from './models/APIConsumerUsageAlertListResponse.js';
