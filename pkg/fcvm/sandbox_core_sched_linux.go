@@ -22,7 +22,8 @@ func probeCoreSched() error {
 // tagCoreGroup is the coreGroupTagger. Joining a group goes through the
 // calling thread: it takes the peer's cookie and hands it to pid. The thread
 // then holds a tenant's cookie for good, so it must not run other goroutines:
-// it is locked and never unlocked, which ends it with the goroutine.
+// it is locked and never unlocked, which ends it with the goroutine. The main
+// thread never ends, so it is held aside while another one does the work.
 func tagCoreGroup(peers []int, cookie uint64, pid int) (uint64, error) {
 	type result struct {
 		cookie uint64
@@ -31,6 +32,12 @@ func tagCoreGroup(peers []int, cookie uint64, pid int) (uint64, error) {
 	done := make(chan result, 1)
 	go func() {
 		runtime.LockOSThread()
+		if unix.Gettid() == unix.Getpid() {
+			defer runtime.UnlockOSThread()
+			got, err := tagCoreGroup(peers, cookie, pid)
+			done <- result{got, err}
+			return
+		}
 		got, err := tagCoreGroupOnThread(peers, cookie, pid)
 		done <- result{got, err}
 	}()

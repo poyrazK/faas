@@ -56,11 +56,11 @@ func TestTagCoreGroupKernel(t *testing.T) {
 	if got := tag([]int{b1}, a, c1); got == a || got == b {
 		t.Fatalf("c1 joined %x through a peer with the wrong cookie", got)
 	}
-	tasks, err := os.ReadDir("/proc/self/task")
-	if err != nil {
-		t.Fatal(err)
+	// Go may pick the main thread for any of these.
+	for range 500 {
+		tag([]int{a2}, a, a3)
 	}
 	if own, err := coreSchedCookie(os.Getpid()); err != nil || own != 0 {
-		t.Fatalf("the test process holds %x, %v (%d threads), want no cookie", own, err, len(tasks))
+		t.Fatalf("the main thread holds %x, %v, want no cookie", own, err)
 	}
 }
