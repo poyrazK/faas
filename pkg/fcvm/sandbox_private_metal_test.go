@@ -167,8 +167,9 @@ python3 /tmp/peer.py`)
 			"a peer's closed port":    `fetch http://db.sandbox.internal:7001/`,
 			"an address without name": `fetch http://198.19.77.77/`,
 		} {
-			if out, code := run(t, script); code == 0 || code == 28 || out != "" {
-				t.Errorf("%s: exit %d %q, want a prompt failure", name, code, out)
+			begun := time.Now()
+			if out, code := run(t, script); time.Since(begun) > 5*time.Second || code == 0 || code == 28 || out != "" {
+				t.Errorf("%s: exit %d %q in %s, want a prompt failure", name, code, out, time.Since(begun))
 			}
 		}
 	}

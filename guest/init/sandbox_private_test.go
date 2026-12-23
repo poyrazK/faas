@@ -94,3 +94,24 @@ func TestPrivateResolvConf(t *testing.T) {
 		t.Errorf("empty prior: %q, %v", conf, upstream)
 	}
 }
+
+func TestPrivateDNSRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		upstream []string
+		want     dnsmessage.RCode
+	}{
+		{"orders.internal.", []string{"10.100.0.1:53"}, dnsmessage.RCodeNameError},
+		{"example.com.", []string{"10.100.0.1:53"}, dnsmessage.RCodeServerFailure},
+		{"example.com.", nil, dnsmessage.RCodeNameError},
+	} {
+		d := newPrivateDNS(newPrivateNames(nil), tc.upstream)
+		var m dnsmessage.Message
+		if err := m.Unpack(d.refusal(privateQuery(t, tc.name, dnsmessage.TypeA))); err != nil {
+			t.Fatal(err)
+		}
+		if m.RCode != tc.want {
+			t.Errorf("%s with resolvers %v: %v, want %v", tc.name, tc.upstream, m.RCode, tc.want)
+		}
+	}
+}

@@ -219,7 +219,9 @@ func buildPrivateReply(h dnsmessage.Header, q dnsmessage.Question, code dnsmessa
 	return out
 }
 
-// refusal answers a query no resolver could.
+// refusal answers a query no resolver could: that an internal name does not
+// exist, as nothing does in a session without resolvers. musl asks again
+// until its timeout after any other failure.
 func (d *privateDNS) refusal(query []byte) []byte {
 	var p dnsmessage.Parser
 	h, err := p.Start(query)
@@ -230,7 +232,11 @@ func (d *privateDNS) refusal(query []byte) []byte {
 	if err != nil {
 		return nil
 	}
-	return buildPrivateReply(h, q, dnsmessage.RCodeServerFailure, netip.Addr{})
+	code := dnsmessage.RCodeServerFailure
+	if len(d.upstream) == 0 || strings.HasSuffix(strings.ToLower(q.Name.String()), ".internal.") {
+		code = dnsmessage.RCodeNameError
+	}
+	return buildPrivateReply(h, q, code, netip.Addr{})
 }
 
 // serveUDP answers datagrams until conn closes.
