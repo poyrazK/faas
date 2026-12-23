@@ -803,6 +803,9 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, prob)
 		return
 	}
+	if imageArchive {
+		rollout.AgentVersions = nil // no manifest: keep the released agents
+	}
 	// A prebuilt image has no source manifest to declare a release command.
 	var releaseCommand deploymentReleaseCommand
 	if !imageArchive {
@@ -900,6 +903,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		CanaryStages:           rollout.CanaryStages,
 		DisableStartupCPUBoost: rollout.DisableStartupCPUBoost,
 		Workflows:              append(json.RawMessage(nil), rollout.Workflows...),
+		AgentVersions:          rollout.AgentVersions,
 		Sidecars:               append(json.RawMessage(nil), rollout.Sidecars...),
 		OverrideHealthcheck:    append(json.RawMessage(nil), rollout.OverrideHealthcheck...),
 		OverrideReadinessProbe: append(json.RawMessage(nil), rollout.OverrideReadinessProbe...),

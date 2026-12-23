@@ -90,7 +90,8 @@ CREATE TABLE agents (
  latest_version integer NOT NULL DEFAULT 0,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
- deleted_at timestamptz
+ deleted_at timestamptz,
+ app_id uuid
 );
 CREATE TABLE agent_versions (
  agent_id uuid NOT NULL,
@@ -109,6 +110,7 @@ CREATE TABLE agent_versions (
  deliveries jsonb NOT NULL DEFAULT '[]',
  pause_during_model_calls boolean NOT NULL DEFAULT true,
  capability_policy jsonb,
+ spec_digest text,
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_runs (
@@ -234,6 +236,8 @@ CREATE TABLE object_buckets (
  id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
  app_id uuid NOT NULL,
+ name text NOT NULL,
+ scope text NOT NULL,
  state text NOT NULL
 );
 CREATE TABLE platform_mail_agent_run_observations (
@@ -947,8 +951,10 @@ CREATE TABLE deployments (
  error text,
  rootfs_key text NOT NULL DEFAULT '',
  deleted_at timestamptz,
- created_at timestamptz NOT NULL DEFAULT now()
+ created_at timestamptz NOT NULL DEFAULT now(),
+ agents jsonb
 );
+CREATE FUNCTION app_released_agents(p_app uuid, p_scope text) RETURNS jsonb LANGUAGE sql AS $$ SELECT '{}'::jsonb $$;
 CREATE TABLE layer_artifact_retention (
  storage_key text PRIMARY KEY,
  state text NOT NULL
