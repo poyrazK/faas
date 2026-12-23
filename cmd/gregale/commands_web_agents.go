@@ -173,18 +173,15 @@ func webAgentSiteOrigin(site string) (string, error) {
 }
 
 // preflight refuses what cannot work before anything changes: a directory
-// that is not this agent's, a name that is another app's, a plan without the
+// that is not this agent's, a name that is another app's, an account without the
 // AI gateway. It reports whether the integration already has a key.
 func (p *webAgentPlan) preflight(ctx context.Context, client *api.Client) (bool, error) {
 	if err := p.checkDir(); err != nil {
 		return false, err
 	}
-	account, err := client.Whoami(ctx)
-	if err != nil {
-		return false, fmt.Errorf("read the account: %w", err)
-	}
-	if api.Plan(account.Plan) == api.PlanFree {
-		return false, errors.New("agents call Claude through the AI gateway, which needs a Hobby, Pro or Scale plan: gregale billing plan hobby")
+	// Any gateway read answers whether this account may use it, and why not.
+	if _, err := client.GetOutboundAIPriceCatalog(ctx, webAgentProvider, ""); err != nil {
+		return false, err
 	}
 	if p.linked == "" {
 		if _, err := client.GetApp(ctx, p.name); err == nil {

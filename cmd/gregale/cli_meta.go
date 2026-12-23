@@ -6993,7 +6993,7 @@ var cliCommands = []cliCommand{
 					"Writes the agent to ./<name>, creates its app and an AI integration of its own, caps what it may spend, and deploys it.",
 					"The app is public: visitors have no Gregale key. The caps and the starter's limits protect it.",
 					"The Anthropic key comes from ANTHROPIC_API_KEY, a key flag or a hidden prompt. It goes to the AI gateway, not into the app.",
-					"If it stops halfway, run the same command again. The AI gateway needs a Hobby, Pro or Scale plan.",
+					"If it stops halfway, run the same command again.",
 				},
 				Flags: []cliFlag{
 					{Name: "path", Short: "project directory (default ./<name>)", Value: "DIR"},

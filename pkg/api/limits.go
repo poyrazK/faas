@@ -6506,6 +6506,14 @@ type Limits struct {
 	// rate, so many integrations cannot multiply one account's load on the
 	// gateway's shared state (ADR 20261027132936 amendment 2).
 	OutboundAIAccountRatePerSecondMax int
+	// OutboundAIAgentIntegrationsMax, OutboundAIAgentRequestsPerDayMax and
+	// OutboundAIAgentMaxInFlightMax are the agent allowance
+	// (ADR-20261223163000 slice 3): the only use of the AI gateway on a plan
+	// that does not include it. The account's own key pays for the calls. All
+	// are zero on a plan that includes the gateway.
+	OutboundAIAgentIntegrationsMax   int
+	OutboundAIAgentRequestsPerDayMax int64
+	OutboundAIAgentMaxInFlightMax    int
 	// OutboundAISemanticCacheAllowed lets an AI integration answer calls
 	// whose wording means the same as a cached one (ADR 20261112194947).
 	OutboundAISemanticCacheAllowed bool
@@ -8289,7 +8297,7 @@ var planLimits = map[Plan]Limits{
 		EnvironmentBranches:       1, // one 24 h branch without data (ADR-20261031193635 amendment 2026-12-22)
 		EnvironmentBranchMaxHours: 24,
 		OutboundRequestsPerDayMax: 100_000,
-		OutboundRatePerSecondMax:  10, OutboundBurstMax: 20, OutboundMaxInFlightMax: 10, OutboundRequestTimeoutMSMax: 30_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 60, OutboundAIAccountRatePerSecondMax: 20, OutboundAIPromptsMax: 0, AgentContextPackagesMax: 0, AgentContextStoredBytesMax: 0, AgentContextRunRetentionDays: 0, AgentContextsMax: 0, AgentContextSourcesMax: 0, AgentContextImageMaxMB: 0, AgentContextVersionsRetained: 0,
+		OutboundRatePerSecondMax:  10, OutboundBurstMax: 20, OutboundMaxInFlightMax: 10, OutboundRequestTimeoutMSMax: 30_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 60, OutboundAIAccountRatePerSecondMax: 20, OutboundAIAgentIntegrationsMax: 1, OutboundAIAgentRequestsPerDayMax: 1_000, OutboundAIAgentMaxInFlightMax: 2, OutboundAIPromptsMax: 0, AgentContextPackagesMax: 0, AgentContextStoredBytesMax: 0, AgentContextRunRetentionDays: 0, AgentContextsMax: 0, AgentContextSourcesMax: 0, AgentContextImageMaxMB: 0, AgentContextVersionsRetained: 0,
 		DeveloperLeaseMaxHours: 24, // `gregale dev --ttl` ceiling
 
 		DeploysPerHour:        10,
@@ -15033,6 +15041,13 @@ func PlannedResidentGBPerCustomer(p Plan) (float64, bool) {
 		return 0, false
 	}
 	return concurrency * float64(BillableRAMMB(l.RAMMB)) / 1024, true
+}
+
+// OutboundAIAgentAllowanceForPlan returns the limits of a plan whose only use
+// of the AI gateway is the agent allowance. ok is false for every other plan.
+func OutboundAIAgentAllowanceForPlan(p Plan) (limits Limits, ok bool) {
+	limits, ok = LimitsFor(p)
+	return limits, ok && limits.OutboundAIAgentIntegrationsMax > 0
 }
 
 // OutboundRequestsPerDayMaxForPlan returns the maximum customer-selected

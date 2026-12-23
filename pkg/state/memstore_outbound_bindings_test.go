@@ -369,3 +369,34 @@ func TestMemStore_OutboundRunsGrantRequiresCredentialAndCanBeRevoked(t *testing.
 		t.Fatalf("credential deletion did not revoke Runs grant: %+v, %v", offers, err)
 	}
 }
+
+// ADR-20261223163000 slice 3: Free has room for one AI integration.
+func TestMemStore_OutboundAIAgentAllowanceLimit(t *testing.T) {
+	ctx := context.Background()
+	m := NewMemStore()
+	account, err := m.CreateAccount(ctx, "allowance@example.com", api.PlanFree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ai := func(name string) OutboundIntegrationOffer {
+		offer := memCustomerOutboundOffer(account.ID, name)
+		offer.AIProvider = api.OutboundAIProviderAnthropic
+		return offer
+	}
+	first, err := m.CreateOutboundIntegration(ctx, ai("first"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateOutboundIntegration(ctx, ai("second")); !errors.Is(err, ErrOutboundIntegrationLimit) {
+		t.Fatalf("second AI integration = %v, want ErrOutboundIntegrationLimit", err)
+	}
+	if _, err := m.CreateOutboundIntegration(ctx, memCustomerOutboundOffer(account.ID, "plain")); err != nil {
+		t.Fatalf("ordinary integration = %v", err)
+	}
+	if err := m.DeleteOutboundIntegration(ctx, account.ID, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateOutboundIntegration(ctx, ai("third")); err != nil {
+		t.Fatalf("AI integration after deleting the first = %v", err)
+	}
+}

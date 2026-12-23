@@ -27,9 +27,9 @@ set hard limits with the integration ID that `gregale add ai` printed:
 gregale ai policy <integration-id> --daily-cost 5 --user-daily-tokens 200000
 ```
 
-The AI gateway needs a Hobby, Pro or Scale plan. Without it, put
-`ANTHROPIC_API_KEY` in the secrets file and set a spend limit at Anthropic:
-the app's own limits only slow a visitor down.
+On Free, the AI gateway serves one agent, as it becomes available to your
+account. Without the gateway, put `ANTHROPIC_API_KEY` in the secrets file and
+set a spend limit at Anthropic: the app's own limits only slow a visitor down.
 
 ## Put it on your site
 

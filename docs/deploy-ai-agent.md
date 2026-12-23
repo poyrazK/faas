@@ -19,8 +19,9 @@ To add a chat to a website without writing the server, start from
 ## Put an agent on your website
 
 One command gives you an agent with a chat page, a script tag for your site and
-limits for anonymous visitors. It needs an Anthropic key and a Hobby, Pro or
-Scale plan, and no database:
+limits for anonymous visitors. It needs an Anthropic key and no database. Free
+runs one agent, with up to 1,000 model calls a day and 2 at the same time, as
+this becomes available to your account; Hobby, Pro and Scale run more:
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...

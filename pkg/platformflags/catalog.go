@@ -46,6 +46,9 @@ const (
 	AIGatewayCostPerQualityPass  = "ai_gateway_cost_per_quality_pass"
 	AIGatewaySimulatedToolTrials = "ai_gateway_simulated_tool_trials"
 	AIGatewayFallbackAnalysis    = "ai_gateway_fallback_analysis"
+	// AIGatewayFreeAgents admits plans without the AI gateway to the agent
+	// allowance (ADR-20261223163000 slice 3).
+	AIGatewayFreeAgents = "ai_gateway_free_agents"
 
 	// AgentRunContexts admits agent runs that name an agent context
 	// (ADR-20261027090019 amendment 5). Off until every agentd, schedd and
@@ -370,6 +373,15 @@ var catalog = []Spec{
 		Description: "Count tasks that reached a backup model and estimate how price changes affect savings per quality pass.",
 		Consumers:   []string{"apid"},
 		ADR:         "ADR-20261218020000",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewayFreeAgents,
+		Label:       "Agents on the Free plan",
+		Description: "Let Free accounts run one Claude agent through the AI gateway on their own key, within the plan's agent allowance. The AI gateway's kill switch still applies.",
+		Consumers:   []string{"apid", "outboundd"},
+		Attributes:  []Attribute{AttributePlan},
+		ADR:         "ADR-20261223163000",
 		Default:     Definition{Enabled: false, Default: false},
 	},
 	{

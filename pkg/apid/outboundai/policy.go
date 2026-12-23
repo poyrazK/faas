@@ -52,6 +52,10 @@ func (s *Service) PutPolicy(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := agentAllowanceGate(acct, req); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	store, ok := s.aiStore(w)
 	if !ok {
 		return
@@ -83,6 +87,19 @@ func policyInvalidDetail(req api.PutOutboundAIPolicyRequest) string {
 		return api.OutboundAISemanticCacheInvalidDetail
 	}
 	return PolicyInvalidDetail
+}
+
+// agentAllowanceGate refuses settings outside the agent allowance on a plan
+// that has nothing else of the AI gateway (ADR-20261223163000 slice 3).
+func agentAllowanceGate(acct state.Account, req api.PutOutboundAIPolicyRequest) *api.Problem {
+	if _, ok := api.OutboundAIAgentAllowanceForPlan(acct.Plan); !ok {
+		return nil
+	}
+	if (req.AIProvider == "" || req.AIProvider == api.OutboundAIProviderAnthropic) &&
+		!req.RequestLogContent && !req.LogExport && !req.QualityAlerts && req.OnlineEvaluation == nil {
+		return nil
+	}
+	return api.ErrPlanFeatureGated("ai_agent_allowance", acct.Plan)
 }
 
 // semanticCacheGate refuses an enabled semantic cache on a plan without it

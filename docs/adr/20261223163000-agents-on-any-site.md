@@ -129,8 +129,24 @@ with the visitor's own sign-in and confirmation.
      running `agent create` again with a key flag replaces the key.
    - The command is separate from the `agents` command, which belongs to an
      internal capability.
-3. **Free plan.** The gateway on Free for agents only (decision 5), with the
-   developer's key and low limits.
+3. **Free plan (built, switched off).** The gateway on Free for agents only
+   (decision 5), with the developer's key. Limits (owner, 2026-12-23): 1 agent
+   (Free's app limit), 1 AI integration, 1,000 model calls a day, 2 at the
+   same time.
+   - The platform flag `ai_gateway_free_agents` releases it. It is off by
+     default, and `ai_gateway` stays the kill switch.
+   - "Agent" means an app that calls Claude's `/v1/messages` at Anthropic's own
+     origin. The gateway cannot tell an agent from any other app that does so.
+   - outboundd decides every call, so the API's checks are not the only gate.
+     It refuses access tokens, replays, Runs, agent runs, evaluations, other
+     providers and other paths, and turns off content capture, log export and
+     online evaluation.
+   - The API opens only what `agent create` and its limits need: the
+     integration and its AI policy, prices, usage, traces and budget alerts.
+   - An account that moves down to Free keeps its oldest AI integration only.
+   - The daily count belongs to the integration, so deleting and creating it
+     again starts a new one. The provider bills the developer's own key, so
+     this costs Gregale only the proxying.
 4. **In-page tools and signed-in users.** `agent.tool(name, fn)` in the page, a
    React component and hook, and a token from the site's backend that names the
    user.
@@ -142,7 +158,7 @@ with the visitor's own sign-in and confirmation.
 - Agents already created do not get later fixes to the starter by themselves.
   An update path is still needed before this is announced.
 - A developer needs a provider key before the first agent answers, and until
-  slice 3 a paid plan for the gateway.
+  the slice 3 flag is on, a paid plan for the gateway.
 - The starter supports Claude only. Other providers can follow through the
   gateway's OpenAI-format routes.
 

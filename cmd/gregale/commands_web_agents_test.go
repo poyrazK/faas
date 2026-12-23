@@ -64,6 +64,12 @@ func (f *fakeWebAgentAPI) handle(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case call == f.fail:
 		problem(http.StatusInternalServerError, "internal")
+	case call == "GET /v1/outbound/ai-price-catalog":
+		if f.plan == "none" {
+			problem(http.StatusPaymentRequired, api.CodePlanFeatureGated)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.OutboundAIPriceCatalogResponse{})
 	case call == "GET /v1/account":
 		_ = json.NewEncoder(w).Encode(map[string]string{"id": "11111111-1111-4111-8111-111111111111", "plan": f.plan})
 	case call == "POST /v1/apps":
@@ -257,7 +263,7 @@ func TestCmdWebAgentCreateRefusesBeforeChangingAnything(t *testing.T) {
 		"bad site":              {key: "k", args: []string{"support", "--site", "https://*.example.com"}},
 		"zero cost":             {key: "k", args: []string{"support", "--daily-cost", "0"}},
 		"no key":                {args: []string{"support"}},
-		"free plan":             {api: &fakeWebAgentAPI{plan: "free"}, key: "k", args: []string{"support"}},
+		"no gateway":            {api: &fakeWebAgentAPI{plan: "none"}, key: "k", args: []string{"support"}},
 		"another app":           {api: &fakeWebAgentAPI{apps: map[string]bool{"support": true}}, key: "k", args: []string{"support"}},
 		"missing integration":   {args: []string{"support", "--integration", "int-0"}},
 		"wrong provider":        {api: &fakeWebAgentAPI{offers: openAI}, args: []string{"support", "--integration", "int-9"}},
