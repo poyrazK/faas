@@ -54,24 +54,34 @@ func newProductMCPRoutes(reader state.ProductMCPHostReader, log *slog.Logger) *p
 	return &productMCPRoutes{reader: reader, log: log, now: time.Now, hosts: map[string]productMCPEntry{}}
 }
 
-// target is the API path a request to an app host's MCP path forwards to.
-// A lookup that fails leaves the request with the app.
-func (p *productMCPRoutes) target(ctx context.Context, rawHost, path string) (string, bool) {
-	if p == nil || !strings.HasSuffix(path, api.ProductMCPPathSuffix) || len(path) > api.ProductControlMCPPathMaxBytes {
-		return "", false
+// target is the API path a request to an app host's MCP path forwards to,
+// and that MCP path. The server's OAuth resource metadata (RFC 9728), which
+// a member's MCP client reads to sign in, is served under the well-known
+// prefix of the same path. A lookup that fails leaves the request with the
+// app.
+func (p *productMCPRoutes) target(ctx context.Context, rawHost, path string) (target, public string, ok bool) {
+	if p == nil {
+		return "", "", false
+	}
+	public, route := path, "/mcp"
+	if rest, metadata := strings.CutPrefix(path, api.ProductMCPResourceMetadataPrefix); metadata {
+		public, route = rest, "/mcp-resource"
+	}
+	if !strings.HasSuffix(public, api.ProductMCPPathSuffix) || len(public) > api.ProductControlMCPPathMaxBytes {
+		return "", "", false
 	}
 	host := hostWithoutPort(rawHost)
 	if host == "" {
-		return "", false
+		return "", "", false
 	}
 	entry, ok := p.cached(host)
 	if !ok {
 		entry = p.lookup(ctx, host)
 	}
-	if !entry.found || entry.route.Path != path {
-		return "", false
+	if !entry.found || entry.route.Path != public {
+		return "", "", false
 	}
-	return "/v1/product-control/customer/" + url.PathEscape(entry.route.Slug) + "/mcp", true
+	return "/v1/product-control/customer/" + url.PathEscape(entry.route.Slug) + route, public, true
 }
 
 func (p *productMCPRoutes) cached(host string) (productMCPEntry, bool) {
@@ -109,10 +119,12 @@ func (p *productMCPRoutes) lookup(ctx context.Context, host string) productMCPEn
 // the API. The proxy keeps the app's Host, drops cookies for a host that is
 // not the platform's, and the API route accepts a bearer credential only.
 func (p *controlPlaneProxy) serveProductMCP(w http.ResponseWriter, r *http.Request) bool {
+	// Only the edge says a request came to a product app's MCP path.
+	r.Header.Del(api.ProductMCPPublicPathHeader)
 	if p.productMCP == nil || isPlatformSessionHost(r.Host, p.platformDomain) {
 		return false
 	}
-	target, ok := p.productMCP.target(r.Context(), r.Host, r.URL.Path)
+	target, public, ok := p.productMCP.target(r.Context(), r.Host, r.URL.Path)
 	if !ok {
 		return false
 	}
@@ -122,6 +134,7 @@ func (p *controlPlaneProxy) serveProductMCP(w http.ResponseWriter, r *http.Reque
 	// app's own pages could set.
 	forwarded.Header.Del("X-Product-Organization")
 	forwarded.Header.Del("Origin")
+	forwarded.Header.Set(api.ProductMCPPublicPathHeader, public)
 	p.proxy.ServeHTTP(w, forwarded)
 	return true
 }

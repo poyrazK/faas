@@ -46,7 +46,15 @@ function claimsFromToken(token, user) {
   // An impersonated session keeps its act claim, so routes can refuse what
   // such a session may not do (team.mjs).
   const act = typeof payload.act?.sub === 'string' && payload.act.sub.startsWith('admin:') ? { act: { sub: payload.act.sub } } : {}
-  return { sub: user.id, session_id: payload.session_id, ...(payload.client_id ? { client_id: String(payload.client_id) } : {}), ...act }
+  return { sub: user.id, session_id: payload.session_id, ...(payload.client_id ? { client_id: String(payload.client_id), aud: payload.aud } : {}), ...act }
+}
+
+// orgListAllowed is true for a client's token whose one audience is a
+// resource that may list its user's organizations: a product's customer MCP
+// server picks the member's workspace from that list.
+export function orgListAllowed(claims, resources) {
+  const aud = Array.isArray(claims?.aud) && claims.aud.length === 1 ? claims.aud[0] : claims?.aud
+  return typeof aud === 'string' && Array.isArray(resources) && resources.includes(aud)
 }
 
 // authenticate asks GoTrue, on loopback, to verify the bearer token.
@@ -238,8 +246,11 @@ async function routeOrganization({ run, rows, services, invitations, claims }, o
 export async function route(pool, claims, method, path, body, services = {}) {
   const invitations = services.invitations ?? {}
   const parts = path.split('/').filter(Boolean)
-  // A third-party OAuth client may only check its user's permissions.
-  if (claims.client_id && !(path === '/authorize' && method === 'POST')) throw new HTTPError(403, 'oauth_client_token')
+  // A third-party OAuth client may only check its user's permissions, and
+  // list its user's organizations when its token is for a resource the
+  // owner named in AUTH_OAUTH_ORG_RESOURCES.
+  if (claims.client_id && !(path === '/authorize' && method === 'POST') &&
+    !(path === '/orgs' && method === 'GET' && orgListAllowed(claims, services.oauthOrgResources))) throw new HTTPError(403, 'oauth_client_token')
   // A service account may check its permissions and sign storage URLs.
   if (claims.service_account === true && !(method === 'POST' && (path === '/authorize' || path === '/storage/sign'))) throw new HTTPError(403, 'service_account_token')
   const run = work => inSession(pool, claims, work)
@@ -361,7 +372,7 @@ export function readJSON(req, maxBytes) {
   })
 }
 
-export function createAuthzHandler({ pool, authenticate, origins = [], invitations = {}, storage, workflows, orgSSO, orgDomains = false, teamEnabled = false, emailEnabled = false, deleteAccount = null, orgClaims = false, sessions = null, serviceAccounts = false }) {
+export function createAuthzHandler({ pool, authenticate, origins = [], invitations = {}, storage, workflows, orgSSO, orgDomains = false, teamEnabled = false, emailEnabled = false, deleteAccount = null, orgClaims = false, sessions = null, serviceAccounts = false, oauthOrgResources = [] }) {
   const allowed = new Set(origins)
   return async (req, res, path) => {
     const origin = req.headers.origin
@@ -393,7 +404,7 @@ export function createAuthzHandler({ pool, authenticate, origins = [], invitatio
       if (!token) throw new HTTPError(401, 'not_authenticated')
       const body = await readJSON(req, limits.authzBodyBytes)
       const claims = await authenticate(token)
-      const [status, payload] = await route(pool, claims, req.method, path, body, { invitations, storage, workflows, orgSSO, orgDomains, teamEnabled, emailEnabled, deleteAccount, orgClaims, sessions, serviceAccounts, query: new URL(req.url, 'http://auth.local').searchParams })
+      const [status, payload] = await route(pool, claims, req.method, path, body, { invitations, storage, workflows, orgSSO, orgDomains, teamEnabled, emailEnabled, deleteAccount, orgClaims, sessions, serviceAccounts, oauthOrgResources, query: new URL(req.url, 'http://auth.local').searchParams })
       res.writeHead(status, headers)
       res.end(payload === null ? undefined : JSON.stringify(payload))
     } catch (err) {

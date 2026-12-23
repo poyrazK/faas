@@ -1199,7 +1199,10 @@ const (
 	// customer MCP start tool takes (ADR-20261223083954).
 	ProductControlMCPIdempotencyKeyMaxBytes = 128
 	// ProductControlMCPPathMaxBytes bounds a catalog's mcp.path.
-	ProductControlMCPPathMaxBytes        = 64
+	ProductControlMCPPathMaxBytes = 64
+	// ProductControlMCPWorkspaceChoices bounds the workspaces the customer
+	// MCP server lists when a signed-in member must choose one.
+	ProductControlMCPWorkspaceChoices    = 20
 	ProductControlKeyNameMaxBytes        = 64
 	ProductControlKeyDefaultDays         = 90
 	ProductControlKeyMaxDays             = 365
@@ -20734,6 +20737,9 @@ const (
 	AuthMaxRequestBytes = 1 << 20
 	// AuthMaxRedirectURLs bounds GOTRUE_URI_ALLOW_LIST entries.
 	AuthMaxRedirectURLs = 50
+	// AuthMaxOAuthOrgResources bounds AUTH_OAUTH_ORG_RESOURCES: the OAuth
+	// resources whose client tokens may list their user's organizations.
+	AuthMaxOAuthOrgResources = 10
 	// AuthMigrationStatementTimeoutMS replaces the login default for the
 	// release task's GoTrue migrations, which may rewrite large user tables.
 	AuthMigrationStatementTimeoutMS = 600000

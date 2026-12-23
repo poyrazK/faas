@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import { once } from 'node:events'
 import { createHmac, generateKeyPairSync } from 'node:crypto'
-import { consentPath, limits, oauthAudience, oauthEnv, runtimeConfig } from '../config.mjs'
+import { consentPath, limits, oauthAudience, oauthEnv, oauthOrgResources, runtimeConfig } from '../config.mjs'
 import { createHookServer, hookEnv, newHookSecret } from '../email.mjs'
 import { accessTokenClaims, bearerClaims, clientInput, clientTokenAllowed, consentLocation, isClientToken, oauthRoute, wellKnownPath } from '../oauth.mjs'
 import { createServer } from '../server.mjs'
@@ -65,6 +65,23 @@ test('consent, discovery and client tokens on the front', () => {
   assert.equal(clientTokenAllowed('POST', '/authz/v1/authorize'), true)
   for (const [method, url] of [['POST', '/auth/v1/logout'], ['PUT', '/auth/v1/user'], ['GET', '/auth/v1/user'], ['GET', '/auth/v1/oauth/%75serinfo'], ['GET', '/authz/v1/orgs'], ['POST', '/authz/v1/orgs']]) {
     assert.equal(clientTokenAllowed(method, url), false, `${method} ${url}`)
+  }
+  // A token for a resource in AUTH_OAUTH_ORG_RESOURCES also lists organizations.
+  const mcp = 'https://shop.example.com/mcp'
+  assert.equal(clientTokenAllowed('GET', '/authz/v1/orgs', { client_id: client, aud: mcp }, [mcp]), true)
+  assert.equal(clientTokenAllowed('GET', '/authz/v1/orgs', { client_id: client, aud: [mcp] }, [mcp]), true)
+  for (const aud of [oauthAudience, 'https://shop.example.com/other', [mcp, oauthAudience], undefined]) {
+    assert.equal(clientTokenAllowed('GET', '/authz/v1/orgs', { client_id: client, aud }, [mcp]), false, JSON.stringify(aud))
+  }
+  assert.equal(clientTokenAllowed('POST', '/authz/v1/orgs', { client_id: client, aud: mcp }, [mcp]), false)
+  assert.equal(clientTokenAllowed('GET', '/authz/v1/orgs?x=1', { client_id: client, aud: mcp }, [mcp]), false)
+})
+
+test('reads the resources whose client tokens may list organizations', () => {
+  assert.deepEqual(oauthOrgResources({}), [])
+  assert.deepEqual(oauthOrgResources({ AUTH_OAUTH_ORG_RESOURCES: 'https://shop.example.com/mcp,https://api.example.com/v1/x/mcp' }), ['https://shop.example.com/mcp', 'https://api.example.com/v1/x/mcp'])
+  for (const value of ['http://shop.example.com/mcp', 'https://shop.example.com/mcp?a=1', 'https://shop.example.com/mcp#a', 'https://u:p@shop.example.com/mcp', 'mcp', Array(limits.oauthOrgResources + 1).fill('https://shop.example.com/mcp').join(',')]) {
+    assert.throws(() => oauthOrgResources({ AUTH_OAUTH_ORG_RESOURCES: value }), /AUTH_OAUTH_ORG_RESOURCES/, value)
   }
 })
 

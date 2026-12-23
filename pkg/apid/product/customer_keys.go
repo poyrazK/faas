@@ -40,6 +40,11 @@ func customerKeyRefused(w http.ResponseWriter) {
 func (s *Service) CustomerOrKey(permission api.ProductPermission, next httpkit.AccountHandler) http.HandlerFunc {
 	session := s.Customer(permission, next)
 	return func(w http.ResponseWriter, r *http.Request) {
+		// A tool of the MCP server, called by a member it signed in.
+		if caller, ok := r.Context().Value(mcpOAuthCallerKey{}).(mcpOAuthCaller); ok {
+			s.customerMCPVerified(w, r, caller, permission, next)
+			return
+		}
 		token, ok := customerKeyCredential(r)
 		if !ok {
 			session(w, r)

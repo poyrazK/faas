@@ -2037,6 +2037,15 @@ release too. The API route works as soon as apid does. An edge that cannot
 read the route (database unavailable) sends the request to the app and logs
 `product MCP route lookup failed`.
 
+Sign-in to the server (OAuth) needs three things beyond the setting: the
+edge release (it serves `/.well-known/oauth-protected-resource<mcp path>` on
+the app's domain), the product's Auth app redeployed from a CLI of this
+release (`gregale auth create … --resume`), and the owner's `gregale auth config <auth app> --oauth-server on
+--oauth-registration on --oauth-org-resources <address>`. Until then a
+sign-in answers 403 `product_customer_mcp_sign_in_unavailable` and customer
+keys work as before. apid asks the Auth app for the member's organizations on
+every MCP request, as the portal does for a session; it keeps no token.
+
 **Turning it off.** `gregalectl flags revoke --key product_control --account-id <owner>`
 returns the owner account to 404s; set either pricing setting to `false` to
 refuse catalogs that use it again. Nothing is deleted.

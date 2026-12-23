@@ -175,8 +175,8 @@ it. A change to the catalog takes up to 30 seconds to reach the address. The
 same server also answers at
 `https://api.gregale.dev/v1/product-control/customer/<app>/mcp`.
 
-A customer connects an MCP client to it with a customer API key as the bearer
-token. The agent sees:
+A customer connects an MCP client to it in one of two ways (below): with a
+customer API key as the bearer token, or by signing in. The agent sees:
 
 - `start_<feature>` for each feature of the workspace's plan the key may
   start. Its `input` is the Operation's input, and its description shows the
@@ -192,10 +192,35 @@ run and charges nothing twice.
 The key's permissions, feature list and monthly caps apply as they do on the
 customer API: a key without `work:run` sees no start tools.
 
+**Sign-in without a key.** A workspace member can also add the address to an
+MCP client and sign in with their portal account; the client opens your Auth
+app's sign-in and consent pages. The agent then acts as that member: their
+role decides the tools as it does in the portal, and the runs they start
+belong to no key. Set it up once on the catalog's Auth app:
+
+```bash
+gregale auth config <auth app> --oauth-server on --oauth-registration on \
+  --oauth-org-resources https://<app>.gregale.dev/mcp
+```
+
+An Auth app deployed before this release is redeployed once first, with the
+current CLI: `gregale auth create <auth app> --database <db> --site-url <url> --resume`.
+
+`--oauth-org-resources` lists every address customers connect to, exactly as
+they type it, separated by commas (at most 10): the app's address, each
+custom domain's, and the API address if you hand that out. It replaces the
+list; `none` clears it. An agent signed in for one of these addresses can
+read which workspaces its member belongs to, and nothing else on the Auth
+app. An address that is not listed answers
+`product_customer_mcp_sign_in_unavailable`; keys keep working either way.
+
+A member of one workspace needs nothing more. A member of several gets
+`product_customer_mcp_workspace_required` with the address of each, and
+connects to the one they want: `https://<app>.gregale.dev/mcp?workspace=<id>`.
+
 The operator's `product_control_customer_mcp_enabled` setting releases this;
 while it is off, a catalog with an `mcp` block is refused with
-`product_customer_mcp_unavailable`. Sign-in without a key is planned
-(ADR-20261223083954).
+`product_customer_mcp_unavailable` (ADR-20261223083954).
 
 ## 4. Close the month
 

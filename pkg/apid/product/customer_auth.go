@@ -333,7 +333,13 @@ func (s *Service) customerWorkspaces(r *http.Request, realm customerRealm) ([]cu
 	if err != nil {
 		return nil, customerAuthFailure{http.StatusUnauthorized}
 	}
-	orgs, err := s.customerOrganizations(r.Context(), realm, cookie.Value)
+	return s.customerWorkspacesFor(r.Context(), realm, cookie.Value)
+}
+
+// customerWorkspacesFor lists the product workspaces the token's user may
+// use: live organizations of the Auth app that are active customers.
+func (s *Service) customerWorkspacesFor(ctx context.Context, realm customerRealm, token string) ([]customerWorkspace, error) {
+	orgs, err := s.customerOrganizations(ctx, realm, token)
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +349,7 @@ func (s *Service) customerWorkspaces(r *http.Request, realm customerRealm) ([]cu
 		if permissions == (api.ProductPermissions{}) {
 			continue
 		}
-		customer, err := realm.store.ProductCustomerByAuthOrganization(r.Context(), realm.account.ID, realm.app.ID, org.ID)
+		customer, err := realm.store.ProductCustomerByAuthOrganization(ctx, realm.account.ID, realm.app.ID, org.ID)
 		if errors.Is(err, state.ErrNotFound) {
 			continue
 		}
@@ -354,7 +360,7 @@ func (s *Service) customerWorkspaces(r *http.Request, realm customerRealm) ([]cu
 		if !ok {
 			return nil, customerAuthFailure{http.StatusServiceUnavailable}
 		}
-		tenant, err := tenants.GetPlatformTenant(r.Context(), realm.account.ID, customer.TenantID)
+		tenant, err := tenants.GetPlatformTenant(ctx, realm.account.ID, customer.TenantID)
 		if errors.Is(err, state.ErrNotFound) || err == nil && tenant.Status != state.PlatformTenantActive {
 			continue
 		}
@@ -412,7 +418,7 @@ func (s *Service) Customer(permission api.ProductPermission, next httpkit.Accoun
 		if !customerPermissionAllowed(w, selected.Access.Permissions, permission) || !s.customerOperationAllowed(w, r, realm, selected.TenantID) {
 			return
 		}
-		*r = *r.WithContext(authmw.WithProductCustomer(r.Context(), realm.account, authmw.ProductCustomerIdentity{TenantID: selected.TenantID, OrganizationID: selected.OrganizationID, AuthApp: realm.authApp.Slug, AuthAppID: realm.authApp.ID, ProductSlug: realm.app.Slug, Access: selected.Access}))
+		*r = *r.WithContext(authmw.WithProductCustomer(r.Context(), realm.account, realm.workspaceIdentity(selected)))
 		next(w, r, realm.account)
 	}
 }

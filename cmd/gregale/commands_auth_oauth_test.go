@@ -123,4 +123,12 @@ func TestAuthConfigOAuthServer(t *testing.T) {
 	if code := main.CmdAuth([]string{"config", "shop-auth", "--oauth-registration", "maybe"}); code == 0 {
 		t.Fatal("accepted an invalid switch")
 	}
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--oauth-org-resources", "https://shop.example.com/mcp, https://api.example.com/v1/x/mcp"}); code != 0 || sealed["AUTH_OAUTH_ORG_RESOURCES"] != "https://shop.example.com/mcp,https://api.example.com/v1/x/mcp" {
+		t.Fatalf("org resources = %d, sealed %q", code, sealed["AUTH_OAUTH_ORG_RESOURCES"])
+	}
+	for _, bad := range []string{"http://shop.example.com/mcp", "https://shop.example.com/mcp?workspace=1", "https://shop.example.com/mcp#x", "shop.example.com/mcp"} {
+		if code := main.CmdAuth([]string{"config", "shop-auth", "--oauth-org-resources", bad}); code == 0 {
+			t.Fatalf("accepted resource %q", bad)
+		}
+	}
 }

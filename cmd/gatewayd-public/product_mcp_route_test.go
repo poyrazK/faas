@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -42,7 +43,11 @@ func TestControlPlaneProxyServesProductMCPOnAppHosts(t *testing.T) {
 		_, _ = w.Write([]byte("control-plane"))
 	}))
 	defer controlPlane.Close()
-	compute := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("app")) })
+	spoofed := ""
+	compute := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		spoofed += r.Header.Get(api.ProductMCPPublicPathHeader)
+		_, _ = w.Write([]byte("app"))
+	})
 	handler, err := newControlPlaneProxy(controlPlane.URL, compute, slog.Default())
 	if err != nil {
 		t.Fatal(err)
@@ -65,6 +70,7 @@ func TestControlPlaneProxyServesProductMCPOnAppHosts(t *testing.T) {
 		req.Header.Set("Cookie", "session=tenant")
 		req.Header.Set("Origin", "https://"+host)
 		req.Header.Set("X-Product-Organization", "from-a-page")
+		req.Header.Set(api.ProductMCPPublicPathHeader, "/spoofed/mcp")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		return strings.TrimSpace(rec.Body.String())
@@ -74,6 +80,12 @@ func TestControlPlaneProxyServesProductMCPOnAppHosts(t *testing.T) {
 		{"exports.gregale.dev:443", "/mcp", "control-plane", "/v1/product-control/customer/exports/mcp"},
 		{"tools.customer.com", "/mcp", "control-plane", "/v1/product-control/customer/exports/mcp"},
 		{"agents.gregale.dev", "/agents/mcp", "control-plane", "/v1/product-control/customer/agents/mcp"},
+		// The server's OAuth resource metadata, under the same path.
+		{"exports.gregale.dev", "/.well-known/oauth-protected-resource/mcp", "control-plane", "/v1/product-control/customer/exports/mcp-resource"},
+		{"agents.gregale.dev", "/.well-known/oauth-protected-resource/agents/mcp", "control-plane", "/v1/product-control/customer/agents/mcp-resource"},
+		{"agents.gregale.dev", "/.well-known/oauth-protected-resource/mcp", "app", ""},
+		{"exports.gregale.dev", "/.well-known/oauth-protected-resource", "app", ""},
+		{"exports.gregale.dev", "/.well-known/oauth-authorization-server/mcp", "app", ""},
 		{"agents.gregale.dev", "/mcp", "app", ""},        // its catalog names another path
 		{"exports.gregale.dev", "/mcp/", "app", ""},      // the exact path only
 		{"exports.gregale.dev", "/", "app", ""},          // the app's own pages
@@ -98,9 +110,16 @@ func TestControlPlaneProxyServesProductMCPOnAppHosts(t *testing.T) {
 		if got.Header.Get("Cookie") != "" || got.Header.Get("X-Product-Organization") != "" || got.Header.Get("Origin") != "" {
 			t.Errorf("%s%s forwarded browser credentials: %v", tc.host, tc.path, got.Header)
 		}
+		if public := strings.TrimPrefix(tc.path, api.ProductMCPResourceMetadataPrefix); got.Header.Get(api.ProductMCPPublicPathHeader) != public {
+			t.Errorf("%s%s forwarded public path %q; want %q", tc.host, tc.path, got.Header.Get(api.ProductMCPPublicPathHeader), public)
+		}
 		if host := strings.Split(tc.host, ":")[0]; !strings.HasPrefix(got.Host, host) {
 			t.Errorf("%s%s forwarded Host %q; want the app's", tc.host, tc.path, got.Host)
 		}
+	}
+
+	if spoofed != "" {
+		t.Errorf("a caller's own public path header reached an app: %q", spoofed)
 	}
 
 	// Answers are remembered per host, misses included, for the TTL; a

@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	authConfigUsage    = "usage: gregale auth config NAME [--site-url URL] [--redirect-urls URLS] [--signup on|off] [--autoconfirm on|off] [--password-min-length N] [--password-require CLASSES] [--leaked-password-check on|off] [--mfa on|off] [--mfa-phone on|off] [--recovery-codes on|off] [--email-provider resend|postmark|gregale|none --email-from FROM --email-api-key-stdin] [--authz FILE] [--events on|off] [--link-customers on|off] [--passkeys on|off] [--passkey-rp-id DOMAIN|none] [--brand-name NAME] [--brand-color #RRGGBB] [--brand-logo-url URL] [--captcha turnstile|hcaptcha|off --captcha-site-key KEY --captcha-secret-stdin] [--activity-retention DAYS|forever] [--sms twilio|twilio_verify|messagebird|textlocal|vonage|off --sms-account ID --sms-sender SENDER --sms-secret-stdin] [--sms-countries CODES|all] [--sso on|off] [--anonymous on|off] [--anonymous-retention DAYS|forever] [--identity-linking on|off] [--self-deletion on|off] [--org-claims on|off] [--signup-domains DOMAINS|any] [--blocked-domains DOMAINS|none] [--block-disposable on|off] [--signup-access open|invite|waitlist] [--impersonation on|off] [--web3 ethereum,solana|off] [--session-max-age DURATION|off] [--session-idle DURATION|off] [--single-session on|off] [--org-domains on|off] [--service-accounts on|off] [--new-device-alerts on|off] [--messages-per-recipient N|default] [--messages-per-network N|off] [--security-log-days N|default] [--oauth-server on|off] [--oauth-registration on|off] [--org-sso on|off] [--test-users on|off --test-code CODE] [--test-app on|off]"
+	authConfigUsage    = "usage: gregale auth config NAME [--site-url URL] [--redirect-urls URLS] [--signup on|off] [--autoconfirm on|off] [--password-min-length N] [--password-require CLASSES] [--leaked-password-check on|off] [--mfa on|off] [--mfa-phone on|off] [--recovery-codes on|off] [--email-provider resend|postmark|gregale|none --email-from FROM --email-api-key-stdin] [--authz FILE] [--events on|off] [--link-customers on|off] [--passkeys on|off] [--passkey-rp-id DOMAIN|none] [--brand-name NAME] [--brand-color #RRGGBB] [--brand-logo-url URL] [--captcha turnstile|hcaptcha|off --captcha-site-key KEY --captcha-secret-stdin] [--activity-retention DAYS|forever] [--sms twilio|twilio_verify|messagebird|textlocal|vonage|off --sms-account ID --sms-sender SENDER --sms-secret-stdin] [--sms-countries CODES|all] [--sso on|off] [--anonymous on|off] [--anonymous-retention DAYS|forever] [--identity-linking on|off] [--self-deletion on|off] [--org-claims on|off] [--signup-domains DOMAINS|any] [--blocked-domains DOMAINS|none] [--block-disposable on|off] [--signup-access open|invite|waitlist] [--impersonation on|off] [--web3 ethereum,solana|off] [--session-max-age DURATION|off] [--session-idle DURATION|off] [--single-session on|off] [--org-domains on|off] [--service-accounts on|off] [--new-device-alerts on|off] [--messages-per-recipient N|default] [--messages-per-network N|off] [--security-log-days N|default] [--oauth-server on|off] [--oauth-registration on|off] [--oauth-org-resources URLS] [--org-sso on|off] [--test-users on|off --test-code CODE] [--test-app on|off]"
 	authProvidersUsage = "usage: gregale auth providers list NAME | gregale auth providers enable NAME PROVIDER --client-id ID [--client-secret-stdin] [--url URL] | gregale auth providers disable NAME PROVIDER"
 )
 
@@ -62,6 +62,7 @@ func cmdAuthConfig(args []string) int {
 	orgSSO := fs.String("org-sso", "", "on or off: let organizations verify their email domains and connect their own identity provider (needs --sso on)")
 	oauthServer := fs.String("oauth-server", "", "on or off: the OAuth 2.1 authorization server, for third-party apps and MCP clients; manage clients with `gregale auth oauth-clients`")
 	oauthRegistration := fs.String("oauth-registration", "", "on or off: let OAuth clients register themselves (RFC 7591), as MCP clients do")
+	oauthOrgResources := fs.String("oauth-org-resources", "", "comma-separated OAuth resources whose client tokens may list their user's organizations, such as a product's customer MCP address; replaces the list (none clears it)")
 	anonymous := fs.String("anonymous", "", "on or off: let people start without an account (anonymous users); turn on CAPTCHA with it")
 	anonymousRetention := fs.String("anonymous-retention", "", "days an anonymous user may stay idle before it is deleted, or forever")
 	identityLinking := fs.String("identity-linking", "", "on or off: let signed-in users link and unlink sign-in methods")
@@ -109,6 +110,9 @@ func cmdAuthConfig(args []string) int {
 	}
 	if err := extras.apply(given, &change); err != nil {
 		return printErr("Invalid Auth settings", err)
+	}
+	if given["oauth-org-resources"] {
+		change.OAuthOrgResources = commaList(*oauthOrgResources)
 	}
 	if err := sms.apply(given, &change); err != nil {
 		return printErr("Invalid Auth settings", err)
@@ -953,4 +957,18 @@ func authOrgDomainsSummary(settings authPublicSettings) string {
 		return "on; nobody joins by domain while autoconfirm is on"
 	}
 	return "on"
+}
+
+// commaList splits a comma-separated flag into its values; "none" is the
+// empty list.
+func commaList(value string) *[]string {
+	list := []string{}
+	if value != "none" {
+		for _, item := range strings.Split(value, ",") {
+			if item = strings.TrimSpace(item); item != "" {
+				list = append(list, item)
+			}
+		}
+	}
+	return &list
 }

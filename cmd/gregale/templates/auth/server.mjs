@@ -185,7 +185,7 @@ function tokenReply(res, status, payload, headers = {}) {
   res.end(JSON.stringify(payload))
 }
 
-export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bodyBytes, authz, ui, realtime, admin, settings, smsCountries = null, scim, oauth = null, serviceAccounts = null, attempts = null, adminKeys = [], signIns = null, sends = null, captcha = false, securityLog = null, testUsers = null, goTrue = null, testLookups = null, legacy = null, forwarders = [] } = {}) {
+export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bodyBytes, authz, ui, realtime, admin, settings, smsCountries = null, scim, oauth = null, oauthOrgResources = [], serviceAccounts = null, attempts = null, adminKeys = [], signIns = null, sends = null, captcha = false, securityLog = null, testUsers = null, goTrue = null, testLookups = null, legacy = null, forwarders = [] } = {}) {
   // signedIn records a session GoTrue handed this client (security.mjs). A
   // session only a redirect showed (an email link scanner may follow it)
   // neither alerts nor trusts its network, and a refreshed one trusts only
@@ -202,7 +202,7 @@ export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bo
     trustForwardedClient(req, forwarders)
     // A third-party OAuth client's token is good here only for userinfo.
     const bearer = bearerClaims(req.headers.authorization)
-    if (isClientToken(bearer) && !clientTokenAllowed(req.method, req.url)) return problem(res, 403, 'oauth_client_token')
+    if (isClientToken(bearer) && !clientTokenAllowed(req.method, req.url, bearer, oauthOrgResources)) return problem(res, 403, 'oauth_client_token')
     // A session support staff opened as a user cannot change the account.
     if (impersonated(bearer) && impersonationBlocked(req.method, req.url)) return problem(res, 403, 'impersonation_restricted')
     // A service account's token is for the application's API, not this host.
@@ -781,7 +781,7 @@ export function start(env = process.env) {
   const secretFailures = address => [{ key: budgetKey('service-account-client', addressBucket(address)), budget: budgets.serviceAccountClient }]
   const tokenLimits = { limiter: createRateLimiter(), failures: { check: address => attempts.check(secretFailures(address)), take: address => attempts.fail(secretFailures(address)) } }
   const serviceAccounts = config.serviceAccounts ? { issue: request => issueToken({ pool, signer: signingKey(jwtKeys), issuer: config.api, ...tokenLimits }, request) } : null
-  const authz = createAuthzHandler({ pool, authenticate, origins: config.origins, invitations, storage: storageBindings(env), workflows: workflows && createWorkflowStarter(workflows), orgSSO, orgDomains: config.orgDomains, teamEnabled: config.productControlTeamEnabled, emailEnabled: config.productControlEmailEnabled, deleteAccount, orgClaims: config.orgClaims, sessions: config.sessions, serviceAccounts: config.serviceAccounts })
+  const authz = createAuthzHandler({ pool, authenticate, origins: config.origins, invitations, storage: storageBindings(env), workflows: workflows && createWorkflowStarter(workflows), orgSSO, orgDomains: config.orgDomains, teamEnabled: config.productControlTeamEnabled, emailEnabled: config.productControlEmailEnabled, deleteAccount, orgClaims: config.orgClaims, sessions: config.sessions, serviceAccounts: config.serviceAccounts, oauthOrgResources: config.oauthOrgResources })
   const realtime = createRealtimeAuthorizer({ pool, tokens: callbackTokens(env) })
   // The dashboard is served from the Gregale API origin.
   let dashboard = []
@@ -804,7 +804,7 @@ export function start(env = process.env) {
   const securityLog = createSecurityLog({ pool, secret: config.gotrueEnv.GOTRUE_JWT_SECRET, written: () => lifecyclePublisher?.poke() })
   const server = createServer({ authz, ui, realtime, admin, forwarders: forwarderSecrets(env), // Admin keys are not listed in the public settings; the CLI asks
     // /settings/v1/admin-keys/<ID> for each key it finds among the secrets.
-    settings: config.settings, adminKeys: adminKeySummary(adminKeys), smsCountries: config.smsCountries, scim, oauth, serviceAccounts, attempts,
+    settings: config.settings, adminKeys: adminKeySummary(adminKeys), smsCountries: config.smsCountries, scim, oauth, oauthOrgResources: config.oauthOrgResources, serviceAccounts, attempts,
     // Trusted networks and new-device alerts, and message budgets.
     signIns, sends: createSends({ attempts, pool, budgets: messageBudgets(config.security), trusted: signIns.trusted }), captcha: config.captcha !== null, securityLog,
     // Test addresses' codes and sessions (testusers.mjs), outside production.

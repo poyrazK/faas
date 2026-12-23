@@ -34,12 +34,15 @@ func (s *Service) customerMCPOn() bool { return s.CustomerMCPEnabled != nil && s
 // and the product's current catalog turns the server on.
 func (s *Service) CustomerMCP(w http.ResponseWriter, r *http.Request, _ state.Account) {
 	realm, err := s.customerRealm(r)
-	if err != nil || !s.customerMCPOn() || !productcontrol.UsesCustomerMCP(realm.catalog.Spec) || s.Dispatch == nil {
+	if err != nil || !s.customerMCPServed(realm) {
 		writeUnreleased(w)
 		return
 	}
 	id, _ := authmw.ProductCustomerFromContext(r.Context())
 	call := &customerMCPCall{s: s, r: r, slug: r.PathValue("slug"), id: id}
+	if caller, ok := r.Context().Value(mcpOAuthCallerKey{}).(mcpOAuthCaller); ok {
+		call.oauth = &caller
+	}
 	// apid listens on loopback behind the edge, so the SDK's localhost Host
 	// check does not apply; the caller is authenticated before this runs.
 	mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return call.server() },
@@ -51,6 +54,8 @@ type customerMCPCall struct {
 	r    *http.Request
 	slug string
 	id   authmw.ProductCustomerIdentity
+	// oauth is the member an OAuth token signed in; nil for a key or session.
+	oauth *mcpOAuthCaller
 }
 
 // mcpRecorder collects a customer route's answer.
@@ -72,14 +77,22 @@ func (m *mcpRecorder) Write(p []byte) (int, error) {
 }
 
 // do calls one of the product's customer routes as the MCP caller: the same
-// credential, client address and request id, through the same router.
+// credential (or signed-in member), client address and request id, through
+// the same router.
 func (c *customerMCPCall) do(ctx context.Context, method, path string, body []byte, idempotencyKey string) (int, []byte) {
 	req, err := http.NewRequestWithContext(ctx, method, "/v1/product-control/customer/"+url.PathEscape(c.slug)+path, bytes.NewReader(body))
 	if err != nil {
 		return http.StatusInternalServerError, nil
 	}
 	req.Host, req.RemoteAddr, req.TLS = c.r.Host, c.r.RemoteAddr, c.r.TLS
-	for _, name := range []string{"Authorization", "Cookie", "Origin", "X-Product-Organization", "X-Forwarded-For", "X-Forwarded-Proto", api.RequestIDHeader} {
+	credentials := []string{"Authorization", "Cookie", "X-Product-Organization"}
+	if c.oauth != nil {
+		// The customer routes take no OAuth token; they take the member
+		// this request already verified.
+		credentials = nil
+		req = req.WithContext(context.WithValue(ctx, mcpOAuthCallerKey{}, *c.oauth))
+	}
+	for _, name := range append(credentials, "Origin", "X-Forwarded-For", "X-Forwarded-Proto", api.RequestIDHeader) {
 		if values := c.r.Header.Values(name); len(values) > 0 {
 			req.Header[http.CanonicalHeaderKey(name)] = values
 		}
