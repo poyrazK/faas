@@ -113,6 +113,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	for _, name := range []string{"20261126171607100_sandbox_sessions_persistent.sql", "20261126171607200_sandbox_session_captures.sql",
 		"20261126171607300_sandbox_volumes.sql", "20261127074004247_sandbox_session_forks.sql", "20261128170918790_sandbox_storage_hours.sql",
 		"20261130084554100_sandbox_browser_profiles.sql", "20261130084554200_sandbox_browser_profiles_idx.sql",
+		// ADR-20261128180713: the actions API's columns and kinds.
+		"20261130084554300_sandbox_actions_api.sql", "20261130084554500_sandbox_actions_api_validate.sql",
 		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261201164451100_sandbox_browser_recordings.sql",
 		"20261201164451200_sandbox_storage_hours_browser_recordings.sql", "20261213140400255_sandbox_storage_sweeps.sql", "20261214110257100_sandbox_storage_billing_periods.sql",
 		"20261202085353100_sandbox_sessions_desktop.sql",
