@@ -41,6 +41,8 @@ var cliTreeVerbs = []string{
 	// `org convert` turns an organization into its owner's personal account
 	// (ADR-20261204061753).
 	"convert",
+	// `ai credit buy` starts a checkout for prepaid AI credit (ADR-20261223123851).
+	"buy",
 	// `postgres query` runs one SQL query (alias `postgres sql`).
 	"query",
 	// `sandbox session fork` starts copies of a paused or running persistent

@@ -37,7 +37,8 @@ A customer connects once. That creates one AI integration per account with
 `credential_source = 'gregale'`. Caps, guardrails, content policy, usage,
 request log, traces and routes work on it unchanged. Its stored origin is a
 placeholder: the supplier's address and key exist only in operator tables, and
-only outboundd opens the key.
+only outboundd opens the key. It is registered in the outbound seal domain, so a key
+rotation reseals it with the customer credentials.
 
 ### 3. The shared key is a tenant boundary
 

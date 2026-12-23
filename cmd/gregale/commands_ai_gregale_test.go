@@ -71,7 +71,10 @@ func TestGregaleModelsCommands(t *testing.T) {
 	if code, out := run("ai", "credit", "buy", "--amount", "10"); code != 0 || !strings.Contains(out, "https://pay.test/1") || !slices.Equal(packs, []int64{1000}) {
 		t.Fatalf("buy = %d %s %v", code, out, packs)
 	}
-	if code, _ := run("ai", "credit", "buy", "--amount", "0.001"); code == 0 || len(packs) != 1 {
+	if code, out := run("ai", "credit", "--amount", "10"); code != 0 || !strings.Contains(out, "https://pay.test/1") || !slices.Equal(packs, []int64{1000, 1000}) {
+		t.Fatalf("ai credit --amount = %d %s, packs %v", code, out, packs)
+	}
+	if code, _ := run("ai", "credit", "buy", "--amount", "0.001"); code == 0 || len(packs) != 2 {
 		t.Fatal("a fraction of a cent started a checkout")
 	}
 }

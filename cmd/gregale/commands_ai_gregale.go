@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -65,9 +66,14 @@ func cmdAIModels(args []string) int {
 	return 0
 }
 
+// cmdAICredit shows the credit, or buys a pack when it is given an amount: the
+// command tree runs "ai credit buy --amount 10" as "ai credit --amount 10".
 func cmdAICredit(args []string) int {
 	if len(args) > 0 && args[0] == "buy" {
 		return cmdAICreditBuy(args[1:])
+	}
+	if slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(strings.TrimLeft(arg, "-"), "amount") }) {
+		return cmdAICreditBuy(args)
 	}
 	fs := newFlagSet("ai credit", flag.ContinueOnError)
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 0 {

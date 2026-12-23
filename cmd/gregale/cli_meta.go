@@ -1437,7 +1437,7 @@ var cliCommands = []cliCommand{
 				{Name: "price", Short: "model=PREFIX,input=USD,output=USD[,cached=USD][,cache-write=USD][,input-image=USD][,output-image=USD] per million tokens, [,image=USD] per image, [,audio-minute=USD] per minute, [,characters=USD] per million characters, [,video-second=USD] per second of video, with model=<model>@<resolution> for one resolution, [,web-search=USD] [,file-search=USD] per use, [,code-session-gb=USD] per GB container session, [,input-audio=USD][,cached-audio=USD][,output-audio=USD] per million audio tokens, [,cache-write-1h=USD] per million one-hour cache-write tokens, [,long-context=TOKENS:IN%:OUT%] to scale prices above a prompt size, such as 200000:200:150 (repeat; none clears)", Value: "SPEC"},
 			}},
 			{Name: "models", Short: "List the models Gregale supplies, with prices", Notes: []string{"They need no provider key: gregale add ai --provider gregale."}},
-			{Name: "credit", Short: "Show the monthly allowance and credit for Gregale's models, or buy credit", Notes: []string{"Buy with: credit buy --amount <USD>. The pack sizes are listed by gregale ai credit."}, Positionals: []string{"[buy]"}, Flags: []cliFlag{
+			{Name: "credit", Short: "Show the allowance and credit for Gregale's models, or buy credit", Notes: []string{"Buy with: credit buy --amount <USD>. The pack sizes are listed by gregale ai credit."}, Positionals: []string{"[buy]"}, Flags: []cliFlag{
 				{Name: "amount", Short: "buy: pack price in US dollars", Value: "USD"},
 			}},
 			{Name: "catalog", Short: "Show built-in prices for models missing from a price list", Positionals: []string{"<provider>"}, Flags: []cliFlag{
