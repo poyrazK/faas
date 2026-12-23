@@ -155,6 +155,11 @@ type Handler struct {
 	// base image carry them. Off, they are
 	// sandbox_browser_form_actions_unavailable.
 	BrowserFormActions bool
+	// BrowserHelp is FAAS_SANDBOX_BROWSER_HELP: request_help, which asks the
+	// account holder to help in the live view (ADR-20261202083459 amendment
+	// 1), once meterd, agentd, schedd and vmmd carry it. It needs
+	// BrowserLive; off, it is sandbox_browser_help_unavailable.
+	BrowserHelp bool
 	// BrowserRequestRules is FAAS_SANDBOX_BROWSER_REQUEST_RULES: request
 	// rules on create and the request-rules route (ADR-20261214102716 §8),
 	// once vmmd and the agent base image carry them. Off, they are
