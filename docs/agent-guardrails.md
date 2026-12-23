@@ -9,8 +9,8 @@ They apply from the first request; you can change them per agent.
 
 | Limit | Free | Hobby | Pro | Scale | Past it |
 |---|---|---|---|---|---|
-| Open sandboxes per agent | — | 4 (max 22) | 15 (max 105) | 60 (max 1020) | `429 agent_limit` |
-| Open sandboxes per keyless CI run | — | 2 | 5 | 20 | `429 agent_limit` |
+| Open sandboxes per agent | 1 (max 3) | 4 (max 22) | 15 (max 105) | 60 (max 1020) | `429 agent_limit` |
+| Open sandboxes per keyless CI run | 1 | 2 | 5 | 20 | `429 agent_limit` |
 | Writes a minute per agent | 20 (max 60) | 60 (max 300) | 120 (max 600) | 300 (max 1200) | `429 agent_write_rate_limited` |
 
 - An open sandbox is any session the agent started that has not ended; a
