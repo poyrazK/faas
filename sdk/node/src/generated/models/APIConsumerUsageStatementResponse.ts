@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { APIConsumerStatementAgentTaskResponse } from './APIConsumerStatementAgentTaskResponse.js';
 import type { APIConsumerStatementFeeResponse } from './APIConsumerStatementFeeResponse.js';
 import type { APIConsumerUsageStatementBucketResponse } from './APIConsumerUsageStatementBucketResponse.js';
 import type { APIConsumerUsageWaiverResponse } from './APIConsumerUsageWaiverResponse.js';
@@ -26,6 +27,10 @@ export type APIConsumerUsageStatementResponse = {
    * The month's base fees and minimum top-ups; amount_millicents includes them.
    */
   fees?: Array<APIConsumerStatementFeeResponse>;
+  /**
+   * Completed paid handoffs from the consumer's agents to the app's agent card skills, at the card price in USD; amount_millicents includes them.
+   */
+  agent_tasks?: Array<APIConsumerStatementAgentTaskResponse>;
   as_of: string;
   created_at: string;
   finalized_at?: string | null;

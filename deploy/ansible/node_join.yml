@@ -1503,6 +1503,7 @@
           [Service]
           Environment=FAAS_SANDBOX_FREEZE_RECLAIM={{ '1' if (vmmd_sandbox_freeze_reclaim | default(false) | bool) else '0' }}
           Environment=FAAS_SANDBOX_CPU_SLICE={{ '1' if (vmmd_sandbox_cpu_slice | default(false) | bool) else '0' }}
+          Environment=FAAS_SANDBOX_CORE_SCHEDULING={{ '1' if (vmmd_sandbox_core_scheduling | default(false) | bool) else '0' }}
           Environment=FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT={{ vmmd_sandbox_reclaim_watermark_percent | default(0) | int }}
           Environment=FAAS_SANDBOX_FREEZE_DROP_CACHES={{ '1' if (vmmd_sandbox_freeze_drop_caches | default(false) | bool) else '0' }}
           Environment=FAAS_PREPARED_SANDBOX_NETWORKS={{ '1' if (vmmd_prepared_sandbox_networks | default(false) | bool) else '0' }}

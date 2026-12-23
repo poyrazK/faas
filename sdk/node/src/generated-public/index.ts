@@ -59,7 +59,10 @@ export type { AgentConnectionsResponse } from './models/AgentConnectionsResponse
 export type { AgentConnectionsRevokeAllResponse } from './models/AgentConnectionsRevokeAllResponse.js';
 export type { AgentGitHubActionsTrustRequest } from './models/AgentGitHubActionsTrustRequest.js';
 export type { AgentGitHubActionsTrustResponse } from './models/AgentGitHubActionsTrustResponse.js';
+export type { AgentHumanAnswer } from './models/AgentHumanAnswer.js';
+export type { AgentHumanInput } from './models/AgentHumanInput.js';
 export type { AgentLimitValue } from './models/AgentLimitValue.js';
+export type { AgentMCPOAuthBinding } from './models/AgentMCPOAuthBinding.js';
 export type { AgentUndoItem } from './models/AgentUndoItem.js';
 export type { AgentUndoPlan } from './models/AgentUndoPlan.js';
 export type { AgentUndoRequest } from './models/AgentUndoRequest.js';
@@ -86,8 +89,12 @@ export type { AnalyticsDashboardUpdateRequest } from './models/AnalyticsDashboar
 export type { AnalyticsExportDestination } from './models/AnalyticsExportDestination.js';
 export type { AnalyticsExportDestinationList } from './models/AnalyticsExportDestinationList.js';
 export type { AnalyticsExportEvent } from './models/AnalyticsExportEvent.js';
+export type { AnalyticsIdentify } from './models/AnalyticsIdentify.js';
+export type { AnalyticsIdentitiesResult } from './models/AnalyticsIdentitiesResult.js';
 export type { AnalyticsIngestKey } from './models/AnalyticsIngestKey.js';
 export type { AnalyticsIngestKeyList } from './models/AnalyticsIngestKeyList.js';
+export type { AnalyticsProfileSet } from './models/AnalyticsProfileSet.js';
+export type { AnalyticsProfilesResult } from './models/AnalyticsProfilesResult.js';
 export type { AnalyticsReleaseReview } from './models/AnalyticsReleaseReview.js';
 export type { AnalyticsReleaseReviewList } from './models/AnalyticsReleaseReviewList.js';
 export type { AnalyticsReleaseReviewRequest } from './models/AnalyticsReleaseReviewRequest.js';
