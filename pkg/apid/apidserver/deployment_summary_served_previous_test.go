@@ -120,3 +120,34 @@ func TestDeploymentSummaryOfSupersededReleaseIgnoresLiveRows(t *testing.T) {
 		t.Fatalf("previous = %+v, want v2 %s, the release v3 replaced", got.Previous, replaced.ID)
 	}
 }
+
+// A staging release deployed in between is not what a superseded production
+// release replaced.
+func TestDeploymentSummaryPreviousStaysInEnvironment(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	appID := apidserver.MustSeedApp(t, e, "summary-scope")
+	base := time.Now().UTC().Add(-time.Minute)
+	create := func(build string, at time.Duration, scope string) state.Deployment {
+		t.Helper()
+		d, err := (*e.Store()).CreateDeployment(context.Background(), state.Deployment{
+			AppID: appID, BuildID: build, ImageDigest: "sha256:" + build, Kind: state.DeploymentKindImage,
+			Status: state.DeploySuperseded, CreatedAt: base.Add(at), Scope: scope,
+		})
+		if err != nil {
+			t.Fatalf("create %s: %v", build, err)
+		}
+		return d
+	}
+	v1 := create("v1", 0, "production")
+	create("v2-staging", time.Second, "staging")
+	v3 := create("v3", 2*time.Second, "production")
+
+	rec := e.Do(t, http.MethodGet, "/v1/apps/summary-scope/deployments/"+v3.ID+"/summary", nil, nil)
+	var got api.DeploymentSummaryResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Previous == nil || got.Previous.ID != v1.ID {
+		t.Fatalf("previous = %+v, want production v1 %s", got.Previous, v1.ID)
+	}
+}

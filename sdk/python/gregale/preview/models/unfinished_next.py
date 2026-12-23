@@ -23,8 +23,10 @@ class UnfinishedNext:
 
     action: UnfinishedNextAction
     """Clients map the action to their own command or tool. New actions may be added; treat unknown ones as
-    inspect."""
+    inspect. A person gives an approve decision on the page in url."""
     label: str | Unset = UNSET
+    url: str | Unset = UNSET
+    """Page where a person takes the step, such as an approval page."""
     arguments: UnfinishedNextArguments | Unset = UNSET
     """Flags the step passes back, for a first Git preview the continue flags."""
     requires_approval: bool | Unset = UNSET
@@ -35,6 +37,8 @@ class UnfinishedNext:
         action: str = self.action
 
         label = self.label
+
+        url = self.url
 
         arguments: dict[str, Any] | Unset = UNSET
         if not isinstance(self.arguments, Unset):
@@ -55,6 +59,8 @@ class UnfinishedNext:
         )
         if label is not UNSET:
             field_dict["label"] = label
+        if url is not UNSET:
+            field_dict["url"] = url
         if arguments is not UNSET:
             field_dict["arguments"] = arguments
         if requires_approval is not UNSET:
@@ -72,6 +78,8 @@ class UnfinishedNext:
         action = check_unfinished_next_action(d.pop("action"))
 
         label = d.pop("label", UNSET)
+
+        url = d.pop("url", UNSET)
 
         _arguments = d.pop("arguments", UNSET)
         arguments: UnfinishedNextArguments | Unset
@@ -92,6 +100,7 @@ class UnfinishedNext:
         unfinished_next = cls(
             action=action,
             label=label,
+            url=url,
             arguments=arguments,
             requires_approval=requires_approval,
             expires_at=expires_at,

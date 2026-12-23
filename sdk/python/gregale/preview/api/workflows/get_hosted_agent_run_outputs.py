@@ -83,7 +83,7 @@ def sync_detailed(
 ) -> Response[HostedAgentOutputs | Problem]:
     """Read the result, file manifest and log tail of a finished run.
 
-     Includes open, decided and expired requests. Requires hosted agent access and read scope.
+     Available after the run finishes. Requires hosted agent access and read scope.
 
     Args:
         id (UUID):
@@ -114,7 +114,7 @@ def sync(
 ) -> HostedAgentOutputs | Problem | None:
     """Read the result, file manifest and log tail of a finished run.
 
-     Includes open, decided and expired requests. Requires hosted agent access and read scope.
+     Available after the run finishes. Requires hosted agent access and read scope.
 
     Args:
         id (UUID):
@@ -140,7 +140,7 @@ async def asyncio_detailed(
 ) -> Response[HostedAgentOutputs | Problem]:
     """Read the result, file manifest and log tail of a finished run.
 
-     Includes open, decided and expired requests. Requires hosted agent access and read scope.
+     Available after the run finishes. Requires hosted agent access and read scope.
 
     Args:
         id (UUID):
@@ -169,7 +169,7 @@ async def asyncio(
 ) -> HostedAgentOutputs | Problem | None:
     """Read the result, file manifest and log tail of a finished run.
 
-     Includes open, decided and expired requests. Requires hosted agent access and read scope.
+     Available after the run finishes. Requires hosted agent access and read scope.
 
     Args:
         id (UUID):

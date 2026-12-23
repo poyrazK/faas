@@ -69,6 +69,21 @@ type ProductCustomerKey struct {
 	RevokedBy     string                    `json:"revoked_by,omitempty"`
 	ReplacesKeyID string                    `json:"replaces_key_id,omitempty"`
 	State         string                    `json:"state"`
+	// Usage is what the key's runs did in the list's UTC month; a key list
+	// fills it, other reads leave it out.
+	Usage *ProductCustomerKeyUsage `json:"usage,omitempty"`
+}
+
+// ProductCustomerKeyUsage totals the runs one key started in a UTC month,
+// counted as the month's billing review counts them: every start, and for
+// verified successes that were not waived, their units and charge. The
+// charge is left out for a customer member who may not view billing.
+type ProductCustomerKeyUsage struct {
+	Period           string `json:"period"`
+	Starts           int64  `json:"starts"`
+	Succeeded        int64  `json:"succeeded"`
+	Units            int64  `json:"units"`
+	AmountMillicents *int64 `json:"amount_millicents,omitempty"`
 }
 
 // ProductCustomerKeyCreated carries the secret, shown this once only.

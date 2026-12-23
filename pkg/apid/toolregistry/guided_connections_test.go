@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -56,7 +56,7 @@ func exerciseGuidedConnection(t *testing.T, store state.Store) {
 	if bytes.Contains(flow.Ciphertext, []byte(start.CallbackState)) {
 		t.Fatal("callback nonce was not sealed")
 	}
-	if _, _, err = secretbox.OpenBytesMulti([]*age.X25519Identity{m.Private.Identity}, flow.Ciphertext); err == nil {
+	if _, _, err = secretbox.OpenBytesMulti([]*agekey.Identity{m.Private.Identity}, flow.Ciphertext); err == nil {
 		t.Fatal("runtime identity opened PKCE verifier")
 	}
 	callback := m.Callback(t, start)
@@ -100,7 +100,7 @@ func exerciseGuidedConnection(t *testing.T, store state.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = secretbox.OpenBytesMulti([]*age.X25519Identity{m.Private.Identity}, c.Ciphertext); err == nil {
+	if _, _, err = secretbox.OpenBytesMulti([]*agekey.Identity{m.Private.Identity}, c.Ciphertext); err == nil {
 		t.Fatal("runtime identity opened execution tokens")
 	}
 	owner, err := f.Owner.GetToolOAuthConnection(ctx, m.Connection.ID)

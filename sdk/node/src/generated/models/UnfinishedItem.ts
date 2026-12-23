@@ -10,11 +10,23 @@ export type UnfinishedItem = {
   /**
    * The flow. New kinds may be added; skip unknown ones.
    */
-  kind: 'first_git_preview' | 'release';
+  kind: 'first_git_preview' | 'release' | 'release_approval' | 'environment_promotion' | 'agent_approval' | 'scheduled_release';
   /**
    * First Git preview operation to continue.
    */
   operation_id?: string;
+  /**
+   * The agent approval request, release schedule or environment promotion the item names.
+   */
+  id?: string;
+  /**
+   * Project slug of an environment promotion.
+   */
+  project?: string;
+  /**
+   * Target environment of an environment promotion.
+   */
+  environment?: string;
   deployment_id?: string;
   /**
    * Slug of the app the flow deploys.

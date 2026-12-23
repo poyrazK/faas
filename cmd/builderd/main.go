@@ -41,6 +41,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/sourcespool"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagegrant/secretdgrant"
 	"github.com/onebox-faas/faas/pkg/storagekey"
@@ -376,6 +377,16 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR-20261118154632 amendment 1: the guaranteed builds this node's build
 	// slice and tenant fence are sized for.
 	b.WithReservedSlots(cfg.BuilderReservedSlots)
+	// ADR-20261027090019 rollout step 3: build agent context images after
+	// the app and Run environment queues, in the same builder slots.
+	if os.Getenv("FAAS_BUILDER_AGENT_CONTEXTS") == "1" {
+		contextStorage, err := storage.BackendFromEnvContext(ctx)
+		if err != nil {
+			return fmt.Errorf("builderd: agent context storage: %w", err)
+		}
+		b.WithAgentContextImages(agentcontexts.New(pool), contextStorage, wire.ExecRunner{}, cfg.BuilderNodeID)
+		log.Info("builderd: agent context images enabled")
+	}
 	log.Info("builderd: reserved builder slots", "reserved", cfg.BuilderReservedSlots, "env", builderslots.ReservedSlotsEnv)
 	publisher, err := loadBuildPublisher()
 	if err != nil {

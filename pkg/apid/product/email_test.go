@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/mail"
 	"github.com/onebox-faas/faas/pkg/productemail"
@@ -77,13 +77,13 @@ func newEmailFixture(t *testing.T) *emailFixture {
 	f.service.AuthOrigin = func(context.Context, state.Account, string) (state.App, string, error) {
 		return f.authApp, upstream.URL, nil
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.service.EmailSeal = func(id, token string) ([]byte, error) { return productemail.Seal(identity, id, token) }
 	f.service.EmailOpen = func(id string, data []byte) (string, error) {
-		return productemail.Open([]*age.X25519Identity{identity}, id, data)
+		return productemail.Open([]*agekey.Identity{identity}, id, data)
 	}
 	f.sink = filepath.Join(t.TempDir(), "sink")
 	f.service.EmailTransport, err = productemail.NewLocal(f.sink)

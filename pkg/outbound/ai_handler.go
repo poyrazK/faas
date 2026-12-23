@@ -178,6 +178,9 @@ type aiSettlement struct {
 	requestModel string
 	// cacheHit marks a response the cache served (ADR-1440).
 	cacheHit bool
+	// contextRun is the call's context run (ADR-20261218233807 §4); nil
+	// when the call belongs to none.
+	contextRun *contextRunCall
 }
 
 // speechUsage settles a successful speech call at its input characters when
@@ -345,6 +348,7 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	}()
 	h.Metrics.ObserveAIUsage(metricIntegrationID, outcome, usage, timeToFirstByte)
 	h.settleAgentRunSpend(ctx, settlement.leaseID, cost, metricIntegrationID)
+	h.noteModelCall(ctx, integration, usage, outcome, cost)
 	span.SetAttributes(aiSpanAttributes(integration.AIProvider, outcome, usage, timeToFirstByte)...)
 	if settlement.response != nil && settlement.response.result != "" {
 		span.SetAttributes(attribute.String("gregale.ai.response_check", settlement.response.result))
@@ -415,6 +419,7 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 		return nil, recorder.RecordAIUsage(ctx, record)
 	}
 	alerts, err := h.recordAIUsage(context.WithoutCancel(ctx), record, metricIntegrationID, write)
+	h.recordContextTurn(ctx, integration, settlement, settled, cost, metricIntegrationID)
 	if err != nil {
 		h.Metrics.ObserveAIUsageRecord(metricIntegrationID, "state_error")
 		return

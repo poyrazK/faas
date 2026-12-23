@@ -19,10 +19,10 @@ var platformTenantPlanVerbs = map[string][]string{
 	"plans": {},
 	"plan-create": {"name", "currency", "price-millicents", "included-units", "tier", "weight", "max-requests-per-minute", "max-requests-per-day", "unit", "tier-mode",
 		"base-fee-millicents", "minimum-millicents", "prorate-monthly-fees", "ai-daily-tokens", "ai-daily-cost-millicents", "ai-markup-basis-points",
-		"self-serve-rank"},
+		"self-serve-rank", "features"},
 	"plan-update": {"plan", "name", "currency", "price-millicents", "included-units", "tier", "weight", "max-requests-per-minute", "max-requests-per-day", "unit", "tier-mode",
 		"base-fee-millicents", "minimum-millicents", "prorate-monthly-fees", "ai-daily-tokens", "ai-daily-cost-millicents", "ai-markup-basis-points",
-		"self-serve-rank"},
+		"self-serve-rank", "features"},
 	"set-plan":     {"id", "plan"},
 	"plan-history": {"id"},
 	"upgrade-link": {"id"},
@@ -39,7 +39,7 @@ type platformTenantPlanFlags struct {
 	prorate                  bool
 	// AI terms (ADR-20261218203421): a number, or "none" to clear.
 	aiTokens, aiCost, aiMarkup string
-	selfServeRank              string
+	selfServeRank, features    string
 	set                        map[string]bool
 }
 
@@ -69,6 +69,7 @@ func cmdPlatformTenantPlans(verb string, args []string) (handled bool, code int)
 	fs.StringVar(&f.aiCost, "ai-daily-cost-millicents", "", "AI cost per customer per UTC day in every AI integration, or none; 100000 = 1.00 USD")
 	fs.StringVar(&f.aiMarkup, "ai-markup-basis-points", "", "AI gateway markup the assigned card bills, in basis points (USD request plans), or none")
 	fs.StringVar(&f.selfServeRank, "self-serve-rank", "", "offer the plan to tenants that change their own plan: 1-20, higher is bigger; or none")
+	fs.StringVar(&f.features, "features", "", "features the plan includes: a comma-separated list, none, or any (not restricted)")
 	fs.Int64Var(&f.maxPerMinute, "max-requests-per-minute", -1, "request budget per minute the plan sets; 0 disables the ceiling")
 	fs.Int64Var(&f.maxPerDay, "max-requests-per-day", -1, "request budget per day the plan sets; 0 disables the ceiling")
 	if err := fs.Parse(args); err != nil {
@@ -121,7 +122,7 @@ func callPlatformTenantPlans(ctx context.Context, client *Client, verb string, f
 			BaseFeeMillicentsPerMonth: plan.BaseFeeMillicentsPerMonth, MinimumMillicentsPerMonth: plan.MinimumMillicentsPerMonth,
 			ProrateMonthlyFees: plan.ProrateMonthlyFees, AICustomerDailyTokenLimit: plan.AICustomerDailyTokenLimit,
 			AICustomerDailyCostLimitMillicents: plan.AICustomerDailyCostLimitMillicents, AIMarkupBasisPoints: plan.AIMarkupBasisPoints,
-			SelfServeRank: plan.SelfServeRank}, f)
+			SelfServeRank: plan.SelfServeRank, Features: plan.Features}, f)
 		if err != nil {
 			return nil, err
 		}
@@ -212,6 +213,13 @@ func applyPlanFlags(req api.PlatformTenantPlanRequest, f platformTenantPlanFlags
 			req.SelfServeRank = &rank
 		}
 	}
+	if f.set["features"] {
+		features, err := parsePlanFeatures(f.features)
+		if err != nil {
+			return req, err
+		}
+		req.Features = features
+	}
 	if f.set["max-requests-per-minute"] != f.set["max-requests-per-day"] {
 		return req, errors.New("set --max-requests-per-minute and --max-requests-per-day together")
 	}
@@ -263,7 +271,7 @@ func printPlatformTenantPlans(out any) {
 			formatTenantPlanPrice(v), v.IncludedUnitsPerMonth, len(v.RouteWeights), formatPlanBudget(v.RequestBudget))
 		_, _ = fmt.Fprintf(tw, "AI per customer per day\t%s tokens, %s millicents (every AI integration)\nAI markup\t%s\n",
 			formatOptionalInt64(v.AICustomerDailyTokenLimit), formatOptionalInt64(v.AICustomerDailyCostLimitMillicents), formatPlanMarkup(v.AIMarkupBasisPoints))
-		_, _ = fmt.Fprintf(tw, "Self-serve rank\t%s\n", formatSelfServeRank(v.SelfServeRank))
+		_, _ = fmt.Fprintf(tw, "Self-serve rank\t%s\nFeatures\t%s\n", formatSelfServeRank(v.SelfServeRank), formatPlanFeatures(v.Features))
 	case api.PlatformTenantPlanAssignmentResponse:
 		_, _ = fmt.Fprintf(tw, "Plan\t%s\nRate card\t%s\nEffective from\t%s\n", dashIfEmpty(v.PlanName), v.RateCardID, v.EffectiveFrom.Format(time.RFC3339))
 	case api.PlatformTenantPlanAssignmentListResponse:

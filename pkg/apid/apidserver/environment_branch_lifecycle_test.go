@@ -103,18 +103,21 @@ func TestEnvironmentBranchLifetime(t *testing.T) {
 	branch := state.ProjectEnvironmentBranch{Slug: "pr-1", CreatedAt: created}
 	for _, tc := range []struct {
 		name      string
+		plan      api.Plan
 		hasCopies bool
 		lifetime  time.Duration
 		refused   bool
 	}{
-		{"thirty days", false, api.EnvironmentBranchMaxTTL, false},
-		{"past thirty days", false, api.EnvironmentBranchMaxTTL + time.Second, true},
-		{"seven days with copies", true, api.EnvironmentBranchWithDatabasesMaxLifetime, false},
-		{"past seven days with copies", true, api.EnvironmentBranchWithDatabasesMaxLifetime + time.Second, true},
-		{"eight days without copies", false, 8 * 24 * time.Hour, false},
+		{"thirty days", api.PlanPro, false, api.EnvironmentBranchMaxTTL, false},
+		{"past thirty days", api.PlanPro, false, api.EnvironmentBranchMaxTTL + time.Second, true},
+		{"seven days with copies", api.PlanPro, true, api.EnvironmentBranchWithDatabasesMaxLifetime, false},
+		{"past seven days with copies", api.PlanPro, true, api.EnvironmentBranchWithDatabasesMaxLifetime + time.Second, true},
+		{"a day on Free", api.PlanFree, false, 24 * time.Hour, false},
+		{"past a day on Free", api.PlanFree, false, 24*time.Hour + time.Second, true},
+		{"eight days without copies", api.PlanPro, false, 8 * 24 * time.Hour, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			problem := apidserver.EnvironmentBranchLifetimeProblem(branch, tc.hasCopies, created.Add(tc.lifetime))
+			problem := apidserver.EnvironmentBranchLifetimeProblem(tc.plan, branch, tc.hasCopies, created.Add(tc.lifetime))
 			if (problem != nil) != tc.refused {
 				t.Fatalf("problem = %+v; want refused=%v", problem, tc.refused)
 			}

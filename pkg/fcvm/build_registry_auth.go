@@ -3,8 +3,7 @@ package fcvm
 import (
 	"errors"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -30,7 +29,7 @@ type BuildRegistryCredential struct {
 // identities for passwords sealed before the domain (ADR 20261022111812).
 // NOT safe to call concurrently with Wake; production wires it before
 // serving traffic.
-func (m *Manager) SetRegistryIdentities(ids []*age.X25519Identity) {
+func (m *Manager) SetRegistryIdentities(ids []*agekey.Identity) {
 	m.registryIdentities = ids
 }
 

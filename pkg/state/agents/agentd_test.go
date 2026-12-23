@@ -253,6 +253,41 @@ func TestAdmitCheckout(t *testing.T) {
 	}
 }
 
+// A run may name one of the account's live agent contexts; the row lands in
+// the admitting transaction and travels on the run and its claim.
+func TestAdmitRunContext(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	if _, err := admitErr(s, agents.Admission{Context: &agents.RunContext{Name: "shop"}}); !errors.Is(err, agents.ErrContextUnavailable) {
+		t.Fatalf("no context: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_contexts (account_id, name, deleted_at) VALUES
+		($1, 'shop', NULL), ($1, 'gone', now()), ($2, 'theirs', NULL)`, account, other); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"gone", "theirs"} {
+		if _, err := admitErr(s, agents.Admission{Context: &agents.RunContext{Name: name}}); !errors.Is(err, agents.ErrContextUnavailable) {
+			t.Fatalf("context %s: %v", name, err)
+		}
+	}
+	var runs int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM agent_runs`).Scan(&runs); err != nil || runs != 0 {
+		t.Fatalf("a refused admission left %d runs: %v", runs, err)
+	}
+	run := admit(t, s, agents.Admission{Context: &agents.RunContext{Name: "shop", Version: 3}})
+	if run.Context == nil || *run.Context != (agents.RunContext{Name: "shop", Version: 3}) {
+		t.Fatalf("run context %+v", run.Context)
+	}
+	claim, found, err := s.ClaimRun(ctx, "agentd-1", "tok-1", ttl, maxLive(5))
+	if err != nil || !found || claim.Context == nil || *claim.Context != (agents.RunContext{Name: "shop", Version: 3}) {
+		t.Fatalf("claim %+v %v %v", claim.Context, found, err)
+	}
+	plain := admit(t, s, agents.Admission{})
+	if plain.Context != nil {
+		t.Fatalf("a run without a context got %+v", plain.Context)
+	}
+}
+
 func admitErr(s *agents.Store, a agents.Admission) (agents.Run, error) {
 	a.AccountID, a.Agent, a.Trigger, a.Limits = account, "triage", "api", roomy
 	run, _, err := s.AdmitRun(context.Background(), a)

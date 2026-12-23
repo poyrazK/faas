@@ -902,8 +902,9 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	// with one whatever snapshot it is given. Offering it the shape's
 	// snapshot would read that cold boot as a failed restore and drop a
 	// good snapshot for every other session.
+	held := shape
 	if !a.PinnedTemplateBuild && a.Volume.GB == 0 && len(a.NamedVolumes) == 0 {
-		spec.Snapshot = r.sandboxSnapshotFor(shape, spec)
+		spec.Snapshot, held = r.sessionSandboxSnapshot(ctx, shape, spec)
 	}
 	var method string
 	booted := hooks.Booted
@@ -916,16 +917,20 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	}
 	err = r.runSandboxWatched(ctx, router, placement.NodeID, spec, hooks, control)
 	if spec.Snapshot != nil && method != "" && method != vmmdpb.WakeMethod_WAKE_RESTORE.String() {
-		r.dropSandboxSnapshot(shape, spec.Snapshot)
+		r.dropSandboxSnapshot(ctx, held, spec.Snapshot)
 	}
 	if err != nil {
 		return fmt.Errorf("sched: sandbox %s on node %s: %w", a.SandboxID, placement.NodeID, err)
 	}
 	// A session that cold-booted and ended cleanly proves the shape boots;
-	// its capture runs under the session's reservation, which it releases.
-	if !a.PinnedTemplateBuild && method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() && r.claimSandboxCapture(shape, spec) {
-		capturing = true
-		go r.captureSandbox(context.WithoutCancel(ctx), placement, spec, shape, release)
+	// its capture runs under the session's reservation, which it releases. So
+	// does a Docker session that restored the snapshot without Docker.
+	proven := method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() || method != "" && held != shape
+	if !a.PinnedTemplateBuild && proven {
+		if target, claimed := r.claimSessionCapture(ctx, shape, spec); claimed {
+			capturing = true
+			go r.captureSandbox(context.WithoutCancel(ctx), placement, spec, target, release)
+		}
 	}
 	return nil
 }

@@ -132,6 +132,7 @@ func (m *MemStore) FailDeploymentWithHostingReceipt(ctx context.Context, id stri
 	}
 	d.APIHostingReceipt = append([]byte(nil), raw...)
 	d.ErrorCode = code
+	m.explainDeploymentFailureLocked(&d, code, message, "", "", "")
 	m.failDeploymentLocked(d, message)
 	m.markDeploymentSnapshotsStaleLocked(id)
 	return true, nil

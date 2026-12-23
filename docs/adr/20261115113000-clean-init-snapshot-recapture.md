@@ -92,3 +92,21 @@ queued 7 recaptures on bhs-2 and all 7 were dropped; every wake cold-booted
   prime.
 - The release refresher is unchanged: it still skips apps that are not
   `active`.
+
+## Amendment 2026-12-22: the capture releases the app lock
+
+A refresh booted without the app lock but took it back for its capture, and
+the capture includes the upload to shared storage. A wake takes the same lock,
+so a request that arrived during a recapture waited for the upload. On
+2026-12-21 a capture on bhs-3 used its whole 65 s budget and the request got
+`202 wake_in_progress` after 30 s. A failed recapture is retried, so the stall
+repeated.
+
+- The capture of a refresh instance (a clean recapture or a release refresh)
+  now runs without the app lock. A wake during it cold-boots a second
+  instance. Invariant 1 holds: a refresh never takes a serving slot. Its
+  memory stays reserved until the capture ends (invariant 2).
+- After the capture the lock is taken again and the instance must still be
+  `snapshotting`. If a deletion or the watchdog retired it, the capture is not
+  published.
+- Deploy primes and ordinary parks still capture under the lock.

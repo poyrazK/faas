@@ -155,6 +155,9 @@ type Client struct {
 	// purgeHistory makes secret deletes purge retained versions
 	// (WithPurgeHistory).
 	purgeHistory bool
+	// contextRun is sent as X-Gregale-Context-Run on agent context reads
+	// (ADR-20261218233807 §2).
+	contextRun string
 	// kindChangeNotice, when set, retries a kind conflict (see
 	// WithKindChangeNotice in client_env_kind.go).
 	kindChangeNotice KindChangeNotice
@@ -183,6 +186,14 @@ func (c *Client) WithoutConfigGuard() *Client {
 func (c *Client) WithPurgeHistory() *Client {
 	cp := *c
 	cp.purgeHistory = true
+	return &cp
+}
+
+// WithContextRun returns a client whose agent context reads record read
+// events under the context run key (ADR-20261218233807 §2).
+func (c *Client) WithContextRun(key string) *Client {
+	cp := *c
+	cp.contextRun = key
 	return &cp
 }
 
@@ -667,6 +678,9 @@ func (c *Client) doBytesWithHeader(ctx context.Context, method, path string, bod
 	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	if c.contextRun != "" {
+		req.Header.Set(AgentContextRunHeader, c.contextRun)
 	}
 	if method != http.MethodGet && method != http.MethodHead && req.Header.Get("Idempotency-Key") == "" {
 		req.Header.Set("Idempotency-Key", newUUIDv4())

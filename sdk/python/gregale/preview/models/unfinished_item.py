@@ -32,6 +32,12 @@ class UnfinishedItem:
     """The step that continues an unfinished item."""
     operation_id: str | Unset = UNSET
     """First Git preview operation to continue."""
+    id: str | Unset = UNSET
+    """The agent approval request, release schedule or environment promotion the item names."""
+    project: str | Unset = UNSET
+    """Project slug of an environment promotion."""
+    environment: str | Unset = UNSET
+    """Target environment of an environment promotion."""
     deployment_id: str | Unset = UNSET
     app: str | Unset = UNSET
     """Slug of the app the flow deploys."""
@@ -50,6 +56,12 @@ class UnfinishedItem:
 
         operation_id = self.operation_id
 
+        id = self.id
+
+        project = self.project
+
+        environment = self.environment
+
         deployment_id = self.deployment_id
 
         app = self.app
@@ -67,6 +79,12 @@ class UnfinishedItem:
         )
         if operation_id is not UNSET:
             field_dict["operation_id"] = operation_id
+        if id is not UNSET:
+            field_dict["id"] = id
+        if project is not UNSET:
+            field_dict["project"] = project
+        if environment is not UNSET:
+            field_dict["environment"] = environment
         if deployment_id is not UNSET:
             field_dict["deployment_id"] = deployment_id
         if app is not UNSET:
@@ -91,6 +109,12 @@ class UnfinishedItem:
 
         operation_id = d.pop("operation_id", UNSET)
 
+        id = d.pop("id", UNSET)
+
+        project = d.pop("project", UNSET)
+
+        environment = d.pop("environment", UNSET)
+
         deployment_id = d.pop("deployment_id", UNSET)
 
         app = d.pop("app", UNSET)
@@ -102,6 +126,9 @@ class UnfinishedItem:
             summary=summary,
             next_=next_,
             operation_id=operation_id,
+            id=id,
+            project=project,
+            environment=environment,
             deployment_id=deployment_id,
             app=app,
         )

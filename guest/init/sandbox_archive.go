@@ -23,6 +23,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/workspacearchive"
+	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
 // An image can declare the name of one top-level workspace directory for
@@ -69,6 +70,11 @@ func refuseWorkspaceSymlinks(root *os.Root, name, operation string) error {
 	return nil
 }
 
+// archiveGzipLevel trades a slightly larger archive for speed: on CSV text
+// level 3 is about twice as fast as the default in a guest and 6% larger
+// (ADR-20261218142233, as built slice 2).
+const archiveGzipLevel = 3
+
 // archiveCreate streams rel as a tar.gz of at most req.MaxBytes.
 func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 	root, rel, err := s.openArea(req)
@@ -83,7 +89,10 @@ func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxpro
 	}
 	sum := sha256.New()
 	out := &cappedWriter{w: io.MultiWriter(call.Data(), sum), max: req.MaxBytes}
-	gz := gzip.NewWriter(out)
+	gz, err := gzip.NewWriterLevel(out, archiveGzipLevel)
+	if err != nil {
+		return nil, err
+	}
 	tw := tar.NewWriter(gz)
 	entries := 0
 	var unpackedBytes int64
@@ -103,6 +112,11 @@ func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxpro
 				return fs.SkipDir
 			}
 			return nil
+		}
+		if entry.IsDir() && req.Area == "" && wsync.IsSyncState(name) {
+			// A workspace sync's staging directory or chunk store: transient
+			// state, not workspace content (ADR-20261218140941).
+			return fs.SkipDir
 		}
 		size, archived, err := s.archiveEntry(root, tw, rel, name, entry)
 		if archived {

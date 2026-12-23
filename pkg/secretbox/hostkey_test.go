@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 // TestLoadHostKeyMissing verifies ErrHostKeyNotFound surfaces for vmmd's
@@ -448,6 +448,6 @@ func TestPromotePreviousToCurrent(t *testing.T) {
 // path of GenerateAndSaveHostKey (otherwise every test would have
 // to seed-then-read the file twice). Mirrors the operator-laptop
 // `age-keygen -o host.age` flow at the protocol level.
-func GenerateX25519ForTest() (*age.X25519Identity, error) {
-	return age.GenerateX25519Identity()
+func GenerateX25519ForTest() (*agekey.Identity, error) {
+	return agekey.GenerateClassicIdentity()
 }

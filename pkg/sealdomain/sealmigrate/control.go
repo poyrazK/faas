@@ -5,8 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -33,7 +32,7 @@ type ControlLister interface {
 // cannot mint the internal tokens the rest of the fleet verifies, and
 // fleet-seal verify, which node join runs, then needs the control identity
 // too.
-func MigrateControl(ctx context.Context, store ControlStore, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func MigrateControl(ctx context.Context, store ControlStore, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil || len(legacy) == 0 {
 		return MigrationReport{}, errors.New("sealmigrate: control migration needs the store, the domain identity and the legacy identities")
 	}
@@ -53,7 +52,7 @@ func MigrateControl(ctx context.Context, store ControlStore, domain *age.X25519I
 // open the cluster signing key (ADR 20261022111812, the contract step's
 // precondition): schedd may drop the fleet and host identities only once
 // Pending is zero.
-func CheckControl(ctx context.Context, store ControlLister, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func CheckControl(ctx context.Context, store ControlLister, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil {
 		return MigrationReport{}, errors.New("sealmigrate: control check needs the store and the domain identity")
 	}
@@ -62,7 +61,7 @@ func CheckControl(ctx context.Context, store ControlLister, domain *age.X25519Id
 
 // walkControl visits the cluster signing key. With reseal nil it only
 // counts.
-func walkControl(ctx context.Context, store ControlLister, domain *age.X25519Identity, legacy []*age.X25519Identity, reseal func(ctx context.Context, key state.ClusterSigningKey, sealed []byte) (bool, error)) (MigrationReport, error) {
+func walkControl(ctx context.Context, store ControlLister, domain *agekey.Identity, legacy []*agekey.Identity, reseal func(ctx context.Context, key state.ClusterSigningKey, sealed []byte) (bool, error)) (MigrationReport, error) {
 	report := MigrationReport{Domain: sealdomain.Control, Target: domain.Recipient().String()}
 	key, err := store.LoadClusterSigningKey(ctx)
 	if errors.Is(err, state.ErrNotFound) {

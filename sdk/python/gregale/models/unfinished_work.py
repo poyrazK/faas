@@ -17,7 +17,7 @@ T = TypeVar("T", bound="UnfinishedWork")
 
 @_attrs_define
 class UnfinishedWork:
-    """Deploy flows left in progress."""
+    """Deploy flows left in progress, and the approvals, schedules and promotions they wait on."""
 
     items: list[UnfinishedItem]
     truncated: bool | Unset = UNSET

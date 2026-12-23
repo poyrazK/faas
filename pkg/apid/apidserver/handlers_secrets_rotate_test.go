@@ -28,8 +28,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -47,17 +46,17 @@ import (
 // alongside the identity so the path can stamp value_hash.
 // Returns a teardown that restores both package-level accessors.
 // Callers must defer the returned func.
-func withTestIdentities(t *testing.T) (*age.X25519Identity, func()) {
+func withTestIdentities(t *testing.T) (*agekey.Identity, func()) {
 	t.Helper()
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("age.GenerateX25519Identity: %v", err)
 	}
 	prevRecipient := setSecretRecipient
 	prevIdentities := mfaIdentities
 	prevHMAC := hostHMACKey
-	setSecretRecipient = func() *age.X25519Recipient { return ident.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{ident} }
+	setSecretRecipient = func() *agekey.Recipient { return ident.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{ident} }
 	hmacKey := make([]byte, 32)
 	if _, err := rand.Read(hmacKey); err != nil {
 		t.Fatalf("rand.Read for host HMAC key: %v", err)
@@ -115,7 +114,7 @@ func TestSecrets_Rotate_ExistingValueEmitsRotatedAudit(t *testing.T) {
 	}
 	// Kid must be the canonical age-1... recipient string of
 	// the identity installed by withTestIdentities.
-	want, _ := secretbox.IdentityFingerprint([]*age.X25519Identity{installedIdent(t)})
+	want, _ := secretbox.IdentityFingerprint([]*agekey.Identity{installedIdent(t)})
 	if resp.Kid != want {
 		t.Errorf("kid = %q, want %q", resp.Kid, want)
 	}
@@ -166,7 +165,7 @@ func TestSecrets_Rotate_StampsKidOnRow(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("rows = %d, want 1", len(rows))
 	}
-	want, _ := secretbox.IdentityFingerprint([]*age.X25519Identity{installedIdent(t)})
+	want, _ := secretbox.IdentityFingerprint([]*agekey.Identity{installedIdent(t)})
 	if rows[0].Kid != want {
 		t.Errorf("row kid = %q, want %q", rows[0].Kid, want)
 	}
@@ -282,7 +281,7 @@ func TestSecrets_Rotate_RecipientMissing_503(t *testing.T) {
 	// identities check passes), but the seal path bails. This
 	// mirrors TestSecrets_RecipientMissing_503.
 	prev := setSecretRecipient
-	setSecretRecipient = func() *age.X25519Recipient { return nil }
+	setSecretRecipient = func() *agekey.Recipient { return nil }
 	defer func() { setSecretRecipient = prev }()
 
 	e := setup(t, api.PlanHobby)
@@ -304,15 +303,15 @@ func TestSecrets_Rotate_RecipientMissing_503(t *testing.T) {
 func TestSecrets_Rotate_NeedsNoPrivateIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
-		identities func() []*age.X25519Identity
+		identities func() []*agekey.Identity
 	}{
-		{"accessor returns no identities", func() []*age.X25519Identity { return nil }},
+		{"accessor returns no identities", func() []*agekey.Identity { return nil }},
 		{"accessor not wired", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := setup(t, api.PlanHobby)
 			app := createApp(t, e, "rot-no-id")
-			ident, err := age.GenerateX25519Identity()
+			ident, err := agekey.GenerateClassicIdentity()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -320,7 +319,7 @@ func TestSecrets_Rotate_NeedsNoPrivateIdentity(t *testing.T) {
 			defer teardown()
 			prevRcp := setSecretRecipient
 			prevIdents := mfaIdentities
-			setSecretRecipient = func() *age.X25519Recipient { return ident.Recipient() }
+			setSecretRecipient = func() *agekey.Recipient { return ident.Recipient() }
 			mfaIdentities = tc.identities
 			defer func() {
 				setSecretRecipient = prevRcp
@@ -359,7 +358,7 @@ func TestSecrets_Rotate_RoundTripsThroughOpenMulti(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("rows: %v / %d", err, len(rows))
 	}
-	env, err := secretbox.OpenMulti([]*age.X25519Identity{ident}, rows[0].Ciphertext)
+	env, err := secretbox.OpenMulti([]*agekey.Identity{ident}, rows[0].Ciphertext)
 	if err != nil {
 		t.Fatalf("OpenMulti: %v", err)
 	}
@@ -419,7 +418,7 @@ func TestSecrets_Rotate_RejectionDoesNotMutateStore(t *testing.T) {
 // Identity lookup relies on mfaIdentities() being the SAME closure
 // installed by withTestIdentities — a fresh `age.GenerateX25519Identity`
 // in the test would have a different recipient and a different kid.
-func installedIdent(t *testing.T) *age.X25519Identity {
+func installedIdent(t *testing.T) *agekey.Identity {
 	t.Helper()
 	if mfaIdentities == nil {
 		t.Fatalf("mfaIdentities not wired — call withTestIdentities first")

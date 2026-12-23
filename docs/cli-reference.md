@@ -26,6 +26,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`status`](#status) | Show what this checkout targets, or Gregale&#39;s platform status |
 | [`open`](#open) | Open an app&#39;s URL in your browser |
 | [`rollback`](#rollback) | Restore a previous deployment, or check an exact historical rollback |
+| [`run`](#run) | Run code, or one command from an image, in a disposable sandbox |
 | [`add`](#add) | Provision and bind managed resources to an app |
 | [`link`](#link) | Link this checkout to a Gregale project |
 | [`unlink`](#unlink) | Remove the linked project from this checkout |
@@ -1082,6 +1083,71 @@ List rollbacks that restored or are restoring the database
 | Flag | Meaning | |
 |---|---|---|
 | `--json` | machine-readable output |  |
+
+
+## run
+
+Run code, or one command from an image, in a disposable sandbox
+
+`gregale run [--customer-ref <REF>] [--image <REF>] [--interactive] [--tty] [--entrypoint <CMD|FILE>] [--env <KEY[=VALUE]>] [--env-file <FILE>] [--user <USER>] [--workdir <DIR>] [--registry-username <USER>] [--registry-password-stdin] [--docker-config <PATH>] [--ram <MB>] [--timeout <D>] [--pull <P>] [--detach] [--workflow-id <ID>] [--step-label <LABEL>] [--idempotency-key <KEY>] [--execution-class <CLASS>] [--environment <UUID>] [--profile <P>] [--runtime <R>] [--source <CODE>] [--file <PATH>] [--input <J|@file|->] [--timeout-ms <N>] [--memory-mb <N>] [--cpu-millicores <N>] [--ephemeral-disk-mb <N>] [--max-output-bytes <N>] [--input-file <PATH=LOCAL_FILE>] [--artifact-storage <MODE>] [--max-artifact-bytes <BYTES>] [--input-schema <PATH>] [--result-schema <PATH>] [--output-file <PATH>] [--output-dir <DIR>] [--wait] [--follow] [--poll-interval <D>] [--wait-timeout <D>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--customer-ref <REF>` | customer attribution; bindings determine narrow caller identity |  |
+| `--image <REF>` | run one command from this OCI image in a fresh microVM; arguments after the flags replace the image CMD; the image can also be the first positional argument |  |
+| `--interactive` | with --image, attach stdin and relay the session until the command exits (-i) |  |
+| `--tty` | with --image --interactive, give the command a terminal (-t; -it for both) |  |
+| `--entrypoint <CMD|FILE>` | with --image, override the image ENTRYPOINT; with --dir, the bundle file to execute |  |
+| `--env <KEY[=VALUE]>` | with --image, KEY=VALUE environment variable, or KEY to pass the local value (repeatable; -e) |  |
+| `--env-file <FILE>` | with --image, read KEY=VALUE lines from a file, docker env-file format (repeatable) |  |
+| `--user <USER>` | with --image, run as name\|uid[:group\|gid] instead of the image USER (-u) |  |
+| `--workdir <DIR>` | with --image, absolute working directory instead of the image WORKDIR (-w) |  |
+| `--registry-username <USER>` | with --image, username for a private registry; the password comes from --registry-password-stdin, $GREGALE_REGISTRY_PASSWORD or a prompt |  |
+| `--registry-password-stdin` | with --registry-username, read the registry password or token from stdin |  |
+| `--docker-config <PATH>` | with --image, use the credentials `docker login` stored for the image&#39;s registry, from this config.json or its directory, including credential helpers |  |
+| `--ram <MB>` | with --image, memory in MB (default: Job default) |  |
+| `--timeout <D>` | with --image, task deadline (default: the plan&#39;s Job ceiling) |  |
+| `--pull <P>` | with --image, re-pull a cached tag (always) or reuse it (missing) | one of `missing` · `always` |
+| `--detach` | with --image, queue the run and print its id without waiting (-d); otherwise output streams live |  |
+| `--workflow-id <ID>` | caller-generated workflow grouping id |  |
+| `--step-label <LABEL>` | short label for this step within --workflow-id |  |
+| `--idempotency-key <KEY>` | with source Runs, stable key for retrying the same submission |  |
+| `--execution-class <CLASS>` | standard or extended (up to five minutes) | one of `standard` · `extended` |
+| `--environment <UUID>` | immutable ready dependency environment ID |  |
+| `--profile <P>` | preinstalled dependencies (data requires python313) | one of `standard` · `python-data-v1` |
+| `--runtime <R>` | runtime (node22\|node24\|python312\|python313) | one of `node22` · `node24` · `python312` · `python313` |
+| `--source <CODE>` | inline source code |  |
+| `--file <PATH>` | source file (regular file only) |  |
+| `--input <J|@file|->` | JSON input (inline \| @file \| -) |  |
+| `--timeout-ms <N>` | execution timeout |  |
+| `--memory-mb <N>` | memory limit |  |
+| `--cpu-millicores <N>` | CPU limit |  |
+| `--ephemeral-disk-mb <N>` | ephemeral scratch size |  |
+| `--max-output-bytes <N>` | combined output cap |  |
+| `--input-file <PATH=LOCAL_FILE>` | data file below context.input_dir (repeatable) |  |
+| `--artifact-storage <MODE>` | inline or stored output files |  |
+| `--max-artifact-bytes <BYTES>` | stored output byte budget |  |
+| `--input-schema <PATH>` | input JSON Schema file |  |
+| `--result-schema <PATH>` | result JSON Schema file |  |
+| `--output-file <PATH>` | output file below context.output_dir to export (repeatable) |  |
+| `--output-dir <DIR>` | save artifacts locally; implies --wait |  |
+| `--wait` | wait for terminal result |  |
+| `--follow` | stream live output while waiting (also --watch) |  |
+| `--poll-interval <D>` | status polling interval with --wait |  |
+| `--wait-timeout <D>` | maximum client wait duration |  |
+
+Examples:
+
+```sh
+gregale run --runtime python313 --source 'def main(input, context): return 42'
+gregale run --runtime node22 --file ./script.js
+gregale run --image alpine echo hello
+gregale run --image python:3.12-slim -e MODE=batch python -c 'print(42)'
+gregale run -it --image alpine sh
+gregale run -u nobody -w /data --env-file .env alpine env
+printf '%s' "$TOKEN" | gregale run --registry-username ci --registry-password-stdin ghcr.io/acme/tool:1.4 --version
+gregale run --docker-config ~/.docker ghcr.io/acme/tool:1.4 --version
+```
 
 
 ## add
@@ -4955,37 +5021,162 @@ Show policy convergence and fresh gateway traffic wiring
 
 Run code in disposable sandboxes and inspect past runs
 
-`gregale sandbox [<subcommand>]`
+`gregale sandbox [<subcommand>] <id>`
 
-### sandbox sdk
+### sandbox workflow
 
-List or download the sandbox SDK packages (E2B clients, adapters)
+Show workflow status or manage an agent-owned Runs plan
 
-#### sandbox sdk list
+`gregale sandbox workflow <retry|watch|run> <workflow-id>`
 
-List the package files and the SDK version
+#### sandbox workflow retry
 
-`gregale sandbox sdk list`
+Create an explicit rerun of failed branches
 
-#### sandbox sdk download
-
-Download package files, checking each checksum
-
-`gregale sandbox sdk download [--dir <DIR>] [--kind <npm|python>] [NAME]...`
+`gregale sandbox workflow retry [--repeat-steps <LABELS>] <pipeline-id> <new-workflow-id> <original-manifest.json>`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--dir <DIR>` | write the files into this directory |  |
-| `--kind <npm|python>` | only the npm or the python files |  |
+| `--repeat-steps <LABELS>` | acknowledge every previously started affected step |  |
+
+#### sandbox workflow watch
+
+Watch durable pipeline progress without cancelling work
+
+`gregale sandbox workflow watch [--after <CURSOR>] <pipeline-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--after <CURSOR>` | resume after this durable event sequence (default 0) |  |
+
+#### sandbox workflow run
+
+Run, resume, or preview a disposable Runs plan
+
+`gregale sandbox workflow run --manifest <PLAN.json> [--managed] [--dry-run] [--poll-interval <D>] [--wait-timeout <D>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--manifest <PLAN.json>` | JSON workflow plan file | required |
+| `--managed` | continue a bounded Run DAG on the control plane after this client exits |  |
+| `--dry-run` | validate and preview without creating Runs |  |
+| `--poll-interval <D>` | status polling interval |  |
+| `--wait-timeout <D>` | maximum client wait duration |  |
 
 Examples:
 
 ```sh
-gregale sandbox sdk download --kind npm --dir ./vendor
-gregale sandbox sdk download gregale_sandbox_e2b-0.1.0b1-py3-none-any.whl
+gregale sandbox workflow run --manifest incident.json --json
 ```
 
-No NAME downloads every file. Install an adapter together with the E2B client of the same version, in one npm or pip command.
+### sandbox run
+
+Run code, or one command from an image, in a disposable sandbox
+
+`gregale sandbox run [--customer-ref <REF>] [--image <REF>] [--interactive] [--tty] [--entrypoint <CMD|FILE>] [--env <KEY[=VALUE]>] [--env-file <FILE>] [--user <USER>] [--workdir <DIR>] [--registry-username <USER>] [--registry-password-stdin] [--docker-config <PATH>] [--ram <MB>] [--timeout <D>] [--pull <P>] [--detach] [--workflow-id <ID>] [--step-label <LABEL>] [--idempotency-key <KEY>] [--execution-class <CLASS>] [--environment <UUID>] [--profile <P>] [--runtime <R>] [--source <CODE>] [--file <PATH>] [--input <J|@file|->] [--timeout-ms <N>] [--memory-mb <N>] [--cpu-millicores <N>] [--ephemeral-disk-mb <N>] [--max-output-bytes <N>] [--input-file <PATH=LOCAL_FILE>] [--artifact-storage <MODE>] [--max-artifact-bytes <BYTES>] [--input-schema <PATH>] [--result-schema <PATH>] [--output-file <PATH>] [--output-dir <DIR>] [--wait] [--follow] [--poll-interval <D>] [--wait-timeout <D>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--customer-ref <REF>` | customer attribution; bindings determine narrow caller identity |  |
+| `--image <REF>` | run one command from this OCI image in a fresh microVM; arguments after the flags replace the image CMD; the image can also be the first positional argument |  |
+| `--interactive` | with --image, attach stdin and relay the session until the command exits (-i) |  |
+| `--tty` | with --image --interactive, give the command a terminal (-t; -it for both) |  |
+| `--entrypoint <CMD|FILE>` | with --image, override the image ENTRYPOINT; with --dir, the bundle file to execute |  |
+| `--env <KEY[=VALUE]>` | with --image, KEY=VALUE environment variable, or KEY to pass the local value (repeatable; -e) |  |
+| `--env-file <FILE>` | with --image, read KEY=VALUE lines from a file, docker env-file format (repeatable) |  |
+| `--user <USER>` | with --image, run as name\|uid[:group\|gid] instead of the image USER (-u) |  |
+| `--workdir <DIR>` | with --image, absolute working directory instead of the image WORKDIR (-w) |  |
+| `--registry-username <USER>` | with --image, username for a private registry; the password comes from --registry-password-stdin, $GREGALE_REGISTRY_PASSWORD or a prompt |  |
+| `--registry-password-stdin` | with --registry-username, read the registry password or token from stdin |  |
+| `--docker-config <PATH>` | with --image, use the credentials `docker login` stored for the image&#39;s registry, from this config.json or its directory, including credential helpers |  |
+| `--ram <MB>` | with --image, memory in MB (default: Job default) |  |
+| `--timeout <D>` | with --image, task deadline (default: the plan&#39;s Job ceiling) |  |
+| `--pull <P>` | with --image, re-pull a cached tag (always) or reuse it (missing) | one of `missing` · `always` |
+| `--detach` | with --image, queue the run and print its id without waiting (-d); otherwise output streams live |  |
+| `--workflow-id <ID>` | caller-generated workflow grouping id |  |
+| `--step-label <LABEL>` | short label for this step within --workflow-id |  |
+| `--idempotency-key <KEY>` | with source Runs, stable key for retrying the same submission |  |
+| `--execution-class <CLASS>` | standard or extended (up to five minutes) | one of `standard` · `extended` |
+| `--environment <UUID>` | immutable ready dependency environment ID |  |
+| `--profile <P>` | preinstalled dependencies (data requires python313) | one of `standard` · `python-data-v1` |
+| `--runtime <R>` | runtime (node22\|node24\|python312\|python313) | one of `node22` · `node24` · `python312` · `python313` |
+| `--source <CODE>` | inline source code |  |
+| `--file <PATH>` | source file (regular file only) |  |
+| `--input <J|@file|->` | JSON input (inline \| @file \| -) |  |
+| `--timeout-ms <N>` | execution timeout |  |
+| `--memory-mb <N>` | memory limit |  |
+| `--cpu-millicores <N>` | CPU limit |  |
+| `--ephemeral-disk-mb <N>` | ephemeral scratch size |  |
+| `--max-output-bytes <N>` | combined output cap |  |
+| `--input-file <PATH=LOCAL_FILE>` | data file below context.input_dir (repeatable) |  |
+| `--artifact-storage <MODE>` | inline or stored output files |  |
+| `--max-artifact-bytes <BYTES>` | stored output byte budget |  |
+| `--input-schema <PATH>` | input JSON Schema file |  |
+| `--result-schema <PATH>` | result JSON Schema file |  |
+| `--output-file <PATH>` | output file below context.output_dir to export (repeatable) |  |
+| `--output-dir <DIR>` | save artifacts locally; implies --wait |  |
+| `--wait` | wait for terminal result |  |
+| `--follow` | stream live output while waiting (also --watch) |  |
+| `--poll-interval <D>` | status polling interval with --wait |  |
+| `--wait-timeout <D>` | maximum client wait duration |  |
+
+Examples:
+
+```sh
+gregale sandbox run --runtime python313 --source 'def main(input, context): return 42'
+gregale sandbox run --runtime node22 --file ./script.js
+gregale sandbox run --image alpine echo hello
+gregale sandbox run --image python:3.12-slim -e MODE=batch python -c 'print(42)'
+gregale sandbox run -it --image alpine sh
+gregale sandbox run -u nobody -w /data --env-file .env alpine env
+printf '%s' "$TOKEN" | gregale sandbox run --registry-username ci --registry-password-stdin ghcr.io/acme/tool:1.4 --version
+gregale sandbox run --docker-config ~/.docker ghcr.io/acme/tool:1.4 --version
+```
+
+### sandbox list
+
+List runs
+
+`gregale sandbox list [--limit <N>] [--offset <N>] [--status <STATUS>] [--workflow-id <ID>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | maximum number of runs (1..200) |  |
+| `--offset <N>` | number of matching runs to skip |  |
+| `--status <STATUS>` | filter by lifecycle status | one of `queued` · `restoring` · `running` · `succeeded` · `failed` · `timed_out` · `out_of_memory` · `cancelled` |
+| `--workflow-id <ID>` | filter by caller-generated workflow id |  |
+
+### sandbox capabilities
+
+Show which runtimes isolated runs can use on your plan
+
+### sandbox artifacts
+
+Save output artifacts from a successful run
+
+`gregale sandbox artifacts [--output-dir <DIR>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--output-dir <DIR>` | local destination (required) |  |
+
+### sandbox get
+
+Show one run
+
+`gregale sandbox get <id>`
+
+### sandbox status
+
+Show one run (alias for get)
+
+`gregale sandbox status <id>`
+
+### sandbox cancel
+
+Cancel one run
+
+`gregale sandbox cancel <id>`
 
 
 ## invocation

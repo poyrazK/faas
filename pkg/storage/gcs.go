@@ -151,7 +151,11 @@ func (g *GCSStorageBackend) Get(ctx context.Context, key string) (io.ReadCloser,
 	if err != nil {
 		return nil, fmt.Errorf("storage: gcs get %q: %w", key, normalizeGCSError(err))
 	}
-	return decodeRemoteArtifact("gcs", key, artifact.body, artifact.metadata)
+	body, err := decodeRemoteArtifact("gcs", key, &storeBody{artifact.body}, artifact.metadata)
+	if err != nil {
+		return nil, &backendError{err}
+	}
+	return body, nil
 }
 
 func (g *GCSStorageBackend) GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
@@ -165,7 +169,7 @@ func (g *GCSStorageBackend) GetRange(ctx context.Context, key string, offset, le
 	object := store.client.Bucket(g.bucket).Object(key)
 	attrs, err := object.Attrs(ctx)
 	if err != nil {
-		return nil, normalizeGCSError(err)
+		return nil, storeFailure(normalizeGCSError(err))
 	}
 	if encoding := attrs.Metadata[remoteEncodingMetadata]; encoding != "" && encoding != snapshotCompressionNone {
 		return nil, ErrRangeUnsupported
@@ -175,9 +179,9 @@ func (g *GCSStorageBackend) GetRange(ctx context.Context, key string, offset, le
 	}
 	reader, err := object.Generation(attrs.Generation).NewRangeReader(ctx, offset, length)
 	if err != nil {
-		return nil, normalizeGCSError(err)
+		return nil, storeFailure(normalizeGCSError(err))
 	}
-	return reader, nil
+	return &storeBody{reader}, nil
 }
 
 func (g *GCSStorageBackend) Delete(ctx context.Context, key string) error {
@@ -235,23 +239,23 @@ func (s *googleGCSArtifactStore) Put(ctx context.Context, bucket, key string, bo
 	w.ContentType = gcsContentType
 	w.Metadata = metadata
 	w.ChunkRetryDeadline = 2 * time.Minute
-	if _, err := copyContext(ctx, w, body); err != nil {
+	if _, err := copyContext(ctx, storeWriter{w}, body); err != nil {
 		cancel()
 		_ = w.Close()
 		return err
 	}
-	return w.Close()
+	return storeFailure(w.Close())
 }
 
 func (s *googleGCSArtifactStore) Get(ctx context.Context, bucket, key string) (gcsArtifact, error) {
 	object := s.client.Bucket(bucket).Object(key)
 	attrs, err := object.Attrs(ctx)
 	if err != nil {
-		return gcsArtifact{}, err
+		return gcsArtifact{}, storeFailure(err)
 	}
 	reader, err := object.Generation(attrs.Generation).NewReader(ctx)
 	if err != nil {
-		return gcsArtifact{}, err
+		return gcsArtifact{}, storeFailure(err)
 	}
 	metadata := make(map[string]string, len(attrs.Metadata))
 	for name, value := range attrs.Metadata {

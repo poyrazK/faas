@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"math"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -94,13 +94,13 @@ func readSecretEncryptionKeyUsage(ctx context.Context, db sqlc.DBTX, kid string)
 	return SecretEncryptionKeyUsage{row.LiveSecrets, row.StagedBundles, row.DeploymentSnapshots, row.ReleaseCaptures}, mapErr(err)
 }
 func (s *PgStore) SecretEncryptionKeyUsage(ctx context.Context, kid string) (SecretEncryptionKeyUsage, error) {
-	if _, err := age.ParseX25519Recipient(kid); err != nil {
+	if _, err := agekey.ParseRecipient(kid); err != nil {
 		return SecretEncryptionKeyUsage{}, ErrInvalidArgument
 	}
 	return readSecretEncryptionKeyUsage(ctx, s.pool, kid)
 }
 func (s *PgStore) RetireSecretEncryptionKey(ctx context.Context, kid string) error {
-	if _, err := age.ParseX25519Recipient(kid); err != nil {
+	if _, err := agekey.ParseRecipient(kid); err != nil {
 		return ErrInvalidArgument
 	}
 	tx, err := s.pool.Begin(ctx)

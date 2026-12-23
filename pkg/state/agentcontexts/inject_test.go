@@ -1,0 +1,118 @@
+package agentcontexts_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/agentcontext"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
+)
+
+func TestPinnedForInjection(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "base", map[string]string{
+		"instructions/style.md": "Short sentences.\n", "knowledge/go.md": "not pinned\n"}), "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "frontend", map[string]string{
+		"context.yaml":       "requires: [base@live]\npinned: [instructions/**, rules.md]\n",
+		"instructions/ui.md": "Use Dialog.\n", "rules.md": "No modals on mobile.\n", "knowledge/nav.md": "drawer\n"}), "", false); err != nil {
+		t.Fatal(err)
+	}
+	res, files, err := s.Pinned(ctx, acct, "frontend", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, f := range files {
+		paths = append(paths, f.Package+"/"+f.Path)
+	}
+	want := 0
+	for _, f := range res.Files {
+		if f.Pinned {
+			want++
+		}
+	}
+	if len(files) != want || want != 3 || res.ID == "" {
+		t.Fatalf("pinned %v of resolution %+v", paths, res.Files)
+	}
+	text := agentcontext.RenderPinned(files)
+	if !strings.Contains(text, "<!-- context: base@1/instructions/style.md -->") || strings.Contains(text, "not pinned") {
+		t.Fatalf("render = %q", text)
+	}
+	if _, _, err := s.Pinned(ctx, acct, "ghost", 0); !errors.Is(err, agentcontexts.ErrNotFound) {
+		t.Fatalf("unknown package err = %v", err)
+	}
+	big := strings.Repeat("x", api.AgentContextInjectMaxBytes/2+1)
+	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "huge", map[string]string{
+		"instructions/a.md": big, "instructions/b.md": big + "y"}), "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Pinned(ctx, acct, "huge", 0); !errors.Is(err, agentcontexts.ErrPinnedTooLarge) {
+		t.Fatalf("oversized pinned text err = %v", err)
+	}
+}
+
+func TestContextBindings(t *testing.T) {
+	s, pool := open(t)
+	ctx := context.Background()
+	const (
+		app      = "aaaaaaaa-0000-0000-0000-000000000001"
+		aiInt    = "bbbbbbbb-0000-0000-0000-000000000001"
+		plainInt = "bbbbbbbb-0000-0000-0000-000000000002"
+	)
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO apps (id, account_id, slug) VALUES ($1, $2, 'web')`, []any{app, acct}},
+		{`INSERT INTO outbound_integrations (id, account_id, name, ai_provider) VALUES ($1, $2, 'openai', 'openai'), ($3, $2, 'stripe', NULL)`, []any{aiInt, acct, plainInt}},
+		{`INSERT INTO outbound_app_bindings (account_id, app_id, integration_id) VALUES ($1, $2, $3), ($1, $2, $4)`, []any{acct, app, aiInt, plainInt}},
+	} {
+		if _, err := pool.Exec(ctx, q.sql, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "frontend", map[string]string{"instructions/ui.md": "Use Dialog.\n"}), "", false); err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.SetBinding(ctx, acct, app, aiInt, "frontend", 0)
+	if err != nil || b.Context != "frontend@live" || b.Inject != api.AgentContextInjectPinned || b.PinnedTokens == 0 {
+		t.Fatalf("SetBinding = %+v, %v", b, err)
+	}
+	if b, err = s.SetBinding(ctx, acct, app, aiInt, "frontend", 1); err != nil || b.Context != "frontend@1" {
+		t.Fatalf("rebind = %+v, %v", b, err)
+	}
+	for _, tc := range []struct {
+		name, integration, pkg string
+		acct                   string
+	}{
+		{"not an AI integration", plainInt, "frontend", acct},
+		{"unknown package", aiInt, "ghost", acct},
+		{"another account", aiInt, "frontend", other},
+	} {
+		if _, err := s.SetBinding(ctx, tc.acct, app, tc.integration, tc.pkg, 0); !errors.Is(err, agentcontexts.ErrNotFound) {
+			t.Errorf("%s: err = %v; want ErrNotFound", tc.name, err)
+		}
+	}
+	list, err := s.ListBindings(ctx, acct)
+	if err != nil || len(list) != 1 || list[0].App != "web" || list[0].IntegrationName != "openai" || list[0].Context != "frontend@1" {
+		t.Fatalf("ListBindings = %+v, %v", list, err)
+	}
+	if err := s.Delete(ctx, acct, "frontend"); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := s.ListBindings(ctx, acct); len(list) != 0 {
+		t.Fatalf("deleting the package left bindings: %+v", list)
+	}
+	if err := s.DeleteBinding(ctx, acct, app, aiInt); !errors.Is(err, agentcontexts.ErrNotFound) {
+		t.Fatalf("DeleteBinding of none = %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM outbound_app_bindings`); err != nil {
+		t.Fatal(err)
+	}
+}

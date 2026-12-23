@@ -1070,7 +1070,7 @@ func TestMemStore_SetDeploymentFailedEx_EmptyFieldsPersistAsEmpty(t *testing.T) 
 	app, _ := m.CreateApp(ctx, App{AccountID: acc.ID, Slug: "expl-empty-mem"})
 	dep, _ := m.CreateDeployment(ctx, Deployment{AppID: app.ID, ImageDigest: "sha256:em"})
 
-	got, err := m.SetDeploymentFailedEx(ctx, dep.ID, api.CodeAppStartupTimeout, "no boot", "", "", "", nil)
+	got, err := m.SetDeploymentFailedEx(ctx, dep.ID, "code_without_catalog_copy", "no boot", "", "", "", nil)
 	if err != nil {
 		t.Fatalf("SetDeploymentFailedEx: %v", err)
 	}

@@ -1,11 +1,13 @@
 package tenantplans
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 
@@ -109,22 +111,25 @@ func (s *Service) tenantCurrency(ctx context.Context, accountID, tenantID string
 	return latest.Currency, nil
 }
 
-// upgradeAvailable reports whether the tenant may move to a bigger plan.
-func (v selfServe) upgradeAvailable() bool {
-	if !v.canChange || len(v.offered) == 0 {
-		return false
-	}
-	if v.current == nil {
-		return true
-	}
-	return *v.offered[len(v.offered)-1].SelfServeRank > *v.current.SelfServeRank
+// upgradeAvailable reports whether the tenant may move to a bigger plan
+// that includes features.
+func (v selfServe) upgradeAvailable(features []string) bool {
+	return v.canChange && slices.ContainsFunc(v.offered, func(p state.PlatformTenantPlan) bool {
+		return (v.current == nil || *p.SelfServeRank > *v.current.SelfServeRank) && planIncludes(p, features)
+	})
+}
+
+// planIncludes reports whether a plan includes every feature; one without a
+// list includes all.
+func planIncludes(p state.PlatformTenantPlan, features []string) bool {
+	return p.Features == nil || !slices.ContainsFunc(features, func(key string) bool { return !slices.Contains(p.Features, key) })
 }
 
 // UpgradeAvailable reports whether a refusal of the tenant should carry an
 // upgrade link (ADR-20261219084814 §5): API monetization is released for
 // the account, which may sell to tenants, and the tenant can move to a
-// bigger plan. An unknown account or tenant is false.
-func (s *Service) UpgradeAvailable(ctx context.Context, accountID, tenantID string) (bool, error) {
+// bigger plan that includes features. An unknown account or tenant is false.
+func (s *Service) UpgradeAvailable(ctx context.Context, accountID, tenantID string, features []string) (bool, error) {
 	if !s.Host.Released(accountID) {
 		return false, nil
 	}
@@ -146,7 +151,7 @@ func (s *Service) UpgradeAvailable(ctx context.Context, accountID, tenantID stri
 	if err != nil {
 		return false, err
 	}
-	return view.upgradeAvailable(), nil
+	return view.upgradeAvailable(features), nil
 }
 
 func (s *Service) tenant(ctx context.Context, accountID, tenantID string) (state.PlatformTenant, error) {
@@ -157,19 +162,52 @@ func (s *Service) tenant(ctx context.Context, accountID, tenantID string) (state
 	return tenants.GetPlatformTenant(ctx, accountID, tenantID)
 }
 
-func selfPlan(p state.PlatformTenantPlan) api.PlatformTenantSelfPlan {
+// featureNames maps the account's feature keys to their display names.
+func (s *Service) featureNames(ctx context.Context, accountID string) (map[string]string, error) {
+	features, ok := s.Host.Store().(state.PlatformTenantFeatureStore)
+	if !ok {
+		return nil, nil
+	}
+	catalog, err := features.ListPlatformTenantFeatures(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]string, len(catalog))
+	for _, f := range catalog {
+		names[f.Key] = f.Name
+	}
+	return names, nil
+}
+
+// selfPlanFeatures names a plan's features; nil stays nil, which means the
+// plan includes everything.
+func selfPlanFeatures(keys []string, names map[string]string) []api.PlatformTenantSelfPlanFeature {
+	if keys == nil {
+		return nil
+	}
+	out := make([]api.PlatformTenantSelfPlanFeature, 0, len(keys))
+	for _, key := range keys {
+		// A feature added since the names were read shows its key.
+		out = append(out, api.PlatformTenantSelfPlanFeature{Key: key, Name: cmp.Or(names[key], key)})
+	}
+	return out
+}
+
+func selfPlan(p state.PlatformTenantPlan, names map[string]string) api.PlatformTenantSelfPlan {
 	full := planResponse(p)
 	return api.PlatformTenantSelfPlan{ID: p.ID, Name: p.Name, SelfServeRank: p.SelfServeRank, Currency: full.Currency, Unit: full.Unit,
 		PriceMillicentsPerUnit: full.PriceMillicentsPerUnit, IncludedUnitsPerMonth: full.IncludedUnitsPerMonth, Tiers: full.Tiers,
 		TierMode: full.TierMode, BaseFeeMillicentsPerMonth: full.BaseFeeMillicentsPerMonth, MinimumMillicentsPerMonth: full.MinimumMillicentsPerMonth,
 		ProrateMonthlyFees: full.ProrateMonthlyFees, RequestBudget: full.RequestBudget,
-		AICustomerDailyTokenLimit: full.AICustomerDailyTokenLimit, AICustomerDailyCostLimitMillicents: full.AICustomerDailyCostLimitMillicents}
+		AICustomerDailyTokenLimit: full.AICustomerDailyTokenLimit, AICustomerDailyCostLimitMillicents: full.AICustomerDailyCostLimitMillicents,
+		Features: selfPlanFeatures(p.Features, names)}
 }
 
-func (v selfServe) response(planName func(string) string) api.PlatformTenantSelfPlanResponse {
+func (v selfServe) response(names map[string]string) api.PlatformTenantSelfPlanResponse {
+	planName := v.planNamer()
 	out := api.PlatformTenantSelfPlanResponse{CanChange: v.canChange, Offered: []api.PlatformTenantSelfPlan{}}
 	if v.current != nil {
-		current := selfPlan(*v.current)
+		current := selfPlan(*v.current, names)
 		out.Current = &current
 	}
 	if v.pending != nil {
@@ -178,7 +216,7 @@ func (v selfServe) response(planName func(string) string) api.PlatformTenantSelf
 	}
 	if v.canChange {
 		for _, p := range v.offered {
-			out.Offered = append(out.Offered, selfPlan(p))
+			out.Offered = append(out.Offered, selfPlan(p, names))
 		}
 	}
 	return out
@@ -289,13 +327,24 @@ func (s *Service) SelfPlan(w http.ResponseWriter, r *http.Request, acct state.Ac
 	if !ok {
 		return
 	}
+	s.writeSelfPlan(w, r, acct, tenant)
+}
+
+// writeSelfPlan answers a tenant's plan read, from its own token or an
+// upgrade link.
+func (s *Service) writeSelfPlan(w http.ResponseWriter, r *http.Request, acct state.Account, tenant state.PlatformTenant) {
 	view, err := s.loadSelfServe(r.Context(), acct.ID, tenant)
 	if err != nil {
 		api.WriteProblem(w, api.ErrInternal("could not load the tenant's plan"))
 		return
 	}
+	names, err := s.featureNames(r.Context(), acct.ID)
+	if err != nil {
+		api.WriteProblem(w, api.ErrInternal("could not load the plans' features"))
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpkit.WriteJSON(w, http.StatusOK, view.response(view.planNamer()))
+	httpkit.WriteJSON(w, http.StatusOK, view.response(names))
 }
 
 // SelfChangePlan answers POST /v1/platform-tenant-self/plan-changes.

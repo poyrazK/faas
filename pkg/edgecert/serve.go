@@ -13,10 +13,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/edgecert/certpg/sqlc"
@@ -67,7 +67,7 @@ func (s *PgStore) Live(ctx context.Context, ca string) ([]Stored, error) {
 // edge cannot open never hides an older one it can.
 type Served struct {
 	ca         string
-	identities []*age.X25519Identity
+	identities []*agekey.Identity
 	store      LiveStore
 	log        *slog.Logger
 	now        func() time.Time
@@ -92,7 +92,7 @@ type servedCert struct {
 
 // NewServed returns an empty copy of ca's certificates, opened with
 // identities. Load fills it.
-func NewServed(ca string, identities []*age.X25519Identity, store LiveStore, log *slog.Logger) (*Served, error) {
+func NewServed(ca string, identities []*agekey.Identity, store LiveStore, log *slog.Logger) (*Served, error) {
 	if _, err := directoryFor(ca); err != nil {
 		return nil, err
 	}

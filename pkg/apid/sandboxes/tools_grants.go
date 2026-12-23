@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -74,7 +75,7 @@ func (h *Handler) GrantTool(w http.ResponseWriter, r *http.Request, acct state.A
 	}
 	prob := grantRequestProblem(body)
 	if prob == nil {
-		prob = grantTermsProblem(r, body)
+		prob = approvedTermsProblem(r, body.Terms())
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -110,20 +111,20 @@ func (h *Handler) GrantTool(w http.ResponseWriter, r *http.Request, acct state.A
 	httpkit.WriteJSON(w, http.StatusCreated, grantView(out))
 }
 
-// grantTermsProblem refuses a grant whose URL names other terms than its
-// body, or an agent's that names none: the person who approves an agent's
-// grant sees only the URL.
-func grantTermsProblem(r *http.Request, body api.GrantSandboxToolRequest) *api.Problem {
+// approvedTermsProblem refuses a billing request whose URL names other terms
+// than its body, or an agent's that names none: the person who approves an
+// agent's request sees only the URL.
+func approvedTermsProblem(r *http.Request, terms url.Values) *api.Problem {
 	_, key, _ := middleware.AccountFromContext(r)
 	agent := key != nil && middleware.ProjectLimitable(*key)
 	if r.URL.RawQuery == "" && !agent {
 		return nil
 	}
-	if r.URL.Query().Encode() == body.Terms().Encode() {
+	if r.URL.Query().Encode() == terms.Encode() {
 		return nil
 	}
-	return api.ErrValidation("repeat the grant's terms as query parameters, equal to the body, so the person who approves an agent's grant sees them: ?" +
-		body.Terms().Encode())
+	return api.ErrValidation("repeat the request's terms as query parameters, equal to the body, so the person who approves an agent's request sees them: ?" +
+		terms.Encode())
 }
 
 func grantRequestProblem(body api.GrantSandboxToolRequest) *api.Problem {

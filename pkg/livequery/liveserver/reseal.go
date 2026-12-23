@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/livequery/seal"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state/livekeys"
@@ -63,9 +62,9 @@ const resealPage = 100
 // make the move permanent. apid issues each database that has a live key
 // and no login a new one, sealed bound to it. Rows bound to another
 // database, and rows that do not open, are refused and counted.
-func Reseal(ctx context.Context, store ResealStore, identities []*age.X25519Identity, log *slog.Logger) (ResealReport, error) {
+func Reseal(ctx context.Context, store ResealStore, identities []*agekey.Identity, log *slog.Logger) (ResealReport, error) {
 	var report ResealReport
-	recipients := make(map[string]*age.X25519Recipient, len(identities))
+	recipients := make(map[string]*agekey.Recipient, len(identities))
 	for _, id := range identities {
 		recipients[id.Recipient().String()] = id.Recipient()
 	}
@@ -94,10 +93,10 @@ type resealKind struct {
 	check    func(row livekeys.Sealed, plain []byte) error
 	// recipients are the loaded identities' recipients by their string
 	// form: the only ones a key is re-sealed to.
-	recipients map[string]*age.X25519Recipient
+	recipients map[string]*agekey.Recipient
 }
 
-func (k resealKind) run(ctx context.Context, identities []*age.X25519Identity, log *slog.Logger, counts *ResealCounts) error {
+func (k resealKind) run(ctx context.Context, identities []*agekey.Identity, log *slog.Logger, counts *ResealCounts) error {
 	for after := ""; ; {
 		rows, err := k.page(ctx, after, resealPage)
 		if err != nil {
@@ -117,7 +116,7 @@ func (k resealKind) run(ctx context.Context, identities []*age.X25519Identity, l
 
 // one re-seals row. A row it must leave alone is counted and logged by ID,
 // never by content; only a store or sealing failure is an error.
-func (k resealKind) one(ctx context.Context, row livekeys.Sealed, identities []*age.X25519Identity, log *slog.Logger, counts *ResealCounts) error {
+func (k resealKind) one(ctx context.Context, row livekeys.Sealed, identities []*agekey.Identity, log *slog.Logger, counts *ResealCounts) error {
 	refuse := func(reason string) {
 		counts.Refused++
 		log.WarnContext(ctx, "livequeryd: live "+k.name+" left as it is", "id", row.ID, "database", row.DatabaseID, "reason", reason)

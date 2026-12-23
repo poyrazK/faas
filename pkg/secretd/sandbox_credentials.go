@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"regexp"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/pki"
@@ -42,7 +42,7 @@ type SandboxCredentialStore interface {
 // WithSandboxCredentialRecipient lets secretd seal secret group values for
 // sandbox sessions to the fleet recipient vmmd opens (ADR-20261208174206
 // §4). Without it SealSandboxCredential refuses.
-func (s *Server) WithSandboxCredentialRecipient(r *age.X25519Recipient) *Server {
+func (s *Server) WithSandboxCredentialRecipient(r *agekey.Recipient) *Server {
 	s.sandboxRecipient = r
 	return s
 }

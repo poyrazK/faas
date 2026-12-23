@@ -13,6 +13,8 @@ var discoveryTasks = map[string]string{
 	scanIncidentSignalsTool:              "Find routes with recurring 5xx failures or p95 latency regressions.",
 	"gregale_get_scoped_incident_bundle": "Diagnose errors or latency on a known route with current=true, or capture an alert's pinned window.",
 	"gregale_verify_incident_recovery":   "Check whether a fix worked after a change or rollback using the original incident baseline.",
+	listIssuesTool:                       "List grouped application exceptions, HTTP 5xx failures and crashes as issues.",
+	getIssueTool:                         "Investigate one issue: stack trace, crash logs and the release that introduced it.",
 	releaseDiffTool:                      "Compare two releases for code, package, runtime and configuration changes.",
 	"gregale_preflight":                  "Check whether an image or commit is ready to deploy before creating a plan.",
 	"gregale_watch_rollout":              "Follow deployment progress through build and rollout.",

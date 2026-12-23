@@ -1185,13 +1185,18 @@ func (tg *target) preflight() error {
 		return fmt.Errorf("list apps: %w", err)
 	}
 	limit := int(num(who[0], "limits.deployed_apps"))
-	slots := appSlotCount(limit, len(apps), tg.maxApps)
+	// The list also shows apps the limit does not count, such as previews.
+	used := len(apps)
+	if field(who[0], "app_count") != nil {
+		used = int(num(who[0], "app_count"))
+	}
+	slots := appSlotCount(limit, used, tg.maxApps)
 	fmt.Fprintf(os.Stderr, "journeys: account %s plan=%s apps=%d/%d; running up to %d test apps at once\n",
-		str(who[0], "email"), str(who[0], "plan"), len(apps), limit, slots)
+		str(who[0], "email"), str(who[0], "plan"), used, limit, slots)
 	if slots < 1 {
 		return fmt.Errorf("account %s holds %d of %d deployed apps, leaving no slot for a test app; "+
 			"use a dedicated test account or delete apps first (GREGALE_E2E_SKIP_PREFLIGHT=1 overrides)",
-			str(who[0], "email"), len(apps), limit)
+			str(who[0], "email"), used, limit)
 	}
 	tg.appSlots = newAppSlots(slots)
 	return nil

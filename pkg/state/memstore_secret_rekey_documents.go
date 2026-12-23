@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 func mustMarshalSecretDocument(value any) json.RawMessage { raw, _ := json.Marshal(value); return raw }
@@ -179,7 +179,7 @@ func (m *MemStore) secretEncryptionKeyUsageLocked(kid string) (SecretEncryptionK
 	return usage, nil
 }
 func (m *MemStore) SecretEncryptionKeyUsage(_ context.Context, kid string) (SecretEncryptionKeyUsage, error) {
-	if _, err := age.ParseX25519Recipient(kid); err != nil {
+	if _, err := agekey.ParseRecipient(kid); err != nil {
 		return SecretEncryptionKeyUsage{}, ErrInvalidArgument
 	}
 	m.mu.Lock()
@@ -187,7 +187,7 @@ func (m *MemStore) SecretEncryptionKeyUsage(_ context.Context, kid string) (Secr
 	return m.secretEncryptionKeyUsageLocked(kid)
 }
 func (m *MemStore) RetireSecretEncryptionKey(_ context.Context, kid string) error {
-	if _, err := age.ParseX25519Recipient(kid); err != nil {
+	if _, err := agekey.ParseRecipient(kid); err != nil {
 		return ErrInvalidArgument
 	}
 	m.mu.Lock()

@@ -52,7 +52,7 @@ func TestProcessOne_NoAppAtSourceRootIsBuildUndetected(t *testing.T) {
 			wantCode:   api.CodeBuildUndetected,
 			wantError:  `found below source root "apps/web"`,
 			wantWhy:    []string{"package.json, requirements.txt, pyproject.toml, Pipfile, setup.py, go.mod or Dockerfile", `source root, "apps/web"`},
-			wantFix:    []string{"`gregale deploy --project`", "for a project's root app, `gregale github setup <slug> --root-dir <DIR>`", `add a Dockerfile in "apps/web"`},
+			wantFix:    []string{"`gregale deploy --project`", "for a project's root app, `gregale github setup src-app --root-dir <DIR>`", `add a Dockerfile in "apps/web"`},
 		},
 		{
 			// A detect error that is not a missing app keeps the class's code.

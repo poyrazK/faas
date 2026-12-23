@@ -19,8 +19,9 @@ type Dispatch struct {
 // BeginCall records one logical call of an enrolled task. Only measured
 // arms lock the rollout row (they bump its revision) and ordinary tasks skip
 // the pin check, so an app's normal traffic through a rollout is not
-// serialized. A task without a row (past the enrollment cap) is served on
-// its untracked route without a call row; its charges write nothing.
+// serialized. A task without a row (past the enrollment cap, or after the
+// rollout expired) is served on its untracked route without a call row; its
+// charges write nothing.
 func (s *Store) BeginCall(ctx context.Context, k Scope, task string) (Dispatch, error) {
 	var d Dispatch
 	if !ValidID(task) {
@@ -32,8 +33,8 @@ func (s *Store) BeginCall(ctx context.Context, k Scope, task string) (Dispatch, 
 	}
 	err = s.withRollout(ctx, k, measured(arm), func(tx pgx.Tx, r Rollout) error {
 		if arm == "" {
-			if r.enrolled < maxEnrollment {
-				// Still under the cap: the task must enroll first.
+			if !r.untracked() {
+				// The task must enroll first.
 				return ErrConflict
 			}
 			d.Arm, d.Trace, d.ID, d.Rollout = untrackedArm(r), "g4_"+uuid.NewString(), uuid.NewString(), r
@@ -258,6 +259,9 @@ func (v *Review) guard(now time.Time) {
 func (s *Store) Review(ctx context.Context, k Scope) (Review, error) {
 	var out Review
 	err := s.locked(ctx, k, func(tx pgx.Tx, r Rollout) error {
+		if r.hidden() {
+			return ErrNotFound
+		}
 		var err error
 		out, err = s.readReview(ctx, tx, k, r)
 		return err
@@ -278,20 +282,26 @@ func (s *Store) Decide(ctx context.Context, k Scope, d Decision) (Rollout, error
 		return out, ErrInvalid
 	}
 	err := s.locked(ctx, k, func(tx pgx.Tx, r Rollout) error {
+		if r.hidden() {
+			return ErrNotFound
+		}
 		if r.State == "stopped" {
-			return ErrConflict
+			return refuse("The task canary is already stopped.")
 		}
 		state, reason := "stopped", "operator_stop"
 		if d.Action == "promote" {
-			if r.State != "running" || d.Revision != r.Revision {
-				return ErrConflict
+			if r.State != "running" {
+				return refuse("The task canary is already promoted.")
+			}
+			if d.Revision != r.Revision {
+				return refuse("The task canary changed since that review. Review it again and use its current revision.")
 			}
 			v, err := s.readReview(ctx, tx, k, r)
 			if err != nil {
 				return err
 			}
 			if v.Report.Recommendation.Action != "suggest_candidate" {
-				return ErrConflict
+				return refuse("The review does not suggest the candidate.")
 			}
 			state, reason = "promoted", "operator_approval"
 		}

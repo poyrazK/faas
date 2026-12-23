@@ -6,8 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
@@ -18,7 +17,7 @@ import (
 
 // seedSLORule creates an SLO on seedRule's app and replaces the seeded rule
 // with one on metric naming that SLO.
-func seedSLORule(t *testing.T, store *state.MemStore, metric state.AlertMetric, cmp state.AlertComparison, threshold float64) (state.AlertRule, state.SLO, *age.X25519Identity) {
+func seedSLORule(t *testing.T, store *state.MemStore, metric state.AlertMetric, cmp state.AlertComparison, threshold float64) (state.AlertRule, state.SLO, *agekey.Identity) {
 	t.Helper()
 	ctx := context.Background()
 	base, ident, _ := seedRule(t, store, metric, cmp, threshold)
@@ -37,13 +36,13 @@ func seedSLORule(t *testing.T, store *state.MemStore, metric state.AlertMetric, 
 	return rule, def, ident
 }
 
-func runOnce(t *testing.T, store state.Store, prom *selectivePromQL, ident *age.X25519Identity, now time.Time) alerts.Stats {
+func runOnce(t *testing.T, store state.Store, prom *selectivePromQL, ident *agekey.Identity, now time.Time) alerts.Stats {
 	t.Helper()
 	ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store:      store,
 		PromQL:     prom,
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return ident },
+		Identity:   func() *agekey.Identity { return ident },
 		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}},
 		Now:        func() time.Time { return now },
 		Log:        discardLog(),

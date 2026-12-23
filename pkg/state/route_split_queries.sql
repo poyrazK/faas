@@ -22,7 +22,7 @@ SELECT * FROM route_splits
 
 -- name: ListInFlightRouteSplits :many
 SELECT * FROM route_splits
- WHERE phase IN ('creating', 'deploying', 'rule_live')
+ WHERE (phase IN ('creating', 'deploying', 'rule_live') OR (phase = 'done' AND undo_requested_at IS NOT NULL))
    AND (updated_at, id) > (@after_updated_at::timestamptz, @after_id::uuid)
  ORDER BY updated_at, id
  LIMIT @row_limit;
@@ -37,6 +37,7 @@ UPDATE route_splits
        phase = @phase,
        warning = @warning,
        error = @error,
+       undo_requested_at = sqlc.narg(undo_requested_at),
        lease_until = NULL,
        updated_at = now()
  WHERE id = @id AND account_id = @account_id AND phase = @from_phase

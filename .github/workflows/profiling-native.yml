@@ -1,19 +1,5 @@
 name: Profiling native acceptance
 on:
-  push:
-    branches: [main]
-    paths:
-      - "pkg/profiling/**"
-      - "pkg/guestprofiling/**"
-      - "pkg/profileproto/**"
-      - "pkg/api/profile*.go"
-      - "pkg/sched/**"
-      - "guest/init/**"
-      - "tests/profiling/deployment/**"
-      - "scripts/ci/profile*"
-      - "scripts/ci/profilefixtures/**"
-      - "scripts/ci/run-native-profiling-acceptance.sh"
-      - ".github/workflows/profiling-native.yml"
   workflow_dispatch:
   workflow_call:
     secrets:

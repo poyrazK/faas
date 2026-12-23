@@ -7,9 +7,9 @@ starts until a workload is called. Use a branch to try a change, run a
 migration or a destructive test, or show a reviewer a working copy, then
 delete it or let it expire.
 
-Environment branches are in beta on the Hobby, Pro and Scale plans. The Free
-plan includes no branches: `gregale environment branch` is hidden there, and
-creating one is refused with the plan's branch limit.
+Environment branches are in beta. Every plan includes them; the Free plan has
+one branch at a time, which lives at most 24 hours and carries no database or
+bucket data. See [Plans and limits](#plans-and-limits).
 
 ## Create a branch
 
@@ -30,7 +30,8 @@ pr-42
 - `--from` names the parent environment (default `production`). A branch of
   a branch is allowed, two levels deep.
 - `--ttl` is how long the branch lives: from 1 hour to 30 days, 7 days by
-  default. Gregale deletes it at its expiry.
+  default. On the Free plan the maximum and the default are 24 hours.
+  Gregale deletes it at its expiry.
 - Each workload's line shows the URL it answers on in the branch. Gregale
   starts one instance of each request or service workload from the parent's
   build once the branch's data is ready, so the first request finds it
@@ -58,7 +59,8 @@ gregale environment branch shop pr-42 --reset         # make it again from its p
   `live_parent`), and each workload with its URL. A workload that
   has not been activated in the branch yet shows `starting`.
 - `--extend` moves the expiry to the given time from now, earlier or later.
-  A branch lives at most 30 days after its creation, and a branch with
+  A branch lives at most 30 days after its creation (24 hours on the Free
+  plan), and a branch with
   managed PostgreSQL copies at most 7, so its copies stay in the plan's
   PostgreSQL branch allowance. The copies' expiry moves with the branch.
   While the branch's data is still being copied
@@ -202,26 +204,34 @@ missing in the branch, so the app may fail to start until you set it.
 - Branches you make yourself with `gregale environment branch` are not pull
   request previews: they copy production's secrets.
 
-Branch previews need environment branches, so they are in beta on the
-Hobby, Pro and Scale plans too. On the Free plan a project on branch
+Branch previews are in beta on the Hobby, Pro and Scale plans. On the Free
+plan a pull request never takes your one branch: a project on branch
 previews gets preview apps, with nothing about branches on the pull
 request.
 
 ## Plans and limits
 
-| Plan | Branches at once |
-| --- | ---: |
-| Free | — (not in the beta) |
-| Hobby | 2 |
-| Pro | 5 |
-| Scale | 20 |
+| Plan | Branches at once | Longest lifetime | Database and bucket data |
+| --- | ---: | --- | --- |
+| Free | 1 | 24 hours | No |
+| Hobby | 2 | 30 days | Yes |
+| Pro | 5 | 30 days | Yes |
+| Scale | 20 | 30 days | Yes |
+
+- On the Free plan an environment that binds a managed database or a bucket
+  cannot be branched or reset (`409 environment_branch_managed_data_unsupported`). A
+  refused reset leaves the branch as it was.
+- On the Free plan a branch leaves the parent's crons out. On other plans it
+  copies them paused, and they count against the plan's cron limit.
+- A branch cannot be protected, because it is always deleted at its expiry.
+- The Free plan adds environments only as branches: creating a permanent one
+  with `gregale environment create` is refused (`402 plan_feature_gated`).
 
 - A database copy needs point-in-time restore on the parent's database. A
   branch that lives 7 days or less puts its copies in the plan's
   [PostgreSQL branch allowance](postgres.md#branches) (Hobby 2, Pro 5,
   Scale 20 at once), not its database limit. A longer branch's copies count
-  toward the database limit. Free includes no managed PostgreSQL, so a Free
-  project with a database cannot branch it.
+  toward the database limit.
 - Workloads bill like any instance while they run. A branch's database
   copies and overlay bytes are metered like your other databases and
   buckets; data the branch only reads from its parent is not billed twice.

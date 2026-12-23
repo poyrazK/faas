@@ -130,12 +130,64 @@ the hosted MCP server:
 - no extract or form actions in the browser, and no `request_help`, `steps`,
   `find_text` or `choose_file` on the desktop.
 
+## Follow a run
+
+`GET /v1/agent-runs/{id}/events` returns what the run has done so far, oldest
+first: state changes, tool calls, approvals, model calls and how much output it
+wrote. Continue with `after` set to the last page's `next_after`, until
+`finished` is true. To follow a run live, ask for server-sent events:
+
+```bash
+curl -N -H "Authorization: Bearer $GREGALE_TOKEN" -H "Accept: text/event-stream" \
+  https://api.gregale.dev/v1/agent-runs/$RUN_ID/events
+```
+
+An `end` event means the run is over. A stream closes after 5 minutes;
+reconnect with the last event's ID in `Last-Event-ID` and nothing is missed.
+
+Events hold metadata only, such as the tool's name, how long a call took and
+what a model call cost. They never hold prompts, tool arguments, results or
+output text. `GET /v1/agent-runs/{id}` also returns `usage`, the run's totals:
+model spend and cap, model and tool calls, boot time and peak memory.
+
+## Explain an issue
+
+A [Gregale issue](issues.md) can be explained by an agent run. The run gets the
+issue's evidence and, when the app is connected to a Git repository, the source
+at the commit that failed. It has no tools and changes nothing.
+
+```sh
+gregale debug issue explain ISSUE_ID --app my-api --wait
+gregale debug issue explanation list ISSUE_ID --app my-api
+```
+
+You need an OpenAI or Anthropic [AI integration](ai-gateway.md) with your own
+key. If you have several, name one with `--integration`. Your provider bills
+the model calls, at most $0.50 for each explanation, and Gregale bills the run
+like any other agent run. Pass `--no-source` to keep the repository out of it. If GitHub no longer has the
+failing commit, the run uses the issue's evidence alone.
+
+The answer gives a cause, the evidence for it, a confidence level, next steps
+and what stays unknown. A model writes it after reading your app's error text,
+which your callers can influence, so check it before you act on it.
+
+- One explanation runs for an issue at a time. Asking again returns that one.
+- An account can start 20 a day on Hobby, 100 on Pro and 500 on Scale.
+- Gregale keeps an agent named `gregale-issue-explainer-…` for each
+  integration. It counts toward your agents.
+- Deleting the issue erases its explanations, and they expire with your plan's
+  issue retention.
+
+The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/explanations`.
+
 ## Limits
 
 | Limit | Free | Hobby | Pro | Scale |
 |---|---|---|---|---|
 | Tool calls per run (`AgentToolCallsPerRunMax`) | 0 | 1,000 | 5,000 | 20,000 |
 | Sessions one run holds open (`AgentRunToolSessionsMax`) | 0 | 1 | 2 | 4 |
+| Runs followed live at once (`AgentRunEventStreamsPerAccount`) | 0 | 5 | 20 | 50 |
+| Days a run's events are kept after it ends (`AgentOutputRetentionDays`) | 0 | 7 | 30 | 90 |
 | Longest `gregale_sandbox` command, in seconds (`AgentRunToolExecTimeoutSec`) | 0 | 45 | 100 | 100 |
 
 One tool result is at most 256 KiB, and longer results are shortened. A

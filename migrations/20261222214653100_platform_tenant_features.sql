@@ -1,0 +1,57 @@
+-- filename: 20261222214653100_platform_tenant_features.sql
+-- migration-compat: expand
+-- ADR-20261221215854: tenant plans include named features.
+-- platform_tenant_features is the account's catalog.
+-- platform_tenant_feature_routes says which of an app's requests need a
+-- feature, and platform_tenant_feature_grants gives one customer a feature
+-- its plan does not include. 20261222214653200 adds the plans' features.
+
+-- +goose Up
+SET LOCAL lock_timeout = '5s';
+CREATE TABLE IF NOT EXISTS platform_tenant_features (
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    key text NOT NULL CONSTRAINT platform_tenant_features_key_chk CHECK (key ~ '^[a-z0-9][a-z0-9_-]{0,39}$'),
+    name text NOT NULL CONSTRAINT platform_tenant_features_name_chk CHECK (char_length(name) BETWEEN 1 AND 80),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS platform_tenant_feature_routes (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    method text NOT NULL DEFAULT '' CONSTRAINT platform_tenant_feature_routes_method_chk
+        CHECK (method IN ('', 'GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS')),
+    path text NOT NULL CONSTRAINT platform_tenant_feature_routes_path_chk
+        CHECK (path LIKE '/%' AND char_length(path) <= 1024),
+    feature_key text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT platform_tenant_feature_routes_uniq UNIQUE (app_id, method, path, feature_key),
+    CONSTRAINT platform_tenant_feature_routes_feature_fkey FOREIGN KEY (account_id, feature_key)
+        REFERENCES platform_tenant_features(account_id, key)
+);
+CREATE INDEX IF NOT EXISTS platform_tenant_feature_routes_feature_idx
+    ON platform_tenant_feature_routes (account_id, feature_key);
+
+CREATE TABLE IF NOT EXISTS platform_tenant_feature_grants (
+    tenant_id uuid NOT NULL,
+    feature_key text NOT NULL,
+    account_id uuid NOT NULL,
+    granted_by text NOT NULL CONSTRAINT platform_tenant_feature_grants_by_chk CHECK (char_length(granted_by) BETWEEN 1 AND 200),
+    expires_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, feature_key),
+    CONSTRAINT platform_tenant_feature_grants_tenant_fkey FOREIGN KEY (account_id, tenant_id)
+        REFERENCES platform_tenants(account_id, id) ON DELETE CASCADE,
+    CONSTRAINT platform_tenant_feature_grants_feature_fkey FOREIGN KEY (account_id, feature_key)
+        REFERENCES platform_tenant_features(account_id, key) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS platform_tenant_feature_grants_feature_idx
+    ON platform_tenant_feature_grants (account_id, feature_key);
+
+-- +goose Down
+SET LOCAL lock_timeout = '5s';
+DROP TABLE IF EXISTS platform_tenant_feature_grants;
+DROP TABLE IF EXISTS platform_tenant_feature_routes;
+DROP TABLE IF EXISTS platform_tenant_features;

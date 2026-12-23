@@ -15,7 +15,7 @@ import (
 // cmdPlatformTenants manages one account customer across several apps.
 func cmdPlatformTenants(args []string) int {
 	if len(args) == 0 || hiddenMonetizationVerb("platform-tenants", args[0]) {
-		PrintUsage(os.Stderr, releasedUsage("platform-tenants", "usage: gregale api tenant <list|add|apply|credentials-list|credentials-apply|info|overview|ranking|activation|link-consumer|link-surface|usage|activity|suspend|resume|rate-cards|rate-card-create|statements|statement-draft|statement-show|statement-finalize|statement-handoff|statement-export|plans|plan-create|plan-update|set-plan|plan-history|trial|trial-set|trial-end|billing-policy|billing-policy-set|billing-policy-delete|overdue-holds|credits|credit-grant|credit-void|spend-cap|spend-cap-set|spend-cap-delete> [flags]"), "platform-tenants")
+		PrintUsage(os.Stderr, releasedUsage("platform-tenants", "usage: gregale api tenant <list|add|apply|credentials-list|credentials-apply|info|overview|ranking|activation|link-consumer|link-surface|usage|activity|suspend|resume|rate-cards|rate-card-create|statements|statement-draft|statement-show|statement-finalize|statement-handoff|statement-export|plans|plan-create|plan-update|set-plan|plan-history|features|feature-create|feature-rename|feature-delete|feature-routes|feature-route-create|feature-route-delete|feature-show|feature-grant|feature-revoke|trial|trial-set|trial-end|billing-policy|billing-policy-set|billing-policy-delete|overdue-holds|credits|credit-grant|credit-void|spend-cap|spend-cap-set|spend-cap-delete> [flags]"), "platform-tenants")
 		return 1
 	}
 	verb := args[0]
@@ -23,6 +23,9 @@ func cmdPlatformTenants(args []string) int {
 		return code
 	}
 	if handled, code := cmdPlatformTenantPlans(verb, args[1:]); handled {
+		return code
+	}
+	if handled, code := cmdPlatformTenantFeatures(verb, args[1:]); handled {
 		return code
 	}
 	if handled, code := cmdPlatformTenantOverview(verb, args[1:]); handled {
