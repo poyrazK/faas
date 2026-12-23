@@ -5,8 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
@@ -16,7 +15,7 @@ import (
 
 // seedSyntheticRule creates a check on seedRule's app and replaces the
 // seeded rule with one on metric naming that check.
-func seedSyntheticRule(t *testing.T, store *state.MemStore, metric state.AlertMetric, cmp state.AlertComparison, threshold float64) (state.AlertRule, state.SyntheticCheck, *age.X25519Identity) {
+func seedSyntheticRule(t *testing.T, store *state.MemStore, metric state.AlertMetric, cmp state.AlertComparison, threshold float64) (state.AlertRule, state.SyntheticCheck, *agekey.Identity) {
 	t.Helper()
 	ctx := context.Background()
 	base, ident, _ := seedRule(t, store, metric, cmp, threshold)
@@ -36,12 +35,12 @@ func seedSyntheticRule(t *testing.T, store *state.MemStore, metric state.AlertMe
 	return rule, check, ident
 }
 
-func evaluateSynthetic(t *testing.T, store *state.MemStore, ident *age.X25519Identity, now time.Time) alerts.Stats {
+func evaluateSynthetic(t *testing.T, store *state.MemStore, ident *agekey.Identity, now time.Time) alerts.Stats {
 	t.Helper()
 	ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store:      store,
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identity:   func() *age.X25519Identity { return ident },
+		Identity:   func() *agekey.Identity { return ident },
 		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}},
 		Now:        func() time.Time { return now },
 		Log:        discardLog(),

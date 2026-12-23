@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/commit"
@@ -36,7 +36,7 @@ func TestDeliveryValues_FollowTheDeliveryDomain(t *testing.T) {
 	for _, tc := range edgeDomainSteps {
 		t.Run(tc.name, func(t *testing.T) {
 			withDeliveryRecipients(t, fleet.Recipient(), tc.staged, domain.Recipient(), tc.mode)
-			opens := map[*age.X25519Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens}
+			opens := map[*agekey.Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens}
 
 			secret, prob := apidserver.SealAppWebhookSecret("whsec_0123456789")
 			commitRecipients, commitErr := apidserver.CommitConnectionRecipients()
@@ -76,7 +76,7 @@ func TestDeliveryValues_FollowTheDeliveryDomain(t *testing.T) {
 				}
 			}
 			// schedd holds the domain identity first, then fleet and host.
-			if _, err := executionpayload.DecodeRequest(context.Background(), []*age.X25519Identity{domain, fleet}, payload, kid); err != nil {
+			if _, err := executionpayload.DecodeRequest(context.Background(), []*agekey.Identity{domain, fleet}, payload, kid); err != nil {
 				t.Fatalf("schedd decode under key id %q: %v", kid, err)
 			}
 		})
@@ -137,7 +137,7 @@ func TestLoadSealDomainsDelivery(t *testing.T) {
 // withDeliveryRecipients stages the delivery rollout: fleet is both the
 // fleet recipient apid seals webhook secrets and payloads to and the shared
 // one commit connections require.
-func withDeliveryRecipients(t *testing.T, fleet *age.X25519Recipient, staged bool, domain *age.X25519Recipient, mode sealdomain.WriteMode) {
+func withDeliveryRecipients(t *testing.T, fleet *agekey.Recipient, staged bool, domain *agekey.Recipient, mode sealdomain.WriteMode) {
 	t.Helper()
 	prevFleet, prevShared := *apidserver.SetSecretRecipient, *apidserver.OutboundCredentialRecipient
 	prevDomain, prevMode := *apidserver.DeliveryDomainRecipient, *apidserver.DeliveryWriteMode
@@ -147,12 +147,12 @@ func withDeliveryRecipients(t *testing.T, fleet *age.X25519Recipient, staged boo
 	})
 	*apidserver.SetSecretRecipient, *apidserver.OutboundCredentialRecipient = nil, nil
 	if fleet != nil {
-		*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return fleet }
-		*apidserver.OutboundCredentialRecipient = func() *age.X25519Recipient { return fleet }
+		*apidserver.SetSecretRecipient = func() *agekey.Recipient { return fleet }
+		*apidserver.OutboundCredentialRecipient = func() *agekey.Recipient { return fleet }
 	}
 	*apidserver.DeliveryDomainRecipient = nil
 	if staged {
-		*apidserver.DeliveryDomainRecipient = func() *age.X25519Recipient { return domain }
+		*apidserver.DeliveryDomainRecipient = func() *agekey.Recipient { return domain }
 	}
 	*apidserver.DeliveryWriteMode = mode
 }
@@ -206,8 +206,8 @@ func TestTriggerConfigs_FollowTheDeliveryDomain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for id, want := range map[*age.X25519Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens} {
-				opened, err := triggerconfig.Open(api.TriggerKindKafka, stored.Config, []*age.X25519Identity{id})
+			for id, want := range map[*agekey.Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens} {
+				opened, err := triggerconfig.Open(api.TriggerKindKafka, stored.Config, []*agekey.Identity{id})
 				if got := err == nil && bytes.Contains(opened, []byte("trigger-secret")); got != want {
 					t.Fatalf("%s opens the kept password = %v, want %v (%v)", map[bool]string{true: "fleet", false: "domain"}[id == fleet], got, want, err)
 				}

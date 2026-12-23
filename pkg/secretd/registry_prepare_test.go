@@ -3,11 +3,11 @@ package secretd_test
 import (
 	"testing"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretd"
 )
@@ -18,7 +18,7 @@ import (
 func TestRegistryFetchAdmitsTheImagePreparer(t *testing.T) {
 	reg := newFakeRegistry(t, false)
 	f := newFixture(t, 0)
-	build, err := age.GenerateX25519Identity()
+	build, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestRegistryFetchAdmitsTheImagePreparer(t *testing.T) {
 	}
 	// app-b is owned by n-other; the caller (owner-node) prepares its image.
 	f.store.registries = map[[2]string]fakeRegistryCredential{{"app-b", reg.host()}: {username: "robot", sealed: sealed}}
-	f.server.WithRegistryHTTPClient(reg.srv.Client()).WithBuildIdentities([]*age.X25519Identity{build})
+	f.server.WithRegistryHTTPClient(reg.srv.Client()).WithBuildIdentities([]*agekey.Identity{build})
 	fetch := func() codes.Code {
 		s := &fetchStream{ctx: f.ctx}
 		return status.Code(f.server.RegistryFetch(&secretdpb.RegistryFetchRequest{AppId: "app-b", Method: "GET",

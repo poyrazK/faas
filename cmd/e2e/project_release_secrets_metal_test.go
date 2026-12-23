@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -21,22 +21,22 @@ func TestProjectReleaseSecretsRollbackMetal(t *testing.T) {
 }
 
 type nativeReleaseSecretRotation struct {
-	current, previous                    *age.X25519Identity
+	current, previous                    *agekey.Identity
 	dir, public                          string
 	rotated, baselineCold, candidateCold bool
 }
 
 func newNativeReleaseSecretRotation(t *testing.T) (*nativeReleaseSecretRotation, []string) {
 	t.Helper()
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	mustProjectWorkerNative(t, err)
-	previous, err := age.GenerateX25519Identity()
+	previous, err := agekey.GenerateClassicIdentity()
 	mustProjectWorkerNative(t, err)
 	dir := t.TempDir()
 	private := filepath.Join(dir, "host.age")
 	public := filepath.Join(dir, "host.age.pub")
 	legacy := filepath.Join(dir, "legacy.pub")
-	for path, id := range map[string]*age.X25519Identity{private: current, filepath.Join(dir, "fleet.age"): current, filepath.Join(dir, "host.age.previous"): previous} {
+	for path, id := range map[string]*agekey.Identity{private: current, filepath.Join(dir, "fleet.age"): current, filepath.Join(dir, "host.age.previous"): previous} {
 		mustProjectWorkerNative(t, secretbox.WriteHostKeyAtPath(path, id))
 	}
 	mustProjectWorkerNative(t, secretbox.WriteRecipientFile(public, current))

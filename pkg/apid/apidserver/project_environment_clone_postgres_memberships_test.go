@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyroles"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -77,8 +77,8 @@ func TestPGClonePostgresMembershipWorkerRetainsBeforeGrantsAndRecoversOriginalGr
 		t.Fatal(err)
 	}
 	previous := mfaIdentities()[0]
-	current, _ := age.GenerateX25519Identity()
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current, nil, previous} }
+	current, _ := agekey.GenerateClassicIdentity()
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current, nil, previous} }
 	setSecretRecipient = nil
 	service := x.f.srv.managedPostgres
 	x.f.srv.managedPostgres = nil
@@ -169,8 +169,8 @@ func TestPGClonePostgresMembershipWorkerRejectsUnreadableParentsAndAuthorityOrTa
 			calls := 3
 			switch fault {
 			case "key":
-				other, _ := age.GenerateX25519Identity()
-				mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{other} }
+				other, _ := agekey.GenerateClassicIdentity()
+				mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{other} }
 			case "damaged_graph", "role_parent":
 				table := "project_environment_clone_postgres_membership_plans"
 				if fault == "role_parent" {
@@ -228,8 +228,8 @@ func TestPGClonePostgresMembershipWorkerChecksRecipientsAndPostchecksBeforeGraph
 			case "recipient":
 				setSecretRecipient = nil
 			case "unopenable":
-				other, _ := age.GenerateX25519Identity()
-				setSecretRecipient = func() *age.X25519Recipient { return other.Recipient() }
+				other, _ := agekey.GenerateClassicIdentity()
+				setSecretRecipient = func() *agekey.Recipient { return other.Recipient() }
 			case "postcheck":
 				// Existing role seeding recovers first; fail the subsequent graph
 				// catalogue borrow after it has returned to the provider borrower.

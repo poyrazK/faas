@@ -5,16 +5,16 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 func TestLoadHostAgeIdentitiesLoadsCurrentThenPrevious(t *testing.T) {
 	dir := t.TempDir()
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("generate current identity: %v", err)
 	}
-	previous, err := age.GenerateX25519Identity()
+	previous, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("generate previous identity: %v", err)
 	}

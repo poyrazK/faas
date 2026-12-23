@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -32,7 +32,7 @@ func (s *cloneInventoryFailureStore) RecordProjectEnvironmentClonePostgresInvent
 	return r, created, err
 }
 
-func cloneInventoryWorkerFixture(t *testing.T) (cloneCoordinatorFixture, *cloneInventoryFailureStore, string, *age.X25519Identity, clonePostgresInventoryRead, *int) {
+func cloneInventoryWorkerFixture(t *testing.T) (cloneCoordinatorFixture, *cloneInventoryFailureStore, string, *agekey.Identity, clonePostgresInventoryRead, *int) {
 	t.Helper()
 	f, original, _, sourceID := cloneSnapshotRestoreWorkerFixture(t, 16)
 	var err error
@@ -42,10 +42,10 @@ func cloneInventoryWorkerFixture(t *testing.T) (cloneCoordinatorFixture, *cloneI
 	}
 	store := &cloneInventoryFailureStore{PgStore: original.PgStore}
 	f.srv.store = statetest.NewPg(store)
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	oldRecipient, oldIdentities := setSecretRecipient, mfaIdentities
-	setSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	setSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { setSecretRecipient, mfaIdentities = oldRecipient, oldIdentities })
 	reads := new(int)
 	// Real SQL metadata on the private test cluster plus synthetic native
@@ -89,9 +89,9 @@ func TestPGClonePostgresSnapshotInventoryWorkerRecoversCommittedReplyWithKeyRota
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, _ := age.GenerateX25519Identity()
-	setSecretRecipient = func() *age.X25519Recipient { return current.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current, nil, previous} }
+	current, _ := agekey.GenerateClassicIdentity()
+	setSecretRecipient = func() *agekey.Recipient { return current.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current, nil, previous} }
 	inventory, err := f.srv.projectEnvironmentClonePostgresInventory(t.Context(), f.lease, sourceID, nil)
 	if err != nil || *reads != 1 || inventory.Summary().Fingerprint != original.Sealed.Fingerprint {
 		t.Fatalf("handoff recaptured SQL metadata: reads=%d err=%v", *reads, err)
@@ -110,12 +110,12 @@ func TestPGClonePostgresSnapshotInventoryWorkerDoesNotRecaptureUnreadableReceipt
 	if _, err := f.srv.projectEnvironmentClonePostgresInventory(t.Context(), f.lease, sourceID, read); err != nil {
 		t.Fatal(err)
 	}
-	other, _ := age.GenerateX25519Identity()
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{other} }
+	other, _ := agekey.GenerateClassicIdentity()
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{other} }
 	if _, err := f.srv.projectEnvironmentClonePostgresInventory(t.Context(), f.lease, sourceID, read); !errors.Is(err, managedpostgres.ErrUnavailable) || *reads != 1 {
 		t.Fatalf("missing decryption key recaptured: reads=%d err=%v", *reads, err)
 	}
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	if _, err := f.pool.Exec(t.Context(), "update project_environment_clone_postgres_inventories set ciphertext=decode('00','hex') where operation_id=$1", f.lease.Operation.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -134,12 +134,12 @@ func TestPGClonePostgresSnapshotInventoryWorkerRejectsMissingKeysAndFailedReads(
 	if _, err := f.srv.projectEnvironmentClonePostgresInventory(t.Context(), f.lease, sourceID, read); !errors.Is(err, managedpostgres.ErrUnavailable) || *reads != 0 {
 		t.Fatalf("read without sealing key: %d %v", *reads, err)
 	}
-	setSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return nil }
+	setSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return nil }
 	if _, err := f.srv.projectEnvironmentClonePostgresInventory(t.Context(), f.lease, sourceID, read); !errors.Is(err, managedpostgres.ErrUnavailable) || *reads != 0 {
 		t.Fatalf("read with unopenable current key: %d %v", *reads, err)
 	}
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	if _, err := f.srv.projectEnvironmentClonePostgresInventory(t.Context(), f.lease, sourceID, func(context.Context, copyinventory.Scope, [32]byte) (copyinventory.Config, copyinventory.Inventory, error) {
 		return copyinventory.Config{}, copyinventory.Inventory{}, managedpostgres.ErrUnavailable
 	}); !errors.Is(err, managedpostgres.ErrUnavailable) {

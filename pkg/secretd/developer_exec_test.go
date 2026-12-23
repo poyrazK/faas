@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/pki"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretd"
@@ -71,7 +71,7 @@ func TestOpenAppSecretsForDeveloper(t *testing.T) {
 		{"app-a", "release", "API_TOKEN"}:    f.seal(t, "acct-a", secretbox.Envelope{"API_TOKEN": "tok-release"}),
 	}
 	store := &devExecStore{fakeStore: f.store, protected: map[string]bool{"app-a/release": true}}
-	server := secretd.NewServer(store, []*age.X25519Identity{f.id}, 0, slog.New(slog.NewTextHandler(io.Discard, nil))).
+	server := secretd.NewServer(store, []*agekey.Identity{f.id}, 0, slog.New(slog.NewTextHandler(io.Discard, nil))).
 		WithPeerNode(func(context.Context) (string, error) { return f.caller, nil }).
 		WithClock(func() time.Time { return f.now })
 	open := func(scope string) (map[string]string, codes.Code) {

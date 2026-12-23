@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/commit"
 )
@@ -128,7 +128,7 @@ func TestNativePipelineEndToEnd(t *testing.T) {
 	if _, err = s.RequestCheck(ctx, account, c.ID, api.RequestDataConnectionCheck{ExpectedRevision: c.Revision}); err != nil {
 		t.Fatal(err)
 	}
-	checkWorker := &Worker{Store: store, Identities: []*age.X25519Identity{identity}, Allowed: s.Allowed, Engine: &Engine{Policy: commit.NetworkPolicy{Hosts: map[string]bool{"localhost": true}, Prefixes: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}}}
+	checkWorker := &Worker{Store: store, Identities: []*agekey.Identity{identity}, Allowed: s.Allowed, Engine: &Engine{Policy: commit.NetworkPolicy{Hosts: map[string]bool{"localhost": true}, Prefixes: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}}}
 	if err = checkWorker.CheckTick(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestNativePipelineEndToEnd(t *testing.T) {
 		u.RawQuery = q.Encode()
 		return u.String(), nil
 	}}
-	worker := &Worker{Store: store, Identities: []*age.X25519Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
+	worker := &Worker{Store: store, Identities: []*agekey.Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
 	tick := func() api.DataPipeline {
 		t.Helper()
 		if _, err := store.pool.Exec(ctx, `UPDATE data_pipelines SET retry_at=clock_timestamp() WHERE id=$1`, p.ID); err != nil {
@@ -273,7 +273,7 @@ func TestNativePipelineEndToEnd(t *testing.T) {
 		t.Fatalf("lost creation response was not exercised: %+v", first)
 	}
 	// Rebuild the worker against the same durable catalog after the lost reply.
-	worker = &Worker{Store: NewPostgresStore(store.pool), Identities: []*age.X25519Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
+	worker = &Worker{Store: NewPostgresStore(store.pool), Identities: []*agekey.Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
 	await := func(state string) api.DataPipeline {
 		t.Helper()
 		deadline := time.Now().Add(25 * time.Second)
@@ -483,23 +483,23 @@ func TestNativePipelineEndToEnd(t *testing.T) {
 	p = await("live")
 	p = assertNativeHealthAlerts(t, ctx, s, store, engine, identity, sourceURL.String(), p, await)
 	p = assertNativeLargeVerification(t, ctx, store, engine, source, target, targetURL.String(), reader, account, tick, func() {
-		worker = &Worker{Store: NewPostgresStore(store.pool), Identities: []*age.X25519Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
+		worker = &Worker{Store: NewPostgresStore(store.pool), Identities: []*agekey.Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
 	}, p)
 	p = assertNativeSchemaEvolution(t, ctx, store, engine, source, target, targetURL.String(), reader, account, tick, p)
 	p = assertNativeSchemaBackfill(t, ctx, store, engine, source, target, targetURL.String(), reader, account, tick, func() {
-		worker = &Worker{Store: NewPostgresStore(store.pool), Identities: []*age.X25519Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
+		worker = &Worker{Store: NewPostgresStore(store.pool), Identities: []*agekey.Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
 	}, p)
 	p = assertNativeTableAddition(t, ctx, store, engine, source, target, targetURL.String(), reader, account, tick, func() {
-		worker = &Worker{Store: NewPostgresStore(store.pool), Identities: []*age.X25519Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
+		worker = &Worker{Store: NewPostgresStore(store.pool), Identities: []*agekey.Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
 	}, p)
 	p = assertNativeTableCancellation(t, ctx, store, engine, source, target, targetURL.String(), reader, account, tick, func() {
-		worker = &Worker{Store: NewPostgresStore(store.pool), Identities: []*age.X25519Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
+		worker = &Worker{Store: NewPostgresStore(store.pool), Identities: []*agekey.Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
 	}, p)
 	p = assertNativeLiveTableRepair(t, ctx, store, engine, source, target, targetURL.String(), reader, account, tick, func() {
-		worker = &Worker{Store: NewPostgresStore(store.pool), Identities: []*age.X25519Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
+		worker = &Worker{Store: NewPostgresStore(store.pool), Identities: []*agekey.Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
 	}, p)
 	p = assertNativeLiveTableRemoval(t, ctx, store, engine, source, target, targetURL.String(), reader, account, tick, func() {
-		worker = &Worker{Store: NewPostgresStore(store.pool), Identities: []*age.X25519Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
+		worker = &Worker{Store: NewPostgresStore(store.pool), Identities: []*agekey.Identity{identity}, Engine: engine, Allowed: func(context.Context, string) bool { return true }}
 	}, p)
 	// Unsupported schema changes still require an explicit copy.
 	if _, err = source.Exec(ctx, `ALTER TABLE public.orders RENAME COLUMN historical TO renamed_historical`); err != nil {
