@@ -1,6 +1,6 @@
 # ADR-171 · Disposable one-shot executions from sanitized runtime snapshots
 
-- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs; amendment 5 (2026-12-20): default-shape templates in every runtime; amendment 6 (2026-12-20): a Run records its start path
+- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs; amendment 5 (2026-12-20): default-shape templates in every runtime; amendment 6 (2026-12-20): a Run records its start path; amendment 10 (2026-12-22): beta on Hobby, Pro and Scale, on nested-KVM evidence plus the production journey
 - **Date:** 2026-09-09
 - **Decision:** Add a first-class `execution` resource for authenticated, caller-supplied Node.js or Python source. `POST /v1/executions` admits a closed request envelope (`runtime`, single-file `source`, JSON `input`, resource `limits`, and `network.mode=none`), persists encrypted execution intent, and returns a durable execution id. The caller may wait for a terminal response or poll `GET /v1/executions/{id}`; disconnecting does not extend or cancel the admitted deadline. `DELETE /v1/executions/{id}` requests cancellation. The public routes remain disabled until the restore-execute-destroy path and metal isolation suite land.
 - **Language contract:** `node22` and `node24` source is an ES module whose default export is `async function main(input, context)`. `python312` and `python313` source defines `def main(input, context)` (an `async def` is also accepted). `input` may be any JSON value and the return value must be JSON-serializable. The initial contract has no dependency install, tenant secrets, environment injection, or multi-file bundle. Go and other compiled languages require the existing builder isolation boundary and are deferred.
@@ -58,7 +58,8 @@ native-recovery summary with `bare_metal_host=false` when the reviewed plan
 names that exception (`evidence_policy: "preview-virtualized"`) and the
 capability is `preview`; the check result records the exception. Beta or GA
 requires bare-metal evidence (`bare_metal_host=true`) from a production-class
-host, for example a drained compute node.
+host, for example a drained compute node. (Amendment 10 replaces this for the
+code-runs beta; it still holds for GA.)
 
 What nested KVM does not prove, and is therefore a known preview risk: timing
 and restore latency on production CPUs, CPU-template compatibility across the
@@ -336,3 +337,45 @@ subprocesses it waited for; peak memory is the largest single process.
   peak is the least a run can report. A cgroup per run would remove that floor
   and also count subprocesses left running, but `memory.peak` includes page
   cache and the setup would add to every start.
+
+## Amendment 10 (2026-12-22): code runs reach beta; extensions stay preview
+
+**Decision.** `disposable-runs` becomes beta on Hobby, Pro and Scale and covers
+only what production serves: `/v1/executions`, artifact grants, `gregale run`
+and `gregale runs`. A new child capability, `run-extensions`, stays preview
+and owns what production keeps off: v2 admission (stored files, JSON Schema
+contracts, the five-minute class), dependency environments, versioned tasks,
+pipelines, run controls and history, and durable output delivery. Beta releases
+every route a capability owns to every entitled account, so without the split
+it would have advertised features that only answer errors.
+
+`docs/executions.md` is published. The extensions move to the unpublished
+`docs/run-extensions.md` and operator notes to `docs/ops/executions-operator-notes.md`.
+
+**Beta evidence (owner, 2026-12-22).** Amendment 1 required a bare-metal cohort
+for beta. The owner replaced that requirement, for this beta only, with:
+
+1. The `template-clones` cohort on the nested-KVM AWS test host, on source that
+   contains #9101, #9122 and #9138. Passed on 2026-12-22
+   ([evidence](../ops/evidence/20261222-run-template-clones-beta/README.md)).
+2. `TestDisposableCodeRuns` passing 15/15 on production, on a release that
+   contains those three changes. **Open.** On rc.417, which lacks #9138, it
+   passed 14/15. The owner merged the beta before this run: the first full
+   release after the merge carries both #9138 and the beta, and the journey is
+   checked on that release. If it does not pass, `disposable-runs` goes back to
+   preview until it does.
+
+Why: the acceptance runner refuses to start while any Gregale service or
+Firecracker process runs, so a bare-metal cohort means stopping a production
+node's services or renting a server. Production nodes are bare metal, so the
+journey runs the same path on the target hardware.
+
+**Accepted risk.** The journey is black-box. The cohort's internal checks
+(leakchecks, clone isolation, warm restore and OOM accounting) have run only
+under nested KVM, so the risks amendment 1 lists for the preview carry over to
+the beta. Cold boot stays the fallback.
+
+**Unchanged.** GA still requires `bare_metal_host=true`. Amendment 4's
+release-mode cohort still applies to the release that carries this change.
+`vmmd run-release preflight` still accepts `preview-virtualized` only for a
+preview; it gates native process recovery, which production keeps off.

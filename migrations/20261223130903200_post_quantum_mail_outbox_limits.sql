@@ -1,4 +1,4 @@
--- filename: 20261223082325200_post_quantum_mail_outbox_limits.sql
+-- filename: 20261223130903200_post_quantum_mail_outbox_limits.sql
 -- migration-compat: contract
 -- migration-lint: allow dynamic-ddl: each DROP is followed in the same transaction by the same-named CHECK with a larger sealed-value cap, so the previous release's writes stay admitted; no table, column or name it reads goes away
 -- ADR-20261203090749 slice 2, platform_mail_producer_outbox: sealed
@@ -8,7 +8,7 @@
 -- look these constraints up by name. Like
 -- 20261130152843100_platform_mail_managed_postgres_awake.sql it replaces a
 -- CHECK in place, so only a full release applies it. Kept apart from
--- 20261223082325100_post_quantum_age_key_limits.sql so the
+-- 20261223130903100_post_quantum_age_key_limits.sql so the
 -- pkg/apid/mailoutbox schema projection can replay it; re-runnable.
 -- +goose NO TRANSACTION
 

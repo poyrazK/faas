@@ -196,6 +196,8 @@ type AgentRunner struct {
 	// snapMu. cfg.SandboxSnapshotStore, if set, keeps them over a restart.
 	sandboxSnaps     map[sandboxSnapshotShape]sandboxSnapshot
 	sandboxCapturing map[sandboxSnapshotShape]bool
+	// sandboxCaptureFailed is when a shape's last capture failed.
+	sandboxCaptureFailed map[sandboxSnapshotShape]time.Time
 }
 
 // NewAgentRunner returns a runner, or ErrAgentRunsDisabled when the config
@@ -225,7 +227,8 @@ func NewAgentRunner(engine *Engine, router agentRunRouter, cfg AgentRunConfig) (
 	return &AgentRunner{engine: engine, router: router, cfg: cfg, pool: pool, largePool: largePool, basePool: basePool,
 		prewarmSalt: uuid.NewString(),
 		snapshots:   map[agentSnapshotShape]*AgentRunSnapshot{}, capturing: map[agentSnapshotShape]bool{},
-		sandboxSnaps: map[sandboxSnapshotShape]sandboxSnapshot{}, sandboxCapturing: map[sandboxSnapshotShape]bool{}}, nil
+		sandboxSnaps: map[sandboxSnapshotShape]sandboxSnapshot{}, sandboxCapturing: map[sandboxSnapshotShape]bool{},
+		sandboxCaptureFailed: map[sandboxSnapshotShape]time.Time{}}, nil
 }
 
 // Run admits one agent run, streams it on the chosen node's vmmd, and

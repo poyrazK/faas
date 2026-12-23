@@ -19,7 +19,9 @@ gregale metric resources my-api --since 24h
 
 For each route, the report shows how many of the app's memory and CPU peaks
 happened in minutes when that route was serving, and in how many of the
-app's minutes it served at all. A route that holds most of the peaks while
+app's minutes it served at all. A memory peak is a minute in which an
+instance's memory rose well above where it was before; an instance that stays
+large is not a new peak every minute. A route that holds most of the peaks while
 serving in few minutes is the one sizing the app.
 
 Gregale records each instance's memory and CPU per minute, and the routes it
@@ -98,8 +100,17 @@ refused with `route_split_changed`; read the suggestion again.
 gregale app scale my-api --suggest --undo-split SPLIT_ID
 ```
 
-Undo sends the route back to the app, gives the app its earlier size, and
-deletes the route's app and its bindings. Only a `done` split can be undone.
+Undo gives the app its earlier size, sends the route back to it, and deletes
+the route's app and its bindings. Only a `done` split can be undone.
+
+If the app is running, Gregale first replaces its instances with ones at the
+earlier size. The route's app keeps serving the route until that is done, so
+no request reaches an instance that is too small for it. Follow it with
+`--split-status`, which shows the split as `undoing` and then `undone`.
+
+If the instances are not replaced within 15 minutes, the undo stops and the
+split's `warning` says why. The route stays on its own app and the app keeps
+its earlier size; run the undo again to retry.
 
 ## When a split is refused
 

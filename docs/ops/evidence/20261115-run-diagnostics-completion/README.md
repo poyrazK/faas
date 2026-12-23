@@ -67,6 +67,6 @@ environment restore, remote backends and fleet capacity remain separate gates.
 Delivery is at least once: receivers verify signatures and persist event-ID
 deduplication with their effects. The hosted Agents resume journey remains open.
 
-See the [usage guide](../../../executions.md#build-diagnostics),
+See the [usage guide](../../../run-extensions.md#build-diagnostics),
 [feature ADR](../../../adr/20261115160000-run-diagnostics-and-completion.md) and
 [nine-case acceptance lane](../../run-lifecycle-acceptance.md#five-minute-class-and-dependency-environments).

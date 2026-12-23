@@ -21619,6 +21619,17 @@
       "deleted_at",
       "id",
       "name",
+      "spend_cap_millicents",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_billing_policies",
+    "columns": [
+      "account_id",
+      "block_overdue_after_days",
+      "created_at",
       "updated_at"
     ],
     "kind": "operational"
@@ -21644,6 +21655,9 @@
       "output",
       "price_millicents",
       "progress",
+      "reserved_mb_ms",
+      "session_id",
+      "settled_at",
       "started_at",
       "state",
       "stderr_tail",
@@ -21685,6 +21699,16 @@
       "price_millicents",
       "revoked_at",
       "tool_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_spend",
+    "columns": [
+      "billable_mb_ms",
+      "period_start",
+      "tool_id",
+      "updated_at"
     ],
     "kind": "operational"
   },
@@ -28722,6 +28746,7 @@
       "target_app_id",
       "target_deployment_id",
       "target_slug",
+      "undo_requested_at",
       "updated_at",
       "warning"
     ],
@@ -29641,6 +29666,7 @@
       "changed_at",
       "cpu_millicores",
       "cpu_platform",
+      "docker",
       "drive_id",
       "drive_key",
       "fc_version",
