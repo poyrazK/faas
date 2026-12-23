@@ -381,3 +381,30 @@ On the test host the same session froze to 25 MB in place of 129 MB, and its re-
 **Rejected (amendment 5).**
 - A smaller squeeze headroom: 16, 32 and 64 MiB all froze a worked session to 17 MB on the test host; the headroom is not what keeps the cache.
 - Reading swapped memory back at the thaw, to pay for the drop's reads in advance: it made the first call slower (171–204 ms against 113 ms on the test host).
+
+## Amendment 6 (2026-12-23): sessions do not share a CPU core with others
+
+**Context.** Hyper-threading is on, and apps and sessions share compute nodes (amendment 2). Two VMs that run on one core at the same moment can leak data to each other through CPU bugs. Microcode closes the known ones as they are found; not sharing a core also covers part of the next one. Sessions run untrusted agent code, so they come first.
+
+**Decision.** `FAAS_SANDBOX_CORE_SCHEDULING` (vmmd; group_vars `vmmd_sandbox_core_scheduling`, off). With it on, vmmd gives a session's Firecracker process a core scheduling cookie (`prctl(PR_SCHED_CORE)`, `CONFIG_SCHED_CORE`) right after launch, before the guest runs; its vCPU threads inherit it. The kernel runs two tasks on one core only when their cookies match.
+- Sessions of one account share a cookie, so they can share a core. They never share one with an app, a daemon or another account's session.
+- Apps and builds are not tagged, so apps still share cores with each other.
+- A vmmd restart forgets the groups but not the cookies: adopted sessions keep theirs, and the account's next session starts a new group.
+- Sessions pick the switch up when they start. A host without core scheduling, or with hyper-threading off, logs it and launches as before; a session whose tag fails is logged and runs untagged.
+- It does not replace the VM boundary, and it does not isolate a guest from the host kernel on the sibling thread.
+
+**What it costs.** Measured with real Firecracker VMs on the test host (2 cores, 4 threads, nested KVM, 4 runs, one cookie per VM; two identical baselines differed by up to about 5% from their median):
+
+| | throughput or latency against no tagging | hyper-threading off |
+|---|---|---|
+| two busy 2-vCPU VMs | 100% | 51% |
+| four busy 1-vCPU VMs, one group each | 53% | 55% |
+| 2 busy VMs beside 4 serving requests | 84% | 84% |
+| 6 lightly loaded VMs, request p99 (2.1 ms before) | 3.5 ms | 2.8 ms |
+
+Not measured: bare metal, and host daemons competing with tagged VMs. Turning it on is the owner's call, on one canary node first.
+
+**Rejected (amendment 6).**
+- Hyper-threading off: it costs every busy workload up to half its CPU, apps included.
+- One cookie per VM: sessions of one account already trust each other, and it would idle half a core for each busy one-vCPU session.
+- Tagging apps too: a node full of one-vCPU apps would lose about half its CPU capacity. A later step, after the canary.

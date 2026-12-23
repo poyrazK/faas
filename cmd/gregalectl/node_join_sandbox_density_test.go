@@ -29,6 +29,10 @@ func TestNodeJoinRendersTheSandboxDensitySwitch(t *testing.T) {
 	if !strings.Contains(content, wantSlice) {
 		t.Fatalf("drop-in does not render FAAS_SANDBOX_CPU_SLICE from vmmd_sandbox_cpu_slice:\n%s", content)
 	}
+	wantCores := "Environment=FAAS_SANDBOX_CORE_SCHEDULING={{ '1' if (vmmd_sandbox_core_scheduling | default(false) | bool) else '0' }}"
+	if !strings.Contains(content, wantCores) {
+		t.Fatalf("drop-in does not render FAAS_SANDBOX_CORE_SCHEDULING from vmmd_sandbox_core_scheduling:\n%s", content)
+	}
 	wantRuns := "Environment=FAAS_VMMD_AGENT_RUNS={{ '1' if (vmmd_agent_runs | default(false) | bool) else '0' }}"
 	if !strings.Contains(content, wantRuns) {
 		t.Fatalf("drop-in does not render FAAS_VMMD_AGENT_RUNS from vmmd_agent_runs:\n%s", content)
@@ -68,6 +72,9 @@ func TestNodeJoinRendersTheSandboxDensitySwitch(t *testing.T) {
 	}
 	if vars["vmmd_sandbox_freeze_reclaim"] != true {
 		t.Fatalf("vmmd_sandbox_freeze_reclaim = %v, want true for every compute node", vars["vmmd_sandbox_freeze_reclaim"])
+	}
+	if vars["vmmd_sandbox_core_scheduling"] != false {
+		t.Errorf("vmmd_sandbox_core_scheduling = %v, want false until the owner turns it on", vars["vmmd_sandbox_core_scheduling"])
 	}
 	// rc.400 is the first release every compute node ran with a vmmd that
 	// reads the sandbox slice (ADR-20261205174347 amendment 2), so the
