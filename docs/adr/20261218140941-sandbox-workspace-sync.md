@@ -221,6 +221,22 @@ paths, so every later sync plans them again, and a one-time sync with
 `--allow-deletes` makes them. What local commits delete from a sandbox that
 fetched origin in the same sync is not held: it lost nothing of its own.
 
+### Local trash (amendment 3, owner 2026-12-23)
+
+Before a pull replaces or deletes local files, the CLI keeps them under
+`<user cache>/gregale/sync/trash/<id>` (hard links, copies where the
+filesystem refuses them) with a manifest of what each was and the version
+the sync left. `wsync.Apply` calls `Preserve` after every check and before
+the first change, so a sync that cannot keep them stops with nothing
+changed. Runs are kept 7 days, up to 2 GiB in all, oldest first out.
+
+`gregale sandbox session sync-restore [local-directory]` lists them;
+`--from ID|latest [--path PATH]` restores them through the same apply engine:
+all or nothing, a file edited since is a conflict unless `--force`, and what
+a restore replaces is kept as a run of its own. A restored file differs from
+the base, so the next sync sends it to the sandbox. The sandbox side has no
+trash, and the SDKs keep none.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the

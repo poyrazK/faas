@@ -1061,6 +1061,68 @@ func TestSandboxSessionSyncRenamedDirectory(t *testing.T) {
 	}
 }
 
+// TestSandboxSessionSyncRestore: local files a pull replaced or deleted are
+// kept, listed and restored; one edited since needs --force, and a restore
+// can itself be undone.
+func TestSandboxSessionSyncRestore(t *testing.T) {
+	local, remote, _, sync, stdout, stderr := syncFixture(t, map[string]string{"edit.txt": "mine", "dir/gone.txt": "precious", "same.txt": "s"}, nil)
+	if err := os.Chmod(filepath.Join(local, "dir/gone.txt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := sync(); code != 0 || strings.Contains(stdout.String(), "sync-restore") {
+		t.Fatalf("a push replaces nothing here: %d %s%s", code, stdout, stderr)
+	}
+	writeFiles(t, remote, map[string]string{"app/edit.txt": "agent"})
+	if err := os.Remove(filepath.Join(remote, "app/dir/gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if code := sync(); code != 0 || !strings.Contains(stdout.String(), "sync-restore") {
+		t.Fatalf("pull: %d %s%s", code, stdout, stderr)
+	}
+	restore := func(extra ...string) int {
+		stdout.Reset()
+		stderr.Reset()
+		return main.Run(append([]string{"sandbox", "session", "sync-restore", local}, extra...))
+	}
+	read := func(p string) string {
+		data, err := os.ReadFile(filepath.Join(local, p))
+		if err != nil {
+			return err.Error()
+		}
+		return string(data)
+	}
+	if code := restore(); code != 0 || !strings.Contains(stdout.String(), "1 replaced, 1 deleted") || !strings.Contains(stdout.String(), "dir/gone.txt") {
+		t.Fatalf("list: %d %s%s", code, stdout, stderr)
+	}
+	// One file, then all: the edited one is a conflict and nothing changes.
+	if code := restore("--from", "latest", "--path", "dir"); code != 0 || read("dir/gone.txt") != "precious" || read("edit.txt") != "agent" {
+		t.Fatalf("restore one: %d %s%s", code, stdout, stderr)
+	}
+	if info, err := os.Stat(filepath.Join(local, "dir/gone.txt")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("the restored mode: %v %v", info, err)
+	}
+	writeFiles(t, local, map[string]string{"edit.txt": "edited since"})
+	if code := restore("--from", "latest"); code != 1 || !strings.Contains(stderr.String(), "--force") || read("edit.txt") != "edited since" {
+		t.Fatalf("a changed file: %d %s%s", code, stdout, stderr)
+	}
+	if code := restore("--from", "latest", "--force"); code != 0 || read("edit.txt") != "mine" {
+		t.Fatalf("forced: %d %s%s", code, stdout, stderr)
+	}
+	if code := restore("--from", "latest"); code != 0 || read("edit.txt") != "edited since" {
+		t.Fatalf("undo the restore: %d %s%s", code, stdout, stderr)
+	}
+	// The restored file goes back up.
+	if code := sync(); code != 0 {
+		t.Fatalf("sync after restore: %s", stderr)
+	}
+	if data, err := os.ReadFile(filepath.Join(remote, "app/dir/gone.txt")); err != nil || string(data) != "precious" {
+		t.Fatalf("the sandbox did not get the restored file: %q %v", data, err)
+	}
+	if code := restore("--from", "nope"); code != 1 {
+		t.Fatal("an unknown ID was accepted")
+	}
+}
+
 // TestSandboxSessionSyncPullTradesNames: the sandbox replaces a directory
 // with a file of its name, and back; each pull converges in one sync.
 func TestSandboxSessionSyncPullTradesNames(t *testing.T) {

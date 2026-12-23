@@ -72,14 +72,17 @@ type sandboxSyncSide struct {
 
 // sandboxSyncReport is the command's --json answer.
 type sandboxSyncReport struct {
-	SandboxID  string                    `json:"sandbox_id"`
-	Local      string                    `json:"local"`
-	Remote     string                    `json:"remote"`
-	Direction  string                    `json:"direction"`
-	DryRun     bool                      `json:"dry_run,omitempty"`
-	Applied    bool                      `json:"applied"`
-	Pushed     sandboxSyncSide           `json:"pushed"`
-	Pulled     sandboxSyncSide           `json:"pulled"`
+	SandboxID string          `json:"sandbox_id"`
+	Local     string          `json:"local"`
+	Remote    string          `json:"remote"`
+	Direction string          `json:"direction"`
+	DryRun    bool            `json:"dry_run,omitempty"`
+	Applied   bool            `json:"applied"`
+	Pushed    sandboxSyncSide `json:"pushed"`
+	Pulled    sandboxSyncSide `json:"pulled"`
+	// KeptAs names the local files the pull replaced or deleted, for
+	// sync-restore.
+	KeptAs     string                    `json:"kept_as,omitempty"`
 	InSync     int                       `json:"in_sync"`
 	Planned    []sandboxSyncPlannedOp    `json:"planned,omitempty"`
 	KeptBoth   []string                  `json:"kept_both,omitempty"`
@@ -323,7 +326,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		return printSandboxSyncHeldDeletes(report)
 	}
 	if len(plan.Pull) > 0 || len(plan.KeepBoth) > 0 {
-		pulled, chunks, err := pullSandboxSync(ctx, client, session, rel, root, plan, remote)
+		pulled, chunks, err := pullSandboxSync(ctx, client, session, rel, root, plan, remote, keepSandboxSyncReplaced(root, localDir, session.ID, &report.KeptAs))
 		if err != nil {
 			return printErr("Could not sync the directory", err)
 		}
@@ -401,7 +404,7 @@ func heldSandboxSyncDeletes(plan wsync.SyncPlan, base wsync.Index, o sandboxSync
 // version the plan saw, so a local edit made meanwhile is a conflict, and
 // every fetched file must be the version the plan saw in the sandbox.
 func pullSandboxSync(ctx context.Context, client *Client, session api.Sandbox, rel string, root *os.Root,
-	plan wsync.SyncPlan, remote wsync.Index) (wsync.ApplyResult, *sandboxSyncChunkStats, error) {
+	plan wsync.SyncPlan, remote wsync.Index, preserve func([]wsync.Replaced) error) (wsync.ApplyResult, *sandboxSyncChunkStats, error) {
 	var fetch []string
 	var deletes []wsync.Op
 	want := map[string]string{}
@@ -424,7 +427,7 @@ func pullSandboxSync(ctx context.Context, client *Client, session api.Sandbox, r
 		expect[wsync.ConflictCopy(p)] = wsync.Absent
 	}
 	opts := wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + uuid.NewString(), MaxEntries: len(fetch) + len(deletes),
-		Rename: rename, Expect: expect, Deletes: deletes}
+		Rename: rename, Expect: expect, Deletes: deletes, Preserve: preserve}
 	if len(fetch) == 0 {
 		var none bytes.Buffer
 		if err := wsync.WriteStream(&none, root, nil, false); err != nil {
@@ -728,6 +731,9 @@ func printSandboxSyncReport(report sandboxSyncReport) int {
 		if p := report.Pulled; p.Written+p.Deleted > 0 {
 			_, _ = fmt.Fprintf(osStdout, "  From the sandbox: %d written, %d deleted, %s received.\n", p.Written, p.Deleted, sandboxSessionBytes(p.Bytes))
 			printSandboxSyncChunks(p.Chunks, "received")
+		}
+		if report.KeptAs != "" {
+			_, _ = fmt.Fprintf(osStdout, "  The local files it replaced or deleted are kept for 7 days: gregale sandbox session sync-restore %q --from %s\n", report.Local, report.KeptAs)
 		}
 	}
 	if g := report.Git; g != nil && !report.DryRun {
