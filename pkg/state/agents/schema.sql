@@ -165,6 +165,14 @@ CREATE TABLE agent_run_callbacks (
  delivered_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE agent_run_issues (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ app_id uuid,
+ issue_id uuid,
+ deployment_id uuid,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE agent_github_subscriptions (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
@@ -448,7 +456,8 @@ CREATE TABLE sandbox_tools (
  name text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
- deleted_at timestamptz
+ deleted_at timestamptz,
+ spend_cap_millicents bigint
 );
 CREATE UNIQUE INDEX sandbox_tools_name ON sandbox_tools (account_id, name) WHERE deleted_at IS NULL;
 CREATE TABLE sandbox_tool_versions (
@@ -502,7 +511,10 @@ CREATE TABLE sandbox_tool_calls (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  started_at timestamptz,
- finished_at timestamptz
+ finished_at timestamptz,
+ session_id uuid,
+ reserved_mb_ms bigint NOT NULL DEFAULT 0,
+ settled_at timestamptz
 );
 CREATE UNIQUE INDEX sandbox_tool_calls_idempotency ON sandbox_tool_calls (caller_account_id, idempotency_key)
  WHERE idempotency_key IS NOT NULL;
@@ -1657,7 +1669,7 @@ CREATE TABLE sandbox_tool_statements (
  finalized_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX sandbox_tool_statements_period ON sandbox_tool_statements (account_id, period_start, grantee_kind, grantee_id);
--- ADR-20261222164500 slice 2 (migration 20261223101301200).
+-- ADR-20261222164500 slice 2 (migration 20261223161804200).
 ALTER TABLE agent_runs ADD COLUMN offer_revision integer;
 CREATE TABLE agent_offers (
  agent_id uuid PRIMARY KEY,
@@ -1709,8 +1721,32 @@ CREATE TABLE platform_tenant_plan_agents (
  included_runs_per_month bigint NOT NULL DEFAULT 0,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
-
-
+CREATE TABLE sandbox_tool_spend (
+ tool_id uuid NOT NULL,
+ period_start timestamptz NOT NULL,
+ billable_mb_ms bigint NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (tool_id, period_start)
+);
+CREATE TABLE sandbox_tool_billing_policies (
+ account_id uuid PRIMARY KEY,
+ block_overdue_after_days integer NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+-- pkg/state owns this table; only the columns the overdue rule reads.
+CREATE TABLE usage_statement_invoice_exports (
+ id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ source_kind text NOT NULL,
+ statement_id uuid NOT NULL,
+ status text NOT NULL,
+ payment_status text,
+ amount_remaining_minor bigint,
+ due_at timestamptz,
+ status_synced_at timestamptz,
+ next_status_sync_at timestamptz
+);
 CREATE TABLE sandbox_warm_snapshots (
  capture_id text PRIMARY KEY,
  slot_id text NOT NULL,
@@ -1731,7 +1767,8 @@ CREATE TABLE sandbox_warm_snapshots (
  fc_version text NOT NULL DEFAULT '',
  mem_bytes bigint NOT NULL DEFAULT 0,
  changed_at timestamptz NOT NULL DEFAULT now(),
- last_used_at timestamptz NOT NULL DEFAULT now()
+ last_used_at timestamptz NOT NULL DEFAULT now(),
+ docker boolean NOT NULL DEFAULT false
 );
 CREATE UNIQUE INDEX sandbox_warm_snapshots_live_slot ON sandbox_warm_snapshots (slot_id) WHERE state IN ('capturing', 'ready');
 

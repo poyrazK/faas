@@ -1473,6 +1473,16 @@ type AgentRunEvent struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+// ADR-20261223090000: the issue an agent run explains; a null issue_id means its evidence and answer were erased.
+type AgentRunIssue struct {
+	RunID        pgtype.UUID
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	IssueID      pgtype.UUID
+	DeploymentID pgtype.UUID
+	CreatedAt    pgtype.Timestamptz
+}
+
 // ADR-20261027090010 agent run outputs written by agentd: inline result.json, the output file manifest and the log tail.
 type AgentRunOutput struct {
 	RunID        pgtype.UUID
@@ -22170,6 +22180,16 @@ type SandboxTool struct {
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
 	DeletedAt pgtype.Timestamptz
+	// ADR-20261218142233 amendment 4: the most grantees' calls may cost the owner in a UTC month (USD millicents); null for no cap.
+	SpendCapMillicents pgtype.Int8
+}
+
+// ADR-20261218142233 amendment 4: refuse a grantee's calls once its statement invoice is this many days overdue; no row never refuses.
+type SandboxToolBillingPolicy struct {
+	AccountID             pgtype.UUID
+	BlockOverdueAfterDays int32
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
 }
 
 // ADR-20261218142233 §6: one call of a ready tool version, run in a session from its ready checkpoint.
@@ -22198,6 +22218,11 @@ type SandboxToolCall struct {
 	UpdatedAt       pgtype.Timestamptz
 	StartedAt       pgtype.Timestamptz
 	FinishedAt      pgtype.Timestamptz
+	// ADR-20261218142233 amendment 4: the session the call ran in, kept after the run clears its progress so its measured use can be settled.
+	SessionID pgtype.UUID
+	// ADR-20261218142233 amendment 4: the most a grantee's call may use, held against the tool's cap until settled_at.
+	ReservedMbMs int64
+	SettledAt    pgtype.Timestamptz
 }
 
 // ADR-20261218142233 §9: priced succeeded grantee calls, counted per owner, grantee, month, tool version and price.
@@ -22229,6 +22254,14 @@ type SandboxToolGrant struct {
 	ExpiresAt       pgtype.Timestamptz
 	CreatedAt       pgtype.Timestamptz
 	RevokedAt       pgtype.Timestamptz
+}
+
+// ADR-20261218142233 amendment 4: the measured sandbox use of grantees' settled calls, per tool and UTC month of the call.
+type SandboxToolSpend struct {
+	ToolID       pgtype.UUID
+	PeriodStart  pgtype.Timestamptz
+	BillableMbMs int64
+	UpdatedAt    pgtype.Timestamptz
 }
 
 // ADR-20261218142233 §9: one grantee's charges of one closed month, frozen at finalize and exported to the owner's provider.
@@ -22321,6 +22354,7 @@ type SandboxWarmSnapshot struct {
 	MemBytes          int64
 	ChangedAt         pgtype.Timestamptz
 	LastUsedAt        pgtype.Timestamptz
+	Docker            bool
 }
 
 type SandboxWorkflowStage struct {

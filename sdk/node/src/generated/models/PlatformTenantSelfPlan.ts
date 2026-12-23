@@ -26,5 +26,9 @@ export type PlatformTenantSelfPlan = {
   request_budget?: PlatformTenantPlanBudget;
   ai_customer_daily_token_limit?: number;
   ai_customer_daily_cost_limit_millicents?: number;
+  /**
+   * What the plan includes; null when it includes everything.
+   */
+  features?: any[] | null;
 };
 

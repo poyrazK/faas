@@ -3,6 +3,7 @@ package manifest
 import (
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 // DiskEncryption encrypts each host's data volume at rest
@@ -48,9 +49,15 @@ func (m *Manifest) validateDiskEncryption() Errors {
 			"name at least one operator age recipient; without one, losing every Tang server loses the data"})
 	}
 	for i, r := range d.RecoveryRecipients {
-		if !ageRecipientRe.MatchString(r) {
-			errs = append(errs, Error{fmt.Sprintf("disk_encryption.recovery_recipients[%d]", i),
-				"must be an age public key (age1…), never an identity"})
+		field := fmt.Sprintf("disk_encryption.recovery_recipients[%d]", i)
+		switch {
+		case strings.HasPrefix(r, "age1pq1"):
+			// ADR-20261203090749: hosts seal the recovery key with the
+			// distribution's age CLI, which predates post-quantum keys.
+			errs = append(errs, Error{field,
+				"must be a classic age public key for now: hosts seal the recovery key with the distribution's age CLI, which cannot seal to a post-quantum (age1pq1…) key"})
+		case !ageRecipientRe.MatchString(r):
+			errs = append(errs, Error{field, "must be an age public key (age1…), never an identity"})
 		}
 	}
 	// A host never unlocks from its own Tang server: its keys sit on the

@@ -76,6 +76,7 @@ import type { PlatformTenantSelfActivationResponse } from '../models/PlatformTen
 import type { PlatformTenantSelfConsumerResponse } from '../models/PlatformTenantSelfConsumerResponse.js';
 import type { PlatformTenantSelfConsumerRevocationResponse } from '../models/PlatformTenantSelfConsumerRevocationResponse.js';
 import type { PlatformTenantSelfConsumersResponse } from '../models/PlatformTenantSelfConsumersResponse.js';
+import type { PlatformTenantSelfFeaturesResponse } from '../models/PlatformTenantSelfFeaturesResponse.js';
 import type { PlatformTenantSelfHealthResponse } from '../models/PlatformTenantSelfHealthResponse.js';
 import type { PlatformTenantSelfHostnameResponse } from '../models/PlatformTenantSelfHostnameResponse.js';
 import type { PlatformTenantSelfPlanChange } from '../models/PlatformTenantSelfPlanChange.js';
@@ -3055,6 +3056,27 @@ export class PlatformTenantsService {
       errors: {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+      },
+    });
+  }
+  /**
+   * Read which features this tenant has now.
+   * Requires a tenant-bound access token with platform_tenant:plan:read.
+   * Lists the features the tenant has, and those that a plan it may pick
+   * would add with `allowed: false`. Other features of the provider are
+   * left out.
+   *
+   * @returns PlatformTenantSelfFeaturesResponse The tenant's features.
+   * @throws ApiError
+   */
+  public static getPlatformTenantSelfFeatures(): CancelablePromise<PlatformTenantSelfFeaturesResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/platform-tenant-self/features',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
       },
     });
   }

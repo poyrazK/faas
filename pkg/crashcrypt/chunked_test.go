@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 // memoryImage is a guest-memory-like plaintext: mostly zero, with random
@@ -31,7 +31,7 @@ func memoryImage(t testing.TB, size, dataEvery int) []byte {
 	return b
 }
 
-func sealChunked(t testing.TB, plain []byte, id *age.X25519Identity) []byte {
+func sealChunked(t testing.TB, plain []byte, id *agekey.Identity) []byte {
 	t.Helper()
 	var out bytes.Buffer
 	if err := EncryptChunked(&out, bytes.NewReader(plain), id.Recipient()); err != nil {
@@ -40,7 +40,7 @@ func sealChunked(t testing.TB, plain []byte, id *age.X25519Identity) []byte {
 	return out.Bytes()
 }
 
-func decryptFile(t testing.TB, sealed []byte, id *age.X25519Identity) ([]byte, error) {
+func decryptFile(t testing.TB, sealed []byte, id *agekey.Identity) ([]byte, error) {
 	t.Helper()
 	f, err := os.Create(filepath.Join(t.TempDir(), "plain"))
 	if err != nil {
@@ -62,7 +62,7 @@ func decryptFile(t testing.TB, sealed []byte, id *age.X25519Identity) ([]byte, e
 }
 
 func TestChunkedRoundTrip(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestChunkedRoundTrip(t *testing.T) {
 // Zero chunks never reach the object: a mostly-zero image seals to roughly
 // its non-zero bytes.
 func TestChunkedSkipsZeroChunks(t *testing.T) {
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	plain := make([]byte, 64*ChunkSize)
 	if _, err := rand.Read(plain[10*ChunkSize : 11*ChunkSize]); err != nil {
 		t.Fatal(err)
@@ -108,8 +108,8 @@ func TestChunkedSkipsZeroChunks(t *testing.T) {
 // Every alteration a store holder could make is refused, never read as
 // zeros or as a shorter object.
 func TestChunkedRefusesTampering(t *testing.T) {
-	id, _ := age.GenerateX25519Identity()
-	other, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
+	other, _ := agekey.GenerateClassicIdentity()
 	plain := memoryImage(t, 4*ChunkSize, ChunkSize)
 	sealed := sealChunked(t, plain, id)
 	// Locate the first record after the header.
@@ -126,7 +126,7 @@ func TestChunkedRefusesTampering(t *testing.T) {
 	binary.BigEndian.PutUint64(renumbered[first:], 2)
 	for name, tc := range map[string]struct {
 		data []byte
-		id   *age.X25519Identity
+		id   *agekey.Identity
 	}{
 		"flipped byte":      {flip, id},
 		"dropped record":    {dropped, id},
@@ -156,7 +156,7 @@ func TestChunkedRefusesTampering(t *testing.T) {
 
 // v1 objects stay readable through the parallel path.
 func TestDecryptToFileReadsV1(t *testing.T) {
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	plain := memoryImage(t, 2*ChunkSize+7, ChunkSize)
 	var v1 bytes.Buffer
 	if err := Encrypt(&v1, bytes.NewReader(plain), id.Recipient()); err != nil {
@@ -174,7 +174,7 @@ func TestChunkedFasterThanV1(t *testing.T) {
 	if os.Getenv("CRASHCRYPT_BENCH") != "1" {
 		t.Skip("set CRASHCRYPT_BENCH=1")
 	}
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	plain := memoryImage(t, 512<<20, 1<<20)
 	var v1 bytes.Buffer
 	if err := Encrypt(&v1, bytes.NewReader(plain), id.Recipient()); err != nil {

@@ -3,7 +3,7 @@ package alerts_test
 import (
 	"context"
 	"errors"
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
@@ -33,7 +33,7 @@ func TestMCPPolicyConvergenceAlertsFireDeduplicateAndResolve(t *testing.T) {
 	store := &mcpConvergenceStore{MemStore: base, snapshot: api.MCPPolicyConvergenceSnapshot{State: "pending", DesiredRevision: 42, ServingGateways: 2, UnconvergedGateways: 1, AdmissionID: "receipt-id", AdmissionHistoryPath: "/v1/deployments/target/audit", PolicyStatusPath: "/v1/apps/alert-app/policy/status?edge_rules_scope=account"}}
 	dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
 	now := time.Now().UTC()
-	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: store, Audit: audit.New(base, discardLog(), nil, "meterd"), Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
+	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: store, Audit: audit.New(base, discardLog(), nil, "meterd"), Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
 	stats, err := evaluator.RunOnce(t.Context())
 	if err != nil || stats.Fired != 1 || dispatch.callCount() != 1 {
 		t.Fatalf("fire: %+v %v", stats, err)
@@ -95,7 +95,7 @@ func TestMCPPolicyConvergenceUnknownAndPaused(t *testing.T) {
 			rule, identity, _ := seedRule(t, base, scenario.metric, state.AlertGt, 0)
 			store := &mcpConvergenceStore{MemStore: base, snapshot: api.MCPPolicyConvergenceSnapshot{State: scenario.signal, UnconvergedGateways: scenario.value}, err: scenario.err}
 			dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200}}
-			evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: store, Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch, Log: discardLog()})
+			evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: store, Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatch, Log: discardLog()})
 			stats, err := evaluator.RunOnce(t.Context())
 			if err != nil || stats.Fired != scenario.fired {
 				t.Fatalf("%+v %v", stats, err)

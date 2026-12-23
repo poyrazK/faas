@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
@@ -445,9 +445,9 @@ func TestNativeIssueLinearConnectionScopesSealsAndDisconnects(t *testing.T) {
 	path := "/v1/apps/" + app.Slug + "/issue-tracker-linear-connection"
 	provider := &nativeLinearFake{}
 	apidserver.IssueNativeSetLinearVerifier(e, provider)
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	previous := *apidserver.SetSecretRecipient
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
 	t.Cleanup(func() { *apidserver.SetSecretRecipient = previous })
 	initial := apidserver.IssueDecode[api.IssueTrackerLinearConnection](t, e.Do(t, "GET", path, nil, nil), 200)
 	if initial.Connected || initial.Revision != 0 {
@@ -472,7 +472,7 @@ func TestNativeIssueLinearConnectionScopesSealsAndDisconnects(t *testing.T) {
 		t.Fatal("credential not sealed", err)
 	}
 	scope := issuetrackers.LinearCredentialScope{AccountID: acct.ID, AppID: app.ID, Identity: issuetracker.LinearIdentity{WorkspaceID: out.WorkspaceID, TeamID: out.TeamID, ViewerID: out.ViewerID}}
-	token, err := issuetrackers.OpenLinearCredential([]*age.X25519Identity{identity}, scope, record.SealedCredential)
+	token, err := issuetrackers.OpenLinearCredential([]*agekey.Identity{identity}, scope, record.SealedCredential)
 	if err != nil || token != in.APIKey {
 		t.Fatal("sealed identity invalid", err)
 	}
@@ -568,10 +568,10 @@ func TestNativeIssueLinearCreationRecoversUUIDAndRejectsRevokedConnections(t *te
 	if w := e.Do(t, "POST", path, in, reporter); w.Code != 401 && w.Code != 403 {
 		t.Fatal("reporter reached stored credential", w.Code)
 	}
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	prevRecipient, prevIdentities := *apidserver.SetSecretRecipient, *apidserver.MfaIdentities
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
-	*apidserver.MfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
+	*apidserver.MfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { *apidserver.SetSecretRecipient = prevRecipient; *apidserver.MfaIdentities = prevIdentities })
 	verifier := &nativeLinearFake{}
 	apidserver.IssueNativeSetLinearVerifier(e, verifier)
@@ -708,10 +708,10 @@ func TestNativeIssueLinearStatusPinsPreviewAndRequiresWorkflowSelection(t *testi
 	if w := e.Do(t, "GET", path, nil, reporter); w.Code != 401 && w.Code != 403 {
 		t.Fatal("reporter read stored provider credentials", w.Code)
 	}
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	oldRecipient, oldIDs := *apidserver.SetSecretRecipient, *apidserver.MfaIdentities
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
-	*apidserver.MfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
+	*apidserver.MfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { *apidserver.SetSecretRecipient = oldRecipient; *apidserver.MfaIdentities = oldIDs })
 	verifier := &nativeLinearFake{}
 	apidserver.IssueNativeSetLinearVerifier(e, verifier)
@@ -773,10 +773,10 @@ func TestNativeIssueLinearAutoSyncPersistsMappingsAndRecoversUncertainWrites(t *
 	issuePath := base + "/issues/" + accepted.IssueID
 	link := apidserver.IssueDecode[api.IssueTrackerLink](t, e.Do(t, "POST", issuePath+"/tracker-links", api.PutIssueTrackerLinkRequest{URL: "https://linear.app/acme/issue/PAY-42"}, nil), 200)
 	path := issuePath + "/tracker-links/" + link.ID
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	oldRecipient, oldIDs := *apidserver.SetSecretRecipient, *apidserver.MfaIdentities
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
-	*apidserver.MfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
+	*apidserver.MfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { *apidserver.SetSecretRecipient = oldRecipient; *apidserver.MfaIdentities = oldIDs })
 	apidserver.IssueNativeSetLinearVerifier(e, &nativeLinearFake{})
 	conn := api.UpdateIssueTrackerLinearConnectionRequest{Connected: true, TeamID: uuid.NewString(), APIKey: "lin_api_secret"}
@@ -846,10 +846,10 @@ func TestNativeIssueDashboardTrackerSyncReviewConnectAndRecovery(t *testing.T) {
 	accepted := apidserver.IssueDecode[api.IssueEventResponse](t, e.Do(t, "POST", base+"/issue-events", api.IssueEvent{EventID: uuid.NewString(), OccurredAt: time.Now().UTC(), ExceptionType: "DashboardSync", Message: "failed"}, map[string]string{"Authorization": "Bearer " + token.Token}), 202)
 	issuePath := base + "/issues/" + accepted.IssueID
 	link := apidserver.IssueDecode[api.IssueTrackerLink](t, e.Do(t, "POST", issuePath+"/tracker-links", api.PutIssueTrackerLinkRequest{URL: "https://linear.app/acme/issue/PAY-42"}, nil), 200)
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	oldRecipient, oldIDs := *apidserver.SetSecretRecipient, *apidserver.MfaIdentities
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
-	*apidserver.MfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
+	*apidserver.MfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { *apidserver.SetSecretRecipient = oldRecipient; *apidserver.MfaIdentities = oldIDs })
 	apidserver.IssueNativeSetLinearVerifier(e, &nativeLinearFake{})
 	team := uuid.NewString()
@@ -1107,10 +1107,10 @@ func TestNativeIssueLinearCallbacksAreScopedDurableHintsAndPreserveClaimWakeups(
 	accepted := apidserver.IssueDecode[api.IssueEventResponse](t, e.Do(t, "POST", base+"/issue-events", api.IssueEvent{EventID: uuid.NewString(), OccurredAt: time.Now().UTC(), ExceptionType: "CallbackError", Message: "failed"}, map[string]string{"Authorization": "Bearer " + token.Token}), 202)
 	issuePath := base + "/issues/" + accepted.IssueID
 	link := apidserver.IssueDecode[api.IssueTrackerLink](t, e.Do(t, "POST", issuePath+"/tracker-links", api.PutIssueTrackerLinkRequest{URL: "https://linear.app/acme/issue/PAY-42"}, nil), 200)
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	oldRecipient, oldIDs := *apidserver.SetSecretRecipient, *apidserver.MfaIdentities
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
-	*apidserver.MfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
+	*apidserver.MfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { *apidserver.SetSecretRecipient = oldRecipient; *apidserver.MfaIdentities = oldIDs })
 	apidserver.IssueNativeSetLinearVerifier(e, &nativeLinearFake{})
 	secret := "linear_signing_secret_1234567890abcdef"
@@ -1511,10 +1511,10 @@ func TestNativeIssueDirectionalWorkerReopensAndHoldsResolutions(t *testing.T) {
 				}
 				apidserver.IssueNativeSetClients(e, &nativeGitHubFake{repoID: 100}, ghProvider)
 			} else {
-				identity, _ := age.GenerateX25519Identity()
+				identity, _ := agekey.GenerateClassicIdentity()
 				oldRecipient, oldIDs := *apidserver.SetSecretRecipient, *apidserver.MfaIdentities
-				*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
-				*apidserver.MfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+				*apidserver.SetSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
+				*apidserver.MfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 				t.Cleanup(func() { *apidserver.SetSecretRecipient = oldRecipient; *apidserver.MfaIdentities = oldIDs })
 				apidserver.IssueNativeSetLinearVerifier(e, &nativeLinearFake{})
 				conn := api.UpdateIssueTrackerLinearConnectionRequest{Connected: true, TeamID: uuid.NewString(), APIKey: "lin_api_secret"}
@@ -3735,12 +3735,12 @@ func TestNativeIssueSlackDestinationsThreadRetryAndFenceDeliveries(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	previous := *apidserver.SetSecretRecipient
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
 	t.Cleanup(func() { *apidserver.SetSecretRecipient = previous })
 	if _, err = st.PutIssueTeam(t.Context(), app.ID, app.AccountID, app.AccountID, team.Key, api.PutIssueTeamRequest{Name: team.Name, MemberAccountIDs: []string{member.ID}}, time.Now()); err != nil {
 		t.Fatal(err)
@@ -3853,7 +3853,7 @@ func TestNativeIssueSlackDestinationsThreadRetryAndFenceDeliveries(t *testing.T)
 	if strings.Contains(string(sealed), "xoxb-fake-token") {
 		t.Fatal("plaintext token stored")
 	}
-	if token, err := issueslack.OpenToken([]*age.X25519Identity{identity}, sealed); err != nil || token != "xoxb-fake-token" {
+	if token, err := issueslack.OpenToken([]*agekey.Identity{identity}, sealed); err != nil || token != "xoxb-fake-token" {
 		t.Fatal("sealed token", err)
 	}
 	if page := getAs(*e.Acct()); page.Code != 200 || strings.Contains(page.Body.String(), "xoxb-fake-token") {
@@ -3995,7 +3995,7 @@ func TestNativeIssueSlackDestinationsThreadRetryAndFenceDeliveries(t *testing.T)
 		copy.URL = &u
 		return fake.Client().Transport.RoundTrip(copy)
 	})})
-	worker := issueslack.Worker{Store: st, Client: client, OpenToken: func(blob []byte) (string, error) { return issueslack.OpenToken([]*age.X25519Identity{identity}, blob) }, DashboardBase: "https://gregale.example"}
+	worker := issueslack.Worker{Store: st, Client: client, OpenToken: func(blob []byte) (string, error) { return issueslack.OpenToken([]*agekey.Identity{identity}, blob) }, DashboardBase: "https://gregale.example"}
 	step := func(want bool) {
 		t.Helper()
 		ok, err := worker.Step(t.Context())

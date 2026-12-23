@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/outbound"
@@ -24,12 +24,12 @@ import (
 func TestCustomerModelKeyJourney(t *testing.T) {
 	e := apidserver.SetupPGHandler(t, api.PlanPro)
 	e.ConfigureAgentsForTest(t)
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	previous := *apidserver.OutboundCredentialRecipient
-	*apidserver.OutboundCredentialRecipient = func() *age.X25519Recipient { return identity.Recipient() }
+	*apidserver.OutboundCredentialRecipient = func() *agekey.Recipient { return identity.Recipient() }
 	t.Cleanup(func() { *apidserver.OutboundCredentialRecipient = previous })
 	ctx := t.Context()
 	pool, account := (*e.Pool()), (*e.Acct()).ID
@@ -93,7 +93,7 @@ func TestCustomerModelKeyJourney(t *testing.T) {
 		}
 	}
 	// Only outboundd's identity opens it, as the credential the gateway sends.
-	resolver, err := outbound.NewPostgresSealedCredentialResolver(pool, []*age.X25519Identity{identity}, nil)
+	resolver, err := outbound.NewPostgresSealedCredentialResolver(pool, []*agekey.Identity{identity}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

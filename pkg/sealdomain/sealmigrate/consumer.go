@@ -5,8 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -30,7 +29,7 @@ type ConsumerStore interface {
 // (consumer.age.previous). Each value keeps its namespace, which binds it
 // to its account, consumer and field. A value the consumer replaced or
 // removed meanwhile is left alone and counted as changed.
-func MigrateConsumer(ctx context.Context, store ConsumerStore, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func MigrateConsumer(ctx context.Context, store ConsumerStore, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil || len(legacy) == 0 {
 		return MigrationReport{}, errors.New("sealmigrate: consumer re-seal needs the store, the domain identity and the previous identity")
 	}
@@ -40,7 +39,7 @@ func MigrateConsumer(ctx context.Context, store ConsumerStore, domain *age.X2551
 // CheckConsumer counts, without writing, the consumer credentials the
 // previous identity still opens: secretd may drop consumer.age.previous only
 // once Pending is zero.
-func CheckConsumer(ctx context.Context, store ConsumerLister, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func CheckConsumer(ctx context.Context, store ConsumerLister, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil {
 		return MigrationReport{}, errors.New("sealmigrate: consumer check needs the store and the domain identity")
 	}
@@ -49,7 +48,7 @@ func CheckConsumer(ctx context.Context, store ConsumerLister, domain *age.X25519
 
 // walkConsumer visits every stored consumer credential. With reseal nil it
 // only counts.
-func walkConsumer(ctx context.Context, store ConsumerLister, domain *age.X25519Identity, legacy []*age.X25519Identity, reseal func(context.Context, state.ConsumerSealedCredential, []byte, string) (bool, error)) (MigrationReport, error) {
+func walkConsumer(ctx context.Context, store ConsumerLister, domain *agekey.Identity, legacy []*agekey.Identity, reseal func(context.Context, state.ConsumerSealedCredential, []byte, string) (bool, error)) (MigrationReport, error) {
 	kid := domain.Recipient().String()
 	report := MigrationReport{Domain: sealdomain.Consumer, Target: kid}
 	afterConsumer, afterName := "", ""

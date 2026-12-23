@@ -10,8 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
@@ -19,12 +18,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/webhookout"
 )
 
-func resolveEvaluator(store *state.MemStore, prom *stubPromQL, dispatch alerts.Dispatcher, ident *age.X25519Identity) *alerts.Evaluator {
+func resolveEvaluator(store *state.MemStore, prom *stubPromQL, dispatch alerts.Dispatcher, ident *agekey.Identity) *alerts.Evaluator {
 	return alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store:      store,
 		PromQL:     prom,
 		Audit:      audit.New(store, discardLog(), nil, "meterd"),
-		Identities: func() []*age.X25519Identity { return []*age.X25519Identity{ident} },
+		Identities: func() []*agekey.Identity { return []*agekey.Identity{ident} },
 		Dispatcher: dispatch,
 		Now:        func() time.Time { return time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC) },
 		Log:        discardLog(),
@@ -95,7 +94,7 @@ func TestEvaluator_ObserveOnlySendsSignedStandDownToOriginalWebhook(t *testing.T
 	dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200}}
 	eval := func() *alerts.Evaluator {
 		return alerts.NewEvaluator(alerts.EvaluatorOptions{
-			Store: store, Identity: func() *age.X25519Identity { return ident },
+			Store: store, Identity: func() *agekey.Identity { return ident },
 			PromQL:     &anomalyProm{currentSamples: 400, pastSamples: 100, trafficDays: 7},
 			Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog(),
 		})

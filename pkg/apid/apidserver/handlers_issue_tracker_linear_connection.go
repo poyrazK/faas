@@ -57,7 +57,7 @@ func (s *server) updateIssueTrackerLinearConnection(w http.ResponseWriter, r *ht
 	}
 	// The Linear credential is an account value (ADR 20261022111812); no
 	// recipient leaves the connection unsealable, which configuration reports.
-	recipients, _ := accountRecipients(hostSecretRecipient())
+	recipients := accountServiceRecipients()
 	verifier := s.nativeLinearVerifier
 	if verifier == nil {
 		verifier = issuetracker.NewClient(nil)

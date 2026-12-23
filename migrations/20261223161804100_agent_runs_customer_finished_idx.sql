@@ -1,4 +1,4 @@
--- filename: 20261223101301100_agent_runs_customer_finished_idx.sql
+-- filename: 20261223161804100_agent_runs_customer_finished_idx.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 -- +goose Up

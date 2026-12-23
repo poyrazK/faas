@@ -9,12 +9,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"filippo.io/age"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretd"
 )
@@ -121,7 +121,7 @@ func TestRegistryFetch(t *testing.T) {
 	for _, basicOnly := range []bool{false, true} {
 		reg := newFakeRegistry(t, basicOnly)
 		f := newFixture(t, 0)
-		build, err := age.GenerateX25519Identity()
+		build, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -141,7 +141,7 @@ func TestRegistryFetch(t *testing.T) {
 		if _, code := fetch("app-a", "GET", manifest); code != codes.FailedPrecondition {
 			t.Fatalf("without a build identity = %v", code)
 		}
-		f.server.WithBuildIdentities([]*age.X25519Identity{build})
+		f.server.WithBuildIdentities([]*agekey.Identity{build})
 		for range 2 {
 			s, code := fetch("app-a", "GET", manifest)
 			status, digest, body := s.result()
