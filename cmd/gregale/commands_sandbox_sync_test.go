@@ -652,6 +652,18 @@ func TestSandboxSessionSyncWatch(t *testing.T) {
 	if sb.failNextPush.Load() {
 		t.Fatal("the push never failed: the test did not test a retry")
 	}
+	// Deleting many files is held, while other changes keep syncing; a
+	// one-time sync with --allow-deletes then makes the deletes.
+	writeFiles(t, local, bulkFiles("bulk", 30))
+	waitFor("the bulk files to reach the sandbox", func() bool { return countFiles(t, filepath.Join(remote, "app/bulk")) == 30 })
+	if err := os.RemoveAll(filepath.Join(local, "bulk")); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, local, map[string]string{"g.txt": "beside held deletes"})
+	waitFor("the edit beside the held deletes", hasFile(filepath.Join(remote, "app/g.txt"), "beside held deletes"))
+	if n := countFiles(t, filepath.Join(remote, "app/bulk")); n != 30 {
+		t.Fatalf("the watch deleted files it should hold: %d left", n)
+	}
 	cancel()
 	select {
 	case code := <-done:
@@ -974,6 +986,79 @@ func syncFixture(t *testing.T, localFiles, remoteFiles map[string]string) (local
 		return main.Run(append([]string{"sandbox", "session", "sync", commandSandboxID, local, "--to", "/workspace/app"}, extra...))
 	}
 	return local, remote, sb, sync, out, errOut
+}
+
+// bulkFiles are n files with different contents under dir.
+func bulkFiles(dir string, n int) map[string]string {
+	out := map[string]string{}
+	for i := range n {
+		out[fmt.Sprintf("%s/f%02d", dir, i)] = fmt.Sprintf("file %d", i)
+	}
+	return out
+}
+
+func countFiles(t *testing.T, dir string) int {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return len(entries)
+}
+
+// TestSandboxSessionSyncStopsBulkDeletes: an emptied directory, on either
+// side, does not empty the other one until --allow-deletes.
+func TestSandboxSessionSyncStopsBulkDeletes(t *testing.T) {
+	for _, side := range []string{"local", "sandbox"} {
+		t.Run(side, func(t *testing.T) {
+			local, remote, sb, sync, stdout, stderr := syncFixture(t, bulkFiles("src", 20), nil)
+			if code := sync(); code != 0 {
+				t.Fatalf("first sync: %s", stderr)
+			}
+			gone, kept := filepath.Join(local, "src"), filepath.Join(remote, "app/src")
+			if side == "sandbox" {
+				gone, kept = kept, gone
+			}
+			if err := os.RemoveAll(gone); err != nil {
+				t.Fatal(err)
+			}
+			writeFiles(t, local, map[string]string{"new.txt": "n"})
+			pushes := sb.pushes
+			if code := sync(); code != 1 || !strings.Contains(stderr.String(), "20 of 20 synced files") || !strings.Contains(stderr.String(), "--allow-deletes") {
+				t.Fatalf("code %d: %s", code, stderr)
+			}
+			if n := countFiles(t, kept); n != 20 || sb.pushes != pushes {
+				t.Fatalf("a stopped sync changed something: %d files left, %d pushes", n, sb.pushes-pushes)
+			}
+			if code := sync("--dry-run"); code != 0 || !strings.Contains(stdout.String(), "needs --allow-deletes") {
+				t.Fatalf("dry run %d: %s%s", code, stdout, stderr)
+			}
+			if code := sync("--json"); code != 1 || !strings.Contains(stderr.String(), api.CodeSandboxSyncBulkDelete) {
+				t.Fatalf("json: %s", stderr)
+			}
+			if code := sync("--allow-deletes"); code != 0 || countFiles(t, kept) != 0 {
+				t.Fatalf("allowed sync %d: %s", code, stderr)
+			}
+			if got, err := os.ReadFile(filepath.Join(remote, "app/new.txt")); err != nil || string(got) != "n" {
+				t.Fatalf("the rest did not sync: %q %v", got, err)
+			}
+		})
+	}
+}
+
+// TestSandboxSessionSyncRenamedDirectory: a rename moves files, so its
+// deletes need no permission.
+func TestSandboxSessionSyncRenamedDirectory(t *testing.T) {
+	local, remote, _, sync, _, stderr := syncFixture(t, bulkFiles("old", 60), nil)
+	if code := sync(); code != 0 {
+		t.Fatalf("first sync: %s", stderr)
+	}
+	if err := os.Rename(filepath.Join(local, "old"), filepath.Join(local, "new")); err != nil {
+		t.Fatal(err)
+	}
+	if code := sync(); code != 0 || countFiles(t, filepath.Join(remote, "app/new")) != 60 || countFiles(t, filepath.Join(remote, "app/old")) != 0 {
+		t.Fatalf("rename %d: %s", code, stderr)
+	}
 }
 
 // TestSandboxSessionSyncPullTradesNames: the sandbox replaces a directory

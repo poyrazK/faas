@@ -19,11 +19,15 @@ func TestSandboxSyncTool(t *testing.T) {
 	dir := t.TempDir()
 	var mu sync.Mutex
 	var calls [][]string
-	conflict := false
+	conflict, bulk := false, false
 	cli := func(_ context.Context, args []string, _ []byte) (LocalCLIResult, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		calls = append(calls, args)
+		if bulk {
+			data, _ := json.Marshal(api.NewProblem(409, api.CodeSandboxSyncBulkDelete, "Sync would delete many files", "60 of 60 synced files"))
+			return LocalCLIResult{ExitCode: 1, Stderr: data}, nil
+		}
 		if conflict {
 			p := api.NewProblem(409, api.CodeSandboxSyncConflict, "Sync conflict", "1 path changed on both sides")
 			p.SyncConflicts = []api.SandboxSyncConflict{{Path: "main.go", Local: "f:aa", Remote: "f:bb", Base: "f:cc"}}
@@ -50,10 +54,15 @@ func TestSandboxSyncTool(t *testing.T) {
 	if string(out["applied"]) != "false" || !strings.Contains(string(out["code"]), api.CodeSandboxSyncConflict) || !strings.Contains(string(out["conflicts"]), "main.go") {
 		t.Fatalf("conflict result = %v", out)
 	}
+	bulk = true
+	out = callTool(t, ctx, cs, sandboxSyncTool, map[string]any{"sandbox_id": "sbx-1", "path": dir, "allow_deletes": true}, false)
+	if string(out["applied"]) != "false" || !strings.Contains(string(out["code"]), api.CodeSandboxSyncBulkDelete) || !slices.Contains(calls[2], "--allow-deletes") {
+		t.Fatalf("bulk delete result = %v, args %v", out, calls[2])
+	}
 	for _, bad := range []map[string]any{{"sandbox_id": "sbx-1", "path": "relative"}, {"sandbox_id": "-x", "path": dir}, {"sandbox_id": "sbx-1", "path": "/"}} {
 		callTool(t, ctx, cs, sandboxSyncTool, bad, true)
 	}
-	if len(calls) != 2 {
+	if len(calls) != 3 {
 		t.Fatalf("refused calls still ran the CLI: %v", calls)
 	}
 }

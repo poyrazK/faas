@@ -545,6 +545,38 @@ export function planSync(base: Index, local: Index, remote: Index, direction: Di
   return plan;
 }
 
+/** The most files a sync loses on one side unasked (pkg/wsync's BulkDeleteMax). */
+export const BULK_DELETE_MAX = 50;
+/** The most of the agreed tree it loses unasked, once it loses BULK_DELETE_MIN files. */
+export const BULK_DELETE_PERCENT = 25;
+export const BULK_DELETE_MIN = 10;
+
+/** One side's deletes, over the limit. */
+export type BulkDelete = {
+  /** push: files in the sandbox; pull: local ones. */
+  side: 'push' | 'pull';
+  /** Deletes whose contents the sync writes nowhere else on that side. */
+  lost: number;
+  /** Files both sides last agreed on. */
+  of: number;
+  /** Every delete planned on that side, moved files included. */
+  paths: string[];
+};
+
+/** pkg/wsync's BulkDeletes: the sides whose deletes are over the limit. */
+export function bulkDeletes(plan: SyncPlan, base: Index): BulkDelete[] {
+  const out: BulkDelete[] = [];
+  for (const side of ['pull', 'push'] as const) {
+    const written = new Set(plan[side].filter((op) => op.kind === 'put').map((op) => version(op.entry)));
+    const deletes = plan[side].filter((op) => op.kind === 'delete');
+    const lost = deletes.filter((op) => !written.has(op.base)).length;
+    if (lost > BULK_DELETE_MAX || (lost >= BULK_DELETE_MIN && lost * 100 > base.size * BULK_DELETE_PERCENT)) {
+      out.push({ side, lost, of: base.size, paths: deletes.map((op) => op.path) });
+    }
+  }
+  return out;
+}
+
 /** pkg/wsync's NextBase: what both sides agree on once the plan applied. */
 export function nextBase(plan: SyncPlan, base: Index, local: Index, remote: Index): Index {
   const pushed = new Set(plan.push.map((op) => op.path));

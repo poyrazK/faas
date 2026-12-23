@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -464,6 +465,31 @@ func TestSyncTwoWayConflictsAndKeepBoth(t *testing.T) {
 	var b baseFile
 	if err := json.Unmarshal(data, &b); err != nil || b.Version != 1 || b.SandboxID != sandboxID || b.Remote != "." || b.Local != abs {
 		t.Errorf("base file %s: %v", data, err)
+	}
+}
+
+func TestSyncStopsBulkDeletes(t *testing.T) {
+	ctx := context.Background()
+	f, c := newFake(t)
+	local, opts := t.TempDir(), Options{StateDir: t.TempDir()}
+	files := map[string]string{}
+	for i := range 20 {
+		files[fmt.Sprintf("src/f%d", i)] = fmt.Sprint(i)
+	}
+	writeTree(t, local, files)
+	if res, err := c.Sync(ctx, sandboxID, local, opts); err != nil || !res.Applied {
+		t.Fatalf("first sync: %+v %v", res, err)
+	}
+	if err := os.RemoveAll(filepath.Join(f.workspace, "src")); err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Sync(ctx, sandboxID, local, opts)
+	if err != nil || res.Applied || len(res.HeldDeletes) != 1 || res.HeldDeletes[0].Side != DirectionPull || res.HeldDeletes[0].Lost != 20 || !exists(local, "src/f0") {
+		t.Fatalf("held: %+v %v", res, err)
+	}
+	opts.AllowDeletes = true
+	if res, err = c.Sync(ctx, sandboxID, local, opts); err != nil || !res.Applied || res.Pulled.Deleted != 20 || exists(local, "src/f0") {
+		t.Fatalf("allowed: %+v %v", res, err)
 	}
 }
 

@@ -96,6 +96,7 @@ class VectorsTest(unittest.TestCase):
             self.assertEqual(got, p["plan"], f"plan {i} ({p['direction']}/{p['policy']})")
             nxt = sorted(w.next_base(plan, base, local, remote).values(), key=lambda e: e.path)
             self.assertEqual([e.to_json() for e in nxt], [e.to_json() for e in entries(p["next_base"])], f"next base {i}")
+            self.assertEqual([vars(b) for b in w.bulk_deletes(plan, base)], p.get("bulk_deletes", []), f"bulk deletes {i}")
 
     def test_scan(self) -> None:
         d = tempfile.mkdtemp()
@@ -466,6 +467,20 @@ class SandboxSyncTest(unittest.TestCase):
         with open(os.path.join(self.state, files[0])) as f:
             saved = json.load(f)
         self.assertEqual((saved["version"], saved["sandbox_id"], saved["remote"]), (1, ID, "."))
+
+    def test_bulk_deletes_stop_the_sync(self) -> None:
+        for i in range(20):
+            put(self.local, f"src/f{i}", str(i))
+        sb = Sandbox.connect(ID, **FakeSandbox(self.remote).opts())
+        self.assertTrue(sb.sync(self.local, state_dir=self.state).applied)
+        shutil.rmtree(os.path.join(self.remote, "src"))
+        r = sb.sync(self.local, state_dir=self.state)
+        self.assertFalse(r.applied)
+        self.assertEqual([(h.side, h.lost) for h in r.held_deletes], [("pull", 20)])
+        self.assertEqual(read(self.local, "src/f0"), "0")
+        r = sb.sync(self.local, state_dir=self.state, allow_deletes=True)
+        self.assertEqual((r.applied, r.pulled.deleted, r.held_deletes), (True, 20, []))
+        self.assertFalse(os.path.exists(os.path.join(self.local, "src")))
 
     def test_conflict_found_while_applying(self) -> None:
         put(self.local, "a.txt", "one")
