@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -93,12 +94,18 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	// app's workload caller, as long as the app and its owner are live.
 	h.ResumeCaller = func(ctx context.Context, accountID, appID string) (*agents.CallbackCaller, error) {
 		app, err := s.store.AppByID(ctx, appID)
-		if err != nil || app.AccountID != accountID || app.Status == state.AppDeleted {
-			return nil, errors.Join(err, errors.New("the thread's app is gone"))
+		if err != nil {
+			return nil, err
+		}
+		if app.AccountID != accountID || app.Status == state.AppDeleted {
+			return nil, agents.ErrResumeCallerGone
 		}
 		owner, err := state.AppResourceAccount(ctx, s.store, app)
-		if err != nil || !owner.Active() {
-			return nil, errors.Join(err, errors.New("the app's owner is not active"))
+		if err != nil {
+			return nil, err
+		}
+		if !owner.Active() {
+			return nil, fmt.Errorf("%w: its owner is not active", agents.ErrResumeCallerGone)
 		}
 		acct, err := s.store.AccountByID(ctx, app.AccountID)
 		if err != nil {

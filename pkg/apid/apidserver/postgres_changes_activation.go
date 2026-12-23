@@ -98,9 +98,13 @@ func (s *server) prepareSourcePostgresChanges(ctx context.Context, acct state.Ac
 	return staged, nil
 }
 
-func (s *server) prepareBridgePostgresChanges(ctx context.Context, acct state.Account, app state.App, manifest *gregalemanifest.Manifest, scope string) (func(context.Context, state.Deployment) error, *api.Problem) {
+// prepareBridgeBuild is a pushed source's prepareSourceBuild.
+func (s *server) prepareBridgeBuild(ctx context.Context, acct state.Account, app state.App, manifest *gregalemanifest.Manifest, scope string) (func(context.Context, state.Deployment) error, *api.Problem) {
 	staged, problem := s.prepareSourcePostgresChanges(ctx, acct, app, manifest, scope)
-	return s.stagePostgresChangesForBuild(acct, app, staged), problem
+	if problem == nil {
+		staged.agentCard, problem = productionAgentCard(manifest, scope)
+	}
+	return s.prepareSourceBuild(acct, app, staged), problem
 }
 
 func (s *server) stagePostgresChangesForBuild(acct state.Account, app state.App, staged sourceRefManifestStaged) func(context.Context, state.Deployment) error {

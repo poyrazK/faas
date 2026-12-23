@@ -1839,7 +1839,15 @@ CREATE TABLE agent_mission_parked_calls (
     parked_at timestamptz NOT NULL,
     lease_until timestamptz,
     lease_token uuid,
+    attempts integer NOT NULL DEFAULT 0,
     UNIQUE (endpoint_id, thread_id, call_id)
+);
+
+CREATE TABLE agent_mission_estimates (
+    handoff_id uuid PRIMARY KEY,
+    mission_id uuid NOT NULL,
+    app text NOT NULL,
+    estimate_cents bigint NOT NULL
 );
 
 CREATE TABLE agent_mission_budget_notices (

@@ -45,7 +45,7 @@ type handoffStore interface {
 	Handoff(context.Context, agentstore.EventOwner, string, time.Time) (agentstore.Handoff, error)
 	ApplyHandoff(context.Context, agentstore.HandoffAction, time.Time) (agentstore.Handoff, error)
 	ClaimHandoffs(context.Context, time.Time, int32) ([]agentstore.Handoff, error)
-	MarkHandoffDelivered(context.Context, string, string) error
+	MarkHandoffDelivered(context.Context, agentstore.Handoff) error
 }
 
 var _ handoffStore = (*agentstore.Store)(nil)
@@ -68,6 +68,9 @@ func handoffTools() []rapTool {
 			"result_schema": map[string]any{"description": fmt.Sprintf("Require the result to be JSON matching this local Draft 2020-12 schema (up to %d bytes). A skill's declared schema applies automatically.", api.AgentWorkSchemaBytes)},
 			"required_artifacts": map[string]any{"type": "array", "maxItems": api.AgentWorkMaxPublications, "uniqueItems": true, "items": workOutputNameSchema(),
 				"description": "File names the receiver must share on completion. With a skill, defaults to its publications and may only name a subset."},
+			"share_topics": map[string]any{"type": "array", "maxItems": api.AgentHandoffShareTopicsMax, "uniqueItems": true,
+				"items":       map[string]any{"type": "string", "pattern": "^[a-z0-9-]{1,48}$"},
+				"description": "Only for another account's agent, from a mission thread: mission channel topics that agent may read and post to"},
 			"files": map[string]any{"type": "array", "maxItems": api.AgentA2AFilesPerTask, "uniqueItems": true, "items": id,
 				"description": fmt.Sprintf("Only for a2a:<name>: artifact IDs you can read, sent with the task as file parts (at most %d MiB in all)", api.AgentA2AOutboundFilesMaxBytes>>20)},
 		}, "agent", "task"),
@@ -500,6 +503,8 @@ func (h *Handler) handoffError(ctx context.Context, g CallbackToken, inv rapInvo
 	var contract *agentstore.HandoffContractError
 	var allowance *agentstore.AllowanceLimitError
 	switch {
+	case errors.Is(err, agentstore.ErrArtifactCopyRemoving):
+		return h.answerTool(ctx, g, inv, err.Error())
 	case errors.As(err, &contract):
 		body, _ := json.Marshal(map[string]any{"handoff_id": handoffArgID(inv), "state": agentstore.HandoffAccepted, "completed": false,
 			"errors": contract.Errors, "expires_at": contract.ExpiresAt})

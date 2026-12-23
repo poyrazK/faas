@@ -360,6 +360,9 @@ func (s *Store) outboundTx(ctx context.Context, kind string, fn func(pgx.Tx) (sq
 		if r, e = fn(tx); e != nil {
 			return e
 		}
+		if e = s.q.InsertAgentMissionEstimate(ctx, tx, r.ID); e != nil {
+			return e
+		}
 		state := r.State
 		if kind != "" {
 			state = kind
@@ -403,9 +406,21 @@ func (s *Store) SetA2AOutboundPoll(ctx context.Context, id, remoteState string, 
 	return s.q.SetAgentA2AOutboundPoll(ctx, s.pool, sqlc.SetAgentA2AOutboundPollParams{ID: eventID(id), RemoteState: remoteState, PollAt: eventTime(pollAt)})
 }
 
+// ClaimA2AOutbound leases handoffs to outside agents due for delivery.
+func (s *Store) ClaimA2AOutbound(ctx context.Context, now, leaseUntil time.Time, limit int32) ([]Handoff, error) {
+	return s.claimHandoffs(ctx, now, leaseUntil, limit, true)
+}
+
+// RetryA2AOutboundPoll ends a failed check's lease early, at retryAt.
+func (s *Store) RetryA2AOutboundPoll(ctx context.Context, claimed Handoff, retryAt time.Time) error {
+	return s.q.RetryAgentA2AOutboundPoll(ctx, s.pool, sqlc.RetryAgentA2AOutboundPollParams{ID: eventID(claimed.ID), Lease: claimed.lease,
+		RetryAt: eventTime(retryAt)})
+}
+
 // ClaimA2AOutboundPolls leases open outbound tasks due for a check.
-func (s *Store) ClaimA2AOutboundPolls(ctx context.Context, now time.Time, limit int32) ([]Handoff, error) {
-	rows, err := s.q.ClaimAgentA2AOutboundPolls(ctx, s.pool, sqlc.ClaimAgentA2AOutboundPollsParams{AsOf: eventTime(now), MaxRows: limit})
+func (s *Store) ClaimA2AOutboundPolls(ctx context.Context, now, leaseUntil time.Time, limit int32) ([]Handoff, error) {
+	rows, err := s.q.ClaimAgentA2AOutboundPolls(ctx, s.pool, sqlc.ClaimAgentA2AOutboundPollsParams{AsOf: eventTime(now),
+		LeaseUntil: eventTime(leaseUntil), MaxRows: limit})
 	if err != nil {
 		return nil, err
 	}
@@ -415,6 +430,7 @@ func (s *Store) ClaimA2AOutboundPolls(ctx context.Context, now time.Time, limit 
 		if err != nil {
 			return nil, err
 		}
+		h.lease = r.A2aPollAt
 		out = append(out, h)
 	}
 	return out, nil

@@ -4764,15 +4764,18 @@ UPDATE agent_handoffs SET state = sqlc.arg(final_state), result_body = sqlc.narg
 -- After a long outage an unprocessed expiry may already be past retention.
 -- Delete it directly. Sibling writes in this statement share a snapshot.
 WITH due AS (
- SELECT h.id, h.expires_at, h.sender_app, h.recipient_app FROM agent_handoffs h WHERE h.finished_at IS NULL AND h.expires_at <= sqlc.arg(as_of)::timestamptz
+ SELECT h.id, h.expires_at, h.sender_app, h.recipient_app, h.listing_id FROM agent_handoffs h WHERE h.finished_at IS NULL AND h.expires_at <= sqlc.arg(as_of)::timestamptz
  ORDER BY h.expires_at LIMIT 200 FOR UPDATE SKIP LOCKED
 ), expired AS (
  UPDATE agent_handoffs h SET state = 'expired', finished_at = h.expires_at, next_attempt_at = sqlc.arg(as_of)
  FROM due d WHERE h.id = d.id AND d.expires_at > sqlc.arg(cutoff)::timestamptz
 ), mission_expired AS (
  -- ADR-20261218143724: an expiry of a mission thread's handoff joins its timeline.
- INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app)
- SELECT t.mission_id, d.expires_at, 'handoff_expired', d.sender_app, t.thread_id, t.depth, d.id, d.recipient_app
+ -- As in InsertAgentMissionHandoffEvent, another account's own handoffs stay
+ -- hidden from the owner.
+ INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, outside)
+ SELECT t.mission_id, d.expires_at, 'handoff_expired', d.sender_app, t.thread_id, t.depth, d.id, d.recipient_app,
+  t.outside AND d.listing_id IS NULL
  FROM due d JOIN agent_mission_threads t ON t.handoff_id = d.id
  JOIN agent_missions m ON m.id = t.mission_id AND m.state = 'open'
  WHERE d.expires_at > sqlc.arg(cutoff)::timestamptz
@@ -4785,19 +4788,31 @@ DELETE FROM agent_handoffs WHERE id IN (
 );
 
 -- name: ClaimAgentHandoffs :many
+-- Tasks to outside A2A agents (outside) are claimed by their own worker. An
+-- inbound A2A message is delivered once all its file parts are stored.
 WITH due AS (
  SELECT h.id FROM agent_handoffs h WHERE h.next_attempt_at <= sqlc.arg(as_of)::timestamptz
  AND (h.finished_at IS NOT NULL OR h.expires_at > sqlc.arg(as_of))
+ AND (h.a2a_remote_id IS NOT NULL) = sqlc.arg(outside)::boolean
+ AND NOT (h.a2a_consumer_id IS NOT NULL AND h.finished_at IS NULL AND EXISTS (SELECT 1 FROM agent_artifacts f
+   WHERE f.copy_handoff_id = h.id AND f.copy_of IS NULL AND f.copied_at IS NULL AND f.deleted_at IS NULL))
  ORDER BY h.next_attempt_at, h.id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED
 )
-UPDATE agent_handoffs SET next_attempt_at = sqlc.arg(as_of)::timestamptz + interval '30 seconds'
+UPDATE agent_handoffs SET next_attempt_at = sqlc.arg(lease_until)::timestamptz
  WHERE id IN (SELECT due.id FROM due)
  RETURNING *;
 
 -- name: MarkAgentHandoffDelivered :exec
 -- A delayed offer acknowledgement must never swallow a later state.
 -- Nor an A2A answer not yet delivered to the receiving thread (slice 5b).
-UPDATE agent_handoffs SET next_attempt_at = NULL WHERE id = $1 AND state = $2 AND a2a_delivered = a2a_answered;
+-- Anything scheduled during the delivery (another question, an answer)
+-- replaced the lease and stays due.
+UPDATE agent_handoffs SET next_attempt_at = NULL WHERE id = sqlc.arg(id) AND state = sqlc.arg(state)
+ AND next_attempt_at = sqlc.arg(lease)::timestamptz AND a2a_delivered = a2a_answered;
+
+-- name: RetryAgentHandoffDelivery :exec
+UPDATE agent_handoffs SET next_attempt_at = sqlc.arg(retry_at)::timestamptz
+ WHERE id = sqlc.arg(id) AND next_attempt_at = sqlc.arg(lease)::timestamptz;
 
 -- name: LockHumanInputAccount :exec
 SELECT pg_advisory_xact_lock(hashtextextended('agent-human-inputs:' || sqlc.arg(account_id)::text, 0));
@@ -5550,7 +5565,7 @@ SELECT * FROM agent_handoffs WHERE id = $1;
 -- The open inbound mission of one caller's A2A context, locked.
 SELECT * FROM agent_missions WHERE root_endpoint = sqlc.arg(endpoint_id) AND a2a_consumer_id = sqlc.arg(consumer_id)
  AND a2a_context_id = sqlc.arg(context_id) AND state = 'open'
- FOR UPDATE;
+ FOR NO KEY UPDATE;
 
 -- name: InsertAgentA2AMission :one
 INSERT INTO agent_missions (account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, title,
@@ -5571,6 +5586,8 @@ SELECT m.id FROM agent_missions m
  AND NOT EXISTS (SELECT 1 FROM agent_mission_threads t JOIN agent_handoffs h ON h.sender_endpoint = t.endpoint_id AND h.sender_thread = t.thread_id
    WHERE t.mission_id = m.id AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of))
  AND NOT EXISTS (SELECT 1 FROM agent_mission_work w WHERE w.mission_id = m.id AND w.created_at > sqlc.arg(cutoff))
+ -- One mission, to recheck it under its lock.
+ AND (sqlc.narg(mission_id)::uuid IS NULL OR m.id = sqlc.narg(mission_id))
  ORDER BY m.created_at LIMIT 32;
 
 -- name: InsertAgentMission :one
@@ -5604,7 +5621,10 @@ SELECT * FROM agent_mission_threads WHERE endpoint_id = $1 AND thread_id = $2;
 SELECT * FROM agent_missions WHERE id = $1;
 
 -- name: LockAgentMission :one
-SELECT * FROM agent_missions WHERE id = $1 FOR UPDATE;
+-- NO KEY: a handoff transition holds its handoff row while its timeline
+-- entry takes a key-share lock here. FOR UPDATE would deadlock with a close,
+-- which takes this lock first and then the handoff rows.
+SELECT * FROM agent_missions WHERE id = $1 FOR NO KEY UPDATE;
 
 -- name: AgentMissionCounts :one
 -- The root is live while the mission is open. Another thread is live while
@@ -5690,12 +5710,14 @@ UPDATE agent_mission_work SET state = 'reserved', units = sqlc.arg(units), creat
  RETURNING *;
 
 -- name: ReleaseAgentMissionWork :exec
-UPDATE agent_mission_work SET state = 'released' WHERE id = $1 AND state = 'reserved';
+UPDATE agent_mission_work SET state = 'released' WHERE id = $1 AND state = 'reserved' AND cardinality(refs) = 0;
 
 -- name: AgentMissionJobByRef :one
--- A claimed job's mission, through the enqueue that created it.
+-- A claimed job's mission, through the enqueue that created it. The enqueue
+-- records the job in its own transaction, so a claim right after it finds
+-- the job even while the call is still settling.
 SELECT w.* FROM agent_mission_work w JOIN agent_missions m ON m.id = w.mission_id
- WHERE w.kind = 'job' AND w.state = 'started' AND w.refs @> ARRAY[sqlc.arg(ref)::text]
+ WHERE w.kind = 'job' AND w.state <> 'released' AND w.refs @> ARRAY[sqlc.arg(ref)::text]
  AND m.account_id = sqlc.arg(account_id)
  LIMIT 1;
 
@@ -5718,8 +5740,8 @@ UPDATE agent_mission_work SET cancelled_at = sqlc.arg(as_of)::timestamptz
 -- name: ReleaseStaleAgentMissionWork :exec
 -- A call that crashed between reserving and starting holds units until a
 -- retry settles it. Release reservations an hour old, and every reservation
--- of an ended mission.
-UPDATE agent_mission_work w SET state = 'released' FROM agent_missions m
+-- of an ended mission. One that recorded its jobs did start them.
+UPDATE agent_mission_work w SET state = CASE WHEN cardinality(w.refs) > 0 THEN 'started' ELSE 'released' END FROM agent_missions m
  WHERE m.id = w.mission_id AND w.state = 'reserved'
  AND (w.created_at <= sqlc.arg(as_of)::timestamptz - interval '1 hour' OR m.state <> 'open');
 
@@ -5742,7 +5764,7 @@ SELECT m.* FROM agent_missions m
 SELECT * FROM agent_missions WHERE id = $1 AND account_id = $2;
 
 -- name: LockAccountAgentMission :one
-SELECT * FROM agent_missions WHERE id = $1 AND account_id = $2 FOR UPDATE;
+SELECT * FROM agent_missions WHERE id = $1 AND account_id = $2 FOR NO KEY UPDATE;
 
 -- Slice 1c (ADR-20261218143724 §1.1). What a mission's started work used,
 -- per agent app and source. Compute sources answer MiB·ms, which the store
@@ -5806,6 +5828,13 @@ RETURNING *;
 
 -- Slice 2 (ADR-20261218143724 §2). A production deployment's card, stored
 -- when its build is prepared. A retried prepare rewrites the same row.
+-- name: CopyAgentCard :exec
+-- A retried deployment serves the card of the deployment it retries.
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, c.app_id, c.account_id, c.card, c.search FROM agent_cards c JOIN deployments d ON d.app_id = c.app_id
+ WHERE c.deployment_id = sqlc.arg(from_deployment) AND d.id = sqlc.arg(to_deployment)
+ON CONFLICT (deployment_id) DO NOTHING;
+
 -- name: SaveAgentCard :execrows
 INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
 SELECT d.id, a.id, a.account_id, sqlc.arg(card)::jsonb, sqlc.arg(search)::text
@@ -5996,15 +6025,26 @@ SELECT (coalesce((SELECT sum(h.price_cents) FROM agent_handoffs h WHERE h.allowa
 -- name: AgentMissionPriceCents :one
 -- Prices of handoffs to other accounts that the mission's own threads sent:
 -- reserved while open, charged once completed. An outside A2A agent's
--- estimate (slice 5c) stays counted once that agent took the task. An outside member's own
+-- estimate (slice 5c) stays counted once that agent took the task, from
+-- agent_mission_estimates: the handoff itself is deleted a day after it ends. An outside member's own
 -- paid handoffs are its account's, not the mission's.
 SELECT (coalesce((SELECT sum(h.price_cents) FROM agent_handoffs h
    JOIN agent_mission_threads t ON t.handoff_id = h.id
    JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside AND h.a2a_consumer_id IS NULL
    WHERE t.mission_id = sqlc.arg(mission_id) AND h.price_cents > 0
-     AND ((h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)::timestamptz)
-       OR (h.a2a_remote_id IS NOT NULL AND h.accepted_at IS NOT NULL))), 0)
+     AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)::timestamptz
+     AND NOT (h.a2a_remote_id IS NOT NULL AND h.accepted_at IS NOT NULL)), 0)
+ + coalesce((SELECT sum(e.estimate_cents) FROM agent_mission_estimates e WHERE e.mission_id = sqlc.arg(mission_id)), 0)
  + coalesce((SELECT sum(c.price_cents) FROM agent_task_charges c WHERE c.mission_id = sqlc.arg(mission_id)), 0))::bigint AS cents;
+
+-- name: InsertAgentMissionEstimate :exec
+-- Keep an accepted outside task's estimate for the mission's life.
+INSERT INTO agent_mission_estimates (handoff_id, mission_id, app, estimate_cents)
+SELECT h.id, t.mission_id, h.recipient_app, h.price_cents FROM agent_handoffs h
+ JOIN agent_mission_threads t ON t.handoff_id = h.id
+ JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside
+ WHERE h.id = sqlc.arg(handoff_id) AND h.a2a_remote_id IS NOT NULL AND h.accepted_at IS NOT NULL AND h.price_cents > 0
+ON CONFLICT (handoff_id) DO NOTHING;
 
 -- name: AgentMissionPriceLines :many
 -- The owner's cost view: one line per receiving app.
@@ -6013,8 +6053,10 @@ SELECT app, sum(cents)::bigint AS cents FROM (
    JOIN agent_mission_threads t ON t.handoff_id = h.id
    JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside AND h.a2a_consumer_id IS NULL
    WHERE t.mission_id = sqlc.arg(mission_id) AND h.price_cents > 0
-     AND ((h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)::timestamptz)
-       OR (h.a2a_remote_id IS NOT NULL AND h.accepted_at IS NOT NULL))
+     AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)::timestamptz
+     AND NOT (h.a2a_remote_id IS NOT NULL AND h.accepted_at IS NOT NULL)
+  UNION ALL
+  SELECT e.app, e.estimate_cents FROM agent_mission_estimates e WHERE e.mission_id = sqlc.arg(mission_id)
   UNION ALL
   SELECT a.slug, c.price_cents FROM agent_task_charges c JOIN apps a ON a.id = c.app_id WHERE c.mission_id = sqlc.arg(mission_id)
 ) x GROUP BY app ORDER BY app;
@@ -6141,7 +6183,15 @@ INSERT INTO agent_artifacts (id,account_id,org_id,app_id,endpoint_id,thread_id,i
 VALUES (sqlc.arg(id),sqlc.arg(account_id),sqlc.narg(org_id),sqlc.arg(app_id),sqlc.arg(endpoint_id),sqlc.arg(thread_id),
   sqlc.arg(issuer_org),sqlc.arg(issuer_account),sqlc.arg(issuer_revision),sqlc.arg(name),
   sqlc.arg(expires_at),sqlc.arg(expires_at),sqlc.arg(copy_of),sqlc.arg(copy_handoff_id),sqlc.arg(copied_by_account))
-ON CONFLICT (id) DO NOTHING;
+-- A copy that expired before its handoff is renewed and stored again. One
+-- the cleanup already took (deleted_at) is not: its bytes may still go.
+ON CONFLICT (id) DO UPDATE SET expires_at = EXCLUDED.expires_at, sweep_after = EXCLUDED.sweep_after, copied_at = NULL, copy_receipt = NULL
+ WHERE agent_artifacts.deleted_at IS NULL AND agent_artifacts.expires_at <= now() AND agent_artifacts.copy_of = EXCLUDED.copy_of
+ AND agent_artifacts.copy_handoff_id = EXCLUDED.copy_handoff_id AND agent_artifacts.copied_by_account = EXCLUDED.copied_by_account;
+
+-- name: AgentArtifactCopyRemoving :one
+-- Whether the cleanup is removing this copy; a new one can be made after.
+SELECT EXISTS (SELECT 1 FROM agent_artifacts WHERE id = $1 AND copy_of IS NOT NULL AND deleted_at IS NOT NULL);
 
 -- name: AgentArtifactCopy :one
 SELECT id,account_id,copy_of,copy_handoff_id,copied_by_account,copied_at,expires_at FROM agent_artifacts
@@ -6455,6 +6505,10 @@ RETURNING *;
 UPDATE agent_handoffs SET a2a_remote_state = sqlc.arg(remote_state), a2a_poll_at = sqlc.arg(poll_at)::timestamptz
  WHERE id = sqlc.arg(id) AND a2a_remote_id IS NOT NULL AND state = 'accepted';
 
+-- name: RetryAgentA2AOutboundPoll :exec
+UPDATE agent_handoffs SET a2a_poll_at = sqlc.arg(retry_at)::timestamptz
+ WHERE id = sqlc.arg(id) AND a2a_poll_at = sqlc.arg(lease)::timestamptz;
+
 -- name: ClaimAgentA2AOutboundPolls :many
 -- Open outbound tasks due for a status check; the lease keeps other apids
 -- off them while one asks.
@@ -6463,7 +6517,7 @@ WITH due AS (
  AND h.a2a_remote_id IS NOT NULL AND h.expires_at > sqlc.arg(as_of)
  ORDER BY h.a2a_poll_at, h.id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED
 )
-UPDATE agent_handoffs SET a2a_poll_at = sqlc.arg(as_of)::timestamptz + interval '60 seconds'
+UPDATE agent_handoffs SET a2a_poll_at = sqlc.arg(lease_until)::timestamptz
  WHERE id IN (SELECT due.id FROM due)
 RETURNING *;
 
@@ -6484,13 +6538,13 @@ SELECT m.id, m.account_id, sqlc.arg(endpoint_id), sqlc.arg(thread_id), sqlc.arg(
       AND NOT (p.endpoint_id = sqlc.arg(endpoint_id) AND p.thread_id = sqlc.arg(thread_id) AND p.call_id = sqlc.arg(call_id))) < sqlc.arg(max_parked)::integer
 ON CONFLICT (endpoint_id, thread_id, call_id) DO UPDATE SET mission_id = EXCLUDED.mission_id, invocation = EXCLUDED.invocation,
  operation = EXCLUDED.operation, park_budget_cents = EXCLUDED.park_budget_cents, parked_at = EXCLUDED.parked_at,
- lease_until = NULL, lease_token = NULL
+ lease_until = NULL, lease_token = NULL, attempts = 0
 RETURNING id;
 
 -- name: ClaimAgentMissionParkedCalls :many
 -- Calls whose mission's budget was raised since they parked, or whose
 -- mission ended, leased for one resume attempt.
-UPDATE agent_mission_parked_calls p SET lease_until = sqlc.arg(lease_until)::timestamptz, lease_token = gen_random_uuid()
+UPDATE agent_mission_parked_calls p SET lease_until = sqlc.arg(lease_until)::timestamptz, lease_token = gen_random_uuid(), attempts = p.attempts + 1
  WHERE p.id IN (SELECT c.id FROM agent_mission_parked_calls c JOIN agent_missions m ON m.id = c.mission_id
    WHERE (c.lease_until IS NULL OR c.lease_until < sqlc.arg(as_of)::timestamptz)
    AND (m.state <> 'open' OR m.deadline_at <= sqlc.arg(as_of) OR m.budget_cents > c.park_budget_cents)

@@ -181,8 +181,6 @@ func apiConsumerStatementDraftProblem(err error) *api.Problem {
 	case errors.Is(err, billing.ErrAPIConsumerChargeDecreased):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict,
 			"Charge would decrease", "re-rating this period's tiers would lower charges below finalized statements; Gregale does not issue credits")
-	case errors.Is(err, errAgentTaskCurrency):
-		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Agent tasks need a USD statement", err.Error())
 	case errors.Is(err, errTieredStatementPeriod):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
 			"Invalid statement period", "a tiered rate card prices this period, so it must be exactly one UTC calendar month")
@@ -280,13 +278,7 @@ func (s *server) planAPIConsumerUsageStatement(ctx context.Context, accountID, a
 	if len(quote.Buckets) == 0 && len(fees) == 0 && len(tasks) == 0 && len(revisions) > 0 {
 		return state.APIConsumerUsageStatementInput{}, true, nil
 	}
-	currency := quote.Currency
-	if len(tasks) > 0 && currency == "" {
-		currency = state.AgentTaskCurrency
-	}
-	if len(tasks) > 0 && currency != state.AgentTaskCurrency {
-		return state.APIConsumerUsageStatementInput{}, false, fmt.Errorf("%w: this app's rate cards are in %s", errAgentTaskCurrency, currency)
-	}
+	currency, tasks := statementAgentTasks(quote.Currency, len(quote.Buckets)+len(fees) > 0, tasks)
 	input := state.APIConsumerUsageStatementInput{
 		AccountID: accountID, AppID: appID, ConsumerID: consumerID,
 		PeriodStart: start, PeriodEnd: end, Revision: len(revisions) + 1, Currency: currency,
@@ -374,10 +366,6 @@ func statementBucketFromCharge(bucket billing.APIConsumerUsageChargeBucket) stat
 // (ADR-1316).
 var errTieredStatementPeriod = errors.New("tiered rate cards and monthly fees require calendar-month statement periods")
 
-// errAgentTaskCurrency refuses a statement mixing paid agent tasks, priced
-// in USD on agent cards, with rate cards in another currency.
-var errAgentTaskCurrency = errors.New("paid agent tasks are priced in USD, so their statements must be in USD")
-
 // uncoveredAgentTasks are the paid handoffs charged to the consumer in the
 // period that no finalized revision of it already bills
 // (ADR-20261218143724 slice 3c).
@@ -387,25 +375,29 @@ func (s *server) uncoveredAgentTasks(ctx context.Context, accountID, appID, cons
 	if !ok {
 		return nil, nil
 	}
-	all, err := charges.ListAPIConsumerAgentTaskCharges(ctx, accountID, appID, consumerID, start, end)
-	if err != nil || len(all) == 0 {
-		return nil, err
-	}
-	billed := map[string]bool{}
+	var billed []string
 	for _, r := range revisions {
 		if r.Status == state.APIConsumerUsageStatementFinalized {
 			for _, t := range r.AgentTasks {
-				billed[t.HandoffID] = true
+				billed = append(billed, t.HandoffID)
 			}
 		}
 	}
-	var out []state.APIConsumerStatementAgentTask
-	for _, t := range all {
-		if !billed[t.HandoffID] {
-			out = append(out, t)
-		}
+	return charges.ListAPIConsumerAgentTaskCharges(ctx, accountID, appID, consumerID, start, end, billed)
+}
+
+// statementAgentTasks picks a revision's currency and the agent tasks it
+// bills. Agent cards price in USD and a statement has one currency, so with
+// rate cards in another currency the tasks wait for a USD revision of their
+// own, once this usage is finalized.
+func statementAgentTasks(currency string, usage bool, tasks []state.APIConsumerStatementAgentTask) (string, []state.APIConsumerStatementAgentTask) {
+	switch {
+	case len(tasks) == 0 || currency == state.AgentTaskCurrency:
+		return currency, tasks
+	case currency == "" || !usage:
+		return state.AgentTaskCurrency, tasks
 	}
-	return out, nil
+	return currency, nil
 }
 
 func (s *server) getAPIConsumerUsageStatement(w http.ResponseWriter, r *http.Request, acct state.Account) {

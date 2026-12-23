@@ -29,7 +29,6 @@ import (
 
 const (
 	a2aClientTimeout   = 20 * time.Second
-	a2aOutboundBatch   = 16
 	a2aWellKnownCard   = "/.well-known/agent-card.json"
 	a2aRemoteTaskIDMax = 400
 )
@@ -42,7 +41,10 @@ type a2aOutboundStore interface {
 	FinishA2AOutbound(ctx context.Context, senderAccount, id, state string, result []byte, taskID, remoteState string, now time.Time) (agentstore.Handoff, error)
 	SetA2AOutboundPoll(ctx context.Context, id, remoteState string, pollAt time.Time) error
 	AskA2AOutbound(ctx context.Context, r agentstore.Handoff, taskID, remoteState, key string, question []byte, pollAt, now time.Time) (agentstore.Handoff, error)
-	ClaimA2AOutboundPolls(ctx context.Context, now time.Time, limit int32) ([]agentstore.Handoff, error)
+	ClaimA2AOutbound(ctx context.Context, now, leaseUntil time.Time, limit int32) ([]agentstore.Handoff, error)
+	RetryHandoffDelivery(ctx context.Context, claimed agentstore.Handoff, retryAt time.Time) error
+	ClaimA2AOutboundPolls(ctx context.Context, now, leaseUntil time.Time, limit int32) ([]agentstore.Handoff, error)
+	RetryA2AOutboundPoll(ctx context.Context, claimed agentstore.Handoff, retryAt time.Time) error
 }
 
 var _ a2aOutboundStore = (*agentstore.Store)(nil)
@@ -302,7 +304,19 @@ func (h *Handler) a2aClientToken(ctx context.Context, r agentstore.A2ARemoteSecr
 		TokenType   string `json:"token_type"`
 		ExpiresIn   int64  `json:"expires_in"`
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out) != nil || out.AccessToken == "" {
+	// Only a 4xx refuses the credentials. An overloaded or broken token
+	// endpoint is retried like the agent itself.
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out); err != nil {
+			return "", fmt.Errorf("the outside agent's token endpoint answered no token: %w", err)
+		}
+		if out.AccessToken == "" {
+			return "", errors.New("the outside agent's token endpoint answered no token")
+		}
+	case resp.StatusCode < 400 || resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusRequestTimeout:
+		return "", fmt.Errorf("the outside agent's token endpoint answered HTTP %d", resp.StatusCode)
+	default:
 		return "", &a2aRemoteRefusal{reason: fmt.Sprintf("the outside agent's token endpoint refused the client credentials (HTTP %d)", resp.StatusCode)}
 	}
 	ttl := time.Duration(out.ExpiresIn) * time.Second
@@ -684,7 +698,7 @@ func (h *Handler) applyA2ARemoteTask(ctx context.Context, store a2aOutboundStore
 	}
 	if r.State == agentstore.HandoffPending {
 		_, err := store.AcceptA2AOutbound(ctx, r.ID, t.ID, state, h.a2aPollAt(r, now), now)
-		return a2aStale(err)
+		return h.cancelUnacceptedA2A(ctx, store, r, t.ID, err)
 	}
 	return store.SetA2AOutboundPoll(ctx, r.ID, state, h.a2aPollAt(r, now))
 }
@@ -720,7 +734,29 @@ func (h *Handler) askA2AOutbound(ctx context.Context, store a2aOutboundStore, r 
 			fmt.Sprintf("the outside agent asked more than %d questions; the task was cancelled", api.AgentA2AInputTurns))
 	}
 	_, err := store.AskA2AOutbound(ctx, r, t.ID, state, key, []byte(question), pollAt, now)
+	if r.State == agentstore.HandoffPending {
+		return h.cancelUnacceptedA2A(ctx, store, r, t.ID, err)
+	}
 	return a2aStale(err)
+}
+
+// cancelUnacceptedA2A handles the answer to a send whose handoff ended while
+// the send was on its way: nothing here knows the outside task's ID yet, so
+// it is cancelled now. A task another apid recorded is left alone.
+func (h *Handler) cancelUnacceptedA2A(ctx context.Context, store a2aOutboundStore, r agentstore.Handoff, taskID string, err error) error {
+	if !errors.Is(err, agentstore.ErrHandoffConflict) {
+		return err
+	}
+	cur, err := h.handoffStore().Handoff(ctx, r.Sender.EventOwner, r.ID, h.now())
+	if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+		return err
+	}
+	if err == nil && cur.Recipient.CallID == taskID {
+		return nil
+	}
+	r.Recipient.CallID = taskID
+	h.cancelA2AOutbound(ctx, store, r)
+	return nil
 }
 
 // cancelA2AOutbound asks the outside agent to cancel, once. Its answer does
@@ -734,39 +770,6 @@ func (h *Handler) cancelA2AOutbound(ctx context.Context, store a2aOutboundStore,
 	if err != nil {
 		h.warn("cancel outside a2a task", "handoff", r.ID, "err", err)
 	}
-}
-
-// pollA2AOutbound asks outside agents for their open tasks' states.
-func (h *Handler) pollA2AOutbound(ctx context.Context) error {
-	store, ok := h.Store.(a2aOutboundStore)
-	if !ok {
-		return nil
-	}
-	batch, err := store.ClaimA2AOutboundPolls(ctx, h.now(), a2aOutboundBatch)
-	if err != nil {
-		return err
-	}
-	var failures []error
-	for _, r := range batch {
-		remote, err := store.A2ARemoteForTask(ctx, r.Remote)
-		if err == nil {
-			var t a2aTask
-			err = h.a2aCall(ctx, remote, "GetTask", map[string]any{"id": r.Recipient.CallID}, &t)
-			var refusal *a2aRemoteRefusal
-			switch {
-			case errors.As(err, &refusal):
-				err = h.declineA2AOutbound(ctx, store, r, r.Recipient.CallID, r.RemoteState, refusal.reason)
-			case err == nil && t.ID != r.Recipient.CallID:
-				err = h.declineA2AOutbound(ctx, store, r, r.Recipient.CallID, r.RemoteState, "the outside agent answered with another task")
-			case err == nil:
-				err = h.applyA2ARemoteTask(ctx, store, r, t)
-			}
-		}
-		if err != nil {
-			failures = append(failures, fmt.Errorf("outbound a2a %s: %w", r.ID, err))
-		}
-	}
-	return errors.Join(failures...)
 }
 
 func a2aText(parts []a2aPart) string {

@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS agent_mission_parked_calls (
     parked_at timestamptz NOT NULL,
     lease_until timestamptz,
     lease_token uuid,
+    -- Resume attempts since it parked; a call that keeps failing is answered.
+    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     CHECK ((lease_until IS NULL) = (lease_token IS NULL)),
     UNIQUE (endpoint_id, thread_id, call_id)
 );

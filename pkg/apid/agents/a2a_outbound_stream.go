@@ -63,6 +63,10 @@ func (h *Handler) followA2AStream(ctx context.Context, remote agentstore.A2ARemo
 	if !remote.Streaming || r.Recipient.CallID == "" || !h.a2aStreams.claim(r.ID) {
 		return
 	}
+	// The stream outlives the delivery attempt that starts it.
+	if worker, ok := ctx.Value(a2aWorkerKey{}).(context.Context); ok {
+		ctx = worker
+	}
 	h.a2aStreams.wg.Add(1)
 	go func() {
 		defer h.a2aStreams.wg.Done()

@@ -36,6 +36,15 @@ func (s *Store) SaveAgentCard(ctx context.Context, accountID, appID, deploymentI
 	return nil
 }
 
+// CopyAgentCard gives a retried deployment the card of the one it retries,
+// if that has one.
+func (s *Store) CopyAgentCard(ctx context.Context, fromDeployment, toDeployment string) error {
+	if err := s.q.CopyAgentCard(ctx, s.pool, sqlc.CopyAgentCardParams{FromDeployment: eventID(fromDeployment), ToDeployment: eventID(toDeployment)}); err != nil {
+		return fmt.Errorf("copy agent card: %w", err)
+	}
+	return nil
+}
+
 // DirectoryQuery pages the directory. Org scoping applies to a thread's
 // search: it sees agents of its own app's organization, never its own app.
 type DirectoryQuery struct {

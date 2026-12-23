@@ -83,6 +83,8 @@ type Handoff struct {
 	// allowance's id. Recipient.CallID is the outside task's id once it
 	// answered; RemoteState its last A2A state.
 	Remote, RemoteState string
+	// lease is the claim a delivery or poll holds.
+	lease pgtype.Timestamptz
 }
 
 type HandoffOffer struct {
@@ -441,12 +443,19 @@ func handoffReplay(h Handoff, a HandoffAction) bool {
 	return h.State == a.State && bytes.Equal(h.Result, a.Result)
 }
 
+// ClaimHandoffs leases due handoffs for 30 seconds; the ones to outside A2A
+// agents are ClaimA2AOutbound's.
 func (s *Store) ClaimHandoffs(ctx context.Context, now time.Time, limit int32) ([]Handoff, error) {
+	return s.claimHandoffs(ctx, now, now.Add(30*time.Second), limit, false)
+}
+
+func (s *Store) claimHandoffs(ctx context.Context, now, leaseUntil time.Time, limit int32, outside bool) ([]Handoff, error) {
 	if err := s.q.SweepAgentHandoffs(ctx, s.pool, sqlc.SweepAgentHandoffsParams{
 		AsOf: eventTime(now), Cutoff: eventTime(now.Add(-handoffRetention))}); err != nil {
 		return nil, err
 	}
-	rows, err := s.q.ClaimAgentHandoffs(ctx, s.pool, sqlc.ClaimAgentHandoffsParams{AsOf: eventTime(now), MaxRows: limit})
+	rows, err := s.q.ClaimAgentHandoffs(ctx, s.pool, sqlc.ClaimAgentHandoffsParams{AsOf: eventTime(now), LeaseUntil: eventTime(leaseUntil),
+		Outside: outside, MaxRows: limit})
 	if err != nil {
 		return nil, err
 	}
@@ -456,13 +465,24 @@ func (s *Store) ClaimHandoffs(ctx context.Context, now time.Time, limit int32) (
 		if err != nil {
 			return nil, err
 		}
+		h.lease = r.NextAttemptAt
 		out = append(out, h)
 	}
 	return out, nil
 }
 
-func (s *Store) MarkHandoffDelivered(ctx context.Context, id, state string) error {
-	return s.q.MarkAgentHandoffDelivered(ctx, s.pool, sqlc.MarkAgentHandoffDeliveredParams{ID: eventID(id), State: state})
+// MarkHandoffDelivered ends a claimed handoff's delivery. A transition, a
+// question or an answer that arrived meanwhile scheduled its own delivery,
+// which stays due.
+func (s *Store) MarkHandoffDelivered(ctx context.Context, claimed Handoff) error {
+	return s.q.MarkAgentHandoffDelivered(ctx, s.pool, sqlc.MarkAgentHandoffDeliveredParams{ID: eventID(claimed.ID), State: claimed.State,
+		Lease: claimed.lease})
+}
+
+// RetryHandoffDelivery ends a failed delivery's lease early, at retryAt.
+func (s *Store) RetryHandoffDelivery(ctx context.Context, claimed Handoff, retryAt time.Time) error {
+	return s.q.RetryAgentHandoffDelivery(ctx, s.pool, sqlc.RetryAgentHandoffDeliveryParams{ID: eventID(claimed.ID), Lease: claimed.lease,
+		RetryAt: eventTime(retryAt)})
 }
 
 func nonNil(v []string) []string {

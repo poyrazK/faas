@@ -40,7 +40,9 @@ func (h *Handler) liveToolOwner(ctx context.Context, p agentstore.EventOwner, is
 	return g, nil
 }
 
-// DeliverHandoffs runs on every apid. A lost publish acknowledgement
+// DeliverHandoffs runs on every apid. Tasks to outside A2A agents and push
+// webhooks are runA2AOutside's, so a slow outside server delays none of the
+// deliveries here. A lost publish acknowledgement
 // retries with the same inbox key after the database lease elapses.
 func (h *Handler) DeliverHandoffs(ctx context.Context) (int, error) {
 	store := h.handoffStore()
@@ -51,7 +53,8 @@ func (h *Handler) DeliverHandoffs(ctx context.Context) (int, error) {
 	// are then delivered in this same pass.
 	if missions := h.missionStore(); missions != nil {
 		if err := missions.SweepMissions(ctx, h.now()); err != nil {
-			return 0, fmt.Errorf("sweep missions: %w", err)
+			// Deliveries do not wait for the sweep: it runs again next pass.
+			h.warn("sweep missions", "err", err)
 		}
 		if err := h.CancelMissionWork(ctx); err != nil {
 			h.warn("cancel mission work", "err", err)
@@ -73,39 +76,45 @@ func (h *Handler) DeliverHandoffs(ctx context.Context) (int, error) {
 	var failures []error
 	n := 0
 	for _, leased := range batch {
-		owner := leased.Sender.EventOwner
-		if leased.State == agentstore.HandoffPending && leased.Remote == "" {
-			owner = leased.Recipient.EventOwner
-		}
-		r, err := store.Handoff(ctx, owner, leased.ID, h.now())
-		if a2a, ok := h.Store.(a2aStore); ok && leased.A2AConsumer != "" && leased.State != agentstore.HandoffPending {
-			r, err = a2a.A2ATask(ctx, leased.A2AConsumer, leased.ID, h.now())
-		}
-		// A disabled or paused inbox can come back. Leave the lease for
-		// retry. New transitions schedule their own delivery immediately.
-		if errors.Is(err, agentstore.ErrNotFound) || err == nil && r.State != leased.State {
-			continue
-		}
-		if err == nil {
-			err = h.deliverHandoff(ctx, r)
-			if err == nil || errors.Is(err, agentstore.ErrNotFound) {
-				if err == nil {
-					n++
-				}
-				err = store.MarkHandoffDelivered(ctx, r.ID, r.State)
-			}
+		ok, err := h.deliverClaimedHandoff(ctx, store, leased)
+		if ok {
+			n++
 		}
 		if err != nil {
-			failures = append(failures, fmt.Errorf("handoff %s: %w", leased.ID, err))
+			failures = append(failures, err)
 		}
 	}
-	if err := h.deliverA2APushes(ctx); err != nil {
-		failures = append(failures, fmt.Errorf("a2a push: %w", err))
-	}
-	if err := h.pollA2AOutbound(ctx); err != nil {
-		failures = append(failures, fmt.Errorf("a2a outbound: %w", err))
-	}
 	return n, errors.Join(failures...)
+}
+
+// deliverClaimedHandoff rereads one claimed handoff, delivers it and ends
+// its lease.
+func (h *Handler) deliverClaimedHandoff(ctx context.Context, store handoffStore, leased agentstore.Handoff) (bool, error) {
+	owner := leased.Sender.EventOwner
+	if leased.State == agentstore.HandoffPending && leased.Remote == "" {
+		owner = leased.Recipient.EventOwner
+	}
+	r, err := store.Handoff(ctx, owner, leased.ID, h.now())
+	if a2a, ok := h.Store.(a2aStore); ok && leased.A2AConsumer != "" && leased.State != agentstore.HandoffPending {
+		r, err = a2a.A2ATask(ctx, leased.A2AConsumer, leased.ID, h.now())
+	}
+	// A disabled or paused inbox can come back. Leave the lease for
+	// retry. New transitions schedule their own delivery immediately.
+	if errors.Is(err, agentstore.ErrNotFound) || err == nil && r.State != leased.State {
+		return false, nil
+	}
+	delivered := false
+	if err == nil {
+		err = h.deliverHandoff(ctx, r)
+		delivered = err == nil
+		if err == nil || errors.Is(err, agentstore.ErrNotFound) {
+			err = store.MarkHandoffDelivered(ctx, leased)
+		}
+	}
+	if err != nil {
+		return delivered, fmt.Errorf("handoff %s: %w", leased.ID, err)
+	}
+	return delivered, nil
 }
 
 func (h *Handler) deliverHandoff(ctx context.Context, r agentstore.Handoff) error {

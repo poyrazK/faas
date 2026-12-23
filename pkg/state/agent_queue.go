@@ -96,6 +96,9 @@ type AgentQueueRequest struct {
 	Total             int32             `json:",omitempty"`
 	// Set by the delivery worker only, from a previously parked call.
 	ResumeID string `json:"-"`
+	// MissionWorkID is an enqueue's reservation on the calling thread's
+	// mission (ADR-20261218143724 slice 1b), or "".
+	MissionWorkID string `json:"-"`
 }
 
 type AgentQueueResult struct {
@@ -444,6 +447,9 @@ func (s *PgStore) agentQueueWrite(ctx context.Context, tx pgx.Tx, in AgentQueueR
 	default:
 		return out, ErrInvalidArgument
 	}
+	if err == nil && in.MissionWorkID != "" && (out.MessageID != "" || len(out.MessageIDs) > 0) {
+		err = recordMissionJobs(ctx, tx, in, out)
+	}
 	if err != nil {
 		return out, err
 	}
@@ -458,6 +464,25 @@ func (s *PgStore) agentQueueWrite(ctx context.Context, tx pgx.Tx, in AgentQueueR
 		out.RetainUntilUnix = 0
 	}
 	return out, s.saveAgentQueueResult(ctx, tx, call, out, fingerprint, now)
+}
+
+// recordMissionJobs names an enqueue's jobs on its mission reservation
+// before any worker can claim them.
+func recordMissionJobs(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, out AgentQueueResult) error {
+	switch in.Operation {
+	case AgentEnqueue, AgentEnqueueBatch, AgentEnqueueAfter:
+	default:
+		return nil
+	}
+	refs := out.MessageIDs
+	if len(refs) == 0 {
+		refs = []string{out.MessageID}
+	}
+	if err := sqlc.New().RecordAgentMissionJobs(ctx, tx, sqlc.RecordAgentMissionJobsParams{ID: mustPgUUID(in.MissionWorkID),
+		EndpointID: mustPgUUID(in.EndpointID), ThreadID: in.ThreadID, Refs: refs}); err != nil {
+		return fmt.Errorf("record mission jobs: %w", err)
+	}
+	return nil
 }
 
 // Resolve the current name on admission. Existing jobs and claims follow

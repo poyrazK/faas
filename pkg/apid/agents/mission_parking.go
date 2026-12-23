@@ -9,10 +9,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -40,8 +43,11 @@ var _ missionParkStore = (*agentstore.Store)(nil)
 
 // ResumeCallerFunc rebuilds the app credential a resumed call runs with:
 // the app that owns the thread's endpoint, as a workload caller of its own
-// account. An error drops the call's resume to an answer.
+// account. ErrResumeCallerGone answers the call; any other error is retried.
 type ResumeCallerFunc func(ctx context.Context, accountID, appID string) (*CallbackCaller, error)
+
+// ErrResumeCallerGone is a thread whose app or its owner is gone or inactive.
+var ErrResumeCallerGone = errors.New("the thread's app is no longer available")
 
 func (h *Handler) missionParkStore() missionParkStore {
 	if h.MissionsReleased == nil {
@@ -83,7 +89,13 @@ func (h *Handler) resumeParkedMissionCalls(ctx context.Context) error {
 		return err
 	}
 	for _, c := range calls {
-		h.resumeParkedCall(ctx, c)
+		if err := h.resumeParkedCall(ctx, c); err != nil {
+			h.warn("resume parked mission call", "err", err, "call_id", c.CallID, "attempt", c.Attempts)
+			if c.Attempts < api.AgentMissionParkedAttempts {
+				continue // tried again once the lease ends
+			}
+			h.answerParkedCall(ctx, c, "the call waited for its mission's budget and could not run afterwards; try it again")
+		}
 		if err := store.FinishParkedMissionCall(context.WithoutCancel(ctx), c); err != nil {
 			h.warn("finish parked mission call", "err", err, "call_id", c.CallID)
 		}
@@ -91,24 +103,45 @@ func (h *Handler) resumeParkedMissionCalls(ctx context.Context) error {
 	return nil
 }
 
-func (h *Handler) resumeParkedCall(ctx context.Context, c agentstore.ParkedCall) {
-	var inv rapInvocation
+// parkedGrant reads a parked call back. ok is false when nobody can take
+// its answer any more.
+func (h *Handler) parkedGrant(ctx context.Context, c agentstore.ParkedCall) (grant CallbackToken, inv rapInvocation, ok bool, err error) {
 	if json.Unmarshal(c.Invocation, &inv) != nil {
-		return
+		return grant, inv, false, nil
 	}
-	token, ok := strings.CutPrefix(inv.CallbackURL, h.CallbackBaseURL+"/v1/agent-callbacks/")
-	if !ok {
-		return
+	token, found := strings.CutPrefix(inv.CallbackURL, h.CallbackBaseURL+"/v1/agent-callbacks/")
+	if !found {
+		return grant, inv, false, nil
 	}
 	// The URL was good when the call parked; a thread whose callbacks were
 	// revoked since then is gone and gets nothing.
-	grant, err := h.Callbacks.Verify(token, c.ParkedAt)
+	grant, err = h.Callbacks.Verify(token, c.ParkedAt)
 	if err != nil || grant.AccountID != c.AccountID || grant.EndpointID != c.EndpointID || grant.ThreadID != c.ThreadID {
+		return grant, inv, false, nil
+	}
+	revokedAt, revoked, err := h.Revocations.CallbacksRevokedAt(ctx, grant.EndpointID, grant.ThreadID)
+	if err != nil {
+		return grant, inv, false, fmt.Errorf("read callback revocation: %w", err)
+	}
+	return grant, inv, !revoked || grant.IssuedAt.After(revokedAt), nil
+}
+
+func (h *Handler) answerParkedCall(ctx context.Context, c agentstore.ParkedCall, text string) {
+	grant, inv, ok, err := h.parkedGrant(ctx, c)
+	if err != nil || !ok {
 		return
 	}
-	if revokedAt, revoked, err := h.Revocations.CallbacksRevokedAt(ctx, grant.EndpointID, grant.ThreadID); err != nil ||
-		revoked && !grant.IssuedAt.After(revokedAt) {
-		return
+	if problem := h.answerTool(ctx, grant, inv, text); problem != nil {
+		h.warn("answer parked mission call", "status", problem.Status, "detail", problem.Detail, "call_id", c.CallID)
+	}
+}
+
+// resumeParkedCall runs the call again. An error is one worth retrying: the
+// call has not been answered.
+func (h *Handler) resumeParkedCall(ctx context.Context, c agentstore.ParkedCall) error {
+	grant, inv, ok, err := h.parkedGrant(ctx, c)
+	if err != nil || !ok {
+		return err
 	}
 	var caller *CallbackCaller
 	if h.ResumeCaller != nil {
@@ -116,13 +149,26 @@ func (h *Handler) resumeParkedCall(ctx context.Context, c agentstore.ParkedCall)
 		if err == nil {
 			caller, err = h.ResumeCaller(ctx, grant.AccountID, endpoint.AppID)
 		}
-		if err != nil {
+		if errors.Is(err, state.ErrNotFound) || errors.Is(err, ErrResumeCallerGone) {
 			h.warn("resume parked mission call", "err", err, "call_id", c.CallID)
-			_ = h.answerTool(ctx, grant, inv, "the call waited for its mission's budget and could not run afterwards: its app is no longer available")
-			return
+			if problem := h.answerTool(ctx, grant, inv, "the call waited for its mission's budget and could not run afterwards: its app is no longer available"); problem != nil && retryableProblem(problem) {
+				return errors.New(problem.Title)
+			}
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("resume caller: %w", err)
 		}
 	}
-	if problem := h.invokeObserved(ctx, grant, inv, caller); problem != nil {
-		h.warn("resume parked mission call", "status", problem.Status, "detail", problem.Detail, "call_id", c.CallID)
+	problem := h.invokeObserved(ctx, grant, inv, caller)
+	switch {
+	case problem == nil:
+		return nil
+	case retryableProblem(problem):
+		return fmt.Errorf("%s: %s", problem.Title, problem.Detail)
 	}
+	h.warn("resume parked mission call", "status", problem.Status, "detail", problem.Detail, "call_id", c.CallID)
+	return nil
 }
+
+func retryableProblem(p *api.Problem) bool { return p.Status >= 500 || p.Status == http.StatusTooManyRequests }

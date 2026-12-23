@@ -38,6 +38,10 @@ func ArtifactCopyID(handoffID, sourceID string) string {
 	return uuid.NewSHA1(ns, []byte(sourceID)).String()
 }
 
+// ErrArtifactCopyRemoving is a copy whose expired predecessor is still being
+// deleted.
+var ErrArtifactCopyRemoving = errors.New("an earlier copy of this file expired and is being removed; share it again in a few minutes")
+
 // CrossAccountHandoff reports whether id is a handoff to or from another
 // account that account takes part in.
 func (s *Store) CrossAccountHandoff(ctx context.Context, id, accountID string) (bool, error) {
@@ -99,6 +103,11 @@ func (s *Store) PrepareArtifactCopy(ctx context.Context, in ArtifactRequest) (Ar
 				return err
 			}
 			cur, err = s.q.AgentArtifactCopy(ctx, tx, eventID(out.ID))
+			if errors.Is(err, pgx.ErrNoRows) {
+				if removing, e := s.q.AgentArtifactCopyRemoving(ctx, tx, eventID(out.ID)); e != nil || removing {
+					return errors.Join(e, ErrArtifactCopyRemoving)
+				}
+			}
 		}
 		if err != nil {
 			return err

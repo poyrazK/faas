@@ -37,7 +37,18 @@ func (h *Handler) missionWorkStore() missionWorkStore {
 
 type missionWorkKey struct{}
 
-type missionWorkNote struct{ refs []string }
+type missionWorkNote struct {
+	id   string
+	refs []string
+}
+
+// missionWorkID is the reservation the dispatch holds, or "".
+func missionWorkID(ctx context.Context) string {
+	if n, ok := ctx.Value(missionWorkKey{}).(*missionWorkNote); ok {
+		return n.id
+	}
+	return ""
+}
 
 // noteMissionWork records IDs of work a tool created, for the reservation
 // the dispatch holds. Without one it does nothing.
@@ -118,7 +129,7 @@ func (h *Handler) missionWorkHandle(ctx context.Context, g CallbackToken, inv ra
 		return handle, nil
 	}
 	return func(ctx context.Context, g CallbackToken, inv rapInvocation, caller *CallbackCaller) *api.Problem {
-		note := &missionWorkNote{}
+		note := &missionWorkNote{id: id}
 		problem := handle(context.WithValue(ctx, missionWorkKey{}, note), g, inv, caller)
 		// Settle even if the request ended: the work exists either way.
 		if err := store.SettleMissionWork(context.WithoutCancel(ctx), id, note.refs, h.now()); err != nil {

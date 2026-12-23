@@ -150,6 +150,7 @@ func (h *Handler) queueTool(ctx context.Context, g CallbackToken, inv rapInvocat
 	in.AccountID, in.EndpointID, in.ThreadID = g.AccountID, g.EndpointID, g.ThreadID
 	in.IssuerOrg, in.IssuerAccount, in.IssuerRevision = g.IssuerOrgID, g.IssuerAccountID, g.IssuerOrgVersion
 	in.IssuedAt, in.RevokedBefore = g.IssuedAt, revoked
+	in.MissionWorkID = missionWorkID(ctx)
 	out, err := h.WorkQueues.AgentQueue(ctx, in)
 	if errors.Is(err, state.ErrAgentQueueCall) || inv.reserved && err != nil && queueToolError(err) != "" {
 		return toolCallConflict()

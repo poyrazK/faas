@@ -1368,6 +1368,17 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 				capture.postgresChanges.OwnerEnv = manifest.PostgresChanges.ConnectionURLEnv
 			}
 		}
+		if card, problem := productionAgentCard(manifest, environment); problem != nil {
+			_ = os.Remove(staged)
+			if rbErr := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), settings); rbErr != nil {
+				s.log.Warn("apid: roll back project service settings", "app_id", app.ID, "err", rbErr)
+			}
+			res.Error = "agent card rejected: " + problem.Detail
+			out = append(out, res)
+			continue
+		} else {
+			capture.agentCard = card
+		}
 		// Enqueue via the shared helper. The helper does CreateDeployment
 		// + build.log spool + UpdateDeploymentStatus(building) + CreateBuild
 		// + NotifyBuildQueued + (optional) NotifyDeploymentChanged for
@@ -1426,7 +1437,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		buildDependencies = append(buildDependencies, pins...)
 		readinessCheck, livenessCheck := projectReadinessOverrides(app.Manifest, acct.Plan)
 		enqParams := apidsource.EnqueueParams{
-			PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, capture),
+			PrepareBuild:              s.prepareSourceBuild(acct, app, capture),
 			ProjectDeployGroupID:      deployGroup,
 			TrafficPercentExplicit:    safe,
 			OperationID:               operationID,

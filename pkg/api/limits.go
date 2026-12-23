@@ -14338,6 +14338,16 @@ const (
 	// event refreshes the task at once, and polling covers the rest.
 	AgentA2AOutboundStreams       = 64
 	AgentA2AOutboundStreamSeconds = 600
+	// Calls to outside agents and push webhooks run apart from the other
+	// deliveries: per apid, at most AgentA2AOutsideWorkers sends,
+	// AgentA2AOutsideWorkers status checks and AgentA2AOutsideWorkers
+	// pushes at a time, each up to AgentA2AOutsideTaskSeconds. A task is
+	// leased AgentA2AOutsideLeaseSeconds, longer than one attempt; a failed
+	// one is due again after AgentA2AOutsideRetrySeconds.
+	AgentA2AOutsideWorkers      = 16
+	AgentA2AOutsideTaskSeconds  = 120
+	AgentA2AOutsideLeaseSeconds = 150
+	AgentA2AOutsideRetrySeconds = 30
 	// Agent artifact transfers are bounded independently of inbox messages.
 	AgentArtifactMaxBytes            = 8 << 20
 	AgentArtifactMaxNameBytes        = 128
@@ -14378,10 +14388,13 @@ const (
 	// Calls waiting for a mission budget decision (slice 1d): at most
 	// AgentMissionParkedCallsMax per mission; more are refused at once.
 	// The callback worker resumes AgentMissionParkedResumeBatch per pass,
-	// each leased for AgentMissionParkedLeaseSeconds.
+	// each leased for AgentMissionParkedLeaseSeconds. A resume that fails is
+	// tried again after the lease, up to AgentMissionParkedAttempts times;
+	// then the call is answered with an error.
 	AgentMissionParkedCallsMax     = 64
 	AgentMissionParkedResumeBatch  = 32
 	AgentMissionParkedLeaseSeconds = 60
+	AgentMissionParkedAttempts     = 10
 	// The owner's GET /v1/agent-missions/{id}/events page.
 	AgentMissionOwnerEventsPage = 100
 	// Mission budgets (slice 1c), in cents, required at start. Threads act

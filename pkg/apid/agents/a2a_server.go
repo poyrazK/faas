@@ -127,8 +127,9 @@ func (h *Handler) writeA2ACard(w http.ResponseWriter, c a2aCall) {
 		{"url": base, "protocolBinding": "HTTP+JSON", "protocolVersion": a2aVersion}}
 	if caps, ok := card["capabilities"].(map[string]any); ok {
 		caps["streaming"], caps["pushNotifications"] = true, true
-		caps["extensions"] = []map[string]any{{"uri": A2AChainExtension, "required": false,
-			"description": "Gregale agents send the mission chain above a task, signed by Gregale."}}
+		extensions, _ := caps["extensions"].([]map[string]any)
+		caps["extensions"] = append(extensions, map[string]any{"uri": A2AChainExtension, "required": false,
+			"description": "Gregale agents send the mission chain above a task, signed by Gregale."})
 	}
 	card["securitySchemes"] = map[string]any{"gregale": map[string]any{"httpAuthSecurityScheme": map[string]any{"scheme": "Bearer",
 		"description": "A Gregale API or agent key, or a consumer key of this app"}}}
@@ -139,7 +140,7 @@ func (h *Handler) writeA2ACard(w http.ResponseWriter, c a2aCall) {
 			audience = base
 		}
 		card["securitySchemes"].(map[string]any)["oauth"] = map[string]any{"openIdConnectSecurityScheme": map[string]any{
-			"openIdConnectUrl": o.Issuer + "/.well-known/openid-configuration",
+			"openIdConnectUrl": strings.TrimSuffix(o.Issuer, "/") + "/.well-known/openid-configuration",
 			"description":      "A token of " + o.Issuer + " with audience " + audience}}
 		requirements = append(requirements, map[string]any{"schemes": map[string]any{"oauth": map[string]any{"list": []string{}}}})
 	}
@@ -397,6 +398,9 @@ func (h *Handler) a2aSendMessage(ctx context.Context, s a2aStore, c a2aCall, p a
 	if e != nil {
 		return agentstore.Handoff{}, e
 	}
+	if e := checkA2AInput(skill, task); e != nil {
+		return agentstore.Handoff{}, e
+	}
 	if len(files) > 0 && h.Files == nil {
 		return agentstore.Handoff{}, errA2AContent("file parts are unavailable")
 	}
@@ -430,6 +434,25 @@ func (h *Handler) a2aSendMessage(ctx context.Context, s a2aStore, c a2aCall, p a
 		return t, nil
 	}
 	return h.a2aWait(ctx, s, consumer, t), nil
+}
+
+// checkA2AInput holds the message's data part to the skill's declared input
+// schema, as a handoff inside Gregale is.
+func checkA2AInput(skill *api.AgentCardSkill, task handoffTask) *a2aError {
+	if skill == nil {
+		return nil
+	}
+	var input json.RawMessage
+	if task.Context != nil {
+		var err error
+		if input, err = json.Marshal(task.Context); err != nil {
+			return errA2AParams("the data part is invalid")
+		}
+	}
+	if err := agentcard.CheckInput(*skill, input); err != nil {
+		return errA2AParams(err.Error())
+	}
+	return nil
 }
 
 // a2aAnswer is a message on an existing task: the caller's answer to the
@@ -657,6 +680,8 @@ func (h *Handler) a2aStream(w http.ResponseWriter, r *http.Request, s a2aStore, 
 // storeA2AFiles stores the bytes of a message's file parts in the
 // receiving account and marks them ready. A resent message finds them
 // ready already.
+// The task or answer they came with is delivered only once all are stored;
+// after a failure the caller resends the same message to finish it.
 func (h *Handler) storeA2AFiles(ctx context.Context, s a2aStore, t agentstore.Handoff, files []a2aInFile) *a2aError {
 	if len(files) == 0 {
 		return nil

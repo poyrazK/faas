@@ -25,7 +25,7 @@ import (
 type A2ATokenVerifier interface {
 	// Discover returns the issuer's jwks_uri from its OpenID Connect or
 	// OAuth authorization server metadata.
-	Discover(ctx context.Context, issuer string) (string, error)
+	Discover(ctx context.Context, issuer string) (agentstore.A2AOAuth, error)
 	// Verify checks a token's signature, issuer, audience and expiry, and
 	// returns its subject.
 	Verify(ctx context.Context, token string, o agentstore.A2AOAuth, audience string) (string, error)
@@ -79,49 +79,53 @@ func a2aIssuerURL(raw string, max int) bool {
 	return err == nil && len(raw) <= max && u.Scheme == "https" && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == ""
 }
 
-func (v *jwksTokenVerifier) Discover(ctx context.Context, issuer string) (string, error) {
+func (v *jwksTokenVerifier) Discover(ctx context.Context, issuer string) (agentstore.A2AOAuth, error) {
 	base := strings.TrimSuffix(issuer, "/")
 	var last error
 	for _, path := range []string{"/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"} {
-		jwks, err := v.metadata(ctx, base+path, base)
+		o, err := v.metadata(ctx, base+path, base)
 		if err == nil {
-			return jwks, nil
+			return o, nil
 		}
 		last = err
 	}
-	return "", last
+	return agentstore.A2AOAuth{}, last
 }
 
-func (v *jwksTokenVerifier) metadata(ctx context.Context, rawURL, issuer string) (string, error) {
+func (v *jwksTokenVerifier) metadata(ctx context.Context, rawURL, issuer string) (agentstore.A2AOAuth, error) {
 	ctx, cancel := context.WithTimeout(ctx, edgejwks.DefaultFetchTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return "", err
+		return agentstore.A2AOAuth{}, err
 	}
 	req.Header.Set("Accept", "application/json")
 	res, err := v.hc.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("issuer metadata: %w", err)
+		return agentstore.A2AOAuth{}, fmt.Errorf("issuer metadata: %w", err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("issuer metadata: status %d", res.StatusCode)
+		return agentstore.A2AOAuth{}, fmt.Errorf("issuer metadata: status %d", res.StatusCode)
 	}
 	var doc struct {
 		Issuer  string `json:"issuer"`
 		JWKSURI string `json:"jwks_uri"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&doc); err != nil {
-		return "", fmt.Errorf("issuer metadata: %w", err)
+		return agentstore.A2AOAuth{}, fmt.Errorf("issuer metadata: %w", err)
 	}
 	if strings.TrimSuffix(doc.Issuer, "/") != issuer {
-		return "", errors.New("issuer metadata names a different issuer")
+		return agentstore.A2AOAuth{}, errors.New("issuer metadata names a different issuer")
 	}
 	if !a2aIssuerURL(doc.JWKSURI, 2048) {
-		return "", errors.New("issuer metadata has no https jwks_uri")
+		return agentstore.A2AOAuth{}, errors.New("issuer metadata has no https jwks_uri")
 	}
-	return doc.JWKSURI, nil
+	// Tokens carry the issuer exactly as it is written here, slash included.
+	if !a2aIssuerURL(doc.Issuer, 512) {
+		return agentstore.A2AOAuth{}, errors.New("issuer metadata names an invalid issuer")
+	}
+	return agentstore.A2AOAuth{Issuer: doc.Issuer, JWKSURL: doc.JWKSURI}, nil
 }
 
 func (v *jwksTokenVerifier) Verify(ctx context.Context, token string, o agentstore.A2AOAuth, audience string) (string, error) {

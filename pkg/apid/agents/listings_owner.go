@@ -66,7 +66,6 @@ func checkListing(req *api.CreateAgentListingRequest) string {
 	if !req.Public && len(req.Accounts) == 0 && req.OAuthIssuer == "" {
 		return "set public, accounts or oauth_issuer"
 	}
-	req.OAuthIssuer = strings.TrimSuffix(req.OAuthIssuer, "/")
 	if req.OAuthIssuer != "" && !a2aIssuerURL(req.OAuthIssuer, 512) {
 		return "oauth_issuer must be an https URL of at most 512 bytes, without credentials, query or fragment"
 	}
@@ -119,10 +118,10 @@ func (h *Handler) CreateListing(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, api.ErrValidation(why))
 		return
 	}
-	var jwks string
+	var issuer agentstore.A2AOAuth
 	if req.OAuthIssuer != "" {
 		var err error
-		if jwks, err = h.a2aOAuth().Discover(r.Context(), req.OAuthIssuer); err != nil {
+		if issuer, err = h.a2aOAuth().Discover(r.Context(), req.OAuthIssuer); err != nil {
 			h.warn("a2a issuer discovery", "err", err)
 			api.WriteProblem(w, api.ErrValidation("could not read the issuer's metadata: it must serve /.well-known/openid-configuration or /.well-known/oauth-authorization-server over https with a matching issuer and an https jwks_uri"))
 			return
@@ -130,7 +129,7 @@ func (h *Handler) CreateListing(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	l, err := store.CreateListing(r.Context(), agentstore.ListingIn{AccountID: acct.ID, App: req.App, CreatedBy: acct.ID, Skills: req.Skills,
 		Public: req.Public, Accounts: req.Accounts, MaxConcurrent: req.MaxConcurrent, ManualAccept: req.ManualAccept,
-		OAuthIssuer: req.OAuthIssuer, OAuthAudience: req.OAuthAudience, OAuthJWKSURL: jwks, MissionBudgetCents: req.MissionBudgetCents})
+		OAuthIssuer: issuer.Issuer, OAuthAudience: req.OAuthAudience, OAuthJWKSURL: issuer.JWKSURL, MissionBudgetCents: req.MissionBudgetCents})
 	switch {
 	case errors.Is(err, agentstore.ErrNotFound):
 		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "App not found", "list one of this account's apps"))

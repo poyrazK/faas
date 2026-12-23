@@ -153,7 +153,8 @@ func (s *Store) Listings(ctx context.Context, accountID string) ([]Listing, erro
 	out := make([]Listing, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, listingRow(sqlc.AgentListing{ID: r.ID, AccountID: r.AccountID, AppID: r.AppID, Skills: r.Skills, Public: r.Public,
-			Accounts: r.Accounts, MaxConcurrent: r.MaxConcurrent, ManualAccept: r.ManualAccept, CreatedAt: r.CreatedAt, RevokedAt: r.RevokedAt}, r.App))
+			Accounts: r.Accounts, MaxConcurrent: r.MaxConcurrent, ManualAccept: r.ManualAccept, CreatedAt: r.CreatedAt, RevokedAt: r.RevokedAt,
+			MissionBudgetCents: r.MissionBudgetCents, OauthIssuer: r.OauthIssuer, OauthAudience: r.OauthAudience}, r.App))
 	}
 	return out, nil
 }

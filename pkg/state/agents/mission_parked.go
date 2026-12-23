@@ -35,6 +35,8 @@ type ParkedCall struct {
 	ID, MissionID, AccountID, EndpointID, ThreadID, CallID, Operation string
 	Invocation                                                        []byte
 	ParkedAt                                                          time.Time
+	// Attempts counts resumes since it parked, this one included.
+	Attempts   int
 	leaseToken                                                        string
 }
 
@@ -69,7 +71,7 @@ func (s *Store) ClaimParkedMissionCalls(ctx context.Context, now time.Time) ([]P
 	out := make([]ParkedCall, 0, len(rows))
 	for _, r := range rows {
 		c := ParkedCall{ID: r.ID.String(), MissionID: r.MissionID.String(), AccountID: r.AccountID.String(), EndpointID: r.EndpointID.String(),
-			ThreadID: r.ThreadID, CallID: r.CallID, Operation: r.Operation, ParkedAt: r.ParkedAt.Time.UTC(), leaseToken: r.LeaseToken.String()}
+			ThreadID: r.ThreadID, CallID: r.CallID, Operation: r.Operation, ParkedAt: r.ParkedAt.Time.UTC(), Attempts: int(r.Attempts), leaseToken: r.LeaseToken.String()}
 		if c.Invocation, err = s.payloads.Open(ctx, parkedField, r.Invocation, c.AccountID, c.EndpointID, c.ThreadID, c.CallID); err != nil {
 			return nil, err
 		}

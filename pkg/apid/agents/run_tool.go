@@ -157,6 +157,9 @@ func (h *Handler) RunRunCallbacks(ctx context.Context) {
 	if h.workerPools() != nil {
 		go h.runWorkerPools(ctx)
 	}
+	if h.handoffStore() != nil {
+		h.runA2AOutside(ctx)
+	}
 	ticker := time.NewTicker(runCallbackInterval)
 	defer ticker.Stop()
 	var nextSweep time.Time

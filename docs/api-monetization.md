@@ -933,8 +933,11 @@ When your agent's card prices a skill and another account's organization
 hands it work (see [Paid skills](agent-handoffs.md#paid-skills)), that
 organization becomes a consumer of your app with the external reference
 `gregale-org:<org-id>`. Each completed paid handoff appears on its
-statements as an `agent_tasks` line at the card price, in USD. A statement
-with agent tasks must be in USD, so price the app's rate cards in USD too.
+statements as an `agent_tasks` line at the card price, in USD. If the app's
+rate cards use another currency, usage and agent tasks go on separate
+statements: after you finalize the period's usage statement, create the
+period's statement again (or run billing for the month again) to get one in
+USD with the agent tasks.
 Invoice exports show one line per skill and price.
 
 ### MCP callers become customers

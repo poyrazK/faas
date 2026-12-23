@@ -34,7 +34,6 @@ type a2aPushStore interface {
 var _ a2aPushStore = (*agentstore.Store)(nil)
 
 const (
-	a2aPushBatch   = 8
 	a2aPushTimeout = 10 * time.Second
 	// a2aPushPoll is how often an open task with a webhook is checked for
 	// a change.
@@ -216,26 +215,24 @@ func a2aPushKey(t agentstore.Handoff) string {
 	return a2aState(t) + ":" + strconv.Itoa(t.InputTurns)
 }
 
-// deliverA2APushes sends each due webhook the task's current state when it
+// claimA2APushes takes the due webhooks. Each job sends each due webhook the task's current state when it
 // changed since the last delivery, retrying a failed one with backoff up
 // to AgentA2APushAttempts times.
-func (h *Handler) deliverA2APushes(ctx context.Context) error {
+func (h *Handler) claimA2APushes(ctx context.Context, limit int32) ([]a2aOutsideJob, error) {
 	ps, ok := h.Store.(a2aPushStore)
 	tasks, ok2 := h.Store.(a2aStore)
 	if !ok || !ok2 {
-		return nil
+		return nil, nil
 	}
-	due, err := ps.ClaimA2APushes(ctx, h.now(), a2aPushBatch)
+	due, err := ps.ClaimA2APushes(ctx, h.now(), limit)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("claim a2a pushes: %w", err)
 	}
-	var wg sync.WaitGroup
-	errs := make([]error, len(due))
-	for i, p := range due {
-		wg.Go(func() { errs[i] = h.deliverA2APush(ctx, ps, tasks, p) })
+	jobs := make([]a2aOutsideJob, 0, len(due))
+	for _, p := range due {
+		jobs = append(jobs, func(ctx context.Context) error { return h.deliverA2APush(ctx, ps, tasks, p) })
 	}
-	wg.Wait()
-	return errors.Join(errs...)
+	return jobs, nil
 }
 
 func (h *Handler) deliverA2APush(ctx context.Context, ps a2aPushStore, tasks a2aStore, p agentstore.A2APush) error {

@@ -1393,10 +1393,14 @@ type APIConsumerStatementAgentTask struct {
 }
 
 // AgentTaskChargeStore lists the paid handoffs charged to a consumer in
-// [start, end), oldest first.
+// [start, end), oldest first, without those in billed (handoff IDs); at most
+// MaxStatementAgentTasks, so a later revision bills the rest.
 type AgentTaskChargeStore interface {
-	ListAPIConsumerAgentTaskCharges(ctx context.Context, accountID, appID, consumerID string, start, end time.Time) ([]APIConsumerStatementAgentTask, error)
+	ListAPIConsumerAgentTaskCharges(ctx context.Context, accountID, appID, consumerID string, start, end time.Time, billed []string) ([]APIConsumerStatementAgentTask, error)
 }
+
+// MaxStatementAgentTasks bounds the paid handoffs on one statement revision.
+const MaxStatementAgentTasks = 10_000
 
 // Statement fee kinds (ADR-1316).
 const (

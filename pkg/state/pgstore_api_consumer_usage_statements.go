@@ -380,13 +380,17 @@ func (s *PgStore) ListAPIConsumerUsageWaivers(ctx context.Context, accountID, ap
 
 // ListAPIConsumerAgentTaskCharges lists completed paid handoffs charged to
 // the consumer in [start, end) (ADR-20261218143724 slice 3c).
-func (s *PgStore) ListAPIConsumerAgentTaskCharges(ctx context.Context, accountID, appID, consumerID string, start, end time.Time) ([]APIConsumerStatementAgentTask, error) {
+func (s *PgStore) ListAPIConsumerAgentTaskCharges(ctx context.Context, accountID, appID, consumerID string, start, end time.Time, billed []string) ([]APIConsumerStatementAgentTask, error) {
+	if billed == nil {
+		billed = []string{}
+	}
 	rows, err := s.pool.Query(ctx, `select handoff_id::text, skill, charged_at, price_cents * 1000
 		  from agent_task_charges
 		 where account_id = $1::uuid and app_id = $2::uuid and consumer_id = $3::uuid
 		   and charged_at >= $4 and charged_at < $5
+		   and not (handoff_id = any($6::uuid[]))
 		 order by charged_at, handoff_id
-		 limit 10000`, accountID, appID, consumerID, start, end)
+		 limit $7`, accountID, appID, consumerID, start, end, billed, MaxStatementAgentTasks)
 	if err != nil {
 		return nil, err
 	}

@@ -242,8 +242,9 @@ func (s *Store) joinA2AMission(ctx context.Context, tx pgx.Tx, m sqlc.AgentMissi
 // later task in the context starts a new one.
 func (s *Store) finishIdleA2AMissions(ctx context.Context, now time.Time) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		ids, err := s.q.IdleAgentA2AMissions(ctx, tx, sqlc.IdleAgentA2AMissionsParams{
-			Cutoff: eventTime(now.Add(-api.AgentA2AMissionIdleSeconds * time.Second)), AsOf: eventTime(now)})
+		idle := sqlc.IdleAgentA2AMissionsParams{
+			Cutoff: eventTime(now.Add(-api.AgentA2AMissionIdleSeconds * time.Second)), AsOf: eventTime(now)}
+		ids, err := s.q.IdleAgentA2AMissions(ctx, tx, idle)
 		if err != nil {
 			return err
 		}
@@ -253,6 +254,14 @@ func (s *Store) finishIdleA2AMissions(ctx context.Context, now time.Time) error 
 				return err
 			}
 			if m.State != MissionOpen {
+				continue
+			}
+			// A task may have arrived while this waited for the lock.
+			still, err := s.q.IdleAgentA2AMissions(ctx, tx, sqlc.IdleAgentA2AMissionsParams{Cutoff: idle.Cutoff, AsOf: idle.AsOf, MissionID: id})
+			if err != nil {
+				return err
+			}
+			if len(still) == 0 {
 				continue
 			}
 			if _, err := s.closeMission(ctx, tx, m, MissionFinished, now); err != nil {

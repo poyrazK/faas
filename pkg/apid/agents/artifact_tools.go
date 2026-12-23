@@ -287,6 +287,8 @@ func (h *Handler) answerCopy(ctx context.Context, g CallbackToken, inv rapInvoca
 	switch {
 	case errors.Is(err, agentstore.ErrNotFound):
 		return h.answerTool(ctx, g, inv, "No available artifact owned by this thread, or no accepted handoff with another account for it.")
+	case errors.Is(err, agentstore.ErrArtifactCopyRemoving):
+		return h.answerTool(ctx, g, inv, err.Error())
 	case errors.As(err, &limit):
 		return h.answerTool(ctx, g, inv, limit.Error()+"; copies shared with another account count against yours until they expire")
 	case err != nil:
