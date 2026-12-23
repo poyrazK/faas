@@ -404,3 +404,36 @@ production never offered it.
 **Unchanged.** ADR-383's gates before production: native residency, latency
 and peak memory measurements, `make test-metal` and `make leakcheck`. The
 extensions stay preview.
+
+## Amendment 12 (2026-12-24): data templates restore with NumPy and pandas loaded
+
+A `python-data-v1` template was captured before any Python process existed, so
+every restored Run still spent about 1.7 s of CPU importing NumPy and pandas.
+
+**Decision.**
+
+1. A data guest starts its one interpreter and imports the profile before its
+   Run arrives. The interpreter then waits on a pipe and runs exactly one Run
+   through the unchanged wrapper. vmmd captures the template once the guest
+   reports `execution-warm`. No customer byte exists in the guest at that point.
+2. Before it reads any customer code, the interpreter reseeds what the imports
+   had seeded: `random`, NumPy's global generator and `tempfile`'s names
+   (invariant 5). `os.urandom`, `secrets`, `uuid4` and
+   `numpy.random.default_rng` read the kernel pool, which the resume hook
+   already reseeds.
+3. Warming is an optimisation. A cold boot does not wait for it to report
+   ready. A guest whose import fails starts a fresh interpreter for the Run,
+   and a guest that never reports `execution-warm` (a base staged by an older
+   release) is captured after 30 s without it.
+4. CPU spent before the Run arrived is not reported as the Run's.
+
+**Accepted sharing.** Runs restored from one template also share what Python
+fixes at start: the string-hash secret, the address layout and the stack
+canary. A customer who learns them from their own Run knows them for other
+Runs of that template. They protect a process against its own input, not one
+customer from another; the VM boundary does that. Code that must resist
+hash-flooding from untrusted input should not rely on this profile's secret.
+
+**Unchanged.** The plain runtimes import nothing and are captured as before.
+The profile stays off by default, and ADR-383's gates before production still
+apply.

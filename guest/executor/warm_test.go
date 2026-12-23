@@ -1,0 +1,220 @@
+package executor
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+// fakeWarm replaces the profile check and imports, so the hand-over is tested
+// with any Python 3; seeded stands for state every restored guest shares.
+const fakeWarmImports = `
+import json, os, random, sys, tempfile
+random.seed(1)
+tempfile._name_sequence = tempfile._RandomNameSequence()
+tempfile._name_sequence._rng_pid, tempfile._name_sequence._rng = os.getpid(), random.Random(1)
+print("printed by an import")
+os.write(3, b"1")
+`
+
+func warmTestExecutor(t *testing.T, imports string) *Executor {
+	t.Helper()
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	_, afterReady, ok := strings.Cut(warmPythonPrelude, "os.write(3, b\"1\")\n")
+	if !ok {
+		t.Fatal("the prelude no longer reports readiness on descriptor 3")
+	}
+	afterReady = strings.Replace(afterReady, ", _package, _expected", "", 1)
+	_, runBody, ok := strings.Cut(pythonWrapper, "outbound = None\n")
+	if !ok {
+		t.Fatal("the wrapper no longer starts its outbound section as expected")
+	}
+	head, _, _ := strings.Cut(pythonWrapper, "if profile == \"python-data-v1\":\n")
+	e := NewWithProfile(api.ExecutionProfilePythonDataV1)
+	e.build = func(ctx context.Context, path string, args ...string) *exec.Cmd {
+		args = append([]string(nil), args...)
+		for i, arg := range args {
+			switch arg {
+			case warmPythonPrelude + pythonWrapper:
+				args[i] = imports + afterReady + head + "outbound = None\n" + runBody
+			case pythonWrapper:
+				args[i] = head + "outbound = None\n" + runBody
+			}
+		}
+		return exec.CommandContext(ctx, path, args...)
+	}
+	return e
+}
+
+// adr: 171 — a Run handed to the waiting interpreter behaves like one that
+// started its own, and shares no generator state with another guest restored
+// from the same template (invariant 5).
+func TestWarmInterpreterRunsOneRunWithFreshRandomness(t *testing.T) {
+	seen := map[string]bool{}
+	for range 2 {
+		e := warmTestExecutor(t, fakeWarmImports)
+		settled := e.Warm()
+		if settled == nil {
+			t.Fatal("the data profile started no interpreter")
+		}
+		<-settled
+		if !e.warm.ready {
+			t.Fatal("the interpreter did not become ready")
+		}
+		pid := e.warm.cmd.Process.Pid
+		req := dataProfileRequest()
+		req.TimeoutMS = 20_000
+		req.OutputFiles = []string{"out.txt"}
+		req.Input = json.RawMessage(`{"n":41}`)
+		req.Source = `import os, random, sys, tempfile
+def main(input, context):
+    with open(os.path.join(context["output_dir"], "out.txt"), "w") as f: f.write("artifact")
+    return {"pid": os.getpid(), "n": input["n"] + 1, "random": random.random(), "name": next(tempfile._get_candidate_names()),
+            "stdin": sys.stdin.read(), "cwd_has_source": os.path.exists("source.py"), "id": context["execution_id"], "argv0": sys.argv[0]}
+`
+		result, err := e.Handle(t.Context(), req, nil, nil)
+		if err != nil || result.Status != api.ExecutionStatusSucceeded {
+			t.Fatalf("result = %+v, %v", result, err)
+		}
+		var got struct {
+			PID          int     `json:"pid"`
+			N            int     `json:"n"`
+			Random       float64 `json:"random"`
+			Name         string  `json:"name"`
+			Stdin        string  `json:"stdin"`
+			CWDHasSource bool    `json:"cwd_has_source"`
+			ID           string  `json:"id"`
+			Argv0        string  `json:"argv0"`
+		}
+		if err := json.Unmarshal(result.Result, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.PID != pid || got.N != 42 || got.Stdin != "" || !got.CWDHasSource || got.ID != req.ExecutionID || got.Argv0 != "-c" {
+			t.Fatalf("run saw %+v, want the warm interpreter %d in its own directory", got, pid)
+		}
+		if len(result.Artifacts) != 1 || string(result.Artifacts[0].Content) != "artifact" {
+			t.Fatalf("artifacts = %+v", result.Artifacts)
+		}
+		for _, value := range []string{string(mustJSON(t, got.Random)), got.Name} {
+			if seen[value] {
+				t.Fatalf("two guests drew the same value %s", value)
+			}
+			seen[value] = true
+		}
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	body, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// A Run that finds the imports failed starts its own interpreter.
+func TestFailedWarmInterpreterFallsBack(t *testing.T) {
+	e := warmTestExecutor(t, "raise SystemExit(3)\n")
+	<-e.Warm()
+	req := dataProfileRequest()
+	req.TimeoutMS = 20_000
+	req.Source = "def main(input, context): return 'ran'"
+	result, err := e.Handle(t.Context(), req, nil, nil)
+	if err != nil || string(result.Result) != `"ran"` {
+		t.Fatalf("result = %+v, %v", result, err)
+	}
+}
+
+// A Run waiting for the imports still ends at its own deadline.
+func TestWarmInterpreterHonorsTheRunDeadline(t *testing.T) {
+	for name, tc := range map[string]struct{ imports, source string }{
+		"while importing": {"import time\ntime.sleep(60)\n", "def main(input, context): return 1"},
+		"while running":   {fakeWarmImports, "import time\ndef main(input, context): time.sleep(60)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := warmTestExecutor(t, tc.imports)
+			e.Warm()
+			req := dataProfileRequest()
+			req.TimeoutMS = 1500
+			req.Source = tc.source
+			started := time.Now()
+			if _, err := e.Handle(t.Context(), req, nil, nil); err == nil || !strings.Contains(err.Error(), "deadline") {
+				t.Fatalf("err = %v, want the deadline", err)
+			}
+			if elapsed := time.Since(started); elapsed > 15*time.Second {
+				t.Fatalf("the run outlived its deadline by %s", elapsed)
+			}
+		})
+	}
+}
+
+func TestOnlyTheDataProfileWarms(t *testing.T) {
+	if New().Warm() != nil {
+		t.Fatal("a standard guest started an interpreter before its run")
+	}
+}
+
+// The import's CPU time is not the Run's.
+func TestWarmImportIsNotChargedToTheRun(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("process CPU accounting reads /proc")
+	}
+	e := warmTestExecutor(t, "import time\nwhile time.process_time() < 1.5: pass\n"+fakeWarmImports)
+	<-e.Warm()
+	req := dataProfileRequest()
+	req.TimeoutMS = 20_000
+	req.Source = "def main(input, context): return 1"
+	result, err := e.Handle(t.Context(), req, nil, nil)
+	if err != nil || result.Status != api.ExecutionStatusSucceeded {
+		t.Fatalf("result = %+v, %v", result, err)
+	}
+	if result.Usage.CPUTimeMS <= 0 || result.Usage.CPUTimeMS > 1000 {
+		t.Fatalf("cpu_time_ms = %d, want the run's own share of an interpreter that used 1.5 s first", result.Usage.CPUTimeMS)
+	}
+}
+
+// The real profile: NumPy's global generator is redrawn too, and a Run no
+// longer spends its deadline on the import.
+func TestWarmPythonDataProfile(t *testing.T) {
+	interpreter := os.Getenv("FAAS_TEST_PYTHON_DATA")
+	if interpreter == "" {
+		t.Skip("set FAAS_TEST_PYTHON_DATA to a Python 3.13 environment with the pinned profile packages")
+	}
+	t.Setenv("PATH", filepath.Dir(interpreter)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	e := NewWithProfile(api.ExecutionProfilePythonDataV1)
+	const ready = "os.write(3, b\"1\")\n"
+	e.build = func(ctx context.Context, path string, args ...string) *exec.Cmd {
+		args = append([]string(nil), args...)
+		for i := range args {
+			args[i] = strings.Replace(args[i], ready, "numpy.random.seed(1)\n"+ready, 1)
+		}
+		return exec.CommandContext(ctx, path, args...)
+	}
+	<-e.Warm()
+	if !e.warm.ready {
+		t.Fatal("the profile did not import")
+	}
+	req := dataProfileRequest()
+	req.TimeoutMS = 20_000
+	req.Source = "import numpy as np, pandas as pd\ndef main(input, context):\n    return {'draw': int(np.random.randint(2**31)), 'sum': int(pd.Series([1, 2]).sum())}\n"
+	result, err := e.Handle(t.Context(), req, nil, nil)
+	if err != nil || result.Status != api.ExecutionStatusSucceeded {
+		t.Fatalf("result = %+v, %v", result, err)
+	}
+	t.Logf("wall_ms=%d", result.Usage.WallTimeMS)
+	// 1791095845 is numpy.random.seed(1)'s first draw.
+	if strings.Contains(string(result.Result), "1791095845") || !strings.Contains(string(result.Result), `"sum":3`) {
+		t.Fatalf("result = %s, want a fresh draw", result.Result)
+	}
+}

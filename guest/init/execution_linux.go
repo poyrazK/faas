@@ -120,6 +120,15 @@ func runExecutionGuest(log *slog.Logger) error {
 		runExecutor.WithOutboundRelay(OutboundRelayEndpoint)
 	}
 	guestStage("execution-ready")
+	// ADR-171 amendment 12: a data guest imports NumPy and pandas now rather
+	// than inside its Run. A Run that arrives first waits for the import; a
+	// template capture waits for this stage.
+	if settled := runExecutor.Warm(); settled != nil {
+		go func() {
+			<-settled
+			guestStage("execution-warm")
+		}()
+	}
 	serveErr := serveExecutionOnceWithBroker(context.Background(), ln, executionPayloadHandler(runExecutor.HandleWithBroker))
 	if serveErr != nil {
 		log.Warn("execution guest exchange failed", "err", serveErr)
