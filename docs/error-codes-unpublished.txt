@@ -15,6 +15,7 @@
 
 # Agent runs, sandboxes and their browser and desktop sessions (internal).
 agent_*
+issue_explanation_*
 sandbox_*
 browser_*
 desktop_profile_*
