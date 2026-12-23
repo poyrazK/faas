@@ -180,7 +180,9 @@ func (r sandboxExecRequest) validate() error {
 		Background: r.Background, Limits: r.Limits, TimeoutMillis: max(1, r.TimeoutMillis), MaxOutputBytes: max(1, r.MaxOutputBytes)}).Validate()
 }
 
-func runBackgroundSandboxCommand(ctx context.Context, session *sandboxSessionConnection, req sandboxExecRequest) int {
+// startBackgroundSandboxCommand starts a command; without a timeout it asks
+// for the longest one, then for the plan's when that is refused.
+func startBackgroundSandboxCommand(ctx context.Context, session *sandboxSessionConnection, req sandboxExecRequest) (api.SandboxCommandStartResult, error) {
 	usePlanLimit := req.TimeoutMillis == 0
 	if usePlanLimit {
 		req.TimeoutMillis = sandboxproto.MaxTimeoutMillis
@@ -195,9 +197,13 @@ func runBackgroundSandboxCommand(ctx context.Context, session *sandboxSessionCon
 		err = session.call(ctx, http.MethodPost, "/exec", nil, req, &raw)
 	}
 	if err != nil {
-		return printErr("Could not start the sandbox command", err)
+		return api.SandboxCommandStartResult{}, err
 	}
-	reply, err := api.DecodeSandboxCommandStart(raw, req.IdempotencyKey != "")
+	return api.DecodeSandboxCommandStart(raw, req.IdempotencyKey != "")
+}
+
+func runBackgroundSandboxCommand(ctx context.Context, session *sandboxSessionConnection, req sandboxExecRequest) int {
+	reply, err := startBackgroundSandboxCommand(ctx, session, req)
 	if err != nil {
 		return printErr("Could not start the sandbox command", err)
 	}

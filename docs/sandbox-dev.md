@@ -1,0 +1,95 @@
+# Develop in a sandbox
+
+`gregale sandbox dev` runs your project in a sandbox while you edit it on your
+computer. It starts a session, copies the directory in, keeps both sides in
+step while either one changes, and shows your program's output in your
+terminal. Your editor stays local; the program, its dependencies and whatever
+an agent does run inside the session's VM.
+
+## Run a project
+
+```sh
+cd my-app
+gregale sandbox dev . --port 3000 -- sh -c 'npm install && npm run dev'
+```
+
+Open `http://127.0.0.1:3000`. Save a file and the change reaches the sandbox,
+where the development server reloads it. Files the program writes come back to
+your directory.
+
+Press Ctrl-C to stop. The program is asked to exit, the directory is synced
+once more, and the session is closed.
+
+## Run tests or a one-off command
+
+```sh
+gregale sandbox dev . -- sh -c 'npm ci && npm test'
+```
+
+The command ends when the program does and returns its exit code, after
+bringing back the files it wrote. Only the program's output goes to stdout;
+messages about the sync go to stderr.
+
+## Work beside an agent
+
+Without a program, `sandbox dev` only syncs and prints the session ID:
+
+```sh
+gregale sandbox dev . --preset claude-code --network web
+```
+
+Run commands in the session from another terminal with
+`gregale sandbox session exec <id> -- <program>`. The agent's edits arrive in
+your directory as it makes them, and yours reach the agent.
+
+## What is not synced
+
+`.git`, `node_modules/`, `.venv/` and everything your `.gitignore` and
+`.gregaleignore` files match stay on their side. So install dependencies
+inside the sandbox, as the examples do. Those files are gone when the session
+closes. To keep them between runs, keep the session:
+
+```sh
+gregale sandbox dev . --keep -- sh -c 'npm install && npm run dev'
+gregale sandbox dev . --session <id> -- npm run dev
+```
+
+The first command prints the ID to use in the second. A session you pass with
+`--session` is never closed for you. Close it with
+`gregale sandbox session delete <id>`.
+
+## When both sides change a file
+
+Changes to different files merge on their own. When the same file changed on
+both sides, the sync stops for you to decide and overwrites neither version.
+Choose a rule up front with `--on-conflict local`, `remote` or `keep-both`.
+
+If the last sync cannot finish, because of a conflict or a lost connection,
+the session is left running and the command prints how to sync and close it.
+
+A delete of many files on one side is held until you confirm it, so an emptied
+directory does not empty the other one.
+
+Files on your computer that a sync replaced or deleted are kept for 7 days:
+
+```sh
+gregale sandbox session sync-restore .                 # list
+gregale sandbox session sync-restore . --from latest   # bring back
+```
+
+## Options
+
+| Option | What it does |
+|---|---|
+| `--port N` | Forwards the same port on your computer to the sandbox. Repeat it for more ports. If the local port is taken, a free one is used and printed. |
+| `--preset`, `--template` | What the session starts from. The default is `ubuntu`, with Node.js and Python. |
+| `--ram-mb N` | The session's memory, within your plan. |
+| `--network MODE` | `registries` (default) reaches package registries and GitHub, `web` reaches the internet, `none` reaches nothing. |
+| `--docker` | Starts Docker Engine in the session. See [Run Docker in a sandbox](sandbox-docker.md). |
+| `--lifetime 2h` | Ends the session after this long. |
+| `--to DIR` | Syncs with a directory below `/workspace`. |
+| `--git=false` | Sends the whole tree instead of letting the sandbox fetch your repository's commit from its origin. |
+
+A program runs for at most your plan's longest command time; `sandbox dev`
+says so when it reaches it. The session is billed like any other: while it
+runs, and not while it is frozen.

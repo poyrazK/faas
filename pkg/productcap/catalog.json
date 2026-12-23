@@ -133,6 +133,7 @@
         "agents",
         "sandbox-browser",
         "sandbox-desktop",
+        "sandbox-dev",
         "sandbox-egress-policy",
         "sandbox-jobs",
         "sandbox-sdk",

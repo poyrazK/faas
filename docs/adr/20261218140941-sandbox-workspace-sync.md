@@ -237,6 +237,25 @@ a restore replaces is kept as a run of its own. A restored file differs from
 the base, so the next sync sends it to the sandbox. The sandbox side has no
 trash, and the SDKs keep none.
 
+### `sandbox dev` (amendment 4, owner 2026-12-23)
+
+`gregale sandbox dev [directory] [-- program]` is the sync in one command:
+it creates a session (or takes `--session`), syncs, watches, forwards
+`--port`s and runs one program as a background command whose output it
+follows. It adds no API: every call is one the CLI already makes.
+
+- The program starts after the first sync, and stops (TERM, then KILL after
+  5 s) before the last one, so files it writes while stopping come down.
+- A session `dev` created is closed at the end, unless `--keep`. A last sync
+  that fails or conflicts leaves it running, with the commands to go on.
+  Held deletes do not: whatever they hold is on this computer or was deleted
+  here.
+- The exit code is the program's; Ctrl-C answers 0, or 1 when the last sync
+  did not finish.
+- stdout carries only the program's output. Syncs report one line on stderr.
+- It does not restart the program on a change: development servers watch
+  their own files, which the sync writes.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the

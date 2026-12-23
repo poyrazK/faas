@@ -6739,6 +6739,32 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		// ADR-20261218140941 amendment 4.
+		Name:        "sandbox-dev",
+		DocSlug:     "sandbox-dev",
+		Short:       "Work on a local directory while it runs in a sandbox",
+		Positionals: []string{"[local-directory]"},
+		Flags: []cliFlag{
+			{Name: "session", Short: "use this session instead of starting one; it is left running", Value: "ID"},
+			{Name: "preset", Short: "the new session's preset (default ubuntu)", Value: "PRESET"},
+			{Name: "template", Short: "start the new session from this sandbox template's newest build", Value: "TEMPLATE"},
+			{Name: "ram-mb", Short: "the new session's memory in MB, within the plan", Value: "N"},
+			{Name: "network", Short: "the new session's egress: none, registries (default) or web", Value: "MODE", ClosedSet: []string{"none", "registries", "web"}},
+			{Name: "docker", Short: "start a Docker Engine in the new session", Bool: true},
+			{Name: "lifetime", Short: "end the new session after this long (default: the plan's longest)", Value: "DURATION"},
+			{Name: "to", Short: "directory inside the sandbox workspace to sync with (default /workspace)", Value: "WORKSPACE_DIRECTORY"},
+			{Name: "port", Short: "forward this local port to the same port in the sandbox (repeatable)", Value: "N"},
+			{Name: "on-conflict", Short: "what a path changed on both sides does: fail (default), local, remote or keep-both", Value: "POLICY", ClosedSet: []string{"fail", "local", "remote", "keep-both"}},
+			{Name: "git", Short: "let the sandbox fetch a repository's commit from origin and send only local changes (default true; --git=false sends the whole tree)", Bool: true},
+			{Name: "keep", Short: "leave the session this command starts running", Bool: true},
+		},
+		HelpNotes: []string{
+			"Starts a session, syncs the directory both ways while either side changes, and runs the program after -- with its output live. When the program exits, or on Ctrl-C, it syncs once more and closes the session it started. If that last sync fails or meets a conflict the session is left running and the command says how to go on.",
+			"Ignored files (node_modules/, .venv/, .gitignore and .gregaleignore patterns) are not synced, so install dependencies in the sandbox: they are gone when the session closes, unless you pass --keep.",
+		},
+		Examples: []string{"gregale sandbox dev . --port 3000 -- sh -c 'npm install && npm run dev'", "gregale sandbox dev . -- npm test", "gregale sandbox dev . --session 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"},
+	},
+	{
 		// ADR-20261027090013 §12 amendment 2026-12-17: the beta SDK package files.
 		Name:    "sandbox-sdk",
 		DocSlug: "sandbox-sdk",

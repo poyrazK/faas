@@ -209,6 +209,9 @@ type sandboxSyncOptions struct {
 	Cache wsync.Cache
 	// Git allows the git fast path (--git, on by default).
 	Git bool
+	// Brief reports a sync in one line on stderr, and one that changed
+	// nothing not at all (sandbox dev, whose stdout is the command's).
+	Brief bool
 	// Report, when set, receives the sync's report.
 	Report *sandboxSyncReport
 }
@@ -320,7 +323,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		return printSandboxSyncConflicts(report)
 	}
 	if dryRun {
-		return printSandboxSyncReport(report)
+		return o.print(report)
 	}
 	if len(held) > 0 && !o.HoldDeletes {
 		return printSandboxSyncHeldDeletes(report)
@@ -378,7 +381,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		Entries: sortedEntries(plan.NextBase(base, local, remote)), GitHead: gitHead}); err != nil {
 		_, _ = fmt.Fprintf(osStderr, "The sync finished, but its record could not be saved (%v); the next sync compares the trees afresh.\n", err)
 	}
-	return printSandboxSyncReport(report)
+	return o.print(report)
 }
 
 // heldSandboxSyncDeletes answers the plan's deletes over the bulk-delete
@@ -695,6 +698,31 @@ func sandboxSyncConflictKind(c api.SandboxSyncConflict) string {
 		return "added on both sides"
 	}
 	return "changed on both sides"
+}
+
+func (o sandboxSyncOptions) print(report sandboxSyncReport) int {
+	if !o.Brief || report.DryRun {
+		return printSandboxSyncReport(report)
+	}
+	var parts []string
+	for _, side := range []struct {
+		sandboxSyncSide
+		name string
+	}{{report.Pushed, "to the sandbox"}, {report.Pulled, "from the sandbox"}} {
+		if side.Written+side.Deleted > 0 {
+			parts = append(parts, fmt.Sprintf("%d written, %d deleted %s", side.Written, side.Deleted, side.name))
+		}
+	}
+	if report.KeptAs != "" {
+		parts = append(parts, fmt.Sprintf("undo with gregale sandbox session sync-restore %q --from %s", report.Local, report.KeptAs))
+	}
+	if len(parts) > 0 {
+		_, _ = fmt.Fprintf(osStderr, "[sync] %s\n", strings.Join(parts, "; "))
+	}
+	for _, p := range report.KeptBoth {
+		_, _ = fmt.Fprintf(osStderr, "[sync] kept both versions of %s: the sandbox's is %s\n", p, wsync.ConflictCopy(p))
+	}
+	return 0
 }
 
 func printSandboxSyncReport(report sandboxSyncReport) int {

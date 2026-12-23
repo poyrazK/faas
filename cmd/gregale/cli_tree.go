@@ -243,6 +243,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox egress policy", "sandbox-egress-policy"},
 	// ADR-20261027090013 §12 amendment 2026-12-17: the beta SDK package files.
 	{"sandbox sdk", "sandbox-sdk"},
+	// ADR-20261218140941 amendment 4: work in a sandbox from a local directory.
+	{"sandbox dev", "sandbox-dev"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},
