@@ -15,14 +15,14 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func OAuthHandler(store state.Store, loader httpkit.AppLoader, identities func(context.Context) []*age.X25519Identity) httpkit.AccountHandler {
+func OAuthHandler(store state.Store, loader httpkit.AppLoader, identities func(context.Context) []*agekey.Identity) httpkit.AccountHandler {
 	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		app, ok := loader.LoadApp(w, r, acct, r.PathValue("slug"))
 		if !ok {

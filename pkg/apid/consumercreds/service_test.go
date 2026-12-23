@@ -11,8 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/consumercreds"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -44,7 +43,7 @@ func (h *host) Audit(_ context.Context, event, _ string, _ map[string]any) {
 type fixture struct {
 	svc      *consumercreds.Service
 	host     *host
-	identity *age.X25519Identity
+	identity *agekey.Identity
 	acct     state.Account
 	app      state.App
 	consumer state.APIConsumer
@@ -75,7 +74,7 @@ func newFixture(t *testing.T) *fixture {
 	if _, err := st.CreateConsumerKeyForConsumer(ctx, acct.ID, consumer.ID, "k", prefix, hash, []string{"mcp:tools"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +165,7 @@ func TestConsumerSetsSealedBoundValue(t *testing.T) {
 		t.Fatalf("stored = %+v, %v", list, err)
 	}
 	sealed := sealedValue(t, f)
-	ns, plain, err := secretbox.OpenBytesMulti([]*age.X25519Identity{f.identity}, sealed)
+	ns, plain, err := secretbox.OpenBytesMulti([]*agekey.Identity{f.identity}, sealed)
 	if err != nil || string(plain) != secret || ns != api.ConsumerCredentialNamespace(f.acct.ID, f.consumer.ID, "github_token") {
 		t.Fatalf("open = %q %q %v", ns, plain, err)
 	}
@@ -184,7 +183,7 @@ func TestConsumerSetsSealedBoundValue(t *testing.T) {
 func TestNoRecipientRefusesToStore(t *testing.T) {
 	f := newFixture(t)
 	f.declare(t)
-	f.svc.Recipient = func() *age.X25519Recipient { return nil }
+	f.svc.Recipient = func() *agekey.Recipient { return nil }
 	w := f.do(t, "PUT", "/v1/consumer-credentials/gh-mcp/github_token", f.key, api.PutConsumerCredentialRequest{Value: "ghp_x"})
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), api.CodeConsumerCredentialsUnavailable) {
 		t.Fatalf("unstaged = %d %s", w.Code, w.Body)

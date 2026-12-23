@@ -19,8 +19,7 @@ import (
 	"net/http"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/livequery/schemalog"
@@ -64,7 +63,7 @@ type Service struct {
 	Keys      Keys
 	// Recipient is livequeryd's age recipient. Without it live queries are
 	// unavailable.
-	Recipient *age.X25519Recipient
+	Recipient *agekey.Recipient
 	// Signer signs each key and login apid seals (ADR 20261028161502), so
 	// livequeryd can tell them from values a database writer stored. Nil
 	// writes unsigned rows.

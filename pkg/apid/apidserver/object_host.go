@@ -5,8 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/object"
@@ -92,18 +91,18 @@ func (h objectHost) CleanupDevSessionBucket(ctx context.Context, store state.Obj
 	return h.s.cleanupDevSessionBucket(ctx, store, bucket)
 }
 
-func (h objectHost) SecretRecipient() *age.X25519Recipient {
+func (h objectHost) SecretRecipient() *agekey.Recipient {
 	if setSecretRecipient == nil {
 		return nil
 	}
 	return hostSecretRecipient()
 }
 
-func (h objectHost) StorageCredentialRecipients() ([]*age.X25519Recipient, string, error) {
+func (h objectHost) StorageCredentialRecipients() ([]*agekey.Recipient, string, error) {
 	return storageCredentialRecipients()
 }
 
-func (h objectHost) RuntimeSecretRecipient() *age.X25519Recipient {
+func (h objectHost) RuntimeSecretRecipient() *agekey.Recipient {
 	return runtimeSecretRecipient()
 }
 
@@ -120,14 +119,14 @@ func (h objectHost) HostHMACKey() []byte {
 
 // MFAIdentities prefers the rotation set and falls back to the single
 // identity, matching how object storage secrets were sealed before the lift.
-func (h objectHost) MFAIdentities() []*age.X25519Identity {
-	var idents []*age.X25519Identity
+func (h objectHost) MFAIdentities() []*agekey.Identity {
+	var idents []*agekey.Identity
 	if mfaIdentities != nil {
 		idents = mfaIdentities()
 	}
 	if len(idents) == 0 && mfaIdentity != nil {
 		if id := mfaIdentity(); id != nil {
-			idents = []*age.X25519Identity{id}
+			idents = []*agekey.Identity{id}
 		}
 	}
 	return idents

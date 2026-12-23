@@ -4,13 +4,13 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
 func TestConnectionCredentialSourceBindingAndRotation(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,18 +20,18 @@ func TestConnectionCredentialSourceBindingAndRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := OpenConnection([]*age.X25519Identity{identity}, source, blob)
+	got, err := OpenConnection([]*agekey.Identity{identity}, source, blob)
 	if err != nil || got != raw {
 		t.Fatal("credential round trip failed")
 	}
-	if _, err := OpenConnection([]*age.X25519Identity{identity}, uuid.NewString(), blob); err == nil {
+	if _, err := OpenConnection([]*agekey.Identity{identity}, uuid.NewString(), blob); err == nil {
 		t.Fatal("credential usable for another source")
 	}
-	other, err := age.GenerateX25519Identity()
+	other, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := OpenConnection([]*age.X25519Identity{other, identity}, source, blob); err != nil {
+	if _, err := OpenConnection([]*agekey.Identity{other, identity}, source, blob); err != nil {
 		t.Fatal("rotation overlap failed")
 	}
 	for _, bad := range []string{
@@ -46,7 +46,7 @@ func TestConnectionCredentialSourceBindingAndRotation(t *testing.T) {
 }
 
 func TestConnectionCanonicalizesSourceAndOpensExistingAlias(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,12 +57,12 @@ func TestConnectionCanonicalizesSourceAndOpensExistingAlias(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identities := []*age.X25519Identity{identity}
+	identities := []*agekey.Identity{identity}
 	namespace, _, err := secretbox.OpenBytesMulti(identities, blob)
 	if err != nil || namespace != ConnectionNamespace(source) {
 		t.Fatalf("new credential namespace %q: %v", namespace, err)
 	}
-	legacy, err := secretbox.SealBytesTo([]*age.X25519Recipient{identity.Recipient()}, ConnectionNamespace(alias), []byte(raw), CredentialMaxBytes)
+	legacy, err := secretbox.SealBytesTo([]*agekey.Recipient{identity.Recipient()}, ConnectionNamespace(alias), []byte(raw), CredentialMaxBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -73,11 +73,11 @@ func TestNativeVerificationCancellationWithoutSourceAccess(t *testing.T) {
 				t.Fatal("verification did not start", v)
 			}
 			if unavailable == "missing-key" {
-				key, err := age.GenerateX25519Identity()
+				key, err := agekey.GenerateClassicIdentity()
 				if err != nil {
 					t.Fatal(err)
 				}
-				f.worker.Identities = []*age.X25519Identity{key}
+				f.worker.Identities = []*agekey.Identity{key}
 			} else if _, err := f.source.Exec(ctx, "ALTER ROLE "+ident(f.role)+" PASSWORD 'changed'"); err != nil {
 				t.Fatal(err)
 			}
@@ -180,11 +180,11 @@ func TestNativeVerificationCancellationCleanupDoesNotBlockReaderRevocation(t *te
 	if _, err = f.target.Exec(ctx, "COMMENT ON TABLE "+ranges+" IS 'foreign'"); err != nil {
 		t.Fatal(err)
 	}
-	key, err := age.GenerateX25519Identity()
+	key, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.worker.Identities = []*age.X25519Identity{key}
+	f.worker.Identities = []*agekey.Identity{key}
 	f.tick(t)
 	if nativeReadAs(t, f, role, "bob") != 0 || nativeReadAs(t, f, role, "alice") != 20000 || f.pipeline.ReaderChange.State != "applied" {
 		t.Fatal("verification cleanup conflict blocked approved reader revocation")

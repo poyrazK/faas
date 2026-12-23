@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
@@ -541,16 +541,16 @@ func TestCopyDatabaseMaintenanceRestoresAuthenticatedArchiveAndIsolatesData(t *t
 		t.Fatal(e)
 	}
 	defer source.Close(context.Background())
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	backend := &maintenanceArchiveBackend{}
 	key := "postgres-copies/" + requirement.Scope.OperationID + "/" + uuid.NewString() + ".age"
-	archive, e := copyarchive.Upload(t.Context(), backend, key, requirement, []*age.X25519Identity{id}, 8<<20, func(ctx context.Context, w io.Writer) (copyarchive.Receipt, error) {
+	archive, e := copyarchive.Upload(t.Context(), backend, key, requirement, []*agekey.Identity{id}, 8<<20, func(ctx context.Context, w io.Writer) (copyarchive.Receipt, error) {
 		return copyarchive.Export(ctx, source, requirement, tool, id.Recipient(), w, 4<<20)
 	})
 	if e != nil {
 		t.Fatal("authenticated export", e)
 	}
-	staged, e := copyarchive.StageRetained(t.Context(), backend, key, requirement, []*age.X25519Identity{id}, archive, t.TempDir(), 4<<20, 8<<20)
+	staged, e := copyarchive.StageRetained(t.Context(), backend, key, requirement, []*agekey.Identity{id}, archive, t.TempDir(), 4<<20, 8<<20)
 	if e != nil {
 		t.Fatal(e)
 	}

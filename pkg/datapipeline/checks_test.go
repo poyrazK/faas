@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -172,7 +172,7 @@ func TestCheckWorkerHonorsAdmissionAndRedactsSourceErrors(t *testing.T) {
 		opens++
 		return nil, errors.New("credential-sentinel db.example failed")
 	}}
-	w := &Worker{Store: store, Identities: []*age.X25519Identity{key}, Allowed: func(context.Context, string) bool { return false }, Engine: engine}
+	w := &Worker{Store: store, Identities: []*agekey.Identity{key}, Allowed: func(context.Context, string) bool { return false }, Engine: engine}
 	if err = w.CheckTick(ctx); err != nil {
 		t.Fatal(err)
 	}

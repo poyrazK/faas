@@ -3,8 +3,8 @@ package alerts_test
 import (
 	"context"
 	"encoding/json"
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
@@ -37,7 +37,7 @@ func TestMCPConnectionHealthAlertDedupeAndRecovery(t *testing.T) {
 	dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
 	now := time.Now().UTC()
 	build := func() *alerts.Evaluator {
-		return alerts.NewEvaluator(alerts.EvaluatorOptions{Store: store, Audit: audit.New(base, discardLog(), nil, "meterd"), Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
+		return alerts.NewEvaluator(alerts.EvaluatorOptions{Store: store, Audit: audit.New(base, discardLog(), nil, "meterd"), Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
 	}
 	evaluator := build()
 	stats, err := evaluator.RunOnce(t.Context())
@@ -104,7 +104,7 @@ func TestMCPConnectionHealthRecoveryRetryPreservesFiringCooldown(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	dispatcher := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
-	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: base, Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatcher, Now: func() time.Time { return now }, Log: discardLog()})
+	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: base, Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatcher, Now: func() time.Time { return now }, Log: discardLog()})
 	if _, err := evaluator.RunOnce(t.Context()); err != nil || dispatcher.callCount() != 1 {
 		t.Fatal("first notification failed", err)
 	}

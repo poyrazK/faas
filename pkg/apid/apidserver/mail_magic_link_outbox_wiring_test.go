@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/mailoutbox"
@@ -32,7 +32,7 @@ func TestMagicLinkOutboxPublicWiringUniformResponseAndRollback(t *testing.T) {
 			if err := (*env.Store()).MarkAccountEmailVerified(t.Context(), accountID); err != nil {
 				t.Fatal(err)
 			}
-			identity, err := age.GenerateX25519Identity()
+			identity, err := agekey.GenerateClassicIdentity()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -155,7 +155,7 @@ func TestMagicLinkOutboxPublicWiringUniformResponseAndRollback(t *testing.T) {
 func TestMagicLinkOutboxNewAccountProofRevokesPreVerificationCredentials(t *testing.T) {
 	env := apidserver.SetupPGHandler(t, api.PlanPro)
 	server, pool, store := *env.S(), *env.Pool(), *env.Store()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

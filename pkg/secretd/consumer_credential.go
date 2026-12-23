@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -66,7 +66,7 @@ func (s *Server) OpenConsumerCredential(ctx context.Context, req *secretdpb.Open
 
 // openConsumerCredential opens sealed and checks it was sealed for exactly
 // this account, consumer and field, and is a header-safe value.
-func openConsumerCredential(ids []*age.X25519Identity, sealed []byte, accountID, consumerID, name string) ([]byte, error) {
+func openConsumerCredential(ids []*agekey.Identity, sealed []byte, accountID, consumerID, name string) ([]byte, error) {
 	namespace, plaintext, err := secretbox.OpenBytesMulti(ids, sealed)
 	if err != nil {
 		return nil, err

@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
@@ -102,8 +102,8 @@ func TestPgClonePostgresMembershipPlanConcurrentOriginalOwnershipAndHandoff(t *t
 	if firsts != 1 {
 		t.Fatal("membership plan committed more than once")
 	}
-	other, _ := age.GenerateX25519Identity()
-	if _, err := copyroles.RecoverMemberships([]*age.X25519Identity{other, f.key}, f.source, f.plan, original.Sealed); err != nil {
+	other, _ := agekey.GenerateClassicIdentity()
+	if _, err := copyroles.RecoverMemberships([]*agekey.Identity{other, f.key}, f.source, f.plan, original.Sealed); err != nil {
 		t.Fatalf("original encrypted seed/graph recovery: %v", err)
 	}
 	old := f.l
@@ -158,7 +158,7 @@ func TestPgClonePostgresMembershipPlanRejectsReplacementAndEveryParentCipherChan
 			case "reencrypt":
 				changed, err = copyroles.SealMemberships(f.key.Recipient(), plan)
 			case "key":
-				other, _ := age.GenerateX25519Identity()
+				other, _ := agekey.GenerateClassicIdentity()
 				changed, err = copyroles.SealMemberships(other.Recipient(), plan)
 			}
 			if err != nil {

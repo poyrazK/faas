@@ -4,8 +4,7 @@ import (
 	"context"
 	"log/slog"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/analyticsexport"
 )
 
@@ -13,7 +12,7 @@ import (
 // buckets and webhooks (ADR 20261205221000 §5). Destination secrets are
 // sealed to the alerting domain, so it opens them with the alert
 // evaluator's identities.
-func startAnalyticsExport(ctx context.Context, store any, identities func() []*age.X25519Identity, log *slog.Logger) {
+func startAnalyticsExport(ctx context.Context, store any, identities func() []*agekey.Identity, log *slog.Logger) {
 	runStore, ok := store.(analyticsexport.Store)
 	if !ok || len(identities()) == 0 {
 		log.Info("meterd: analytics export off", "store", ok)

@@ -5,12 +5,12 @@ import (
 	"errors"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 func checkpointPgWorkloadFixture(t *testing.T) (ProjectEnvironmentCloneOperation, ProjectEnvironmentCloneCheckpointPgActivation, ProjectEnvironmentCloneCheckpointPgPublication) {
 	t.Helper()
-	key, err := age.GenerateX25519Identity()
+	key, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

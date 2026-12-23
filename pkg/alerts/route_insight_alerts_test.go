@@ -7,8 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -38,7 +37,7 @@ func (s *insightAlertStore) RouteInsightsDetectedSince(_ context.Context, _ stri
 
 // seedInsightRule is a 24h route_insights_detected rule with no webhook that
 // delivers to an email channel.
-func seedInsightRule(t *testing.T, store *state.MemStore) (state.AlertRule, *age.X25519Identity) {
+func seedInsightRule(t *testing.T, store *state.MemStore) (state.AlertRule, *agekey.Identity) {
 	t.Helper()
 	ctx := context.Background()
 	base, ident, _ := seedRule(t, store, state.AlertMetricRouteInsightsDetected, state.AlertGt, 0)
@@ -87,7 +86,7 @@ func TestEvaluatorRouteInsightsDetected(t *testing.T) {
 			channels := &recordingChannels{}
 			ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 				Store: statetest.NewMem(store), Audit: audit.New(base, discardLog(), nil, "meterd"),
-				Identity: func() *age.X25519Identity { return ident }, Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}},
+				Identity: func() *agekey.Identity { return ident }, Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}},
 				Channels: channels, Now: func() time.Time { return now }, Log: discardLog(),
 			})
 			stats, err := ev.RunOnce(context.Background())

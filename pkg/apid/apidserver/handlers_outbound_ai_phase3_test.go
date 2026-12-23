@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -65,12 +65,12 @@ func TestOutboundBindingAIGuardrails(t *testing.T) {
 
 func TestOutboundCredentialKeyPool(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	previous := (*apidserver.OutboundCredentialRecipient)
-	(*apidserver.OutboundCredentialRecipient) = func() *age.X25519Recipient { return identity.Recipient() }
+	(*apidserver.OutboundCredentialRecipient) = func() *agekey.Recipient { return identity.Recipient() }
 	t.Cleanup(func() { (*apidserver.OutboundCredentialRecipient) = previous })
 	id := seedAIIntegration(t, e, "llm", api.OutboundAIProviderOpenAI)
 	keysPath := "/v1/outbound/integrations/" + id + "/credential-keys"

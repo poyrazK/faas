@@ -6,8 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -18,7 +17,7 @@ func TestRedisPasswordSealOpenRedactMerge(t *testing.T) {
 	if _, err := Seal(api.TriggerKindRedisStreams, raw, nil); !errors.Is(err, ErrRecipientUnavailable) {
 		t.Fatalf("Seal without recipient = %v, want ErrRecipientUnavailable", err)
 	}
-	sealed, err := Seal(api.TriggerKindRedisStreams, raw, []*age.X25519Recipient{identity.Recipient()})
+	sealed, err := Seal(api.TriggerKindRedisStreams, raw, []*agekey.Recipient{identity.Recipient()})
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
@@ -37,7 +36,7 @@ func TestRedisPasswordSealOpenRedactMerge(t *testing.T) {
 		}
 	}
 
-	opened, err := Open(api.TriggerKindRedisStreams, sealed, []*age.X25519Identity{identity})
+	opened, err := Open(api.TriggerKindRedisStreams, sealed, []*agekey.Identity{identity})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -54,7 +53,7 @@ func TestRedisPasswordSealOpenRedactMerge(t *testing.T) {
 	if object := decodeMap(t, kept); object["password_sealed"] != sealedObject["password_sealed"] || object["password"] != nil || object["password_set"] != nil {
 		t.Fatalf("merged keep = %s", kept)
 	}
-	if opened, err := Open(api.TriggerKindRedisStreams, kept, []*age.X25519Identity{identity}); err != nil || decodeMap(t, opened)["password"] != "redis-secret" {
+	if opened, err := Open(api.TriggerKindRedisStreams, kept, []*agekey.Identity{identity}); err != nil || decodeMap(t, opened)["password"] != "redis-secret" {
 		t.Fatalf("kept password open = %s, %v", opened, err)
 	}
 	rotated, err := MergeForUpdate(api.TriggerKindRedisStreams, sealed, json.RawMessage(`{"addr":"redis.example:6379","stream":"orders","group":"g","password":"rotated"}`))
@@ -77,14 +76,14 @@ func TestRedisPasswordSealOpenRedactMerge(t *testing.T) {
 
 func TestNATSURLCredentialsSealOpenRedactMerge(t *testing.T) {
 	identity := newIdentity(t)
-	identities := []*age.X25519Identity{identity}
+	identities := []*agekey.Identity{identity}
 	for _, original := range []string{"nats://svc:p%40ss@nats.example:4222", "tls://s3cr3t-token@nats.example:4222"} {
 		raw, _ := json.Marshal(map[string]any{"url": original, "stream": "ORDERS", "subject": "orders.*", "durable": "d", "future": true})
 
 		if _, err := Seal(api.TriggerKindNATS, raw, nil); !errors.Is(err, ErrRecipientUnavailable) {
 			t.Fatalf("Seal without recipient = %v, want ErrRecipientUnavailable", err)
 		}
-		sealed, err := Seal(api.TriggerKindNATS, raw, []*age.X25519Recipient{identity.Recipient()})
+		sealed, err := Seal(api.TriggerKindNATS, raw, []*agekey.Recipient{identity.Recipient()})
 		if err != nil {
 			t.Fatalf("Seal %s: %v", original, err)
 		}
