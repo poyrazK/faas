@@ -92,6 +92,9 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 		if p == nil {
 			p = h.formActionsRefusal(body, args)
 		}
+		if p == nil {
+			p = h.browserHelpRefusal(acct, body.Kind)
+		}
 	} else {
 		args, p = desktopAPIActionArgs(body)
 	}
@@ -145,8 +148,12 @@ func (h *Handler) apiActionSessionRefusal(ctx context.Context, store ActionStore
 // apiActionArgs is the action body as the store records it, or why it is
 // refused.
 func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec int) (agentstore.SandboxActionArgs, *api.Problem) {
-	if body.Reason != "" || body.Name != "" {
-		return agentstore.SandboxActionArgs{}, api.ErrValidation("reason and name go with a desktop session's desktop_request_help and desktop_type_secret")
+	help := body.Kind == api.SandboxBrowserActionRequestHelp
+	if body.Name != "" || body.Reason != "" && !help {
+		return agentstore.SandboxActionArgs{}, api.ErrValidation("reason goes with request_help, and name with a desktop session's desktop_type_secret")
+	}
+	if help && body.Text != nil {
+		return agentstore.SandboxActionArgs{}, api.ErrValidation("request_help takes a reason, not text")
 	}
 	args := agentstore.SandboxActionArgs{URL: body.URL, Ref: body.Ref, Submit: body.Submit, Key: body.Key, Direction: body.Direction,
 		MaxChars: body.MaxChars, Screenshot: body.Screenshot, Values: body.Values, WaitFor: body.WaitFor, WaitMS: body.WaitMS,
@@ -154,6 +161,9 @@ func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec
 		Extract: body.Extract, Button: body.Button, SandboxBrowserForm: body.SandboxBrowserForm}
 	if body.Text != nil {
 		args.Text = *body.Text
+	}
+	if help {
+		args.Text = body.Reason
 	}
 	if args.MaxChars == 0 {
 		args.MaxChars = api.SandboxBrowserSnapshotDefaultChars
@@ -372,6 +382,21 @@ func desktopAPIActionArgs(body api.SandboxActionRequest) (agentstore.SandboxActi
 		return args, api.ErrValidation(refusal)
 	}
 	return args, nil
+}
+
+// browserHelpRefusal refuses request_help while this control plane has it
+// or the live view switched off, and on a plan whose sessions have no live
+// view for a person to help in (ADR-20261202083459 amendment 1).
+func (h *Handler) browserHelpRefusal(acct state.Account, kind string) *api.Problem {
+	switch {
+	case kind != api.SandboxBrowserActionRequestHelp:
+		return nil
+	case !h.BrowserHelp || !h.BrowserLive:
+		return api.ErrSandboxBrowserHelpUnavailable()
+	case api.SandboxLiveViewersMax[acct.Plan.PlanIndex()] < 1:
+		return api.ErrSandboxLiveGated(acct.Plan)
+	}
+	return nil
 }
 
 // formActionsRefusal refuses the browser form and page actions while this
