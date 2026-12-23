@@ -26,8 +26,8 @@ func TestTaskRollout(t *testing.T) {
 	trace := aitasks.TracePrefix + uuid.NewString()
 	on := platformflags.Definition{Enabled: true, Default: true}
 	for _, flags := range []map[string]platformflags.Definition{
-		{platformflags.AIGateway: on, platformflags.AIGatewayModelComparisons: on, platformflags.AIGatewayDevCredentialsAndCI: on},
-		{platformflags.AIGatewayTaskOutcomes: on},
+		{platformflags.AIGateway: on, platformflags.AIGatewayModelComparisons: on, platformflags.AIGatewayDevCredentialsAndCI: on, platformflags.AIGatewayTaskOutcomes: {}},
+		{platformflags.AIGateway: {}, platformflags.AIGatewayTaskOutcomes: on},
 	} {
 		h.AIGatewayFlags = platformflags.NewSet(flags)
 		if h.taskTrace(i, trace) != "" {

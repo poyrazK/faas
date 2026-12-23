@@ -228,6 +228,7 @@ var credentials = map[string]bool{
 	"PATCH /v1/account/keys/grace_window_days":                                 true,
 	"POST /v1/apps/{}/deploy-tokens":                                           true,
 	"POST /v1/apps/{}/ai-access-tokens":                                        true,
+	"POST /v1/apps/{}/ai-development/tokens":                                   true,
 	"POST /v1/apps/{}/issue-ingest-tokens":                                     true,
 	"POST /v1/apps/{}/consumers/{}/keys":                                       true,
 	"POST /v1/account/platform-tenants/{}/access-tokens":                       true,

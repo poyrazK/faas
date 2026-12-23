@@ -2908,6 +2908,10 @@ The response's `title` and `detail` describe the failure.
 
 X-Gregale-AI-Tags must be one header of at most 5 key=value tags with distinct keys: keys of 1 to 32 lowercase letters, digits, _ . or - starting with a letter, values of 1 to 64 letters, digits or . _ : @ + / -
 
+### `outbound_ai_tasks_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
 ### `outbound_ai_trace_invalid`
 
 X-Gregale-AI-Trace must be one ID of 1 to 64 letters, digits or . _ : @ + = / | -

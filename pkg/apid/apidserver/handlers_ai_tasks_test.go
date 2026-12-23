@@ -10,14 +10,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/platformflags"
 )
 
+// With its switch off a beta feature answers 404 (ADR-20261223120000).
 func TestTaskStudiesDark(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	app := apidserver.CreateApp(t, e, "ai-task-study")
-	on := platformflags.Definition{Enabled: true, Default: true}
-	for _, flag := range []string{platformflags.AIGateway, platformflags.AIGatewayModelComparisons, platformflags.AIGatewayDevCredentialsAndCI} {
-		if _, err := (*e.S()).ApplyRuntimeConfig(platformflags.ConfigKey(flag), on.Marshal(), 1); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := (*e.S()).ApplyRuntimeConfig(platformflags.ConfigKey(platformflags.AIGatewayTaskOutcomes), platformflags.Definition{}.Marshal(), 1); err != nil {
+		t.Fatal(err)
 	}
 	path := "/v1/apps/" + app.Slug + "/ai-task-studies"
 	study := path + "/" + uuid.NewString()
@@ -30,14 +28,12 @@ func TestTaskStudiesDark(t *testing.T) {
 	}
 }
 
+// With its switch off a beta feature answers 404 (ADR-20261223120000).
 func TestRolloutDark(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	app := apidserver.CreateApp(t, e, "ai-task-study")
-	on := platformflags.Definition{Enabled: true, Default: true}
-	for _, flag := range []string{platformflags.AIGateway, platformflags.AIGatewayModelComparisons, platformflags.AIGatewayDevCredentialsAndCI, platformflags.AIGatewayTaskOutcomes} {
-		if _, err := (*e.S()).ApplyRuntimeConfig(platformflags.ConfigKey(flag), on.Marshal(), 1); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := (*e.S()).ApplyRuntimeConfig(platformflags.ConfigKey(platformflags.AIGatewayTaskCanaries), platformflags.Definition{}.Marshal(), 1); err != nil {
+		t.Fatal(err)
 	}
 	path := "/v1/apps/" + app.Slug + "/ai-rollouts"
 	study := path + "/" + uuid.NewString()

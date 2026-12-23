@@ -5405,6 +5405,7 @@ func (s *server) handler() http.Handler {
 	// ADR-1431: evaluations before a canary, and access tokens for callers
 	// outside Gregale.
 	mux.HandleFunc("POST /v1/outbound/ai-routes/{route}/comparisons", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.outboundAI.Compare)))))
+	mux.HandleFunc("POST /v1/outbound/ai-routes/{route}/comparisons/preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.outboundAI.PreviewComparison)))))
 	mux.HandleFunc("GET /v1/outbound/ai-routes/{route}/comparisons/{comparison}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAIContentReadSurface...)(s.aiGateway(s.outboundAI.GetComparison)))))
 	mux.HandleFunc("POST /v1/outbound/ai-routes/{route}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.outboundAI.CreateEvaluation)))))
 	mux.HandleFunc("GET /v1/outbound/ai-routes/{route}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.ListEvaluations)))))

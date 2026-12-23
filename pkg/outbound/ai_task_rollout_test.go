@@ -25,7 +25,7 @@ import (
 
 func TestRolloutDark(t *testing.T) {
 	on := platformflags.Definition{Enabled: true, Default: true}
-	h := &Handler{AIGatewayFlags: platformflags.NewSet(map[string]platformflags.Definition{platformflags.AIGateway: on, platformflags.AIGatewayModelComparisons: on, platformflags.AIGatewayDevCredentialsAndCI: on, platformflags.AIGatewayTaskOutcomes: on})}
+	h := &Handler{AIGatewayFlags: platformflags.NewSet(map[string]platformflags.Definition{platformflags.AIGateway: on, platformflags.AIGatewayModelComparisons: on, platformflags.AIGatewayDevCredentialsAndCI: on, platformflags.AIGatewayTaskOutcomes: on, platformflags.AIGatewayTaskCanaries: {}})}
 	if h.AIGatewayFlags.Snapshot().GloballyEnabled(platformflags.AIGatewayTaskCanaries) {
 		t.Fatal("rollout visible")
 	}
@@ -148,7 +148,7 @@ func TestRolloutJourney(t *testing.T) {
 	}
 	task := uuid.NewString()
 	flags := h.AIGatewayFlags
-	h.AIGatewayFlags = platformflags.NewSet(map[string]platformflags.Definition{platformflags.AIGateway: on, platformflags.AIGatewayTaskOutcomes: on})
+	h.AIGatewayFlags = platformflags.NewSet(map[string]platformflags.Definition{platformflags.AIGateway: on, platformflags.AIGatewayTaskOutcomes: on, platformflags.AIGatewayTaskCanaries: {}})
 	send("PUT", task, "", "", 404)
 	h.AIGatewayFlags = flags
 	who.InstanceID = uuid.NewString()

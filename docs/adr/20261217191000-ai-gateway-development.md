@@ -158,3 +158,8 @@ The commands add no capability and no flag check of their own: with
 `ai_gateway_dev_credentials_and_ci` off the API still answers 404. They are
 listed in `gregale help` and the generated CLI reference, marked "internal
 opt-in". The five routes stay out of the anonymous and SDK specifications.
+
+## Amendment 2 (2026-12-23): beta
+
+The feature is beta for paid plans, its flag defaults to on and its routes are public. The Free pilot stays off. This replaces the release boundary above; see
+[ADR-20261223120000](20261223120000-ai-evaluation-beta.md) for the evidence and the rollout.

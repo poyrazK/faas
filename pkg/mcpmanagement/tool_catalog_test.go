@@ -100,8 +100,8 @@ func TestUnavailableCapabilitiesHideTheirTools(t *testing.T) {
 		status int
 		listed bool
 	}{
-		"hidden":   {body: `{"plan":"free","capabilities":[{"key":"incidents","enabled":false},{"key":"issues","enabled":false}],"hidden_capabilities":["agents","log-search","product-analytics","saved-insights","application-auth","native-postgres-operations"]}`, status: 200},
-		"released": {body: `{"plan":"pro","capabilities":[{"key":"incidents","enabled":true},{"key":"issues","enabled":true}]}`, status: 200, listed: true},
+		"hidden":   {body: `{"plan":"free","capabilities":[{"key":"incidents","enabled":false},{"key":"issues","enabled":false},{"key":"ai-gateway","enabled":false},{"key":"ai-model-comparisons","enabled":false},{"key":"ai-task-canaries","enabled":false},{"key":"ai-task-studies","enabled":false}],"hidden_capabilities":["agents","log-search","product-analytics","saved-insights","application-auth","native-postgres-operations"]}`, status: 200},
+		"released": {body: `{"plan":"pro","capabilities":[{"key":"incidents","enabled":true},{"key":"issues","enabled":true},{"key":"ai-gateway","enabled":true},{"key":"ai-model-comparisons","enabled":true},{"key":"ai-task-canaries","enabled":true},{"key":"ai-task-studies","enabled":true}]}`, status: 200, listed: true},
 		"failed":   {status: 503, listed: true},
 	} {
 		t.Run(name, func(t *testing.T) {

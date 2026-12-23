@@ -75,13 +75,28 @@ func (s *Service) GetComparison(w http.ResponseWriter, r *http.Request, acct sta
 		httpkit.WriteJSON(w, http.StatusOK, result)
 	}
 }
+
+// PreviewComparison estimates a comparison and never runs one, so an agent
+// may call it without a person's approval.
+func (s *Service) PreviewComparison(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	s.compare(w, r, acct, true)
+}
+
 func (s *Service) Compare(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	s.compare(w, r, acct, false)
+}
+
+func (s *Service) compare(w http.ResponseWriter, r *http.Request, acct state.Account, preview bool) {
 	store, id, ok := s.comparisonStore(w, r, acct)
 	if !ok {
 		return
 	}
 	req, ok := s.decodeComparison(w, r, acct)
 	if !ok {
+		return
+	}
+	if preview && req.Quote != "" {
+		comparisonBad("A preview takes no quote. Post the quote to the comparisons route to run it.")(w)
 		return
 	}
 	job, base, fail := s.comparisonPlan(r.Context(), acct, id, req)

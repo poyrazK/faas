@@ -332,6 +332,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerEnvironments(s, m)
 	registerFlagExperiments(s, m)
 	registerFlagChanges(s, m)
+	registerAIEvaluations(s, m)
 	registerCommandRuns(s, m)
 	registerPostgresQueries(s, m)
 	registerDataAPI(s, m)

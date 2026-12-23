@@ -15,7 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var allVisible = Visibility{Monetization: true, RealtimePreview: true, AIComparisons: true, TaskOutcomes: true, TaskRollouts: true}
+var allVisible = Visibility{Monetization: true, RealtimePreview: true}
 
 type specShape struct {
 	Paths      map[string]any            `yaml:"paths" json:"paths"`
@@ -65,14 +65,6 @@ func TestHostedAgentConsoleContractStaysPrivate(t *testing.T) {
 func TestPublicOpenAPIHidesDurableEntityPaths(t *testing.T) {
 	full := decodeSpec(t, OpenAPIYAML())
 	public := decodeSpec(t, FilterSpec(OpenAPIYAML(), func(string) bool { return false }, allVisible))
-	if _, ok := full.Paths["/v1/apps/{slug}/ai-development/tokens"]; !ok {
-		t.Fatal("missing development token contract")
-	}
-	for name := range public.Components["schemas"] {
-		if strings.HasPrefix(name, "AIDevelopment") {
-			t.Fatalf("exposed development schema %s", name)
-		}
-	}
 	hidden := 0
 	for path := range full.Paths {
 		if hiddenPublicPath(path) {
@@ -90,7 +82,8 @@ func TestPublicOpenAPIHidesDurableEntityPaths(t *testing.T) {
 	}
 	for kind, group := range public.Components {
 		for name, body := range group {
-			if !reflect.DeepEqual(body, full.Components[kind][name]) {
+			// TestAIEvaluationSpec covers the schemas that lose private fields.
+			if _, trimmed := darkAIFields[name]; !trimmed && !reflect.DeepEqual(body, full.Components[kind][name]) {
 				t.Errorf("public spec changed component %s/%s", kind, name)
 			}
 		}
@@ -531,35 +524,38 @@ func TestOrganicTelemetryIsWebsiteOnly(t *testing.T) {
 	}
 }
 
-// ADR-20261217151500 keeps comparison controls out of anonymous documents
-// even on installations where the base AI routing capability is public.
-func TestComparisonSpecDark(t *testing.T) {
+// ADR-20261223120000 publishes model comparisons, task studies, task canaries
+// and development credentials, and keeps the features still in private
+// testing out of the served and SDK specs.
+func TestAIEvaluationSpec(t *testing.T) {
 	for name, body := range map[string][]byte{
 		"public": PublicOpenAPIYAML(),
 		"sdk":    FilterSpec(OpenAPIYAML(), func(string) bool { return false }, Visibility{}),
 	} {
 		spec := decodeSpec(t, body)
-		if _, ok := spec.Paths["/v1/outbound/ai-routes/{route}/canary"]; !ok {
-			t.Fatalf("%s lost the existing canary", name)
-		}
-		for _, key := range []string{comparisonPath, "AIComparisonRequest", "comparison_enabled", "max_cost_increase_percent", "max_flagged_rate_increase"} {
-			if !strings.Contains(string(OpenAPIYAML()), key) || strings.Contains(string(body), key) {
-				t.Errorf("%s did not isolate %s", name, key)
+		assertNoDanglingRefs(t, body)
+		for _, path := range []string{
+			"/v1/outbound/ai-routes/{route}/comparisons", "/v1/outbound/ai-routes/{route}/comparisons/preview",
+			"/v1/outbound/ai-routes/{route}/comparisons/{comparison}", "/v1/apps/{slug}/ai-task-studies/{study}",
+			"/v1/apps/{slug}/ai-rollouts", "/v1/apps/{slug}/ai-rollouts/{rollout}/decision", "/v1/apps/{slug}/ai-development/tokens",
+		} {
+			if _, ok := spec.Paths[path]; !ok {
+				t.Errorf("%s lacks %s", name, path)
 			}
 		}
-	}
-}
-
-func TestTaskSpecHidden(t *testing.T) {
-	public := string(FilterSpec(OpenAPIYAML(), nil, Visibility{AIComparisons: true}))
-	if !strings.Contains(public, "openapi:") || strings.Contains(public, "ai-task-studies") || strings.Contains(public, "AITaskStudy") || strings.Contains(public, "task_outcomes_enabled") {
-		t.Fatal("public spec leaked task pilot or could not be filtered")
-	}
-}
-
-func TestRolloutSpecHidden(t *testing.T) {
-	public := string(FilterSpec(OpenAPIYAML(), nil, Visibility{TaskOutcomes: true, AIComparisons: true}))
-	if !strings.Contains(public, "openapi:") || strings.Contains(public, "ai-rollouts") || strings.Contains(public, "AITaskRollout") || strings.Contains(public, "AITaskPlan") || strings.Contains(public, "AITaskQuality") || strings.Contains(public, "max_pass_loss_pp") || strings.Contains(public, "quality_cost_enabled") || strings.Contains(public, "AITaskFallback") || strings.Contains(public, "fallback_analysis") || strings.Contains(public, "AIAgentTrial") || strings.Contains(public, "agent_trials_enabled") || strings.Contains(public, "AITaskAgentPins") || strings.Contains(public, "agent_receipt") || strings.Contains(public, "task_rollouts_enabled") {
-		t.Fatal("rollout leaked into public contract")
+		for _, dark := range []string{
+			"ai-rollouts/plan", "ai-rollouts/trials", "ai-rollouts/agent-pins", "AITaskPlan", "AIAgentTrial", "AITaskAgentPins",
+			"AITaskQuality", "AITaskFallback", "agent_receipt", "max_pass_loss_pp", "quality_cost", "fallback_analysis",
+			"planner_enabled", "agent_checks_enabled", "agent_trials_enabled", "Free pilot", "rivate pilot", "pilot_calls", "upgraded_after_pilot",
+		} {
+			if strings.Contains(string(body), dark) {
+				t.Errorf("%s publishes %q", name, dark)
+			}
+		}
+		for _, dark := range []string{"agent_receipt", "max_pass_loss_pp", "AIAgentTrial"} {
+			if !strings.Contains(string(OpenAPIYAML()), dark) {
+				t.Errorf("the full spec lost %q", dark)
+			}
+		}
 	}
 }

@@ -10,14 +10,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/platformflags"
 )
 
+// With its switch off a beta feature answers 404 (ADR-20261223120000).
 func TestDevelopmentReleaseDark(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	app := apidserver.CreateApp(t, e, "ai-development")
-	on := platformflags.Definition{Enabled: true, Default: true}
-	for _, flag := range []string{platformflags.AIGateway, platformflags.AIGatewayModelComparisons} {
-		if _, err := (*e.S()).ApplyRuntimeConfig(platformflags.ConfigKey(flag), on.Marshal(), 1); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := (*e.S()).ApplyRuntimeConfig(platformflags.ConfigKey(platformflags.AIGatewayDevCredentialsAndCI), platformflags.Definition{}.Marshal(), 1); err != nil {
+		t.Fatal(err)
 	}
 	for _, tc := range []struct{ method, suffix string }{
 		{"GET", ""}, {"POST", "/tokens"}, {"DELETE", "/tokens/" + uuid.NewString()}, {"PUT", "/suites"}, {"POST", "/checks"},

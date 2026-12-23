@@ -12586,6 +12586,25 @@ ADR-20261119190000.
 - `gregale_diagnose_domain` (toolset `diagnose`) explains why a custom domain
   does or does not serve, with the record to change.
 
+## Compare AI models and run task canaries
+
+ADR-20261223120000. These tools are in the `release` toolset and cover
+[model comparisons and task canaries](ai-gateway-evaluation.md):
+
+- `gregale_get_ai_gateway` lists AI routes, integrations and managed prompts
+  with their IDs. It needs a connection to every app.
+- `gregale_plan_ai_comparison` estimates a comparison and calls no provider;
+  `gregale_get_ai_comparison` reads its result for 30 minutes. Both need a
+  connection to every app.
+- `gregale_get_ai_task_canaries` lists an app's task canaries, or returns one
+  canary's review; `gregale_get_ai_task_studies` does the same for task studies.
+- `gregale_plan_ai_task_canary` reviews a launch, promotion or stop. It refuses
+  a promotion the canary's review does not suggest.
+
+Apply a plan with `gregale_apply_reviewed_change`. Running a comparison spends
+money on your provider accounts, and a launch or promotion changes what your
+customers get, so by default a person approves each first.
+
 ## Read product analytics
 
 Five read-only tools in the `diagnose` toolset query product analytics (see

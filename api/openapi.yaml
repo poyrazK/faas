@@ -8908,7 +8908,7 @@ paths:
       tags: [outbound]
       operationId: compareOutboundAIModels
       summary: Inspect a comparison or approve a quoted test run.
-      description: Requires MFA, deploy write, AI content read and the AI gateway comparison release flag. Without a quote no inference occurs. Prices use USD millicents.
+      description: Requires MFA, deploy write and AI content read. Without a quote no inference occurs. Prices use USD millicents.
       requestBody:
         required: true
         content:
@@ -8933,6 +8933,31 @@ paths:
         '409': { description: Quote is stale. }
         '429': { description: Evaluation quota exhausted. }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/outbound/ai-routes/{route}/comparisons/preview:
+    parameters:
+      - $ref: '#/components/parameters/AIRouteIDPath'
+    post:
+      tags: [outbound]
+      operationId: previewOutboundAIComparison
+      summary: Estimate a comparison without running it.
+      description: Returns the eligible examples, or the estimate and the quote that approves this exact comparison. Calls no provider and starts nothing. Requires MFA, deploy write and AI content read. Prices use USD millicents.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AIComparisonRequest' }
+      responses:
+        '200':
+          description: The estimate and its quote, or the calls a comparison can use.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIComparison' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /v1/outbound/ai-routes/{route}/comparisons/{comparison}:
     parameters:
       - $ref: '#/components/parameters/AIRouteIDPath'
@@ -8941,7 +8966,7 @@ paths:
       tags: [outbound]
       operationId: getOutboundAIComparison
       summary: Read a comparison and its redacted pairs.
-      description: Requires MFA, AI content read and the AI gateway comparison release flag. Runs expire after 30 minutes.
+      description: Requires MFA and AI content read. Runs expire after 30 minutes.
       responses:
         '200':
           description: The comparison.
@@ -9687,11 +9712,11 @@ paths:
     get:
       tags: [outbound]
       operationId: getAIDevelopment
-      summary: Read this app's scoped usage and the account's pilot totals.
-      description: 'Read this app''s scoped usage and the account''s pilot totals. Private pilot. Requires MFA and read scope.'
+      summary: List this app's development credentials and their usage.
+      description: 'List this app''s development credentials and their usage. Requires MFA and read scope.'
       responses:
         '200':
-          description: 'Success: Read this app''s scoped usage and the account''s pilot totals.'
+          description: 'Success: List this app''s development credentials and their usage.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AIDevelopmentOverview' }
@@ -9706,7 +9731,7 @@ paths:
       tags: [outbound]
       operationId: issueAIDevelopmentToken
       summary: Issue an expiring credential and return its secret once.
-      description: 'Issue an expiring credential and return its secret once. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Issue an expiring credential and return its secret once. Requires MFA and deploy-write scope.'
       requestBody:
         required: true
         content:
@@ -9731,7 +9756,7 @@ paths:
       tags: [outbound]
       operationId: revokeAIDevelopmentToken
       summary: Revoke a scoped credential before its next call.
-      description: 'Revoke a scoped credential before its next call. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Revoke a scoped credential before its next call. Requires MFA and deploy-write scope.'
       responses:
         '204':
           description: The development credential is revoked.
@@ -9746,7 +9771,7 @@ paths:
       tags: [outbound]
       operationId: approveAIDevelopmentSuite
       summary: Pin an immutable version of reviewed synthetic cases.
-      description: 'Pin an immutable version of reviewed synthetic cases. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Pin an immutable version of reviewed synthetic cases. Requires MFA and deploy-write scope.'
       requestBody:
         required: true
         content:
@@ -9771,7 +9796,7 @@ paths:
       tags: [outbound]
       operationId: verifyAIDevelopmentSuite
       summary: Verify the exact pinned version before comparing results.
-      description: 'Verify the exact pinned version before comparing results. Private pilot. Requires MFA and read scope.'
+      description: 'Verify the exact pinned version before comparing results. Requires MFA and read scope.'
       requestBody:
         required: true
         content:
@@ -9796,7 +9821,7 @@ paths:
       tags: [outbound]
       operationId: listAITaskRollouts
       summary: List task canaries for the app.
-      description: 'List task canaries for the app. Private pilot. Requires MFA and read scope.'
+      description: 'List task canaries for the app. Requires MFA and read scope.'
       responses:
         '200':
           description: 'Success: List task canaries for the app.'
@@ -9813,7 +9838,7 @@ paths:
       tags: [outbound]
       operationId: launchAITaskRollout
       summary: Approve enrollment in a pinned task canary.
-      description: 'Approve enrollment in a pinned task canary. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Approve enrollment in a pinned task canary. Requires MFA and deploy-write scope.'
       requestBody:
         required: true
         content:
@@ -9863,7 +9888,7 @@ paths:
       tags: [outbound]
       operationId: prepareAIAgentTrial
       summary: Quote or approve a simulated support agent trial.
-      description: Private pilot. Requires MFA, deploy write and AI content read. Submit the quoted request unchanged to approve one paid job. No customer tools are invoked.
+      description: Requires MFA, deploy write and AI content read. Submit the quoted request unchanged to approve one paid job. No customer tools are invoked.
       requestBody:
         required: true
         content:
@@ -9894,7 +9919,7 @@ paths:
       tags: [outbound]
       operationId: getAIAgentTrial
       summary: Inspect a simulated support agent trial.
-      description: Private pilot. Requires MFA, read and AI content read. Reports expire after one day.
+      description: Requires MFA, read and AI content read. Reports expire after one day.
       responses:
         '200':
           description: Trial state and redacted evidence when complete.
@@ -9938,7 +9963,7 @@ paths:
       tags: [outbound]
       operationId: reviewAITaskRollout
       summary: Review a task canary decision and live evidence.
-      description: 'Review a task canary decision and live evidence. Private pilot. Requires MFA and read scope.'
+      description: 'Review a task canary decision and live evidence. Requires MFA and read scope.'
       responses:
         '200':
           description: 'Success: Review a task canary decision and live evidence.'
@@ -9959,7 +9984,7 @@ paths:
       tags: [outbound]
       operationId: decideAITaskRollout
       summary: Promote a reviewed revision or stop new candidate assignments.
-      description: 'Promote a reviewed revision or stop new candidate assignments. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Promote a reviewed revision or stop new candidate assignments. Requires MFA and deploy-write scope.'
       requestBody:
         required: true
         content:
@@ -9984,7 +10009,7 @@ paths:
       tags: [outbound]
       operationId: listAITaskStudies
       summary: List the active studies for this app.
-      description: 'List the active studies for this app. Private pilot. Requires MFA and read scope.'
+      description: 'List the active studies for this app. Requires MFA and read scope.'
       responses:
         '200':
           description: 'Success: List the active studies for this app.'
@@ -10001,7 +10026,7 @@ paths:
       tags: [outbound]
       operationId: createAITaskStudy
       summary: Pin a pair of routes and thresholds for one task type.
-      description: 'Pin a pair of routes and thresholds for one task type. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Pin a pair of routes and thresholds for one task type. Requires MFA and deploy-write scope.'
       requestBody:
         required: true
         content:
@@ -10027,7 +10052,7 @@ paths:
       tags: [outbound]
       operationId: getAITaskReport
       summary: Compare AI spend and task outcomes by assigned route.
-      description: 'Compare AI spend and task outcomes by assigned route. Private pilot. Requires MFA and read scope.'
+      description: 'Compare AI spend and task outcomes by assigned route. Requires MFA and read scope.'
       responses:
         '200':
           description: 'Success: Compare AI spend and task outcomes by assigned route.'
@@ -10049,7 +10074,7 @@ paths:
       tags: [outbound]
       operationId: startAITask
       summary: Assign one task UUID to a stable route and trace.
-      description: 'Assign one task UUID to a stable route and trace. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Assign one task UUID to a stable route and trace. Requires MFA and deploy-write scope.'
       responses:
         '200':
           description: 'Success: Assign one task UUID to a stable route and trace.'
@@ -10071,7 +10096,7 @@ paths:
       tags: [outbound]
       operationId: reportAITaskOutcome
       summary: Record one immutable terminal event.
-      description: 'Record one immutable terminal event. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Record one immutable terminal event. Requires MFA and deploy-write scope.'
       requestBody:
         required: true
         content:
@@ -119499,7 +119524,7 @@ components:
         cached: { type: boolean }
         created_at: { type: string, format: date-time }
     AIDevelopmentOverview:
-      description: 'An app''s scoped development usage and the account''s pilot totals.'
+      description: 'An app''s development credentials, their usage and recent calls.'
       type: object
       required: [tokens, calls, pilot, pilot_calls, pilot_cost_millicents, upgraded_after_pilot]
       properties:

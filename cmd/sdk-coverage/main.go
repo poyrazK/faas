@@ -1929,6 +1929,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/outbound/ai-prompt-evaluations/{evaluation}":                              "GetOutboundAIPromptEvaluation",
 	// Default-off AI evaluation pilot routes (literal hyphens): verbs follow the operationIds.
 	"POST /v1/outbound/ai-routes/{route}/comparisons":                              "CompareOutboundAIModels",
+	"POST /v1/outbound/ai-routes/{route}/comparisons/preview":                      "PreviewOutboundAIComparison",
 	"GET /v1/outbound/ai-routes/{route}/comparisons/{comparison}":                  "GetOutboundAIComparison",
 	"GET /v1/apps/{slug}/ai-development":                                           "GetAIDevelopment",
 	"POST /v1/apps/{slug}/ai-development/tokens":                                   "IssueAIDevelopmentToken",

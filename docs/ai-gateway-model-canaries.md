@@ -49,7 +49,10 @@ gregale ai evaluate <route-id> --position 2 --judge <id> --judge-model gpt-5 --c
 
 This replays up to 50 of your latest captured calls (turn on
 `--request-log-content` for the route's first integration) and starts the
-canary only if the new model does not do worse.
+canary only if the new model does not do worse and the judge could score at
+least 80% of the calls. To compare on examples you
+write, with an estimate to approve first, or to measure whole tasks instead of
+calls, see [Compare AI models and promote the better one](ai-gateway-evaluation.md).
 
 ## Run a model canary
 
@@ -95,6 +98,8 @@ gregale release gate create --app my-api --name ai-cost --ai cost_per_call --max
 ## Related
 
 - [AI gateway](ai-gateway.md): integrations, caps and errors.
+- [Compare AI models and promote the better one](ai-gateway-evaluation.md):
+  comparisons on your examples and canaries judged by completed tasks.
 - [Managed prompts](ai-gateway-managed-prompts.md): canary and evaluate a new
   prompt version.
 - [Tags, traces and quality](ai-gateway-usage-quality.md): rate calls and score

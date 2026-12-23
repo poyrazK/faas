@@ -71,7 +71,7 @@ func TestDevelopmentPublicAccess(t *testing.T) {
 	ledger := &testDevelopmentLedger{token: aidev.Token{ID: uuid.NewString(), AccountID: account, AppID: app, IntegrationID: i.ID, Models: []string{aidev.PilotModel}, Expires: time.Now().Add(time.Hour), Environment: "preview", Pilot: true, Plan: string(api.PlanFree)}}
 	h.Development = ledger
 	on := platformflags.Definition{Enabled: true, Default: true}
-	h.AIGatewayFlags = platformflags.NewSet(map[string]platformflags.Definition{platformflags.AIGateway: on, platformflags.AIGatewayModelComparisons: on})
+	h.AIGatewayFlags = platformflags.NewSet(map[string]platformflags.Definition{platformflags.AIGateway: on, platformflags.AIGatewayDevCredentialsAndCI: {}})
 	p := &PublicHandler{Handler: h, Tokens: StaticAccessTokens{}}
 	const body = `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}],"max_tokens":32}`
 	key := "a"

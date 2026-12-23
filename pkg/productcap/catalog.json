@@ -188,6 +188,27 @@
       ]
     },
     {
+      "id": "ai-development-credentials",
+      "name": "AI development credentials",
+      "category": "data",
+      "description": "Issue expiring AI gateway credentials for a laptop or CI job, limited to one app, integration, model list and budget.",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/ai-gateway-ci",
+      "acceptance_test": "pkg/apid/outboundai/development_test.go::TestDevelopmentGateAndPilot",
+      "parent": "ai-gateway",
+      "routes": [
+        "/v1/apps/{}/ai-development"
+      ],
+      "cli": [
+        "ai dev"
+      ]
+    },
+    {
       "id": "ai-gateway",
       "name": "AI gateway",
       "category": "data",
@@ -208,13 +229,31 @@
         "/v1/outbound/integrations/{}/ai",
         "/v1/outbound/integrations/{}/ai-quality-alerts",
         "/v1/outbound/integrations/{}/ai-traces",
-        "/v1/apps/{}/ai-development",
-        "/v1/apps/{}/ai-rollouts",
-        "/v1/apps/{}/ai-task-studies",
         "/v1/outbound/integrations/{}/ai-customer-limits"
       ],
       "cli": [
         "ai"
+      ]
+    },
+    {
+      "id": "ai-model-comparisons",
+      "name": "AI model comparisons",
+      "category": "data",
+      "description": "Compare two models on your own examples with a judge model, within a set test budget, before a canary.",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/ai-gateway-evaluation",
+      "acceptance_test": "pkg/apid/outboundai/comparisons_test.go::TestComparisonReleaseGateAndApproval",
+      "parent": "ai-gateway",
+      "routes": [
+        "/v1/outbound/ai-routes/{}/comparisons"
+      ],
+      "cli": [
+        "ai routes compare"
       ]
     },
     {
@@ -281,6 +320,48 @@
       ],
       "cli": [
         "ai routes"
+      ]
+    },
+    {
+      "id": "ai-task-canaries",
+      "name": "AI task canaries",
+      "category": "data",
+      "description": "Send a measured share of an app's tasks to a second model route and promote it on completed tasks, quality, time and cost.",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/ai-gateway-evaluation",
+      "acceptance_test": "pkg/apid/outboundai/task_rollouts_test.go::TestRolloutDiscovery",
+      "parent": "ai-gateway",
+      "routes": [
+        "/v1/apps/{}/ai-rollouts"
+      ],
+      "cli": [
+        "ai task-canaries"
+      ]
+    },
+    {
+      "id": "ai-task-studies",
+      "name": "AI task studies",
+      "category": "data",
+      "description": "Compare two model routes by what an app's tasks cost and how they end, without changing traffic.",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/ai-gateway-evaluation",
+      "acceptance_test": "pkg/apid/outboundai/task_studies_test.go::TestTaskDiscovery",
+      "parent": "ai-gateway",
+      "routes": [
+        "/v1/apps/{}/ai-task-studies"
+      ],
+      "cli": [
+        "ai studies"
       ]
     },
     {

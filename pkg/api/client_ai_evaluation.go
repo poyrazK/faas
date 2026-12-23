@@ -1,8 +1,9 @@
 package api
 
-// SDK methods for the default-off AI evaluation, task study, rollout and
-// development pilot routes. Bodies and responses stay raw JSON: their
-// shapes belong to pkg/aitasks and pkg/aidev and are still pilot contracts.
+// SDK methods for the AI gateway's model comparisons, task studies, task
+// canaries and development credentials (beta, ADR-20261223120000). Task and
+// credential bodies stay raw JSON: their types belong to pkg/aitasks and
+// pkg/aidev, which import the database driver.
 
 import (
 	"context"
@@ -15,6 +16,13 @@ import (
 func (c *Client) CompareOutboundAIModels(ctx context.Context, route string, in AIComparisonRequest) (AIComparison, error) {
 	var out AIComparison
 	return out, c.do(ctx, http.MethodPost, "/v1/outbound/ai-routes/"+url.PathEscape(route)+"/comparisons", in, &out)
+}
+
+// PreviewOutboundAIComparison estimates a comparison and returns the quote
+// that approves it. It calls no provider and starts nothing.
+func (c *Client) PreviewOutboundAIComparison(ctx context.Context, route string, in AIComparisonRequest) (AIComparison, error) {
+	var out AIComparison
+	return out, c.do(ctx, http.MethodPost, "/v1/outbound/ai-routes/"+url.PathEscape(route)+"/comparisons/preview", in, &out)
 }
 
 // GetOutboundAIComparison reads one model comparison on an AI route.

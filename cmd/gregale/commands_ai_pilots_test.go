@@ -219,6 +219,22 @@ func TestAITaskCanariesCLI(t *testing.T) {
 		}
 		wantOutput(t, out, "Task canary "+pilotCanary+": running, revision 7", "ai task-canaries show "+pilotCanary+" --app shop")
 	})
+	t.Run("launch cites the CI run that passed the approved suite", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "suite.json")
+		if err := os.WriteFile(file, []byte("fixtures"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args := append(append([]string{"task-canaries", "launch"}, config...), "--ci-run", "123", "--ci-suite", "replies", "--ci-version", "2", "--ci-file", file)
+		code, out, server := runPilot(t, map[string]string{"POST " + base: canary}, args...)
+		if code != 0 {
+			t.Fatalf("exit = %d: %s", code, out)
+		}
+		sum := sha256.Sum256([]byte("fixtures"))
+		ci, _ := server.bodies["POST "+base]["ci"].(map[string]any)
+		if ci["run"] != "123" || ci["suite"] != "replies" || ci["version"] != 2.0 || ci["digest"] != hex.EncodeToString(sum[:]) || ci["passed"] != true {
+			t.Errorf("ci = %v", ci)
+		}
+	})
 	t.Run("show offers the promotion the review suggests", func(t *testing.T) {
 		review := `{"rollout":` + canary + `,"report":` + strings.Replace(pilotReport, `"keep_control","reasons":["insufficient_sample"]`, `"suggest_candidate","reasons":[]`, 1) +
 			`,"matures_at":"2026-12-20T10:40:00Z","eligible_tasks":5,"open_calls":0,"control_fallback_percent":0,"candidate_fallback_percent":0,
@@ -254,6 +270,8 @@ func TestAITaskCanariesCLI(t *testing.T) {
 	for name, args := range map[string][]string{
 		"promote without a revision":  {"task-canaries", "promote", pilotCanary, "--app", "shop"},
 		"launch without a deployment": append([]string{"task-canaries", "launch"}, config[:16]...),
+		"CI evidence without a run":   append(append([]string{"task-canaries", "launch"}, config...), "--ci-suite", "replies", "--ci-version", "2", "--ci-digest", strings.Repeat("a", 64)),
+		"CI evidence without a file":  append(append([]string{"task-canaries", "launch"}, config...), "--ci-run", "123", "--ci-suite", "replies", "--ci-version", "2"),
 		"plan without volume":         append([]string{"task-canaries", "plan"}, config...),
 		"plan with a comparison":      append(append([]string{"task-canaries", "plan"}, config...), "--eligible-per-day", "10", "--expected-completion", "80", "--comparison", pilotStudy),
 		"stop needs a canary":         {"task-canaries", "stop", "--app", "shop"},

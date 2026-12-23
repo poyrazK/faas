@@ -78,7 +78,17 @@ func TestComparisonReleaseGateAndApproval(t *testing.T) {
 	if result.Quote == "" || result.Candidate.Estimate <= 0 || len(c.queued) != 0 {
 		t.Fatalf("preview %+v", result)
 	}
+	// ADR-20261223120000: the preview route estimates and never starts a run.
+	preview := func(status int) {
+		t.Helper()
+		body, _ := json.Marshal(req)
+		if w := serveRoute(svc.PreviewComparison, acct, "POST", route.ID, string(body)); w.Code != status || len(c.queued) != 0 {
+			t.Fatalf("preview: want %d got %d, %d queued: %s", status, w.Code, len(c.queued), w.Body.String())
+		}
+	}
+	preview(200)
 	req.Quote = result.Quote
+	preview(400)
 	req.Budget++
 	send(409)
 	req.Budget--

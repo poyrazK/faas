@@ -30,6 +30,8 @@
     {"path": "ai-gateway-customer-spend", "source": "docs/ai-gateway-customer-spend.md"},
     {"path": "ai-gateway-managed-prompts", "source": "docs/ai-gateway-managed-prompts.md"},
     {"path": "ai-gateway-model-canaries", "source": "docs/ai-gateway-model-canaries.md"},
+    {"path": "ai-gateway-evaluation", "source": "docs/ai-gateway-evaluation.md"},
+    {"path": "ai-gateway-ci", "source": "docs/ai-gateway-ci.md"},
     {"path": "ai-gateway-usage-quality", "source": "docs/ai-gateway-usage-quality.md"},
     {"path": "ai-gateway-caching", "source": "docs/ai-gateway-caching.md"},
     {"path": "application-auth", "source": "docs/application-auth.md", "unpublished": "dark-launched (ADR-1190); published at launch"},

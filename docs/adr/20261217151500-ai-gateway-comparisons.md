@@ -39,3 +39,8 @@ Inputs are removed on completion. Comparison reads expire after 30 minutes. The 
 ## Verification
 
 Use an isolated migrated PostgreSQL database and local HTTP test providers. Exercise the disabled response, quote changes, budget refusal, provider translation, capture selection, coverage, explicit rollout, rollback and expiry with the comparison tests in `pkg/apid/outboundai` and `pkg/outbound`. The dashboard integration tests exercise the default hidden state and both approvals.
+
+## Amendment 1 (2026-12-23): beta
+
+The feature is beta and its flag defaults to on; an estimate-only route joins the API. This replaces the release boundary above; see
+[ADR-20261223120000](20261223120000-ai-evaluation-beta.md) for the evidence and the rollout.
