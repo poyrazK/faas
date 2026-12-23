@@ -192,6 +192,11 @@ func TestSandboxClaimKeepsAccountFIFO(t *testing.T) {
 		t.Fatalf("%s started ahead of the older %s", second.ID, first.ID)
 	}
 	_ = tx.Rollback(ctx)
+	// The timed-out claim's backend may still be ending with the account's
+	// lock held, and a claim skips a locked account: wait for the lock.
+	if _, err := pool.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('agent-runs:' || $1::text, 0))`, account); err != nil {
+		t.Fatal(err)
+	}
 	claim, ok, err = s.ClaimSandbox(ctx, "agentd", uuid.NewString(), time.Minute, func(string) int { return 5 })
 	if err != nil || !ok || claim.ID != first.ID {
 		t.Fatalf("want the older %s first, got %s (found %v): %v", first.ID, claim.ID, ok, err)
