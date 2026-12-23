@@ -45,12 +45,15 @@
 ## Amendment 2 (2026-12-23): merges to `main` run no CI
 
 - **Decision (owner):** CI runs on pull requests only, for now. Amends amendment 1's push run of `internal-hosting-worker.yml`.
-  - `ci-light.yml` drops its push trigger. Two scheduled runs a day on `main` keep saving the date-keyed caches pull requests restore.
+  - `ci-light.yml` drops its push trigger. `cancel-conflicted-pr-runs.yml`, a seconds-long job that already runs on every merge, calls `scripts/ci/warm_main_caches.py`: it dispatches one ci-light run on `main` when a cache pull requests restore is missing for the day and `go.sum`, at most one per three hours. A cache is saved only after its warm step, or its whole job, succeeded, because a key cannot be overwritten.
   - `internal-hosting-worker.yml` and `profiling-native.yml` drop their push triggers. The first runs nightly; the second runs on dispatch.
-  - `images.yml` still publishes on push but no longer runs `runtime source contract` there.
+  - `images.yml` still publishes on push but no longer runs `runtime source contract` there. Pull requests run it for more packages: the ones that carry the source artifact between `pkg/rootfs` and `pkg/imaged`.
+  - `tested_tree.py` considers every merge since the commit production last took, not only the released one, because `main` no longer tests the merges in between.
+  - `release-units.yml` uploads `shipped-tree-failed-<commit>` when a release fails its own tests, and `cap_past_red_light.py` moves past that commit as it does past a red light run.
   - Workflows that ship or guard keep their push triggers: `release-units.yml`, `images.yml`, `sdk-mirror.yml`, `mcp-registry-publish.yml`, `no-direct-push.yml`, `cancel-conflicted-pr-runs.yml` and `release.yml` (tags).
 - **Why:** on 2026-12-22 ci-light on `main` used 40 runner-hours, and 51 of its 74 runs were cancelled by the next merge. It failed once in 172 finished runs from 2026-12-15 to 2026-12-22. All 14 finished push runs of `profiling-native.yml` that day were cancelled.
 - **Consequences:**
-  - Two pull requests that pass alone and break together are caught later. `release-units.yml` still tests a merged tree no pull request run saw before it ships (`tested_tree.py`), but without PostgreSQL tests; those wait for the nightly run.
-  - `deploy_preflight.py`'s `main` check and `unit_watch.py` read push runs of ci-light. They find none and treat that as "has not failed", so a red `main` no longer stops an automatic deploy or shows in its watch. The code stays, so restoring the push trigger restores the signal.
-  - If a day's scheduled runs fail, pull requests restore the previous day's caches and compile more.
+  - Two pull requests that pass alone and break together are caught by `release-units.yml` before a unit release ships, but without PostgreSQL tests; those wait for the nightly run. A full release (tag) runs no such test.
+  - `deploy_preflight.py`'s `main` check and `unit_watch.py` read push runs of ci-light. They find none and treat that as "has not failed", so the watch no longer rolls back on a red `main`. The code stays, so restoring the push trigger restores the signal.
+  - The function source-artifact smoke no longer runs for a change to a package outside its pull request filter; the nightly suite runs those packages' tests.
+- **Rejected:** a cron for the cache run. This repository's scheduled runs started five to eight hours late every day from 2026-12-17 to 2026-12-22.

@@ -83,6 +83,28 @@ class DecideTest(unittest.TestCase):
                 self.assertEqual(got["paths"], ["pkg/apid/a.go"])
 
 
+class SinceTest(unittest.TestCase):
+    def test_commits_since(self):
+        self.assertEqual(tt.commits_since("", T), [T])
+        self.assertEqual(tt.commits_since("s", T, revs=[T, "b", "a"]), [T, "b", "a"])
+
+    def test_an_earlier_merge_that_needs_a_run_makes_the_release_run(self):
+        # A and B break pkg/sched together; B never shipped; T is up to date.
+        tested = decide()
+        b = {"verdict": "run", "reason": "#6: B", "pull": 6, "head": "b", "paths": ["pkg/sched/b.go"],
+             "interaction": {"own": ["pkg/sched/b.go"], "others": ["pkg/sched/a.go"]}}
+        got = tt.combine([tested, b])
+        self.assertEqual((got["verdict"], got["reason"], got["paths"]), ("run", "#6: B", ["pkg/sched/b.go"]))
+        self.assertEqual(got["pull"], 7)
+
+    def test_every_commit_tested_is_tested(self):
+        self.assertEqual(tt.combine([decide(), decide()])["verdict"], "tested")
+
+    def test_the_released_commit_alone_keeps_its_plan(self):
+        plan = decide(light=False)
+        self.assertEqual(tt.combine([plan]), plan)
+
+
 class MergedPullTest(unittest.TestCase):
     def test_only_the_pull_this_commit_merged(self):
         class GH:
