@@ -71,7 +71,7 @@ the session. Calls never see each other's files.
 
 - **From the API:** `POST /v1/sandbox-tools/analyze-report/calls` with
   `{"input": {...}}` answers `202` with the call. Read
-  `GET /v1/sandbox-tools/analyze-report/calls/{id}?wait=60` until it is
+  `GET /v1/sandbox-tools/analyze-report/calls/{id}?wait=25` until it is
   `succeeded` or `failed`.
 - **Retries:** send an `Idempotency-Key` (`--key`). A repeat answers with the
   first call instead of running it again.
