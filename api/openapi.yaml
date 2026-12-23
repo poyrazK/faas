@@ -77132,7 +77132,7 @@ paths:
             schema: { $ref: '#/components/schemas/PutAIModelSupplierRequest' }
       responses:
         '204':
-          description: Saved.
+          description: The supplier is stored.
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -77152,7 +77152,7 @@ paths:
             schema: { $ref: '#/components/schemas/AISuppliedModel' }
       responses:
         '204':
-          description: Saved.
+          description: The model is stored.
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -77172,7 +77172,7 @@ paths:
             schema: { $ref: '#/components/schemas/AIModelAllowances' }
       responses:
         '204':
-          description: Saved.
+          description: The allowances are stored.
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -119058,10 +119058,10 @@ components:
       description: AI allowance, credit, packs on sale and the newest credit changes.
       required: [credit_millicents, allowance_millicents, allowance_used_millicents, available_millicents, allowance_resets_at, pack_cents, entries]
       properties:
-        credit_millicents: { type: integer, format: int64, description: 'Prepaid credit; negative after a refund of spent credit.' }
-        allowance_millicents: { type: integer, format: int64, minimum: 0, description: 'What the plan includes this UTC month.' }
+        credit_millicents: { type: integer, format: int64, description: 'Prepaid credit left on the account; a refund of spent credit makes it negative.' }
+        allowance_millicents: { type: integer, format: int64, minimum: 0, description: 'The allowance of the current UTC month under the account plan.' }
         allowance_used_millicents: { type: integer, format: int64, minimum: 0 }
-        available_millicents: { type: integer, format: int64, minimum: 0, description: 'What the next calls can spend.' }
+        available_millicents: { type: integer, format: int64, minimum: 0, description: 'Allowance and credit left together.' }
         allowance_resets_at: { type: string, format: date-time }
         pack_cents: { type: array, items: { type: integer, format: int64 }, description: 'Credit packs on sale, in US cents.' }
         entries: { type: array, items: { $ref: '#/components/schemas/AIModelCreditEntry' } }
@@ -119101,9 +119101,9 @@ components:
         supplier_model: { type: string, description: 'The name the supplier uses.' }
         kind: { type: string, enum: [chat, embeddings] }
         output_limit_field: { type: string, enum: [max_tokens, max_completion_tokens] }
-        input_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Price per million input tokens in millicents (USD 0.00001).' }
-        cached_input_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Price per million cached input tokens.' }
-        output_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Price per million output tokens.' }
+        input_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Customer price of a million input tokens in millicents (USD 0.00001).' }
+        cached_input_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Customer price of a million cached input tokens in millicents.' }
+        output_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Customer price of a million output tokens in millicents.' }
         context_tokens: { type: integer, format: int64, minimum: 0 }
         max_output_tokens: { type: integer, format: int64, minimum: 0 }
         enabled: { type: boolean }
