@@ -336,10 +336,11 @@
       "name": "Capability acceptance: runtime",
       "category": "reliability",
       "description": "Each released runtime capability passes its catalogued acceptance test before it is offered to an account (ADR-20261023115741).",
-      "capabilities": ["app-tasks", "autoscaling", "autoscaling-targets", "developer-environments", "env-vars", "function-runtimes", "health-probes", "image-runs", "instances", "interactive-app-sessions", "mcp-catalog-monitor", "mcp-gateway-auth", "mcp-oauth", "mcp-readiness-monitoring", "mcp-tasks", "park-and-wake", "reserved-concurrency", "resource-sizing", "runtime-binary", "runtime-go", "secret-sync", "secrets", "service-bindings", "service-wake-ahead", "snapshot-lifecycle-hooks", "wake-page", "warm-pool", "workload-identity"],
+      "capabilities": ["app-tasks", "autoscaling", "autoscaling-targets", "desktop-runs", "developer-environments", "env-vars", "function-runtimes", "health-probes", "image-runs", "instances", "interactive-app-sessions", "mcp-catalog-monitor", "mcp-gateway-auth", "mcp-oauth", "mcp-readiness-monitoring", "mcp-tasks", "park-and-wake", "reserved-concurrency", "resource-sizing", "runtime-binary", "runtime-go", "secret-sync", "secrets", "service-bindings", "service-wake-ahead", "snapshot-lifecycle-hooks", "wake-page", "warm-pool", "workload-identity"],
       "targets": [{"metric": "ratio", "operator": "gte", "value": 100, "unit": "percent"}],
       "evidence": [
         {"kind": "test", "locator": "pkg/apid/secretsync/runner_test.go::TestRunnerMirrorsTheSource"},
+        {"kind": "test", "locator": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestDesktopRunsFollowItsSwitch"},
         {"kind": "test", "locator": "pkg/api/image_runs_test.go::TestValidateImageRunWorkdir"},
         {"kind": "test", "locator": "cmd/vmmd/workload_identity_config_test.go::TestLoadWorkloadIdentitySigner"},
         {"kind": "test", "locator": "pkg/api/deploy_validation_test.go::TestFunctionBinaryRuntime"},

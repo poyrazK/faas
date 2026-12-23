@@ -252,6 +252,8 @@ var toolsetOf = map[string]string{
 	"gregale_get_request_analytics":            ToolsetDiagnose,
 	"gregale_get_request_analytics_timeseries": ToolsetDiagnose,
 	"gregale_list_error_requests":              ToolsetDiagnose,
+	listIssuesTool:                             ToolsetDiagnose,
+	getIssueTool:                               ToolsetDiagnose,
 	"gregale_get_profiles":                     ToolsetDiagnose,
 	"gregale_get_wake_history":                 ToolsetDiagnose,
 	"gregale_get_wake_timeline":                ToolsetDiagnose,

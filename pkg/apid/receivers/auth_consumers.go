@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	apidpb "github.com/onebox-faas/faas/api/proto/onebox/faas/apid/v1"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/consumersignup"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -202,8 +203,9 @@ func (r *authReceiver) LinkOAuthConsumer(ctx context.Context, req *apidpb.LinkOA
 // TenantUpgradeLinks mints a platform tenant's plan page link
 // (ADR-20261219084814 §5): apid's *tenantplans.Service.
 type TenantUpgradeLinks interface {
-	// UpgradeLink returns "" when the tenant has no bigger plan to move to.
-	UpgradeLink(ctx context.Context, accountID, tenantID string) (string, time.Time, error)
+	// UpgradeLink returns "" when the tenant has no bigger plan to move to
+	// that includes features.
+	UpgradeLink(ctx context.Context, accountID, tenantID string, features []string) (string, time.Time, error)
 }
 
 // WithTenantUpgradeLinks lets the Auth service mint tenant plan links.
@@ -220,11 +222,14 @@ func (r *authReceiver) PlatformTenantUpgradeLink(ctx context.Context, req *apidp
 	if req.GetAccountId() == "" || req.GetTenantId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "account_id and tenant_id are required")
 	}
-	link, expires, err := r.tenantUpgrades.UpgradeLink(ctx, req.GetAccountId(), req.GetTenantId())
+	if len(req.GetFeatures()) > api.PlatformTenantFeaturesMax {
+		return nil, status.Error(codes.InvalidArgument, "too many features")
+	}
+	link, expires, err := r.tenantUpgrades.UpgradeLink(ctx, req.GetAccountId(), req.GetTenantId(), req.GetFeatures())
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, "could not mint the upgrade link")
 	}
-	resp := &apidpb.ConsumerUpgradeLinkResponse{Url: link}
+	resp := &apidpb.ConsumerUpgradeLinkResponse{Url: link, CheckedFeatures: req.GetFeatures()}
 	if link != "" {
 		resp.ExpiresAtUnixMs = expires.UnixMilli()
 	}

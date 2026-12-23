@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -17,6 +18,9 @@ import (
 // apidgrpc.TenantUpgradeLinks. "" means no bigger plan.
 type TenantUpgradeLinker interface {
 	TenantUpgradeLink(ctx context.Context, accountID, tenantID string) (string, time.Time, error)
+	// TenantFeatureUpgradeLink is "" unless a bigger plan the tenant can
+	// pick includes every feature (ADR-20261221215854 §5).
+	TenantFeatureUpgradeLink(ctx context.Context, accountID, tenantID string, features []string) (string, time.Time, error)
 }
 
 // WithTenantUpgradeLinks adds plan page links to tenant budget refusals.
@@ -27,10 +31,23 @@ func (h *Handler) WithTenantUpgradeLinks(l TenantUpgradeLinker) *Handler {
 
 // tenantUpgradeURL returns the tenant's plan page link, or "".
 func (h *Handler) tenantUpgradeURL(ctx context.Context, accountID, tenantID string) string {
+	return h.tenantFeatureUpgradeURL(ctx, accountID, tenantID, nil)
+}
+
+// tenantFeatureUpgradeURL returns the tenant's plan page link when a bigger
+// plan includes features, or "". No features: any bigger plan.
+func (h *Handler) tenantFeatureUpgradeURL(ctx context.Context, accountID, tenantID string, features []string) string {
 	if h.tenantUpgradeLinks == nil || tenantID == "" {
 		return ""
 	}
-	return h.tenantUpgradeLinkCache.lookup(ctx, tenantID, api.PlatformTenantUpgradeLinkCacheTTL, func(ctx context.Context) (string, time.Time, error) {
+	key := tenantID
+	if len(features) > 0 {
+		key += "\x00" + strings.Join(features, ",")
+	}
+	return h.tenantUpgradeLinkCache.lookup(ctx, key, api.PlatformTenantUpgradeLinkCacheTTL, func(ctx context.Context) (string, time.Time, error) {
+		if len(features) > 0 {
+			return h.tenantUpgradeLinks.TenantFeatureUpgradeLink(ctx, accountID, tenantID, features)
+		}
 		return h.tenantUpgradeLinks.TenantUpgradeLink(ctx, accountID, tenantID)
 	}, func(err error) {
 		if h.log != nil {

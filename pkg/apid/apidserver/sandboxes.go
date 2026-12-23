@@ -274,6 +274,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	s.sandboxBilling, _ = h.Store.(sandboxBillingStore)
 	h.UsageCharge = s.sandboxUsageCharge
 	s.sandboxAPI = h
+	// ADR-20261218233807 §7.3: a context suite's trials are sessions from a
+	// checkpoint.
+	if s.agentContexts != nil && h.Store != nil {
+		s.agentContexts.SuiteCheckpoint = h.CheckpointStartable
+	}
 	// ADR-20261116182615 §4: gregale_browse admits its tasks as browser
 	// sessions, under the same switches and plan limits.
 	if s.agentAPI != nil && h.Store != nil {

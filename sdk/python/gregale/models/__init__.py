@@ -4175,6 +4175,7 @@ from .safe_apply_project_project_stabilization import SafeApplyProjectProjectSta
 from .safe_apply_project_project_worker_health import SafeApplyProjectProjectWorkerHealth
 from .sandbox_job_revision_summary import SandboxJobRevisionSummary
 from .sandbox_job_revision_summary_definition import SandboxJobRevisionSummaryDefinition
+from .sandbox_sync_conflict import SandboxSyncConflict
 from .sandbox_usage_summary_response import SandboxUsageSummaryResponse
 from .sandbox_usage_summary_response_billing_mode import SandboxUsageSummaryResponseBillingMode
 from .save_funnel_release_comparison_request import SaveFunnelReleaseComparisonRequest
@@ -8943,6 +8944,7 @@ __all__ = (
     "SafeApplyProjectProjectWorkerHealth",
     "SandboxJobRevisionSummary",
     "SandboxJobRevisionSummaryDefinition",
+    "SandboxSyncConflict",
     "SandboxUsageSummaryResponse",
     "SandboxUsageSummaryResponseBillingMode",
     "SavedFunnelReleaseComparisonPreview",

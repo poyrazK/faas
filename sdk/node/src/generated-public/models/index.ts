@@ -2275,6 +2275,7 @@ export type { SandboxJobRevisionSummary } from './SandboxJobRevisionSummary.js';
 export type { SandboxScenarioExpectedRevision } from './SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './SandboxSourceDeploymentID.js';
+export type { SandboxSyncConflict } from './SandboxSyncConflict.js';
 export type { SandboxUsageSummaryResponse } from './SandboxUsageSummaryResponse.js';
 export type { SaveFunnelReleaseComparisonRequest } from './SaveFunnelReleaseComparisonRequest.js';
 export type { SaveReleasePerformanceSnapshotRequest } from './SaveReleasePerformanceSnapshotRequest.js';

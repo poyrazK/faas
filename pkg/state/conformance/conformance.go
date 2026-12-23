@@ -213,6 +213,7 @@ func Run(t *testing.T, open Open) {
 		{"apps_with_live_deployments_are_scoped_and_filter_non_live", testAppsWithLiveDeployment},
 		{"deployment_revisions_are_monotonic_and_addressable", testDeploymentRevisions},
 		{"operator_deployment_listing_is_scoped_and_bounded", testOperatorDeploymentListing},
+		{"deployment_failures_are_explained", testDeploymentFailuresAreExplained},
 		{"deployment_outcomes_exclude_customer_caused_failures", testDeploymentOutcomesExcludeCustomerCausedFailures},
 		{"deployment_outcomes_attribute_app_answers_and_retries", testDeploymentOutcomesAttributeAppAnswersAndRetries},
 		{"deployment_served_before_tracks_traffic", testDeploymentServedBefore},

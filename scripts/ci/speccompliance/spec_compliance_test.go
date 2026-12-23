@@ -650,12 +650,66 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/agent-runs/{id}":                             true,
 	"GET /v1/agent-runs/{id}/approvals":                      true,
 	"POST /v1/agent-runs/{id}/approvals/{approval_id}":       true,
+	"GET /v1/agent-runs/{id}/events":                         true,
 	"GET /v1/agent-runs/{id}/outputs":                        true,
 	"GET /v1/agent-runs/{id}/outputs/files/{name...}":        true,
 	"GET /v1/agent-tools/pipelines/{id}/events":              true, // internal app/workload Agent progress
 	"GET /v1/agent-tools/pipelines/{id}":                     true, // internal app/workload Agent continuation receipt
 	"GET /v1/agent-tools/runs/{id}":                          true,
 	"GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}":  true,
+	// ADR-20261218233807: agent context packages, internal capability agent-contexts.
+	"POST /v1/agent-contexts":                                                  true,
+	"GET /v1/agent-contexts":                                                   true,
+	"GET /v1/agent-contexts/{name}":                                            true,
+	"PATCH /v1/agent-contexts/{name}":                                          true,
+	"DELETE /v1/agent-contexts/{name}":                                         true,
+	"POST /v1/agent-contexts/{name}/builds":                                    true,
+	"GET /v1/agent-contexts/{name}/builds":                                     true,
+	"GET /v1/agent-contexts/{name}/versions":                                   true,
+	"GET /v1/agent-context-packages":                                           true,
+	"GET /v1/agent-context-packages/{name}":                                    true,
+	"DELETE /v1/agent-context-packages/{name}":                                 true,
+	"POST /v1/agent-context-packages/{name}/versions":                          true,
+	"GET /v1/agent-context-packages/{name}/versions":                           true,
+	"GET /v1/agent-context-packages/{name}/versions/{version}":                 true,
+	"PUT /v1/agent-context-packages/{name}/live":                               true,
+	"POST /v1/agent-context-packages/{name}/rollback":                          true,
+	"GET /v1/agent-context-packages/{name}/diff":                               true,
+	"POST /v1/agent-context-packages/{name}/versions/{version}/resolve":        true,
+	"GET /v1/agent-context-packages/{name}/versions/{version}/index":           true,
+	"GET /v1/agent-context-packages/{name}/versions/{version}/files/{path...}": true,
+	"POST /v1/agent-context-packages/{name}/versions/{version}/search":         true,
+	"GET /v1/agent-context-resolutions/{id}":                                   true,
+	"GET /v1/agent-context-resolutions/{id}/index":                             true,
+	"GET /v1/agent-context-resolutions/{id}/files/{path...}":                   true,
+	"POST /v1/agent-context-resolutions/{id}/search":                           true,
+	"GET /v1/agent-context-runs":                                               true,
+	"GET /v1/agent-context-runs/{key}":                                         true,
+	"GET /v1/agent-context-runs/{key}/turns/{n}":                               true,
+	"GET /v1/agent-context-runs/{key}/diff":                                    true,
+	"POST /v1/agent-context-runs/{key}/outcome":                                true,
+	"GET /v1/agent-context-bindings":                                           true,
+	"PUT /v1/agent-context-bindings/{slug}/{integration}":                      true,
+	"DELETE /v1/agent-context-bindings/{slug}/{integration}":                   true,
+	"POST /v1/agent-context-runs/{key}/needs":                                  true,
+	"GET /v1/agent-context-needs":                                              true,
+	"POST /v1/agent-context-needs/answer":                                      true,
+	"POST /v1/agent-context-needs/dismiss":                                     true,
+	"POST /v1/agent-context-packages/{name}/proposals":                         true,
+	"GET /v1/agent-context-packages/{name}/proposals":                          true,
+	"GET /v1/agent-context-packages/{name}/proposals/{id}":                     true,
+	"POST /v1/agent-context-packages/{name}/proposals/{id}/promote":            true,
+	"POST /v1/agent-context-packages/{name}/proposals/{id}/discard":            true,
+	"POST /v1/agent-context-packages/{name}/evaluations":                       true,
+	"GET /v1/agent-context-packages/{name}/evaluations":                        true,
+	"GET /v1/agent-context-packages/{name}/evaluations/{id}":                   true,
+	"PUT /v1/agent-context-packages/{name}/canary":                             true,
+	"GET /v1/agent-context-packages/{name}/canary":                             true,
+	"DELETE /v1/agent-context-packages/{name}/canary":                          true,
+	"POST /v1/agent-context-packages/{name}/suites":                            true,
+	"GET /v1/agent-context-packages/{name}/suites":                             true,
+	"GET /v1/agent-context-packages/{name}/suites/{id}":                        true,
+	"DELETE /v1/agent-context-packages/{name}/suites/{id}":                     true,
 
 	"POST /v1/apps/{slug}/operation-schedules/{id}/cancel":                   true, // ADR-20261018161833 Operation schedules; gated by FAAS_OPERATION_SCHEDULES_ACCOUNTS until prod-tested
 	"POST /v1/platform-tenant-self/customer-operation-schedules":             true, // ADR-20261018161833 Operation schedules; gated by FAAS_OPERATION_SCHEDULES_ACCOUNTS until prod-tested
@@ -2791,8 +2845,9 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "mcp_consumer_email.go"),   // ADR-20261209184217 §5 consumer email setting
 		filepath.Join(root, "pkg", "api", "mcp_contract.go"),         // ADR-20261127191645 tool contract gate
 		filepath.Join(root, "pkg", "api", "consumer_credit_packs.go"),
-		filepath.Join(root, "pkg", "api", "consumer_credits.go"),      // ADR-1306 prepaid credit and spend caps
-		filepath.Join(root, "pkg", "api", "platform_tenant_plans.go"), // ADR-1307 tenant plans
+		filepath.Join(root, "pkg", "api", "consumer_credits.go"),         // ADR-1306 prepaid credit and spend caps
+		filepath.Join(root, "pkg", "api", "platform_tenant_plans.go"),    // ADR-1307 tenant plans
+		filepath.Join(root, "pkg", "api", "platform_tenant_features.go"), // ADR-20261221215854 tenant plan features
 		filepath.Join(root, "pkg", "api", "platform_tenant_invocations.go"),
 		filepath.Join(root, "pkg", "api", "tcp_listeners.go"),
 		filepath.Join(root, "pkg", "api", "tcp_listener_tls.go"),
@@ -2901,6 +2956,17 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	if err != nil {
 		t.Fatalf("scan DTOs: %v", err)
 	}
+	// Problem.sync_conflicts (ADR-20261218140941) carries the sandbox sync
+	// conflict DTO, which lives beside the other sandbox types rather than
+	// in a scanned file. Check just that struct.
+	sandboxDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "sandboxes.go")})
+	if err != nil {
+		t.Fatalf("scan sandbox DTOs: %v", err)
+	}
+	if sandboxDTOs["SandboxSyncConflict"] == nil {
+		t.Fatalf("missing sandbox DTO SandboxSyncConflict")
+	}
+	dtos["SandboxSyncConflict"] = sandboxDTOs["SandboxSyncConflict"]
 	// Both scenario save handlers decode the same DTO, while the library
 	// endpoint always requires expected_revision and has a separate schema.
 	dtos["APISandboxLibraryScenarioSaveRequest"] = dtos["APISandboxScenarioSaveRequest"]
@@ -3186,6 +3252,9 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"SessionSummary":                "WorkflowAgentSessionSummary",
 		"AgentRun":                      "HostedAgentRun",
 		"AgentRunList":                  "HostedAgentRunList",
+		"AgentRunUsage":                 "HostedAgentRunUsage",
+		"AgentRunEvent":                 "HostedAgentRunEvent",
+		"AgentRunEventList":             "HostedAgentRunEventList",
 		"AgentRunOutcome":               "HostedAgentOutcome",
 		"AgentRunOutputs":               "HostedAgentOutputs",
 		"AgentRunApproval":              "HostedAgentApproval",
