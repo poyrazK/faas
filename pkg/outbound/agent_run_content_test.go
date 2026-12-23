@@ -114,10 +114,10 @@ func TestRunModelCapture(t *testing.T) {
 		t.Error("a call without a capture has content")
 	}
 	c := newRunModelCapture(&aiRequest{body: []byte(`{"messages":[{"role":"user","content":"mail jo@example.com"}]}`)}, "text/event-stream")
-	c.Write([]byte(`data: {"choices":[{"delta":{"content":"ok"}}]}` + "\n"))
+	c.Write([]byte(`data: {"choices":[{"delta":{"content":"it is ok"}}]}` + "\n"))
 	c.Write(make([]byte, api.AgentRunContentCaptureMaxBytes))
 	got := c.content()
-	if got.Input.Text != "mail [REDACTED:email]" || got.Output.Text != "ok" || !got.Output.Truncated || len(c.response) != api.AgentRunContentCaptureMaxBytes {
+	if got.Input.Text != "mail [REDACTED:email]" || got.Output.Text != "it is" || !got.Output.Truncated || len(c.response) != api.AgentRunContentCaptureMaxBytes {
 		t.Fatalf("content %+v, kept %d bytes", got, len(c.response))
 	}
 }
