@@ -17,12 +17,6 @@ func (h *Handler) privateAccess(r *http.Request, in *api.SandboxPrivate, a *agen
 	if p == nil || problem != nil {
 		return problem
 	}
-	if len(p.Apps) > 0 && !h.PrivateApps {
-		return privateDisabled("private.apps")
-	}
-	if p.Group != "" && !h.PrivateGroups {
-		return privateDisabled("private.group")
-	}
 	if len(p.Apps) > 0 {
 		if a.TenantID != "" || !a.AppReadAllowed {
 			return linkedAppAccessDenied()
@@ -32,6 +26,19 @@ func (h *Handler) privateAccess(r *http.Request, in *api.SandboxPrivate, a *agen
 		}
 	}
 	a.Private = p
+	return nil
+}
+
+// privateOff refuses private access this installation has not switched on.
+func (h *Handler) privateOff(in *api.SandboxPrivate) *api.Problem {
+	switch {
+	case in == nil:
+		return nil
+	case len(in.Apps) > 0 && !h.PrivateApps:
+		return privateDisabled("private.apps")
+	case (in.Group != "" || in.Name != "") && !h.PrivateGroups:
+		return privateDisabled("private.group")
+	}
 	return nil
 }
 

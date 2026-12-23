@@ -407,6 +407,9 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 	if prob := h.desktop(body); prob != nil {
 		return agentstore.SandboxAdmission{}, prob
 	}
+	if prob := h.privateOff(body.Private); prob != nil {
+		return agentstore.SandboxAdmission{}, prob
+	}
 	admission, prob := h.admission(ctx, acct, *body)
 	admission.AppReadAllowed = CanAccessLinkedApp(r, acct)
 	if prob == nil && body.CLIApp != "" {

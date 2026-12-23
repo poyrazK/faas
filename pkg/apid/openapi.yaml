@@ -130416,6 +130416,11 @@ components:
           maxItems: 100
           items: { type: string }
           description: "Target-side service allowlist of logical app slugs. Omitted means any same-account caller; an explicit empty array denies all. Compose owns project policies; the app API owns standalone policies."
+        sandbox_caller_environments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: "Environments whose deployments accept private calls from sandbox sessions that name this app. Omitted when none do."
         allowed_service_call_scopes:
           $ref: '#/components/schemas/ServiceCallerScopes'
           description: "Per-caller HTTP grants for requests reaching this app through a service binding. A missing caller entry denies that caller; any allowed_service_callers entry must also match."
@@ -133328,6 +133333,11 @@ components:
           maxItems: 100
           items: { type: string }
           description: "Standalone target-side service allowlist. Omit for same-account access; [] denies all. Names are normalized to lowercase, sorted, and deduplicated."
+        sandbox_caller_environments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: "Environments whose deployments accept private calls from sandbox sessions that name this app, such as production or staging. Omit or [] to accept none."
         allowed_service_call_scopes:
           $ref: '#/components/schemas/ServiceCallerScopes'
           description: "Optional target-side per-caller method/path grants. When present, callers absent from this map are denied; if allowed_service_callers is also set, both policies must allow the caller."
@@ -135708,6 +135718,11 @@ components:
           maxItems: 100
           items: { type: string }
           description: "Standalone target policy. Omit to keep unchanged, [] to deny all, an array to replace, or null to restore same-account access. Project-managed and preview apps reject this PATCH."
+        sandbox_caller_environments:
+          type: [array, "null"]
+          maxItems: 20
+          items: { type: string }
+          description: "Replace the environments whose deployments accept private calls from sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none."
         allowed_service_call_scopes:
           oneOf:
             - $ref: '#/components/schemas/ServiceCallerScopes'
