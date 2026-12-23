@@ -6,16 +6,16 @@ SELECT pg_advisory_xact_lock(hashtextextended('agent-runs:' || sqlc.arg(account_
 SELECT count(*)::integer FROM agents WHERE account_id=sqlc.arg(account_id)::text::uuid AND state='active';
 
 -- name: InsertAgent :one
-INSERT INTO agents (account_id,name,description)
- VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name)::text,sqlc.arg(description)::text)
- RETURNING id::text AS id,name,description,state,latest_version,created_at,updated_at;
+INSERT INTO agents (account_id,name,description,app_id)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name)::text,sqlc.arg(description)::text,sqlc.narg(app_id)::text::uuid)
+ RETURNING id::text AS id,name,description,state,latest_version,created_at,updated_at,coalesce(app_id::text,'')::text AS app_id;
 
 -- name: GetActiveAgent :one
-SELECT id::text AS id,name,description,state,latest_version,created_at,updated_at FROM agents
+SELECT id::text AS id,name,description,state,latest_version,created_at,updated_at,coalesce(app_id::text,'')::text AS app_id FROM agents
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text AND state='active';
 
 -- name: ListActiveAgents :many
-SELECT id::text AS id,name,description,state,latest_version,created_at,updated_at FROM agents
+SELECT id::text AS id,name,description,state,latest_version,created_at,updated_at,coalesce(app_id::text,'')::text AS app_id FROM agents
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND state='active' AND name>sqlc.arg(after)::text
  ORDER BY name LIMIT sqlc.arg(max_rows)::integer;
 
@@ -30,12 +30,12 @@ UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
 
 -- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,spec_digest,triggers)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,
   sqlc.narg(harness_preset)::text,sqlc.narg(harness_image)::text,sqlc.arg(harness_run)::text[],sqlc.arg(harness_models)::jsonb,
   sqlc.arg(prompt_template)::text,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.arg(model_integrations)::jsonb,sqlc.narg(ai_budget_millicents)::bigint,sqlc.arg(deliveries)::jsonb,
-  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb)
+  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
   model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy;
 
@@ -43,6 +43,47 @@ INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_i
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
   model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy FROM agent_versions
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND version=sqlc.arg(version)::integer;
+
+-- name: AgentVersionByDigest :one
+SELECT version FROM agent_versions
+ WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND spec_digest=sqlc.arg(spec_digest)::text;
+
+-- name: ClaimAgentForApp :execrows
+-- Gives a managed agent to an app and refreshes its description
+-- (ADR-20261223120000 §3).
+UPDATE agents SET app_id=sqlc.arg(app_id)::text::uuid, description=sqlc.arg(description)::text, updated_at=now()
+ WHERE id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND state='active'
+  AND app_id IS NOT NULL;
+
+-- name: AgentManagingApp :one
+-- The app that manages an agent, unless it was deleted.
+SELECT slug FROM apps WHERE id=sqlc.arg(app_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND status<>'deleted';
+
+-- name: ReleasedAgentVersion :one
+-- The version an app has released to production; 0 when it released none.
+SELECT coalesce((app_released_agents(sqlc.arg(app_id)::text::uuid,'default')->>sqlc.arg(name)::text)::integer,0)::integer AS version;
+
+-- name: DeploymentAgentVersion :one
+-- The version one deployment of the app pins; 0 when it pins none.
+SELECT coalesce((agents->>sqlc.arg(name)::text)::integer,0)::integer AS version FROM deployments
+ WHERE id=sqlc.arg(deployment_id)::text::uuid AND app_id=sqlc.arg(app_id)::text::uuid;
+
+-- name: AgentModelIntegrationsNamed :many
+-- At most two rows, enough to tell a missing name from an ambiguous one.
+SELECT id::text AS id FROM outbound_integrations
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text AND ai_provider=sqlc.arg(ai_provider)::text
+  AND enabled AND owner_kind='customer' ORDER BY id LIMIT 2;
+
+-- name: AgentInboundEndpointNamed :one
+-- An app's inbound endpoint, and the workflow a person bound to it, if any.
+SELECT e.id::text AS id, e.provider::text AS provider, coalesce(b.workflow_name,'')::text AS bound_workflow
+ FROM inbound_webhook_endpoints e LEFT JOIN workflow_webhook_bindings b ON b.endpoint_id=e.id
+ WHERE e.account_id=sqlc.arg(account_id)::text::uuid AND e.app_id=sqlc.arg(app_id)::text::uuid AND e.name=sqlc.arg(name)::text;
+
+-- name: AgentBucketNamed :one
+SELECT id::text AS id FROM object_buckets
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND app_id=sqlc.arg(app_id)::text::uuid AND scope=sqlc.arg(scope)::text
+  AND name=sqlc.arg(name)::text AND state='ready';
 
 -- name: ListAgentModelIntegrations :many
 -- The account's enabled customer AI integrations among ids (ADR-20261027090010 §7).

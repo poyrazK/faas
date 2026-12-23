@@ -53,6 +53,13 @@ func (s *PgStore) ListWorkflowScheduleCursors(ctx context.Context, appID string)
 }
 
 func (s *PgStore) AdmitScheduledWorkflow(ctx context.Context, appID, deploymentID, name string, now time.Time) (WorkflowScheduleCursor, bool, error) {
+	if api.IsAgentTriggerWorkflow(name) {
+		return WorkflowScheduleCursor{}, false, nil // only a released agent's trigger runs under this name
+	}
+	return s.admitScheduledWorkflow(ctx, appID, deploymentID, name, now)
+}
+
+func (s *PgStore) admitScheduledWorkflow(ctx context.Context, appID, deploymentID, name string, now time.Time) (WorkflowScheduleCursor, bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return WorkflowScheduleCursor{}, false, fmt.Errorf("state: begin scheduled workflow: %w", err)
@@ -62,7 +69,7 @@ func (s *PgStore) AdmitScheduledWorkflow(ctx context.Context, appID, deploymentI
 	if err := queries.LockWorkflowRunAdmission(ctx, tx, appID); err != nil {
 		return WorkflowScheduleCursor{}, false, fmt.Errorf("state: lock scheduled workflow: %w", err)
 	}
-	target, err := queries.LockWorkflowScheduleTarget(ctx, tx, mustPgUUID(appID))
+	target, err := lockScheduleTarget(ctx, tx, appID, name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return WorkflowScheduleCursor{}, false, nil
 	}
@@ -77,7 +84,8 @@ func (s *PgStore) AdmitScheduledWorkflow(ctx context.Context, appID, deploymentI
 	if err != nil {
 		return WorkflowScheduleCursor{}, false, err
 	}
-	if err := queries.PruneWorkflowScheduleCursors(ctx, tx, sqlc.PruneWorkflowScheduleCursorsParams{AppID: mustPgUUID(appID), Workflows: target.Workflows}); err != nil {
+	if err := queries.PruneWorkflowScheduleCursors(ctx, tx, sqlc.PruneWorkflowScheduleCursorsParams{AppID: mustPgUUID(appID), Workflows: target.Workflows,
+		AgentPrefix: api.AgentTriggerWorkflowPrefix, AgentTriggers: api.IsAgentTriggerWorkflow(name)}); err != nil {
 		return WorkflowScheduleCursor{}, false, fmt.Errorf("state: prune retired workflow schedules: %w", err)
 	}
 	if definition == nil {

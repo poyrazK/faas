@@ -39,7 +39,10 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		-- ADR-20261027090013: claiming a run counts the account's live
 		-- sandbox sessions beside its runs.
-		CREATE TABLE sandbox_sessions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, state text NOT NULL);`); err != nil {
+		CREATE TABLE sandbox_sessions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, state text NOT NULL);
+		CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL);
+		CREATE TABLE deployments (id uuid PRIMARY KEY, app_id uuid NOT NULL, scope text NOT NULL, status text NOT NULL,
+			traffic_percent integer NOT NULL, rollout_state text NOT NULL, created_at timestamptz NOT NULL, deleted_at timestamptz);`); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"20261029093503390_agent_runs.sql", "20261029093510563_agent_run_execution.sql",
@@ -48,7 +51,9 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261031122245453_agent_run_usage.sql", "20261119124526531_agent_capability_policy.sql",
 		"20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
-		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql"} {
+		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql",
+		// ADR-20261223120000: agents released with an app.
+		"20261223130113100_agents_as_code.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

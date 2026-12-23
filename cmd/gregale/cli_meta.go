@@ -6996,6 +6996,14 @@ var cliCommands = []cliCommand{
 					{Name: "tools", Short: "Comma-separated names of reviewed read-only tools", Value: "NAMES"},
 				},
 				Examples: []string{"gregale agent mcp generate docs --version 1 --endpoint $ENDPOINT_ID --integration $INTEGRATION_ID --tools search,get_page"}},
+			{Name: "validate", Short: "Check gregale.yaml's agents and their prompt files offline",
+				Notes: []string{"The names of AI integrations and buckets, and the account's own limits, are checked by the deploy."},
+				Flags: []cliFlag{
+					{Name: "path", Short: "directory with gregale.yaml (default .)", Value: "DIR"},
+					{Name: "plan", Short: "plan whose limits apply (default scale)", Value: "PLAN", ClosedSet: []string{"free", "hobby", "pro", "scale"}},
+					{Name: "json", Short: "Print JSON", Bool: true},
+				},
+				Examples: []string{"gregale agent validate", "gregale agent validate --path services/web --plan pro"}},
 			{Name: "inputs", Short: "Respond to questions from hosted agents", Subcommands: []cliSub{
 				{Name: subList, Short: "List pending questions, earliest deadline first",
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},

@@ -114,6 +114,10 @@ func validateManifestAgainstPlan(m *gregalemanifest.Manifest, acctPlan api.Plan,
 	if m == nil {
 		return nil
 	}
+	if len(m.Agents) > 0 && !agentSteps {
+		// The section stays unknown while the agents capability is off.
+		return api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest", `unknown key "agents"`)
+	}
 	if prob := validateWorkflowDefinitionsAgainstPlan(m.Workflows, acctPlan, agentSteps); prob != nil {
 		return prob
 	}

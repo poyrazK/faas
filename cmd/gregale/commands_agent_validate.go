@@ -1,0 +1,100 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+type agentValidation struct {
+	Plan   api.Plan         `json:"plan"`
+	Agents []validatedAgent `json:"agents"`
+}
+
+type validatedAgent struct {
+	Name        string `json:"name"`
+	Preset      string `json:"preset"`
+	Prompt      string `json:"prompt"`
+	PromptBytes int    `json:"prompt_bytes"`
+	// Workflows are the workflows the agent's triggers generate.
+	Workflows []string `json:"workflows,omitempty"`
+}
+
+// cmdAgentValidate checks the agents section and its prompt files with the
+// checks a deploy runs first (ADR-20261223120000 §1). It needs no login.
+func cmdAgentValidate(args []string) int {
+	fs := newFlagSet("agents validate", flag.ContinueOnError)
+	dir := fs.String("path", ".", "directory with gregale.yaml")
+	plan := fs.String("plan", string(api.PlanScale), "plan whose limits apply")
+	if err := parseInterspersed(fs, args); err != nil {
+		return 1
+	}
+	if fs.NArg() != 0 {
+		PrintUsage(os.Stderr, "usage: gregale agent validate [--path DIR] [--plan PLAN] [--json]", "agents")
+		return 1
+	}
+	report, err := validateAgentSource(*dir, api.Plan(*plan))
+	if err != nil {
+		return printErr("Agents are not valid", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(report))
+	}
+	for _, a := range report.Agents {
+		_, _ = fmt.Fprintf(osStdout, "%s\t%s\t%s (%d bytes)\n", a.Name, a.Preset, terminalSafe(a.Prompt), a.PromptBytes)
+		for _, workflow := range a.Workflows {
+			_, _ = fmt.Fprintf(osStdout, "  starts from %s\n", workflow)
+		}
+	}
+	PrintOK(osStdout, "%d agent(s) valid; the deploy checks integration, bucket and endpoint names", len(report.Agents))
+	return 0
+}
+
+func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
+	if _, ok := api.LimitsFor(plan); !ok {
+		return agentValidation{}, errors.New("--plan must be free, hobby, pro or scale")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return agentValidation{}, fmt.Errorf("open source directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	manifest, err := readCustomerOperationManifest(root)
+	if err != nil {
+		return agentValidation{}, err
+	}
+	if len(manifest.Agents) == 0 {
+		return agentValidation{}, errors.New("gregale.yaml declares no agents")
+	}
+	if err := manifest.ValidateForPlan(plan); err != nil {
+		return agentValidation{}, err
+	}
+	// The deploy's archive holds no links, so the check follows none either.
+	err = manifest.ResolveAgents(func(file string, limit int) ([]byte, error) {
+		body, err := readCustomerOperationSourceFile(root, file, int64(limit))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return body, err
+	})
+	if err != nil {
+		return agentValidation{}, err
+	}
+	report := agentValidation{Plan: plan, Agents: make([]validatedAgent, 0, len(manifest.Agents))}
+	for i := range manifest.Agents {
+		a := &manifest.Agents[i]
+		triggers, err := a.AgentTriggers()
+		if err != nil {
+			return agentValidation{}, fmt.Errorf("agents.%s: %w", a.Name, err)
+		}
+		validated := validatedAgent{Name: a.Name, Preset: a.Harness.Preset, Prompt: a.Prompt, PromptBytes: len(a.PromptText)}
+		for _, t := range triggers {
+			validated.Workflows = append(validated.Workflows, t.Workflow.Name)
+		}
+		report.Agents = append(report.Agents, validated)
+	}
+	return report, nil
+}

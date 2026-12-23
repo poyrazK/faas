@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +62,11 @@ func admitPublishedWorkflow(t *testing.T, store state.Store) string {
 
 func runAgentStep(t *testing.T, store state.Store, runID string) *fakeAgents {
 	t.Helper()
+	return startAgentStep(t, store, runID, "review")
+}
+
+func startAgentStep(t *testing.T, store state.Store, runID, step string) *fakeAgents {
+	t.Helper()
 	ctx := context.Background()
 	agents := &fakeAgents{}
 	orchestrator := sched.NewWorkflowOrchestrator(store, &recordingExecutor{}, nil, nil, nil).WithAgents(agents)
@@ -73,8 +79,8 @@ func runAgentStep(t *testing.T, store state.Store, runID string) *fakeAgents {
 	if len(agents.admissions) != 1 {
 		t.Fatalf("admissions %d", len(agents.admissions))
 	}
-	if got := stepStatus(t, store, runID, "review"); got != state.WorkflowStepStatusAwaitingEvent {
-		t.Fatalf("review %s", got)
+	if got := stepStatus(t, store, runID, step); got != state.WorkflowStepStatusAwaitingEvent {
+		t.Fatalf("%s %s", step, got)
 	}
 	return agents
 }
@@ -139,4 +145,63 @@ func TestGitHubPullRequestStartsAgentStep(t *testing.T) {
 			t.Fatalf("admission %+v github %+v checkout %+v", a, a.GitHub, a.Checkout)
 		}
 	})
+}
+
+// adr: 20261223120000 §4 — the workflows generated from an agent's triggers
+// render to a run request that is marked as untrusted input.
+func TestGeneratedAgentTriggersRender(t *testing.T) {
+	head := strings.Repeat("c", 40)
+	pull, err := api.NewAgentPullRequestTrigger("triage", 1, "octo/api", []string{"opened"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pullData, err := json.Marshal(api.GitHubPullRequestEvent{Action: "opened", InstallationID: 7, Repository: api.GitHubEventRepository{FullName: "octo/api"},
+		PullRequest: api.GitHubEventPullRequest{Number: 42, State: "open", Head: api.GitHubEventRef{Ref: "fix", SHA: head},
+			Base: api.GitHubEventRef{Ref: "main", SHA: strings.Repeat("d", 40)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	webhook, err := api.NewAgentWebhookTrigger("triage", 1, "crm", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		trigger      api.AgentTrigger
+		source, kind string
+		data         json.RawMessage
+		inputs       map[string]any
+	}{
+		{pull, api.GitHubEventSource, "pull_request.opened", pullData, map[string]any{"action": "opened", "repository": "octo/api", "number": 42.0,
+			"title": "", "draft": false, "head_ref": "fix", "head_sha": head, "base_ref": "main", "base_sha": strings.Repeat("d", 40)}},
+		{webhook, "gregale.inbound.generic.x", "deal.won", json.RawMessage(`{"deal":{"id":7}}`), map[string]any{"event_id": "evt-1", "event_type": "deal.won",
+			"data": map[string]any{"deal": map[string]any{"id": 7.0}}}},
+	} {
+		t.Run(tc.trigger.Kind, func(t *testing.T) {
+			store := state.NewMemStore()
+			workflow, err := json.Marshal(tc.trigger.Workflow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			app := deployAgentWorkflow(t, store, string(workflow))
+			input, err := json.Marshal(map[string]any{"id": "evt-1", "source": tc.source, "type": tc.kind, "data": tc.data})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := &state.WorkflowRun{AppID: app.ID, WorkflowName: tc.trigger.Workflow.Name, Input: input, DefinitionSnapshot: workflow}
+			if err := store.CreateWorkflowRun(context.Background(), run); err != nil {
+				t.Fatal(err)
+			}
+			a := startAgentStep(t, store, run.ID, "agent").admissions[0]
+			var inputs map[string]any
+			if err := json.Unmarshal(a.Inputs, &inputs); err != nil || !reflect.DeepEqual(inputs, tc.inputs) {
+				t.Fatalf("inputs %s %v", a.Inputs, err)
+			}
+			if a.Agent != "triage" || !a.InputUntrusted {
+				t.Fatalf("admission %+v", a)
+			}
+			if github := tc.trigger.Kind == api.AgentTriggerGitHub; github != (a.GitHub != nil) || github && (a.GitHub.Number != 42 || a.Checkout.Commit != head) {
+				t.Fatalf("github %+v checkout %+v", a.GitHub, a.Checkout)
+			}
+		})
+	}
 }
