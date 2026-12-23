@@ -38,7 +38,7 @@ Owner decisions, 2026-12-23:
 
 ```json
 {"private": {
-  "apps":  [{"app": "billing", "environment": "staging"}],
+  "apps":  [{"app": "orders", "environment": "staging"}],
   "group": "build-42",
   "name":  "db"
 }}

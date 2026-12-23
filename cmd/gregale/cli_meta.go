@@ -6254,7 +6254,7 @@ var cliCommands = []cliCommand{
 				"gregale sandbox session create --network web --credential GITHUB_TOKEN=ci/GITHUB_TOKEN@github.com,api.github.com",
 				"OPENAI_API_KEY=sk-... gregale sandbox session create --credential-value OPENAI_API_KEY@api.openai.com",
 				"gregale sandbox session create --docker",
-				"gregale sandbox session create --private-app billing@staging",
+				"gregale sandbox session create --private-app orders@staging",
 				"gregale sandbox session create --private-group eval-7 --private-name db",
 				"gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405",
 				"gregale sandbox session create --network web --browser --device iphone-15",

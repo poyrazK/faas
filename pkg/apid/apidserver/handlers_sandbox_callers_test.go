@@ -18,7 +18,7 @@ func TestSandboxCallerEnvironmentsCreateAndPatch(t *testing.T) {
 	list := func(names ...string) *[]string { return &names }
 	expect := func(step string, want ...string) {
 		t.Helper()
-		rec := e.Do(t, http.MethodGet, "/v1/apps/billing", nil, nil)
+		rec := e.Do(t, http.MethodGet, "/v1/apps/orders", nil, nil)
 		var got api.AppResponse
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", step, rec.Code, rec.Body)
@@ -32,11 +32,11 @@ func TestSandboxCallerEnvironmentsCreateAndPatch(t *testing.T) {
 	}
 	patch := func(req api.UpdateAppRequest, want int) {
 		t.Helper()
-		if rec := e.Do(t, http.MethodPatch, "/v1/apps/billing", req, nil); rec.Code != want {
+		if rec := e.Do(t, http.MethodPatch, "/v1/apps/orders", req, nil); rec.Code != want {
 			t.Fatalf("patch: %d %s", rec.Code, rec.Body)
 		}
 	}
-	if rec := e.Do(t, http.MethodPost, "/v1/apps", api.CreateAppRequest{Slug: "billing"}, nil); rec.Code != http.StatusCreated {
+	if rec := e.Do(t, http.MethodPost, "/v1/apps", api.CreateAppRequest{Slug: "orders"}, nil); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body)
 	}
 	expect("default")
@@ -48,7 +48,7 @@ func TestSandboxCallerEnvironmentsCreateAndPatch(t *testing.T) {
 	expect("refused", "production", "staging")
 	patch(api.UpdateAppRequest{SandboxCallerEnvironments: &[]string{}}, http.StatusOK)
 	expect("cleared")
-	if rec := e.Do(t, http.MethodPost, "/v1/apps", api.CreateAppRequest{Slug: "billing-two", SandboxCallerEnvironments: list("production")}, nil); rec.Code != http.StatusCreated ||
+	if rec := e.Do(t, http.MethodPost, "/v1/apps", api.CreateAppRequest{Slug: "orders-two", SandboxCallerEnvironments: list("production")}, nil); rec.Code != http.StatusCreated ||
 		!strings.Contains(rec.Body.String(), `"sandbox_caller_environments":["production"]`) {
 		t.Fatalf("create with a list: %d %s", rec.Code, rec.Body)
 	}

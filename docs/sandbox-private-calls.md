@@ -12,7 +12,7 @@ calls, and the session names the apps it calls.
 1. Let sandboxes call the app's staging environment:
 
    ```sh
-   gregale app billing --sandbox-callers staging
+   gregale app orders --sandbox-callers staging
    ```
 
    An app takes no sandbox calls until you do this. Use `production` for
@@ -21,20 +21,20 @@ calls, and the session names the apps it calls.
 2. Name the app when you create the session:
 
    ```sh
-   gregale sandbox session create --private-app billing@staging
+   gregale sandbox session create --private-app orders@staging
    ```
 
-   Over HTTP that is `"private": {"apps": [{"app": "billing", "environment":
+   Over HTTP that is `"private": {"apps": [{"app": "orders", "environment":
    "staging"}]}` on `POST /v1/sandboxes`. Leave the environment out for
    production.
 
 3. Call it from the session:
 
    ```sh
-   curl http://billing.staging.internal/invoices
+   curl http://orders.staging.internal/recent
    ```
 
-A production app is `http://billing.internal`. Call it over plain HTTP on port
+A production app is `http://orders.internal`. Call it over plain HTTP on port
 80; port 10081 works too, so a URL copied from another app works. A parked app
 wakes for the call. WebSockets and gRPC work when the app has them on.
 
