@@ -342,10 +342,11 @@ func (f *paidSellerFlow) use(consumer string, at time.Time, n int64) {
 	}
 }
 
-func (f *paidSellerFlow) draft(consumer string, end time.Time) api.APIConsumerUsageStatementResponse {
+// draft bills the period: 201 is a new statement, 200 an existing one.
+func (f *paidSellerFlow) draft(consumer string, end time.Time, want int) api.APIConsumerUsageStatementResponse {
 	f.t.Helper()
 	return paidCall[api.APIConsumerUsageStatementResponse](f, http.MethodPost, "/v1/apps/paid/consumers/"+consumer+"/usage-statements", "",
-		api.CreateAPIConsumerUsageStatementRequest{PeriodStart: &f.start, PeriodEnd: &end}, http.StatusCreated)
+		api.CreateAPIConsumerUsageStatementRequest{PeriodStart: &f.start, PeriodEnd: &end}, want)
 }
 
 // bill finalizes and exports a drafted statement.
@@ -389,7 +390,7 @@ func TestPaidSellerFlow(t *testing.T) {
 	f.use(buyer.ConsumerID, changed.EffectiveFrom.Add(-time.Minute), 2)
 	f.use(buyer.ConsumerID, changed.EffectiveFrom, 1)
 	end := changed.EffectiveFrom.Add(time.Minute)
-	statement := f.draft(buyer.ConsumerID, end)
+	statement := f.draft(buyer.ConsumerID, end, http.StatusCreated)
 	if statement.AmountDueMillicents != 200000 || statement.UnpricedUnits != 0 || statement.BillableUnits != 3 {
 		t.Fatalf("statement = %+v, want 3 calls for 200000 millicents", statement)
 	}
@@ -412,7 +413,7 @@ func TestPaidSellerFlow(t *testing.T) {
 	}
 
 	// Billing the same period again charges nothing more.
-	if again := f.draft(buyer.ConsumerID, end); again.ID != statement.ID {
+	if again := f.draft(buyer.ConsumerID, end, http.StatusOK); again.ID != statement.ID {
 		t.Fatalf("second draft = %+v, want the billed statement %s", again, statement.ID)
 	}
 	if again := f.bill(buyer.ConsumerID, statement.ID); again.InvoiceID != export.InvoiceID {
@@ -420,7 +421,7 @@ func TestPaidSellerFlow(t *testing.T) {
 	}
 	// A call metered late is billed alone.
 	f.use(buyer.ConsumerID, changed.EffectiveFrom, 1)
-	late := f.draft(buyer.ConsumerID, end)
+	late := f.draft(buyer.ConsumerID, end, http.StatusCreated)
 	if late.ID == statement.ID || late.AmountDueMillicents != 100000 || late.BillableUnits != 1 {
 		t.Fatalf("late statement = %+v, want one call for 100000 millicents", late)
 	}
@@ -439,7 +440,7 @@ func TestPaidSellerFlow(t *testing.T) {
 	// The seller refunds in Stripe: the refunded usage is not billed again.
 	f.stripe.refund(export.InvoiceID)
 	f.sync()
-	if again := f.draft(buyer.ConsumerID, end); f.stripe.refunded != 200 || again.ID != late.ID {
+	if again := f.draft(buyer.ConsumerID, end, http.StatusOK); f.stripe.refunded != 200 || again.ID != late.ID {
 		t.Fatalf("draft after a refund of %d = %+v, want nothing new", f.stripe.refunded, again)
 	}
 
@@ -457,7 +458,7 @@ func TestPaidSellerFlowDeclinedCard(t *testing.T) {
 	buyer := f.signUp("pm_declined")
 	at := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
 	f.use(buyer.ConsumerID, at, 3)
-	export := f.bill(buyer.ConsumerID, f.draft(buyer.ConsumerID, at.Add(time.Minute)).ID)
+	export := f.bill(buyer.ConsumerID, f.draft(buyer.ConsumerID, at.Add(time.Minute), http.StatusCreated).ID)
 	f.stripe.collect()
 	f.sync()
 	got := f.customerInvoice(buyer.Key)
