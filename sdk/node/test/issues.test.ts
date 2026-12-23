@@ -299,3 +299,26 @@ test('issue reporter defaults to cause grouping, and legacy opts out', async () 
     assert.equal(sent[0]?.causes?.length, wantCauses);
   }
 });
+
+test('a reported error is claimed from the automatic capture hook', async () => {
+  const marker = Symbol.for('gregale.issueCapture');
+  const claimed: unknown[] = [];
+  (globalThis as any)[marker] = {claim: (error: unknown) => { claimed.push(error); }};
+  try {
+    const reporter = createIssueReporter({baseURL:'https://api.gregale.dev',app:'exports',token:'g_issue_test',maxQueue:1,
+      fetch:(async () => new Response('{}',{status:202})) as typeof fetch});
+    const first = new Error('first');
+    assert.ok(reporter.captureException(first));
+    assert.equal(reporter.captureException(new Error('dropped')), undefined);
+    assert.deepEqual(claimed, [first]);
+    const before = process.listeners('uncaughtExceptionMonitor').length;
+    const uninstall = reporter.install();
+    const monitor = process.listeners('uncaughtExceptionMonitor')[before] as (error: Error) => void;
+    monitor(new Error('fatal'));
+    uninstall();
+    assert.equal(claimed.length, 1);
+    await reporter.close();
+  } finally {
+    delete (globalThis as any)[marker];
+  }
+});

@@ -219,6 +219,12 @@ test('thrown values that are not errors keep their contents private', () => {
   assert.equal(runScript("throw 'plain'").events[0].message, 'plain');
 });
 
+test('an error the SDK claims is left to the SDK', () => {
+  const claim = "const e = new Error('mine'); globalThis[Symbol.for('gregale.issueCapture')].claim(e); ";
+  assert.equal(runScript(claim + 'throw e;').events.length, 0);
+  assert.equal(runScript(claim + "throw new Error('other');").events.length, 1);
+});
+
 test('hostile errors, a missing spool and an off switch leave the app alone', () => {
   const hostile = "const e = new Error('x'); Object.defineProperty(e, 'stack', { get() { throw new Error('gotcha'); } }); process.on('uncaughtException', () => { console.log('app handled'); }); setTimeout(() => { throw e; }, 1);";
   assert.equal(runScript(hostile).stdout, 'app handled\n');

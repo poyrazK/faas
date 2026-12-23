@@ -278,9 +278,12 @@ type AppManifest struct {
 	// Pause declares when the platform may pause the VM (ADR-1151):
 	// between_requests, when_idle or never. Empty selects the default for
 	// the app's type (EffectivePause).
-	Pause     string           `json:"pause,omitempty"`
-	Profiling *ProfilingConfig `json:"profiling,omitempty"`
-	Tracing   *TracingConfig   `json:"tracing,omitempty"`
+	Pause string `json:"pause,omitempty"`
+	// IssueCapture turns automatic issue capture on ("auto") or off ("off")
+	// for new deployments (ADR-20261223170000).
+	IssueCapture string           `json:"issue_capture,omitempty"`
+	Profiling    *ProfilingConfig `json:"profiling,omitempty"`
+	Tracing      *TracingConfig   `json:"tracing,omitempty"`
 	// ProfilingOnDemand starts dormant collectors that the control plane can
 	// arm for a bounded capture without a redeploy (ADR-1155). imaged stamps it
 	// when the operator enables on-demand profiling and the plan includes it.
@@ -910,6 +913,9 @@ func (m AppManifest) ValidatePlan(plan Plan) error {
 	}
 	if m.Warmup != nil && m.EffectiveExecutionMode() != ExecutionModeRequest && m.EffectiveExecutionMode() != ExecutionModeService {
 		return fmt.Errorf("app manifest: warmup requires request or service execution mode")
+	}
+	if err := ValidateIssueCapture(m.IssueCapture); err != nil {
+		return fmt.Errorf("app manifest: %w", err)
 	}
 	if err := ValidatePause(m.Pause); err != nil {
 		return fmt.Errorf("app manifest: %w", err)

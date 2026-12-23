@@ -574,6 +574,7 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 		WithNodeName(getenv("FAAS_NODE_NAME")).
 		WithProfilingOnDemand(getenv("FAAS_PROFILING_ON_DEMAND") == "1").
 		WithProfileCapturesRelease(profileCapturesReleased).
+		WithIssueCaptureRelease(releases.issueCapture).
 		WithPostgresPoolSizingRelease(releases.postgresPoolSizing).
 		WithUpstreamBasesRelease(releases.upstreamBases).
 		WithUpstreamBaseRegistry(upstreamRegistry).

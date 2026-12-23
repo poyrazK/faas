@@ -702,3 +702,17 @@ def test_route_does_not_change_trimmed_cause_evidence():
     assert without_route["causes"] == with_route["causes"]
     assert without_route.get("causes_incomplete") == with_route.get("causes_incomplete")
     assert without_route["frames"] == with_route["frames"]
+
+
+def test_reported_exception_is_left_to_this_reporter():
+    # The automatic capture hook (ADR-20261223170000) skips marked exceptions.
+    reporter = IssueReporter("https://api.example.test", "exports", "g_issue_test", max_queue=1)
+    reporter._send = lambda event: None  # keep the queue full
+    first, second = ValueError("first"), ValueError("second")
+    try:
+        assert reporter.capture_exception(first)
+        assert reporter.capture_exception(second) is None
+        assert first.__gregale_issue_reported__ is True
+        assert not hasattr(second, "__gregale_issue_reported__")
+    finally:
+        reporter.close(timeout=0.1)

@@ -74,6 +74,9 @@ const (
 	// AppHealthWorkers assesses worker pools in app health
 	// (ADR-20261102091500) for the accounts it releases.
 	AppHealthWorkers = "app_health_workers"
+	// IssueAutoCapture reports unhandled framework errors to Issues without
+	// code (ADR-20261223170000). Read by apid and imaged.
+	IssueAutoCapture = "issue_auto_capture"
 	// IssueRuntimeFailures opens Issues from runtime failures (OOM kills,
 	// failed boots, liveness failures, restart-loop parks;
 	// ADR-20261215205834) for the accounts it releases.
@@ -572,6 +575,16 @@ var catalog = []Spec{
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-03-31",
+	},
+	{
+		Key:         IssueAutoCapture,
+		Label:       "Automatic issue capture",
+		Description: "Load the capture hook into Node and Python apps whose issue_capture setting is auto, so unhandled framework errors and deliberate 5xx exceptions open Gregale Issues without code. New apps on a plan with Issues start with auto while this is on. Needs the issues and issue-ingest capabilities too. Off, new deployments get no hook and apid refuses captured events.",
+		ADR:         "ADR-20261223170000",
+		Consumers:   []string{"apid", "imaged"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "issues",
 	},
 	{
 		Key:         IssueRuntimeFailures,

@@ -52,7 +52,7 @@
 
   const { openSync, writeSync, closeSync, renameSync, unlinkSync } = fs;
   const requests = new AsyncLocalStorage();
-  const written = new WeakSet();
+  const claimed = new WeakSet(); // errors the app reports itself through the SDK
   let tokens = BURST;
   let refilledAt = Date.now();
   let sequence = 0;
@@ -191,9 +191,11 @@
   // The write is synchronous so an event survives the process dying right
   // after it. The spool is a small tmpfs that guest-init empties.
   function write(value, context) {
-    if (value !== null && typeof value === 'object') {
-      if (written.has(value)) return;
-      written.add(value);
+    if (value !== null && typeof value === 'object' && claimed.has(value)) return;
+    if (context) {
+      // Next.js may name one error again after the response has finished.
+      if (context.reported && context.reported.error === value) return;
+      context.reported = { error: value };
     }
     if (!takeToken()) return;
     const body = JSON.stringify(buildEvent(value, context));
@@ -232,6 +234,7 @@
       crumbs: [],
       crumbsDropped: 0,
       noted: null,
+      reported: null,
       done: false,
     };
     const end = quietly(() => {
@@ -267,7 +270,10 @@
     if (context.done) settle(context);
   });
 
-  Object.defineProperty(globalThis, marker, { value: Object.freeze({ note }), enumerable: false });
+  // The Gregale SDK calls claim for an error it reports itself, so the app's
+  // own report, which may carry tags and a chosen fingerprint, is the only one.
+  const claim = quietly((error) => { claimed.add(error); });
+  Object.defineProperty(globalThis, marker, { value: Object.freeze({ claim }), enumerable: false });
 
   // One context per incoming request.
   const emit = http.Server.prototype.emit;

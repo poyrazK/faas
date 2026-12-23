@@ -68,6 +68,14 @@ func (f *fakeGuestSpansClient) IngestGuestMetrics(_ context.Context, req *apidpb
 	return &apidpb.IngestGuestMetricsResponse{Outcome: f.outcome}, nil
 }
 
+func (f *fakeGuestSpansClient) IngestGuestIssue(_ context.Context, req *apidpb.IngestGuestSpansRequest) (*apidpb.IngestGuestIssueResponse, error) {
+	f.got, f.rpc = req, "issue"
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &apidpb.IngestGuestIssueResponse{Outcome: f.outcome}, nil
+}
+
 func (f *fakeGuestSpansClient) Close() error { return nil }
 
 // runTraceBroker sends raw bytes as the guest would and returns the ack.
@@ -176,6 +184,29 @@ func TestTraceBrokerRoutesMetricFrames(t *testing.T) {
 	client.err = status.Error(codes.Unimplemented, "unknown method IngestGuestMetrics")
 	if ack, reason := runTraceBroker(t, b, "vm", frame); ack != api.TraceAckRejected || reason != "unsupported" {
 		t.Fatalf("old apid: ack=%d reason=%q", ack, reason)
+	}
+}
+
+// adr: 20261223170000 — an issue frame needs issue_capture: auto, not
+// tracing, and goes to IngestGuestIssue with the signal bit cleared.
+func TestTraceBrokerRoutesIssueFrames(t *testing.T) {
+	frame := traceTestFrame(api.TraceCodecJSON|api.TraceCodecIssuesSignal, []byte("issue"))
+	client := &fakeGuestSpansClient{outcome: api.TraceIngestAccepted}
+	for capture, wantRPC := range map[string]string{"": "", api.IssueCaptureOff: "", api.IssueCaptureAuto: "issue"} {
+		client.rpc = ""
+		b := newTestTraceBroker(client, &api.TracingConfig{Enabled: true})
+		b.apps = fakeTraceApps{"app": {ID: "app", AccountID: "acct", Manifest: state.AppManifest{IssueCapture: capture}}}
+		ack, _ := runTraceBroker(t, b, "vm", frame)
+		if client.rpc != wantRPC || (ack == api.TraceAckAccepted) != (wantRPC != "") {
+			t.Fatalf("issue_capture %q: ack=%d rpc=%q", capture, ack, client.rpc)
+		}
+		if wantRPC != "" && (client.got.GetCodec() != uint32(api.TraceCodecJSON) || client.got.GetDeploymentId() != "dep") {
+			t.Fatalf("issue request = %+v", client.got)
+		}
+		client.rpc = ""
+		if ack, reason := runTraceBroker(t, b, "vm", traceTestFrame(api.TraceCodecProtobuf, []byte("spans"))); ack != api.TraceAckRejected || reason != "disabled" || client.rpc != "" {
+			t.Fatalf("issue_capture must not admit traces: ack=%d reason=%q", ack, reason)
+		}
 	}
 }
 

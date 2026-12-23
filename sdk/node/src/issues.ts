@@ -89,6 +89,12 @@ interface FailureEvent extends IssueContext {
   frame_order?: 'newest-first';
 }
 
+/** Set by Gregale's automatic capture hook inside an app's VM
+ * (ADR-20261223170000). claim() leaves an error to this reporter. */
+function automaticCapture(): { claim(error: unknown): void } | undefined {
+  return (globalThis as Record<symbol, unknown>)[Symbol.for('gregale.issueCapture')] as { claim(error: unknown): void } | undefined;
+}
+
 /** Captures exceptions independently of trace sampling. The credential is a
  * deployment-bound issue ingest token or, inside a Gregale VM, the instance's
  * workload identity; never an owner API key. */
@@ -239,6 +245,7 @@ export function createIssueReporter(options: IssueReporterOptions) {
     if (oversized()) event.tags = undefined;
     if (oversized()) { dropped++; return undefined; }
     queue.push(event);
+    automaticCapture()?.claim(error);
     queueMicrotask(() => { void flush(); });
     return event.event_id;
   }
@@ -290,7 +297,9 @@ export function createIssueReporter(options: IssueReporterOptions) {
    * Delivery on a process crash remains best effort; wrap handlers for normal
    * request/worker failures and flush during graceful shutdown. */
   function install() {
-    const monitor = (error: Error) => { try { captureException(error); } catch { dropped++; } };
+    // The automatic hook has already stored this error where a dying process
+    // cannot lose it, and delivery from here is only best effort.
+    const monitor = (error: Error) => { if (automaticCapture()) return; try { captureException(error); } catch { dropped++; } };
     process.on('uncaughtExceptionMonitor', monitor);
     return () => process.off('uncaughtExceptionMonitor', monitor);
   }
