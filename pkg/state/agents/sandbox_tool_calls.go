@@ -98,8 +98,8 @@ type SandboxToolCallCreate struct {
 
 // CreateSandboxToolCall records a queued call, or returns the call a
 // repeated key made (created false), which may be another tool's: the
-// caller checks. ErrNotFound when the version is no
-// longer ready.
+// caller checks. ErrNotFound when the version is no longer ready,
+// ErrSandboxToolSpendCap when a grantee's call does not fit the tool's month.
 func (s *Store) CreateSandboxToolCall(ctx context.Context, a SandboxToolCallCreate) (SandboxToolCall, bool, error) {
 	if !isUUID(a.VersionID) {
 		return SandboxToolCall{}, false, ErrNotFound
@@ -137,9 +137,15 @@ func (s *Store) CreateSandboxToolCall(ctx context.Context, a SandboxToolCallCrea
 				return &LimitError{Limit: "SandboxToolGrantCallsPerDay", Max: a.GrantCallsPerDay, Observed: int(day) + 1}
 			}
 		}
+		var reserved int64
+		if a.GrantID != "" {
+			if reserved, err = s.reserveSandboxToolCall(ctx, tx, a.AccountID, a.VersionID); err != nil {
+				return err
+			}
+		}
 		id, err = s.q.InsertSandboxToolCall(ctx, tx, sqlc.InsertSandboxToolCallParams{CallerAccountID: a.CallerAccountID,
 			GrantID: a.GrantID, IdempotencyKey: a.IdempotencyKey, Input: a.Input, VersionID: a.VersionID, AccountID: a.AccountID,
-			PriceMillicents: a.PriceMillicents})
+			PriceMillicents: a.PriceMillicents, ReservedMbMs: reserved})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}

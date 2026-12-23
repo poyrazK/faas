@@ -6674,6 +6674,11 @@ var cliCommands = []cliCommand{
 				Notes: []string{"Grantees owe the price for each succeeded call; failed calls and your own calls are free. A call keeps the price it was made at, and a grant's own --price wins.",
 					"The prices of a month's calls go on one statement per grantee that you export to your own Stripe, Paddle or Lago; Gregale never holds the money."},
 				Examples: []string{"gregale sandbox tool price set analyze-report 0.05", "gregale sandbox tool price set analyze-report@2 0"}},
+			{Name: "spend-cap-set", Short: "Cap what other accounts' calls of a tool may cost you a month", Positionals: []string{"<name>", "<usd>"},
+				Notes: []string{"Counts the calls' measured sandbox time at the overage rate, across every grant of the tool, per UTC month. Your own calls never count. A running call counts for the most it may use until it is measured, so the cap is reached a little early rather than passed.",
+					"`gregale sandbox tool get` shows the month so far."},
+				Examples: []string{"gregale sandbox tool spend-cap set analyze-report 20"}},
+			{Name: "spend-cap-delete", Short: "Remove a tool's monthly spend cap", Positionals: []string{"<name>"}},
 			{Name: "grant", Short: "Let another account or org call a tool; you pay for its calls", Positionals: []string{"<name>"},
 				Notes: []string{"A grantee calls the tool as OWNER.NAME, OWNER your personal org's slug, and sees only its own calls. Granting the same account or org again replaces its grant."},
 				Flags: []cliFlag{
@@ -6703,6 +6708,11 @@ var cliCommands = []cliCommand{
 					{Name: "customer", Short: "the grantee's customer in your billing provider", Value: "REF", Req: true},
 					{Name: "provider", Short: "your connected billing provider", Value: "NAME", ClosedSet: []string{"stripe", "paddle", "lago"}},
 				}, Examples: []string{"gregale sandbox tool statement export 7d1c2c9e-0a59-4d5e-9b37-3a6e2f1d8c40 --customer cus_Q1w2e3r4"}},
+			{Name: "billing-policy", Short: "Show the overdue-invoice rule and the grantees it refuses"},
+			{Name: "billing-policy-set", Short: "Refuse grantees with statement invoices overdue by some days", Notes: []string{"Counts days after the exported invoice's due date, for all your tools. A grantee may call again within 15 minutes of paying."}, Flags: []cliFlag{
+				{Name: "block-overdue-after-days", Short: "days past the due date before calls are refused (0 refuses at once)", Value: "N", Req: true},
+			}, Examples: []string{"gregale sandbox tool billing-policy set --block-overdue-after-days 14"}},
+			{Name: "billing-policy-delete", Short: "Stop refusing grantees for overdue invoices", Notes: []string{"Refused grantees may call again at once."}},
 		},
 	},
 	{
