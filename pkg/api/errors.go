@@ -7870,12 +7870,13 @@ func ErrEmailNotVerified(provider string) *Problem {
 		WithDocs(docsBase + "/auth#email-verification")
 }
 
-// ErrEmailVerificationRequired is the authenticated 403 gate for deploy and
-// payment actions. The account remains usable for sign-in and read-only work.
+// ErrEmailVerificationRequired is the authenticated 403 gate for deploys,
+// sandbox sessions, payment actions and the other changes that need a verified
+// address. The account remains usable for sign-in and read-only work.
 func ErrEmailVerificationRequired() *Problem {
 	return NewProblem(http.StatusForbidden, CodeEmailVerificationRequired,
 		"Email verification required",
-		"verify your email address before deploying apps or changing billing settings.").
+		"verify your email address first: deploys, sandbox sessions, billing changes and other account changes need a verified address.").
 		WithDocs(docsBase + "/auth#email-verification")
 }
 
