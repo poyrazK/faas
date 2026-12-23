@@ -59,7 +59,10 @@ export type { AgentConnectionsResponse } from './models/AgentConnectionsResponse
 export type { AgentConnectionsRevokeAllResponse } from './models/AgentConnectionsRevokeAllResponse.js';
 export type { AgentGitHubActionsTrustRequest } from './models/AgentGitHubActionsTrustRequest.js';
 export type { AgentGitHubActionsTrustResponse } from './models/AgentGitHubActionsTrustResponse.js';
+export type { AgentHumanAnswer } from './models/AgentHumanAnswer.js';
+export type { AgentHumanInput } from './models/AgentHumanInput.js';
 export type { AgentLimitValue } from './models/AgentLimitValue.js';
+export type { AgentMCPOAuthBinding } from './models/AgentMCPOAuthBinding.js';
 export type { AgentUndoItem } from './models/AgentUndoItem.js';
 export type { AgentUndoPlan } from './models/AgentUndoPlan.js';
 export type { AgentUndoRequest } from './models/AgentUndoRequest.js';
