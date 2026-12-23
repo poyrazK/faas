@@ -37,15 +37,15 @@
 | Django, DRF | `response_for_exception`, `process_exception_by_middleware`, `APIView.handle_exception` |
 | Any | `uncaughtExceptionMonitor`; `sys.excepthook`, `threading.excepthook` |
 
-- Express reports the matched text of a mounted router in `req.baseUrl`. The hook replaces parameter values with their names, and drops the text when a value is only part of a segment.
+- Express reports the matched text of a mounted router in `req.baseUrl`. The hook keeps the pattern each router was mounted with and reports that instead; a mount it cannot name becomes `/*`. Matched text is never sent.
 - Frames, causes and grouping match the SDKs, so an automatic event and an SDK event for one failure land in one issue.
-- The SDK claims an error it reports itself, and the hook then leaves it alone. SDK versions from before this ADR do not, so an app that uses one with `auto` counts such an error twice in the same issue.
+- The SDK claims an error it reports itself, and the hook then leaves it alone. For a crash, the hook stores the event and the SDK sends its own report under the same event ID; the control plane keeps the first, so neither a refused spool event nor a dying process loses it. SDK versions from before this ADR do not, so an app that uses one with `auto` counts such an error twice in the same issue.
 - One process writes at most 30 events in a burst and then one every two seconds. The plan's per-app limit applies on top.
 
 ## Delivery
 
 - A hook writes each event synchronously to a spool: a 4 MiB tmpfs that guest-init mounts with 256 inodes and mode 1733. The write survives the process dying right after it.
-- guest-init watches the spool with inotify, so an idle app has no timer. It sends each file over the ADR-958 vsock port with a new signal bit (`0x80`) and deletes it. What the host cannot take is retried up to `IssueSpoolAttempts` times. The rest is flushed for at most `IssueSpoolFinalFlush` before poweroff.
+- guest-init watches the spool with inotify, so an idle app has no timer. It sends each file over the ADR-958 vsock port with a new signal bit (`0x80`) and deletes it. What the host cannot take is retried up to `IssueSpoolAttempts` times. New events wait out the retry pause, and only the event that was sent uses up an attempt. The rest is flushed for at most `IssueSpoolFinalFlush` before poweroff.
 - The spool's contents are untrusted. guest-init runs as root, so it opens files with `O_NOFOLLOW` and `O_NONBLOCK`, and reads only regular files up to the event limit.
 - vmmd stamps the instance's identity and forwards the bytes unparsed to apid's `IngestGuestIssue`. apid checks the setting, plan, capability and flag, then uses the same normalization, redaction, grouping, quota and rate limit as `POST /v1/apps/{slug}/issue-events`.
 - An event captured in a snapshot is sent again by every restore. Its event ID makes the repeats duplicates.

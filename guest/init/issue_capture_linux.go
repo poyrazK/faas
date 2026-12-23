@@ -34,8 +34,10 @@ func startIssueCapture(m api.AppManifest, log *slog.Logger) error {
 		return err
 	}
 	spool := newIssueSpool(issueCaptureSpoolDir, sendTraceFrame, log)
+	ctx, stop := context.WithCancel(context.Background())
+	spool.stop = stop
 	activeIssueSpool.Store(spool)
-	go spool.run(context.Background(), wake)
+	go spool.run(ctx, wake)
 	issueCaptureEnabled.Store(true)
 	log.Info("automatic issue capture enabled")
 	return nil
@@ -86,11 +88,7 @@ func watchIssueSpool(dir string) (<-chan struct{}, error) {
 
 // flushIssueCapture delivers what is left before the VM powers off.
 func flushIssueCapture() {
-	spool := activeIssueSpool.Load()
-	if spool == nil {
-		return
+	if spool := activeIssueSpool.Load(); spool != nil {
+		spool.flush(api.IssueSpoolFinalFlush)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), api.IssueSpoolFinalFlush)
-	defer cancel()
-	spool.drain(ctx)
 }

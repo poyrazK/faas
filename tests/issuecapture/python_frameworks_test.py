@@ -304,6 +304,15 @@ class ProcessTests(unittest.TestCase):
     def test_app_reported_exception_is_left_to_the_sdk(self):
         self.assertEqual(self.run_script("e = ValueError('x'); e.__gregale_issue_reported__ = True\nraise e")[1], [])
 
+    def test_sdk_crash_report_shares_the_stored_event_id(self):
+        source = ("import sys\nprevious = sys.excepthook\ndef hook(kind, error, tb):\n"
+                  "    print(sys._gregale_issue_store(error, tb))\n    previous(kind, error, tb)\n"
+                  "sys.excepthook = hook\nraise ValueError('fatal')")
+        result, events = self.run_script(source)
+        self.assertEqual([e["event_id"] for e in events], [result.stdout.strip()])
+        result, _ = self.run_script(source, GREGALE_ISSUE_SPOOL="/nonexistent/spool")
+        self.assertEqual(result.stdout.strip(), "None")
+
     def test_failures_and_the_off_switch_leave_the_app_alone(self):
         result, _ = self.run_script("print('fine'); raise ValueError('x')", GREGALE_ISSUE_SPOOL="/nonexistent/spool")
         self.assertEqual((result.returncode, result.stdout), (1, "fine\n"))

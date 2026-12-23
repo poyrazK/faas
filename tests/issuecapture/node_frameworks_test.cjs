@@ -19,6 +19,7 @@ function express(name) {
   return `
 const express = require('${name}');
 const app = express();
+const EXPRESS4 = ${name === 'express4'};
 app.get('/items/:id', (req, res) => { throw new TypeError('boom ' + 1); });
 app.get('/next/:id', (req, res, next) => next(new Error('via next')));
 app.get('/deliberate', (req, res, next) => next(Object.assign(new Error('try later'), { status: 503 })));
@@ -28,6 +29,14 @@ const users = express.Router({ mergeParams: true });
 users.get('/orders/:order', () => { throw new Error('nested'); });
 app.use('/users/:user', users);
 app.use('/files-:name/v1', users);
+app.use(/^\\/people\\/[^/]+/, users);
+app.use(EXPRESS4 ? '/tree/*/v1' : '/tree/*path/v1', users);
+const outer = express.Router();
+outer.use('/team/:team', users);
+app.use('/', outer);
+app.use('/org/:org', outer);
+app.use('/mw/:x', (req, res, next) => next());
+app.get('/mw/:x/end', () => { throw new Error('beside a mount'); });
 app.get('/recovered', (req, res, next) => next(new Error('handled')), );
 app.get('/cause', () => { throw new Error('outer', { cause: new RangeError('inner') }); });
 app.get('/crumbs', async (req, res, next) => {
@@ -171,9 +180,23 @@ for (const name of ['express4', 'express']) {
       assert.equal((await app.get('/next/9')).status, 500);
       assert.equal((await app.get('/cause')).status, 500);
       const events = await app.settle(4);
-      assert.deepEqual(events.map((e) => e.route), ['/users/:user/orders/:order', '/*/orders/:order', '/next/:id', '/cause']);
+      assert.deepEqual(events.map((e) => e.route), ['/users/:user/orders/:order', '/files-:name/v1/orders/:order', '/next/:id', '/cause']);
       assert.equal(events[3].causes[0].exception_type, 'RangeError');
       assert.equal(events[3].causes[0].message, 'inner');
+    }));
+}
+
+for (const name of ['express4', 'express']) {
+  test(`${name}: mounted routers never report matched text`, (t) =>
+    withApp(t, express(name), {}, async (app) => {
+      for (const target of ['/people/alice/orders/1', '/tree/alice/secret/v1/orders/1', '/team/alice/orders/1', '/org/acme/team/alice/orders/1', '/mw/alice/end']) {
+        assert.equal((await app.get(target)).status, 500, target);
+      }
+      const events = await app.settle(5);
+      assert.deepEqual(events.map((e) => e.route), [
+        '/^\\/people\\/[^/]+//orders/:order', name === 'express4' ? '/tree/*/v1/orders/:order' : '/tree/*path/v1/orders/:order',
+        '/team/:team/orders/:order', '/org/:org/team/:team/orders/:order', '/mw/:x/end']);
+      for (const event of events) assert.ok(!/alice|secret|acme/.test(event.route), event.route);
     }));
 }
 
@@ -223,6 +246,14 @@ test('an error the SDK claims is left to the SDK', () => {
   const claim = "const e = new Error('mine'); globalThis[Symbol.for('gregale.issueCapture')].claim(e); ";
   assert.equal(runScript(claim + 'throw e;').events.length, 0);
   assert.equal(runScript(claim + "throw new Error('other');").events.length, 1);
+});
+
+test('a crash hands its event ID to the SDK, and none when nothing was stored', () => {
+  const crash = "process.on('uncaughtExceptionMonitor', (e) => console.log(globalThis[Symbol.for('gregale.issueCapture')].fatalEventID(e))); throw new Error('fatal');";
+  const kept = runScript(crash);
+  assert.equal(kept.events.length, 1);
+  assert.equal(kept.stdout.trim(), kept.events[0].event_id);
+  assert.equal(runScript(crash, { GREGALE_ISSUE_SPOOL: '/nonexistent/spool' }).stdout.trim(), 'undefined');
 });
 
 test('hostile errors, a missing spool and an off switch leave the app alone', () => {

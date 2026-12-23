@@ -128,3 +128,27 @@ func TestNewAppsStartWithIssueCapture(t *testing.T) {
 		})
 	}
 }
+
+// A route app carries its source app's choice: splitting a route off an app
+// that never opted in must not start sending its errors.
+func TestRouteSplitKeepsIssueCaptureChoice(t *testing.T) {
+	e := setupPGHandler(t, api.PlanPro)
+	releaseIssueAutoCapture(t, e.s, true)
+	for _, tc := range []struct{ name, chosen, want string }{
+		{"never", "", api.IssueCaptureOff},
+		{"off", api.IssueCaptureOff, api.IssueCaptureOff},
+		{"auto", api.IssueCaptureAuto, api.IssueCaptureAuto},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := seedPGApp(t, e, "split-source-"+tc.name)
+			source.Manifest.IssueCapture = tc.chosen
+			app, problem := routeSplitHost{s: e.s}.CreateApp(t.Context(), e.acct, source, "split-route-"+tc.name, 256)
+			if problem != nil {
+				t.Fatalf("create route app: %+v", problem)
+			}
+			if app.Manifest.IssueCapture != tc.want {
+				t.Fatalf("issue_capture = %q, want %q", app.Manifest.IssueCapture, tc.want)
+			}
+		})
+	}
+}

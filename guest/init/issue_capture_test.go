@@ -132,7 +132,7 @@ func TestIssueSpoolDrain(t *testing.T) {
 			t.Errorf("spool still holds %q", got)
 		}
 	})
-	t.Run("stops at a busy host, then gives up", func(t *testing.T) {
+	t.Run("stops at a busy host, then gives up on the event it tried", func(t *testing.T) {
 		host := &fakeIssueHost{acks: []byte{api.TraceAckLimited}}
 		s := newTestSpool(t, host, "a.json", "b.json")
 		if left := s.drain(context.Background()); left != 2 || len(host.bodies) != 1 {
@@ -142,10 +142,57 @@ func TestIssueSpoolDrain(t *testing.T) {
 		for i := 1; i < api.IssueSpoolAttempts; i++ {
 			s.drain(context.Background())
 		}
-		if got := spoolFiles(t, s); got != "" || len(s.attempts) != 0 {
+		if got := spoolFiles(t, s); got != "b.json" || len(s.attempts) != 0 {
 			t.Errorf("kept %q, attempts %v", got, s.attempts)
 		}
 	})
+}
+
+// A burst of new events must not hurry the ones the host could not take.
+func TestIssueSpoolRunKeepsItsRetryPause(t *testing.T) {
+	sends := make(chan struct{}, 100)
+	s := newTestSpool(t, &fakeIssueHost{}, "a.json")
+	s.send = func(context.Context, []byte) (byte, error) {
+		sends <- struct{}{}
+		return api.TraceAckUnavailable, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	wake, stopped := make(chan struct{}, 1), make(chan struct{})
+	go func() { s.run(ctx, wake); close(stopped) }()
+	<-sends
+	wake <- struct{}{}
+	time.Sleep(api.IssueSpoolRetryFirst / 4)
+	cancel()
+	<-stopped
+	if len(sends) != 0 || spoolFiles(t, s) != "a.json" {
+		t.Errorf("%d early retries, kept %q", len(sends), spoolFiles(t, s))
+	}
+}
+
+// The last flush must not wait out a slow pass, nor find its budget spent.
+func TestIssueSpoolFlushTakesOverFromRun(t *testing.T) {
+	s := newTestSpool(t, &fakeIssueHost{}, "a.json", "b.json")
+	sending, first := make(chan struct{}), true
+	s.send = func(ctx context.Context, _ []byte) (byte, error) {
+		if first {
+			first = false
+			close(sending)
+			<-ctx.Done()
+			return 0, ctx.Err()
+		}
+		return api.TraceAckAccepted, ctx.Err()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.stop = cancel
+	stopped := make(chan struct{})
+	go func() { s.run(ctx, nil); close(stopped) }()
+	<-sending
+	s.flush(5 * time.Second)
+	<-stopped
+	if got := spoolFiles(t, s); got != "" || len(s.attempts) != 0 {
+		t.Errorf("kept %q, attempts %v", got, s.attempts)
+	}
 }
 
 func TestIssueSpoolRefusesHostileFiles(t *testing.T) {

@@ -104,6 +104,7 @@ type issueSpool struct {
 	dir  string
 	send func(context.Context, []byte) (byte, error)
 	log  *slog.Logger
+	stop context.CancelFunc // ends run, and the send it is waiting for
 
 	mu       sync.Mutex // one pass at a time
 	attempts map[string]int
@@ -114,14 +115,16 @@ func newIssueSpool(dir string, send func(context.Context, []byte) (byte, error),
 }
 
 // run delivers events as wake reports new files, and retries what the host
-// could not take yet with a growing pause. It holds no timer while the spool
-// is empty, so an idle app stays idle.
+// could not take yet with a growing pause. New files wait out that pause too:
+// an app failing in a loop must not use up its events' attempts at once. It
+// holds no timer while the spool is empty, so an idle app stays idle.
 func (s *issueSpool) run(ctx context.Context, wake <-chan struct{}) {
 	pause := api.IssueSpoolRetryFirst
 	for {
+		next := wake
 		var retry <-chan time.Time
 		if s.drain(ctx) > 0 {
-			retry = time.After(pause)
+			next, retry = nil, time.After(pause)
 			pause = min(2*pause, api.IssueSpoolRetryMax)
 		} else {
 			pause = api.IssueSpoolRetryFirst
@@ -129,10 +132,23 @@ func (s *issueSpool) run(ctx context.Context, wake <-chan struct{}) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-wake:
+		case <-next:
 		case <-retry:
 		}
 	}
+}
+
+// flush ends run and makes one last pass within budget. run may be inside a
+// slow send, so it is stopped first and the budget starts once it let go.
+func (s *issueSpool) flush(budget time.Duration) {
+	if s.stop != nil {
+		s.stop()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	s.drainLocked(ctx)
 }
 
 // drain sends events, oldest first, until the host cannot take one, and
@@ -141,24 +157,31 @@ func (s *issueSpool) run(ctx context.Context, wake <-chan struct{}) {
 func (s *issueSpool) drain(ctx context.Context) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.drainLocked(ctx)
+}
+
+func (s *issueSpool) drainLocked(ctx context.Context) int {
 	names, err := s.pending()
 	if err != nil {
 		s.log.Warn("issue spool unreadable", "err", err)
 		return 0
 	}
 	for i, name := range names {
+		left := len(names) - i
+		if ctx.Err() != nil {
+			return left
+		}
 		done, err := s.deliver(ctx, name)
 		if done {
 			continue
 		}
-		left := 0
-		for _, waiting := range names[i:] {
-			s.attempts[waiting]++
-			if s.attempts[waiting] >= api.IssueSpoolAttempts {
-				s.discard(waiting, "undeliverable", err)
-				continue
-			}
-			left++
+		if ctx.Err() != nil {
+			return left // cut short here, not refused by the host
+		}
+		s.attempts[name]++
+		if s.attempts[name] >= api.IssueSpoolAttempts {
+			s.discard(name, "undeliverable", err)
+			left--
 		}
 		return left
 	}

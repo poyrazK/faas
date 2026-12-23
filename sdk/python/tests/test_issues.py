@@ -716,3 +716,26 @@ def test_reported_exception_is_left_to_this_reporter():
         assert not hasattr(second, "__gregale_issue_reported__")
     finally:
         reporter.close(timeout=0.1)
+
+
+def test_crash_report_uses_the_automatic_hooks_event_id(monkeypatch):
+    import sys
+    import threading
+
+    sent = []
+    stored = iter(["0191d3a0-0000-7000-8000-000000000001", None])
+    monkeypatch.setattr(sys, "_gregale_issue_store", lambda error, tb: next(stored), raising=False)
+    monkeypatch.setattr(sys, "excepthook", lambda *args: None)
+    monkeypatch.setattr(threading, "excepthook", lambda args: None)
+    reporter = IssueReporter("https://api.example.test", "exports", "g_issue_test")
+    reporter._send = lambda event: sent.append(event["event_id"]) or True
+    uninstall = reporter.install()
+    try:
+        for message in ("stored", "refused by the spool"):
+            error = ValueError(message)
+            sys.excepthook(ValueError, error, None)
+        assert sent[0] == "0191d3a0-0000-7000-8000-000000000001"
+        assert len(sent) == 2 and sent[1] != sent[0]
+    finally:
+        uninstall()
+        reporter.close(timeout=0.1)

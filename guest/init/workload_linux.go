@@ -324,9 +324,6 @@ func runWorkloadsWithQualificationReceipt(mainManifest api.AppManifest, roster w
 	if log == nil {
 		log = slog.Default()
 	}
-	// The VM powers off once this returns: deliver the error that ended the
-	// app first (ADR-20261223211542).
-	defer flushIssueCapture()
 	if err := validateWorkloadCardinality(roster); err != nil {
 		return err
 	}

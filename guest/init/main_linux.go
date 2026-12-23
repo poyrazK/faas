@@ -444,6 +444,9 @@ func boot() error {
 	if err := startIssueCapture(manifest, slog.Default()); err != nil {
 		slog.Default().Warn("automatic issue capture unavailable", "err", err)
 	}
+	// The VM powers off once boot returns, with or without sidecars: deliver
+	// the error that ended the app first.
+	defer flushIssueCapture()
 	if manifest.AfterRestore != nil {
 		afterRestore.Store(&afterRestoreRuntime{hook: *manifest.AfterRestore, port: manifest.EffectivePort()})
 		if manifest.AfterRestore.ReloadsIdentity() {

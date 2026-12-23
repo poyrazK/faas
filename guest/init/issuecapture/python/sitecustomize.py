@@ -145,10 +145,9 @@ def _gregale_issue_capture():
                           "frame_order": "oldest-first"})
             error = cause
 
-    def build(error, tb, request):
+    def build(error, tb, request, event_id):
         import json
         import traceback
-        import uuid
 
         stack = summaries(tb)
         kind, message = describe(error)
@@ -157,7 +156,7 @@ def _gregale_issue_capture():
         except Exception:  # noqa: BLE001 - a broken __str__
             only = kind + "\n"
         event = {
-            "event_id": str(uuid.uuid4()),
+            "event_id": event_id,
             "occurred_at": now(),
             "exception_type": kind,
             "message": message,
@@ -215,14 +214,18 @@ def _gregale_issue_capture():
         return True
 
     # The write is synchronous so an event survives the process dying right
-    # after it. The spool is a small tmpfs that guest-init empties.
+    # after it. The spool is a small tmpfs that guest-init empties. Returns
+    # the ID of the stored event, or None.
     @quietly
     def write(error, tb, request):
+        import uuid
+
         if getattr(error, claimed, False) or not take_token():
-            return
-        body = build(error, tb, request)
+            return None
+        event_id = str(uuid.uuid4())
+        body = build(error, tb, request, event_id)
         if len(body) > max_event:
-            return
+            return None
         limiter["sequence"] += 1
         name = os.path.join(spool, "%d-%d-%s" % (os.getpid(), limiter["sequence"], os.urandom(6).hex()))
         fd = os.open(name + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -234,8 +237,9 @@ def _gregale_issue_capture():
             os.close(fd)
         if written != len(body):
             os.unlink(name + ".tmp")
-            return
+            return None
         os.rename(name + ".tmp", name + ".json")
+        return event_id
 
     # note remembers the exception a framework is about to turn into a
     # response. The last one wins: it is the one behind the final status.
@@ -291,6 +295,20 @@ def _gregale_issue_capture():
     # --- Uncaught exceptions. The previous hook still runs.
 
     previous_hook = sys.excepthook
+
+    # The SDK's own exception hooks run first and call this. A crash is worth
+    # two routes: the SDK sends its report under the ID of the event stored
+    # here, and the control plane keeps whichever comes first.
+    @quietly
+    def store_fatal(error, tb):
+        if not isinstance(error, Exception):
+            return None
+        event_id = write(error, tb, None)
+        if event_id:
+            setattr(error, claimed, True)  # not again from the hooks below
+        return event_id
+
+    sys._gregale_issue_store = store_fatal
 
     def excepthook(kind, error, tb):
         if error is not None and isinstance(error, Exception):

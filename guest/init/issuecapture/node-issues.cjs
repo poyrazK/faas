@@ -189,17 +189,19 @@
   }
 
   // The write is synchronous so an event survives the process dying right
-  // after it. The spool is a small tmpfs that guest-init empties.
+  // after it. The spool is a small tmpfs that guest-init empties. Returns the
+  // ID of the event that holds this error, if one was stored.
   function write(value, context) {
-    if (value !== null && typeof value === 'object' && claimed.has(value)) return;
+    if (value !== null && typeof value === 'object' && claimed.has(value)) return undefined;
     if (context) {
       // Next.js may name one error again after the response has finished.
-      if (context.reported && context.reported.error === value) return;
+      if (context.reported && context.reported.error === value) return context.reported.id;
       context.reported = { error: value };
     }
-    if (!takeToken()) return;
-    const body = JSON.stringify(buildEvent(value, context));
-    if (Buffer.byteLength(body, 'utf8') > MAX_EVENT_BYTES) return;
+    if (!takeToken()) return undefined;
+    const event = buildEvent(value, context);
+    const body = JSON.stringify(event);
+    if (Buffer.byteLength(body, 'utf8') > MAX_EVENT_BYTES) return undefined;
     const name = path.join(spool, `${process.pid}-${++sequence}-${crypto.randomBytes(6).toString('hex')}`);
     const fd = openSync(`${name}.tmp`, 'wx', 0o600);
     try {
@@ -211,6 +213,8 @@
     }
     closeSync(fd);
     renameSync(`${name}.tmp`, `${name}.json`);
+    if (context) context.reported.id = event.event_id;
+    return event.event_id;
   }
 
   function header(req, name) {
@@ -230,7 +234,9 @@
       traceID: traceID(req),
       status: 0,
       route: '',
+      req,
       mounts: new Map(),
+      parents: new Map(),
       crumbs: [],
       crumbsDropped: 0,
       noted: null,
@@ -273,7 +279,11 @@
   // The Gregale SDK calls claim for an error it reports itself, so the app's
   // own report, which may carry tags and a chosen fingerprint, is the only one.
   const claim = quietly((error) => { claimed.add(error); });
-  Object.defineProperty(globalThis, marker, { value: Object.freeze({ claim }), enumerable: false });
+  // A crash is worth two routes: the SDK sends its own report under the ID of
+  // the event stored here, and the control plane keeps whichever comes first.
+  let fatal;
+  const fatalEventID = (error) => (fatal && Object.is(fatal.error, error) ? fatal.id : undefined);
+  Object.defineProperty(globalThis, marker, { value: Object.freeze({ claim, fatalEventID }), enumerable: false });
 
   // One context per incoming request.
   const emit = http.Server.prototype.emit;
@@ -295,7 +305,8 @@
       context.done = true;
       context.status = 500;
     }
-    write(error, context);
+    fatal = undefined;
+    fatal = { error, id: write(error, context) };
   }));
 
   // --- Breadcrumbs: the hosts this request called, and what they answered.
@@ -355,35 +366,28 @@
 
   // Express puts the matched text, not the pattern, in req.baseUrl. A router
   // mounted at /users/:id must be reported that way, never as /users/42, so
-  // each new base is recorded with its parameter values replaced.
-  function rememberMount(req) {
+  // each layer's pattern is kept when the app registers it, and joined to the
+  // pattern of the router that matched it. Matched text is never used.
+  const layerPatterns = new WeakMap();
+
+  function noteMatch(layer) {
     const context = requests.getStore();
-    const base = req.baseUrl;
-    if (!context || !base || context.mounts.has(base)) return;
-    let known = '';
-    for (const prefix of context.mounts.keys()) {
-      if (prefix.length > known.length && base.startsWith(prefix)) known = prefix;
+    // Express resets baseUrl to the enclosing router's before it matches.
+    if (context) context.parents.set(layer, context.req.baseUrl || '');
+  }
+
+  function rememberMount(layer, req) {
+    const context = requests.getStore();
+    if (!context || !req.baseUrl) return;
+    const parent = context.parents.get(layer);
+    if (parent === req.baseUrl) return; // mounted at "/": adds nothing
+    if (parent === undefined) { // a handler inside a route: not a mount
+      if (!context.mounts.has(req.baseUrl)) context.mounts.set(req.baseUrl, '/*');
+      return;
     }
-    const params = [];
-    for (const name of Object.keys(req.params || {})) {
-      for (const value of [].concat(req.params[name])) {
-        if (typeof value === 'string' && value) params.push([name, value]);
-      }
-    }
-    const decode = (text) => {
-      try {
-        return decodeURIComponent(text);
-      } catch (_) {
-        return text;
-      }
-    };
-    const added = base.slice(known.length).split('/').map((segment) => {
-      const param = params.find((p) => p[1] === decode(segment));
-      return param ? { text: `:${param[0]}`, safe: true } : { text: segment, safe: false };
-    });
-    // A value inside a longer segment cannot be replaced: drop the text.
-    const leaks = added.some((s) => !s.safe && params.some((p) => decode(s.text).includes(p[1])));
-    context.mounts.set(base, (known ? context.mounts.get(known) : '') + (leaks ? '/*' : added.map((s) => s.text).join('/')));
+    const outer = parent === '' ? '' : context.mounts.get(parent);
+    const own = patternOf(layerPatterns.get(layer));
+    context.mounts.set(req.baseUrl, outer !== undefined && own ? outer + (own.startsWith('/') ? own : `/${own}`) : '/*');
   }
 
   function expressRoute(req) {
@@ -394,9 +398,9 @@
     return own === '/' && base ? base : base + own;
   }
 
-  function patchExpressLayer(layer) {
+  function patchExpressLayer(layer, module) {
     const proto = layer && layer.prototype;
-    if (!proto) return;
+    if (!proto) return undefined;
     const notingNext = (req, next) => function nextWithIssueNote(error) {
       if (error && error !== 'route' && error !== 'router') {
         note(error, { route: quietly(expressRoute)(req) });
@@ -407,7 +411,7 @@
       const handle = proto[name];
       if (typeof handle !== 'function') continue;
       proto[name] = function handleWithIssueNote(req, res, next) {
-        if (!this.route) quietly(rememberMount)(req);
+        if (!this.route) quietly(rememberMount)(this, req);
         return handle.call(this, req, res, notingNext(req, next));
       };
     }
@@ -418,6 +422,22 @@
         return handle.call(this, error, req, res, notingNext(req, next));
       };
     }
+    const match = proto.match;
+    if (typeof match === 'function') {
+      proto.match = function matchWithIssueNote() {
+        if (!this.route) quietly(noteMatch)(this);
+        return match.apply(this, arguments);
+      };
+    }
+    if (!module || module.exports !== layer) return undefined;
+    module.exports = new Proxy(layer, {
+      construct(target, args, newTarget) {
+        const made = Reflect.construct(target, args, newTarget);
+        quietly(() => layerPatterns.set(made, args[0]))();
+        return made;
+      },
+    });
+    return module.exports;
   }
 
   // reply.js reads handleError off this module once, right after loading it.
