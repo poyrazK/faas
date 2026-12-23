@@ -114,15 +114,15 @@ func releaseRefFor(t *testing.T, runtime string) string {
 }
 
 // seedRelease publishes a release of runtime whose bytes are body.
-func (f prestageHarness) seedRelease(t *testing.T, runtime, ref, guestSHA, body string) state.RuntimeRelease {
+func (f prestageHarness) seedRelease(ctx context.Context, t *testing.T, runtime, ref, guestSHA, body string) state.RuntimeRelease {
 	t.Helper()
 	sum := sha256.Sum256([]byte(body))
 	r := state.RuntimeRelease{Runtime: runtime, Architecture: "amd64", SourceRef: ref, GuestInitSHA256: guestSHA, LayoutVersion: baseLayoutVersion, BaseSHA256: hex.EncodeToString(sum[:])}
 	r.ID = r.Identity()
-	if err := f.be.Put(t.Context(), r.BaseKey(), strings.NewReader(body)); err != nil {
+	if err := f.be.Put(ctx, r.BaseKey(), strings.NewReader(body)); err != nil {
 		t.Fatal(err)
 	}
-	published, err := f.store.PublishRuntimeRelease(t.Context(), r)
+	published, err := f.store.PublishRuntimeRelease(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,10 +191,10 @@ func TestPrestageRuntimeReleases(t *testing.T) {
 				return nil
 			}
 			for _, runtime := range tc.deployed {
-				f.seedRelease(t, runtime, releaseRefFor(t, runtime), previousGuest, "previous "+runtime)
+				f.seedRelease(t.Context(), t, runtime, releaseRefFor(t, runtime), previousGuest, "previous "+runtime)
 			}
 			for _, runtime := range tc.current {
-				f.seedRelease(t, runtime, releaseRefFor(t, runtime), f.guestSHA(t), "current "+runtime)
+				f.seedRelease(t.Context(), t, runtime, releaseRefFor(t, runtime), f.guestSHA(t), "current "+runtime)
 			}
 			f.h.PrestageRuntimeReleases(t.Context(), "amd64", releaseRefEnv)
 			if got := f.builder.built(); !slices.Equal(got, tc.built) {
@@ -217,7 +217,7 @@ func TestPrestageRuntimeReleases(t *testing.T) {
 // second python312 deploy must join the staging instead of repeating it.
 func TestRuntimeReleaseStagingBlocksOnlyItsOwnRuntime(t *testing.T) {
 	f := newPrestageHarness(t)
-	f.seedRelease(t, "python312", releaseRefFor(t, "python312"), strings.Repeat("a", 64), "previous python312")
+	f.seedRelease(t.Context(), t, "python312", releaseRefFor(t, "python312"), strings.Repeat("a", 64), "previous python312")
 	started, release := make(chan struct{}), make(chan struct{})
 	f.builder.hook = func(ctx context.Context, runtime string) error {
 		if runtime != "python312" {
@@ -279,8 +279,8 @@ func TestRuntimeReleaseStagingYieldsToAnotherNodesPublication(t *testing.T) {
 	f := newPrestageHarness(t)
 	ref := releaseRefFor(t, "node22")
 	var winner state.RuntimeRelease
-	f.builder.hook = func(context.Context, string) error {
-		winner = f.seedRelease(t, "node22", ref, f.guestSHA(t), "the other node's node22")
+	f.builder.hook = func(ctx context.Context, _ string) error {
+		winner = f.seedRelease(ctx, t, "node22", ref, f.guestSHA(t), "the other node's node22")
 		return nil
 	}
 	got, err := f.h.ensureRuntimeRelease(t.Context(), f.store, "node22", "amd64", ref)
