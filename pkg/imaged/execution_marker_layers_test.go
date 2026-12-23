@@ -87,12 +87,9 @@ func TestExecutionMarkerLayersArePublishedOnceAndOptIn(t *testing.T) {
 		t.Fatalf("second startup republished: %v, %v", got, err)
 	}
 
+	// The data profile's layer comes with its base (StageExecutionProfiles).
 	env[PythonDataBaseRefEnv] = "ghcr.io/poyrazk/execution-python-data-v1@sha256:" + strings.Repeat("a", 64)
-	const dataKey = "layers/run-python-data-v1.ext4"
-	if got, err := hs.h.EnsureExecutionMarkerLayers(ctx, lookup); err != nil || len(got) != 1 || got[0] != dataKey {
+	if got, err := hs.h.EnsureExecutionMarkerLayers(ctx, lookup); err != nil || len(got) != 0 {
 		t.Fatalf("a node with the data base published %v, %v", got, err)
-	}
-	if builder.markers[dataKey] != pythonDataExecutionMarker {
-		t.Fatalf("data marker = %q", builder.markers[dataKey])
 	}
 }
