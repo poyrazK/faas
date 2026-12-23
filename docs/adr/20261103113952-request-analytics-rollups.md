@@ -446,14 +446,33 @@ window). Release cohorts already treat a recorded clean drain
    coverage up to the delivery cutoff of a clean drain and again from its
    resume. A node resumes just before its new gateway's first heartbeat
    (about 2 s on prod), so coverage may begin up to 30 s after the resume,
-   the grace a clean restart already gets. A stop without a recorded drain,
-   or a later start, still reads unknown.
-2. **Raw completeness and release cohorts are unchanged**, including their
+   the grace a clean restart already gets, also when the window itself begins
+   or ends in between. A stop without a recorded drain, or a later start,
+   still reads unknown.
+2. **The grace needs a clean start.** Coverage intervals record
+   `clean_start`: the interval begins with a new boot whose predecessor
+   stopped cleanly and which has lost nothing it cannot attribute to an app.
+   Without it, a gateway that crashed seconds after the resume would be hidden
+   by its successor. Intervals from before this amendment have no value and
+   get no grace, so windows over earlier releases stay unknown. As with the
+   restart grace, a gateway that dies before its first heartbeat reached apid
+   leaves no trace.
+3. **Analytics losses always count against rollups**, also where raw delivery
+   is the proof. A counting gateway stops counting before its last heartbeat,
+   so the period before a drain falls back to raw proof, which knows nothing
+   of counts the gateway lost.
+4. **Raw completeness and release cohorts are unchanged**, including their
    proof from the resume itself.
-3. **Settled rollup markers are cleared while their proof exists.** A
+5. **Settled rollup markers are cleared while their proof exists.** A
    pending `request_analytics_rollup_windows` marker counts as settled when
    its own minute rolled up, but minutes are kept 48 h and markers for days,
    so a settled marker turned into `telemetry_window_incomplete` when its
    minute expired (prod: 29 of 29 stale markers sat in hours whose rollup
    equals the raw count). Retention now deletes settled markers. A marker
    whose minute never rolled up stays, and still reads incomplete.
+6. **A late marker is never settled by its minute.** Markers record `late`:
+   the minute was already written, or taken for writing, when the marker's
+   first row arrived. Its minute row proves only the earlier rows, so an
+   uncompleted late marker reads incomplete and retention keeps it. Markers
+   from an older apid have no value: readers treat them as before and
+   retention leaves them to expire.
