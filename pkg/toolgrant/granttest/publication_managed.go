@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -22,7 +22,7 @@ type ManagedPublicationFixture struct {
 	Publication     *PublicationFixture
 	Connection      api.ToolOAuthConnectionRecord
 	Provider        *httptest.Server
-	AccountIdentity *age.X25519Identity
+	AccountIdentity *agekey.Identity
 	Exchanges       atomic.Int32
 	Mode            atomic.Int32 // 1: lost response, 2: changed scopes, 3: invalid grant, 4: blocked provider
 	ExpiresIn       atomic.Int64
@@ -34,7 +34,7 @@ type ManagedPublicationFixture struct {
 
 func NewManagedPublication(t *testing.T, store state.Store) *ManagedPublicationFixture {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,8 +43,8 @@ func NewManagedPublication(t *testing.T, store state.Store) *ManagedPublicationF
 	m.Provider = httptest.NewTLSServer(http.HandlerFunc(m.serveProvider))
 	t.Cleanup(m.Provider.Close)
 	m.Publication = NewPublication(t, store, func(opts *toolregistry.PrivateExecutionOptions) {
-		opts.ConnectionIdentities = func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} }
-		opts.ConnectionRecipients = func() ([]*age.X25519Recipient, error) { return []*age.X25519Recipient{identity.Recipient()}, nil }
+		opts.ConnectionIdentities = func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} }
+		opts.ConnectionRecipients = func() ([]*agekey.Recipient, error) { return []*agekey.Recipient{identity.Recipient()}, nil }
 	})
 	t.Cleanup(func() {
 		m.mu.Lock()

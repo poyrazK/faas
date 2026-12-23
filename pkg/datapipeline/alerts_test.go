@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/datapipeline/alertdelivery"
 	"github.com/onebox-faas/faas/pkg/datapipeline/sqlc"
@@ -32,7 +32,7 @@ func (f alertRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { 
 func alertFixture(t *testing.T) (*Service, *PostgresStore, Pipeline, *AlertWorker) {
 	t.Helper()
 	s, store, p, _ := schemaPipelineFixture(t)
-	key, err := age.GenerateX25519Identity()
+	key, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func alertFixture(t *testing.T) (*Service, *PostgresStore, Pipeline, *AlertWorke
 	if err = s.ConfigureHealthAlerts(t.Context(), p.AccountID, p.ID, 0, true, "https://alerts.example/hook?token=url-sentinel", strings.Repeat("signing-secret-sentinel", 2)); err != nil {
 		t.Fatal(err)
 	}
-	w := &AlertWorker{Store: store, Accounts: []string{p.AccountID}, Identities: func() ([]*age.X25519Identity, error) { return []*age.X25519Identity{key}, nil }, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	w := &AlertWorker{Store: store, Accounts: []string{p.AccountID}, Identities: func() ([]*agekey.Identity, error) { return []*agekey.Identity{key}, nil }, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	w.Sender = alertdelivery.New(nil, w.Log)
 	return s, store, p, w
 }
@@ -467,7 +467,7 @@ func TestPipelineAlertDeliveryTerminalAndRetryBudget(t *testing.T) {
 
 func TestPipelineAlertMonitorSurvivesMissingKeysAndDeleteCancels(t *testing.T) {
 	_, store, p, w := alertFixture(t)
-	w.Identities = func() ([]*age.X25519Identity, error) { return nil, ErrUnavailable }
+	w.Identities = func() ([]*agekey.Identity, error) { return nil, ErrUnavailable }
 	alertDue(t, t.Context(), w, p, false)
 	alertDue(t, t.Context(), w, p, true)
 	if more, err := w.DeliveryTick(t.Context()); !more || err != nil {

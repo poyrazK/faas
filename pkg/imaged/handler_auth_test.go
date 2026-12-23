@@ -31,8 +31,7 @@ import (
 	"sync"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -158,9 +157,9 @@ func (nopReaderClose) Close() error               { return nil }
 // auth tests. Returns (acct, app, passwordPlaintext) so the test can
 // assert on plaintext expectations (e.g. assert it never appears in
 // any captured log).
-func sealedRegistryCred(t *testing.T, store *state.MemStore, registry, username, password string) (state.Account, state.App, *age.X25519Identity, []byte) {
+func sealedRegistryCred(t *testing.T, store *state.MemStore, registry, username, password string) (state.Account, state.App, *agekey.Identity, []byte) {
 	t.Helper()
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("age.GenerateX25519Identity: %v", err)
 	}
@@ -636,7 +635,7 @@ func hostOfRepo(repo string) string {
 
 // mustSealForTest is a small re-seal helper for the namespace round-trip
 // assertion in TestResolveRegistryAuth_PassesAppAuthToAppPull_NotBasePull.
-func mustSealForTest(t *testing.T, ident *age.X25519Identity, ns, plaintext string) []byte {
+func mustSealForTest(t *testing.T, ident *agekey.Identity, ns, plaintext string) []byte {
 	t.Helper()
 	ct, err := secretbox.SealBytes(ident.Recipient(), ns, []byte(plaintext), 4096)
 	if err != nil {
@@ -667,7 +666,7 @@ func TestResolveRegistryAuth_NoCredential_StaysAnonymous(t *testing.T) {
 			},
 		},
 	}
-	ident, _ := age.GenerateX25519Identity()
+	ident, _ := agekey.GenerateClassicIdentity()
 
 	h := New(s, &fakeNotifier{}, pull, &fakeBuilder{bytesOut: 1024}, "./init", t.TempDir(), silentLogger()).
 		WithSecretboxIdentity(ident)
@@ -696,7 +695,7 @@ func TestResolveRegistryAuth_NoIdentity_StaysAnonymous(t *testing.T) {
 	// Seed a credential row without wiring an identity. The
 	// lookup happens at pull time but resolveRegistryAuth short-
 	// circuits on nil secretboxIdentity before the lookup.
-	ident, _ := age.GenerateX25519Identity()
+	ident, _ := agekey.GenerateClassicIdentity()
 	ct, _ := secretbox.SealBytes(ident.Recipient(), "registry_creds", []byte("s3cret"), 4096)
 	if err := s.UpsertAppRegistryCredential(context.Background(), acct.ID, app.ID, "registry.gregale.dev", "alice", ct); err != nil {
 		t.Fatalf("UpsertAppRegistryCredential: %v", err)
@@ -727,7 +726,7 @@ func TestResolveRegistryAuth_DifferentHost_DoesNotReceiveCred(t *testing.T) {
 		RAMMB: 256, IdleTimeoutS: 60, MaxConcurrency: 2,
 	})
 
-	ident, _ := age.GenerateX25519Identity()
+	ident, _ := agekey.GenerateClassicIdentity()
 	ct, _ := secretbox.SealBytes(ident.Recipient(), "registry_creds", []byte("s3cret-A"), 4096)
 	if err := s.UpsertAppRegistryCredential(context.Background(), acct.ID, app.ID, "registry-a.example.com", "alice", ct); err != nil {
 		t.Fatalf("UpsertAppRegistryCredential: %v", err)
@@ -775,8 +774,8 @@ func TestResolveRegistryAuth_UnsealFailure_FailsLoudly(t *testing.T) {
 	})
 
 	// Sealed with a different identity than the one we wire.
-	otherIdent, _ := age.GenerateX25519Identity()
-	wireIdent, _ := age.GenerateX25519Identity()
+	otherIdent, _ := agekey.GenerateClassicIdentity()
+	wireIdent, _ := agekey.GenerateClassicIdentity()
 	ct, _ := secretbox.SealBytes(otherIdent.Recipient(), "registry_creds", []byte("s3cret"), 4096)
 	if err := s.UpsertAppRegistryCredential(context.Background(), acct.ID, app.ID, "registry.gregale.dev", "alice", ct); err != nil {
 		t.Fatalf("UpsertAppRegistryCredential: %v", err)
@@ -809,7 +808,7 @@ func TestResolveRegistryAuth_EmptyHost_NoOp(t *testing.T) {
 		RAMMB: 256, IdleTimeoutS: 60, MaxConcurrency: 2,
 	})
 
-	ident, _ := age.GenerateX25519Identity()
+	ident, _ := agekey.GenerateClassicIdentity()
 	h := New(s, &fakeNotifier{}, &recordingPuller{}, &fakeBuilder{}, "./init", t.TempDir(), silentLogger()).
 		WithSecretboxIdentity(ident)
 
@@ -840,7 +839,7 @@ func TestMarkRegistryCredentialUsed_OnlyAfterSuccess(t *testing.T) {
 		RAMMB: 256, IdleTimeoutS: 60, MaxConcurrency: 2,
 	})
 
-	ident, _ := age.GenerateX25519Identity()
+	ident, _ := agekey.GenerateClassicIdentity()
 	ct, _ := secretbox.SealBytes(ident.Recipient(), "registry_creds", []byte("s3cret"), 4096)
 	if err := s.UpsertAppRegistryCredential(context.Background(), acct.ID, app.ID, "registry.gregale.dev", "alice", ct); err != nil {
 		t.Fatalf("UpsertAppRegistryCredential: %v", err)

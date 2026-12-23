@@ -4,16 +4,15 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
-func newAlertingTestIdentity(t *testing.T) *age.X25519Identity {
+func newAlertingTestIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +47,8 @@ func TestLoadAlertingSealDomain(t *testing.T) {
 
 func TestAlertingReaders(t *testing.T) {
 	alerting, fleet, host := newAlertingTestIdentity(t), newAlertingTestIdentity(t), newAlertingTestIdentity(t)
-	got := alertingReaders([]*age.X25519Identity{alerting}, []*age.X25519Identity{fleet, nil, host, fleet})
-	want := []*age.X25519Identity{alerting, fleet, host}
+	got := alertingReaders([]*agekey.Identity{alerting}, []*agekey.Identity{fleet, nil, host, fleet})
+	want := []*agekey.Identity{alerting, fleet, host}
 	if len(got) != len(want) {
 		t.Fatalf("readers = %d, want %d", len(got), len(want))
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	dbbounds "github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -27,7 +28,7 @@ const durableQualificationEnv = "FAAS_MANAGED_POSTGRES_QUALIFY_DURABLE"
 
 type durableQualificationConfig struct {
 	pool     *pgxpool.Config
-	identity *age.X25519Identity
+	identity *agekey.Identity
 	hmac     []byte
 	options  managedpostgres.DurableLifecycleOptions
 }
@@ -61,7 +62,7 @@ func loadDurableQualification(ctx context.Context, getenv func(string) string, s
 		return c, managedpostgres.ErrInvalid
 	}
 	var identityOK bool
-	c.identity, identityOK = identities[0].(*age.X25519Identity)
+	c.identity, identityOK = agekey.FromAge(identities[0])
 	if !identityOK {
 		return c, managedpostgres.ErrInvalid
 	}
@@ -215,7 +216,7 @@ func (c durableQualificationConfig) factory(getenv func(string) string) managedp
 			return session, err
 		}
 		store := state.NewPgStore(pool)
-		sink, err := credentialdelivery.New(store, func() *age.X25519Recipient { return c.identity.Recipient() }, func() []byte { return c.hmac })
+		sink, err := credentialdelivery.New(store, func() *agekey.Recipient { return c.identity.Recipient() }, func() []byte { return c.hmac })
 		if err != nil {
 			return session, err
 		}

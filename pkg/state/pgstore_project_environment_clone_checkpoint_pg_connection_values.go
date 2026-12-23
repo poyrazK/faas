@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -44,7 +44,7 @@ func checkpointPgConnectionFromSQL(r sqlc.ProjectEnvironmentCloneCheckpointPgCon
 		if len(in.Ciphertext) == 0 || len(in.Ciphertext) > api.PostgresCheckpointConnectionCiphertextMaxBytes || ProjectEnvironmentCloneCheckpointPostgresCredentialCiphertextSHA256(in.Ciphertext) != in.CiphertextSHA256 {
 			return in, ErrConflict
 		}
-		if _, err := age.ParseX25519Recipient(in.KeyID); err != nil {
+		if _, err := agekey.ParseRecipient(in.KeyID); err != nil {
 			return in, ErrConflict
 		}
 	}
@@ -87,7 +87,7 @@ func (s *PgStore) SealProjectEnvironmentCloneCheckpointPgConnectionValue(ctx con
 	if !validCloneCredentialSourceID(id) || len(cipher) == 0 || len(cipher) > api.PostgresCheckpointConnectionCiphertextMaxBytes {
 		return out, ErrInvalidArgument
 	}
-	if _, err := age.ParseX25519Recipient(kid); err != nil {
+	if _, err := agekey.ParseRecipient(kid); err != nil {
 		return out, ErrInvalidArgument
 	}
 	err := s.checkpointReleaseTx(ctx, l, func(ctx context.Context, tx pgx.Tx, op ProjectEnvironmentCloneOperation) error {

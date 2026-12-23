@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 func TestJoinFleetWorkerCount(t *testing.T) {
@@ -132,7 +132,7 @@ func TestResolveJoinArtifactsDoesNotOverrideExplicitPaths(t *testing.T) {
 
 func TestResolveJoinArtifactsTwelveNodesShareFleetSealPair(t *testing.T) {
 	artifactDir := t.TempDir()
-	fleet, err := age.GenerateX25519Identity()
+	fleet, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

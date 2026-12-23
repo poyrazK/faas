@@ -4,14 +4,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
-func newSealDomainTestIdentity(t *testing.T) *age.X25519Identity {
+func newSealDomainTestIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +20,7 @@ func newSealDomainTestIdentity(t *testing.T) *age.X25519Identity {
 func TestLoadSealDomains(t *testing.T) {
 	for _, tc := range []struct {
 		env  string
-		load func(func(string) string) ([]*age.X25519Identity, error)
+		load func(func(string) string) ([]*agekey.Identity, error)
 	}{
 		{envSealDomainControlIdentity, loadControlSealDomain},
 		{envSealDomainDeliveryIdentity, loadDeliverySealDomain},
@@ -56,8 +55,8 @@ func TestLoadSealDomains(t *testing.T) {
 
 func TestDomainReaders(t *testing.T) {
 	control, fleet, host := newSealDomainTestIdentity(t), newSealDomainTestIdentity(t), newSealDomainTestIdentity(t)
-	got := domainReaders([]*age.X25519Identity{control}, []*age.X25519Identity{fleet, nil, host, fleet})
-	want := []*age.X25519Identity{control, fleet, host}
+	got := domainReaders([]*agekey.Identity{control}, []*agekey.Identity{fleet, nil, host, fleet})
+	want := []*agekey.Identity{control, fleet, host}
 	if len(got) != len(want) {
 		t.Fatalf("readers = %d, want %d", len(got), len(want))
 	}

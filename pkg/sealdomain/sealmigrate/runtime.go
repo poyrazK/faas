@@ -9,8 +9,7 @@ import (
 	"maps"
 	"slices"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -51,7 +50,7 @@ var errUnopenable = errors.New("sealmigrate: no supplied identity opens the enve
 // read and write is left for the next run. Run it only after every vmmd
 // reports faas_seal_domain_loaded{domain="runtime"} 1: a re-sealed envelope
 // no longer opens with the fleet identity.
-func MigrateRuntime(ctx context.Context, store RuntimeStore, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func MigrateRuntime(ctx context.Context, store RuntimeStore, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil || len(legacy) == 0 {
 		return MigrationReport{}, errors.New("sealmigrate: runtime migration needs the store, the domain identity and the legacy identities")
 	}
@@ -97,7 +96,7 @@ func MigrateRuntime(ctx context.Context, store RuntimeStore, domain *age.X25519I
 	return report, err
 }
 
-func resealRuntimeDocument(ctx context.Context, store RuntimeStore, doc state.SecretRekeyDocument, domain *age.X25519Identity, legacy []*age.X25519Identity, recipient *age.X25519Recipient, report *MigrationReport) error {
+func resealRuntimeDocument(ctx context.Context, store RuntimeStore, doc state.SecretRekeyDocument, domain *agekey.Identity, legacy []*agekey.Identity, recipient *agekey.Recipient, report *MigrationReport) error {
 	kid := recipient.String()
 	next, err := state.TransformSecretRekeyDocument(doc, func(e state.SecretRekeyEnvelope) (state.SecretRekeyEnvelope, error) {
 		if e.Kid == kid {
@@ -117,7 +116,7 @@ func resealRuntimeDocument(ctx context.Context, store RuntimeStore, doc state.Se
 			return e, errUnopenable
 		}
 		// Keep the envelope's account binding (ADR-20261023173624).
-		sealed, err := secretbox.SealBound([]*age.X25519Recipient{recipient}, binding, values)
+		sealed, err := secretbox.SealBound([]*agekey.Recipient{recipient}, binding, values)
 		if err != nil {
 			return e, fmt.Errorf("sealmigrate: reseal %s %s: %w", doc.Kind, doc.ID, err)
 		}
@@ -163,7 +162,7 @@ type RuntimeLister interface {
 //     clear as guards close, cutovers finish and versions pass 30 days;
 //   - crash capture keys sealed before the runtime domain was staged, which
 //     only legacy identities open. They clear as captures expire.
-func CheckRuntime(ctx context.Context, store RuntimeLister, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func CheckRuntime(ctx context.Context, store RuntimeLister, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil {
 		return MigrationReport{}, errors.New("sealmigrate: runtime check needs the store and the domain identity")
 	}
@@ -218,7 +217,7 @@ func CheckRuntime(ctx context.Context, store RuntimeLister, domain *age.X25519Id
 // checkRuntimeDocument says what MigrateRuntime would do with doc: rewrite
 // it when an envelope opens with a legacy identity, or with the domain under
 // another label; report it when an envelope opens with neither.
-func checkRuntimeDocument(doc state.SecretRekeyDocument, domain *age.X25519Identity, legacy []*age.X25519Identity, kid string) (resealOutcome, error) {
+func checkRuntimeDocument(doc state.SecretRekeyDocument, domain *agekey.Identity, legacy []*agekey.Identity, kid string) (resealOutcome, error) {
 	outcome := resealCurrent
 	_, err := state.TransformSecretRekeyDocument(doc, func(e state.SecretRekeyEnvelope) (state.SecretRekeyEnvelope, error) {
 		if e.Kid == kid {
@@ -254,11 +253,11 @@ func crashCaptureNamespace(captureID string) string { return "crash_capture:" + 
 
 // runtimeCaptureKeysLeft counts the sealed crash capture keys a legacy
 // identity opens and the domain does not.
-func runtimeCaptureKeysLeft(ctx context.Context, store RuntimeLister, domain *age.X25519Identity, legacy []*age.X25519Identity) (int, error) {
+func runtimeCaptureKeysLeft(ctx context.Context, store RuntimeLister, domain *agekey.Identity, legacy []*agekey.Identity) (int, error) {
 	if len(legacy) == 0 {
 		return 0, nil
 	}
-	opens := func(ids []*age.X25519Identity, k state.CrashCaptureKey) bool {
+	opens := func(ids []*agekey.Identity, k state.CrashCaptureKey) bool {
 		ns, plaintext, err := secretbox.OpenBytesMulti(ids, k.SealedKey)
 		clear(plaintext)
 		return err == nil && ns == crashCaptureNamespace(k.ID)
@@ -271,7 +270,7 @@ func runtimeCaptureKeysLeft(ctx context.Context, store RuntimeLister, domain *ag
 		}
 		for _, k := range page {
 			after = k.ID
-			if !opens([]*age.X25519Identity{domain}, k) && opens(legacy, k) {
+			if !opens([]*agekey.Identity{domain}, k) && opens(legacy, k) {
 				left++
 			}
 		}

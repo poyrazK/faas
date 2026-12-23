@@ -26,6 +26,7 @@ import (
 
 	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	inventorysql "github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory/sqlc"
@@ -65,7 +66,7 @@ func validRequirement(d copyinventory.DatabaseExport) bool {
 // Export writes an age-encrypted custom-format dump. The borrowed connection
 // must already be authenticated to the exact owned capture and selected DB.
 // A failure leaves unusable partial output: the caller must not publish it.
-func Export(ctx context.Context, source *pgx.Conn, d copyinventory.DatabaseExport, pgDump string, recipient *age.X25519Recipient, output io.Writer, maxPlainBytes int64) (Receipt, error) {
+func Export(ctx context.Context, source *pgx.Conn, d copyinventory.DatabaseExport, pgDump string, recipient *agekey.Recipient, output io.Writer, maxPlainBytes int64) (Receipt, error) {
 	if !validRequirement(d) || recipient == nil || output == nil || !filepath.IsAbs(pgDump) || maxPlainBytes < 1 || maxPlainBytes > api.PostgresCopyArchiveMaxBytes {
 		return Receipt{}, pgerrors.ErrInvalid
 	}
@@ -137,7 +138,7 @@ func Export(ctx context.Context, source *pgx.Conn, d copyinventory.DatabaseExpor
 // Open authenticates the private header against original worker input. The
 // returned stream must be read to EOF before its age payload is fully verified.
 // Callers stage output privately and cannot authorize import from a partial read.
-func Open(identities []*age.X25519Identity, expected copyinventory.DatabaseExport, input io.Reader) (io.Reader, error) {
+func Open(identities []*agekey.Identity, expected copyinventory.DatabaseExport, input io.Reader) (io.Reader, error) {
 	if !validRequirement(expected) || len(identities) == 0 || input == nil {
 		return nil, pgerrors.ErrInvalid
 	}

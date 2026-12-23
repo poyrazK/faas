@@ -3,8 +3,7 @@ package main
 import (
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 )
 
@@ -16,7 +15,7 @@ const envSealDomainEdgeIdentity = "FAAS_SEAL_DOMAIN_EDGE_IDENTITY_PATH"
 
 // loadEdgeSealDomain loads the edge seal-domain identity and its previous
 // twin once the role stages them; nil before.
-func loadEdgeSealDomain(getenv func(string) string) ([]*age.X25519Identity, error) {
+func loadEdgeSealDomain(getenv func(string) string) ([]*agekey.Identity, error) {
 	path := getenv(envSealDomainEdgeIdentity)
 	if path == "" {
 		return nil, nil
@@ -31,10 +30,10 @@ func loadEdgeSealDomain(getenv func(string) string) ([]*age.X25519Identity, erro
 // edgeReaders returns the identities that open edge credentials: the edge
 // domain first, then legacy (the fleet and host identities) for credentials
 // sealed before the domain, each once.
-func edgeReaders(edge, legacy []*age.X25519Identity) []*age.X25519Identity {
-	out := make([]*age.X25519Identity, 0, len(edge)+len(legacy))
+func edgeReaders(edge, legacy []*agekey.Identity) []*agekey.Identity {
+	out := make([]*agekey.Identity, 0, len(edge)+len(legacy))
 	seen := map[string]bool{}
-	for _, id := range append(append([]*age.X25519Identity(nil), edge...), legacy...) {
+	for _, id := range append(append([]*agekey.Identity(nil), edge...), legacy...) {
 		if id == nil || seen[id.Recipient().String()] {
 			continue
 		}

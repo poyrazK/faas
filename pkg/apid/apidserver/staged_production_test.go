@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 	"github.com/onebox-faas/faas/pkg/frameworkprofile"
@@ -248,11 +248,11 @@ func installProductionPreflightPostgres(t *testing.T, e sourceRefTestEnv, app st
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	sink, err := newAppSecretCredentialSink(e.store, func() *age.X25519Recipient { return identity.Recipient() }, func() []byte {
+	sink, err := newAppSecretCredentialSink(e.store, func() *agekey.Recipient { return identity.Recipient() }, func() []byte {
 		return []byte("0123456789abcdef0123456789abcdef")
 	})
 	if err != nil {

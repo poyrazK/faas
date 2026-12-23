@@ -7,18 +7,17 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
 func TestSealDecodeRoundTripAndKIDBinding(t *testing.T) {
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	previous, err := age.GenerateX25519Identity()
+	previous, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +26,7 @@ func TestSealDecodeRoundTripAndKIDBinding(t *testing.T) {
 		t.Fatalf("Seal: %v", err)
 	}
 
-	source, input, err := Decode(context.Background(), []*age.X25519Identity{current, previous}, sealed, current.Recipient().String())
+	source, input, err := Decode(context.Background(), []*agekey.Identity{current, previous}, sealed, current.Recipient().String())
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
@@ -35,16 +34,16 @@ func TestSealDecodeRoundTripAndKIDBinding(t *testing.T) {
 		t.Fatalf("decoded payload = %q/%s", source, input)
 	}
 
-	if _, _, err := Decode(context.Background(), []*age.X25519Identity{current, previous}, sealed, previous.Recipient().String()); !errors.Is(err, ErrKIDMismatch) {
+	if _, _, err := Decode(context.Background(), []*agekey.Identity{current, previous}, sealed, previous.Recipient().String()); !errors.Is(err, ErrKIDMismatch) {
 		t.Fatalf("wrong kid error = %v, want ErrKIDMismatch", err)
 	}
-	if _, _, err := Decode(context.Background(), []*age.X25519Identity{previous, current}, sealed, current.Recipient().String()); err != nil {
+	if _, _, err := Decode(context.Background(), []*agekey.Identity{previous, current}, sealed, current.Recipient().String()); err != nil {
 		t.Fatalf("rotation-order decode: %v", err)
 	}
 }
 
 func TestWorkflowPlanSealingKeepsNamespaceAndKIDBinding(t *testing.T) {
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +52,7 @@ func TestWorkflowPlanSealingKeepsNamespaceAndKIDBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SealWorkflowPlan: %v", err)
 	}
-	decoded, err := DecodeWorkflowPlan(context.Background(), []*age.X25519Identity{current}, sealed, current.Recipient().String())
+	decoded, err := DecodeWorkflowPlan(context.Background(), []*agekey.Identity{current}, sealed, current.Recipient().String())
 	if err != nil {
 		t.Fatalf("DecodeWorkflowPlan: %v", err)
 	}
@@ -61,7 +60,7 @@ func TestWorkflowPlanSealingKeepsNamespaceAndKIDBinding(t *testing.T) {
 		t.Fatalf("decoded plan = %s, want %s", decoded, plan)
 	}
 	clear(decoded)
-	if _, err := DecodeWorkflowPlan(context.Background(), []*age.X25519Identity{current}, sealed, "wrong-key-id"); !errors.Is(err, ErrKIDMismatch) {
+	if _, err := DecodeWorkflowPlan(context.Background(), []*agekey.Identity{current}, sealed, "wrong-key-id"); !errors.Is(err, ErrKIDMismatch) {
 		t.Fatalf("wrong key id error = %v, want ErrKIDMismatch", err)
 	}
 	if _, err := SealWorkflowPlan(current.Recipient(), []byte(`{"broken"`)); !errors.Is(err, ErrInvalid) {
@@ -70,7 +69,7 @@ func TestWorkflowPlanSealingKeepsNamespaceAndKIDBinding(t *testing.T) {
 }
 
 func TestDecodeRejectsTamperNamespaceAndMalformedEnvelope(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +79,7 @@ func TestDecodeRejectsTamperNamespaceAndMalformedEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 	sealed[len(sealed)-1] ^= 1
-	if _, _, err := Decode(context.Background(), []*age.X25519Identity{identity}, sealed, kid); !errors.Is(err, ErrInvalid) {
+	if _, _, err := Decode(context.Background(), []*agekey.Identity{identity}, sealed, kid); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("tamper error = %v, want ErrInvalid", err)
 	}
 
@@ -88,7 +87,7 @@ func TestDecodeRejectsTamperNamespaceAndMalformedEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := Decode(context.Background(), []*age.X25519Identity{identity}, wrongNamespace, kid); !errors.Is(err, ErrWrongNamespace) {
+	if _, _, err := Decode(context.Background(), []*agekey.Identity{identity}, wrongNamespace, kid); !errors.Is(err, ErrWrongNamespace) {
 		t.Fatalf("namespace error = %v, want ErrWrongNamespace", err)
 	}
 
@@ -96,7 +95,7 @@ func TestDecodeRejectsTamperNamespaceAndMalformedEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := Decode(context.Background(), []*age.X25519Identity{identity}, bad, kid); !errors.Is(err, ErrInvalid) {
+	if _, _, err := Decode(context.Background(), []*agekey.Identity{identity}, bad, kid); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("malformed input error = %v, want ErrInvalid", err)
 	}
 }
@@ -112,7 +111,7 @@ func TestEnvelopeAndDecodeBounds(t *testing.T) {
 		t.Fatalf("version error = %v", err)
 	}
 
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,13 +121,13 @@ func TestEnvelopeAndDecodeBounds(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := Decode(ctx, []*age.X25519Identity{identity}, sealed, identity.Recipient().String()); !errors.Is(err, context.Canceled) {
+	if _, _, err := Decode(ctx, []*agekey.Identity{identity}, sealed, identity.Recipient().String()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled decode error = %v", err)
 	}
 }
 
 func TestSealDecodeBundleRoundTrip(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +144,7 @@ func TestSealDecodeBundleRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SealRequest: %v", err)
 	}
-	decoded, err := DecodeRequest(context.Background(), []*age.X25519Identity{identity}, sealed, identity.Recipient().String())
+	decoded, err := DecodeRequest(context.Background(), []*agekey.Identity{identity}, sealed, identity.Recipient().String())
 	if err != nil {
 		t.Fatalf("DecodeRequest: %v", err)
 	}
@@ -166,7 +165,7 @@ func TestSealDecodeBundleRoundTrip(t *testing.T) {
 }
 
 func TestSealDecodeProfileBinding(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +174,7 @@ func TestSealDecodeProfileBinding(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		decoded, err := DecodeRequest(context.Background(), []*age.X25519Identity{identity}, sealed, identity.Recipient().String())
+		decoded, err := DecodeRequest(context.Background(), []*agekey.Identity{identity}, sealed, identity.Recipient().String())
 		if err != nil || decoded.Profile != profile.Normalized() {
 			t.Fatalf("profile=%q decoded=%q, %v", profile, decoded.Profile, err)
 		}
@@ -185,7 +184,7 @@ func TestSealDecodeProfileBinding(t *testing.T) {
 	}
 }
 
-func sealRaw(identity *age.X25519Identity, namespace string, envelope Envelope) ([]byte, error) {
+func sealRaw(identity *agekey.Identity, namespace string, envelope Envelope) ([]byte, error) {
 	plaintext, err := json.Marshal(envelope)
 	if err != nil {
 		return nil, err
