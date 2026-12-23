@@ -7,9 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
 	"github.com/onebox-faas/faas/pkg/agekey"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // TestSealOpenRoundTrip exercises the happy path: Seal → Open returns the
@@ -600,9 +599,9 @@ func mustGenHostKey(t *testing.T, name string) *agekey.Identity {
 	return id
 }
 
-// Hybrid envelopes open like classic ones, and one value is never sealed to
-// both kinds (ADR-20261203090749). Slice 1 writes no hybrid envelope: the
-// one opened here is encrypted directly, as a slice 2 writer would seal it.
+// Hybrid keys seal and open like classic ones, and one value is never sealed
+// to both kinds (ADR-20261203090749). The slice 2 limits fit a hybrid
+// envelope, so secretbox seals to a hybrid recipient from here on.
 func TestSealHybridAndRefuseMixedKinds(t *testing.T) {
 	classic, err := agekey.GenerateClassicIdentity()
 	if err != nil {
@@ -612,15 +611,9 @@ func TestSealHybridAndRefuseMixedKinds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Seal(hybrid.Recipient(), Envelope{"K": "v"}); !errors.Is(err, ErrHybridSealing) {
-		t.Fatalf("Seal(hybrid) err = %v, want ErrHybridSealing", err)
-	}
-	if _, err := SealBytes(hybrid.Recipient(), "ns", []byte("x"), 64); !errors.Is(err, ErrHybridSealing) {
-		t.Fatalf("SealBytes(hybrid) err = %v, want ErrHybridSealing", err)
-	}
-	blob, err := encryptPlaintext([]age.Recipient{hybrid.Recipient()}, []byte(`{"K":"v"}`))
+	blob, err := Seal(hybrid.Recipient(), Envelope{"K": "v"})
 	if err != nil {
-		t.Fatalf("encrypt to hybrid: %v", err)
+		t.Fatalf("Seal(hybrid): %v", err)
 	}
 	got, err := OpenMulti([]*agekey.Identity{classic, hybrid}, blob)
 	if err != nil || got["K"] != "v" {
@@ -634,5 +627,54 @@ func TestSealHybridAndRefuseMixedKinds(t *testing.T) {
 	}
 	if _, err := SealBytesTo([]*agekey.Recipient{classic.Recipient(), hybrid.Recipient()}, "ns", []byte("x"), 64); !errors.Is(err, agekey.ErrMixedKinds) {
 		t.Fatalf("SealBytesTo(mixed) err = %v, want ErrMixedKinds", err)
+	}
+}
+
+// Any value that fit a sealed-value cap under a classic key still fits once
+// the cap grows by api.SealedHybridOverheadBytes and the key is hybrid
+// (ADR-20261203090749 §4). Covers single- and two-recipient envelopes.
+func TestHybridOverheadFitsEveryClassicValue(t *testing.T) {
+	classic, err := agekey.GenerateClassicIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := agekey.GenerateClassicIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid, err := agekey.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid2, err := agekey.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, recipients := range [][2][]*agekey.Recipient{
+		{{classic.Recipient()}, {hybrid.Recipient()}},
+		{{classic.Recipient(), other.Recipient()}, {hybrid.Recipient(), hybrid2.Recipient()}},
+	} {
+		for _, oldCap := range []int{4096, 8192, 16384, 65536} {
+			// The largest plaintext whose classic envelope fit oldCap.
+			probe, err := SealBytesTo(recipients[0], "ns", nil, oldCap)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plaintext := bytes.Repeat([]byte("x"), oldCap-len(probe))
+			classicBlob, err := SealBytesTo(recipients[0], "ns", plaintext, oldCap)
+			if err != nil || len(classicBlob) > oldCap {
+				t.Fatalf("cap %d: classic envelope %d bytes, %v", oldCap, len(classicBlob), err)
+			}
+			hybridBlob, err := SealBytesTo(recipients[1], "ns", plaintext, oldCap)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if newCap := oldCap + api.SealedHybridOverheadBytes; len(hybridBlob) > newCap {
+				t.Errorf("cap %d, %d recipients: hybrid envelope %d bytes exceeds %d", oldCap, len(recipients[1]), len(hybridBlob), newCap)
+			}
+		}
+	}
+	if r := hybrid.Recipient().String(); len(r) > api.AgeRecipientMaxBytes {
+		t.Errorf("hybrid recipient %d bytes exceeds api.AgeRecipientMaxBytes", len(r))
 	}
 }
