@@ -223,3 +223,13 @@ func agentRunEnv(home string, requested map[string]string) []string {
 	}
 	return out
 }
+
+// agentContextLower is the overlay's lowerdir: source first, so it wins
+// over a dependency path of the same name.
+func agentContextLower(root string, deps bool) string {
+	lower := path.Join(root, "src")
+	if deps {
+		lower += ":" + path.Join(root, "deps")
+	}
+	return lower
+}

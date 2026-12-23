@@ -297,6 +297,18 @@ sql:
         emit_methods_with_db_argument: true
         emit_empty_slices: true
 
+  # ADR-20261218233807 agent context packages; projection mirrors its migration-owned tables.
+  - engine: "postgresql"
+    queries: "pkg/state/agentcontexts/queries.sql"
+    schema: "pkg/state/agentcontexts/schema.sql"
+    gen:
+      go:
+        package: "sqlc"
+        out: "pkg/state/agentcontexts/sqlc"
+        sql_package: "pgx/v5"
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+
   # ADR-20261027090010 agents, versions and runs; projection mirrors its migration-owned tables.
   - engine: "postgresql"
     queries: "pkg/state/agents/queries.sql"

@@ -162051,6 +162051,9 @@ components:
             repository: { type: string }
             number: { type: integer, format: int64 }
             installation_id: { type: integer, format: int64 }
+        context:
+          type: string
+          description: The agent context whose drives the run's VM gets, as name or name@version.
         state: { type: string, enum: [queued, starting, running, delivering, succeeded, failed, cancelled, timed_out, out_of_memory] }
         ram_mb: { type: integer }
         timeout_sec: { type: integer }

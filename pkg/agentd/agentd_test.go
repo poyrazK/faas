@@ -26,6 +26,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
+	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -47,6 +48,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 			UNIQUE (account_id, id));
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id),
 			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text);
+		CREATE TABLE agent_contexts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, name text NOT NULL, deleted_at timestamptz);
+		CREATE TABLE agent_run_contexts (run_id uuid PRIMARY KEY, account_id uuid NOT NULL, context_id uuid NOT NULL,
+			requested_version integer, version_id uuid, pinned_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL,
 			sealed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (account_id, installation_id));
 		CREATE TABLE app_webhooks (id uuid PRIMARY KEY, account_id uuid NOT NULL, scope text NOT NULL DEFAULT 'app',
@@ -612,6 +616,111 @@ func TestRunWithCheckout(t *testing.T) {
 	}
 	if !agentrunproto.ValidInputKey(fake.start.GetInputKey(), account) || fake.run.Checkout == nil || fake.run.Checkout.Bytes < 1 {
 		t.Fatalf("start %+v checkout %+v", fake.start, fake.run.Checkout)
+	}
+}
+
+// fakeRunContexts pins every run to one version's images, or fails.
+type fakeRunContexts struct {
+	images agentcontexts.RunImages
+	err    error
+	runs   []string
+}
+
+func (f *fakeRunContexts) PinRunContext(_ context.Context, _, runID string) (agentcontexts.RunImages, error) {
+	f.runs = append(f.runs, runID)
+	return f.images, f.err
+}
+
+// queueContextRun admits a run of a new agent named script that names the
+// shop context.
+func queueContextRun(t *testing.T, pool *pgxpool.Pool, s *agentstore.Store, script string) string {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_contexts (account_id, name)
+		SELECT $1, 'shop' WHERE NOT EXISTS (SELECT 1 FROM agent_contexts WHERE name = 'shop')`, account); err != nil {
+		t.Fatal(err)
+	}
+	spec := agentstore.VersionSpec{Harness: agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{script, "{prompt}"}},
+		PromptTemplate: "{{prompt}}", RAMMB: 1024, TimeoutSec: 60}
+	if _, _, err := s.CreateAgent(ctx, account, script, "", spec, 10); err != nil {
+		t.Fatal(err)
+	}
+	prompt := "be brief"
+	run, _, err := s.AdmitRun(ctx, agentstore.Admission{AccountID: account, Agent: script, Trigger: "api", Prompt: &prompt,
+		Context: &agentstore.RunContext{Name: "shop"},
+		Limits:  agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run.ID
+}
+
+// A run that names a context starts with the pinned version's image keys
+// and the guest's context request; it fails at once when this replica does
+// not attach contexts or the context has no ready version, and is queued
+// again when the pin could not be read.
+func TestRunWithContext(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	src := agentrunproto.ContextImageKey(account, agentrunproto.ContextImageSource, strings.Repeat("a", 64))
+	deps := agentrunproto.ContextImageKey(account, agentrunproto.ContextImageDeps, strings.Repeat("b", 64))
+
+	off := queueContextRun(t, pool, store, "ok")
+	if claimed, err := newAgentd(t, store, &fakeSchedd{}).ClaimOnce(ctx); err != nil || !claimed {
+		t.Fatalf("claim %v %v", claimed, err)
+	}
+	if run := runState(t, store, off); run.State != agentstore.StateFailed || run.OutcomeCode != "context_unavailable" {
+		t.Fatalf("run on a replica without contexts %+v", run)
+	}
+
+	unready := queueContextRun(t, pool, store, "ok-unready")
+	none := &fakeRunContexts{err: agentcontexts.ErrRunContextUnavailable}
+	if claimed, err := newAgentd(t, store, &fakeSchedd{}).WithRunContexts(none).ClaimOnce(ctx); err != nil || !claimed {
+		t.Fatalf("claim %v %v", claimed, err)
+	}
+	if run := runState(t, store, unready); run.State != agentstore.StateFailed || run.OutcomeCode != "context_unavailable" || !strings.Contains(run.OutcomeMessage, "shop") {
+		t.Fatalf("run of an unbuilt context %+v", run)
+	}
+
+	fake := &fakeSchedd{}
+	pins := &fakeRunContexts{images: agentcontexts.RunImages{Version: 2, SrcKey: src, DepsKey: deps}}
+	id := queueContextRun(t, pool, store, "ok-context")
+	if claimed, err := newAgentd(t, store, fake).WithRunContexts(pins).ClaimOnce(ctx); err != nil || !claimed {
+		t.Fatalf("claim %v %v", claimed, err)
+	}
+	if run := runState(t, store, id); run.State != agentstore.StateSucceeded || run.Context == nil || run.Context.Name != "shop" {
+		t.Fatalf("run %+v", run)
+	}
+	if len(pins.runs) != 1 || pins.runs[0] != id || fake.start.GetContextSrcKey() != src || fake.start.GetContextDepsKey() != deps ||
+		fake.start.GetInputKey() != "" || fake.run.Context == nil || !fake.run.Context.Deps || fake.run.Checkout != nil {
+		t.Fatalf("pins %v start %+v context %+v", pins.runs, fake.start, fake.run.Context)
+	}
+
+	if fake.start.GetContextPkgKey() != "" || fake.run.Context.Packages {
+		t.Fatalf("a version without packages sent %q %+v", fake.start.GetContextPkgKey(), fake.run.Context)
+	}
+
+	// A version with a package image and no deps sends the package key
+	// (ADR-20261218233807 §2) and no deps key.
+	fake = &fakeSchedd{}
+	queueContextRun(t, pool, store, "ok-src-only")
+	pkg := agentrunproto.ContextImageKey(account, agentrunproto.ContextImagePackages, strings.Repeat("c", 64))
+	srcOnly := &fakeRunContexts{images: agentcontexts.RunImages{Version: 1, SrcKey: src, PkgKey: pkg}}
+	if claimed, err := newAgentd(t, store, fake).WithRunContexts(srcOnly).ClaimOnce(ctx); err != nil || !claimed {
+		t.Fatalf("claim %v %v", claimed, err)
+	}
+	if fake.start.GetContextDepsKey() != "" || fake.start.GetContextPkgKey() != pkg || fake.run.Context == nil || fake.run.Context.Deps || !fake.run.Context.Packages {
+		t.Fatalf("source-and-packages start %+v context %+v", fake.start, fake.run.Context)
+	}
+
+	// A failed read is transient: the run goes back to the queue.
+	again := queueContextRun(t, pool, store, "ok-requeue")
+	down := &fakeRunContexts{err: errors.New("database is down")}
+	if claimed, err := newAgentd(t, store, &fakeSchedd{}).WithRunContexts(down).ClaimOnce(ctx); err != nil || !claimed {
+		t.Fatalf("claim %v %v", claimed, err)
+	}
+	if run := runState(t, store, again); run.State != agentstore.StateQueued {
+		t.Fatalf("run after a failed pin read %+v", run)
 	}
 }
 
