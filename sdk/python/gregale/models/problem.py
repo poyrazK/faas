@@ -140,7 +140,12 @@ class Problem:
     """
     upgrade_url: str | Unset = UNSET
     """On a `consumer_plan_limit_exceeded` 429, the API's hosted page
-    where the consumer moves to another plan.
+    where the consumer moves to another plan. On a platform tenant's
+    request budget or missing feature refusal, the tenant's plan page.
+    """
+    feature: str | Unset = UNSET
+    """On a `tenant_feature_not_included` 403, the key of the plan
+    feature the platform tenant lacks.
     """
     billing_portal_url: str | Unset = UNSET
     paddle_checkout_url: str | Unset = UNSET
@@ -388,6 +393,8 @@ class Problem:
 
         upgrade_url = self.upgrade_url
 
+        feature = self.feature
+
         billing_portal_url = self.billing_portal_url
 
         paddle_checkout_url = self.paddle_checkout_url
@@ -531,6 +538,8 @@ class Problem:
             field_dict["checkout_url"] = checkout_url
         if upgrade_url is not UNSET:
             field_dict["upgrade_url"] = upgrade_url
+        if feature is not UNSET:
+            field_dict["feature"] = feature
         if billing_portal_url is not UNSET:
             field_dict["billing_portal_url"] = billing_portal_url
         if paddle_checkout_url is not UNSET:
@@ -787,6 +796,8 @@ class Problem:
 
         upgrade_url = d.pop("upgrade_url", UNSET)
 
+        feature = d.pop("feature", UNSET)
+
         billing_portal_url = d.pop("billing_portal_url", UNSET)
 
         paddle_checkout_url = d.pop("paddle_checkout_url", UNSET)
@@ -890,6 +901,7 @@ class Problem:
             retry_after_seconds=retry_after_seconds,
             checkout_url=checkout_url,
             upgrade_url=upgrade_url,
+            feature=feature,
             billing_portal_url=billing_portal_url,
             paddle_checkout_url=paddle_checkout_url,
             tx_id=tx_id,

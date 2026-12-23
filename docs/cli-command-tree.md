@@ -640,6 +640,16 @@ touch them. The tables below map each earlier name.
 | `gregale platform-tenants credentials-list` | `gregale api tenant credentials list` |
 | `gregale platform-tenants credit-grant` | `gregale api tenant credit grant` |
 | `gregale platform-tenants credit-void` | `gregale api tenant credit void` |
+| `gregale platform-tenants feature-create` | `gregale api tenant feature create` |
+| `gregale platform-tenants feature-delete` | `gregale api tenant feature delete` |
+| `gregale platform-tenants feature-grant` | `gregale api tenant feature grant` |
+| `gregale platform-tenants feature-rename` | `gregale api tenant feature rename` |
+| `gregale platform-tenants feature-revoke` | `gregale api tenant feature revoke` |
+| `gregale platform-tenants feature-route-create` | `gregale api tenant route create` |
+| `gregale platform-tenants feature-route-delete` | `gregale api tenant route delete` |
+| `gregale platform-tenants feature-routes` | `gregale api tenant route list` |
+| `gregale platform-tenants feature-show` | `gregale api tenant feature get` |
+| `gregale platform-tenants features` | `gregale api tenant feature list` |
 | `gregale platform-tenants link-consumer` | `gregale api tenant consumer link` |
 | `gregale platform-tenants link-surface` | `gregale api tenant surface link` |
 | `gregale platform-tenants overdue-holds` | `gregale api tenant overdue-hold list` |

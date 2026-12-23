@@ -4790,8 +4790,10 @@
       "routes": [
         "/v1/account/platform-tenant-billing-policy",
         "/v1/account/platform-tenant-overdue-holds",
+        "/v1/account/platform-tenant-features",
         "/v1/account/platform-tenant-plans",
         "/v1/account/platform-tenants",
+        "/v1/apps/{}/tenant-feature-routes",
         "/v1/platform-tenant-self",
         "=/v1/account/platform-tenants/apply",
         "=/v1/platform-tenant-upgrade",

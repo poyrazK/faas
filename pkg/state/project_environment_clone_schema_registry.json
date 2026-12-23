@@ -17751,6 +17751,57 @@
     "kind": "operational"
   },
   {
+    "table": "platform_tenant_feature_grants",
+    "columns": [
+      "account_id",
+      "created_at",
+      "expires_at",
+      "feature_key",
+      "granted_by",
+      "tenant_id"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "platform_tenant_feature_routes",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "feature_key",
+      "id",
+      "method",
+      "path"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "platform_tenant_features",
+    "columns": [
+      "account_id",
+      "created_at",
+      "key",
+      "name",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
     "table": "platform_tenant_health",
     "columns": [
       "account_id",
@@ -17884,6 +17935,7 @@
       "base_fee_millicents_per_month",
       "created_at",
       "currency",
+      "features",
       "id",
       "included_units_per_month",
       "max_requests_per_day",

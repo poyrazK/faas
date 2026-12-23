@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 
@@ -109,22 +110,25 @@ func (s *Service) tenantCurrency(ctx context.Context, accountID, tenantID string
 	return latest.Currency, nil
 }
 
-// upgradeAvailable reports whether the tenant may move to a bigger plan.
-func (v selfServe) upgradeAvailable() bool {
-	if !v.canChange || len(v.offered) == 0 {
-		return false
-	}
-	if v.current == nil {
-		return true
-	}
-	return *v.offered[len(v.offered)-1].SelfServeRank > *v.current.SelfServeRank
+// upgradeAvailable reports whether the tenant may move to a bigger plan
+// that includes features.
+func (v selfServe) upgradeAvailable(features []string) bool {
+	return v.canChange && slices.ContainsFunc(v.offered, func(p state.PlatformTenantPlan) bool {
+		return (v.current == nil || *p.SelfServeRank > *v.current.SelfServeRank) && planIncludes(p, features)
+	})
+}
+
+// planIncludes reports whether a plan includes every feature; one without a
+// list includes all.
+func planIncludes(p state.PlatformTenantPlan, features []string) bool {
+	return p.Features == nil || !slices.ContainsFunc(features, func(key string) bool { return !slices.Contains(p.Features, key) })
 }
 
 // UpgradeAvailable reports whether a refusal of the tenant should carry an
 // upgrade link (ADR-20261219084814 §5): API monetization is released for
 // the account, which may sell to tenants, and the tenant can move to a
-// bigger plan. An unknown account or tenant is false.
-func (s *Service) UpgradeAvailable(ctx context.Context, accountID, tenantID string) (bool, error) {
+// bigger plan that includes features. An unknown account or tenant is false.
+func (s *Service) UpgradeAvailable(ctx context.Context, accountID, tenantID string, features []string) (bool, error) {
 	if !s.Host.Released(accountID) {
 		return false, nil
 	}
@@ -146,7 +150,7 @@ func (s *Service) UpgradeAvailable(ctx context.Context, accountID, tenantID stri
 	if err != nil {
 		return false, err
 	}
-	return view.upgradeAvailable(), nil
+	return view.upgradeAvailable(features), nil
 }
 
 func (s *Service) tenant(ctx context.Context, accountID, tenantID string) (state.PlatformTenant, error) {

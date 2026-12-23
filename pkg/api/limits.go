@@ -2480,6 +2480,32 @@ const (
 // (ADR-1307).
 const PlatformTenantPlansMax = 100
 
+// Tenant plan features (ADR-20261221215854).
+const (
+	// PlatformTenantFeaturesMax bounds an account's feature catalog, and so
+	// a plan's features list and a customer's grants.
+	PlatformTenantFeaturesMax = 50
+	// PlatformTenantFeatureRoutesPerAppMax bounds the feature routes of one
+	// app, which the gateway matches on each customer request.
+	PlatformTenantFeatureRoutesPerAppMax = 100
+	// PlatformTenantFeatureCacheTTL is how long a gateway uses an app's
+	// feature routes and a customer's features before reading them again.
+	PlatformTenantFeatureCacheTTL = 30 * time.Second
+	// PlatformTenantFeatureRecheckAge is the oldest answer a gateway
+	// refuses on, so an upgrade works within seconds.
+	PlatformTenantFeatureRecheckAge = 5 * time.Second
+	// PlatformTenantFeatureStaleMax is how long the last answer is used
+	// while features cannot be read.
+	PlatformTenantFeatureStaleMax = 10 * time.Minute
+	// PlatformTenantFeatureReadTimeout bounds one read, and
+	// PlatformTenantFeatureRetryAfter is the wait after a failed one.
+	PlatformTenantFeatureReadTimeout = time.Second
+	PlatformTenantFeatureRetryAfter  = 5 * time.Second
+	// PlatformTenantFeatureFirstRetryAfter is that wait when there is no
+	// earlier answer to use, so one slow read refuses for a moment only.
+	PlatformTenantFeatureFirstRetryAfter = 250 * time.Millisecond
+)
+
 // Self-serve tenant plan changes (ADR-20261219084814).
 const (
 	// PlatformTenantSelfServePlanRankMax bounds a plan's self_serve_rank:

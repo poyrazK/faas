@@ -177,8 +177,12 @@ type Problem struct {
 	// with older SDKs that only know the Paddle-specific field.
 	CheckoutURL string `json:"checkout_url,omitempty"`
 	// UpgradeURL opens the API's hosted upgrade page for the consumer that
-	// reached its plan's limit (ADR-20261124094745).
+	// reached its plan's limit (ADR-20261124094745), or the customer's plan
+	// page on a tenant refusal a bigger plan lifts.
 	UpgradeURL string `json:"upgrade_url,omitempty"`
+	// Feature is the plan feature the customer lacks, on
+	// tenant_feature_not_included (ADR-20261221215854).
+	Feature string `json:"feature,omitempty"`
 	// SetupURL opens the hosted credentials page and Credential names the
 	// missing field, on consumer_credential_required (ADR-20261206150000).
 	SetupURL   string `json:"setup_url,omitempty"`
