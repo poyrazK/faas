@@ -477,6 +477,15 @@ number out of Stripe's field, and the page still prints. It needs egress to
 `js.stripe.com` and skips where request rules or recordings are not offered.
 The guest change ships with the agent-base image, so an older image fails it.
 
+`TestSandboxBrowserTypeSecret` (full tier, ADR-20261202083459 amendment 2)
+creates a browser session with a typed credential for `example.com` and has
+`type_secret` type it into a login page there. The page's title proves the
+value arrived; the create answer, snapshots, network read and Playwright MCP
+snapshot never carry it, though the page prints it and sends it in a URL. The
+same credential is refused on `example.org` and in a checkbox. Both pages are
+request rule mocks. It skips where typed credentials on browser sessions or
+request rules are off.
+
 `TestSandboxBrowserRecording` (full tier) starts a browser session with
 `record: true` (ADR-20261201081510), loads a few pages it serves on the
 guest's loopback, closes the session and waits for the recording to finish:

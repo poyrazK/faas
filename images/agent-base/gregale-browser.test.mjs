@@ -2584,3 +2584,160 @@ test('start answers act the session payment frames setting', async () => {
   }
   assert.equal(await sessionPaymentFrames(join(dir, 'none.sock')), false, 'no answer is no');
 });
+
+// ADR-20261202083459 amendment 2.
+test('act takes type_secret with a name and sites, never a value', () => {
+  const ok = ['type_secret', '--ref', '3', '--name', 'acme', '--site', 'login.acme.com', '--site', '*.acme.com', '--submit'];
+  const args = actArgs(ok);
+  assert.deepEqual([args.name, args.sites, args.submit, args.value], ['acme', ['login.acme.com', '*.acme.com'], true, undefined]);
+  assert.equal(actArgs([...ok, '--code']).code, true);
+  for (const bad of [[...ok, '--', 'hunter22'], ['type_secret', '--ref', '3', '--name', 'acme'], ['type_secret', '--ref', '3', '--site', 'a.com'],
+    ['type_secret', '--name', 'acme', '--site', 'a.com'], ['type_secret', '--ref', '3', '--name', '-x', '--site', 'a.com'],
+    ['type_secret', '--ref', '3', '--name', 'acme', '--site', 'https://a.com'], ['type', '--ref', '3', '--name', 'acme', '--', 'x']]) {
+    assert.throws(() => actArgs(bad), /gregale-browser act/, bad.join(' '));
+  }
+});
+
+test('typed secrets are taken out in every form they show up in', () => {
+  let now = 0;
+  const s = capture.secretStore({ now: () => now });
+  const v = 'p&ss "w/rd"+1 <é'.replace('é', '>');
+  assert.deepEqual(s.scrub({ a: v }), { a: v }, 'nothing typed yet');
+  s.add(v);
+  const forms = [v, encodeURIComponent(v), encodeURIComponent(v).toLowerCase().replace(/%2f/g, '%2f'), new URLSearchParams({ v }).toString().slice(2),
+    JSON.stringify(v).slice(1, -1), Buffer.from(v).toString('base64'), 'p&amp;ss &quot;w/rd&quot;+1 &lt;&gt;'];
+  for (const f of forms) {
+    assert.equal(s.scrub(`x ${f} y`), 'x [redacted] y', f);
+  }
+  assert.deepEqual(s.scrub({ n: 1, b: [null, { [v]: `u=${encodeURIComponent(v)}&z` }] }), { n: 1, b: [null, { '[redacted]': 'u=[redacted]&z' }] });
+  assert.equal(s.scrub(`cut ${v.slice(0, 9)}`), 'cut [redacted]', 'a text cut inside the secret');
+  s.add('123456', true);
+  assert.equal(s.scrub('code 123456'), 'code [redacted]');
+  now = 6 * 60_000;
+  assert.equal(s.scrub(`code 123456 ${v}`), 'code 123456 [redacted]', 'a code expires, a password does not');
+  s.add('abc');
+  assert.equal(s.scrub('abcdef'), 'abcdef', 'too short to look for');
+  assert.throws(() => s.add('línea'), /printable ASCII/);
+});
+
+test('act answers nothing unchecked once a secret was typed, and captures leave it out', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-sec-'));
+  const socket = join(dir, 's');
+  const marker = join(dir, 'm');
+  const secrets = capture.secretStore();
+  const store = capture.captureStore({ bodies: true, scrub: secrets.scrub });
+  const server = capture.captureServer(store, socket, () => {}, null, null, undefined, null, secrets);
+  t.after(() => { server.close(); rmSync(dir, { recursive: true, force: true }); });
+  await new Promise((r) => server.once('listening', r));
+  const page = { text: 'hello hunter22!' };
+  assert.equal(await capture.withoutSecrets(page, { marker, socket: join(dir, 'none') }), page, 'nothing typed: not asked');
+  assert.deepEqual(await capture.captureWrite('/secret', { value: 'hunter22!' }, socket), { kept: true });
+  writeFileSync(marker, '');
+  assert.deepEqual(await capture.withoutSecrets(page, { marker, socket }), { text: 'hello [redacted]' });
+  await assert.rejects(capture.withoutSecrets(page, { marker, socket: join(dir, 'none') }), /could not be checked/);
+  store.request('k', 'T', { timestamp: 1, wallTime: 1, type: 'Document', request: { method: 'POST', url: 'https://a.test/?p=hunter22%21&q=1',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, postData: 'u=me&p=hunter22%21' } });
+  store.console('T', { time: 1, level: 'info', source: 'console', text: 'pw hunter22!', url: '', line: 0 });
+  for (const path of ['/network', '/console', '/har', '/body?entry=1']) {
+    const out = JSON.stringify(await capture.captureRead(path, socket).catch((e) => e.message));
+    assert.ok(!out.includes('hunter22'), `${path}: ${out}`);
+  }
+});
+
+test('type_secret types only into a field on the credential\'s own https pages, drawn as dots', { skip: !CHROME && 'no Chromium here', timeout: 90_000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-tsec-'));
+  const form = `<style>body{margin:0}input,button{display:block;font:30px monospace;width:400px}</style><input type=password id=p aria-label=pass>
+    <input id=u aria-label=user><input id=m maxlength=1 aria-label=digit><button id=b aria-label=go>go</button><textarea aria-label=note></textarea>
+    <script>for (const n of ['URL', 'String']) window['real' + n] = window[n];
+    window.origin = 'https://login.acme.test'; window.URL = function () { return { protocol: 'https:', hostname: 'login.acme.test' }; };</script>`;
+  const pages = {
+    'https://login.acme.test/': form,
+    'https://evil.test/': form,
+    'http://login.acme.test/': form,
+    'https://evil.test/frame': `${form}<iframe src="https://login.acme.test/" style="width:500px;height:400px"></iframe>`,
+    'https://www.acme.test/frame': `<iframe src="https://login.acme.test/" style="width:500px;height:400px"></iframe>`,
+    'https://login.acme.test/srcdoc': `<iframe srcdoc='<input type=password aria-label=pass>' style="width:500px;height:400px"></iframe>`,
+    'https://login.acme.test/sandboxed': `<iframe sandbox srcdoc='<input type=password aria-label=pass>' style="width:500px;height:400px"></iframe>`,
+  };
+  const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--remote-debugging-port=0', '--window-size=800,600',
+    '--site-per-process', `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: 'ignore' });
+  const exited = new Promise((r) => chrome.once('exit', r));
+  const secrets = capture.secretStore();
+  const server = capture.captureServer(capture.captureStore(), undefined, undefined, null, null, undefined, null, secrets);
+  t.after(async () => {
+    server.close();
+    rmSync(join(process.env.GREGALE_BROWSER_STATE, 'secrets-typed'), { force: true });
+    chrome.kill('SIGKILL');
+    await exited;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  const portFile = join(dir, 'profile', 'DevToolsActivePort');
+  while (!existsSync(portFile) || !readFileSync(portFile, 'utf8').includes('\n')) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const port = Number(readFileSync(portFile, 'utf8').split('\n')[0]);
+  const open = async (url) => {
+    const ws = new WebSocket(url);
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    t.after(() => ws.close());
+    return capture.cdpSession(ws);
+  };
+  // The browser's own session answers every page, https ones too.
+  const browser = await open((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).webSocketDebuggerUrl);
+  browser.on('Fetch.requestPaused', (p) => browser.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200,
+    responseHeaders: [{ name: 'content-type', value: 'text/html' }], body: Buffer.from(`<!doctype html><title>t</title>${pages[p.request.url.split('?')[0]] || ''}`).toString('base64') }).catch(() => {}));
+  await browser.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+  const act = (...argv) => capture.actOn(port, actArgs(argv));
+  const value = 'Hunter-22!secret';
+  // tries types value into the element named name on the page at url.
+  let visits = 0;
+  const tries = async (url, name, sites = ['login.acme.test'], v = value) => {
+    const at = `${url}?${++visits}`;
+    let page = await act('navigate', '--', at);
+    for (let i = 0; i < 40 && !(page.url === at && page.elements.some((e) => e.name === name)); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      page = await act('snapshot');
+    }
+    const el = page.elements.findLast((e) => e.name === name);
+    assert.ok(el, `${name} on ${url}: ${page.url} ${JSON.stringify(page.elements)}`);
+    const args = actArgs(['type_secret', '--ref', String(el.ref), '--name', 'acme', ...sites.flatMap((s) => ['--site', s])]);
+    return capture.actOn(port, { ...args, value: v }).catch((e) => { throw new Error(`${at} ${name}: ${e.message}`); });
+  };
+  const top = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page');
+  const cdp = await open(top.webSocketDebuggerUrl);
+  const ev = async (expression) => (await cdp.send('Runtime.evaluate', { expression, returnByValue: true })).result.value;
+
+  let out = await tries('https://login.acme.test/', 'pass');
+  assert.deepEqual(out.typed_secret, { name: 'acme', site: 'login.acme.test', field: 'password' });
+  assert.equal(await ev('p.value'), value);
+  // A page that shows its password field's text still draws dots, and the
+  // snapshot leaves the value out.
+  await ev("p.type = 'text'");
+  assert.equal(await ev('getComputedStyle(p).webkitTextSecurity'), 'disc');
+  assert.equal((await act('snapshot')).elements.find((e) => e.name === 'pass').value, '[redacted]');
+
+  out = await tries('https://login.acme.test/', 'user', ['*.acme.test']);
+  assert.equal(out.typed_secret.field, 'text');
+  assert.equal(await ev('getComputedStyle(u).webkitTextSecurity'), 'disc');
+  assert.ok(!JSON.stringify(out).includes(value));
+  // Typing over it gives the field back.
+  const user = out.elements.find((e) => e.name === 'user');
+  out = await act('type', '--ref', String(user.ref), '--', 'plain');
+  assert.equal(out.elements.find((e) => e.name === 'user').value, 'plain');
+  assert.equal(await ev('getComputedStyle(u).webkitTextSecurity'), 'none');
+
+  // Frames: every page up to the tab must be one of the sites.
+  assert.equal((await tries('https://www.acme.test/frame', 'pass', ['*.acme.test'])).typed_secret.site, 'login.acme.test');
+  assert.equal((await tries('https://login.acme.test/srcdoc', 'pass')).typed_secret.site, 'login.acme.test');
+  await assert.rejects(tries('https://www.acme.test/frame', 'pass'), /page on www\.acme\.test is not one of the credential's sites/);
+  await assert.rejects(tries('https://evil.test/frame', 'pass'), /page on evil\.test is not one/);
+  await assert.rejects(tries('https://login.acme.test/sandboxed', 'pass'), /no address/);
+  // The page lies about where it is (the form's script), and is refused.
+  await assert.rejects(tries('https://evil.test/', 'pass'), /page on evil\.test is not one/);
+  assert.equal(await ev('p.value'), '', 'nothing typed on a refused page');
+  await assert.rejects(tries('http://login.acme.test/', 'pass'), /is not https/);
+  await assert.rejects(tries('https://login.acme.test/', 'go'), /not a text or password field/);
+  await assert.rejects(tries('https://login.acme.test/', 'note'), /not a text or password field/);
+  await assert.rejects(tries('https://login.acme.test/', 'digit'), /takes only 1 characters/);
+  assert.deepEqual(secrets.scrub(value), '[redacted]');
+});

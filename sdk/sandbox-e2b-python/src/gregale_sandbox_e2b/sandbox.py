@@ -1006,7 +1006,8 @@ class Sandbox:
         and page action fields (ADR-20261211201414): selector (a CSS selector
         in place of ref), button and click_count (click), to_ref or
         to_selector (drag) and checked (check), and request_help's reason,
-        which asks you to help in the live view. For example
+        which asks you to help in the live view, and type_secret's name, the
+        typed credential to type into ref or selector. For example
         browser_act("click", selector="#row", click_count=2),
         browser_act("drag", ref=3, to_selector="#done"),
         browser_act("check", selector="#terms", checked=True) or

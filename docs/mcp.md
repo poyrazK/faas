@@ -1748,6 +1748,7 @@ higher) with the same tools. Create one with `gregale_create_sandbox`,
 | `gregale_sandbox_browser_tabs` | `browser_tabs` |
 | `gregale_sandbox_browser_file_upload` | `browser_file_upload` (files under `/workspace`) |
 | `gregale_sandbox_browser_request_help` | none: asks a person to help in the live view |
+| `gregale_sandbox_browser_type_secret` | none: types a credential by name (`use: "type"`, as for a desktop above) into the field a CSS selector names; no one sees the value |
 
 Snapshot refs such as `e12` stay valid from one call to the next. Each call
 is a browser action: it counts against the session's actions, is recorded on

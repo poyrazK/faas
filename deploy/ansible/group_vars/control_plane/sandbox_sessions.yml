@@ -67,6 +67,11 @@ faas_sandbox_browser_request_rules: true
 # vmmd, agentd and meterd run a release that carries it (an older meterd
 # would send the request as a CAPTCHA), and the live view is on.
 faas_sandbox_browser_help: false
+# Amendment 2: type_secret, a browser agent typing a session credential it
+# knows only by name. Off until agentd, vmmd and the agent-base image on every
+# node run a release that carries it; renders on only with
+# faas_sandbox_credentials.
+faas_sandbox_browser_type_secret: false
 # ADR-20261208174206: brokered credentials (inline values) on sessions. The
 # guest holds placeholders; agentproxyd on the node swaps in the value only on
 # TLS requests to the credential's hosts. apid seals to the fleet recipient
