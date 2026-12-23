@@ -146,6 +146,8 @@ type SandboxDesktopStep struct {
 	Target        string   `json:"target,omitempty"`
 	Ref           int      `json:"ref,omitempty"`
 	ElementAction string   `json:"element_action,omitempty"`
+	// WaitMS is how long an api.SandboxDesktopStepWait step pauses.
+	WaitMS int `json:"wait_ms,omitempty"`
 }
 
 // Args is the step's fields as a desktop action's.

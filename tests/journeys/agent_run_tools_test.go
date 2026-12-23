@@ -65,6 +65,7 @@ type agentToolsJourney struct {
 	created bool
 	page    string // the probe page the runs browse
 	off     bool   // gregale_browse is switched off on this target
+	tenant  string // the platform tenant runs are for, if any
 }
 
 // agentToolsResult is what the script wrote.
@@ -164,7 +165,7 @@ func (j *agentToolsJourney) start(t *testing.T, policy map[string]any, untrusted
 	j.created = true
 	version := int(num(jsonBody(t, r), versionField))
 	r = j.tg.apiCall(http.MethodPost, "/v1/agents/"+j.name+"/runs",
-		map[string]any{"version": version, "inputs": map[string]any{"calls": calls}, "input_untrusted": untrusted}, j.key)
+		map[string]any{"version": version, "inputs": map[string]any{"calls": calls}, "input_untrusted": untrusted, "tenant": j.tenant}, j.key)
 	if r.err != nil || r.status != http.StatusAccepted {
 		t.Fatalf("start a run of version %d: %s", version, r)
 	}
@@ -240,6 +241,12 @@ func (j *agentToolsJourney) approvals(t *testing.T, run string) []any {
 // the page it asked for.
 func (j *agentToolsJourney) pending(t *testing.T, run string, nth int, reason, page string) string {
 	t.Helper()
+	return j.pendingCall(t, run, nth, browseTool, reason, page)
+}
+
+// pendingCall is pending for any tool; detail is part of its arguments.
+func (j *agentToolsJourney) pendingCall(t *testing.T, run string, nth int, tool, reason, detail string) string {
+	t.Helper()
 	var items []any
 	eventually(t, "a call waiting for approval", agentToolsRunWait, 2*time.Second, func() (bool, string) {
 		if items = j.approvals(t, run); len(items) >= nth {
@@ -252,9 +259,9 @@ func (j *agentToolsJourney) pending(t *testing.T, run string, nth int, reason, p
 		return false, compact(state)
 	})
 	got := items[len(items)-1]
-	if len(items) != nth || str(got, "state") != "pending" || str(got, "tool") != browseTool || str(got, "reason") != reason ||
-		!strings.Contains(str(got, "arguments_summary"), page) {
-		t.Fatalf("approvals = %s, want number %d pending for %s of %s with reason %s", compact(items), nth, browseTool, page, reason)
+	if len(items) != nth || str(got, "state") != "pending" || str(got, "tool") != tool || str(got, "reason") != reason ||
+		!strings.Contains(str(got, "arguments_summary"), detail) {
+		t.Fatalf("approvals = %s, want number %d pending for %s of %s with reason %s", compact(items), nth, tool, detail, reason)
 	}
 	return str(got, "id")
 }

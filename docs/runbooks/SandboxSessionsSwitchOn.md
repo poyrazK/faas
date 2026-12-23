@@ -384,6 +384,18 @@ converge that:
 Off: `faas_sandbox_desktop_run_steps: false`; runs go back to one action per
 block at the next converge.
 
+#### Waits inside a group
+
+`faas_sandbox_desktop_run_wait_steps: true` (ADR-20261215080439 amendment 5)
+renders `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS=1` while grouping is on. A
+`wait` between two actions is then a step of their `desktop_steps` action.
+Before the switch, every agent-run node's vmmd must run a release that has the
+step: an older vmmd refuses the action, so the turn's first block fails with
+"step N is not one of the step kinds". Converge while no run is mid-turn, with
+the query above; the same holds for turning it off. Check that a run whose
+model waits between a click and typing shows one `desktop_steps` action whose
+steps include `desktop_wait`.
+
 ## 8. Brokered credentials
 
 `faas_sandbox_credentials` in `group_vars/control_plane/sandbox_sessions.yml`
