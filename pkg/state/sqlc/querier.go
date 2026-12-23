@@ -4496,6 +4496,9 @@ type Querier interface {
 	IssueDeploymentScope(ctx context.Context, db DBTX, arg IssueDeploymentScopeParams) (IssueDeploymentScopeRow, error)
 	IssueEmailVerificationToken(ctx context.Context, db DBTX, arg IssueEmailVerificationTokenParams) error
 	IssueEnrichAttribution(ctx context.Context, db DBTX, arg IssueEnrichAttributionParams) (int64, error)
+	// ADR-20261223090000: an explanation quotes occurrences, so it leaves with
+	// them. Clearing issue_id erases the run's evidence and answer.
+	IssueEraseExpiredExplanations(ctx context.Context, db DBTX, arg IssueEraseExpiredExplanationsParams) (int64, error)
 	// At the retained-events cap the oldest evidence makes room for new events,
 	// so a noisy issue can never stop the app from recording new failures.
 	IssueEvictOldestEvents(ctx context.Context, db DBTX, arg IssueEvictOldestEventsParams) (int64, error)
@@ -5635,6 +5638,13 @@ type Querier interface {
 	// Trials ending in (now, until], and whether a plan was assigned since the
 	// trial started.
 	ListPlatformTenantTrialsEnding(ctx context.Context, db DBTX, arg ListPlatformTenantTrialsEndingParams) ([]ListPlatformTenantTrialsEndingRow, error)
+	// Refusals from since that still say a tenant wants more than it has
+	// (ADR-20261223120000 §3): those after its current plan started, except of a
+	// feature it has now. AI limits come from outboundd's once-a-day marks. A
+	// suspended tenant has none. tenant_id limits the read to one tenant.
+	ListPlatformTenantUpgradeRefusals(ctx context.Context, db DBTX, arg ListPlatformTenantUpgradeRefusalsParams) ([]ListPlatformTenantUpgradeRefusalsRow, error)
+	// When each of the account's tenants last had customer.upgrade_signal.
+	ListPlatformTenantUpgradeSignals(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListPlatformTenantUpgradeSignalsRow, error)
 	// ADR-1445: post-release watch.
 	// Completed live releases that kept automatic rollback, finished within the
 	// watch window (plus telemetry grace), are the newest deployment in their
@@ -5718,7 +5728,8 @@ type Querier interface {
 	// a compute node can drop cached captures nothing references. use is 'live'
 	// for a non-stale snapshot (evicted last), 'stale' for a stale one (evicted
 	// first) and 'other' for branch captures, crash captures and in-flight live
-	// migrations, which reference captures outside the snapshots table.
+	// migrations, which reference captures outside the snapshots table. A warm
+	// sandbox snapshot is only in its node's cache, so it is 'live' until retired.
 	ListReferencedSnapshotCaptureKeys(ctx context.Context, db DBTX) ([]ListReferencedSnapshotCaptureKeysRow, error)
 	// Approval policies whose only remaining approvals-capable channel is this
 	// one: deleting it would leave releases waiting for approval unannounced
@@ -11379,6 +11390,8 @@ type Querier interface {
 	UpsertPlatformTenantHealth(ctx context.Context, db DBTX, arg UpsertPlatformTenantHealthParams) error
 	// The tenant's point for one UTC day: the day's latest score.
 	UpsertPlatformTenantHealthDay(ctx context.Context, db DBTX, arg UpsertPlatformTenantHealthDayParams) error
+	// Marks the tenant's signal published; no row when the tenant is gone.
+	UpsertPlatformTenantUpgradeSignal(ctx context.Context, db DBTX, arg UpsertPlatformTenantUpgradeSignalParams) (int64, error)
 	// ADR-20261019120004 amendment 2: the Compose datastore services a project's
 	// last non-atomic deploy declared.
 	UpsertProjectComposeDatastores(ctx context.Context, db DBTX, arg UpsertProjectComposeDatastoresParams) (int64, error)

@@ -26504,6 +26504,18 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_issues",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "deployment_id",
+      "issue_id",
+      "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_callbacks",
     "columns": [
       "account_id",
@@ -29688,6 +29700,7 @@
       "changed_at",
       "cpu_millicores",
       "cpu_platform",
+      "docker",
       "drive_id",
       "drive_key",
       "fc_version",

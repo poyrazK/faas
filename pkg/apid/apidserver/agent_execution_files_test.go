@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/executionpayload"
@@ -144,7 +144,7 @@ func TestAgentExecutionFileGrantAdmissionAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := executionpayload.DecodeRequest(ctx, []*age.X25519Identity{identity}, claim.SealedPayload, claim.PayloadKID)
+	payload, err := executionpayload.DecodeRequest(ctx, []*agekey.Identity{identity}, claim.SealedPayload, claim.PayloadKID)
 	if err != nil || len(payload.StoredInputs) != 1 || payload.StoredInputs[0].Path != request.Path || payload.StoredInputs[0].SHA256 != digest ||
 		bytes.Contains(payload.Input, []byte(grant.GrantToken)) {
 		t.Fatal("sealed Run did not retain the pinned input descriptor", err)

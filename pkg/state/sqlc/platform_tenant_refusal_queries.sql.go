@@ -152,3 +152,143 @@ func (q *Queries) ListAccountPlatformTenantRefusals(ctx context.Context, db DBTX
 	}
 	return items, nil
 }
+
+const listPlatformTenantUpgradeRefusals = `-- name: ListPlatformTenantUpgradeRefusals :many
+WITH current AS (
+    SELECT DISTINCT ON (a.tenant_id) a.tenant_id, a.effective_from, p.features
+    FROM platform_tenant_plan_assignments a
+    JOIN platform_tenant_plans p ON p.id = a.plan_id
+    WHERE a.account_id = $1::uuid AND a.effective_from <= $3::timestamptz
+    ORDER BY a.tenant_id, a.effective_from DESC, a.created_at DESC
+), refused AS (
+    SELECT d.tenant_id, d.day, d.kind, d.feature, d.refusals, d.last_refused_at
+    FROM platform_tenant_refusal_days d
+    WHERE d.account_id = $1::uuid AND d.day >= $4::date
+    UNION ALL
+    SELECT e.platform_tenant_id, e.usage_date, 'ai_' || e.limit_kind, '', count(*)::bigint, max(e.created_at)
+    FROM outbound_ai_customer_limit_events e
+    JOIN outbound_integrations i ON i.id = e.integration_id
+    WHERE i.account_id = $1::uuid AND e.event = 'reached' AND e.usage_date >= $4::date
+    GROUP BY e.platform_tenant_id, e.usage_date, e.limit_kind
+)
+SELECT r.tenant_id::text AS tenant_id, r.day::date AS day, r.kind::text AS kind, r.feature::text AS feature,
+       r.refusals::bigint AS refusals, r.last_refused_at::timestamptz AS last_refused_at
+FROM refused r
+JOIN platform_tenants t ON t.id = r.tenant_id AND t.account_id = $1::uuid AND t.status <> 'suspended'
+LEFT JOIN current c ON c.tenant_id = r.tenant_id
+WHERE ($2::uuid IS NULL OR r.tenant_id = $2::uuid)
+  AND (c.effective_from IS NULL OR r.last_refused_at > c.effective_from)
+  AND (r.kind <> 'feature' OR (
+       c.features IS NOT NULL AND NOT (r.feature = ANY (c.features))
+       AND NOT EXISTS (SELECT 1 FROM platform_tenant_feature_grants g
+                       WHERE g.tenant_id = r.tenant_id AND g.feature_key = r.feature
+                         AND (g.expires_at IS NULL OR g.expires_at > $3::timestamptz))))
+ORDER BY r.tenant_id, r.day, r.kind, r.feature
+`
+
+type ListPlatformTenantUpgradeRefusalsParams struct {
+	AccountID pgtype.UUID
+	TenantID  pgtype.UUID
+	Now       pgtype.Timestamptz
+	Since     pgtype.Date
+}
+
+type ListPlatformTenantUpgradeRefusalsRow struct {
+	TenantID      string
+	Day           pgtype.Date
+	Kind          string
+	Feature       string
+	Refusals      int64
+	LastRefusedAt pgtype.Timestamptz
+}
+
+// Refusals from since that still say a tenant wants more than it has
+// (ADR-20261223120000 §3): those after its current plan started, except of a
+// feature it has now. AI limits come from outboundd's once-a-day marks. A
+// suspended tenant has none. tenant_id limits the read to one tenant.
+func (q *Queries) ListPlatformTenantUpgradeRefusals(ctx context.Context, db DBTX, arg ListPlatformTenantUpgradeRefusalsParams) ([]ListPlatformTenantUpgradeRefusalsRow, error) {
+	rows, err := db.Query(ctx, listPlatformTenantUpgradeRefusals,
+		arg.AccountID,
+		arg.TenantID,
+		arg.Now,
+		arg.Since,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlatformTenantUpgradeRefusalsRow{}
+	for rows.Next() {
+		var i ListPlatformTenantUpgradeRefusalsRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.Day,
+			&i.Kind,
+			&i.Feature,
+			&i.Refusals,
+			&i.LastRefusedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlatformTenantUpgradeSignals = `-- name: ListPlatformTenantUpgradeSignals :many
+SELECT tenant_id::text AS tenant_id, published_at
+FROM platform_tenant_upgrade_signals
+WHERE account_id = $1
+`
+
+type ListPlatformTenantUpgradeSignalsRow struct {
+	TenantID    string
+	PublishedAt pgtype.Timestamptz
+}
+
+// When each of the account's tenants last had customer.upgrade_signal.
+func (q *Queries) ListPlatformTenantUpgradeSignals(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListPlatformTenantUpgradeSignalsRow, error) {
+	rows, err := db.Query(ctx, listPlatformTenantUpgradeSignals, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlatformTenantUpgradeSignalsRow{}
+	for rows.Next() {
+		var i ListPlatformTenantUpgradeSignalsRow
+		if err := rows.Scan(&i.TenantID, &i.PublishedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const upsertPlatformTenantUpgradeSignal = `-- name: UpsertPlatformTenantUpgradeSignal :execrows
+INSERT INTO platform_tenant_upgrade_signals (tenant_id, account_id, published_at)
+SELECT t.id, t.account_id, $1::timestamptz
+FROM platform_tenants t
+WHERE t.id = $2 AND t.account_id = $3
+ON CONFLICT (tenant_id) DO UPDATE SET published_at = EXCLUDED.published_at
+`
+
+type UpsertPlatformTenantUpgradeSignalParams struct {
+	PublishedAt pgtype.Timestamptz
+	TenantID    pgtype.UUID
+	AccountID   pgtype.UUID
+}
+
+// Marks the tenant's signal published; no row when the tenant is gone.
+func (q *Queries) UpsertPlatformTenantUpgradeSignal(ctx context.Context, db DBTX, arg UpsertPlatformTenantUpgradeSignalParams) (int64, error) {
+	result, err := db.Exec(ctx, upsertPlatformTenantUpgradeSignal, arg.PublishedAt, arg.TenantID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

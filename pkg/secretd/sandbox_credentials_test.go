@@ -6,11 +6,11 @@ import (
 	"log/slog"
 	"testing"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/pki"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -49,7 +49,7 @@ func (s *sandboxCredentialStore) RecordSandboxCredentialSeal(_ context.Context, 
 // fleet in the credential set's namespace, and every seal is recorded.
 func TestSealSandboxCredential(t *testing.T) {
 	f := newFixture(t, 0)
-	fleet, err := age.GenerateX25519Identity()
+	fleet, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestSealSandboxCredential(t *testing.T) {
 		// at admission, not at the session's boot.
 		sandboxAccount + "/ci/PEM": f.seal(t, sandboxAccount, secretbox.Envelope{"PEM": "-----BEGIN KEY-----\nabc\n-----END KEY-----"}),
 	}}
-	server := secretd.NewServer(store, []*age.X25519Identity{f.id}, 0, slog.New(slog.NewTextHandler(io.Discard, nil))).
+	server := secretd.NewServer(store, []*agekey.Identity{f.id}, 0, slog.New(slog.NewTextHandler(io.Discard, nil))).
 		WithPeerNode(func(context.Context) (string, error) { return f.caller, nil }).
 		WithSandboxCredentialRecipient(fleet.Recipient())
 	seal := func(group, key string) ([]byte, codes.Code) {
@@ -81,7 +81,7 @@ func TestSealSandboxCredential(t *testing.T) {
 	if code != codes.OK {
 		t.Fatalf("seal = %v", code)
 	}
-	ns, plain, err := secretbox.OpenBytesMulti([]*age.X25519Identity{fleet}, blob)
+	ns, plain, err := secretbox.OpenBytesMulti([]*agekey.Identity{fleet}, blob)
 	if err != nil || ns != api.SandboxCredentialsNamespace(credentialSet) || string(plain) != "ghp_secret" {
 		t.Fatalf("opened %q %q %v", ns, plain, err)
 	}
@@ -109,7 +109,7 @@ func TestSealSandboxCredential(t *testing.T) {
 		t.Fatalf("OpenAppSecrets from the sandbox-credentials leaf = %v", err)
 	}
 	// Without the fleet recipient secretd refuses.
-	off := secretd.NewServer(store, []*age.X25519Identity{f.id}, 0, slog.New(slog.NewTextHandler(io.Discard, nil))).
+	off := secretd.NewServer(store, []*agekey.Identity{f.id}, 0, slog.New(slog.NewTextHandler(io.Discard, nil))).
 		WithPeerNode(func(context.Context) (string, error) { return pki.ApidSandboxCredentialsClient, nil })
 	if _, err := off.SealSandboxCredential(f.ctx, &secretdpb.SealSandboxCredentialRequest{AccountId: sandboxAccount, Group: "ci",
 		Key: "GITHUB_TOKEN", CredentialSet: credentialSet, CreatedBy: "key:k1"}); status.Code(err) != codes.FailedPrecondition {
