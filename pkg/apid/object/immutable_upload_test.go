@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -111,11 +111,11 @@ func TestBackupGatewayRequiresLoopbackAddress(t *testing.T) {
 
 type immutableBackupTestHost struct {
 	*storageControlHost
-	recipient *age.X25519Recipient
+	recipient *agekey.Recipient
 }
 
-func (h immutableBackupTestHost) StorageCredentialRecipients() ([]*age.X25519Recipient, string, error) {
-	return []*age.X25519Recipient{h.recipient}, "fixture", nil
+func (h immutableBackupTestHost) StorageCredentialRecipients() ([]*agekey.Recipient, string, error) {
+	return []*agekey.Recipient{h.recipient}, "fixture", nil
 }
 
 func TestImmutableBackupChecksExistingArchiveBeforeConsumingUpload(t *testing.T) {
@@ -156,7 +156,7 @@ func TestImmutableBackupChecksExistingArchiveBeforeConsumingUpload(t *testing.T)
 			}))
 			t.Cleanup(gateway.Close)
 			svc, host, _, _, bucket := newStorageControlFixture(t, state.NewMemStore(), gateway.URL)
-			identity, err := age.GenerateX25519Identity()
+			identity, err := agekey.GenerateClassicIdentity()
 			if err != nil {
 				t.Fatal(err)
 			}

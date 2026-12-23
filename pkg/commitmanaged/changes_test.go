@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	commitwork "github.com/onebox-faas/faas/pkg/commit"
 	"github.com/onebox-faas/faas/pkg/db"
@@ -60,7 +60,7 @@ func newChangesEnv(t *testing.T, withBinding bool) *changesEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func newChangesEnv(t *testing.T, withBinding bool) *changesEnv {
 		_, _ = customer.Exec(context.Background(), `DROP ROLE IF EXISTS `+res.RelayRole)
 	})
 	env := &changesEnv{store: store, control: control, customer: customer, account: acct, app: app, source: src}
-	env.manager = &Manager{Store: store, Identities: []*age.X25519Identity{identity},
+	env.manager = &Manager{Store: store, Identities: []*agekey.Identity{identity},
 		Open: func(ctx context.Context, _ string, _ commitwork.NetworkPolicy) (*pgxpool.Pool, error) {
 			return pgxpool.NewWithConfig(ctx, customer.Config().Copy())
 		}}

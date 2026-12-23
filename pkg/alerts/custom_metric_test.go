@@ -6,8 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -16,7 +15,7 @@ import (
 
 // seedCustomMetricRule replaces seedRule's rule with a custom_metric rule
 // naming metric, so the evaluator sees exactly one rule.
-func seedCustomMetricRule(t *testing.T, store *state.MemStore, metric string, threshold float64) (state.AlertRule, *age.X25519Identity) {
+func seedCustomMetricRule(t *testing.T, store *state.MemStore, metric string, threshold float64) (state.AlertRule, *agekey.Identity) {
 	t.Helper()
 	ctx := context.Background()
 	base, ident, _ := seedRule(t, store, state.AlertMetricCustomMetric, state.AlertGt, threshold)
@@ -64,7 +63,7 @@ func TestEvaluator_CustomMetric(t *testing.T) {
 				Store:      store,
 				PromQL:     prom,
 				Audit:      audit.New(store, discardLog(), nil, "meterd"),
-				Identity:   func() *age.X25519Identity { return ident },
+				Identity:   func() *agekey.Identity { return ident },
 				Dispatcher: dispatch,
 				Now:        func() time.Time { return time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC) },
 				Log:        discardLog(),

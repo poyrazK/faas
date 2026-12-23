@@ -5,14 +5,14 @@ import (
 	"net/http"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // NewOAuthRunner shares the guarded provider transport across API and dashboard.
-func NewOAuthRunner(store state.Store, identities func(context.Context) []*age.X25519Identity) (*ObserverRunner, func()) {
+func NewOAuthRunner(store state.Store, identities func(context.Context) []*agekey.Identity) (*ObserverRunner, func()) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.DialContext = oci.EgressDialContext(nil)
