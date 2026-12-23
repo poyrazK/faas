@@ -199,6 +199,11 @@ func (m *streamBridgeManager) startUnitBridge(ctx context.Context, entry *stream
 	if !entry.alive() {
 		return fmt.Errorf("instance bridge unit %s exited before becoming ready", entry.unit.name)
 	}
+	// Before the registry names the bridge. A socket left unshared only keeps
+	// forwardd out: vmmd goes on forwarding.
+	if err := entry.identity.shareDataSocket(entry.socket); err != nil {
+		m.log.Warn("vmmd: instance bridge not shared with forwardd", "instance", entry.instance, "err", err)
+	}
 	if err := m.connectEntry(entry); err != nil {
 		return err
 	}
