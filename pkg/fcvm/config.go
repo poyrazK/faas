@@ -157,6 +157,15 @@ const (
 	// §3). It follows the base and the agent layer, so the guest sees it as
 	// drive 2.
 	DriveAgentInput = "agent-input"
+	// DriveContextSrc and DriveContextDeps are an agent run's read-only
+	// context images (ADR-20261027090019 §3). They follow the input drive,
+	// so the guest sees them as drives agentrunproto.ContextSourceDrive and
+	// ContextDepsDrive.
+	DriveContextSrc  = "context-src"
+	DriveContextDeps = "context-deps"
+	// DriveContextPkg is a context's read-only package image
+	// (ADR-20261218233807 §2), after the other context drives.
+	DriveContextPkg = "context-pkg"
 	// DriveBuildKitSeed is a builder's writable BuildKit seed copy
 	// (ADR-20261030122204). It follows the base and the scratch layer, so the
 	// guest sees it as drive 2.
@@ -428,6 +437,15 @@ type ColdBootSpec struct {
 	// StorageBackend key of the image it holds; empty: zeros.
 	AgentInput bool
 	InputKey   string
+	// ContextSrcKey and ContextDepsKey attach an agent run's context images
+	// (ADR-20261027090019 §3) read-only after the input drive: StorageBackend
+	// keys, shared by every run of the version on the node and never copied.
+	// Empty: none. The dependency image needs the source image.
+	ContextSrcKey  string
+	ContextDepsKey string
+	// ContextPkgKey attaches the context's package image the same way
+	// (ADR-20261218233807 §2). It needs the source image.
+	ContextPkgKey string
 	// BuildKitSeedDrive attaches a builder's BuildKit seed copy as a writable
 	// drive2 after its scratch layer (ADR-20261030122204); the guest mounts it
 	// as BuildKit's root. Empty: no drive2. Only builder VMs take one.
@@ -601,6 +619,15 @@ func BuildColdBootConfig(s ColdBootSpec, slot int) VMConfig {
 	if s.AgentInput {
 		drives = append(drives, Drive{DriveID: DriveAgentInput, PathOnHost: s.InputKey, IsReadOnly: true})
 	}
+	if s.ContextSrcKey != "" {
+		drives = append(drives, Drive{DriveID: DriveContextSrc, PathOnHost: s.ContextSrcKey, IsReadOnly: true})
+		if s.ContextDepsKey != "" {
+			drives = append(drives, Drive{DriveID: DriveContextDeps, PathOnHost: s.ContextDepsKey, IsReadOnly: true})
+		}
+		if s.ContextPkgKey != "" {
+			drives = append(drives, Drive{DriveID: DriveContextPkg, PathOnHost: s.ContextPkgKey, IsReadOnly: true})
+		}
+	}
 	var namedDrives []int
 	for i, v := range s.SandboxNamedVolumes {
 		namedDrives = append(namedDrives, len(drives))
@@ -699,6 +726,10 @@ func (s ColdBootSpec) Validate() error {
 		return fmt.Errorf("fcvm: cold boot: an input image needs the agent input drive")
 	case s.AgentInput && (!s.Networkless || len(s.Workloads) > 0):
 		return fmt.Errorf("fcvm: cold boot: an input drive needs a networkless single-layer guest")
+	case s.ContextSrcKey != "" && !s.AgentInput:
+		return fmt.Errorf("fcvm: cold boot: context drives need an agent run guest")
+	case (s.ContextDepsKey != "" || s.ContextPkgKey != "") && s.ContextSrcKey == "":
+		return fmt.Errorf("fcvm: cold boot: a context dependency or package image needs its source image")
 	case s.BuildKitSeedDrive != "" && (!s.SkipReady || s.AgentInput || s.AppTask || s.Networkless || len(s.Workloads) > 0):
 		return fmt.Errorf("fcvm: cold boot: a buildkit seed drive needs a single-layer builder guest")
 	case s.SandboxVolume != "" && (s.AgentInput || s.BuildKitSeedDrive != "" || s.AppTask || len(s.Workloads) > 0):

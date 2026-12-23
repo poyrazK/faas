@@ -1004,6 +1004,25 @@ func (q *Queries) AgentPlatformTarget(ctx context.Context, db DBTX, arg AgentPla
 	return i, err
 }
 
+const agentRunContextName = `-- name: AgentRunContextName :one
+SELECT c.name, coalesce(rc.requested_version, 0)::integer AS requested_version
+ FROM agent_run_contexts rc JOIN agent_contexts c ON c.id=rc.context_id
+ WHERE rc.run_id=$1::text::uuid
+`
+
+type AgentRunContextNameRow struct {
+	Name             string
+	RequestedVersion int32
+}
+
+// The context a run names and the version it asked for (0: the newest ready).
+func (q *Queries) AgentRunContextName(ctx context.Context, db DBTX, runID string) (AgentRunContextNameRow, error) {
+	row := db.QueryRow(ctx, agentRunContextName, runID)
+	var i AgentRunContextNameRow
+	err := row.Scan(&i.Name, &i.RequestedVersion)
+	return i, err
+}
+
 const agentRunQueueStats = `-- name: AgentRunQueueStats :one
 SELECT count(*)::integer AS queued,
   coalesce(extract(epoch FROM now()-min(queued_at)), 0)::float8 AS oldest_seconds
@@ -8396,6 +8415,35 @@ func (q *Queries) InsertAgentRunCallback(ctx context.Context, db DBTX, arg Inser
 	return err
 }
 
+const insertAgentRunContext = `-- name: InsertAgentRunContext :execrows
+INSERT INTO agent_run_contexts (run_id, account_id, context_id, requested_version)
+SELECT $1::text::uuid, c.account_id, c.id, $2::integer
+ FROM agent_contexts c
+ WHERE c.account_id=$3::text::uuid AND c.name=$4::text AND c.deleted_at IS NULL
+`
+
+type InsertAgentRunContextParams struct {
+	RunID            string
+	RequestedVersion pgtype.Int4
+	AccountID        string
+	Name             string
+}
+
+// ADR-20261027090019 §3: the run names one of the account's live contexts.
+// No row inserted: the account has no such context.
+func (q *Queries) InsertAgentRunContext(ctx context.Context, db DBTX, arg InsertAgentRunContextParams) (int64, error) {
+	result, err := db.Exec(ctx, insertAgentRunContext,
+		arg.RunID,
+		arg.RequestedVersion,
+		arg.AccountID,
+		arg.Name,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertAgentRunFinishedDeliveries = `-- name: InsertAgentRunFinishedDeliveries :execrows
 INSERT INTO app_webhook_deliveries (webhook_id, app_id, account_id, event, payload, source_event_id)
 SELECT w.id, NULL, w.account_id, 'agent_run.finished', $1::jsonb, $2::text::uuid
@@ -14591,6 +14639,29 @@ func (q *Queries) ObjectImportBatchForThread(ctx context.Context, db DBTX, arg O
 	var i ObjectImportBatchForThreadRow
 	err := row.Scan(&i.SessionID, &i.Items)
 	return i, err
+}
+
+const openSandboxByLabel = `-- name: OpenSandboxByLabel :one
+SELECT id::text FROM sandbox_sessions
+WHERE account_id = $1::text::uuid AND closed_at IS NULL AND labels ->> $2::text = $3::text
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type OpenSandboxByLabelParams struct {
+	AccountID  string
+	LabelKey   string
+	LabelValue string
+}
+
+// ADR-20261218233807 amendment 9: the open session a suite trial started,
+// found by the label it was started with, so a worker that stopped before
+// recording the session's ID adopts it instead of starting a second one.
+func (q *Queries) OpenSandboxByLabel(ctx context.Context, db DBTX, arg OpenSandboxByLabelParams) (string, error) {
+	row := db.QueryRow(ctx, openSandboxByLabel, arg.AccountID, arg.LabelKey, arg.LabelValue)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const overdueSandboxToolStatements = `-- name: OverdueSandboxToolStatements :many

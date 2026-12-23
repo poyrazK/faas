@@ -1608,6 +1608,23 @@ CREATE TABLE usage_minutes (
  sandbox_id uuid,
  PRIMARY KEY (instance_id, minute)
 );
+-- ADR-20261027090019 §3: a run may name an agent context (migration
+-- 20261222214633100). Only the columns admission and claims read.
+CREATE TABLE agent_contexts (
+ id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ deleted_at timestamptz
+);
+CREATE TABLE agent_run_contexts (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ context_id uuid NOT NULL,
+ requested_version integer,
+ version_id uuid,
+ pinned_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
 -- Stored workflows a sandbox job definition delete checks for references
 -- (ADR-20261206154100); owned by the stored workflow migrations.
 CREATE TABLE stored_workflows (
