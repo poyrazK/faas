@@ -1,4 +1,4 @@
--- filename: 20261223081853100_analytics_subject_links.sql
+-- filename: 20261223115035100_analytics_subject_links.sql
 -- ADR-20261220100138 §1: an identify links an anonymous identifier to a
 -- user. Both are stored as analytics subject hashes (sha256 of environment
 -- and identifier; neither identifier is stored). An anonymous hash links to
