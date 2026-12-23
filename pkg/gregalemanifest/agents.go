@@ -1,0 +1,245 @@
+package gregalemanifest
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"math/big"
+	"os"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/onebox-faas/faas/pkg/agentpresets"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+// AgentConfig is one hosted agent of the `agents` section
+// (ADR-20261223120000 §1). A deployment pins the version it resolves to, so
+// the agent is released and rolled back with its app.
+type AgentConfig struct {
+	Name        string             `yaml:"name"`
+	Description string             `yaml:"description,omitempty"`
+	Harness     AgentHarnessConfig `yaml:"harness"`
+	// Prompt is the prompt template's path, relative to the manifest.
+	Prompt string `yaml:"prompt"`
+	RAMMB  int    `yaml:"ram_mb,omitempty"`
+	// Timeout is a Go duration; empty takes the plan's default.
+	Timeout string `yaml:"timeout,omitempty"`
+	// Models maps a model provider to one of the account's AI integrations,
+	// by name.
+	Models map[string]string `yaml:"models,omitempty"`
+	// BudgetUSD caps one run's model spend. It keeps the text of the YAML
+	// value, so the amount never passes through a float.
+	BudgetUSD string `yaml:"budget_usd,omitempty"`
+	// Tools maps a capability tool to allow, approve or deny. A tool that is
+	// not named is denied.
+	Tools                 map[string]string     `yaml:"tools,omitempty"`
+	Sensitive             []string              `yaml:"sensitive,omitempty"`
+	ToolCalls             int                   `yaml:"tool_calls,omitempty"`
+	Deliver               []AgentDeliveryConfig `yaml:"deliver,omitempty"`
+	PauseDuringModelCalls *bool                 `yaml:"pause_during_model_calls,omitempty"`
+
+	// PromptText is the prompt file's content (ResolveAgents). Never parsed.
+	PromptText string `yaml:"-" json:"-"`
+}
+
+// AgentHarnessConfig names the preset that runs the agent. Run and Models
+// replace the preset's command and base-URL variables.
+type AgentHarnessConfig struct {
+	Preset string            `yaml:"preset"`
+	Run    []string          `yaml:"run,omitempty"`
+	Models map[string]string `yaml:"models,omitempty"`
+}
+
+// AgentDeliveryConfig is one destination of a succeeded run's result. Bucket
+// is the name of one of the app's buckets.
+type AgentDeliveryConfig struct {
+	Type   string `yaml:"type"`
+	Field  string `yaml:"field,omitempty"`
+	Bucket string `yaml:"bucket,omitempty"`
+	Prefix string `yaml:"prefix,omitempty"`
+}
+
+var (
+	manifestAgentName = regexp.MustCompile(fmt.Sprintf(`^[a-z][a-z0-9-]{0,%d}$`, api.AgentNameMaxLen-1))
+	agentBudgetAmount = regexp.MustCompile(`^[0-9]{1,8}(\.[0-9]{1,5})?$`)
+)
+
+// validateAgents checks what the file alone can show. Whether a named
+// integration or bucket exists is checked by the deploy.
+func (m *Manifest) validateAgents(plan api.Plan) error {
+	if len(m.Agents) == 0 {
+		return nil
+	}
+	if limit := api.AgentsPerManifest[plan.PlanIndex()]; len(m.Agents) > limit {
+		return fmt.Errorf("agents: %d agents exceed the %s plan's limit of %d", len(m.Agents), plan, limit)
+	}
+	seen := map[string]bool{}
+	for i := range m.Agents {
+		a := &m.Agents[i]
+		if !manifestAgentName.MatchString(a.Name) {
+			return fmt.Errorf("agents[%d].name must be 1-%d characters of a-z, 0-9 and '-', starting with a letter", i, api.AgentNameMaxLen)
+		}
+		if seen[a.Name] {
+			return fmt.Errorf("agents: %q is declared twice", a.Name)
+		}
+		seen[a.Name] = true
+		if err := a.validate(plan); err != nil {
+			return fmt.Errorf("agents.%s: %w", a.Name, err)
+		}
+	}
+	return nil
+}
+
+func (a *AgentConfig) validate(plan api.Plan) error {
+	if utf8.RuneCountInString(a.Description) > api.AgentDescriptionMaxLen {
+		return fmt.Errorf("description must be at most %d characters", api.AgentDescriptionMaxLen)
+	}
+	if a.Harness.Preset == "" {
+		return errors.New("harness.preset is required")
+	}
+	if _, ok := agentpresets.Lookup(a.Harness.Preset); !ok {
+		return fmt.Errorf("harness.preset %q is not one of %s", a.Harness.Preset, strings.Join(agentpresets.Names(), ", "))
+	}
+	if err := validAgentFilePath(a.Prompt); err != nil {
+		return fmt.Errorf("prompt %w", err)
+	}
+	if a.RAMMB < 0 || a.RAMMB%api.AgentRunRAMMBMin != 0 {
+		return fmt.Errorf("ram_mb must be a multiple of %d MB, or omitted to size runs automatically", api.AgentRunRAMMBMin)
+	}
+	if limit := api.AgentRunRAMMBMax[plan.PlanIndex()]; a.RAMMB > limit {
+		return fmt.Errorf("ram_mb %d exceeds the %s plan's limit of %d", a.RAMMB, plan, limit)
+	}
+	seconds, err := a.TimeoutSeconds()
+	if err != nil {
+		return err
+	}
+	if limit := api.AgentRunTimeoutMaxSec[plan.PlanIndex()]; seconds > limit {
+		return fmt.Errorf("timeout %s exceeds the %s plan's limit of %s", a.Timeout, plan, time.Duration(limit)*time.Second)
+	}
+	if _, err := a.BudgetMillicents(); err != nil {
+		return err
+	}
+	return a.validateTools()
+}
+
+func (a *AgentConfig) validateTools() error {
+	for tool, mode := range a.Tools {
+		if !slices.Contains(api.AgentCapabilityTools, tool) {
+			return fmt.Errorf("tools: %q is not one of %s", tool, strings.Join(api.AgentCapabilityTools, ", "))
+		}
+		switch mode {
+		case api.AgentCapabilityAllow, api.AgentCapabilityApprove, api.AgentCapabilityDeny:
+		default:
+			return fmt.Errorf("tools.%s must be %s, %s or %s", tool, api.AgentCapabilityAllow, api.AgentCapabilityApprove, api.AgentCapabilityDeny)
+		}
+	}
+	return nil
+}
+
+// validAgentFilePath accepts a clean relative path below the manifest.
+func validAgentFilePath(p string) error {
+	switch {
+	case p == "":
+		return errors.New("is required: the path of the file that holds the prompt")
+	case strings.ContainsAny(p, "\\\x00") || path.IsAbs(p) || path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../"):
+		return fmt.Errorf("%q must be a relative path inside the project, without . or .. parts", p)
+	}
+	return nil
+}
+
+// TimeoutSeconds is the declared timeout, or 0 for the plan's default.
+func (a *AgentConfig) TimeoutSeconds() (int, error) {
+	if a.Timeout == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(a.Timeout)
+	if err != nil || d < time.Second || d%time.Second != 0 {
+		return 0, fmt.Errorf("timeout %q must be a duration of whole seconds, such as 90s or 20m", a.Timeout)
+	}
+	return int(d / time.Second), nil
+}
+
+// BudgetMillicents is the declared budget, or 0 for the plan's default. One
+// USD is 100,000 millicents.
+func (a *AgentConfig) BudgetMillicents() (int64, error) {
+	if a.BudgetUSD == "" {
+		return 0, nil
+	}
+	amount, ok := new(big.Rat).SetString(a.BudgetUSD)
+	if !agentBudgetAmount.MatchString(a.BudgetUSD) || !ok || amount.Sign() == 0 {
+		return 0, fmt.Errorf("budget_usd %q must be a positive amount with at most 5 decimals, such as 0.50", a.BudgetUSD)
+	}
+	amount.Mul(amount, big.NewRat(100_000, 1))
+	if amount.Cmp(new(big.Rat).SetInt64(api.MaxOutboundAICostMillicents)) > 0 {
+		return 0, fmt.Errorf("budget_usd %q is too large", a.BudgetUSD)
+	}
+	return amount.Num().Int64(), nil
+}
+
+// AgentFiles lists the files the agents section reads, relative to the
+// manifest.
+func (m *Manifest) AgentFiles() []string {
+	if m == nil {
+		return nil
+	}
+	var files []string
+	for _, a := range m.Agents {
+		if !slices.Contains(files, a.Prompt) {
+			files = append(files, a.Prompt)
+		}
+	}
+	return files
+}
+
+// ResolveAgents loads every prompt through read, which returns nil for a
+// file that is missing or is not a regular file. The section must have
+// passed validation.
+func (m *Manifest) ResolveAgents(read func(file string, limit int) ([]byte, error)) error {
+	if m == nil {
+		return nil
+	}
+	for i := range m.Agents {
+		a := &m.Agents[i]
+		b, err := read(a.Prompt, api.AgentPromptTemplateMaxBytes)
+		if err != nil {
+			return fmt.Errorf("agents.%s: prompt %s: %w", a.Name, a.Prompt, err)
+		}
+		switch {
+		case b == nil:
+			return fmt.Errorf("agents.%s: prompt %s is not a file in the deployed source", a.Name, a.Prompt)
+		case len(b) > api.AgentPromptTemplateMaxBytes:
+			return fmt.Errorf("agents.%s: prompt %s exceeds %d bytes", a.Name, a.Prompt, api.AgentPromptTemplateMaxBytes)
+		case strings.TrimSpace(string(b)) == "":
+			return fmt.Errorf("agents.%s: prompt %s is empty", a.Name, a.Prompt)
+		case !utf8.Valid(b) || slices.Contains(b, 0):
+			return fmt.Errorf("agents.%s: prompt %s must be UTF-8 text without NUL characters", a.Name, a.Prompt)
+		}
+		a.PromptText = string(b)
+	}
+	return nil
+}
+
+// ReadAgentFile reads a file the agents section names from root, a project
+// directory opened with os.OpenRoot, so a link cannot leave the project.
+func ReadAgentFile(root *os.Root, file string, limit int) ([]byte, error) {
+	f, err := root.Open(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	if info, err := f.Stat(); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, nil
+	}
+	return io.ReadAll(io.LimitReader(f, int64(limit)+1))
+}
