@@ -19,6 +19,21 @@ WHERE app_id = sqlc.arg(app_id)::text::uuid
 ORDER BY occurred_at DESC, id DESC
 LIMIT sqlc.arg(row_limit)::int;
 
+-- name: ListEdgeRuleEventsForRules :many
+-- The rules' newest events whichever app served the request: a rule with a
+-- host pattern also applies to the account's other apps, and a preview
+-- applies its production app's rules (ADR-20261020105000 amendment 4). Reads
+-- edge_rule_events_rule_time_idx.
+SELECT id, rule_id::text AS rule_id, app_id::text AS app_id, occurred_at, outcome, request_id, method, host, path,
+       coalesce(host(client_ip), '')::text AS client_ip, country, user_agent, waf_rule_ids, waf_categories, waf_score,
+       waf_match_locations
+FROM edge_rule_events
+WHERE rule_id = ANY(sqlc.arg(rule_ids)::text[]::uuid[])
+  AND occurred_at >= sqlc.arg(since)::timestamptz
+  AND (sqlc.narg(outcome)::text IS NULL OR outcome = sqlc.narg(outcome)::text)
+ORDER BY occurred_at DESC, id DESC
+LIMIT sqlc.arg(row_limit)::int;
+
 -- name: ListEdgeRuleEventRuleIDs :many
 -- The distinct rules with events for one app since a time.
 SELECT DISTINCT rule_id::text AS rule_id
