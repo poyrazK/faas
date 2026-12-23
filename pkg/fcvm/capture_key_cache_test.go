@@ -9,16 +9,16 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 type countingCaptureOpener struct {
 	opens int
 	err   error
-	id    *age.X25519Identity
+	id    *agekey.Identity
 }
 
-func (c *countingCaptureOpener) OpenCaptureKey(context.Context, string, string) (*age.X25519Identity, error) {
+func (c *countingCaptureOpener) OpenCaptureKey(context.Context, string, string) (*agekey.Identity, error) {
 	c.opens++
 	return c.id, c.err
 }
@@ -26,7 +26,7 @@ func (c *countingCaptureOpener) OpenCaptureKey(context.Context, string, string) 
 // Slice 3d-3: a sealed park/warm snapshot's key is opened through secretd
 // once per capture; crash captures and failed opens are never cached.
 func TestOpenRemoteCaptureKey_CachesSealedSnapshots(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestOpenRemoteCaptureKey_CachesSealedSnapshots(t *testing.T) {
 }
 
 func TestCaptureKeyCache_ExpiresAndBounds(t *testing.T) {
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	var c captureKeyCache
 	now := time.Now()
 	c.put(captureKeyRef{"a", "1"}, id, now)

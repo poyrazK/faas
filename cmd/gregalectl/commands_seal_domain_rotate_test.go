@@ -4,8 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
@@ -25,8 +24,8 @@ func TestSealDomainProbeMovesToTheNewIdentityOnRotationPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := state.NewPgStore(pool)
-	newID := func() *age.X25519Identity {
-		id, err := age.GenerateX25519Identity()
+	newID := func() *agekey.Identity {
+		id, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +73,7 @@ func TestSealDomainProbeMovesToTheNewIdentityOnRotationPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if probe.Recipient != current.Recipient().String() || sealdomain.OpenProbe(sealdomain.Delivery, []*age.X25519Identity{current}, probe.SealedBlob) != nil {
+	if probe.Recipient != current.Recipient().String() || sealdomain.OpenProbe(sealdomain.Delivery, []*agekey.Identity{current}, probe.SealedBlob) != nil {
 		t.Fatalf("probe after rotation = recipient %s; want it sealed to the new identity %s", probe.Recipient, current.Recipient())
 	}
 	if rotate() {

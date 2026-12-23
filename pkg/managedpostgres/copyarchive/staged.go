@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
@@ -57,7 +57,7 @@ func copyRequirement(d copyinventory.DatabaseExport) (copyinventory.DatabaseExpo
 // the backend once: a later key replacement cannot substitute the staged input.
 // The caller freezes the backend/key and reserves private local spool capacity.
 // Limits are bounded by the existing central plaintext/ciphertext ceilings.
-func StageRetained(ctx context.Context, backend Backend, key string, d copyinventory.DatabaseExport, identities []*age.X25519Identity, expected Receipt,
+func StageRetained(ctx context.Context, backend Backend, key string, d copyinventory.DatabaseExport, identities []*agekey.Identity, expected Receipt,
 	scratchRoot string, maxPlainBytes, maxCipherBytes int64) (*StagedArchive, error) {
 	if backend == nil || !validRetainedReceipt(d, expected) || !validOwnedKey(d, key) || !filepath.IsAbs(scratchRoot) ||
 		maxPlainBytes < 5 || maxPlainBytes > api.PostgresCopyArchiveMaxBytes || maxCipherBytes < 1 || maxCipherBytes > api.PostgresCopyArchiveCiphertextMaxBytes {

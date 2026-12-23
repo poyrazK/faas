@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/fleetseal"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
@@ -71,7 +71,7 @@ func runFleetSealInit(args []string) error {
 			return fmt.Errorf("%s already exists (use --force only for a coordinated fleet migration)", keyPath)
 		}
 	}
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		return err
 	}
@@ -158,7 +158,7 @@ func runFleetSealVerify(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	var fleet *age.X25519Identity
+	var fleet *agekey.Identity
 	failed := fleetseal.VerificationReport{FleetRetired: *fleetRetired}
 	if !*fleetRetired {
 		loaded, err := secretbox.LoadHostKey(*fleetKey)
@@ -273,7 +273,7 @@ var controlKeyDefault = sealdomain.IdentityPath(sealdomain.DefaultDir, sealdomai
 // a cluster key sealed to the domain. An explicit path must load; the
 // default is skipped only when the role has not staged it, so a staged key
 // this process cannot read fails rather than passing as absent.
-func loadFleetSealControlKey(path string) ([]*age.X25519Identity, error) {
+func loadFleetSealControlKey(path string) ([]*agekey.Identity, error) {
 	if path == "" {
 		if _, err := os.Stat(controlKeyDefault); errors.Is(err, os.ErrNotExist) {
 			return nil, nil

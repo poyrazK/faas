@@ -6,8 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/s3gateway"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/sealdomain/sealmigrate"
@@ -52,8 +51,8 @@ func (f *s3Credentials) ResealStorageCredential(_ context.Context, id string, ol
 func TestMigrateStorage(t *testing.T) {
 	domain, fleet, stranger := mustIdentity(t), mustIdentity(t), mustIdentity(t)
 	secret := "0123456789abcdef0123456789abcdef01234567"
-	seal := func(to ...*age.X25519Identity) []byte {
-		var rs []*age.X25519Recipient
+	seal := func(to ...*agekey.Identity) []byte {
+		var rs []*agekey.Recipient
 		for _, id := range to {
 			rs = append(rs, id.Recipient())
 		}
@@ -72,7 +71,7 @@ func TestMigrateStorage(t *testing.T) {
 	}}
 	f.rotate = "c5"
 
-	report, err := sealmigrate.MigrateStorage(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateStorage(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +92,7 @@ func TestMigrateStorage(t *testing.T) {
 			t.Errorf("%s domain open = %q %d bytes, %v", id, ns, len(plain), err)
 		}
 	}
-	again, err := sealmigrate.MigrateStorage(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateStorage(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil || again.Resealed != 1 || again.Changed != 0 {
 		t.Fatalf("second run = %+v, %v; want the rotated credential re-sealed", again, err)
 	}
@@ -104,8 +103,8 @@ func TestMigrateStorage(t *testing.T) {
 // and host identities.
 func TestCheckStorage(t *testing.T) {
 	domain, fleet, stranger := mustIdentity(t), mustIdentity(t), mustIdentity(t)
-	seal := func(to ...*age.X25519Identity) []byte {
-		var rs []*age.X25519Recipient
+	seal := func(to ...*agekey.Identity) []byte {
+		var rs []*agekey.Recipient
 		for _, id := range to {
 			rs = append(rs, id.Recipient())
 		}
@@ -126,7 +125,7 @@ func TestCheckStorage(t *testing.T) {
 		before[id] = c.SecretSealed
 	}
 	ctx := context.Background()
-	report, err := sealmigrate.CheckStorage(ctx, f, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.CheckStorage(ctx, f, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,10 +138,10 @@ func TestCheckStorage(t *testing.T) {
 			t.Fatalf("the check rewrote %s", id)
 		}
 	}
-	if _, err := sealmigrate.MigrateStorage(ctx, f, domain, []*age.X25519Identity{fleet}); err != nil {
+	if _, err := sealmigrate.MigrateStorage(ctx, f, domain, []*agekey.Identity{fleet}); err != nil {
 		t.Fatal(err)
 	}
-	if report, err := sealmigrate.CheckStorage(ctx, f, domain, []*age.X25519Identity{fleet}); err != nil || report.Pending != 0 || report.Current != 3 {
+	if report, err := sealmigrate.CheckStorage(ctx, f, domain, []*agekey.Identity{fleet}); err != nil || report.Pending != 0 || report.Current != 3 {
 		t.Fatalf("check after the re-seal = %+v, %v; want nothing pending", report, err)
 	}
 	if report, err := sealmigrate.CheckStorage(ctx, f, domain, nil); err != nil || report.Pending != 0 {

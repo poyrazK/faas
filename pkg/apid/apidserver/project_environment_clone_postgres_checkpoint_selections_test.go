@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/checkpointselection"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -113,7 +113,7 @@ func (p *cloneCheckpointClosureProvider) ObserveCheckpointConnectionClosure(ctx 
 	return actual, nil
 }
 
-func cloneCheckpointSelectionWorkerFixture(t *testing.T) (cloneCoordinatorFixture, *cloneCheckpointSelectionFailureStore, *cloneCheckpointClosureProvider, capturedProjectEnvironmentDatabasePlan, *age.X25519Identity, clonePostgresCheckpointSelectionRead, *int) {
+func cloneCheckpointSelectionWorkerFixture(t *testing.T) (cloneCoordinatorFixture, *cloneCheckpointSelectionFailureStore, *cloneCheckpointClosureProvider, capturedProjectEnvironmentDatabasePlan, *agekey.Identity, clonePostgresCheckpointSelectionRead, *int) {
 	t.Helper()
 	f, maintenanceStore, maintenanceProvider, plan := cloneMaintenanceWorkerFixture(t)
 	// The shared snapshot fixture supplies a synthetic point. Remove that test
@@ -147,13 +147,13 @@ func cloneCheckpointSelectionWorkerFixture(t *testing.T) (cloneCoordinatorFixtur
 	}
 	f.srv.store = statetest.NewPg(store)
 	f.srv.cloneWorkerAdmission = func(context.Context) error { return nil }
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldRecipient, oldIdentities := setSecretRecipient, mfaIdentities
-	setSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	setSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { setSecretRecipient, mfaIdentities = oldRecipient, oldIdentities })
 	reads := new(int)
 	read := func(ctx context.Context, scope checkpointselection.Scope) (managedpostgres.CheckpointConnectionRequest, error) {
@@ -202,12 +202,12 @@ func TestPGClonePostgresCheckpointSelectionWorkerRecoversOriginalAfterHandoffAnd
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	setSecretRecipient = func() *age.X25519Recipient { return current.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current, nil, previous} }
+	setSecretRecipient = func() *agekey.Recipient { return current.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current, nil, previous} }
 	if _, err := f.srv.projectEnvironmentClonePostgresCheckpointSelection(t.Context(), stale, plan.source.ID, read); !errors.Is(err, state.ErrConflict) || *reads != 1 {
 		t.Fatalf("stale worker recaptured: %v", err)
 	}
@@ -238,11 +238,11 @@ func TestPGClonePostgresCheckpointSelectionWorkerRefusesNewReadsAndUnreadableOri
 	if _, err := f.srv.projectEnvironmentClonePostgresCheckpointSelection(t.Context(), f.lease, plan.source.ID, read); err != nil {
 		t.Fatal(err)
 	}
-	other, err := age.GenerateX25519Identity()
+	other, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{other} }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{other} }
 	if _, err := f.srv.projectEnvironmentClonePostgresCheckpointSelection(t.Context(), f.lease, plan.source.ID, read); !errors.Is(err, managedpostgres.ErrUnavailable) || *reads != 1 {
 		t.Fatalf("missing original key recaptured: %v", err)
 	}
@@ -250,7 +250,7 @@ func TestPGClonePostgresCheckpointSelectionWorkerRefusesNewReadsAndUnreadableOri
 	if _, actual, err := f.srv.closeProjectEnvironmentClonePostgresCheckpointConnections(t.Context(), f.lease, plan); !errors.Is(err, managedpostgres.ErrUnavailable) || !reflect.DeepEqual(actual, managedpostgres.CheckpointConnectionClosure{}) || provider.closes != 0 || provider.readyReads != before {
 		t.Fatalf("missing key reached source closure: %v", err)
 	}
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	if _, err := f.pool.Exec(t.Context(), "update project_environment_clone_postgres_checkpoint_selections set ciphertext=set_byte(ciphertext,octet_length(ciphertext)-1,get_byte(ciphertext,octet_length(ciphertext)-1)#1) where operation_id=$1", f.lease.Operation.ID); err != nil {
 		t.Fatal(err)
 	}

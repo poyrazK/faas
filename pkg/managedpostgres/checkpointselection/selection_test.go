@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/checkpoint"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/connectionfence"
@@ -22,9 +22,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
-func fixture(t *testing.T) (*age.X25519Identity, Scope, checkpoint.CheckpointConnectionRequest, [32]byte) {
+func fixture(t *testing.T) (*agekey.Identity, Scope, checkpoint.CheckpointConnectionRequest, [32]byte) {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,11 +51,11 @@ func TestSelectionCanonicalRecoveryKeepsOriginalScopeAndRotation(t *testing.T) {
 	if err != nil || other.Fingerprint != sealed.Fingerprint {
 		t.Fatalf("canonical selection: %v", err)
 	}
-	rotated, err := age.GenerateX25519Identity()
+	rotated, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	selection, err := Open([]*age.X25519Identity{nil, rotated, identity}, scope, sealed)
+	selection, err := Open([]*agekey.Identity{nil, rotated, identity}, scope, sealed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestSelectionCanonicalRecoveryKeepsOriginalScopeAndRotation(t *testing.T) {
 	if err != nil || !slices.Equal(actual.DatabaseNames, want) {
 		t.Fatalf("mutable selection: %+v %v", actual, err)
 	}
-	if _, err := Open([]*age.X25519Identity{rotated}, scope, sealed); !errors.Is(err, pgerrors.ErrUnavailable) {
+	if _, err := Open([]*agekey.Identity{rotated}, scope, sealed); !errors.Is(err, pgerrors.ErrUnavailable) {
 		t.Fatalf("missing original key: %v", err)
 	}
 	key[0]++
@@ -163,7 +163,7 @@ func TestSelectionNeverRebasesDamagedOrSubstitutedMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherKey, err := age.GenerateX25519Identity()
+	otherKey, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestSelectionNeverRebasesDamagedOrSubstitutedMetadata(t *testing.T) {
 			expected.MaintenanceDatabaseOID++
 			x.Scope = expected
 		}
-		actual, err := Open([]*age.X25519Identity{identity, otherKey}, expected, x)
+		actual, err := Open([]*agekey.Identity{identity, otherKey}, expected, x)
 		if err == nil || !reflect.DeepEqual(actual, Selection{}) {
 			t.Fatalf("damaged %s opened metadata: %+v %v", fault, actual, err)
 		}
@@ -202,7 +202,7 @@ func TestSelectionRejectsMalformedPrivateEnvelopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, original, err := secretbox.OpenBytesMulti([]*age.X25519Identity{identity}, sealed.Ciphertext)
+	_, original, err := secretbox.OpenBytesMulti([]*agekey.Identity{identity}, sealed.Ciphertext)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestSelectionRejectsMalformedPrivateEnvelopes(t *testing.T) {
 		x := sealed
 		x.Ciphertext = ciphertext
 		x.CiphertextSHA256 = hex.EncodeToString(hash[:])
-		actual, err := Open([]*age.X25519Identity{identity}, scope, x)
+		actual, err := Open([]*agekey.Identity{identity}, scope, x)
 		if err == nil || !reflect.DeepEqual(actual, Selection{}) {
 			t.Fatalf("malformed %s produced selection: %+v %v", fault, actual, err)
 		}
@@ -263,7 +263,7 @@ func TestSelectionOrdinaryOutputRedactsNamesKeyAndOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	selection, err := Open([]*age.X25519Identity{identity}, scope, sealed)
+	selection, err := Open([]*agekey.Identity{identity}, scope, sealed)
 	if err != nil {
 		t.Fatal(err)
 	}

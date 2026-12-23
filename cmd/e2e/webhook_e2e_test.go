@@ -29,8 +29,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -77,7 +76,7 @@ func TestWebhookE2E_AccountReleaseReceiverAcrossApps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +120,7 @@ func TestWebhookE2E_AccountReleaseReceiverAcrossApps(t *testing.T) {
 	disp.HTTPClient = receiver.Client()
 	disp.PerAttempt = time.Second
 	disp.Tick = 20 * time.Millisecond
-	disp.IdentityLoader = func() []*age.X25519Identity { return []*age.X25519Identity{ident} }
+	disp.IdentityLoader = func() []*agekey.Identity { return []*agekey.Identity{ident} }
 	go func() { _ = disp.Run(ctx) }()
 	for range 2 {
 		select {
@@ -176,7 +175,7 @@ func TestWebhookE2E_ApidCreateEnqueuesDelivery(t *testing.T) {
 	// the only thing under test, and a missing identity would
 	// error before the HTTP POST. Seal a synthetic plaintext so the
 	// open path stays in the test's control.
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}
@@ -207,8 +206,8 @@ func TestWebhookE2E_ApidCreateEnqueuesDelivery(t *testing.T) {
 	disp.HTTPClient = srv.Client()
 	disp.PerAttempt = 1 * time.Second
 	disp.Tick = 25 * time.Millisecond
-	disp.IdentityLoader = func() []*age.X25519Identity {
-		return []*age.X25519Identity{ident}
+	disp.IdentityLoader = func() []*agekey.Identity {
+		return []*agekey.Identity{ident}
 	}
 	go func() { _ = disp.Run(ctx) }()
 
@@ -270,7 +269,7 @@ func TestWebhookE2E_DLQAfterSevenFailures(t *testing.T) {
 	}
 
 	// Bypass the seal path — see TestWebhookE2E_ApidCreateEnqueuesDelivery.
-	ident, _ := age.GenerateX25519Identity()
+	ident, _ := agekey.GenerateClassicIdentity()
 	sealed, _ := secretbox.SealBytes(ident.Recipient(), "APP_WEBHOOK", []byte("test-secret"), 1024)
 
 	webhookID := "wh-dlq-1"
@@ -316,8 +315,8 @@ func TestWebhookE2E_DLQAfterSevenFailures(t *testing.T) {
 		state.AppWebhookRetryDefault:    {0, 0, 0, 0, 0, 0, 0},
 		state.AppWebhookRetryAggressive: {0, 0, 0, 0, 0, 0, 0},
 	})
-	disp.IdentityLoader = func() []*age.X25519Identity {
-		return []*age.X25519Identity{ident}
+	disp.IdentityLoader = func() []*agekey.Identity {
+		return []*agekey.Identity{ident}
 	}
 	go func() { _ = disp.Run(ctx) }()
 
@@ -373,7 +372,7 @@ func TestWebhookE2E_RetryPolicyDefaultDrainsCorrectly(t *testing.T) {
 	if _, err := m.CreateApp(ctx, state.App{ID: appID, AccountID: acctID, Slug: "retry-app", Status: "ready"}); err != nil {
 		t.Fatalf("CreateApp: %v", err)
 	}
-	ident, _ := age.GenerateX25519Identity()
+	ident, _ := agekey.GenerateClassicIdentity()
 	sealed, _ := secretbox.SealBytes(ident.Recipient(), "APP_WEBHOOK", []byte("test-secret"), 1024)
 
 	webhookID := "wh-retry-1"
@@ -400,8 +399,8 @@ func TestWebhookE2E_RetryPolicyDefaultDrainsCorrectly(t *testing.T) {
 	disp.PerAttempt = 500 * time.Millisecond
 	disp.Tick = 25 * time.Millisecond
 	disp.Sleeper = func(d time.Duration) {}
-	disp.IdentityLoader = func() []*age.X25519Identity {
-		return []*age.X25519Identity{ident}
+	disp.IdentityLoader = func() []*agekey.Identity {
+		return []*agekey.Identity{ident}
 	}
 
 	// Use the unexported cycle via Run + short ctx deadline so we

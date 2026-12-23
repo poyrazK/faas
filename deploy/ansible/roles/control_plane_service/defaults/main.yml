@@ -266,7 +266,9 @@ faas_schedd_sandbox_ephemeral_detach: false
 # Scale, :1: for Hobby. The base browser names browser sessions on the agent
 # base, which restore no other shape: browser:1024:2:web is what
 # gregale_browse and managed browser sessions boot on Pro and Scale; add
-# browser:2048:2:web only for sessions created with ram_mb 2048. Any other
+# browser:2048:2:web only for sessions created with ram_mb 2048. The base docker
+# names Docker sessions on the agent base (docker:1024:2:registries); without
+# it they restore the agent shape and start their engine slower. Any other
 # shape is captured after its first cold session on a node.
 faas_schedd_sandbox_snapshots: false
 faas_schedd_sandbox_prewarm: []

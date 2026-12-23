@@ -68,6 +68,7 @@ func (h *Handler) fileManifest(w http.ResponseWriter, r *http.Request) {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", "the session sent an unreadable result"))
 		return
 	}
+	h.Sync.listed(end.Bytes)
 	start()
 	line, _ := json.Marshal(api.SandboxManifestLine{End: &api.SandboxManifestEnd{Entries: end.Entries, Bytes: end.Bytes}})
 	_, _ = w.Write(append(line, '\n'))
@@ -98,6 +99,7 @@ func (h *Handler) fileSync(w http.ResponseWriter, r *http.Request) {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", "the session sent an unreadable result"))
 		return
 	}
+	h.Sync.applied(res)
 	if !res.Applied {
 		p := api.NewProblem(http.StatusConflict, api.CodeSandboxSyncConflict, "Sync conflict",
 			"both sides changed these paths since they last agreed; nothing was changed. Resolve them, or sync again with --on-conflict=local to keep the local versions")

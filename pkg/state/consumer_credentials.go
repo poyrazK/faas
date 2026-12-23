@@ -114,6 +114,10 @@ func validateConsumerCredentialField(f ConsumerCredentialField) error {
 	return nil
 }
 
+// consumerCredentialSealedMaxBytes bounds a sealed consumer credential, as
+// the table's CHECK does, with room for hybrid stanzas (ADR-20261203090749 §4).
+const consumerCredentialSealedMaxBytes = 16384 + api.SealedHybridOverheadBytes
+
 func validateConsumerCredential(c ConsumerCredential) error {
 	if err := validateConsumerCredentialIDs(c.AccountID, c.AppID, c.ConsumerID); err != nil {
 		return err
@@ -121,9 +125,9 @@ func validateConsumerCredential(c ConsumerCredential) error {
 	switch {
 	case !api.ValidConsumerCredentialName(c.Name):
 		return fmt.Errorf("consumer credential: invalid name: %w", ErrInvalidArgument)
-	case len(c.SealedValue) == 0 || len(c.SealedValue) > 16384:
-		return fmt.Errorf("consumer credential: sealed value must be 1 to 16384 bytes: %w", ErrInvalidArgument)
-	case len(c.KeyID) > 128:
+	case len(c.SealedValue) == 0 || len(c.SealedValue) > consumerCredentialSealedMaxBytes:
+		return fmt.Errorf("consumer credential: sealed value must be 1 to %d bytes: %w", consumerCredentialSealedMaxBytes, ErrInvalidArgument)
+	case len(c.KeyID) > api.AgeRecipientMaxBytes:
 		return fmt.Errorf("consumer credential: key id too long: %w", ErrInvalidArgument)
 	}
 	return nil

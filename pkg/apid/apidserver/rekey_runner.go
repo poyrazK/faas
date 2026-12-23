@@ -44,8 +44,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/rekey"
 )
@@ -116,7 +115,7 @@ type RunnerOpts struct {
 	// loaded from /etc/faas/secrets/host.age{,.previous}. Index
 	// 0 is the current identity; the rekey seals every row under
 	// identities[0] and unseals any of the loaded identities.
-	Identities []*age.X25519Identity
+	Identities []*agekey.Identity
 	// Config is the Replayer pacing config. Zero value triggers
 	// the production defaults (100 rows/sec, 50/batch, 5s/row
 	// unseal timeout).
