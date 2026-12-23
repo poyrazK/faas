@@ -61,13 +61,14 @@ func TestMetalSandboxPrivateCalls(t *testing.T) {
 	m, vmm := pausableManager(t, kernel, base)
 	ctx := context.Background()
 	account := uuid.NewString()
-	const dbInstance, workerInstance = "sbx-private-db", "sbx-private-worker"
-	dbID, workerID := uuid.NewString(), uuid.NewString()
+	const dbInstance, workerInstance, dockerInstance = "sbx-private-db", "sbx-private-worker", "sbx-private-docker"
+	dbID, workerID, dockerID := uuid.NewString(), uuid.NewString(), uuid.NewString()
 
 	forwarder := &sandboxtcp.Forwarder{Nodes: tcpPublicNodes{serveVmmdOverGRPC(t, m)}}
 	socket := servePrivateCalls(t, &sandboxcalls.Server{
 		Resolve: func(_ context.Context, d agentstore.SandboxPrivateDial) (agentstore.SandboxPrivateTarget, error) {
-			if d.AccountID != account || d.NodeID != "node-1" || d.SandboxID != workerID || d.Instance != workerInstance {
+			if d.AccountID != account || d.NodeID != "node-1" ||
+				(d.SandboxID != workerID || d.Instance != workerInstance) && (d.SandboxID != dockerID || d.Instance != dockerInstance) {
 				return agentstore.SandboxPrivateTarget{}, agentstore.ErrNotFound
 			}
 			switch {
@@ -106,11 +107,16 @@ func TestMetalSandboxPrivateCalls(t *testing.T) {
 	const group = api.SandboxPrivateGroupWildcard
 	wake(fcvm.SandboxWakeRequest{Instance: dbInstance, SandboxID: dbID, Network: api.SandboxNetworkRegistries, PrivateDomains: []string{group}})
 	startGuestEcho(t, m, dbInstance, dbID)
-	// The ready command calls the app, so the boot itself needs the names.
 	begun := time.Now()
-	worker := wake(fcvm.SandboxWakeRequest{Instance: workerInstance, SandboxID: workerID, Network: api.SandboxNetworkNone,
-		PrivateDomains: []string{"billing.staging.internal", group},
-		ReadyCmd:       guestFetch + "fetch http://billing.staging.internal/ready", ReadyTimeout: 20 * time.Second})
+	spec := fcvm.SandboxWakeRequest{Instance: workerInstance, SandboxID: workerID, Network: api.SandboxNetworkNone,
+		PrivateDomains: []string{"billing.staging.internal", group}}
+	// Commands need an image (glibc; the agent base is musl). The ready
+	// command calls the app, so the boot itself needs the names.
+	if root := os.Getenv("FAAS_TEST_SANDBOX_IMAGE_ROOT"); root != "" {
+		spec.ImageKey = fcvm.SellerImageDriveForTest(t, root)
+		spec.ReadyCmd, spec.ReadyTimeout = guestFetch+"fetch http://billing.staging.internal/ready", 20*time.Second
+	}
+	worker := wake(spec)
 	t.Logf("the worker was ready in %d ms", time.Since(begun).Milliseconds())
 
 	run := func(t *testing.T, script string) (string, int) {
@@ -188,6 +194,18 @@ python3 /tmp/peer.py`)
 		appCall(t)
 		peerCall(t)
 		refusals(t)
+	})
+	t.Run("from a container", func(t *testing.T) {
+		if os.Getenv("FAAS_TEST_DOCKER_BASE") != base {
+			t.Skip("set FAAS_TEST_DOCKER_BASE to the agent base when it ships Docker")
+		}
+		wake(fcvm.SandboxWakeRequest{Instance: dockerInstance, SandboxID: dockerID, Network: api.SandboxNetworkRegistries, Docker: true,
+			PrivateDomains: []string{"billing.staging.internal"}})
+		out, code := fcvm.SandboxRootExecForTest(t, m, dockerInstance, dockerID, `tar -C / -chf - bin/busybox lib/ld-musl-x86_64.so.1 | docker import - box >/dev/null &&
+docker run --rm box /bin/busybox wget -T 20 -qO- http://billing.staging.internal/from-a-container`)
+		if want := dockerID + " billing-id /from-a-container 0"; code != 0 || strings.TrimSpace(out) != want {
+			t.Fatalf("exit %d %q, want %q", code, out, want)
+		}
 	})
 }
 

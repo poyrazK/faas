@@ -311,16 +311,16 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	if err != nil {
 		return nil, fmt.Errorf("fcvm: sandbox egress trust boot: %w", err)
 	}
+	privateBoot, err := sandboxPrivateBoot(req.PrivateDomains, manifest != "" && (req.StartCmd != "" || req.ReadyCmd != ""))
+	if err != nil {
+		return nil, fmt.Errorf("fcvm: sandbox private boot: %w", err)
+	}
 	// Every session restored from a snapshot tracks dirty pages
 	// (ADR-20261124075005 amendment 6), ephemeral ones too: any running
 	// session can be forked, and a persistent session (it has a volume) never
 	// restores a warm snapshot, so tracking only persistent sessions would
 	// track no warm-started one. Tracking's cost was within run-to-run noise
 	// (ADR-20261122132055).
-	privateBoot, err := sandboxPrivateBoot(req.PrivateDomains, manifest != "" && (req.StartCmd != "" || req.ReadyCmd != ""))
-	if err != nil {
-		return nil, fmt.Errorf("fcvm: sandbox private boot: %w", err)
-	}
 	var layerBytes int64
 	if !req.warmCapture {
 		layerBytes = sandboxLayerBytes(req.Plan, req.Volume)

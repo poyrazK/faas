@@ -35,6 +35,9 @@ func VMCgroupIntForTest(plan api.Plan, instance, name string) (int64, error) {
 // SandboxRootLayerForTest builds a sandbox session's private layer drive.
 func SandboxRootLayerForTest(t *testing.T) string { return sandboxRootLayer(t) }
 
+// SellerImageDriveForTest packs an unpacked image root as a session image drive.
+func SellerImageDriveForTest(t *testing.T, root string) string { return sellerImageDrive(t, root) }
+
 // SandboxRootExecForTest runs script as root in a session; output and exit code.
 func SandboxRootExecForTest(t *testing.T, m *Manager, instance, sandboxID, script string) (string, int) {
 	return rootExec(t, m, instance, sandboxID, script)
