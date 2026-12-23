@@ -36,12 +36,12 @@ func TestReportDocsProblem(t *testing.T) {
 	cs, ctx := connectSelectedTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true}, "2026-07-28")
 
 	out := callTool(t, ctx, cs, reportDocsProblemTool, docsReportArgs{
-		Page: "https://gregale.dev/docs/cron#limits", Feedback: "The example fails with key " + testToken + ".",
+		Page: "https://gregale.dev/docs/crons#limits", Feedback: "The example fails with key " + testToken + ".",
 	}, false)
 	if !decodeField[bool](t, out, "reported") || decodeField[string](t, out, "id") != "report-1" {
 		t.Fatalf("result = %v", out)
 	}
-	if len(got) != 1 || got[0].Page != "cron" || got[0].Section != "limits" {
+	if len(got) != 1 || got[0].Page != "crons" || got[0].Section != "limits" {
 		t.Fatalf("request = %+v; want the slug and the URL's anchor", got)
 	}
 	if strings.Contains(got[0].Feedback, testToken) || !strings.Contains(got[0].Feedback, "[REDACTED]") {
@@ -49,9 +49,9 @@ func TestReportDocsProblem(t *testing.T) {
 	}
 
 	for _, bad := range []docsReportArgs{
-		{Page: "https://example.com/docs/cron", Feedback: "x"},
-		{Page: "cron", Feedback: "  "},
-		{Page: "cron", Feedback: strings.Repeat("x", api.DocsFeedbackMessageMaxChars+1)},
+		{Page: "https://example.com/docs/crons", Feedback: "x"},
+		{Page: "crons", Feedback: "  "},
+		{Page: "crons", Feedback: strings.Repeat("x", api.DocsFeedbackMessageMaxChars+1)},
 	} {
 		if code := decodeField[string](t, callTool(t, ctx, cs, reportDocsProblemTool, bad, true), "code"); code != "invalid_argument" {
 			t.Errorf("%.40v: code = %q", bad, code)
@@ -61,7 +61,7 @@ func TestReportDocsProblem(t *testing.T) {
 		t.Fatalf("invalid reports reached the API: %+v", got)
 	}
 	limited = true
-	if code := decodeField[string](t, callTool(t, ctx, cs, reportDocsProblemTool, docsReportArgs{Page: "cron", Feedback: "x"}, true), "code"); code != api.CodeDocsFeedbackLimit {
+	if code := decodeField[string](t, callTool(t, ctx, cs, reportDocsProblemTool, docsReportArgs{Page: "crons", Feedback: "x"}, true), "code"); code != api.CodeDocsFeedbackLimit {
 		t.Fatalf("limit code = %q", code)
 	}
 }

@@ -2254,6 +2254,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	t.Helper()
 
 	files := []string{
+		filepath.Join(root, "pkg", "api", "docs_feedback.go"),
 		filepath.Join(root, "pkg", "api", "api_sandbox.go"),
 		filepath.Join(root, "pkg", "api", "api_sandbox_approval.go"),
 		filepath.Join(root, "pkg", "api", "api_sandbox_comparison.go"),
