@@ -42636,6 +42636,126 @@ COMMENT ON TABLE public.agents IS 'ADR-20261027090010 agent definitions; apid is
 
 
 --
+-- Name: ai_model_credit_entries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ai_model_credit_entries (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    kind text NOT NULL,
+    amount_millicents bigint NOT NULL,
+    provider text DEFAULT ''::text NOT NULL,
+    provider_ref text,
+    order_ref text,
+    paid_cents bigint,
+    note text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ai_model_credit_entries_amount_millicents_check CHECK ((amount_millicents <> 0)),
+    CONSTRAINT ai_model_credit_entries_check CHECK (((kind = 'grant'::text) OR ((provider <> ''::text) AND (provider_ref IS NOT NULL) AND (order_ref IS NOT NULL)))),
+    CONSTRAINT ai_model_credit_entries_kind_check CHECK ((kind = ANY (ARRAY['purchase'::text, 'refund'::text, 'grant'::text]))),
+    CONSTRAINT ai_model_credit_entries_note_check CHECK ((length(note) <= 500)),
+    CONSTRAINT ai_model_credit_entries_paid_cents_check CHECK ((paid_cents >= 0))
+);
+
+
+--
+-- Name: ai_model_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ai_model_settings (
+    singleton boolean DEFAULT true NOT NULL,
+    hobby_allowance_millicents bigint DEFAULT 0 NOT NULL,
+    pro_allowance_millicents bigint DEFAULT 0 NOT NULL,
+    scale_allowance_millicents bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ai_model_settings_hobby_allowance_millicents_check CHECK (((hobby_allowance_millicents >= 0) AND (hobby_allowance_millicents <= 100000000))),
+    CONSTRAINT ai_model_settings_pro_allowance_millicents_check CHECK (((pro_allowance_millicents >= 0) AND (pro_allowance_millicents <= 100000000))),
+    CONSTRAINT ai_model_settings_scale_allowance_millicents_check CHECK (((scale_allowance_millicents >= 0) AND (scale_allowance_millicents <= 100000000))),
+    CONSTRAINT ai_model_settings_singleton_check CHECK (singleton)
+);
+
+
+--
+-- Name: ai_model_supplier_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ai_model_supplier_days (
+    supplier_id uuid NOT NULL,
+    usage_date date NOT NULL,
+    cost_millicents bigint NOT NULL,
+    CONSTRAINT ai_model_supplier_days_cost_millicents_check CHECK ((cost_millicents >= 0))
+);
+
+
+--
+-- Name: ai_model_suppliers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ai_model_suppliers (
+    id uuid NOT NULL,
+    name text NOT NULL,
+    origin text NOT NULL,
+    authorization_sealed bytea,
+    resale_approval text DEFAULT ''::text NOT NULL,
+    daily_cost_limit_millicents bigint NOT NULL,
+    enabled boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ai_model_suppliers_authorization_sealed_check CHECK (((octet_length(authorization_sealed) >= 1) AND (octet_length(authorization_sealed) <= 65536))),
+    CONSTRAINT ai_model_suppliers_daily_cost_limit_millicents_check CHECK (((daily_cost_limit_millicents >= 1) AND (daily_cost_limit_millicents <= '1000000000000'::bigint))),
+    CONSTRAINT ai_model_suppliers_enabled_chk CHECK (((NOT enabled) OR ((authorization_sealed IS NOT NULL) AND (length(btrim(resale_approval)) > 0)))),
+    CONSTRAINT ai_model_suppliers_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text)),
+    CONSTRAINT ai_model_suppliers_origin_check CHECK ((origin ~ '^https://[^/?#]+(/[^?#]*)?$'::text)),
+    CONSTRAINT ai_model_suppliers_resale_approval_check CHECK ((length(resale_approval) <= 500))
+);
+
+
+--
+-- Name: ai_model_wallets; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ai_model_wallets (
+    account_id uuid NOT NULL,
+    credit_millicents bigint DEFAULT 0 NOT NULL,
+    allowance_month date DEFAULT (date_trunc('month'::text, (now() AT TIME ZONE 'UTC'::text)))::date NOT NULL,
+    allowance_used_millicents bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ai_model_wallets_allowance_used_millicents_check CHECK ((allowance_used_millicents >= 0))
+);
+
+
+--
+-- Name: ai_supplied_models; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ai_supplied_models (
+    name text NOT NULL,
+    supplier_id uuid NOT NULL,
+    supplier_model text NOT NULL,
+    kind text NOT NULL,
+    output_limit_field text DEFAULT 'max_tokens'::text NOT NULL,
+    input_millicents_per_mtok bigint NOT NULL,
+    cached_input_millicents_per_mtok bigint NOT NULL,
+    output_millicents_per_mtok bigint NOT NULL,
+    context_tokens bigint NOT NULL,
+    max_output_tokens bigint NOT NULL,
+    enabled boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ai_supplied_models_check CHECK (((cached_input_millicents_per_mtok >= 0) AND (cached_input_millicents_per_mtok <= input_millicents_per_mtok))),
+    CONSTRAINT ai_supplied_models_check1 CHECK (((kind <> 'chat'::text) OR ((output_millicents_per_mtok > 0) AND (max_output_tokens > 0)))),
+    CONSTRAINT ai_supplied_models_context_tokens_check CHECK (((context_tokens >= 1) AND (context_tokens <= 100000000))),
+    CONSTRAINT ai_supplied_models_input_millicents_per_mtok_check CHECK (((input_millicents_per_mtok >= 1) AND (input_millicents_per_mtok <= 1000000000))),
+    CONSTRAINT ai_supplied_models_kind_check CHECK ((kind = ANY (ARRAY['chat'::text, 'embeddings'::text]))),
+    CONSTRAINT ai_supplied_models_max_output_tokens_check CHECK (((max_output_tokens >= 0) AND (max_output_tokens <= 10000000))),
+    CONSTRAINT ai_supplied_models_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9._/-]{0,127}$'::text)),
+    CONSTRAINT ai_supplied_models_output_limit_field_check CHECK ((output_limit_field = ANY (ARRAY['max_tokens'::text, 'max_completion_tokens'::text]))),
+    CONSTRAINT ai_supplied_models_output_millicents_per_mtok_check CHECK (((output_millicents_per_mtok >= 0) AND (output_millicents_per_mtok <= 1000000000))),
+    CONSTRAINT ai_supplied_models_supplier_model_check CHECK (((length(supplier_model) >= 1) AND (length(supplier_model) <= 200)))
+);
+
+
+--
 -- Name: alert_channel_resolve_retries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -68361,7 +68481,7 @@ CREATE TABLE public.outbound_integrations (
     ai_semantic_cache jsonb,
     ai_customer_daily_token_limit bigint,
     ai_customer_daily_cost_limit_millicents bigint,
-    CONSTRAINT outbound_customer_integration_policy_chk CHECK (((owner_kind <> 'customer'::text) OR ((provider_auth_mode = 'managed'::text) AND (credential_source = 'customer_sealed'::text) AND ((cardinality(allowed_methods) >= 1) AND (cardinality(allowed_methods) <= 6)) AND ((cardinality(allowed_path_prefixes) >= 1) AND (cardinality(allowed_path_prefixes) <= 32))))),
+    CONSTRAINT outbound_customer_integration_policy_v2_chk CHECK (((owner_kind <> 'customer'::text) OR ((provider_auth_mode = 'managed'::text) AND (credential_source = ANY (ARRAY['customer_sealed'::text, 'gregale'::text])) AND ((cardinality(allowed_methods) >= 1) AND (cardinality(allowed_methods) <= 6)) AND ((cardinality(allowed_path_prefixes) >= 1) AND (cardinality(allowed_path_prefixes) <= 32))))),
     CONSTRAINT outbound_integrations_ai_allow_unmetered_chk CHECK (((NOT ai_allow_unmetered) OR (ai_provider IS NOT NULL))),
     CONSTRAINT outbound_integrations_ai_auto_prompt_cache_chk CHECK (((NOT ai_auto_prompt_cache) OR (ai_provider IS NOT NULL))),
     CONSTRAINT outbound_integrations_ai_content_policy_chk CHECK (((ai_content_email = ANY (ARRAY['off'::text, 'redact'::text, 'block'::text])) AND (ai_content_payment_card = ANY (ARRAY['off'::text, 'redact'::text, 'block'::text])) AND (ai_content_iban = ANY (ARRAY['off'::text, 'redact'::text, 'block'::text])) AND (ai_content_secret = ANY (ARRAY['off'::text, 'redact'::text, 'block'::text])) AND (cardinality(ai_content_blocked_terms) <= 32) AND ((ai_provider IS NOT NULL) OR ((ai_content_email = 'off'::text) AND (ai_content_payment_card = 'off'::text) AND (ai_content_iban = 'off'::text) AND (ai_content_secret = 'off'::text) AND (cardinality(ai_content_blocked_terms) = 0))))),
@@ -68382,7 +68502,7 @@ CREATE TABLE public.outbound_integrations (
     CONSTRAINT outbound_integrations_allowed_path_prefixes_count_chk CHECK ((cardinality(allowed_path_prefixes) <= 32)),
     CONSTRAINT outbound_integrations_burst_check CHECK ((burst > 0)),
     CONSTRAINT outbound_integrations_circuit_breaker_policy_chk CHECK ((((circuit_breaker_failure_threshold = 0) AND (circuit_breaker_open_seconds = 0)) OR (((circuit_breaker_failure_threshold >= 1) AND (circuit_breaker_failure_threshold <= 20)) AND ((circuit_breaker_open_seconds >= 1) AND (circuit_breaker_open_seconds <= 300))))),
-    CONSTRAINT outbound_integrations_credential_source_chk CHECK ((credential_source = ANY (ARRAY['operator_env'::text, 'customer_sealed'::text]))),
+    CONSTRAINT outbound_integrations_credential_source_v2_chk CHECK ((credential_source = ANY (ARRAY['operator_env'::text, 'customer_sealed'::text, 'gregale'::text]))),
     CONSTRAINT outbound_integrations_daily_request_limit_chk CHECK (((daily_request_limit IS NULL) OR ((daily_request_limit >= 1) AND (daily_request_limit <= 100000000)))),
     CONSTRAINT outbound_integrations_max_in_flight_check CHECK ((max_in_flight > 0)),
     CONSTRAINT outbound_integrations_max_retries_chk CHECK (((max_retries >= 0) AND (max_retries <= 2))),
@@ -84904,6 +85024,62 @@ ALTER TABLE ONLY public.agents
 
 ALTER TABLE ONLY public.agents
     ADD CONSTRAINT agents_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: ai_model_credit_entries ai_model_credit_entries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_model_credit_entries
+    ADD CONSTRAINT ai_model_credit_entries_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: ai_model_settings ai_model_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_model_settings
+    ADD CONSTRAINT ai_model_settings_pkey PRIMARY KEY (singleton);
+
+
+--
+-- Name: ai_model_supplier_days ai_model_supplier_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_model_supplier_days
+    ADD CONSTRAINT ai_model_supplier_days_pkey PRIMARY KEY (supplier_id, usage_date);
+
+
+--
+-- Name: ai_model_suppliers ai_model_suppliers_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_model_suppliers
+    ADD CONSTRAINT ai_model_suppliers_name_key UNIQUE (name);
+
+
+--
+-- Name: ai_model_suppliers ai_model_suppliers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_model_suppliers
+    ADD CONSTRAINT ai_model_suppliers_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: ai_model_wallets ai_model_wallets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_model_wallets
+    ADD CONSTRAINT ai_model_wallets_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: ai_supplied_models ai_supplied_models_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_supplied_models
+    ADD CONSTRAINT ai_supplied_models_pkey PRIMARY KEY (name);
 
 
 --
@@ -104343,6 +104519,27 @@ CREATE UNIQUE INDEX agents_account_name_active_idx ON public.agents USING btree 
 
 
 --
+-- Name: ai_model_credit_entries_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ai_model_credit_entries_account_idx ON public.ai_model_credit_entries USING btree (account_id, created_at DESC, id);
+
+
+--
+-- Name: ai_model_credit_entries_ref_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX ai_model_credit_entries_ref_idx ON public.ai_model_credit_entries USING btree (provider, kind, provider_ref) WHERE (provider_ref IS NOT NULL);
+
+
+--
+-- Name: ai_supplied_models_supplier_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ai_supplied_models_supplier_idx ON public.ai_supplied_models USING btree (supplier_id);
+
+
+--
 -- Name: alert_channel_resolve_recovery_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -113969,6 +114166,13 @@ CREATE INDEX outbound_app_bindings_integration_idx ON public.outbound_app_bindin
 --
 
 CREATE INDEX outbound_integration_apps_app_idx ON public.outbound_integration_apps USING btree (app_id, integration_id);
+
+
+--
+-- Name: outbound_integrations_gregale_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX outbound_integrations_gregale_account_idx ON public.outbound_integrations USING btree (account_id) WHERE (credential_source = 'gregale'::text);
 
 
 --
@@ -130195,6 +130399,38 @@ ALTER TABLE ONLY public.agent_worker_pools
 
 ALTER TABLE ONLY public.agents
     ADD CONSTRAINT agents_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ai_model_credit_entries ai_model_credit_entries_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_model_credit_entries
+    ADD CONSTRAINT ai_model_credit_entries_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ai_model_supplier_days ai_model_supplier_days_supplier_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_model_supplier_days
+    ADD CONSTRAINT ai_model_supplier_days_supplier_id_fkey FOREIGN KEY (supplier_id) REFERENCES public.ai_model_suppliers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ai_model_wallets ai_model_wallets_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_model_wallets
+    ADD CONSTRAINT ai_model_wallets_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ai_supplied_models ai_supplied_models_supplier_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_supplied_models
+    ADD CONSTRAINT ai_supplied_models_supplier_id_fkey FOREIGN KEY (supplier_id) REFERENCES public.ai_model_suppliers(id) ON DELETE RESTRICT;
 
 
 --

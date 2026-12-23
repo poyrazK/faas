@@ -30106,5 +30106,86 @@
       "version_id"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "ai_model_suppliers",
+    "columns": [
+      "authorization_sealed",
+      "created_at",
+      "daily_cost_limit_millicents",
+      "enabled",
+      "id",
+      "name",
+      "origin",
+      "resale_approval",
+      "updated_at"
+    ],
+    "kind": "platform_configuration"
+  },
+  {
+    "table": "ai_supplied_models",
+    "columns": [
+      "cached_input_millicents_per_mtok",
+      "context_tokens",
+      "created_at",
+      "enabled",
+      "input_millicents_per_mtok",
+      "kind",
+      "max_output_tokens",
+      "name",
+      "output_limit_field",
+      "output_millicents_per_mtok",
+      "supplier_id",
+      "supplier_model",
+      "updated_at"
+    ],
+    "kind": "platform_configuration"
+  },
+  {
+    "table": "ai_model_settings",
+    "columns": [
+      "hobby_allowance_millicents",
+      "pro_allowance_millicents",
+      "scale_allowance_millicents",
+      "singleton",
+      "updated_at"
+    ],
+    "kind": "platform_configuration"
+  },
+  {
+    "table": "ai_model_supplier_days",
+    "columns": [
+      "cost_millicents",
+      "supplier_id",
+      "usage_date"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "ai_model_wallets",
+    "columns": [
+      "account_id",
+      "allowance_month",
+      "allowance_used_millicents",
+      "credit_millicents",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "ai_model_credit_entries",
+    "columns": [
+      "account_id",
+      "amount_millicents",
+      "created_at",
+      "id",
+      "kind",
+      "note",
+      "order_ref",
+      "paid_cents",
+      "provider",
+      "provider_ref"
+    ],
+    "kind": "account_identity"
   }
 ]

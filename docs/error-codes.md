@@ -2868,7 +2868,7 @@ The response's `title` and `detail` describe the failure.
 
 ### `outbound_ai_request_too_large`
 
-HTTP 413 Request Entity Too Large · AI request body exceeds the size the gateway can check against the content policy; AI request body exceeds the size the gateway can check or sign
+HTTP 413 Request Entity Too Large · AI request body exceeds the size the gateway can check; AI request body exceeds the size the gateway can check against the content policy; AI request body exceeds the size the gateway can check or sign
 
 ### `outbound_ai_reservation_exceeds_budget`
 
@@ -3084,7 +3084,7 @@ Outbound retry budget is exhausted
 
 ### `outbound_route_not_allowed`
 
-Outbound method or path is not allowed
+HTTP 403 Forbidden · Gregale models serve POST /v1/chat/completions, POST /v1/embeddings and GET /v1/models; Outbound method or path is not allowed
 
 See [Outbound integrations](outbound-integrations.md).
 

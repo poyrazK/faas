@@ -170,8 +170,8 @@ func (f *suppliedFixture) must(err error) {
 }
 
 func (f *suppliedFixture) flag(on bool) {
-	f.handler.AIGatewayFlags = platformflags.NewSet(platformflags.NewSnapshot(platformflags.Groups{}, map[string]platformflags.Definition{
-		platformflags.AIGateway: {Enabled: true, Default: true}, platformflags.GregaleModels: {Enabled: on, Default: on}}))
+	f.handler.AIGatewayFlags = platformflags.NewSet(map[string]platformflags.Definition{
+		platformflags.AIGateway: {Enabled: true, Default: true}, platformflags.GregaleModels: {Enabled: on, Default: on}})
 }
 
 func (f *suppliedFixture) balance() aimodels.Balance {
@@ -230,12 +230,12 @@ func TestSuppliedModelConcurrentCallsNeverOverspend(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			f.call(ctx, f.handler, `{"model":"open-chat","messages":[{"role":"user","content":"hi"}],"max_tokens":500}`)
+			f.call(ctx, f.handler, `{"model":"open-chat","messages":[{"role":"user","content":"`+strings.Repeat("word ", 1600)+`"}],"max_tokens":500}`)
 		}()
 	}
 	wg.Wait()
 	served := int64(len(f.bodies))
-	if b := f.balance(); b.CreditMillicents != 500-200*served || b.CreditMillicents < -200 || served == 0 {
+	if b := f.balance(); b.CreditMillicents != 500-200*served || b.CreditMillicents < 0 || served == 0 {
 		t.Fatalf("credit = %d after %d calls", b.CreditMillicents, served)
 	}
 }

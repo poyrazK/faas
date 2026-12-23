@@ -320,6 +320,7 @@ var catalog = []Spec{
 	},
 	{
 		Key:         GregaleModels,
+		Capability:  "gregale-models",
 		Label:       "Gregale-supplied AI models",
 		Description: "Let paid accounts call models Gregale supplies through the AI gateway, paid from their allowance and prepaid credit.",
 		Consumers:   []string{"apid", "outboundd"},

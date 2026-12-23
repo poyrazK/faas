@@ -7961,6 +7961,85 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/outbound/gregale-models:
+    get:
+      tags: [outbound]
+      operationId: listGregaleAIModels
+      summary: List the AI models Gregale supplies.
+      description: Requires MFA and read scope. These models need no provider key; calls are paid from the plan allowance and prepaid credit.
+      x-internal: true
+      responses:
+        '200':
+          description: Models and prices.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GregaleAIModelList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/outbound/gregale-models/connection:
+    post:
+      tags: [outbound]
+      operationId: connectGregaleAIModels
+      summary: Get the integration for Gregale-supplied models, creating it on first use.
+      description: Requires MFA and deploy-write scope. Bind the returned integration to an app to let it call the models.
+      x-internal: true
+      responses:
+        '200':
+          description: The account integration.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GregaleAIConnection' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/outbound/gregale-models/credit:
+    get:
+      tags: [outbound]
+      operationId: getGregaleAICredit
+      summary: Read the AI allowance and credit.
+      description: Requires MFA and read scope. Lists the credit packs on sale and the newest credit changes.
+      x-internal: true
+      responses:
+        '200':
+          description: Allowance, credit, packs and changes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GregaleAICredit' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/outbound/gregale-models/credit/checkouts:
+    post:
+      tags: [outbound]
+      operationId: buyGregaleAICredit
+      summary: Start a checkout for one AI credit pack.
+      description: Requires MFA with a recent step-up, admin scope and a verified email. Credit is added when the payment completes.
+      x-internal: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BuyGregaleAICreditRequest' }
+      responses:
+        '201':
+          description: Where to pay.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GregaleAICreditCheckout' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/outbound/ai-price-catalog:
     get:
       tags: [outbound]
@@ -77018,6 +77097,118 @@ paths:
   # schedd places egress_fanout holds itself on repeated egress fan-out;
   # an operator places or releases a hold after review. While held, the
   # account runs and deploys nothing. Same operator gate as refunds.
+  /v1/admin/ai-models:
+    get:
+      tags: [admin]
+      operationId: getAIModelCatalog
+      summary: Read the AI model suppliers, models and allowances (operator-only).
+      description: Requires an operator. Supplier keys are never returned.
+      responses:
+        '200':
+          description: Suppliers with the current UTC day cost, models and plan allowances.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIModelCatalog' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/admin/ai-models/suppliers/{supplier}:
+    parameters:
+      - name: supplier
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+        description: Supplier name.
+    put:
+      tags: [admin]
+      operationId: putAIModelSupplier
+      summary: Add or replace an AI model supplier (operator-only).
+      description: Requires an operator session with MFA and recent step-up. Omitting api_key keeps the stored key; a new origin needs a new key. Enabling needs a key and a resale approval.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutAIModelSupplierRequest' }
+      responses:
+        '204':
+          description: Saved.
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/admin/ai-models/models:
+    put:
+      tags: [admin]
+      operationId: putAISuppliedModel
+      summary: Add or replace a supplied AI model (operator-only).
+      description: Requires an operator session with MFA and recent step-up, and an Idempotency-Key.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AISuppliedModel' }
+      responses:
+        '204':
+          description: Saved.
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/admin/ai-models/allowances:
+    put:
+      tags: [admin]
+      operationId: putAIModelAllowances
+      summary: Set the monthly AI allowance of each paid plan (operator-only).
+      description: Requires an operator session with MFA and recent step-up, and an Idempotency-Key. The next call uses the new amounts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AIModelAllowances' }
+      responses:
+        '204':
+          description: Saved.
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/admin/accounts/{id}/ai-model-credit:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+        description: Account UUID that receives the credit.
+    post:
+      tags: [admin]
+      operationId: grantAIModelCredit
+      summary: Add AI model credit to an account (operator-only).
+      description: Requires an operator session with MFA and recent step-up. The Idempotency-Key makes a retry count once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GrantAIModelCreditRequest' }
+      responses:
+        '200':
+          description: The balance after the grant.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIModelBalance' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/admin/accounts/{id}/abuse-hold:
     parameters:
       - name: id
@@ -118818,6 +119009,138 @@ components:
         entries:
           type: array
           items: { $ref: '#/components/schemas/OutboundAIPriceEntry' }
+    GregaleAIModel:
+      type: object
+      description: An AI model Gregale supplies.
+      required: [name, kind, input_millicents_per_mtok, cached_input_millicents_per_mtok, output_millicents_per_mtok, context_tokens, max_output_tokens]
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [chat, embeddings] }
+        input_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Price per million input tokens in millicents (USD 0.00001).' }
+        cached_input_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Price per million cached input tokens.' }
+        output_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Price per million output tokens.' }
+        context_tokens: { type: integer, format: int64, minimum: 0 }
+        max_output_tokens: { type: integer, format: int64, minimum: 0 }
+    GregaleAIModelList:
+      type: object
+      description: The AI models Gregale supplies.
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/GregaleAIModel' } }
+    GregaleAIConnection:
+      type: object
+      description: The account integration for Gregale-supplied models.
+      required: [integration_id]
+      properties:
+        integration_id: { type: string, format: uuid }
+    AIModelBalance:
+      type: object
+      description: What an account can spend on Gregale-supplied models.
+      required: [credit_millicents, allowance_millicents, allowance_used_millicents, available_millicents, allowance_resets_at]
+      properties:
+        credit_millicents: { type: integer, format: int64, description: 'Prepaid credit; negative after a refund of spent credit.' }
+        allowance_millicents: { type: integer, format: int64, minimum: 0, description: 'What the plan includes this UTC month.' }
+        allowance_used_millicents: { type: integer, format: int64, minimum: 0 }
+        available_millicents: { type: integer, format: int64, minimum: 0, description: 'What the next calls can spend.' }
+        allowance_resets_at: { type: string, format: date-time }
+    AIModelCreditEntry:
+      type: object
+      description: One change of AI model credit.
+      required: [id, kind, amount_millicents, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [purchase, refund, grant] }
+        amount_millicents: { type: integer, format: int64 }
+        note: { type: string }
+        created_at: { type: string, format: date-time }
+    GregaleAICredit:
+      type: object
+      description: AI allowance, credit, packs on sale and the newest credit changes.
+      required: [credit_millicents, allowance_millicents, allowance_used_millicents, available_millicents, allowance_resets_at, pack_cents, entries]
+      properties:
+        credit_millicents: { type: integer, format: int64, description: 'Prepaid credit; negative after a refund of spent credit.' }
+        allowance_millicents: { type: integer, format: int64, minimum: 0, description: 'What the plan includes this UTC month.' }
+        allowance_used_millicents: { type: integer, format: int64, minimum: 0 }
+        available_millicents: { type: integer, format: int64, minimum: 0, description: 'What the next calls can spend.' }
+        allowance_resets_at: { type: string, format: date-time }
+        pack_cents: { type: array, items: { type: integer, format: int64 }, description: 'Credit packs on sale, in US cents.' }
+        entries: { type: array, items: { $ref: '#/components/schemas/AIModelCreditEntry' } }
+    BuyGregaleAICreditRequest:
+      type: object
+      description: The credit pack to buy.
+      required: [pack_cents]
+      properties:
+        pack_cents: { type: integer, format: int64, minimum: 1, description: 'One of pack_cents of the credit response.' }
+    GregaleAICreditCheckout:
+      type: object
+      description: A hosted checkout.
+      required: [checkout_url]
+      properties:
+        checkout_url: { type: string, format: uri }
+    AIModelSupplier:
+      type: object
+      description: A host whose models Gregale resells.
+      required: [id, name, origin, key_configured, resale_approval, daily_cost_limit_millicents, spent_today_millicents, enabled, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        origin: { type: string, format: uri }
+        key_configured: { type: boolean }
+        resale_approval: { type: string, description: 'Reference to the written resale approval.' }
+        daily_cost_limit_millicents: { type: integer, format: int64, minimum: 0 }
+        spent_today_millicents: { type: integer, format: int64, minimum: 0 }
+        enabled: { type: boolean }
+        updated_at: { type: string, format: date-time }
+    AISuppliedModel:
+      type: object
+      description: A supplied model as operators configure it.
+      required: [name, supplier, supplier_model, kind, output_limit_field, input_millicents_per_mtok, cached_input_millicents_per_mtok, output_millicents_per_mtok, context_tokens, max_output_tokens, enabled]
+      properties:
+        name: { type: string }
+        supplier: { type: string }
+        supplier_model: { type: string, description: 'The name the supplier uses.' }
+        kind: { type: string, enum: [chat, embeddings] }
+        output_limit_field: { type: string, enum: [max_tokens, max_completion_tokens] }
+        input_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Price per million input tokens in millicents (USD 0.00001).' }
+        cached_input_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Price per million cached input tokens.' }
+        output_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Price per million output tokens.' }
+        context_tokens: { type: integer, format: int64, minimum: 0 }
+        max_output_tokens: { type: integer, format: int64, minimum: 0 }
+        enabled: { type: boolean }
+        updated_at: { type: string, format: date-time, description: 'Set by the server.' }
+    AIModelAllowances:
+      type: object
+      description: The monthly allowance each paid plan includes, in millicents.
+      required: [hobby_millicents, pro_millicents, scale_millicents]
+      properties:
+        hobby_millicents: { type: integer, format: int64, minimum: 0 }
+        pro_millicents: { type: integer, format: int64, minimum: 0 }
+        scale_millicents: { type: integer, format: int64, minimum: 0 }
+    AIModelCatalog:
+      type: object
+      description: Suppliers, models and allowances.
+      required: [suppliers, models, allowances]
+      properties:
+        suppliers: { type: array, items: { $ref: '#/components/schemas/AIModelSupplier' } }
+        models: { type: array, items: { $ref: '#/components/schemas/AISuppliedModel' } }
+        allowances: { $ref: '#/components/schemas/AIModelAllowances' }
+    PutAIModelSupplierRequest:
+      type: object
+      description: A supplier to store.
+      required: [origin, resale_approval, daily_cost_limit_millicents, enabled]
+      properties:
+        origin: { type: string, format: uri, description: 'HTTPS origin of the OpenAI-compatible API, without /v1.' }
+        api_key: { type: string, writeOnly: true, description: 'New key; omit to keep the stored one.' }
+        resale_approval: { type: string }
+        daily_cost_limit_millicents: { type: integer, format: int64, minimum: 0 }
+        enabled: { type: boolean }
+    GrantAIModelCreditRequest:
+      type: object
+      description: Credit to add.
+      required: [amount_millicents, note]
+      properties:
+        amount_millicents: { type: integer, format: int64, minimum: 1 }
+        note: { type: string, minLength: 3, maxLength: 500, description: 'Shown to the customer.' }
     OutboundAIPriceCatalogResponse:
       type: object
       description: >-

@@ -1,0 +1,108 @@
+package aimodels_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/aimodels"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db"
+	"github.com/onebox-faas/faas/pkg/db/pgtest"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+func openStore(t *testing.T, plan api.Plan) (*aimodels.Store, string) {
+	t.Helper()
+	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(context.Background(), pool); err != nil {
+		t.Fatal(err)
+	}
+	account, err := state.NewPgStore(pool).CreateAccount(context.Background(), "models-"+uuid.NewString()+"@example.com", plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return aimodels.New(pool), account.ID
+}
+
+func credit(t *testing.T, s *aimodels.Store, account string) int64 {
+	t.Helper()
+	b, err := s.Balance(context.Background(), account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.CreditMillicents
+}
+
+func TestPurchaseAndRefund(t *testing.T) {
+	s, account := openStore(t, api.PlanPro)
+	ctx := context.Background()
+	for range 2 { // a redelivered webhook credits once
+		if err := s.Purchase(ctx, account, "polar", "order-1", 1_000_000, 1200); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := credit(t, s, account); got != 1_000_000 {
+		t.Fatalf("credit = %d", got)
+	}
+	for _, step := range []struct {
+		refund string
+		cents  int64
+		want   int64
+	}{
+		{"r1", 600, 500_000}, // half of the taxed total is half of the credit
+		{"r1", 600, 500_000}, // a replay changes nothing
+		{"r2", 900, 0},       // never more than the pack
+		{"r3", 100, 0},
+	} {
+		known, err := s.Refund(ctx, "polar", "order-1", step.refund, step.cents)
+		if err != nil || !known || credit(t, s, account) != step.want {
+			t.Fatalf("refund %s: known=%t err=%v credit=%d want %d", step.refund, known, err, credit(t, s, account), step.want)
+		}
+	}
+	if known, err := s.Refund(ctx, "polar", "subscription-order", "r9", 100); err != nil || known {
+		t.Fatalf("unrelated refund: %t %v", known, err)
+	}
+	if err := s.Purchase(ctx, uuid.NewString(), "polar", "order-2", 1000, 1); !errors.Is(err, aimodels.ErrConflict) {
+		t.Fatalf("purchase for a missing account = %v", err)
+	}
+	entries, err := s.Entries(ctx, account, 10)
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("entries = %+v, %v", entries, err)
+	}
+}
+
+func TestSupplierNeedsApprovalAndKey(t *testing.T) {
+	s, _ := openStore(t, api.PlanPro)
+	ctx := context.Background()
+	base := aimodels.SupplierUpdate{Name: "host-" + uuid.NewString()[:8], Origin: "https://api.host.test", DailyCostLimitMillicents: 1000, Enabled: true}
+	noApproval, noKey := base, base
+	noApproval.SealedKey, noKey.ResaleApproval = []byte("k"), "contract"
+	for name, update := range map[string]aimodels.SupplierUpdate{"no approval": noApproval, "no key": noKey} {
+		if err := s.PutSupplier(ctx, update); !errors.Is(err, aimodels.ErrInvalid) {
+			t.Errorf("%s = %v", name, err)
+		}
+	}
+	good := noKey
+	good.SealedKey = []byte("k")
+	if err := s.PutSupplier(ctx, good); err != nil {
+		t.Fatal(err)
+	}
+	good.SealedKey = nil
+	if err := s.PutSupplier(ctx, good); err != nil {
+		t.Fatalf("keeping the key = %v", err)
+	}
+	good.Origin = "https://other.host.test"
+	if err := s.PutSupplier(ctx, good); !errors.Is(err, aimodels.ErrConflict) {
+		t.Fatalf("the stored key would go to another host: %v", err)
+	}
+}
+
+func TestConnectNeedsAPaidPlan(t *testing.T) {
+	s, account := openStore(t, api.PlanFree)
+	if _, err := s.Connect(context.Background(), account, 10); err == nil {
+		t.Fatal("a Free account connected")
+	}
+}

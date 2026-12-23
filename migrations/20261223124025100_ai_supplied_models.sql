@@ -1,7 +1,7 @@
 -- migration-compat: expand
 -- Gregale-supplied AI models: suppliers, models, allowances, account wallets
 -- and the credit ledger. An outbound integration gains the credential source
--- 'gregale'; the widened CHECKs are validated by the next migration.
+-- 'gregale'.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
@@ -86,11 +86,11 @@ CREATE TABLE IF NOT EXISTS ai_model_supplier_days (
     PRIMARY KEY (supplier_id, usage_date)
 );
 
-ALTER TABLE outbound_integrations DROP CONSTRAINT IF EXISTS outbound_integrations_credential_source_chk;
-ALTER TABLE outbound_integrations ADD CONSTRAINT outbound_integrations_credential_source_chk
+-- The widened CHECKs get new names: the next migration validates them and the
+-- one after it drops the narrow ones.
+ALTER TABLE outbound_integrations ADD CONSTRAINT outbound_integrations_credential_source_v2_chk
     CHECK (credential_source IN ('operator_env', 'customer_sealed', 'gregale')) NOT VALID;
-ALTER TABLE outbound_integrations DROP CONSTRAINT IF EXISTS outbound_customer_integration_policy_chk;
-ALTER TABLE outbound_integrations ADD CONSTRAINT outbound_customer_integration_policy_chk CHECK (
+ALTER TABLE outbound_integrations ADD CONSTRAINT outbound_customer_integration_policy_v2_chk CHECK (
     owner_kind <> 'customer'
     OR (provider_auth_mode = 'managed'
         AND credential_source IN ('customer_sealed', 'gregale')
@@ -100,15 +100,7 @@ ALTER TABLE outbound_integrations ADD CONSTRAINT outbound_customer_integration_p
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
 DELETE FROM outbound_integrations WHERE credential_source = 'gregale';
-ALTER TABLE outbound_integrations DROP CONSTRAINT IF EXISTS outbound_customer_integration_policy_chk;
-ALTER TABLE outbound_integrations ADD CONSTRAINT outbound_customer_integration_policy_chk CHECK (
-    owner_kind <> 'customer'
-    OR (provider_auth_mode = 'managed'
-        AND credential_source = 'customer_sealed'
-        AND cardinality(allowed_methods) BETWEEN 1 AND 6
-        AND cardinality(allowed_path_prefixes) BETWEEN 1 AND 32)) NOT VALID;
-ALTER TABLE outbound_integrations DROP CONSTRAINT IF EXISTS outbound_integrations_credential_source_chk;
-ALTER TABLE outbound_integrations ADD CONSTRAINT outbound_integrations_credential_source_chk
-    CHECK (credential_source IN ('operator_env', 'customer_sealed')) NOT VALID;
+ALTER TABLE outbound_integrations DROP CONSTRAINT IF EXISTS outbound_customer_integration_policy_v2_chk;
+ALTER TABLE outbound_integrations DROP CONSTRAINT IF EXISTS outbound_integrations_credential_source_v2_chk;
 DROP TABLE IF EXISTS ai_model_supplier_days, ai_model_credit_entries, ai_model_wallets, ai_model_settings,
     ai_supplied_models, ai_model_suppliers;
