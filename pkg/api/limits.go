@@ -13543,6 +13543,12 @@ var (
 	// window and a settle wait each. Its steps type at most
 	// SandboxDesktopActionTypeMaxChars together, as one type action does.
 	SandboxDesktopStepsTimeoutSec = 90
+	// A steps action's wait steps, which only a computer-use run records
+	// (ADR-20261215080439 amendment 5), pause at most
+	// SandboxDesktopStepsWaitMaxMS together, so the steps around them keep
+	// most of SandboxDesktopStepsTimeoutSec: one wait of
+	// SandboxDesktopRunWaitMaxSec, or several shorter ones.
+	SandboxDesktopStepsWaitMaxMS = SandboxDesktopRunWaitMaxSec * 1000
 	// On a desktop whose image predates act --wait, a step but the last runs
 	// alone and is followed by a pause of SandboxDesktopStepPauseMS in place
 	// of the settle wait (the MCP act tool's and gregale_desktop's steps).
