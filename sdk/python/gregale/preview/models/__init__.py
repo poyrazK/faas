@@ -354,6 +354,7 @@ from .api_consumer_response_status import APIConsumerResponseStatus
 from .api_consumer_route_usage import APIConsumerRouteUsage
 from .api_consumer_signed_up_webhook_payload import APIConsumerSignedUpWebhookPayload
 from .api_consumer_spend_cap_response import APIConsumerSpendCapResponse
+from .api_consumer_statement_agent_task_response import APIConsumerStatementAgentTaskResponse
 from .api_consumer_statement_fee_response import APIConsumerStatementFeeResponse
 from .api_consumer_statement_fee_response_kind import APIConsumerStatementFeeResponseKind
 from .api_consumer_trial_response import APIConsumerTrialResponse
@@ -9854,6 +9855,7 @@ __all__ = (
     "APIConsumerRouteUsage",
     "APIConsumerSignedUpWebhookPayload",
     "APIConsumerSpendCapResponse",
+    "APIConsumerStatementAgentTaskResponse",
     "APIConsumerStatementFeeResponse",
     "APIConsumerStatementFeeResponseKind",
     "APIConsumerTrialResponse",
