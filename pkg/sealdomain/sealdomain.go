@@ -167,6 +167,8 @@ var registry = []Spec{
 	{Domain: Outbound, Readers: []string{"outboundd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("outbound_integration_credentials", "authorization_sealed"),
 		cols("outbound_integration_credential_keys", "authorization_sealed"),
+		// ADR-20261222164500 slice 3: a platform tenant's own model keys.
+		cols("platform_tenant_model_keys", "authorization_sealed"),
 	)},
 	// ADR-20261110210000 slice 3j: the control plane's secretd pulls from
 	// apps' private registries with it.

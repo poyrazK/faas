@@ -70,16 +70,18 @@ type GithubWebhookSecretRow struct {
 	Secret         GithubWebhookSecret
 }
 
-// Outbound credential envelope kinds: the integration's primary credential
-// and the extra keys of its pool (ADR-991).
+// Outbound credential envelope kinds: the integration's primary credential,
+// the extra keys of its pool (ADR-991) and a platform tenant's own model key
+// (ADR-20261222164500 slice 3).
 const (
-	OutboundSealedCredentialPrimary = "primary"
-	OutboundSealedCredentialPoolKey = "pool"
+	OutboundSealedCredentialPrimary   = "primary"
+	OutboundSealedCredentialPoolKey   = "pool"
+	OutboundSealedCredentialTenantKey = "tenant"
 )
 
 // OutboundSealedCredential is one sealed outbound provider credential,
 // listed for a seal-domain re-seal. ID is the integration ID for a primary
-// credential and the key ID for a pool key.
+// credential and the key ID for a pool or tenant key.
 type OutboundSealedCredential struct {
 	Kind   string
 	ID     string
@@ -99,6 +101,9 @@ func (s *PgStore) ListOutboundSealedCredentials(ctx context.Context, afterKind, 
 			UNION ALL
 			SELECT 'pool', id::text, authorization_sealed
 			  FROM outbound_integration_credential_keys
+			UNION ALL
+			SELECT 'tenant', id::text, authorization_sealed
+			  FROM platform_tenant_model_keys
 		) credential
 		 WHERE (kind, id) > ($1, $2)
 		 ORDER BY kind, id
@@ -137,6 +142,9 @@ func (s *PgStore) ResealOutboundCredential(ctx context.Context, c OutboundSealed
 		          WHERE integration_id = $1::uuid AND authorization_sealed = $2`
 	case OutboundSealedCredentialPoolKey:
 		query = `UPDATE outbound_integration_credential_keys SET authorization_sealed = $3
+		          WHERE id = $1::uuid AND authorization_sealed = $2`
+	case OutboundSealedCredentialTenantKey:
+		query = `UPDATE platform_tenant_model_keys SET authorization_sealed = $3
 		          WHERE id = $1::uuid AND authorization_sealed = $2`
 	default:
 		return false, fmt.Errorf("state: reseal outbound credential: unknown kind %q", c.Kind)

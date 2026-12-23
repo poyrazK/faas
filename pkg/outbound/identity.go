@@ -76,6 +76,9 @@ type AgentRunIdentity struct {
 type AgentRunGrant struct {
 	TenantID           string
 	AIBudgetMillicents int64
+	// CustomerKey reports a run sold on the customer's own provider key
+	// (ADR-20261222164500 slice 3).
+	CustomerKey bool
 }
 
 // AgentRunAuthorizer checks, for every request, that the run is running

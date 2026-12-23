@@ -25,26 +25,32 @@ func NewPostgresAgentRuns(pool *pgxpool.Pool) (*PostgresAgentRuns, error) {
 }
 
 // AuthorizeAgentRun allows the call when the run is running under the
-// identity's lease, its tenant and version match, and its version names the
-// integration for the integration's provider.
+// identity's lease, its tenant and version match, its tenant (if any) is
+// active, and its version names the integration for the integration's
+// provider. A suspended customer's run is refused at its next call.
 func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity AgentRunIdentity, integrationID string) (AgentRunGrant, bool, error) {
 	if !validAgentRunIDs(identity, integrationID) {
 		return AgentRunGrant{}, false, nil
 	}
 	var grant AgentRunGrant
 	err := a.pool.QueryRow(ctx, `
-		SELECT coalesce(run.tenant_id::text, ''), run.ai_budget_millicents
+		SELECT coalesce(run.tenant_id::text, ''), run.ai_budget_millicents, coalesce(offer.model_key = 'customer', false)
 		  FROM agent_runs run
 		  JOIN agent_versions version
 		    ON version.agent_id = run.agent_id AND version.version = run.agent_version
 		  JOIN outbound_integrations integration
 		    ON integration.id = $5::uuid AND integration.account_id = run.account_id
+		  LEFT JOIN agent_offer_revisions offer
+		    ON offer.agent_id = run.agent_id AND offer.revision = run.offer_revision
 		 WHERE run.id = $1::uuid
 		   AND run.account_id = $2::uuid
 		   AND run.lease_token = $3
 		   AND run.agent_id = $4::uuid
 		   AND run.agent_version = $6
 		   AND coalesce(run.tenant_id::text, '') = $7
+		   AND (run.tenant_id IS NULL OR EXISTS (
+		       SELECT 1 FROM platform_tenants tenant
+		        WHERE tenant.id = run.tenant_id AND tenant.account_id = run.account_id AND tenant.status = 'active'))
 		   AND run.state = 'running'
 		   AND run.lease_expires_at > clock_timestamp()
 		   AND run.cancel_requested_at IS NULL
@@ -54,7 +60,7 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		   AND integration.ai_provider IS NOT NULL
 		   AND version.model_integrations ->> integration.ai_provider = integration.id::text`,
 		identity.RunID, identity.AccountID, identity.LeaseToken, identity.AgentID, integrationID, identity.AgentVersion, identity.TenantID,
-	).Scan(&grant.TenantID, &grant.AIBudgetMillicents)
+	).Scan(&grant.TenantID, &grant.AIBudgetMillicents, &grant.CustomerKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AgentRunGrant{}, false, nil
 	}
