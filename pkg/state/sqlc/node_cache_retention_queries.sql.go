@@ -73,6 +73,10 @@ UNION ALL
 SELECT mem_storage_key::text, 'other'::text
   FROM migration_leases
  WHERE mem_storage_key LIKE 'snap/%'
+UNION ALL
+SELECT storage_key::text, (CASE WHEN state = 'deleting' THEN 'stale' ELSE 'live' END)::text
+  FROM sandbox_warm_snapshots
+ WHERE storage_key LIKE 'snap/%'
 `
 
 type ListReferencedSnapshotCaptureKeysRow struct {
@@ -84,7 +88,8 @@ type ListReferencedSnapshotCaptureKeysRow struct {
 // a compute node can drop cached captures nothing references. use is 'live'
 // for a non-stale snapshot (evicted last), 'stale' for a stale one (evicted
 // first) and 'other' for branch captures, crash captures and in-flight live
-// migrations, which reference captures outside the snapshots table.
+// migrations, which reference captures outside the snapshots table. A warm
+// sandbox snapshot is only in its node's cache, so it is 'live' until retired.
 func (q *Queries) ListReferencedSnapshotCaptureKeys(ctx context.Context, db DBTX) ([]ListReferencedSnapshotCaptureKeysRow, error) {
 	rows, err := db.Query(ctx, listReferencedSnapshotCaptureKeys)
 	if err != nil {
