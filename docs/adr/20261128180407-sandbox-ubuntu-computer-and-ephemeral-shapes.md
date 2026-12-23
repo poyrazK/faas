@@ -133,7 +133,7 @@ Rollout: the migration is additive and precedes schedd. An older schedd ignores 
 
 ## Amendment 4 (2026-12-23): warm snapshots stay on their node
 
-A warm snapshot was uploaded to the shared store before its capture ended, which on a remote object store takes about a minute per GB. The capture VM holds its RAM for that long, and only the node that made the snapshot ever restores it.
+A warm snapshot was compressed and uploaded to the shared store before its capture ended. The capture VM holds its RAM for that long, and only the node that made the snapshot ever restores it. On the EC2 test box, with the production S3 driver writing to a loopback server (so no network time), a 1 GB two-vCPU capture took 16.9 s with the upload and 8.3 s without it (p50, n=5).
 
 1. **No upload.** vmmd writes a warm capture's objects to the node's artifact cache only, as ordinary evictable entries. A node whose storage has no cache in front of it writes to the store as before.
 2. **The cache sweep knows them.** The node cache sweep removes captures that no row references after six hours, and it did not read `sandbox_warm_snapshots`: a node would have dropped every warm snapshot at that age and fetched it again from the shared store. `capturing` and `ready` rows now count as live, so they are evicted last, and `deleting` ones are evicted first.

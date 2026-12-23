@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -113,6 +114,9 @@ func TestMemStoreNodeCacheRetentionLiveLayers(t *testing.T) {
 func TestPgStoreNodeCacheRetentionWarmSandboxSnapshots(t *testing.T) {
 	ctx := context.Background()
 	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
 	want := map[string]state.CaptureUse{}
 	for i, w := range []struct {
 		state string
