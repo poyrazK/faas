@@ -25,13 +25,14 @@ func init() {
 }
 
 type syncSandboxWorkspaceArgs struct {
-	SandboxID  string `json:"sandbox_id" jsonschema:"Ready or frozen sandbox session ID"`
-	Path       string `json:"path" jsonschema:"Absolute local directory to sync"`
-	To         string `json:"to,omitempty" jsonschema:"Directory inside the sandbox workspace; defaults to /workspace"`
-	Direction  string `json:"direction,omitempty" jsonschema:"both (default), push (local to sandbox only) or pull (sandbox to local only)"`
-	OnConflict string `json:"on_conflict,omitempty" jsonschema:"A path changed on both sides: fail (default, nothing changes), local, remote or keep-both"`
-	DryRun     bool   `json:"dry_run,omitempty" jsonschema:"Report what would change without changing anything"`
-	NoGit      bool   `json:"no_git,omitempty" jsonschema:"Send the whole tree on a first sync instead of letting the sandbox fetch the repository's commit from origin"`
+	SandboxID    string `json:"sandbox_id" jsonschema:"Ready or frozen sandbox session ID"`
+	Path         string `json:"path" jsonschema:"Absolute local directory to sync"`
+	To           string `json:"to,omitempty" jsonschema:"Directory inside the sandbox workspace; defaults to /workspace"`
+	Direction    string `json:"direction,omitempty" jsonschema:"both (default), push (local to sandbox only) or pull (sandbox to local only)"`
+	OnConflict   string `json:"on_conflict,omitempty" jsonschema:"A path changed on both sides: fail (default, nothing changes), local, remote or keep-both"`
+	AllowDeletes bool   `json:"allow_deletes,omitempty" jsonschema:"Make deletes a sync otherwise refuses: more than 50 files, or over a quarter of the synced files. Ask the user first"`
+	DryRun       bool   `json:"dry_run,omitempty" jsonschema:"Report what would change without changing anything"`
+	NoGit        bool   `json:"no_git,omitempty" jsonschema:"Send the whole tree on a first sync instead of letting the sandbox fetch the repository's commit from origin"`
 }
 
 func registerSandboxSync(s *mcp.Server, m *management) {
@@ -40,7 +41,7 @@ func registerSandboxSync(s *mcp.Server, m *management) {
 	if m.opts.LocalCLI == nil || m.remote() || m.sandboxAccess() != nil || !m.sandboxWrites() {
 		return
 	}
-	registerTool(s, m, sandboxSyncTool, "Sync a local directory with a sandbox session's workspace directory, sending only what changed each way since the last sync (content hashes, .gitignore respected, .git never sent; large files as chunks). A path changed on both sides stops the sync and is reported in sync_conflicts unless on_conflict says which version to keep. A first sync of a Git repository lets the sandbox fetch its commit from origin. Conflicts come back as applied=false with the conflicting paths; detail says whether files pulled from the sandbox were kept. Run it again after changes.", false, m.syncSandboxWorkspace)
+	registerTool(s, m, sandboxSyncTool, "Sync a local directory with a sandbox session's workspace directory, sending only what changed each way since the last sync (content hashes, .gitignore respected, .git never sent; large files as chunks). A path changed on both sides stops the sync and is reported in sync_conflicts unless on_conflict says which version to keep. A first sync of a Git repository lets the sandbox fetch its commit from origin. Conflicts come back as applied=false with the conflicting paths; detail says whether files pulled from the sandbox were kept. A sync that would delete many files changes nothing and answers applied=false with code sandbox_sync_bulk_delete. Run it again after changes.", false, m.syncSandboxWorkspace)
 }
 
 func (m *management) syncSandboxWorkspace(ctx context.Context, a syncSandboxWorkspaceArgs) (any, error) {
@@ -61,6 +62,9 @@ func (m *management) syncSandboxWorkspace(ctx context.Context, a syncSandboxWork
 	if a.OnConflict != "" {
 		args = append(args, "--on-conflict", a.OnConflict)
 	}
+	if a.AllowDeletes {
+		args = append(args, "--allow-deletes")
+	}
 	if a.DryRun {
 		args = append(args, "--dry-run")
 	}
@@ -75,6 +79,10 @@ func (m *management) syncSandboxWorkspace(ctx context.Context, a syncSandboxWork
 		// nothing, or (when the push met the conflict) the pulled files.
 		return map[string]any{"applied": false, "code": api.CodeSandboxSyncConflict, "detail": apiErr.Problem.Detail,
 			"conflicts": apiErr.Problem.SyncConflicts, "next": "resolve the paths, or call again with on_conflict local, remote or keep-both"}, nil
+	}
+	if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeSandboxSyncBulkDelete {
+		return map[string]any{"applied": false, "code": api.CodeSandboxSyncBulkDelete, "detail": apiErr.Problem.Detail,
+			"next": "check with the user that these files were meant to be deleted, then call again with allow_deletes true"}, nil
 	}
 	if err != nil {
 		return nil, err

@@ -20,7 +20,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"testing"
 )
 
@@ -82,6 +81,12 @@ type vectorPlan struct {
 	Policy    string           `json:"policy"`
 	Plan      vectorPlanResult `json:"plan"`
 	NextBase  []Entry          `json:"next_base"`
+	// BulkDeletes are the plan's deletes over the limit; HeldPush and
+	// HeldPull are the paths left to sync once they are held. Only the
+	// vectors that hold deletes carry them.
+	BulkDeletes []BulkDelete `json:"bulk_deletes,omitempty"`
+	HeldPush    []string     `json:"held_push,omitempty"`
+	HeldPull    []string     `json:"held_pull,omitempty"`
 }
 
 type vectorTreeFile struct {
@@ -132,8 +137,6 @@ type vectors struct {
 	Scan          vectorScan         `json:"scan"`
 	Fetch         vectorFetch        `json:"fetch"`
 }
-
-func hashOf(c byte) string { return strings.Repeat(string(c), 64) }
 
 func buildVectors(t *testing.T) vectors {
 	t.Helper()
@@ -235,6 +238,22 @@ func buildVectors(t *testing.T) vectors {
 			[]Entry{withPath(f1, "a"), withPath(f2, "b"), withPath(f2, "d"), withPath(f1, "e")}, DirectionBoth, OnConflictFail),
 	)
 
+	// Bulk deletes: at and over each limit, a move, both sides at once, and
+	// puts that need a held delete gone first.
+	big := manyEntries("d/", 60)
+	small := manyEntries("s/", 40)
+	mixed := append(manyEntries("d/", 60), withPath(f1, "file"), withPath(f1, "edit"))
+	twoSided := append(manyEntries("a/", 60), manyEntries("b/", 60)...)
+	v.Plans = append(v.Plans,
+		planVector(small, small[10:], small, DirectionBoth, OnConflictFail),
+		planVector(small, small[11:], small, DirectionBoth, OnConflictFail),
+		planVector(small, small, small[11:], DirectionBoth, OnConflictFail),
+		planVector(small[:12], small[9:12], small[:12], DirectionBoth, OnConflictFail),
+		planVector(big, manyEntries("moved/", 60), big, DirectionBoth, OnConflictFail),
+		planVector(mixed, []Entry{withPath(f2, "d"), withPath(f2, "file/in"), withPath(f2, "edit")}, mixed, DirectionBoth, OnConflictFail),
+		planVector(twoSided, twoSided[60:], twoSided[:60], DirectionBoth, OnConflictFail),
+	)
+
 	// A scanned tree.
 	v.Scan = vectorScan{
 		Files: []vectorTreeFile{
@@ -329,7 +348,19 @@ func planVector(base, local, remote []Entry, dir, pol string) vectorPlan {
 		nextEntries = append(nextEntries, e)
 	}
 	sort.Slice(nextEntries, func(i, j int) bool { return nextEntries[i].Path < nextEntries[j].Path })
+	bulk := plan.BulkDeletes(b)
+	var heldPush, heldPull []string
+	if len(bulk) > 0 {
+		rest := plan.HoldDeletes(bulk)
+		for _, op := range rest.Push {
+			heldPush = append(heldPush, op.Path)
+		}
+		for _, op := range rest.Pull {
+			heldPull = append(heldPull, op.Path)
+		}
+	}
 	return vectorPlan{Base: base, Local: local, Remote: remote, Direction: dir, Policy: pol, NextBase: nextEntries,
+		BulkDeletes: bulk, HeldPush: heldPush, HeldPull: heldPull,
 		Plan: vectorPlanResult{Push: ops(plan.Push), Pull: ops(plan.Pull), KeepBoth: orEmpty(plan.KeepBoth), Conflicts: conflicts,
 			LeftLocal: orEmpty(plan.LeftLocal), LeftRemote: orEmpty(plan.LeftRemote), InSync: plan.InSync}}
 }
