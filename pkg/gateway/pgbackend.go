@@ -1980,6 +1980,23 @@ func (b *PGBackend) CapacityCount(appID string) int {
 func (b *PGBackend) LaneCapacityCount(appID, deploymentID string) int {
 	b.tgtMu.RLock()
 	defer b.tgtMu.RUnlock()
+	return b.laneCapacityCountLocked(appID, deploymentID)
+}
+
+// admitFastPathCountLocked counts the instances that let Admit answer at
+// capacity without asking schedd. Only the requested lane's count: two warm
+// production releases of an app with max_concurrency 1 otherwise refused every
+// wake of its stage, which schedd would have admitted against the stage's own
+// ceiling (prod 2026-12-23, a full clone answered 503). Before the production
+// weights load, a request naming no deployment counts the whole app.
+func (b *PGBackend) admitFastPathCountLocked(appID, deploymentID string) int {
+	if picker := b.appsPicker[appID]; picker != nil && deploymentID == "" && len(picker.weights) == 0 {
+		return b.targetCountLocked(appID)
+	}
+	return b.laneCapacityCountLocked(appID, deploymentID)
+}
+
+func (b *PGBackend) laneCapacityCountLocked(appID, deploymentID string) int {
 	picker := b.appsPicker[appID]
 	if picker == nil {
 		return 0
@@ -2417,19 +2434,13 @@ func (b *PGBackend) admitSynchronous(ctx context.Context, appID, deploymentID, s
 	// different packages can read it without a public field.
 	b.recordScope(appID, scope)
 	// Cheap fast path: refuse before we spend a gRPC round-trip.
-	// Σ over all per-deployment targetSets (issue #556 acceptance #3).
-	// A deployment smoke always asks schedd (skipsAdmitFastPath).
+	// Σ over the per-deployment targetSets of the requested lane (issue #556
+	// acceptance #3). A deployment smoke always asks schedd (skipsAdmitFastPath).
 	b.tgtMu.Lock()
 	picker := b.appsPicker[appID]
-	if picker != nil && !skipsAdmitFastPath(trigger) {
-		total := 0
-		for _, set := range picker.sets {
-			total += len(set.entries)
-		}
-		if total >= maxConcurrency {
-			b.tgtMu.Unlock()
-			return "", WakeMethodUnspecified, true, nil
-		}
+	if picker != nil && !skipsAdmitFastPath(trigger) && b.admitFastPathCountLocked(appID, deploymentID) >= maxConcurrency {
+		b.tgtMu.Unlock()
+		return "", WakeMethodUnspecified, true, nil
 	}
 	b.tgtMu.Unlock()
 
