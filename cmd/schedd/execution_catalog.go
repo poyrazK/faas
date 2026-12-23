@@ -19,7 +19,7 @@ import (
 )
 
 // executionKernelDigestEnv names the release kernel's sha256 (the manifest's
-// release.kernel_digest). Setting it switches standard-profile runtimes to the
+// release.kernel_digest). Setting it switches runtimes and dependency profiles to the
 // catalog: without it, or when a runtime still has FAAS_EXECUTION_<RUNTIME>_*
 // pins, the pinned path stays authoritative.
 const executionKernelDigestEnv = "FAAS_EXECUTION_KERNEL_DIGEST"
@@ -28,7 +28,7 @@ type currentBaseProducers interface {
 	GetCurrentBaseImageProducer(context.Context, string) (state.BaseImageProducer, error)
 }
 
-// executionArtifactCatalog resolves a standard-profile runtime from what the
+// executionArtifactCatalog resolves a runtime or dependency profile from what the
 // release already published: imaged's current runner base for the runtime
 // (its bytes digest and the guest-init it embeds), the node's Firecracker
 // kernel and the platform marker layer imaged publishes beside the bases.
@@ -128,7 +128,15 @@ func newExecutionArtifactCatalog(producers currentBaseProducers, fcVersion strin
 }
 
 func (c *executionArtifactCatalog) resolve(ctx context.Context, rt api.ExecutionRuntime, shape api.ExecutionSnapshotShape) (sched.ExecutionRuntimeArtifacts, error) {
-	if c.kernelDigest == "" || shape.Profile.Normalized() != api.ExecutionProfileStandard || c.runtimePinned(rt) {
+	// artifactName names the profile's base and marker layer: the runtime for
+	// the standard profile, the profile itself for a platform-owned
+	// dependency profile, whose base imaged stages under its own name.
+	profile := shape.Profile.Normalized()
+	artifactName := string(rt)
+	if profile != api.ExecutionProfileStandard {
+		artifactName = string(profile)
+	}
+	if c.kernelDigest == "" || c.artifactsPinned(rt, profile) {
 		return c.pinned(ctx, rt, shape)
 	}
 	if err := ctx.Err(); err != nil {
@@ -143,7 +151,7 @@ func (c *executionArtifactCatalog) resolve(ctx context.Context, rt api.Execution
 	if c.fcVersion == "" {
 		return sched.ExecutionRuntimeArtifacts{}, fmt.Errorf("%w: firecracker version unknown", sched.ErrExecutionRuntimeArtifactsUnavailable)
 	}
-	baseKey := storagekey.BaseForArch(string(rt), c.arch)
+	baseKey := storagekey.BaseForArch(artifactName, c.arch)
 	producer, err := c.producers.GetCurrentBaseImageProducer(ctx, baseKey)
 	if err != nil {
 		return sched.ExecutionRuntimeArtifacts{}, fmt.Errorf("%w: %s has no current producer: %w", sched.ErrExecutionRuntimeArtifactsUnavailable, baseKey, err)
@@ -160,22 +168,26 @@ func (c *executionArtifactCatalog) resolve(ctx context.Context, rt api.Execution
 		baseDigest, executor = node.BaseDigest, node.GuestInitDigest
 	}
 	return sched.ExecutionRuntimeArtifacts{
-		Profile:             api.ExecutionProfileStandard,
+		Profile:             profile,
 		Architecture:        c.arch,
 		KernelDigest:        c.kernelDigest,
 		GuestExecutorDigest: executor,
 		BaseImageDigest:     baseDigest,
 		KernelKey:           storagekey.Kernel(c.fcVersion),
 		BaseKey:             baseKey,
-		LayerKey:            storagekey.ExecutionMarkerLayer(string(rt)),
+		LayerKey:            storagekey.ExecutionMarkerLayer(artifactName),
 		FCVersion:           c.fcVersion,
 	}, nil
 }
 
-// runtimePinned keeps an operator's explicit per-runtime release pin (and the
-// acceptance harness, which pins every field) authoritative over the catalog.
-func (c *executionArtifactCatalog) runtimePinned(rt api.ExecutionRuntime) bool {
+// artifactsPinned keeps an operator's explicit release pin for a runtime or
+// profile (and the acceptance harness, which pins every field) authoritative
+// over the catalog.
+func (c *executionArtifactCatalog) artifactsPinned(rt api.ExecutionRuntime, profile api.ExecutionProfile) bool {
 	prefix := "FAAS_EXECUTION_" + strings.ToUpper(string(rt)) + "_"
+	if profile != api.ExecutionProfileStandard {
+		prefix += strings.ToUpper(strings.ReplaceAll(string(profile), "-", "_")) + "_"
+	}
 	for _, field := range []string{"ARCH", "KERNEL_DIGEST", "EXECUTOR_DIGEST", "BASE_DIGEST", "KERNEL_KEY", "BASE_KEY", "LAYER_KEY", "FC_VERSION"} {
 		if strings.TrimSpace(c.getenv(prefix+field)) != "" {
 			return true
