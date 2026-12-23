@@ -71,6 +71,10 @@ func (m *MemStore) IngestFlagEvents(_ context.Context, in FlagEventIngest) (Flag
 	var res FlagEventIngestResult
 	kept := make([]FlagConversionEvent, 0, len(in.Events))
 	for _, e := range in.Events {
+		if in.keepsAnonymous(e) {
+			kept = append(kept, e)
+			continue
+		}
 		t, ok := m.platformTenants[e.CustomerID]
 		if !ok || t.AccountID != in.Scope.AccountID || t.Status != "active" {
 			res.DroppedUnknownCustomer++

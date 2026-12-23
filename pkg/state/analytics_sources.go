@@ -113,10 +113,11 @@ type AnalyticsTelemetryRow struct {
 
 // AnalyticsExportRow is one exported event.
 type AnalyticsExportRow struct {
-	ID          int64             `json:"id"`
-	Name        string            `json:"name"`
-	At          time.Time         `json:"at"`
-	CustomerID  string            `json:"customer_id"`
+	ID   int64     `json:"id"`
+	Name string    `json:"name"`
+	At   time.Time `json:"at"`
+	// CustomerID is empty for an anonymous visitor's event.
+	CustomerID  string            `json:"customer_id,omitempty"`
 	SubjectHash string            `json:"subject_hash,omitempty"`
 	Value       int64             `json:"value"`
 	Properties  map[string]string `json:"properties"`
@@ -518,4 +519,11 @@ func truncateExportError(s string) string {
 // already reach experiments as request telemetry.
 func (in FlagEventIngest) foldsConversions() bool {
 	return in.Source != AnalyticsSourceBrowser && in.Source != AnalyticsSourceRequest
+}
+
+// keepsAnonymous reports whether an event without a customer is stored: an
+// anonymous visitor's, sent with a browser key and carrying a subject
+// (ADR-20261220100138 §3). It exists only as product analytics.
+func (in FlagEventIngest) keepsAnonymous(e FlagConversionEvent) bool {
+	return in.Anonymous && in.Analytics && in.analyticsSource() == AnalyticsSourceBrowser && e.CustomerID == "" && e.Subject != ""
 }

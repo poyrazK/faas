@@ -39,6 +39,9 @@ type FlagEventIngest struct {
 	Now             time.Time
 	Analytics       bool
 	MaxPropertyKeys int
+	// Anonymous also accepts browser events that carry a subject but no
+	// customer: visitors who have not signed up (ADR-20261220100138 §3).
+	Anonymous bool
 	// Source is where the events came from (AnalyticsSource*; "" is the
 	// app). Browser events are product analytics only: they never reach
 	// experiments or rollout metrics (ADR 20261205221000 §1).
@@ -77,7 +80,8 @@ type flagConversionFold struct {
 }
 
 // IngestFlagEvents drops events for customers that are not active platform
-// tenants of the account and events whose name would exceed the
+// tenants of the account (but keeps anonymous visitors' when in.Anonymous
+// accepts them) and events whose name would exceed the
 // environment's name bound, then takes the remaining events from the
 // month's quota and folds them into daily rows, all in one transaction.
 func (s *PgStore) IngestFlagEvents(ctx context.Context, in FlagEventIngest) (FlagEventIngestResult, error) {
@@ -89,7 +93,7 @@ func (s *PgStore) IngestFlagEvents(ctx context.Context, in FlagEventIngest) (Fla
 	month := time.Date(in.Now.UTC().Year(), in.Now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := sqlc.New()
-		events, err := activeTenantEvents(ctx, q, tx, acct, in.Events, &res)
+		events, err := activeTenantEvents(ctx, q, tx, acct, in, &res)
 		if err != nil {
 			return err
 		}
@@ -133,7 +137,8 @@ func (s *PgStore) IngestFlagEvents(ctx context.Context, in FlagEventIngest) (Fla
 	return res, nil
 }
 
-func activeTenantEvents(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, acct pgtype.UUID, events []FlagConversionEvent, res *FlagEventIngestResult) ([]FlagConversionEvent, error) {
+func activeTenantEvents(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, acct pgtype.UUID, in FlagEventIngest, res *FlagEventIngestResult) ([]FlagConversionEvent, error) {
+	events := in.Events
 	seen := map[string]bool{}
 	ids := make([]pgtype.UUID, 0, len(events))
 	for _, e := range events {
@@ -154,6 +159,10 @@ func activeTenantEvents(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, acct pg
 	}
 	out := events[:0:0]
 	for _, e := range events {
+		if in.keepsAnonymous(e) {
+			out = append(out, e)
+			continue
+		}
 		if id := uuidToPgtype(e.CustomerID); id.Valid && active[pgUUIDString(id)] {
 			e.CustomerID = pgUUIDString(id)
 			out = append(out, e)

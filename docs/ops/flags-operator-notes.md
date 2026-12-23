@@ -36,6 +36,7 @@ time, or a rollout. Changes apply without a restart.
 |---|---|---|
 | `customer_flags` | Flags, experiments and `track()` events | Flag routes answer `403` |
 | `product_analytics` | Stored raw events, insights, cohorts, ingest keys and export | Insight routes answer `403`; `track()` events still feed experiments but are not stored |
+| `analytics_anonymous_visitors` | Browser events that carry a subject and no customer (default off; turn it on only after every apid and meterd runs a release that reads them) | Such an event is counted `invalid`; stored ones stay readable |
 | `saved_insights` | Saved insights (on top of `product_analytics`) | Saved insight routes answer `403` |
 | `flag_notifications` | Experiment and stale-flag notifications | `flag notify` answers `403` |
 | `flag_experiment_ai_cost` | The `ai_cost` experiment metric and the AI cost guardrail (default off) | Creating an experiment with either answers `422`; running ones keep them |

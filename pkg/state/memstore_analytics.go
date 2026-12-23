@@ -28,10 +28,11 @@ type memAnalyticsEvent struct {
 }
 
 func (e memAnalyticsEvent) unit(kind string) (AnalyticsUnitRef, bool) {
-	if subject, _ := analyticsSubjectUnit(kind); subject {
-		return AnalyticsUnitRef{SubjectHash: e.subjectHash}, e.subjectHash != nil
+	if subject, resolve := analyticsSubjectUnit(kind); subject {
+		// Experiments (no resolve) never read browser events.
+		return AnalyticsUnitRef{SubjectHash: e.subjectHash}, e.subjectHash != nil && (resolve || e.source != AnalyticsSourceBrowser)
 	}
-	return AnalyticsUnitRef{CustomerID: e.customerID}, true
+	return AnalyticsUnitRef{CustomerID: e.customerID}, e.customerID != ""
 }
 
 // unitEventsLocked returns events with each subject replaced by the user

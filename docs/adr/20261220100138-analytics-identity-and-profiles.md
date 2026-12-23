@@ -113,7 +113,9 @@ earliest event carrying the flag, now across all of its resolved events.
 Experiments do **not** resolve links. Their units are the exposure subjects
 recorded at evaluation, and a browser link must never move a unit between
 variants (ADR-20261205221000 already keeps browser events out of
-experiments).
+experiments). Subject experiments read raw events by subject, so those reads
+leave out browser events (slice 3): otherwise anyone holding a page's
+publishable key could add conversions for a subject.
 
 Archived days (Scale, ADR-20261208165344) answer only per-day counts and
 downloads. A day's subject count resolves links as they stand when the day is
@@ -134,7 +136,17 @@ This is an expand change, but a release N-1 apid reading a row with a null
 customer would mis-handle it. Events without a customer are accepted only
 behind the `analytics_anonymous_visitors` platform flag, which is turned on
 after every apid runs a release that reads them (docs/release-compatibility.md).
-The owner confirmed this approach on 2026-12-21.
+The owner confirmed this approach on 2026-12-21. meterd's exports read such
+rows too, so it needs the release as well. While the flag is off the event is
+counted `invalid`, as before; turning it off again keeps stored events
+readable.
+
+A CHECK keeps the rule in the table: a row without a customer has a subject
+and came from a browser key. An event that names an unknown customer is still
+dropped as `unknown_customer`, not stored as anonymous. An archived day's
+event count and value cover events with a customer, and its subject columns
+events with a subject, so archived and raw series agree. Exports leave
+`customer_id` out of an anonymous visitor's event.
 
 ### 4. Profiles
 

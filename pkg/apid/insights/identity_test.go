@@ -108,3 +108,56 @@ func TestExposureSubjectsIgnoreLinks(t *testing.T) {
 		t.Fatalf("exposure next steps = %v, %v; want none", exposed, err)
 	}
 }
+
+// ADR-20261220100138 §3: an anonymous visitor's browser event needs no
+// customer. It counts in subject insights, joins the user's history once
+// linked, and is left out of customer insights and of experiments.
+func TestAnonymousVisitorWithoutCustomer(t *testing.T) {
+	f := newFixture(t)
+	a := f.customer(t, "a")
+	h := time.Hour
+	visit := func(ago time.Duration, subject string) state.FlagConversionEvent {
+		e := f.ev("", "landing", ago, nil)
+		e.Subject = subject
+		return e
+	}
+	in := state.FlagEventIngest{Scope: f.scope, Quota: 1000, MaxNames: 10, Now: f.now, Analytics: true, MaxPropertyKeys: 10,
+		Source: state.AnalyticsSourceBrowser, Events: []state.FlagConversionEvent{visit(5*h, "anon-1"), visit(4*h, "anon-2"), visit(3*h, "")}}
+	if res, err := f.store.IngestFlagEvents(f.ctx, in); err != nil || res.Accepted != 0 || res.DroppedUnknownCustomer != 3 {
+		t.Fatalf("ingest while off = %+v, %v; want all dropped", res, err)
+	}
+	in.Anonymous = true
+	if res, err := f.store.IngestFlagEvents(f.ctx, in); err != nil || res.Accepted != 2 || res.DroppedUnknownCustomer != 1 {
+		t.Fatalf("browser ingest = %+v, %v; want the two with a subject", res, err)
+	}
+	server := in
+	server.Source = state.AnalyticsSourceServer
+	if res, err := f.store.IngestFlagEvents(f.ctx, server); err != nil || res.Accepted != 0 {
+		t.Fatalf("server ingest = %+v, %v; want none", res, err)
+	}
+	signup := f.ev(a, "signup", 2*h, nil)
+	signup.Subject = "user-1"
+	f.track(t, signup)
+	f.identify(t, state.AnalyticsSourceBrowser, api.AnalyticsIdentify{AnonymousID: "anon-1", Subject: "user-1"})
+
+	for unit, want := range map[string][2]int64{state.AnalyticsUnitSubject: {2, 1}, state.AnalyticsUnitCustomer: {0, 0}} {
+		got, err := insights.Funnel(f.ctx, f.store, insights.FunnelQuery{EnvironmentID: f.scope.EnvironmentID, Range: f.week(),
+			Request: api.InsightFunnelRequest{Steps: []api.InsightStepRequest{{Event: "landing"}, {Event: "signup"}}, Window: "24h", Unit: unit}})
+		if err != nil || got.Steps[0].Units != want[0] || got.Steps[1].Units != want[1] {
+			t.Errorf("%s funnel = %+v, %v; want %v", unit, got.Steps, err, want)
+		}
+		series, err := insights.Series(f.ctx, f.store, insights.SeriesQuery{EnvironmentID: f.scope.EnvironmentID, Event: "landing", Unit: unit, Range: f.week(), Now: f.now})
+		var events int64
+		for _, p := range series.Points {
+			events += p.Events
+		}
+		if err != nil || events != want[0] {
+			t.Errorf("%s series = %d events, %v; want %d", unit, events, err, want[0])
+		}
+	}
+	steps := []state.AnalyticsStep{{Unit: state.AnalyticsUnitRef{SubjectHash: state.AnalyticsSubjectHash(f.scope.EnvironmentID, "anon-1")}, After: f.now.Add(-10 * h), Deadline: f.now}}
+	next, err := f.store.AnalyticsNextSteps(f.ctx, state.AnalyticsMatch{EnvironmentID: f.scope.EnvironmentID, Name: "landing"}, state.AnalyticsUnitExposureSubject, steps)
+	if err != nil || len(next) != 0 {
+		t.Fatalf("experiment next steps = %v, %v; a browser event must not convert", next, err)
+	}
+}

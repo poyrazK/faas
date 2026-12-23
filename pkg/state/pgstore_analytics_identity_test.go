@@ -320,3 +320,93 @@ func TestPg_AnalyticsProfileQueries(t *testing.T) {
 		t.Fatalf("returns where profile.plan=pro = %+v, %v; want user-1 through anon-1", returns, err)
 	}
 }
+
+// ADR-20261220100138 §3 on Postgres: a browser event may have a subject and
+// no customer. Subject queries read it; customer queries, cohorts, paths,
+// the archived day's customer counts and experiments leave it out.
+func TestPg_AnalyticsAnonymousVisitors(t *testing.T) {
+	f := newFlagExperimentPgFixture(t, "anonymous-pg")
+	s, ctx := f.s, f.ctx
+	a := f.tenant("a")
+	h := time.Hour
+	// Midday keeps the events in one UTC day for the archive summary.
+	day := state.AnalyticsDay(time.Now()).AddDate(0, 0, -1)
+	now := day.Add(12 * h)
+	scope := state.FeatureFlagScope{AccountID: f.acct, ProjectID: f.project, EnvironmentID: f.env}
+	in := state.FlagEventIngest{Scope: scope, Quota: 1000, MaxNames: 10, Now: now, Analytics: true, MaxPropertyKeys: 10,
+		Source: state.AnalyticsSourceBrowser, Anonymous: true, Events: []state.FlagConversionEvent{
+			{Name: "landing", Subject: "anon-1", At: now.Add(-3 * h), Value: 5, Properties: map[string]string{"page": "home"}},
+			{Name: "landing", Subject: "user-1", CustomerID: a, At: now.Add(-2 * h), Value: 7},
+			{Name: "landing", At: now.Add(-h)},
+		}}
+	if res, err := s.IngestFlagEvents(ctx, in); err != nil || res.Accepted != 2 || res.DroppedUnknownCustomer != 1 {
+		t.Fatalf("ingest = %+v, %v; want 2 accepted, 1 without subject dropped", res, err)
+	}
+	match := state.AnalyticsMatch{EnvironmentID: f.env, Name: "landing", From: day, Until: now}
+	for unit, want := range map[string]int64{state.AnalyticsUnitSubject: 2, state.AnalyticsUnitCustomer: 1} {
+		q := state.AnalyticsSeriesQuery{AnalyticsMatch: match, Bucket: 24 * h, Unit: unit}
+		rows, err := s.AnalyticsEventSeries(ctx, q)
+		if err != nil || len(rows) != 1 || rows[0].Events != want || rows[0].Units != want {
+			t.Errorf("%s series = %+v, %v; want %d", unit, rows, err, want)
+		}
+		keys, err := s.AnalyticsEventPropertyKeys(ctx, q)
+		if err != nil || (len(keys) == 1) != (unit == state.AnalyticsUnitSubject) {
+			t.Errorf("%s property keys = %v, %v", unit, keys, err)
+		}
+		props, err := s.AnalyticsEventPropertySeries(ctx, q, "page", nil, 5)
+		if err != nil || len(props) == 0 || props[0].Events != want {
+			t.Errorf("%s property series = %+v, %v; want %d overall", unit, props, err, want)
+		}
+		entries, err := s.AnalyticsEntries(ctx, match, unit, 10)
+		if err != nil || int64(len(entries)) != want {
+			t.Errorf("%s entries = %+v, %v; want %d", unit, entries, err, want)
+		}
+	}
+	pair, err := s.CompareAnalyticsTrendEvents(ctx, state.AnalyticsSeriesQuery{AnalyticsMatch: match, Bucket: 24 * h}, "other")
+	if err != nil || len(pair["landing"]) != 1 || pair["landing"][0].Events != 1 {
+		t.Errorf("event pair = %+v, %v; want 1 customer event", pair, err)
+	}
+	accounts, err := s.AnalyticsEventAccountsPage(ctx, match, "", 10)
+	if err != nil || accounts.TotalAccounts != 1 || accounts.Events != 1 || len(accounts.Accounts) != 1 {
+		t.Errorf("event accounts = %+v, %v; want 1", accounts, err)
+	}
+	paths, err := s.AnalyticsEventPaths(ctx, state.AnalyticsEventPathsQuery{EnvironmentID: f.env, Event: "landing", From: day, Until: now, Window: h, Steps: 3, AnchorLimit: 10})
+	if err != nil || paths.Anchors != 1 {
+		t.Errorf("paths = %+v, %v; want 1 anchor", paths, err)
+	}
+	if did, err := s.AnalyticsCohortDid(ctx, match, 1, 10); err != nil || !reflect.DeepEqual(did, []string{a}) {
+		t.Errorf("cohort did = %v, %v; want %s", did, err, a)
+	}
+	other := match
+	other.Name = "other"
+	if didNot, err := s.AnalyticsCohortDidNot(ctx, other, day, 10); err != nil || !reflect.DeepEqual(didNot, []string{a}) {
+		t.Errorf("cohort did not = %v, %v; want %s", didNot, err, a)
+	}
+	steps := []state.AnalyticsStep{{Unit: state.AnalyticsUnitRef{SubjectHash: state.AnalyticsSubjectHash(f.env, "anon-1")}, After: day, Deadline: now}}
+	for unit, want := range map[string]int{state.AnalyticsUnitSubject: 1, state.AnalyticsUnitExposureSubject: 0} {
+		if next, err := s.AnalyticsNextSteps(ctx, match, unit, steps); err != nil || len(next) != want {
+			t.Errorf("%s next steps = %v, %v; want %d", unit, next, err, want)
+		}
+	}
+	export, err := s.ExportAnalyticsEvents(ctx, state.AnalyticsExportQuery{EnvironmentID: f.env, From: day, Until: now, Limit: 10})
+	if err != nil || len(export) != 2 || export[0].CustomerID != "" || export[0].SubjectHash == "" || export[1].CustomerID != a {
+		t.Errorf("export = %+v, %v; want the visitor's event without a customer", export, err)
+	}
+
+	claim := "00000000-0000-4000-8000-000000000001"
+	if ok, err := s.ClaimAnalyticsArchiveDay(ctx, state.AnalyticsArchivedDay{AccountID: f.acct, EnvironmentID: f.env, Day: day, ObjectKey: "k"}, claim, now, now.Add(-h)); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	if ok, err := s.CompleteAnalyticsArchiveDay(ctx, state.AnalyticsArchiveCompletion{EnvironmentID: f.env, Day: day, ClaimID: claim, Parts: 1, Events: 2, Bytes: 1, At: now}); err != nil || !ok {
+		t.Fatalf("complete = %v, %v", ok, err)
+	}
+	daily, err := s.AnalyticsDailySeries(ctx, f.env, "landing", day, day.AddDate(0, 0, 1))
+	want := []state.AnalyticsDailyRow{{Day: day, Events: 1, Customers: 1, Subjects: 2, Values: 7, SubjectEvents: 2, SubjectValues: 12}}
+	if err != nil || !reflect.DeepEqual(daily, want) {
+		t.Errorf("daily = %+v, %v; want %+v", daily, err, want)
+	}
+
+	if _, err := f.pool.Exec(ctx, `UPDATE analytics_events SET source = 'server' WHERE customer_id IS NULL`); err == nil {
+		t.Error("a server event without a customer was stored; want the CHECK to refuse it")
+	}
+}

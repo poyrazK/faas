@@ -1346,7 +1346,8 @@ An environment holds at most 50 saved insights.
 Raw events leave Gregale three ways.
 Each event is one JSON object per line: `id`, `name`, `at`, `customer_id`,
 `subject_hash`, `value`, `properties`, `flags` and `source` (`app`, `server`,
-`browser` or `request`).
+`browser` or `request`). `customer_id` is absent on an anonymous visitor's
+event and `subject_hash` on an event without a subject.
 
 **Download.** `gregale insight export` fetches pages of 10,000 events until the
 range is done (default the last 7 days, never past the plan's retention). On
