@@ -70,15 +70,15 @@ func (s *Service) customer(w http.ResponseWriter, r *http.Request, acct state.Ac
 
 func (c customer) write(status int, v any) { httpkit.WriteJSON(c.w, status, v) }
 
-func (c customer) fail(operation string, err error) {
-	api.WriteProblem(c.w, c.problem(operation, err))
+func (c customer) fail(ctx context.Context, operation string, err error) {
+	api.WriteProblem(c.w, c.problem(ctx, operation, err))
 }
 
 // run reads the run the path names; on false it has written the problem.
-func (c customer) run() (agentstore.CustomerRun, bool) {
-	run, err := c.store.CustomerRun(c.r.Context(), c.acct.ID, c.tenantID, c.r.PathValue("id"))
+func (c customer) run(ctx context.Context) (agentstore.CustomerRun, bool) {
+	run, err := c.store.CustomerRun(ctx, c.acct.ID, c.tenantID, c.r.PathValue("id"))
 	if err != nil {
-		c.fail("customer_agent_run.get", err)
+		c.fail(ctx, "customer_agent_run.get", err)
 	}
 	return run, err == nil
 }
@@ -91,7 +91,7 @@ func (s *Service) ListSelfAgents(w http.ResponseWriter, r *http.Request, acct st
 	}
 	list, err := c.store.CustomerAgents(r.Context(), acct.ID, c.tenantID)
 	if err != nil {
-		c.fail("customer_agent.list", err)
+		c.fail(r.Context(), "customer_agent.list", err)
 		return
 	}
 	out := api.CustomerAgentList{Items: make([]api.CustomerAgent, 0, len(list))}
@@ -116,7 +116,7 @@ func (s *Service) GetSelfUsage(w http.ResponseWriter, r *http.Request, acct stat
 	}
 	u, err := c.store.CustomerUsage(r.Context(), acct.ID, c.tenantID)
 	if err != nil {
-		c.fail("customer_agent_usage.get", err)
+		c.fail(r.Context(), "customer_agent_usage.get", err)
 		return
 	}
 	c.write(http.StatusOK, api.CustomerAgentUsage{Currency: api.BillingCurrency, Month: time.Now().UTC().Format("2006-01"), Runs: u.Runs,
@@ -143,7 +143,7 @@ func (s *Service) CreateSelfRun(w http.ResponseWriter, r *http.Request, acct sta
 	run, existing, err := c.store.AdmitCustomerRun(r.Context(), acct.ID, c.tenantID, r.PathValue("agent"), body.DedupeKey, inputs, acct.Plan,
 		func(schema string) error { return checkInputs(schema, inputs) })
 	if err != nil {
-		c.fail("customer_agent_run.create", err)
+		c.fail(r.Context(), "customer_agent_run.create", err)
 		return
 	}
 	if existing {
@@ -237,7 +237,7 @@ func (s *Service) ListSelfRuns(w http.ResponseWriter, r *http.Request, acct stat
 	}
 	runs, err := c.store.CustomerRuns(r.Context(), acct.ID, c.tenantID, r.URL.Query().Get("agent"), before, limit+1)
 	if err != nil {
-		c.fail("customer_agent_run.list", err)
+		c.fail(r.Context(), "customer_agent_run.list", err)
 		return
 	}
 	out := api.CustomerAgentRunList{Items: make([]api.CustomerAgentRun, 0, min(len(runs), limit))}
@@ -266,7 +266,7 @@ func runPage(r *http.Request) (int, *api.Problem) {
 // GetSelfRun handles GET /v1/platform-tenant-self/agent-runs/{id}.
 func (s *Service) GetSelfRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if c, ok := s.customer(w, r, acct); ok {
-		if run, ok := c.run(); ok {
+		if run, ok := c.run(r.Context()); ok {
 			c.write(http.StatusOK, customerRunJSON(run))
 		}
 	}
@@ -281,7 +281,7 @@ func (s *Service) CancelSelfRun(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	run, err := c.store.CancelCustomerRun(r.Context(), acct.ID, c.tenantID, r.PathValue("id"))
 	if err != nil {
-		c.fail("customer_agent_run.cancel", err)
+		c.fail(r.Context(), "customer_agent_run.cancel", err)
 		return
 	}
 	s.Host.Audit(r.Context(), "agent_run.cancel_requested", acct.ID, map[string]any{"run_id": run.ID, "tenant_id": c.tenantID, "by": "tenant"})
@@ -295,7 +295,7 @@ func (s *Service) GetSelfRunOutputs(w http.ResponseWriter, r *http.Request, acct
 	if !ok {
 		return
 	}
-	outputs, _, ok := c.outputs()
+	outputs, _, ok := c.outputs(r.Context())
 	if !ok {
 		return
 	}
@@ -310,7 +310,7 @@ func (s *Service) GetSelfRunOutputs(w http.ResponseWriter, r *http.Request, acct
 // GET /v1/platform-tenant-self/agent-runs/{id}/outputs/files/{name...}.
 func (s *Service) GetSelfRunFile(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if c, ok := s.customer(w, r, acct); ok {
-		if outputs, runID, ok := c.outputs(); ok {
+		if outputs, runID, ok := c.outputs(r.Context()); ok {
 			s.Host.ServeRunFile(w, r, runID, r.PathValue("name"), outputs.Files)
 		}
 	}
@@ -318,8 +318,8 @@ func (s *Service) GetSelfRunFile(w http.ResponseWriter, r *http.Request, acct st
 
 // outputs reads what a finished run left; a run that left nothing has empty
 // outputs. On false it has written the problem.
-func (c customer) outputs() (agentstore.Outputs, string, bool) {
-	run, ok := c.run()
+func (c customer) outputs(ctx context.Context) (agentstore.Outputs, string, bool) {
+	run, ok := c.run(ctx)
 	if !ok {
 		return agentstore.Outputs{}, "", false
 	}
@@ -327,9 +327,9 @@ func (c customer) outputs() (agentstore.Outputs, string, bool) {
 		api.WriteProblem(c.w, api.NewProblem(http.StatusConflict, api.CodeAgentRunNotFinished, "Run not finished", "the run has no outputs until it finishes"))
 		return agentstore.Outputs{}, "", false
 	}
-	out, err := c.store.RunOutputs(c.r.Context(), c.acct.ID, run.ID)
+	out, err := c.store.RunOutputs(ctx, c.acct.ID, run.ID)
 	if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
-		c.fail("customer_agent_run.outputs", err)
+		c.fail(ctx, "customer_agent_run.outputs", err)
 		return agentstore.Outputs{}, "", false
 	}
 	return out, run.ID, true
@@ -355,19 +355,19 @@ func (s *Service) ListSelfRunEvents(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, prob)
 		return
 	}
-	run, ok := c.run()
+	run, ok := c.run(r.Context())
 	if !ok {
 		return
 	}
 	// Events first: an approval asked for in between is then in the list.
 	events, err := c.store.RunEvents(r.Context(), acct.ID, run.ID, after, limit)
 	if err != nil {
-		c.fail("customer_agent_run.events", err)
+		c.fail(r.Context(), "customer_agent_run.events", err)
 		return
 	}
 	approvals, err := c.store.CustomerApprovals(r.Context(), acct.ID, c.tenantID, run.ID)
 	if err != nil {
-		c.fail("customer_agent_run.events", err)
+		c.fail(r.Context(), "customer_agent_run.events", err)
 		return
 	}
 	c.write(http.StatusOK, customerEvents(events, approvals, after, limit))
@@ -448,7 +448,7 @@ func (s *Service) ListSelfApprovals(w http.ResponseWriter, r *http.Request, acct
 	}
 	approvals, err := c.store.CustomerApprovals(r.Context(), acct.ID, c.tenantID, r.PathValue("id"))
 	if err != nil {
-		c.fail("customer_agent_approval.list", err)
+		c.fail(r.Context(), "customer_agent_approval.list", err)
 		return
 	}
 	now := time.Now()
@@ -480,7 +480,7 @@ func (s *Service) DecideSelfApproval(w http.ResponseWriter, r *http.Request, acc
 	}
 	a, err := c.store.DecideCustomerApproval(r.Context(), acct.ID, c.tenantID, r.PathValue("id"), r.PathValue("approval_id"), body.Decision, body.Note)
 	if err != nil {
-		c.fail("customer_agent_approval.decide", err)
+		c.fail(r.Context(), "customer_agent_approval.decide", err)
 		return
 	}
 	s.Host.Audit(r.Context(), "agent_run.approval_decided", acct.ID, map[string]any{"run_id": a.RunID, "approval_id": a.ID, "tool": a.Tool,
@@ -495,8 +495,8 @@ func customerApprovalJSON(a agentstore.Approval, now time.Time) api.CustomerAgen
 
 // problem is what a customer learns of a refusal: its own limits in full,
 // and of the seller's only that the agent is busy or cannot run.
-func (c customer) problem(operation string, err error) *api.Problem {
-	if p := c.startProblem(err); p != nil {
+func (c customer) problem(ctx context.Context, operation string, err error) *api.Problem {
+	if p := c.startProblem(ctx, err); p != nil {
 		return p
 	}
 	refuse := func(status int, code, title, detail string) *api.Problem {
@@ -521,7 +521,7 @@ func (c customer) problem(operation string, err error) *api.Problem {
 
 // startProblem maps the refusals of a customer's start, nil for any other
 // error.
-func (c customer) startProblem(err error) *api.Problem {
+func (c customer) startProblem(ctx context.Context, err error) *api.Problem {
 	var limit *agentstore.CustomerLimitError
 	var account *agentstore.LimitError
 	var input *agentstore.CustomerInputError
@@ -530,7 +530,7 @@ func (c customer) startProblem(err error) *api.Problem {
 	case errors.As(err, &limit):
 		p := api.ErrAgentCustomerLimit(limit.Limit, limit.Max, limit.Observed)
 		if limit.Limit == agentstore.CustomerLimitAgentPerDay || limit.Limit == agentstore.CustomerLimitAgentConcurrent {
-			p.UpgradeURL = c.s.Host.UpgradeLink(c.r.Context(), c.acct.ID, c.tenantID)
+			p.UpgradeURL = c.s.Host.UpgradeLink(ctx, c.acct.ID, c.tenantID)
 		}
 		return p
 	case errors.As(err, &account), errors.Is(err, agentstore.ErrCustomerShareFull):
@@ -543,7 +543,7 @@ func (c customer) startProblem(err error) *api.Problem {
 			"the agent runs on your own model key; store one for "+strings.Join(key.Providers, ", ")+" first")
 	case errors.Is(err, agentstore.ErrPlanExcludesAgent):
 		p := api.NewProblem(http.StatusForbidden, api.CodeAgentNotInPlan, "Agent not in your plan", "your plan does not include this agent")
-		p.UpgradeURL = c.s.Host.UpgradeLink(c.r.Context(), c.acct.ID, c.tenantID)
+		p.UpgradeURL = c.s.Host.UpgradeLink(ctx, c.acct.ID, c.tenantID)
 		return p
 	case errors.Is(err, agentstore.ErrCustomerStartsPaused):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentStartsPaused, "Agent runs paused", "new runs are paused; runs already started continue")

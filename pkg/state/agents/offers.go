@@ -116,7 +116,7 @@ func (s *Store) PutOffer(ctx context.Context, accountID, agentName string, spec 
 		if err := s.q.InsertAgentOfferRevision(ctx, tx, sqlc.InsertAgentOfferRevisionParams{AgentID: agent.ID, Revision: revision, Title: spec.Title,
 			Description: spec.Description, AgentVersion: optInt(spec.Version), PricingModel: spec.PricingModel,
 			PriceMillicents: spec.PriceMillicents, ModelKey: spec.ModelKey,
-			InputSchema: []byte(spec.InputSchema), CustomerStart: spec.CustomerStart}); err != nil {
+			InputSchema: optJSON(spec.InputSchema), CustomerStart: spec.CustomerStart}); err != nil {
 			return fmt.Errorf("save agent offer revision: %w", err)
 		}
 		offer, _, err = s.offer(ctx, tx, accountID, agent.ID)

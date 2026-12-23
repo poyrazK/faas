@@ -454,7 +454,7 @@ func TestCustomersCannotStartGitHubDeliveries(t *testing.T) {
 	s, _ := offered(t)
 	ctx := context.Background()
 	v := spec()
-	v.Deliveries = []api.AgentDelivery{{Type: api.AgentDeliveryGitHubComment}}
+	v.Deliveries = []agents.Delivery{{Type: api.AgentDeliveryGitHubComment}}
 	if _, _, err := s.AddVersion(ctx, account, "triage", v, 5); err != nil {
 		t.Fatal(err)
 	}

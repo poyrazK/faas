@@ -461,3 +461,11 @@ func optInt64(n pgtype.Int8) *int64 {
 	}
 	return &n.Int64
 }
+
+// optJSON is a JSON column's value, null when s is empty.
+func optJSON(s string) []byte {
+	if s == "" {
+		return nil
+	}
+	return []byte(s)
+}

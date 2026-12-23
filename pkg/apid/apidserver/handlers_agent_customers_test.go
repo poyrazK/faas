@@ -58,7 +58,7 @@ func TestCustomerStartsRunsJourney(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		from := time.Now().Add(-time.Hour)
+		from := time.Now().UTC().Add(-time.Hour).Truncate(time.Minute)
 		card, err := store.CreatePlatformTenantRateCardVersion(ctx, state.PlatformTenantRateCardInput{AccountID: account, TenantID: tenant.ID, Currency: "USD", EffectiveFrom: from})
 		if err != nil {
 			t.Fatal(err)
