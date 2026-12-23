@@ -690,8 +690,7 @@ docs; nothing in your account changes.
 
 | Argument | |
 |---|---|
-| `page` | The page's name, such as `rollouts`, or its gregale.dev/docs URL |
-| `section` | Optional heading, when one section is wrong |
+| `page` | The page's name, such as `rollouts`, or its gregale.dev/docs URL. Add `#section` when one section is wrong |
 | `feedback` | What is wrong, and what is true instead. At most 2,000 characters |
 
 The tool is in the default `core` toolset, and only on connections that may

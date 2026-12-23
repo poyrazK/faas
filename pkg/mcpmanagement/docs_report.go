@@ -12,9 +12,8 @@ import (
 const reportDocsProblemTool = "gregale_report_docs_problem"
 
 type docsReportArgs struct {
-	Page     string `json:"page"`
-	Section  string `json:"section,omitempty"`
-	Feedback string `json:"feedback" jsonschema:"What is wrong and what is true. No secrets, personal data or private code."`
+	Page     string `json:"page" jsonschema:"slug#section or docs URL"`
+	Feedback string `json:"feedback"`
 }
 
 type docsReportView struct {
@@ -31,9 +30,6 @@ func (m *management) reportDocsProblem(ctx context.Context, args docsReportArgs)
 	page, section, err := docsPageRef(args.Page)
 	if err != nil {
 		return nil, err
-	}
-	if s := strings.TrimSpace(args.Section); s != "" {
-		section = s
 	}
 	feedback := strings.TrimSpace(m.clean(args.Feedback))
 	if feedback == "" {

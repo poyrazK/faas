@@ -57,6 +57,9 @@ func exerciseDocsFeedback(t *testing.T, store contractTestStore) {
 	if n, err := store.DeleteDocsFeedbackBefore(ctx, since, 10); err != nil || n != 1 {
 		t.Fatalf("delete old = %d, %v; want 1", n, err)
 	}
+	if err := store.MarkAccountDeletionPending(ctx, acct.ID); err != nil {
+		t.Fatalf("MarkAccountDeletionPending: %v", err)
+	}
 	if err := store.DeleteAccount(ctx, acct.ID); err != nil {
 		t.Fatalf("DeleteAccount: %v", err)
 	}

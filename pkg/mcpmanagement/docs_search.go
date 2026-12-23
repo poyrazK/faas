@@ -46,7 +46,7 @@ func registerDocs(s *mcp.Server, m *management) {
 	register(s, m, "gregale_search_docs", "Find a docs topic or exact listed tool name. Read via gregale_get_docs_page.", m.searchDocs)
 	register(s, m, "gregale_get_docs_page", "Read Markdown by gregale_search_docs slug or gregale.dev/docs URL. Omit section for the whole page.", m.getDocsPage)
 	if m.opts.AllowWrites {
-		registerTool(s, m, reportDocsProblemTool, "Tell Gregale a docs page is wrong, unclear or incomplete.", false, m.reportDocsProblem)
+		registerTool(s, m, reportDocsProblemTool, "Report a wrong docs page and what is true. No secrets or private code.", false, m.reportDocsProblem)
 	}
 }
 

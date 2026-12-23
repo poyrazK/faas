@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,17 @@ func TestOperatorDocsFeedback(t *testing.T) {
 	}
 	if strings.Contains(text, "\x1b") {
 		t.Errorf("stdout passes an escape sequence through: %q", text)
+	}
+	out.Reset()
+	oldJSON := jsonOutput
+	jsonOutput = true
+	defer func() { jsonOutput = oldJSON }()
+	if code := cmdDocsFeedback(nil); code != 0 {
+		t.Fatalf("json run = %d, stderr=%s", code, stderr.String())
+	}
+	var list api.DocsFeedbackList
+	if err := json.Unmarshal([]byte(out.String()), &list); err != nil || len(list.Items) != 1 || list.Items[0].ID != "report-1" || !list.Truncated {
+		t.Fatalf("json = %+v, %v; stdout=%s", list, err, out.String())
 	}
 	for _, bad := range [][]string{{"--since", "forever"}, {"--since", "9000h"}, {"--limit", "5000"}} {
 		if code := run(append([]string{"docs-feedback"}, bad...)); code != 2 {

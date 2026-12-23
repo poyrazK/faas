@@ -79,7 +79,7 @@ type configRollbackArgs struct {
 
 type restartStatusArgs struct {
 	App    string `json:"app"`
-	WakeID string `json:"wake_id" jsonschema:"wake_id in the restart receipt"`
+	WakeID string `json:"wake_id"`
 }
 
 func (m *management) hasCapability(scope string) bool {
