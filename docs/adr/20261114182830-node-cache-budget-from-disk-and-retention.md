@@ -166,8 +166,9 @@ sandbox paused, its node dropped the capture, and the resume downloaded it from
 the shared store. ADR-20261122132055 §2 keeps it on the node until cache
 pressure takes it.
 
-Decision: a `live` pause, fork or checkpoint capture counts as referenced, in
-the normal eviction tier: it goes before live deployments' snapshots, and the
-shared store has a copy. A `consumed` one is in the first tier. agentd deletes
-its row soon after, unless a later capture may be uploaded as a delta against
-it; the base then stays on the node unless the space is needed.
+Decision: a pause, fork or checkpoint capture with a row counts as referenced,
+in the normal eviction tier: it goes before live deployments' snapshots, and
+the shared store has a copy. This includes a `consumed` one. agentd deletes
+its row unless a waiting fork still restores it or a later pause may be
+uploaded as a delta against it, and without the local copy either would
+download or upload the whole memory image.

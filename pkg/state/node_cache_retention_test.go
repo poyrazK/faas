@@ -145,7 +145,8 @@ func TestPgStoreNodeCacheRetentionWarmSandboxSnapshots(t *testing.T) {
 
 // adr: 20261122132055 §2 — a paused sandbox's capture stays on its node, so
 // a resume needs no download: only cache pressure may drop it, never the
-// sweep's age limit. A consumed one goes first.
+// sweep's age limit. A consumed one that still has a row is not evicted first:
+// a waiting fork restores it, or the next pause is a delta against it.
 func TestPgStoreNodeCacheRetentionSandboxSessionCaptures(t *testing.T) {
 	ctx := context.Background()
 	pool := pgtest.OpenMigrated(t)
@@ -166,7 +167,7 @@ func TestPgStoreNodeCacheRetentionSandboxSessionCaptures(t *testing.T) {
 	for _, c := range []struct {
 		purpose, state string
 		use            state.CaptureUse
-	}{{"pause", "live", state.CaptureOther}, {"fork", "live", state.CaptureOther}, {"pause", "consumed", state.CaptureStale}} {
+	}{{"pause", "live", state.CaptureOther}, {"fork", "live", state.CaptureOther}, {"pause", "consumed", state.CaptureOther}} {
 		var key string
 		if err := pool.QueryRow(ctx, `INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key,
 			vmstate_storage_key, fc_version, mem_bytes, purpose, state, consumed_at)

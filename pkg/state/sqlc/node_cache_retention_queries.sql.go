@@ -78,7 +78,7 @@ SELECT storage_key::text, (CASE WHEN state = 'deleting' THEN 'stale' ELSE 'live'
   FROM sandbox_warm_snapshots
  WHERE storage_key LIKE 'snap/%'
 UNION ALL
-SELECT storage_key::text, (CASE WHEN state = 'consumed' THEN 'stale' ELSE 'other' END)::text
+SELECT storage_key::text, 'other'::text
   FROM sandbox_session_captures
  WHERE storage_key LIKE 'snap/%'
 `
@@ -95,8 +95,9 @@ type ListReferencedSnapshotCaptureKeysRow struct {
 // migrations, which reference captures outside the snapshots table. A warm
 // sandbox snapshot is only in its node's cache, so it is 'live' until retired.
 // A sandbox session's pause, fork or checkpoint capture is 'other', evicted
-// before live deployments' snapshots, and 'stale' once consumed: agentd keeps
-// that row only while a later capture may be a delta against it.
+// before live deployments' snapshots. That holds for a consumed one too:
+// agentd deletes its row unless a waiting fork still restores it or a later
+// pause may be a delta against it, and both want it on the node.
 func (q *Queries) ListReferencedSnapshotCaptureKeys(ctx context.Context, db DBTX) ([]ListReferencedSnapshotCaptureKeysRow, error) {
 	rows, err := db.Query(ctx, listReferencedSnapshotCaptureKeys)
 	if err != nil {

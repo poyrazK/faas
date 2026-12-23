@@ -31,8 +31,8 @@ type NodeCacheRetention struct {
 type CaptureUse int
 
 const (
-	// CaptureStale is a stale snapshot's or a consumed sandbox session's
-	// capture: kept until its row is deleted, but no longer restored.
+	// CaptureStale is a stale snapshot's capture: kept until imaged deletes
+	// the row, but it can no longer be restored.
 	CaptureStale CaptureUse = iota + 1
 	// CaptureOther is a branch capture, a crash capture, an in-flight live
 	// migration or a sandbox session's capture.

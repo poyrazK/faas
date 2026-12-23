@@ -5713,8 +5713,9 @@ type Querier interface {
 	// migrations, which reference captures outside the snapshots table. A warm
 	// sandbox snapshot is only in its node's cache, so it is 'live' until retired.
 	// A sandbox session's pause, fork or checkpoint capture is 'other', evicted
-	// before live deployments' snapshots, and 'stale' once consumed: agentd keeps
-	// that row only while a later capture may be a delta against it.
+	// before live deployments' snapshots. That holds for a consumed one too:
+	// agentd deletes its row unless a waiting fork still restores it or a later
+	// pause may be a delta against it, and both want it on the node.
 	ListReferencedSnapshotCaptureKeys(ctx context.Context, db DBTX) ([]ListReferencedSnapshotCaptureKeysRow, error)
 	// Approval policies whose only remaining approvals-capable channel is this
 	// one: deleting it would leave releases waiting for approval unannounced
