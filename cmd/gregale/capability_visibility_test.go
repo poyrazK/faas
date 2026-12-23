@@ -166,29 +166,29 @@ func TestLoggedOutHelpShowsTierDefaults(t *testing.T) {
 	t.Setenv("FAAS_COMPLETION_CACHE_PATH", filepath.Join(t.TempDir(), "cache.json"))
 
 	// Core realtime (ADR-20261123074615) and the Data API
-	// (ADR-20261209125254) are beta, so the preview command here is mirror.
+	// (ADR-20261209125254) are beta, so the preview command here is dlq.
 	// Completion is checked by the command's own block, not the bare word.
-	const mirrorBlock = `if [ "$cmd" = "mirror" ]`
+	const dlqBlock = `if [ "$cmd" = "dlq" ]`
 	_, help, _ := runCLI(t, "help", "--all")
-	if !listsCommand(help, "cron") || !listsCommand(help, "realtime") || listsCommand(help, "mirror") {
-		t.Fatalf("logged-out help must list GA cron and beta realtime and hide preview mirror:\n%s", help)
+	if !listsCommand(help, "cron") || !listsCommand(help, "realtime") || listsCommand(help, "dlq") {
+		t.Fatalf("logged-out help must list GA cron and beta realtime and hide preview dlq:\n%s", help)
 	}
-	if code, _, stderr := runCLI(t, "mirror", "--help"); code == 0 || !strings.Contains(stderr, `unknown command "mirror"`) {
-		t.Fatalf("mirror --help = %d %q, want unknown command", code, stderr)
+	if code, _, stderr := runCLI(t, "dlq", "--help"); code == 0 || !strings.Contains(stderr, `unknown command "dlq"`) {
+		t.Fatalf("dlq --help = %d %q, want unknown command", code, stderr)
 	}
-	if _, script, _ := runCLI(t, "completion", "bash"); strings.Contains(script, mirrorBlock) {
-		t.Fatal("bash completion offers the hidden mirror command")
+	if _, script, _ := runCLI(t, "completion", "bash"); strings.Contains(script, dlqBlock) {
+		t.Fatal("bash completion offers the hidden dlq command")
 	}
 	t.Setenv("FAAS_CAPABILITY_FLAGS_RELEASE_ALL", "1")
-	if _, script, _ := runCLI(t, "completion", "bash"); !strings.Contains(script, mirrorBlock) {
-		t.Fatal("bash completion must offer mirror once every capability is released")
+	if _, script, _ := runCLI(t, "completion", "bash"); !strings.Contains(script, dlqBlock) {
+		t.Fatal("bash completion must offer dlq once every capability is released")
 	}
 	clearCapabilityReleaseAll(t)
 	// The public reference documents GA and beta commands only (CLI audit
 	// 2026-11-04), whatever the account or the release-all switch shows.
 	t.Setenv("FAAS_CAPABILITY_FLAGS_RELEASE_ALL", "1")
-	if _, reference, _ := runCLI(t, "man", "--markdown"); strings.Contains(reference, "\n## mirror\n") || !strings.Contains(reference, "\n## cron\n") || !strings.Contains(reference, "\n## realtime\n") {
-		t.Fatal("the generated reference must document GA cron and beta realtime and leave out preview mirror")
+	if _, reference, _ := runCLI(t, "man", "--markdown"); strings.Contains(reference, "\n## dlq\n") || !strings.Contains(reference, "\n## cron\n") || !strings.Contains(reference, "\n## realtime\n") {
+		t.Fatal("the generated reference must document GA cron and beta realtime and leave out preview dlq")
 	}
 }
 
