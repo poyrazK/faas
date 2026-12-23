@@ -29,8 +29,12 @@ func TestParseSandboxPrewarm(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0] != (sched.SandboxPrewarmShape{Browser: true, RAMMB: 2048, VCPU: 2, Network: "web"}) {
 		t.Fatalf("parse browser = %+v, %v", got, err)
 	}
+	got, err = sched.ParseSandboxPrewarm("docker:1024:2:registries")
+	if err != nil || len(got) != 1 || got[0] != (sched.SandboxPrewarmShape{Docker: true, RAMMB: 1024, VCPU: 2, Network: "registries"}) {
+		t.Fatalf("parse docker = %+v, %v", got, err)
+	}
 	for _, bad := range []string{"agent:1024:1", "agent:1000:1:none", "agent:1024:0:none", "agent:1024:1:open", "agent:x:1:none",
-		"agent:1024:9:none", "agent:32768:1:none", "browser:512:1:web"} {
+		"agent:1024:9:none", "agent:32768:1:none", "browser:512:1:web", "docker:512:1:web"} {
 		if _, err := sched.ParseSandboxPrewarm(bad); err == nil {
 			t.Errorf("%q parsed", bad)
 		}
