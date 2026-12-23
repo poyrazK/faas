@@ -2,21 +2,28 @@ package journeys
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 // The scripted models of the probe's Anthropic stand-in
-// (testdata/probe-node/desktop-model.js).
+// (testdata/probe-node/desktop-model.js), and its OpenAI one.
 const (
 	desktopRunModel       = "claude-e2e-desktop"
 	desktopRunAnswerModel = "claude-e2e-answer"
 	desktopRunSlowModel   = "claude-e2e-slow"
+	desktopRunHelpModel   = "claude-e2e-help"
+	desktopRunOpenAIModel = "gpt-e2e-desktop"
 	// desktopRunFile is where the scripted model's typed commands write.
 	desktopRunFile = "/tmp/e2e-desktop-run"
 	desktopRunWait = 5 * time.Minute
@@ -35,6 +42,11 @@ const (
 //     cancelled run stays cancelled and calls the model no more
 //   - a run past --max-steps fails with its code, as does another account's
 //     integration
+//   - a run that asks for a person waits; the test takes the live view over
+//     VNC, types and leaves, and the run goes on (amendment 27's email or
+//     notification goes to the account's holder)
+//   - an OpenAI integration works through the Responses API's computer tool
+//     (amendment 3)
 //
 // With GREGALE_E2E_DESKTOP_RUN_INTEGRATION, an Anthropic or OpenAI
 // integration of the account with a real key, real_model also has
@@ -61,6 +73,8 @@ func TestSandboxDesktopRuns(t *testing.T) {
 	s.check("one_active_run_and_cancel", j.activeAndCancel)
 	s.check("step_limit", j.stepLimit)
 	s.check("unknown_integration_refused", j.unknownIntegration)
+	s.check("help_and_hand_back", j.helpAndHandBack)
+	s.check("openai_run", j.openAIRun)
 	s.check("list", j.list)
 	s.check("real_model", j.realModel)
 }
@@ -76,8 +90,12 @@ type desktopRunsJourney struct {
 
 // desktopRunView is a run as `gregale sandbox desktop runs get` prints it.
 type desktopRunView struct {
-	ID         string          `json:"id"`
-	State      string          `json:"state"`
+	ID    string `json:"id"`
+	State string `json:"state"`
+	Help  *struct {
+		Reason string `json:"reason"`
+		Watch  string `json:"watch"`
+	} `json:"help"`
 	Steps      int             `json:"steps"`
 	Answer     string          `json:"answer"`
 	Data       json.RawMessage `json:"data"`
@@ -90,6 +108,7 @@ type desktopRunView struct {
 		Calls        int   `json:"calls"`
 		InputTokens  int64 `json:"input_tokens"`
 		OutputTokens int64 `json:"output_tokens"`
+		CacheRead    int64 `json:"cache_read_tokens"`
 	} `json:"usage"`
 	Trace []struct {
 		Note        string `json:"note"`
@@ -156,29 +175,34 @@ func (j *desktopRunsJourney) desktopCmd(t *testing.T, args ...string) {
 	}
 }
 
-// connectModel makes the Anthropic integration on the shared probe with a
-// made-up key.
+// connectModel makes the Anthropic integration; connect makes one on the
+// shared probe with a made-up key.
 func (j *desktopRunsJourney) connectModel(t *testing.T) {
+	j.integration = j.connect(t, "anthropic", "/v1/messages", "sk-ant-e2e-")
+}
+
+func (j *desktopRunsJourney) connect(t *testing.T, aiProvider, path, keyPrefix string) string {
+	t.Helper()
 	_, provider := j.tg.sharedProbe(t)
-	owner, _ := j.tg.scopedKeyWithID(t, j.top, "sbx-run-ai")
+	owner, _ := j.tg.scopedKeyWithID(t, j.top, "sbx-run-"+aiProvider)
 	created := j.tg.apiCall(http.MethodPost, "/v1/outbound/integrations", map[string]any{
-		"name": j.tg.slug("sbx-run"), "origin": provider, "allowed_methods": []string{"POST"},
-		"allowed_path_prefixes": []string{"/v1/messages"}, "ai_provider": "anthropic"}, owner)
+		"name": j.tg.slug("sbx-run-" + aiProvider), "origin": provider, "allowed_methods": []string{"POST"},
+		"allowed_path_prefixes": []string{path}, "ai_provider": aiProvider}, owner)
 	if created.err != nil || created.status/100 != 2 {
 		t.Fatalf("create the AI integration: %s", created)
 	}
-	j.integration = str(jsonBody(t, created), "id")
-	if j.integration == "" {
+	id := str(jsonBody(t, created), "id")
+	if id == "" {
 		t.Fatalf("the created integration has no id: %s", created)
 	}
-	id := j.integration
 	j.top.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/outbound/integrations/"+id, nil, owner) })
-	key := "sk-ant-e2e-" + randomHex(t, 24)
+	key := keyPrefix + randomHex(t, 24)
 	j.tg.addSensitive(key)
 	if res := j.tg.apiCall(http.MethodPut, "/v1/outbound/integrations/"+id+"/credential",
 		map[string]any{"authorization": "Bearer " + key}, owner); res.err != nil || res.status/100 != 2 {
 		t.Fatalf("store the provider key: %s", j.tg.redact(res.String()))
 	}
+	return id
 }
 
 // start runs `gregale sandbox desktop run` on the session.
@@ -189,6 +213,20 @@ func (j *desktopRunsJourney) start(t *testing.T, model string, extra ...string) 
 	return j.tg.run(t, desktopRunWait, args...)
 }
 
+// startAndLeave starts a run without waiting and cancels it at the step's
+// end, should it still go.
+func (j *desktopRunsJourney) startAndLeave(t *testing.T, model string) desktopRunView {
+	t.Helper()
+	res := j.start(t, model, "--no-wait")
+	if res.exit != 0 {
+		t.Fatalf("start: %s", res.problem())
+	}
+	run := desktopRunFrom(t, res)
+	j.runs = append(j.runs, run.ID)
+	t.Cleanup(func() { j.tg.run(t, time.Minute, "sandbox", "desktop", "runs", "cancel", j.id, run.ID) })
+	return run
+}
+
 // get reads a run and its trace; a failed run's exit is 1 with the run
 // printed all the same.
 func (j *desktopRunsJourney) get(t *testing.T, id string) desktopRunView {
@@ -196,10 +234,17 @@ func (j *desktopRunsJourney) get(t *testing.T, id string) desktopRunView {
 	return desktopRunFrom(t, j.tg.run(t, time.Minute, "sandbox", "desktop", "runs", "get", j.id, id))
 }
 
+// sh runs a shell command in the session with a fresh token: a token lasts
+// 15 minutes, which the probe's build and the runs together can pass.
+func (j *desktopRunsJourney) sh(t *testing.T, script string) string {
+	t.Helper()
+	return j.mustRunIn(t, j.id, j.view(t, j.id).Token, script)
+}
+
 // typed is what the model's commands wrote.
 func (j *desktopRunsJourney) typed(t *testing.T) string {
 	t.Helper()
-	return j.mustRunIn(t, j.id, j.token, "cat "+desktopRunFile)
+	return j.sh(t, "cat "+desktopRunFile)
 }
 
 func (j *desktopRunsJourney) runAnswers(t *testing.T) {
@@ -280,13 +325,7 @@ func (j *desktopRunsJourney) schemaAnswer(t *testing.T) {
 }
 
 func (j *desktopRunsJourney) activeAndCancel(t *testing.T) {
-	started := j.start(t, desktopRunSlowModel, "--no-wait")
-	if started.exit != 0 {
-		t.Fatalf("start: %s", started.problem())
-	}
-	run := desktopRunFrom(t, started)
-	j.runs = append(j.runs, run.ID)
-	defer j.tg.run(t, time.Minute, "sandbox", "desktop", "runs", "cancel", j.id, run.ID)
+	run := j.startAndLeave(t, desktopRunSlowModel)
 	eventually(t, "the run's first turn", 2*time.Minute, time.Second, func() (bool, string) {
 		v := j.get(t, run.ID)
 		return v.Steps > 0, v.State
@@ -324,6 +363,75 @@ func (j *desktopRunsJourney) unknownIntegration(t *testing.T) {
 	}
 }
 
+// helpAndHandBack is the person a run asks for: it connects to the
+// interactive live view, types in the terminal and leaves.
+func (j *desktopRunsJourney) helpAndHandBack(t *testing.T) {
+	const file = "/tmp/e2e-desktop-help"
+	run := j.startAndLeave(t, desktopRunHelpModel)
+	var waiting desktopRunView
+	eventually(t, "the run waiting for a person", 2*time.Minute, time.Second, func() (bool, string) {
+		waiting = j.get(t, run.ID)
+		if waiting.FinishedAt != "" {
+			t.Fatalf("the run ended %s before it asked: %+v", waiting.State, waiting.Error)
+		}
+		return waiting.State == "waiting_for_person", waiting.State
+	})
+	if waiting.Help == nil || waiting.Help.Reason != "captcha" || !strings.Contains(waiting.Help.Watch, j.id) {
+		t.Errorf("the waiting run's help is %+v, want a captcha and how to watch %s", waiting.Help, j.id)
+	}
+	person := j.takeOver(t)
+	person.typeLine(t, "echo person >> "+file)
+	eventually(t, "what the person typed", 30*time.Second, time.Second, func() (bool, string) {
+		got := j.sh(t, "cat "+file+" 2>/dev/null || true")
+		return strings.TrimSpace(got) == "person", got
+	})
+	// Longer than agentd's 15 s help poll: a person still there has not
+	// handed back.
+	time.Sleep(18 * time.Second)
+	if v := j.get(t, run.ID); v.State != "waiting_for_person" {
+		t.Fatalf("the run is %s while the person still has the desktop", v.State)
+	}
+	left := time.Now()
+	person.leave()
+	var done desktopRunView
+	eventually(t, "the run going on after the hand-back", 2*time.Minute, time.Second, func() (bool, string) {
+		done = j.get(t, run.ID)
+		return done.FinishedAt != "", done.State
+	})
+	t.Logf("metric desktop_run_after_hand_back_s=%.1f", time.Since(left).Seconds())
+	// The screens: the one it took before asking, the one the hand-back
+	// brought and the last turn's.
+	if want := j.marker + " handed_back=1 screens=3 errors=0"; done.State != "succeeded" || done.Answer != want {
+		t.Errorf("the run ended %s with %q, want %q; error %+v", done.State, done.Answer, want, done.Error)
+	}
+	if done.Help != nil {
+		t.Errorf("the finished run still shows help %+v", done.Help)
+	}
+	if got := j.sh(t, "cat "+file); strings.TrimSpace(got) != "person\nafter" {
+		t.Errorf("the person and then the model wrote %q", got)
+	}
+}
+
+// openAIRun is a run on an OpenAI integration: the stand-in checks that
+// every call came back unchanged with its reasoning and its screen.
+func (j *desktopRunsJourney) openAIRun(t *testing.T) {
+	integration := j.connect(t, "openai", "/v1/responses", "sk-e2e-")
+	res := j.tg.run(t, desktopRunWait, "sandbox", "desktop", "run", j.id, "--goal", "Play the script for "+j.marker+".",
+		"--integration", integration, "--model", desktopRunOpenAIModel)
+	run := desktopRunFrom(t, res)
+	j.runs = append(j.runs, run.ID)
+	if want := j.marker + " screens=3 errors=1 not_executed=1"; res.exit != 0 || run.State != "succeeded" || run.Answer != want {
+		t.Fatalf("the run ended %s with %q, want %q; error %+v", run.State, run.Answer, want, run.Error)
+	}
+	// Cached input is counted apart.
+	if u := run.Usage; run.Steps != 3 || u.Calls != 4 || u.InputTokens != 4*8 || u.CacheRead != 4*4 || u.OutputTokens != 4*30 {
+		t.Errorf("%d steps and usage %+v, want 3 steps and 4 calls of 8 new, 4 cached and 30 output tokens", run.Steps, u)
+	}
+	if got := j.sh(t, "cat /tmp/e2e-desktop-openai"); strings.TrimSpace(got) != j.marker {
+		t.Errorf("the typed command wrote %q, want %q", got, j.marker)
+	}
+}
+
 // list has every run the journey started, newest first.
 func (j *desktopRunsJourney) list(t *testing.T) {
 	var got []string
@@ -348,7 +456,7 @@ func (j *desktopRunsJourney) realModel(t *testing.T) {
 		model = "claude-sonnet-5-5"
 	}
 	value := randomHex(t, 8)
-	j.mustRunIn(t, j.id, j.token, "echo "+value+" > /tmp/e2e-desktop-value")
+	j.sh(t, "echo "+value+" > /tmp/e2e-desktop-value")
 	res := j.tg.run(t, desktopRunWait, "sandbox", "desktop", "run", j.id, "--integration", integration, "--model", model,
 		"--max-steps", "12", "--goal", "In the open terminal window run: clear; cat /tmp/e2e-desktop-value . Then answer with the 8 characters it printed.")
 	run := desktopRunFrom(t, res)
@@ -356,4 +464,135 @@ func (j *desktopRunsJourney) realModel(t *testing.T) {
 		t.Fatalf("%s: %s after %d steps, answer %q, want %s; error %+v", model, run.State, run.Steps, run.Answer, value, run.Error)
 	}
 	t.Logf("metric desktop_run_real_s=%.1f", res.elapsed.Seconds())
+}
+
+// desktopPerson is a VNC client on the desktop's interactive live view, as
+// the noVNC page is.
+type desktopPerson struct{ conn *websocket.Conn }
+
+// takeOver opens the interactive live view (`gregale sandbox session
+// watch`) and shakes hands with its VNC server.
+func (j *desktopRunsJourney) takeOver(t *testing.T) *desktopPerson {
+	t.Helper()
+	res := j.tg.apiCall(http.MethodGet, "/v1/sandboxes/"+j.id+"/ports/6080", nil, j.key)
+	if problemCode(res.body) == "sandbox_previews_off" {
+		t.Skip("preview URLs are off on this installation; nobody can take the desktop over")
+	}
+	var view struct {
+		URL          string `json:"url"`
+		PreviewToken string `json:"preview_token"`
+	}
+	if res.err != nil || res.status != http.StatusOK || json.Unmarshal(res.body, &view) != nil || view.PreviewToken == "" {
+		t.Fatalf("the interactive view: %s", j.tg.redact(res.String()))
+	}
+	j.tg.addSensitive(view.PreviewToken)
+	socket := "ws" + strings.TrimPrefix(strings.TrimSuffix(view.URL, "/"), "http") + "/websockify"
+	dialer := websocket.Dialer{HandshakeTimeout: 15 * time.Second, Subprotocols: []string{"binary"}}
+	conn, _, status, err := wsDial(&dialer, socket, http.Header{"Authorization": {"Bearer " + view.PreviewToken}})
+	if err != nil {
+		t.Fatalf("open the live view's socket: %v (%s)", err, status)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	p := &desktopPerson{conn: conn}
+	if err := p.handshake(); err != nil {
+		t.Fatalf("VNC handshake over the live view: %v", err)
+	}
+	return p
+}
+
+// handshake is RFB 3.8's (RFC 6143 §7.1–7.3) without a password: the
+// preview token is what lets a viewer in.
+func (p *desktopPerson) handshake() error {
+	_ = p.conn.SetReadDeadline(time.Now().Add(20 * time.Second))
+	in := &wsBytes{conn: p.conn}
+	read := func(n int) ([]byte, error) {
+		b := make([]byte, n)
+		_, err := io.ReadFull(in, b)
+		return b, err
+	}
+	version, err := read(12)
+	if err != nil {
+		return fmt.Errorf("server version: %w", err)
+	}
+	if !bytes.HasPrefix(version, []byte("RFB 003.")) {
+		return fmt.Errorf("server version %q", version)
+	}
+	if err := p.send([]byte("RFB 003.008\n")); err != nil {
+		return err
+	}
+	count, err := read(1)
+	if err != nil {
+		return fmt.Errorf("security types: %w", err)
+	}
+	types, err := read(int(count[0]))
+	if err != nil {
+		return fmt.Errorf("security types: %w", err)
+	}
+	if !bytes.Contains(types, []byte{1}) {
+		return fmt.Errorf("security types %v have no None", types)
+	}
+	if err := p.send([]byte{1}); err != nil {
+		return err
+	}
+	result, err := read(4)
+	if err != nil {
+		return fmt.Errorf("security result: %w", err)
+	}
+	if !bytes.Equal(result, make([]byte, 4)) {
+		return fmt.Errorf("security result %v", result)
+	}
+	// ClientInit asks for a shared desktop; ServerInit is 24 bytes and its
+	// name, which nothing here needs.
+	if err := p.send([]byte{1}); err != nil {
+		return err
+	}
+	if _, err := read(24); err != nil {
+		return fmt.Errorf("server init: %w", err)
+	}
+	return nil
+}
+
+func (p *desktopPerson) send(b []byte) error { return p.conn.WriteMessage(websocket.BinaryMessage, b) }
+
+// typeLine presses line's keys and Return, one at a time. A printable
+// ASCII character's keysym is its code.
+func (p *desktopPerson) typeLine(t *testing.T, line string) {
+	t.Helper()
+	keys := make([]uint32, 0, len(line)+1)
+	for _, c := range line {
+		keys = append(keys, uint32(c))
+	}
+	for _, key := range append(keys, 0xff0d) {
+		for _, down := range []byte{1, 0} {
+			if err := p.send(binary.BigEndian.AppendUint32([]byte{4, down, 0, 0}, key)); err != nil {
+				t.Fatalf("type in the live view: %v", err)
+			}
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+}
+
+// leave closes the view, which hands the desktop back.
+func (p *desktopPerson) leave() {
+	_ = p.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(5*time.Second))
+	_ = p.conn.Close()
+}
+
+// wsBytes reads a WebSocket's messages as one stream.
+type wsBytes struct {
+	conn *websocket.Conn
+	rest []byte
+}
+
+func (r *wsBytes) Read(b []byte) (int, error) {
+	for len(r.rest) == 0 {
+		_, msg, err := r.conn.ReadMessage()
+		if err != nil {
+			return 0, err
+		}
+		r.rest = msg
+	}
+	n := copy(b, r.rest)
+	r.rest = r.rest[n:]
+	return n, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -173,5 +174,84 @@ func TestSandboxDesktopRunLifecycle(t *testing.T) {
 	}
 	if list, err := s.ListSandboxDesktopRuns(ctx, account, sb.ID, 20); err != nil || len(list) != 2 || list[0].ID != next {
 		t.Fatalf("list = %+v, %v", list, err)
+	}
+}
+
+// adr: 20261215080439 amendment 4 — an account's active runs stop at its
+// plan's SandboxDesktopRunsActiveMax across its desktops, also when creates
+// race for the last slot, and a finished run gives its slot back.
+func TestSandboxDesktopRunsActiveCapPerPlan(t *testing.T) {
+	for _, plan := range []api.Plan{api.PlanPro, api.PlanScale} {
+		t.Run(string(plan), func(t *testing.T) {
+			_, s := agentdFixture(t)
+			ctx := context.Background()
+			limit := api.SandboxDesktopRunsActiveMax[plan.PlanIndex()]
+			if limit < 2 {
+				t.Fatalf("the %s plan's cap is %d", plan, limit)
+			}
+			req := api.SandboxDesktopRunRequest{Goal: "export the leads", IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11",
+				Model: "claude-sonnet-5-5", MaxSteps: 5}
+			create := func(accountID, session string) (string, error) {
+				id, _, err := s.CreateSandboxDesktopRun(ctx, accountID, session, "k", req, nil, 20, limit)
+				return id, err
+			}
+			desktop := func(accountID string) string {
+				return admitSandbox(t, s, agents.SandboxAdmission{AccountID: accountID, Preset: api.SandboxPresetDesktop, RAMMB: 2048,
+					NetworkMode: "web", DesktopResolution: "1280x800"}).ID
+			}
+
+			// Each desktop asks at once: exactly the cap's worth start.
+			const extra = 4
+			sessions := make([]string, limit+extra)
+			for i := range sessions {
+				sessions[i] = desktop(account)
+			}
+			ids, errs := make([]string, len(sessions)), make([]error, len(sessions))
+			var wg sync.WaitGroup
+			for i, session := range sessions {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					ids[i], errs[i] = create(account, session)
+				}()
+			}
+			wg.Wait()
+			var refused []string
+			for i, err := range errs {
+				var busy *agents.SandboxDesktopRunsBusyError
+				switch {
+				case err == nil:
+				case errors.As(err, &busy) && busy.Active == limit:
+					refused = append(refused, sessions[i])
+				default:
+					t.Fatalf("create %d = %q, %v", i, ids[i], err)
+				}
+			}
+			if len(refused) != extra {
+				t.Fatalf("%d of %d creates were refused, want %d", len(refused), len(sessions), extra)
+			}
+
+			// A run that finished gives back one slot, no more.
+			answer := "done"
+			c, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute)
+			if err != nil || !found {
+				t.Fatalf("claim = %v, %v", found, err)
+			}
+			if ok, err := s.FinishClaimedSandboxDesktopRun(ctx, c, agents.SandboxDesktopRunOutcome{Answer: &answer}); err != nil || !ok {
+				t.Fatalf("finish = %v, %v", ok, err)
+			}
+			if _, err := create(account, refused[0]); err != nil {
+				t.Fatalf("a run in the freed slot = %v", err)
+			}
+			var busy *agents.SandboxDesktopRunsBusyError
+			if _, err := create(account, refused[1]); !errors.As(err, &busy) || busy.Active != limit {
+				t.Fatalf("a run past the refilled cap = %v", err)
+			}
+
+			// Another account's runs are not counted with these.
+			if _, err := create(other, desktop(other)); err != nil {
+				t.Fatalf("another account's run at the cap = %v", err)
+			}
+		})
 	}
 }
