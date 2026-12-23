@@ -13873,7 +13873,8 @@ var (
 	// kept SandboxToolCallRetentionDays for its result, then pruned.
 	// SandboxToolCallStartSec bounds the wait for a call's session before
 	// its command's own timeout starts, and SandboxToolCallWaitMaxSec a
-	// request's wait for the result.
+	// request's wait for the result; it stays below RequestBudgetMax so the
+	// request still answers with the unfinished call.
 	SandboxToolCallsActiveMax = [4]int{0, 5, 20, 100}
 	// SandboxToolGrantCallsActiveMax bounds the queued and running calls
 	// grantees hold on the owner's account together, below
@@ -13885,7 +13886,7 @@ var (
 	// SandboxToolCallFilesSec bounds the archive of the files a call's
 	// command left under SandboxToolFilesDir.
 	SandboxToolCallFilesSec   = 600
-	SandboxToolCallWaitMaxSec = 60
+	SandboxToolCallWaitMaxSec = 25
 	// SandboxToolCallsPageDefault and SandboxToolCallsPageMax bound one page
 	// of a tool's call history (ADR-20261218142233 amendment 3).
 	SandboxToolCallsPageDefault = 50
