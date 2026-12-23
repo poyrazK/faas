@@ -475,6 +475,20 @@ browser recordings get` shows it, and `DELETE …/recording` removes it (then
 `browser_recording_not_found`). Where recordings are off or the plan has
 none, it skips.
 
+`TestSandboxDesktopRuns` (full tier, ADR-20261215080439) gives a desktop
+session goals with `gregale sandbox desktop run`. The model is the shared
+probe's Anthropic stand-in playing scripted turns, so it needs no provider key.
+`run_answers` types in a terminal and checks what the commands wrote, the
+screens the model got back and the usage; `trace_and_grouping` that a turn's
+actions ran as one, that its screenshot downloads as a JPEG and that nothing
+after a failed call ran; `schema_answer_retried` that an answer off the schema
+is asked for once more; `one_active_run_and_cancel` the refused second run
+(`sandbox_desktop_run_active`) and a cancel that sticks; `step_limit`
+(`sandbox_desktop_run_step_limit`), `unknown_integration_refused` and `list` the
+rest. `real_model` runs only with `GREGALE_E2E_DESKTOP_RUN_INTEGRATION`. It
+skips where desktops or runs are not offered. It does not cover asking a person
+for help, OpenAI's computer tool or the account's active-run cap.
+
 `TestSandboxEvents` (full tier, ADR-20261210083328) deploys
 `testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`
 (`sandbox.ready`, `sandbox.ended`), points an account webhook receiver
@@ -524,6 +538,15 @@ file through `outputs.marker` and checks `template` and `template_build_id`,
 then deletes the template). It skips where jobs, steps, queueing, job secrets,
 pipelines or job templates are not offered (`sandbox_unsupported`).
 `free-plan-journeys` runs it daily on the Hobby fixture and requires every step
+to pass.
+
+`TestSandboxFreePlan` (full tier, Free account only, ADR-20261222150000) checks
+what Free gets of sandboxes: `plain_session` (an ephemeral session starts, runs
+a command and closes), `paid_features_refused` (persistent, browser, Docker,
+`web` network and template sessions each get 403 `agent_limit` naming the limit)
+and `jobs_refused` (a sandbox job from a local directory or a repository gets
+`sandbox_unsupported` with a plans link, because Free stores no job source).
+`free-plan-journeys` runs it daily on the Free fixture and requires every step
 to pass.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
