@@ -132,6 +132,29 @@ func (h routeSplitHost) ResizeApp(ctx context.Context, acct state.Account, app s
 	return recordedProblem(rec, http.StatusOK)
 }
 
+// ReplaceInstances queues the rolling refresh behind POST /restart?fresh=true:
+// schedd boots replacements at the app's current size before it drains the
+// old instances. While one is queued or running for the app it asks for no
+// other, since a new request would replace the replacements too.
+func (h routeSplitHost) ReplaceInstances(ctx context.Context, acct state.Account, app state.App) *api.Problem {
+	if store, ok := h.s.store.(interface {
+		ListAppPendingRestarts(ctx context.Context, accountID, appID string) ([]api.RuntimeConfigRestartStatusResponse, error)
+	}); ok {
+		restarts, err := store.ListAppPendingRestarts(ctx, app.AccountID, app.ID)
+		if err != nil {
+			return api.ErrCapacity("could not read the app's restarts")
+		}
+		for _, restart := range restarts {
+			if restart.Status != "failed" {
+				return nil
+			}
+		}
+	}
+	rec := h.serve(appaccess.WithBindingGrant(ctx, app, acct), http.MethodPost, "/v1/apps/"+app.Slug+"/restart?fresh=true", nil, map[string]string{"slug": app.Slug},
+		func(w http.ResponseWriter, r *http.Request) { h.s.restartApp(w, r, acct) })
+	return recordedProblem(rec, http.StatusAccepted)
+}
+
 func (h routeSplitHost) DeleteApp(ctx context.Context, acct state.Account, app state.App) *api.Problem {
 	rec := h.serve(appaccess.WithBindingGrant(ctx, app, acct), http.MethodDelete, "/v1/apps/"+app.Slug, nil, map[string]string{"slug": app.Slug},
 		func(w http.ResponseWriter, r *http.Request) { h.s.deleteApp(w, r, acct) })
