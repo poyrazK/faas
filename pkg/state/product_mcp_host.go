@@ -38,7 +38,7 @@ func (m *MemStore) ProductMCPRoute(_ context.Context, slug, host string) (Produc
 	for _, app := range m.apps {
 		owned := slug != "" && app.Slug == slug
 		for _, domain := range m.domains {
-			owned = owned || host != "" && domain.AppID == app.ID && !domain.VerifiedAt.IsZero() && strings.EqualFold(domain.Domain, host)
+			owned = owned || host != "" && domain.AppID == app.ID && domain.EnvironmentID == "" && !domain.VerifiedAt.IsZero() && strings.EqualFold(domain.Domain, host)
 		}
 		catalog, ok := d.revisions[app.ID+"/"+d.heads[app.ID]]
 		if !owned || !ok || app.Status == AppDeleted || !productcontrol.UsesCustomerMCP(catalog.Spec) {

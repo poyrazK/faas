@@ -80,6 +80,7 @@ test('consent, discovery and client tokens on the front', () => {
 test('reads the resources whose client tokens may list organizations', () => {
   assert.deepEqual(oauthOrgResources({}), [])
   assert.deepEqual(oauthOrgResources({ AUTH_OAUTH_ORG_RESOURCES: 'https://shop.example.com/mcp,https://api.example.com/v1/x/mcp' }), ['https://shop.example.com/mcp', 'https://api.example.com/v1/x/mcp'])
+  assert.deepEqual(oauthOrgResources({ AUTH_OAUTH_ORG_RESOURCES: 'https://Shop.example.com:443/mcp,https://shop.example.com' }), ['https://shop.example.com/mcp', 'https://shop.example.com/'])
   for (const value of ['http://shop.example.com/mcp', 'https://shop.example.com/mcp?a=1', 'https://shop.example.com/mcp#a', 'https://u:p@shop.example.com/mcp', 'mcp', Array(limits.oauthOrgResources + 1).fill('https://shop.example.com/mcp').join(',')]) {
     assert.throws(() => oauthOrgResources({ AUTH_OAUTH_ORG_RESOURCES: value }), /AUTH_OAUTH_ORG_RESOURCES/, value)
   }

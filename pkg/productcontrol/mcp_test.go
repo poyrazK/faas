@@ -79,9 +79,16 @@ func TestMCPMaxCharge(t *testing.T) {
 		}
 	}
 	fresh := mcpView()
-	fresh.Usage = nil
+	fresh.IncludedRemaining = map[string]int64{"export": 1}
 	if got, err := MCPMaxCharge(fresh, "export", 0, now); got != 0 || err != nil {
 		t.Errorf("the included start = %d, %v; want free", got, err)
+	}
+	// A caller without billing:view gets no usage lines; a used included
+	// start is still priced.
+	noBilling := mcpView()
+	noBilling.Usage = nil
+	if got, err := MCPMaxCharge(noBilling, "export", 0, now); got != 25000 || err != nil {
+		t.Errorf("a used included start without usage lines = %d, %v; want 25000", got, err)
 	}
 	start, end := now.Add(-time.Hour), now.Add(time.Hour)
 	trial := mcpView()

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -719,12 +720,22 @@ func RedirectURL(value string) bool {
 	return false
 }
 
-// OAuthResource reports whether value is a resource the Auth app accepts in
-// AUTH_OAUTH_ORG_RESOURCES: an HTTPS URL in the form a client sends it.
+// OAuthResource reports whether value is a resource for
+// AUTH_OAUTH_ORG_RESOURCES: an HTTPS URL written the way a client sends it
+// and the Auth app compares it (config.mjs), so with a lower-case ASCII
+// host, a path, and no default port, dot segments or escapes.
 func OAuthResource(value string) bool {
 	u, err := url.Parse(value)
-	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" &&
-		!strings.ContainsAny(value, ",?# ") && u.String() == value
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(value, ",?#% \\") || u.String() != value {
+		return false
+	}
+	for _, c := range u.Host {
+		if c > unicode.MaxASCII || c >= 'A' && c <= 'Z' {
+			return false
+		}
+	}
+	clean := path.Clean(u.Path)
+	return u.Path != "" && (clean == u.Path || clean+"/" == u.Path) && u.Port() != "443" && !strings.HasSuffix(u.Hostname(), ".")
 }
 
 // signupDomains validates a list of sign-up domains and joins it; empty

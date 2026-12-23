@@ -223,6 +223,21 @@ func (c *customerMCPCall) runTool(method, suffix string) mcp.ToolHandler {
 // within the caller's max_price_millicents. It confirms the workspace's
 // current quote itself; when the terms change between its read and its
 // start it prices the run again, once.
+// startedRun is the run a caller's idempotency key already started for a
+// feature, or "": the customer API's own lookup, which never starts work.
+func (c *customerMCPCall) startedRun(ctx context.Context, feature, key string, retry bool) string {
+	if !retry {
+		return ""
+	}
+	lookup, _ := json.Marshal(map[string]string{"feature": feature, "idempotency_key": key})
+	status, body := c.do(ctx, http.MethodPost, "/submissions/lookup", lookup, "")
+	var found api.OperationSubmissionLookupResponse
+	if status != http.StatusOK || json.Unmarshal(body, &found) != nil || found.Receipt == nil {
+		return ""
+	}
+	return found.Receipt.ID
+}
+
 func (c *customerMCPCall) startTool(feature string) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var in struct {
@@ -234,7 +249,8 @@ func (c *customerMCPCall) startTool(feature string) mcp.ToolHandler {
 		if err := json.Unmarshal(req.Params.Arguments, &in); err != nil || in.MaxPrice == nil || *in.MaxPrice < 0 || len(in.Input) == 0 || len(in.IdempotencyKey) > api.ProductControlMCPIdempotencyKeyMaxBytes {
 			return mcpText(fmt.Sprintf("input and max_price_millicents (0 or more) are required; idempotency_key is at most %d bytes", api.ProductControlMCPIdempotencyKeyMaxBytes), true), nil
 		}
-		if in.IdempotencyKey == "" {
+		retry := in.IdempotencyKey != ""
+		if !retry {
 			in.IdempotencyKey = uuid.NewString()
 		}
 		for attempt := 0; ; attempt++ {
@@ -248,6 +264,12 @@ func (c *customerMCPCall) startTool(feature string) mcp.ToolHandler {
 			}
 			currency := view.Catalog.Spec.Currency
 			if charge > *in.MaxPrice {
+				// A retry is priced as the next start; the run its key
+				// already started is the answer, not a refusal.
+				if run := c.startedRun(ctx, feature, in.IdempotencyKey, retry); run != "" {
+					return mcpValue(map[string]any{"run_id": run, "feature": feature, "idempotency_key": in.IdempotencyKey, "retried": true,
+						"next": "this key already started this run and nothing more was charged; call get_run with run_id until state is succeeded, failed or cancelled"}), nil
+				}
 				return mcpText(fmt.Sprintf("Not started: this run can charge up to %d millicents (%s %s), above max_price_millicents %d. Nothing was charged. To accept the price, call again with max_price_millicents of at least %d.",
 					charge, productcontrol.MCPMoney(charge), currency, *in.MaxPrice, charge), true), nil
 			}

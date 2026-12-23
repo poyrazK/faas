@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -47,7 +48,7 @@ func TestProductControlCustomerMCPOAuth(t *testing.T) {
 	spec := api.ProductCatalogSpec{AuthApp: authApp.Slug, Currency: "EUR", MCP: &api.ProductMCPPolicy{},
 		Access:   &api.ProductAccessPolicy{Roles: map[string][]api.ProductPermission{"admin": {api.ProductPermissionRunWork}, "viewer": {api.ProductPermissionViewWork}}},
 		Features: map[string]api.ProductFeature{"export": {Label: "export", Operation: &api.ProductOperationBinding{Name: "export", Scope: dep.Scope}}},
-		Plans:    map[string]api.ProductPlan{"starter": {Label: "Starter", Features: map[string]api.ProductFeatureGrant{"export": {MonthlyStarts: 10, UnitPriceMillicents: 1000}}}}}
+		Plans:    map[string]api.ProductPlan{"starter": {Label: "Starter", Features: map[string]api.ProductFeatureGrant{"export": {MonthlyStarts: 10, UnitPriceMillicents: 1000, IncludedStarts: 1}}}}}
 	if _, err := store.PutProductCatalog(ctx, account.ID, app.ID, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -121,9 +122,14 @@ func TestProductControlCustomerMCPOAuth(t *testing.T) {
 	srv.ProductControl().CustomerMCPEnabled = func() bool { return true }
 	handler := srv.Handler()
 	list := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	calls := 0
 	request := func(method, url, bearer, body string, onAppHost bool) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, url, strings.NewReader(body))
+		// Each call comes from its own network: the refusals below are not
+		// one client failing to sign in.
+		calls++
+		r.RemoteAddr = fmt.Sprintf("198.%d.%d.1:1234", 18+calls/256, calls%256)
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Accept", "application/json, text/event-stream")
 		if bearer != "" {
@@ -188,6 +194,29 @@ func TestProductControlCustomerMCPOAuth(t *testing.T) {
 		t.Fatalf("app host sign-in = %d %s", w.Code, w.Body.String())
 	}
 
+	// The address is the same however the Host header writes it.
+	for _, host := range []string{strings.ToUpper(app.Slug) + ".example.test", app.Slug + ".example.test:443", app.Slug + ".example.test."} {
+		r := httptest.NewRequest(http.MethodPost, onApp+"/mcp", strings.NewReader(list))
+		r.Host = host
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		r.Header.Set("Authorization", "Bearer "+client("one", appResource))
+		r.Header.Set(api.ProductMCPPublicPathHeader, "/mcp")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Errorf("Host %q = %d %s; want the sign-in accepted", host, w.Code, w.Body.String())
+		}
+	}
+	// A browser-based client may call it from its own origin.
+	if w := request(http.MethodOptions, apiResource, "", "", false); w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Origin") != "*" ||
+		!strings.Contains(w.Header().Get("Access-Control-Allow-Headers"), "Authorization") {
+		t.Fatalf("preflight = %d %v", w.Code, w.Header())
+	}
+	if w := post("", "", list); w.Header().Get("Access-Control-Allow-Origin") != "*" || !strings.Contains(w.Header().Get("Access-Control-Expose-Headers"), "WWW-Authenticate") {
+		t.Fatalf("challenge CORS headers = %v", w.Header())
+	}
+
 	// Only a client's token for this address reaches the Auth app.
 	authCalls = 0
 	for name, bearer := range map[string]string{
@@ -220,12 +249,25 @@ func TestProductControlCustomerMCPOAuth(t *testing.T) {
 	if w := post(client("viewer", apiResource), "", list); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "start_export") || !strings.Contains(w.Body.String(), "list_runs") {
 		t.Fatalf("viewer tools = %d %s", w.Code, w.Body.String())
 	}
-	text, failed := call(one, "", "start_export", map[string]any{"input": map[string]any{}, "max_price_millicents": 1000})
+	// The one included start is free. The member's role has no
+	// billing:view, and the next start is still priced.
+	text, failed := call(one, "", "start_export", map[string]any{"input": map[string]any{}, "max_price_millicents": 0, "idempotency_key": "k1"})
 	var started struct {
-		RunID string `json:"run_id"`
+		RunID   string `json:"run_id"`
+		Retried bool   `json:"retried"`
 	}
 	if err := json.Unmarshal([]byte(text), &started); failed || err != nil || started.RunID == "" {
 		t.Fatalf("start = %q (error %v, %v)", text, failed, err)
+	}
+	if text, failed = call(one, "", "start_export", map[string]any{"input": map[string]any{}, "max_price_millicents": 0, "idempotency_key": "k2"}); !failed || !strings.Contains(text, "at least 1000") {
+		t.Fatalf("second start at max price 0 = %q (error %v); want it refused at 1000", text, failed)
+	}
+	// A retry of the first start returns its run, although the next start
+	// now costs more than the retry allows.
+	first := started.RunID
+	text, failed = call(one, "", "start_export", map[string]any{"input": map[string]any{}, "max_price_millicents": 0, "idempotency_key": "k1"})
+	if err := json.Unmarshal([]byte(text), &started); failed || err != nil || started.RunID != first || !started.Retried {
+		t.Fatalf("retry = %q (error %v, %v); want run %s", text, failed, err, first)
 	}
 	op, err := store.OperationByID(ctx, account.ID, acmeTenant, started.RunID)
 	if err != nil || op.ProductControl == nil || op.ProductControl.CustomerKeyID != "" || op.ProductControl.Feature != "export" {

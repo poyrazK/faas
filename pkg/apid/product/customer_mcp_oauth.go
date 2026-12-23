@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -40,16 +41,55 @@ func (s *Service) customerMCPServed(realm customerRealm) bool {
 // one the request came to; the path on a product app's domain is the
 // catalog's, which the public edge confirms.
 func customerMCPAddress(r *http.Request, realm customerRealm) (resource, metadata string) {
-	host := r.Host
-	if strings.ContainsAny(host, "\"\\, \t") {
-		host = ""
-	}
-	origin := "https://" + host
+	origin := "https://" + mcpPublicHost(r.Host)
 	if path := productcontrol.MCPPath(realm.catalog.Spec.MCP); r.Header.Get(api.ProductMCPPublicPathHeader) == path {
 		return origin + path, origin + api.ProductMCPResourceMetadataPrefix + path
 	}
 	base := origin + "/v1/product-control/customer/" + url.PathEscape(realm.app.Slug)
 	return base + "/mcp", base + "/mcp-resource"
+}
+
+// mcpPublicHost writes a request's Host the way a URL names it: lower case,
+// no trailing dot and no default port, so the address matches the one a
+// client asked its token for.
+func mcpPublicHost(raw string) string {
+	if strings.ContainsAny(raw, "\"\\, \t") {
+		return ""
+	}
+	host := strings.ToLower(raw)
+	if name, port, err := net.SplitHostPort(host); err == nil {
+		if name = strings.TrimSuffix(name, "."); port != "443" {
+			return net.JoinHostPort(name, port)
+		}
+		host = name
+		if strings.Contains(name, ":") {
+			host = "[" + name + "]"
+		}
+	}
+	return strings.TrimSuffix(host, ".")
+}
+
+// mcpCORS lets a browser-based MCP client call the server from its own
+// origin. The wildcard carries no cookie: such a client sends its bearer
+// credential, and a request with the portal's session stays same-origin.
+func mcpCORS(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Expose-Headers", "WWW-Authenticate, Mcp-Session-Id")
+}
+
+// CustomerMCPPreflight answers a browser's preflight for the server and
+// its resource metadata.
+func (s *Service) CustomerMCPPreflight(w http.ResponseWriter, r *http.Request) {
+	realm, err := s.customerRealm(r)
+	if err != nil || !s.customerMCPServed(realm) {
+		writeUnreleased(w)
+		return
+	}
+	mcpCORS(w)
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, Mcp-Protocol-Version, Mcp-Session-Id, Last-Event-ID")
+	w.Header().Set("Access-Control-Max-Age", "600")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // CustomerMCPResourceMetadata tells an MCP client which authorization
@@ -61,8 +101,7 @@ func (s *Service) CustomerMCPResourceMetadata(w http.ResponseWriter, r *http.Req
 		return
 	}
 	resource, _ := customerMCPAddress(r, realm)
-	// Browser-based MCP clients read this from their own origin.
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	mcpCORS(w)
 	w.Header().Set("Cache-Control", "no-store")
 	httpkit.WriteJSON(w, http.StatusOK, api.ProductMCPResourceMetadata{Resource: resource, AuthorizationServers: []string{realm.origin + "/auth/v1"},
 		BearerMethodsSupported: []string{"header"}, ResourceName: realm.app.Slug})
@@ -93,6 +132,7 @@ func (s *Service) CustomerMCPAccess(next httpkit.AccountHandler) http.HandlerFun
 			writeUnreleased(w)
 			return
 		}
+		mcpCORS(w)
 		token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		_, cookieErr := r.Cookie(realm.cookieName("access"))
 		switch {

@@ -25,12 +25,15 @@ import (
 // routes continue to the compute gateway, but a compute outage can never turn
 // /v1, dashboard, auth, or health traffic into a gateway 502.
 type controlPlaneProxy struct {
-	target              *url.URL
-	next                http.Handler
-	proxy               *httputil.ReverseProxy
-	githubProxy         *httputil.ReverseProxy
-	mcpProxy            *httputil.ReverseProxy
-	productMCP          *productMCPRoutes
+	target      *url.URL
+	next        http.Handler
+	proxy       *httputil.ReverseProxy
+	githubProxy *httputil.ReverseProxy
+	mcpProxy    *httputil.ReverseProxy
+	productMCP  *productMCPRoutes
+	// productMCPForward, on a compute edge, takes a product MCP request to
+	// the control plane's edge.
+	productMCPForward   http.Handler
 	log                 *slog.Logger
 	platformDomain      string
 	trustedIngressCIDRs []netip.Prefix

@@ -498,12 +498,14 @@ export function samlEnv(env) {
 export function oauthOrgResources(env) {
   const resources = (env.AUTH_OAUTH_ORG_RESOURCES ?? '').split(',').filter(Boolean)
   if (resources.length > limits.oauthOrgResources) throw new Error('Too many AUTH_OAUTH_ORG_RESOURCES')
-  for (const value of resources) {
+  // Each is kept in its normal form (lower-case host, no default port), the
+  // form a client names: a differently written one must not stop the app.
+  return resources.map(value => {
     let url
     try { url = new URL(value) } catch { throw new Error('Invalid AUTH_OAUTH_ORG_RESOURCES') }
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.href !== value) throw new Error('AUTH_OAUTH_ORG_RESOURCES must hold HTTPS URLs without credentials, a query or a fragment')
-  }
-  return resources
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || value.includes('?') || value.includes('#')) throw new Error('AUTH_OAUTH_ORG_RESOURCES must hold HTTPS URLs without credentials, a query or a fragment')
+    return url.href
+  })
 }
 
 // oauthEnv turns on GoTrue's OAuth 2.1 authorization server. Open (dynamic)

@@ -138,16 +138,49 @@ func TestControlPlaneProxyServesProductMCPOnAppHosts(t *testing.T) {
 		t.Fatalf("after the TTL = %q with %d lookups; want the app and one lookup", body, reader.lookups)
 	}
 
-	// A failed lookup leaves the request with the app and is not remembered.
+	// A failed lookup leaves an unknown host's request with the app, and
+	// stands for a short while instead of being repeated per request.
 	reader.err = errors.New("database unavailable")
 	reader.lookups = 0
 	if body := call("new.gregale.dev", "/mcp"); body != "app" {
 		t.Fatalf("lookup failure = %q; want the app", body)
 	}
+	call("new.gregale.dev", "/mcp")
+	if reader.lookups != 1 {
+		t.Fatalf("%d lookups while the failure stands; want 1", reader.lookups)
+	}
 	reader.err = nil
 	reader.routes["new"] = state.ProductMCPRoute{Slug: "new", Path: "/mcp"}
+	now = now.Add(productMCPErrorTTL + time.Second)
 	if body := call("new.gregale.dev", "/mcp"); body != "control-plane" || reader.lookups != 2 {
 		t.Fatalf("after a failed lookup = %q with %d lookups; want a fresh lookup", body, reader.lookups)
+	}
+	// A product's host keeps its last answer while the read fails: its
+	// customers' calls never fall through to the app.
+	now = now.Add(productMCPRouteTTL + time.Second)
+	reader.err = errors.New("database unavailable")
+	if body := call("new.gregale.dev", "/mcp"); body != "control-plane" {
+		t.Fatalf("known product host during a failed lookup = %q; want the API", body)
+	}
+	reader.err = nil
+
+	// With the release gate off the edge takes no path from an app.
+	on := false
+	routes.enabled = func() bool { return on }
+	if body := call("new.gregale.dev", "/mcp"); body != "app" {
+		t.Fatalf("gate off = %q; want the app", body)
+	}
+	on = true
+
+	// A compute edge runs no API: it hands the request, unchanged, to the
+	// control plane's edge.
+	var relayed *http.Request
+	handler.(*controlPlaneProxy).productMCPForward = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		relayed = r
+		_, _ = w.Write([]byte("control-plane-edge"))
+	})
+	if body := call("new.gregale.dev", "/mcp"); body != "control-plane-edge" || relayed.URL.Path != "/mcp" || relayed.Header.Get(api.ProductMCPPublicPathHeader) != "" {
+		t.Fatalf("compute edge = %q %v; want the request relayed as it came", body, relayed)
 	}
 	if newProductMCPRoutes(nil, nil) != nil {
 		t.Fatal("no reader, no routes")

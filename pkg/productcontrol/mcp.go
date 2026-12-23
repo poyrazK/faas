@@ -74,16 +74,10 @@ func MCPStartPrice(view api.ProductPortal, feature string, now time.Time) (int64
 	if _, known := view.Catalog.Spec.Features[feature]; !ok || !known || view.Customer.Suspended {
 		return 0, grant, ErrMCPFeatureUnavailable
 	}
-	var used, trial int64
-	if view.Usage != nil {
-		for _, line := range view.Usage.Lines {
-			if line.Feature == feature {
-				used += line.Starts
-			}
-		}
-		trial = view.Usage.TrialStarts[feature]
-	}
-	price, _, _ := StartPrice(grant, view.Customer, used-trial, now)
+	// The view counts the included starts left for every caller that may
+	// start work; its usage lines are for billing:view only. A view without
+	// the count prices the start in full, never as free.
+	price, _, _ := StartPrice(grant, view.Customer, grant.IncludedStarts-view.IncludedRemaining[feature], now)
 	return price, grant, nil
 }
 

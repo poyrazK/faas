@@ -2034,8 +2034,9 @@ The server's address on the product app's own domain is served by
 `gatewayd-public`: an edge that runs an older release leaves `/mcp` with the
 app, so the address works on every node only after the edge lane has the
 release too. The API route works as soon as apid does. An edge that cannot
-read the route (database unavailable) sends the request to the app and logs
-`product MCP route lookup failed`.
+read the route (database unavailable) keeps a host's last answer for 5 seconds
+at a time and logs `product MCP route lookup failed`. Turning the setting off
+also gives the path back to the app at the edge, within seconds.
 
 Sign-in to the server (OAuth) needs three things beyond the setting: the
 edge release (it serves `/.well-known/oauth-protected-resource<mcp path>` on

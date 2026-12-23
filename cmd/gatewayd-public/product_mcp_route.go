@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/hostidentity"
 	"github.com/onebox-faas/faas/pkg/state"
+	"golang.org/x/sync/singleflight"
 )
 
 // A product's customer MCP server answers on the product app's own domains
@@ -24,6 +25,9 @@ const (
 	productMCPRouteTTL      = 30 * time.Second
 	productMCPRouteMaxHosts = 4096
 	productMCPLookupTimeout = 2 * time.Second
+	// productMCPErrorTTL is how long a failed lookup stands: the host's last
+	// known answer keeps serving, or the request stays with the app.
+	productMCPErrorTTL = 5 * time.Second
 )
 
 type productMCPEntry struct {
@@ -39,9 +43,14 @@ type productMCPRoutes struct {
 	reader state.ProductMCPHostReader
 	log    *slog.Logger
 	now    func() time.Time
+	// enabled is the product_control_customer_mcp_enabled release gate.
+	// While it is off apid answers the route as missing, so the edge takes
+	// no path from an app. Nil serves (tests).
+	enabled func() bool
 
-	mu    sync.Mutex
-	hosts map[string]productMCPEntry
+	mu      sync.Mutex
+	hosts   map[string]productMCPEntry
+	lookups singleflight.Group
 }
 
 func newProductMCPRoutes(reader state.ProductMCPHostReader, log *slog.Logger) *productMCPRoutes {
@@ -60,7 +69,7 @@ func newProductMCPRoutes(reader state.ProductMCPHostReader, log *slog.Logger) *p
 // prefix of the same path. A lookup that fails leaves the request with the
 // app.
 func (p *productMCPRoutes) target(ctx context.Context, rawHost, path string) (target, public string, ok bool) {
-	if p == nil {
+	if p == nil || p.enabled != nil && !p.enabled() {
 		return "", "", false
 	}
 	public, route := path, "/mcp"
@@ -91,28 +100,36 @@ func (p *productMCPRoutes) cached(host string) (productMCPEntry, bool) {
 	return entry, ok && p.now().Before(entry.expires)
 }
 
+// lookup asks the store once for all requests waiting on a host. When the
+// read fails, the host's last answer (a product's route, or none) stands for
+// productMCPErrorTTL, so a slow database neither holds every /mcp request
+// for the timeout nor hands a product's calls to its app.
 func (p *productMCPRoutes) lookup(ctx context.Context, host string) productMCPEntry {
-	domains := hostidentity.Configured()
-	slug := ""
-	if canonical, ok := domains.CanonicalAppHost(host); ok {
-		slug, _ = hostidentity.AppSlugFromHost(hostidentity.AppsSuffix(domains.Apps), canonical)
-	}
-	ctx, cancel := context.WithTimeout(ctx, productMCPLookupTimeout)
-	defer cancel()
-	route, err := p.reader.ProductMCPRoute(ctx, slug, host)
-	entry := productMCPEntry{route: route, found: err == nil, expires: p.now().Add(productMCPRouteTTL)}
-	if err != nil && !errors.Is(err, state.ErrNotFound) {
-		// Not remembered: the next request asks again.
-		p.log.Warn("product MCP route lookup failed; the request goes to the app", "host", host, "err", err)
-		return productMCPEntry{}
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if len(p.hosts) >= productMCPRouteMaxHosts {
-		clear(p.hosts)
-	}
-	p.hosts[host] = entry
-	return entry
+	entry, _, _ := p.lookups.Do(host, func() (any, error) {
+		domains := hostidentity.Configured()
+		slug := ""
+		if canonical, ok := domains.CanonicalAppHost(host); ok {
+			slug, _ = hostidentity.AppSlugFromHost(hostidentity.AppsSuffix(domains.Apps), canonical)
+		}
+		// One caller going away does not fail the others.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), productMCPLookupTimeout)
+		defer cancel()
+		route, err := p.reader.ProductMCPRoute(ctx, slug, host)
+		entry := productMCPEntry{route: route, found: err == nil, expires: p.now().Add(productMCPRouteTTL)}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			entry = p.hosts[host] // the last answer, or none
+			entry.expires = p.now().Add(productMCPErrorTTL)
+			p.log.Warn("product MCP route lookup failed; the host's last answer stands", "host", host, "served", entry.found, "err", err)
+		}
+		if _, known := p.hosts[host]; !known && len(p.hosts) >= productMCPRouteMaxHosts {
+			clear(p.hosts)
+		}
+		p.hosts[host] = entry
+		return entry, nil
+	})
+	return entry.(productMCPEntry)
 }
 
 // serveProductMCP forwards a request for an app host's customer MCP path to
@@ -127,6 +144,12 @@ func (p *controlPlaneProxy) serveProductMCP(w http.ResponseWriter, r *http.Reque
 	target, public, ok := p.productMCP.target(r.Context(), r.Host, r.URL.Path)
 	if !ok {
 		return false
+	}
+	if p.productMCPForward != nil {
+		// A compute node runs no API: the control plane's edge takes the
+		// request as it came and does the rewrite (ADR-1343).
+		p.productMCPForward.ServeHTTP(w, r)
+		return true
 	}
 	forwarded := r.Clone(r.Context())
 	forwarded.URL.Path, forwarded.URL.RawPath = target, ""
