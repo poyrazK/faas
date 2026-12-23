@@ -602,13 +602,14 @@ const SandboxBrowserLivePort = 9223
 
 // Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3,
 // ADR-20261202083459 §4, ADR-20261206083500 §4, ADR-20261206194509 §2,
-// ADR-20261208072512 §2, ADR-20261210083758 §1, ADR-20261211201414 §3–§4),
+// ADR-20261208072512 §2, ADR-20261210083758 §1, ADR-20261211201414 §3–§4,
+// ADR-20261202083459 amendment 1),
 // as gregale-browser act takes them.
 var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
 	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP,
 	SandboxBrowserActionNetwork, SandboxBrowserActionConsole, SandboxBrowserActionNetworkBody, SandboxBrowserActionHAR,
 	SandboxBrowserActionStorageStateImport, SandboxBrowserActionStorageStateExport, SandboxBrowserActionPDF,
-	SandboxBrowserActionExtract, SandboxBrowserActionDrag, SandboxBrowserActionCheck}
+	SandboxBrowserActionExtract, SandboxBrowserActionDrag, SandboxBrowserActionCheck, SandboxBrowserActionRequestHelp}
 
 // SandboxDesktopActionKinds are a desktop session's action kinds
 // (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
@@ -653,6 +654,8 @@ func SandboxDesktopHelpReasonText(reason string) string {
 		return "a CAPTCHA"
 	case "confirmation":
 		return "a confirmation only a person should give"
+	case SandboxHelpReasonPayment:
+		return "entering payment details"
 	}
 	return "something it cannot do itself"
 }
@@ -1616,9 +1619,10 @@ type SandboxActionRequest struct {
 	// PDF is a pdf action's file and print options (ADR-20261208072512 §2).
 	PDF *SandboxBrowserPDF `json:"pdf,omitempty"`
 	// Reason is a desktop_request_help action's reason, one of
-	// SandboxDesktopHelpReasons, and Name a desktop_type_secret action's
-	// typed credential (ADR-20261124075005 amendment 27). They are the only
-	// actions the API takes on a desktop session.
+	// SandboxDesktopHelpReasons, or a browser's request_help's, one of
+	// SandboxBrowserHelpReasons, and Name a desktop_type_secret action's
+	// typed credential (ADR-20261124075005 amendment 27). The desktop_ kinds are
+	// the only actions the API takes on a desktop session.
 	Reason string `json:"reason,omitempty"`
 	Name   string `json:"name,omitempty"`
 	// Extract is an extract action's integration, model, schema,

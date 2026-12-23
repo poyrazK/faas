@@ -440,6 +440,17 @@ the snapshot with `frame` set to its origin, and their refs click and type.
 The guest fixes ship with the agent-base image, so an older image fails these
 checks.
 
+`TestSandboxBrowserCardDetails` (full tier, ADR-20261128180713 §4) starts a
+recorded web session with `allow_payment_frames` whose request rule answers
+`example.com` with a page holding Stripe's real card number field, under the
+sample key of Stripe's public docs. It types two test numbers in turn, there
+and into the page's own field, and submits nothing: screenshots, Playwright
+MCP screenshots and the recorded frames show the same dots in Stripe's field
+for both numbers while the page's own field differs, the snapshots leave the
+number out of Stripe's field, and the page still prints. It needs egress to
+`js.stripe.com` and skips where request rules or recordings are not offered.
+The guest change ships with the agent-base image, so an older image fails it.
+
 `TestSandboxBrowserRecording` (full tier) starts a browser session with
 `record: true` (ADR-20261201081510), loads a few pages it serves on the
 guest's loopback, closes the session and waits for the recording to finish:

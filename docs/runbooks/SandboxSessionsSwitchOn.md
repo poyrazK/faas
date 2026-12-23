@@ -169,6 +169,23 @@ check, and control-plane roles converge before the nodes. Form actions and
 extract are in rc.406; request rules first ship in rc.408. `TestSandboxBrowserFeatures` (tests/journeys)
 checks form actions and request rules on the deployment.
 
+### Browser help requests
+
+`faas_sandbox_browser_help` renders apid's `FAAS_SANDBOX_BROWSER_HELP`
+(ADR-20261202083459 amendment 1): a browser agent's `request_help`. Turn it
+on only once vmmd on every compute node, agentd and meterd run a release that
+carries it, and the live view (`FAAS_SANDBOX_BROWSER_LIVE`) is on. An older
+meterd would send the request as a CAPTCHA alert. Check it on a browser
+session of your own account:
+
+```
+gregale sandbox browser action run <id> request_help --reason other
+```
+
+The account's email names the session and `gregale sandbox browser watch <id>
+--control`. `sandbox_browser_help_requests_total{reason="other"}` goes up by
+one.
+
 ### Shared static egress pool
 
 `faas_sandbox_static_egress` (`group_vars/control_plane/sandbox_sessions.yml`)

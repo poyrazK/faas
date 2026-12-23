@@ -2728,13 +2728,27 @@ UPDATE sandbox_browser_recordings SET delete_requested_at=now()
 -- name: RecordSandboxBrowserChallenge :execrows
 -- agentd asks a person to solve a CAPTCHA a session's action reached
 -- (ADR-20261202083459 §3), under the session's lease and at most once per
--- interval per session.
+-- interval per session. A help request for a CAPTCHA already asked; one for
+-- anything else did not (amendment 1).
 INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin)
 SELECT sb.account_id, sb.id, sqlc.arg(provider)::text, sqlc.arg(page_origin)::text
   FROM sandbox_sessions sb
  WHERE sb.id=sqlc.arg(sandbox_id)::text::uuid AND sb.lease_token=sqlc.arg(lease_token)::text
    AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
-                    WHERE c.sandbox_id=sb.id AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer));
+                    WHERE c.sandbox_id=sb.id AND (c.kind='captcha' OR c.reason='captcha')
+                      AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer));
+
+-- name: RecordSandboxBrowserHelp :execrows
+-- agentd asks a person to help a browser session's agent (ADR-20261202083459
+-- amendment 1), under the session's lease and at most once per interval per
+-- session. A CAPTCHA alert already asked for reason captcha.
+INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin, kind, reason)
+SELECT sb.account_id, sb.id, 'browser', sqlc.arg(page_origin)::text, 'browser_help', sqlc.arg(reason)::text
+  FROM sandbox_sessions sb
+ WHERE sb.id=sqlc.arg(sandbox_id)::text::uuid AND sb.lease_token=sqlc.arg(lease_token)::text
+   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
+                    WHERE c.sandbox_id=sb.id AND (c.kind='browser_help' OR (c.kind='captcha' AND sqlc.arg(reason)::text='captcha'))
+                      AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer));
 
 -- name: RecordSandboxDesktopHelp :execrows
 -- agentd asks a person to help a desktop session's agent (ADR-20261124075005

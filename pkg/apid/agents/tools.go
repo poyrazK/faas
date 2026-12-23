@@ -246,7 +246,8 @@ func (h *Handler) CloseThread(w http.ResponseWriter, _ *http.Request) {
 // toolOptions are the actions this control plane offers, as the catalog
 // declares its tools.
 func (h *Handler) toolOptions() agenttools.Options {
-	return agenttools.Options{BrowserExtract: h.BrowserExtract, BrowserFormActions: h.BrowserFormActions, Desktop: h.desktopToolOptions()}
+	return agenttools.Options{BrowserExtract: h.BrowserExtract, BrowserFormActions: h.BrowserFormActions,
+		BrowserHelp: h.BrowserHelp, Desktop: h.desktopToolOptions()}
 }
 
 // toolListed reports whether the manifest lists a catalog tool: the tools

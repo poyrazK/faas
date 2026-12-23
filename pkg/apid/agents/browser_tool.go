@@ -128,11 +128,16 @@ type browserArguments struct {
 	ToRef      int    `json:"to_ref"`
 	ToSelector string `json:"to_selector"`
 	Checked    *bool  `json:"checked"`
+	// Reason is request_help's (ADR-20261202083459 amendment 1).
+	Reason string `json:"reason"`
 }
+
+// browserSwitches are the switched actions a door offers.
+type browserSwitches struct{ extract, form, help bool }
 
 // browserArgs reads and checks a gregale_browser call's arguments; a
 // refusal is the text the agent gets back.
-func browserArgs(raw json.RawMessage, extract, form bool) (browserArguments, agentstore.SandboxActionArgs, string) {
+func browserArgs(raw json.RawMessage, on browserSwitches) (browserArguments, agentstore.SandboxActionArgs, string) {
 	var args browserArguments
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -144,10 +149,13 @@ func browserArgs(raw json.RawMessage, extract, form bool) (browserArguments, age
 		Dialog: args.Dialog, FullPage: args.FullPage, PDF: args.PDF, Extract: args.Extract, Button: args.Button,
 		SandboxBrowserForm: api.SandboxBrowserForm{Selector: args.Selector, ClickCount: args.ClickCount, ToRef: args.ToRef,
 			ToSelector: args.ToSelector, Checked: args.Checked}}
-	if args.Action == api.SandboxBrowserActionExtract && !extract {
+	if args.Action == api.SandboxBrowserActionExtract && !on.extract {
 		return args, act, "extract is not switched on for this control plane yet"
 	}
-	if !form && api.UsesSandboxBrowserFormActions(args.Action, act.Button, act.WaitFor, act.SandboxBrowserForm) {
+	if refusal := browserHelpArgs(args, &act, on.help); refusal != "" {
+		return args, act, refusal
+	}
+	if !on.form && api.UsesSandboxBrowserFormActions(args.Action, act.Button, act.WaitFor, act.SandboxBrowserForm) {
 		return args, act, "drag, check, selector, button, click_count and the selector and network_idle waits are not switched on " +
 			"for this control plane yet"
 	}
@@ -167,6 +175,9 @@ func browserArgs(raw json.RawMessage, extract, form bool) (browserArguments, age
 		return args, act, "limit, after, url_contains, errors_only, level and entry go with network, console and network_body"
 	}
 	if args.Text != nil {
+		if args.Action == api.SandboxBrowserActionRequestHelp {
+			return args, act, "request_help takes a reason, not text"
+		}
 		act.Text = *args.Text
 	}
 	if act.MaxChars == 0 {
@@ -176,9 +187,9 @@ func browserArgs(raw json.RawMessage, extract, form bool) (browserArguments, age
 		return args, act, fmt.Sprintf("max_chars must be 1-%d", api.SandboxBrowseMaxChars)
 	}
 	if args.Action != "open" && args.Action != "close" && !browserActions[args.Action] && args.Action != api.SandboxBrowserActionExtract &&
-		!browserFormActions[args.Action] {
+		!browserFormActions[args.Action] && args.Action != api.SandboxBrowserActionRequestHelp {
 		return args, act, "action must be open, navigate, click, hover, type, select, press, scroll, wait, back, snapshot, tab_open, " +
-			"tab_switch, tab_close, network, console, network_body, pdf, extract, drag, check or close"
+			"tab_switch, tab_close, network, console, network_body, pdf, extract, drag, check, request_help or close"
 	}
 	if (args.EgressProxy != "" || args.LifetimeS != 0 || args.MaxActions != 0 || args.Locale != "" || args.Timezone != "" ||
 		args.Geolocation != nil || args.Device != "" || args.Viewport != nil || args.UserAgent != "" || args.CaptureBodies ||
@@ -210,6 +221,22 @@ func browserArgs(raw json.RawMessage, extract, form bool) (browserArguments, age
 	return args, act, ""
 }
 
+// browserHelpArgs records request_help's reason as the action's text, or
+// says why the call is refused.
+func browserHelpArgs(args browserArguments, act *agentstore.SandboxActionArgs, on bool) string {
+	if args.Action != api.SandboxBrowserActionRequestHelp {
+		if args.Reason != "" {
+			return "reason goes with request_help"
+		}
+		return ""
+	}
+	if !on {
+		return "request_help is not switched on for this control plane yet; tell the user what you need instead"
+	}
+	act.Text = args.Reason
+	return ""
+}
+
 // startBrowser runs one gregale_browser call. Refusals the agent can act on
 // are its tool result; a store failure is a 5xx, which the runtime retries.
 func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rapInvocation, caller *CallbackCaller) *api.Problem {
@@ -219,7 +246,7 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 	if h.BrowserOpen == nil || h.BrowserSessions == nil {
 		return h.answerTool(ctx, grant, inv, toolBrowser+": browser sessions are not on for this control plane yet")
 	}
-	args, act, refusal := browserArgs(inv.Arguments, h.BrowserExtract, h.BrowserFormActions)
+	args, act, refusal := browserArgs(inv.Arguments, browserSwitches{extract: h.BrowserExtract, form: h.BrowserFormActions, help: h.BrowserHelp})
 	if refusal != "" {
 		return h.answerTool(ctx, grant, inv, toolBrowser+": "+refusal)
 	}
@@ -288,6 +315,10 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 		// ADR-20261210083758 §5: extract actions have their own cap.
 		return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: the session ran its %d extracts (SandboxBrowserExtractsPerSessionMax); open a new one",
 			toolBrowser, api.SandboxBrowserExtractsPerSessionMax))
+	}
+	if args.Action == api.SandboxBrowserActionRequestHelp && api.SandboxLiveViewersMax[caller.Account.Plan.PlanIndex()] < 1 {
+		// Nobody could open the live view to help.
+		return h.answerTool(ctx, grant, inv, toolBrowser+": request_help needs a plan with the browser live view (SandboxLiveViewersMax)")
 	}
 	if args.Action == api.SandboxBrowserActionExtract {
 		if refusal, err := h.extractRefusal(ctx, caller.Account.ID, act.Extract); err != nil {

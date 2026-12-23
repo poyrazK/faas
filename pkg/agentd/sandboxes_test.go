@@ -653,6 +653,58 @@ func TestSandboxActionsRunInOrderAndEndWithTheSession(t *testing.T) {
 	}
 }
 
+// adr: 20261202083459 amendment 1 — a browser's request_help that ended well
+// leaves one help request with its reason; a second within the interval
+// leaves none.
+func TestSandboxBrowserHelpAsksAPerson(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	sb, err := store.CreateSandbox(ctx, agentstore.SandboxAdmission{AccountID: account, Kind: "ephemeral", Preset: "codex",
+		RAMMB: 1024, NetworkMode: "web", Browser: true, IdleTimeoutSec: 600, ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last agentstore.SandboxAction
+	for _, reason := range []string{"payment", "sign_in"} {
+		if last, _, err = store.CreateSandboxAPIAction(ctx, account, sb.ID, api.SandboxBrowserActionRequestHelp,
+			agentstore.SandboxActionArgs{Text: reason}, reason, 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fake := &fakeSandboxSchedd{scripts: map[string]string{sb.ID: "actions"}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{})
+	done := holdSandbox(t, sbx)
+	waitFor(t, "both requests", func() bool {
+		if err := sbx.PumpActionsOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var state string
+		if err := pool.QueryRow(ctx, `SELECT state FROM sandbox_actions WHERE id=$1`, last.ID).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state == agentstore.SandboxActionDone
+	})
+	if _, err := store.CloseSandbox(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	fake.mu.Lock()
+	sent := fake.actions
+	fake.mu.Unlock()
+	if len(sent) != 2 || sent[0].GetKind() != api.SandboxBrowserActionRequestHelp || sent[0].GetText() != "payment" {
+		t.Fatalf("sent %v", sent)
+	}
+	var kind, reason string
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT min(kind), min(reason), count(*) FROM sandbox_browser_challenges WHERE sandbox_id=$1`, sb.ID).
+		Scan(&kind, &reason, &n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || kind != agentstore.ChallengeKindBrowserHelp || reason != "payment" {
+		t.Fatalf("%d help requests, %s %s; want one for payment", n, kind, reason)
+	}
+}
+
 // adr: 20261124075005 — when an action ends, the session's next pending one
 // goes out at once, not on the pump's next tick: an agent waits on each
 // action before its next step.

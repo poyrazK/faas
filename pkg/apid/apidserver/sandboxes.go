@@ -113,6 +113,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261211201414 §8: form and page actions are on once vmmd and
 		// the agent base image carry them.
 		BrowserFormActions: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_FORM_ACTIONS")) == "1",
+		// ADR-20261202083459 amendment 1: a browser agent's request_help is on
+		// once meterd, agentd and vmmd carry it.
+		BrowserHelp: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_HELP")) == "1",
 		// ADR-20261214102716 §8: request rules are on once vmmd and the
 		// agent base image carry them.
 		BrowserRequestRules: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_REQUEST_RULES")) == "1",
@@ -295,6 +298,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		s.agentAPI.BrowserExtract = h.BrowserExtract
 		// ADR-20261211201414 §6: its form and page actions, likewise.
 		s.agentAPI.BrowserFormActions = h.BrowserFormActions
+		// ADR-20261202083459 amendment 1: its request_help, which needs the
+		// live view too.
+		s.agentAPI.BrowserHelp = h.BrowserHelp && h.BrowserLive
 		// ADR-20261124075005 amendment 4: gregale_desktop, once desktops
 		// are on.
 		if h.DesktopBase {

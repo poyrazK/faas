@@ -1478,7 +1478,16 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 	case a.GetMaxChars() < 1 || int(a.GetMaxChars()) > api.SandboxBrowseMaxChars:
 		return nil, 0, 0, "max_chars is out of range"
 	}
-	argv = []string{sandboxBrowserCmd, "act", a.GetKind(), "--max-chars", strconv.Itoa(int(a.GetMaxChars())),
+	command := a.GetKind()
+	if command == api.SandboxBrowserActionRequestHelp {
+		// ADR-20261202083459 amendment 1: agentd asks the person; the guest
+		// only answers the page they are asked about.
+		if problem := api.ValidateSandboxBrowserHelp(a.GetText()); problem != "" {
+			return nil, 0, 0, problem
+		}
+		command = "snapshot"
+	}
+	argv = []string{sandboxBrowserCmd, "act", command, "--max-chars", strconv.Itoa(int(a.GetMaxChars())),
 		"--timeout", strconv.Itoa(int(timeout.Seconds()))}
 	if a.GetScreenshot() {
 		path, ok := sandboxScreenshotPath(a.GetActionId())
@@ -1653,7 +1662,7 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			return nil, 0, 0, "direction must be up or down"
 		}
 		argv = append(argv, "--direction", a.GetDirection())
-	case "back", "snapshot":
+	case "back", "snapshot", api.SandboxBrowserActionRequestHelp:
 	case api.SandboxBrowserActionNetwork, api.SandboxBrowserActionConsole, api.SandboxBrowserActionNetworkBody, api.SandboxBrowserActionHAR:
 		// ADR-20261206083500 §4: each field is a flag the kind takes, the URL
 		// filter one value after "--".

@@ -215,6 +215,8 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 			return "direction must be up or down"
 		}
 	case "back", "snapshot":
+	case api.SandboxBrowserActionRequestHelp:
+		return api.ValidateSandboxBrowserHelp(a.Text)
 	case "select":
 		if len(a.Values) == 0 || len(a.Values) > api.SandboxBrowserSelectValuesMax {
 			return fmt.Sprintf("select takes 1-%d values (option values or labels)", api.SandboxBrowserSelectValuesMax)

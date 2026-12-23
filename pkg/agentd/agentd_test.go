@@ -199,6 +199,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261221232534100_sandbox_tools.sql",
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
 		"20261222073826100_sandbox_browser_payment_frames.sql",
+		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
+		"20261223122503991_sandbox_browser_help.sql", "20261223122529150_sandbox_browser_help_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

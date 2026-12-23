@@ -15892,7 +15892,8 @@ SELECT sb.account_id, sb.id, $1::text, $2::text
   FROM sandbox_sessions sb
  WHERE sb.id=$3::text::uuid AND sb.lease_token=$4::text
    AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
-                    WHERE c.sandbox_id=sb.id AND c.created_at > now() - make_interval(secs => $5::integer))
+                    WHERE c.sandbox_id=sb.id AND (c.kind='captcha' OR c.reason='captcha')
+                      AND c.created_at > now() - make_interval(secs => $5::integer))
 `
 
 type RecordSandboxBrowserChallengeParams struct {
@@ -15905,11 +15906,47 @@ type RecordSandboxBrowserChallengeParams struct {
 
 // agentd asks a person to solve a CAPTCHA a session's action reached
 // (ADR-20261202083459 §3), under the session's lease and at most once per
-// interval per session.
+// interval per session. A help request for a CAPTCHA already asked; one for
+// anything else did not (amendment 1).
 func (q *Queries) RecordSandboxBrowserChallenge(ctx context.Context, db DBTX, arg RecordSandboxBrowserChallengeParams) (int64, error) {
 	result, err := db.Exec(ctx, recordSandboxBrowserChallenge,
 		arg.Provider,
 		arg.PageOrigin,
+		arg.SandboxID,
+		arg.LeaseToken,
+		arg.IntervalSec,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordSandboxBrowserHelp = `-- name: RecordSandboxBrowserHelp :execrows
+INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin, kind, reason)
+SELECT sb.account_id, sb.id, 'browser', $1::text, 'browser_help', $2::text
+  FROM sandbox_sessions sb
+ WHERE sb.id=$3::text::uuid AND sb.lease_token=$4::text
+   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
+                    WHERE c.sandbox_id=sb.id AND (c.kind='browser_help' OR (c.kind='captcha' AND $2::text='captcha'))
+                      AND c.created_at > now() - make_interval(secs => $5::integer))
+`
+
+type RecordSandboxBrowserHelpParams struct {
+	PageOrigin  string
+	Reason      string
+	SandboxID   string
+	LeaseToken  string
+	IntervalSec int32
+}
+
+// agentd asks a person to help a browser session's agent (ADR-20261202083459
+// amendment 1), under the session's lease and at most once per interval per
+// session. A CAPTCHA alert already asked for reason captcha.
+func (q *Queries) RecordSandboxBrowserHelp(ctx context.Context, db DBTX, arg RecordSandboxBrowserHelpParams) (int64, error) {
+	result, err := db.Exec(ctx, recordSandboxBrowserHelp,
+		arg.PageOrigin,
+		arg.Reason,
 		arg.SandboxID,
 		arg.LeaseToken,
 		arg.IntervalSec,

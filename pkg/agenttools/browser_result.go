@@ -132,6 +132,12 @@ const BrowserDialogNotice = "A JavaScript dialog is open on the tab, so the page
 const BrowserChallengeNotice = "A CAPTCHA is on the page. Gregale does not solve CAPTCHAs; it needs a person in the live view, " +
 	"and the account is alerted. Do not try to solve it. Take a snapshot later to continue, or tell the user it is waiting."
 
+// BrowserHelpNotice is what the model reads once its request_help ended
+// well (ADR-20261202083459 amendment 1).
+const BrowserHelpNotice = "The person who runs you has been asked to help in the browser's live view (they get at most one message per " +
+	"session every 15 minutes). Leave the page as it is. While they hold control your actions are refused; take a snapshot later to see " +
+	"whether they are done, or tell the user it is waiting."
+
 // BrowserEnd reads what the action left: the snapshot when the command
 // exited 0 with its JSON, and otherwise why it failed.
 func BrowserEnd(end ActionEnd) BrowserResult {
@@ -161,6 +167,9 @@ func BrowserEnd(end ActionEnd) BrowserResult {
 		}
 		if len(snap.DialogOpen) > 0 && string(snap.DialogOpen) != "null" {
 			result.DialogOpen, result.Notice = snap.DialogOpen, BrowserDialogNotice
+		}
+		if end.Kind == api.SandboxBrowserActionRequestHelp {
+			result.Notice = BrowserHelpNotice
 		}
 	case end.ExitCode == nil:
 		result.Error = "the session ended before the action finished"

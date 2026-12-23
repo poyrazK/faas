@@ -56,6 +56,9 @@ type Metrics struct {
 	// desktopHelp counts desktop help requests a person was asked about,
 	// by reason (ADR-20261124075005 amendment 27 §1).
 	desktopHelp *prometheus.CounterVec
+	// browserHelp counts browser help requests a person was asked about, by
+	// reason (ADR-20261202083459 amendment 1).
+	browserHelp *prometheus.CounterVec
 	// desktopRunActions counts the tool calls computer-use runs made, by
 	// result (ADR-20261215080439 §4).
 	desktopRunActions *prometheus.CounterVec
@@ -239,6 +242,10 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		Name: "sandbox_desktop_help_requests_total",
 		Help: "Help requests sandbox desktop agents made that a person was asked about, by reason (at most one per session per notify interval). ADR-20261124075005 amendment 27.",
 	}, []string{"reason"})
+	m.browserHelp = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_browser_help_requests_total",
+		Help: "Help requests sandbox browser agents made that a person was asked about, by reason (at most one per session per notify interval). ADR-20261202083459 amendment 1.",
+	}, []string{"reason"})
 	m.desktopRunActions = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "sandbox_desktop_run_actions_total",
 		Help: "Tool calls hosted computer-use runs made on sandbox desktops, by result: ok, error (the model was told why), not_executed (an earlier call in the turn failed) or help (the run waits for a person). ADR-20261215080439.",
@@ -284,7 +291,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
 		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit,
 		m.sandboxPause, m.sandboxDeltaDepth, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
-		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.desktopRunActions, m.checkpoints, m.resumeRefusals, m.sessionsBehind, m.checkpointStarts} {
+		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.browserHelp, m.desktopRunActions, m.checkpoints, m.resumeRefusals, m.sessionsBehind, m.checkpointStarts} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}

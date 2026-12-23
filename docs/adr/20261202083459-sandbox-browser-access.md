@@ -84,6 +84,19 @@ What remains is what a well-behaved product can offer: customers bring their own
 - Playwright MCP's code-running tools (`browser_evaluate`, `browser_run_code`, `browser_install`) are not exposed. A client that needs code runs it with the sandbox's exec tools.
 - Consent: the toolset's existing "Run code in sandboxes" choice covers the browser tools.
 
+### Amendment 1 (2026-12-23): an agent asks a person for help
+
+A browser session told a person only when `gregale-browser` recognized a CAPTCHA. Agents stop at other places too, and since ADR-20261128180713 §4 they stop at every checkout: they do not type card details, and nobody was told. Desktops already have `request_help` (ADR-20261124075005 amendment 27 §1); browsers get the same, with the same rules for who is told and how often.
+
+- **The action.** Kind `request_help` with a `reason`: `payment` (a browser's own), `sign_in`, `verification_code`, `captcha`, `confirmation` or `other`. It is one of these words, never the model's text, because it reaches a person's email and channels.
+- **The guest is not changed.** vmmd checks the reason and runs a plain `snapshot`, so the answer is the page the person is asked about and any agent-base image works. While a person already holds control it is refused like any action (exit 75).
+- **The notification.** When the action ends well, agentd inserts a `sandbox_browser_challenges` row of kind `browser_help` with the reason and the page's origin, at most once per session per `SandboxBrowserChallengeNotifyIntervalSec`. meterd sends it by the CAPTCHA alert's email and channels, saying what is needed, on which site, and how to open the live view. It never carries a token or the page's path. A CAPTCHA alert and a `captcha` request count as one ask; the other reasons and a CAPTCHA alert do not hold each other back.
+- **The person** takes control in the live view, does what is needed and hands back (ADR-20261128180713 §1). Agents still get no live link. The answer tells the model to wait and take a snapshot later.
+- **Surfaces.** `gregale_browser` (`request_help`, `reason`), the actions API, `gregale_sandbox_browser_request_help` on the hosted MCP server, `gregale sandbox browser action run <id> request_help --reason R`, and the SDKs' action calls. An agent run through the capability gateway does not get it: nobody watches a run.
+- **Refused** on a plan with no live view (`SandboxLiveViewersMax` 0), and with `sandbox_browser_help_unavailable` while the switch is off.
+- **Metric.** `sandbox_browser_help_requests_total{reason}` (agentd).
+- **Rollout.** `FAAS_SANDBOX_BROWSER_HELP` on apid (`faas_sandbox_browser_help`, off), which also needs the live view on. Turn it on once meterd, agentd and vmmd on every node run this release: an older meterd would send the request as a CAPTCHA, and an older vmmd refuses the kind. The kind CHECK becomes v18.
+
 ### Limits (`pkg/api/limits.go`)
 
 | Limit | Free/Hobby/Pro/Scale |
