@@ -194,3 +194,19 @@ write and update.
   file in PR #8208, so the two branches merge cleanly.
 - Persistent sessions, forks and the code interpreter are still dark on the
   API side; their tools answer the API's refusal until those are on.
+
+## Amendment (2026-12-23): one-off code runs
+
+An agent that only needs to compute something had to start a session, run a
+command and close it. Two tools now use disposable runs (ADR-171) instead:
+`gregale_run_code` submits one source file and waits up to 45 seconds, and
+`gregale_get_code_run` reads a run by ID.
+
+- They are in the `sandbox` toolset under the `disposable-runs` capability,
+  not `agents`: the two features are released separately.
+- Both are listed only on account-wide connections with writes. A
+  `sandboxes:write` key cannot call the executions routes.
+- Once a run is admitted, a failed read or a closed wait answers with the
+  pending run and its ID, not an error, so an agent does not submit it twice.
+  An optional `request_id` becomes the idempotency key.
+- Closed-world: a run has no network.
