@@ -351,8 +351,8 @@ unless all three are set:
 - `GREGALE_E2E_PRIVATE_IMAGE_USER` and `GREGALE_E2E_PRIVATE_IMAGE_PASSWORD`:
   the registry user and a read-only token for it.
 
-`TestRunsFreePlanRefused` runs only on a Free account; the
-`free-plan-journeys` workflow runs it daily on the Free fixture.
+`TestRunsFreePlanRefused` and `TestSandboxFreePlan` run only on a Free account;
+the `free-plan-journeys` workflow runs them daily on the Free fixture.
 
 ### Secret sync
 

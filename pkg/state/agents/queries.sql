@@ -62,6 +62,18 @@ SELECT i.name, i.origin, i.allowed_methods, i.allowed_path_prefixes,
  AND i.provider_auth_mode='managed' AND i.credential_source='customer_sealed'
  AND i.daily_request_limit>0;
 
+-- name: AgentConnectionIntegration :one
+-- An integration that can serve a version's connection to the seller's own
+-- MCP server (ADR-20261027090017 amendment 1): enabled, the account's own,
+-- not an AI one, and with a sealed credential.
+SELECT i.allowed_methods, i.allowed_path_prefixes
+ FROM outbound_integrations i
+ JOIN accounts a ON a.id=i.account_id AND a.status NOT IN ('suspended','deleted_pending')
+ JOIN outbound_integration_credentials c ON c.integration_id=i.id AND c.account_id=i.account_id
+ WHERE i.id=sqlc.arg(id)::text::uuid AND i.account_id=sqlc.arg(account_id)::text::uuid
+ AND i.enabled AND i.owner_kind='customer' AND i.ai_provider IS NULL
+ AND i.provider_auth_mode='managed' AND i.credential_source='customer_sealed';
+
 -- name: CountLiveAgentRuns :one
 SELECT count(*)::integer FROM agent_runs
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
@@ -196,10 +208,20 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.queued_at, v.pause_during_model_calls,
-  v.capability_policy
+  v.capability_policy, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested
  FROM agent_runs r JOIN accounts a ON a.id=r.account_id JOIN agents ag ON ag.id=r.agent_id
   JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
  WHERE r.id=sqlc.arg(run_id)::text::uuid;
+
+-- name: DropAgentRunIssueSource :one
+-- ADR-20261223090000: the failing commit cannot be fetched, so the run
+-- explains its issue from the evidence alone. Only before the VM boots, and
+-- not for a run whose issue was erased.
+UPDATE agent_runs r SET checkout_repository=NULL, checkout_commit=NULL, checkout_installation_id=NULL, updated_at=now(),
+  inputs=jsonb_set(r.inputs - 'source_commit', '{omitted}', coalesce(r.inputs->'omitted', '[]'::jsonb) || '["source"]'::jsonb)
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='starting'
+   AND EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.issue_id IS NOT NULL)
+RETURNING r.inputs;
 
 -- name: MarkAgentRunRunning :execrows
 -- The at-most-once fence (ADR-20261027090010 §4): from here a lost lease fails the run.
@@ -477,6 +499,37 @@ SELECT c.run_id::text AS run_id, c.account_id::text AS account_id, c.endpoint_id
 
 -- name: MarkAgentRunCallbackDelivered :exec
 UPDATE agent_run_callbacks SET delivered_at = now() WHERE run_id = sqlc.arg(run_id)::text::uuid AND delivered_at IS NULL;
+
+-- name: ListCustomerModelIntegrations :many
+-- ADR-20261223090000: the integrations an issue explanation may use.
+SELECT id::text AS id, name, ai_provider::text AS ai_provider FROM outbound_integrations
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND enabled AND owner_kind='customer' AND ai_provider IN ('openai','anthropic')
+ ORDER BY name, id LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ActiveIssueRun :one
+SELECT r.id::text AS id FROM agent_run_issues l JOIN agent_runs r ON r.id=l.run_id
+ WHERE l.account_id=sqlc.arg(account_id)::text::uuid AND l.issue_id=sqlc.arg(issue_id)::text::uuid AND r.finished_at IS NULL
+ ORDER BY l.created_at DESC LIMIT 1;
+
+-- name: CountIssueRunsToday :one
+SELECT count(*)::integer FROM agent_run_issues
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+
+-- name: InsertAgentRunIssue :exec
+INSERT INTO agent_run_issues (run_id, account_id, app_id, issue_id, deployment_id)
+VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(app_id)::text::uuid,
+  sqlc.arg(issue_id)::text::uuid, sqlc.narg(deployment_id)::text::uuid);
+
+-- name: ListIssueRuns :many
+-- The newest explanations of an issue and of the issues merged into it.
+SELECT l.run_id::text AS run_id, l.issue_id::text AS issue_id, coalesce(l.deployment_id::text,'')::text AS deployment_id, r.state, r.inputs,
+  r.outcome_code, r.outcome_message, r.checkout_commit, r.queued_at, r.running_at, r.finished_at, o.result,
+  coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=l.run_id),0)::bigint AS spend_millicents
+ FROM agent_run_issues l JOIN agent_runs r ON r.id=l.run_id LEFT JOIN agent_run_outputs o ON o.run_id=l.run_id
+ WHERE l.account_id=sqlc.arg(account_id)::text::uuid AND l.app_id=sqlc.arg(app_id)::text::uuid
+  AND l.issue_id::text=ANY(sqlc.arg(issue_ids)::text[])
+  AND (sqlc.narg(run_id)::text IS NULL OR l.run_id::text=sqlc.narg(run_id)::text)
+ ORDER BY l.created_at DESC, l.run_id DESC LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: LockAgentGitHubSubscriptionEndpoint :exec
 -- ADR-20261030125501 §4: serializes gregale_github_subscribe calls of one

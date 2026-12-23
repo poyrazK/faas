@@ -79,6 +79,12 @@ faas_sandbox_desktop_runs: true
 # (FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS). Renders on only while agentd's run
 # workers are on. Model A/B (amendment 2): ~28% fewer actions, no success loss.
 faas_sandbox_desktop_run_steps: true
+# ADR-20261215080439 amendment 5: a wait between those actions is a step of
+# the desktop_steps action instead of ending it
+# (FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS). Turn on only once every
+# agent-run node's vmmd runs a release with the step: an older one refuses
+# the whole action (docs/runbooks/SandboxSessionsSwitchOn.md §7).
+faas_sandbox_desktop_run_wait_steps: false
 
 # Hosted repair (GitHub repair proposals and promotion repair patches on paid
 # accounts), each in a 360 s Ubuntu repair sandbox (pkg/apid/sandboxes/repair.go).

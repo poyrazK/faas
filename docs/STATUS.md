@@ -38,11 +38,6 @@ and the compute nodes (#8966). Free is not entitled.
   ([evidence](ops/evidence/20261222-run-template-clones-beta/README.md)). The
   journey must pass 15/15 on the first release that carries the beta and
   #9138. GA still needs bare metal.
-- **Open on Free:** the daily `free-plan-journeys` step
-  `TestRunsFreePlanRefused/code_runs_not_entitled` has failed since
-  2026-12-11. The capability gate hides `GET /v1/executions/capabilities` from
-  accounts without the `disposable_runs` flag, so Free gets 404
-  `not_found` instead of `plan_entitled: false`.
 
 ## Image runs on in production — 2026-12-10 (preview, Hobby/Pro/Scale)
 

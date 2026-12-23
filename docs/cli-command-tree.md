@@ -194,9 +194,16 @@ touch them. The tables below map each earlier name.
 | `gregale agent-contexts package` | `gregale agent package` |
 | `gregale agent-contexts runs outcome` | `gregale agent context outcome set` |
 | `gregale agent-contexts versions` | `gregale agent context version list` |
+| `gregale agents connections get` | `gregale agent connection get` |
+| `gregale agents connections list` | `gregale agent connection list` |
+| `gregale agents connections revoke` | `gregale agent connection revoke` |
+| `gregale agents connections start` | `gregale agent connection start` |
 | `gregale agents inputs list` | `gregale agent input list` |
 | `gregale agents inputs respond` | `gregale agent input respond` |
 | `gregale agents mcp-generate` | `gregale agent mcp generate` |
+| `gregale agents oauth-clients create` | `gregale agent oauth client create` |
+| `gregale agents oauth-clients delete` | `gregale agent oauth client delete` |
+| `gregale agents oauth-clients list` | `gregale agent oauth client list` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |
@@ -524,6 +531,7 @@ touch them. The tables below map each earlier name.
 | `gregale issues compound-alerts save` | `gregale debug issue compound-alert set` |
 | `gregale issues compound-alerts` | `gregale debug issue compound-alert` |
 | `gregale issues create-token` | `gregale debug issue token create` |
+| `gregale issues explanations` | `gregale debug issue explanation list` |
 | `gregale issues frequency-alerts` | `gregale debug issue frequency get` |
 | `gregale issues frequency-alerts` | `gregale debug issue frequency set` |
 | `gregale issues impact-alert` | `gregale debug issue impact-alert get` |
