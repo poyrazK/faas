@@ -4245,6 +4245,11 @@ type WakeRequest struct {
 	agentRunOnly     bool
 	agentRunRelay    *AgentRunRelay
 	agentRunInputKey string
+	// agentRunContextSrcKey and agentRunContextDepsKey are the run's context
+	// images (ADR-20261027090019 §3), accepted only with agentRunOnly.
+	agentRunContextSrcKey  string
+	agentRunContextDepsKey string
+	agentRunContextPkgKey  string
 	// sandboxVolume is a persistent sandbox session's workspace volume
 	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
 	sandboxVolume string

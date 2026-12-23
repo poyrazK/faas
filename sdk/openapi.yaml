@@ -57825,7 +57825,7 @@ components:
         deployment_id: {type: string, description: Optional exact deployment UUID. A replacement for the same head returns 409.}
     UnfinishedWork:
       type: object
-      description: Deploy flows left in progress.
+      description: Deploy flows left in progress, and the approvals, schedules and promotions they wait on.
       required: [items]
       properties:
         items:
@@ -57842,11 +57842,16 @@ components:
       properties:
         kind:
           type: string
-          enum: [first_git_preview, release]
+          enum: [first_git_preview, release, release_approval, environment_promotion, agent_approval, scheduled_release]
           description: The flow. New kinds may be added; skip unknown ones.
         operation_id:
           type: string
           description: First Git preview operation to continue.
+        id:
+          type: string
+          description: The agent approval request, release schedule or environment promotion the item names.
+        project: {type: string, description: Project slug of an environment promotion.}
+        environment: {type: string, description: Target environment of an environment promotion.}
         deployment_id: {type: string}
         app: {type: string, description: Slug of the app the flow deploys.}
         status: {type: string, description: The flow's own status.}
@@ -57860,9 +57865,13 @@ components:
       properties:
         action:
           type: string
-          enum: [review, apply, verify, stage_production, activate_production, promote, wait, inspect]
-          description: Clients map the action to their own command or tool. New actions may be added; treat unknown ones as inspect.
+          enum: [review, apply, verify, stage_production, activate_production, promote, wait, inspect, approve]
+          description: Clients map the action to their own command or tool. New actions may be added; treat unknown ones as inspect. A person gives an approve decision on the page in url.
         label: {type: string}
+        url:
+          type: string
+          format: uri
+          description: Page where a person takes the step, such as an approval page.
         arguments:
           type: object
           additionalProperties: {type: boolean}
@@ -82240,6 +82249,15 @@ components:
             (jsonb decode failed). Mirrors `ScanResult.error`.
             Empty on the success path — `status` carries the
             closed-set signal there.
+    SandboxSyncConflict:
+      type: object
+      required: [path, local, remote, base]
+      description: "A path a workspace sync refused: what the push sent (local), what the sandbox holds (remote) and what the push expected there (base), each a version such as f:<sha256>, s:<sha256> for a link, or - for absent."
+      properties:
+        path: {type: string, description: "Path relative to the synced directory."}
+        local: {type: string}
+        remote: {type: string}
+        base: {type: string}
     SandboxJobRevisionSummary:
       type: object
       description: Retained execution counts and measurements for a single sandbox job revision.
@@ -82380,6 +82398,10 @@ components:
           type: array
           items: {$ref: '#/components/schemas/ReleaseRestorePoint'}
           description: "rollback_crosses_release: how to restore each managed PostgreSQL database to before those releases."
+        sync_conflicts:
+          type: array
+          items: {$ref: '#/components/schemas/SandboxSyncConflict'}
+          description: "sandbox_sync_conflict: each path a workspace sync refused; nothing was changed."
         restore_plan_hash:
           type: string
           pattern: '^[0-9a-f]{64}$'
@@ -82426,7 +82448,13 @@ components:
           format: uri
           description: |
             On a `consumer_plan_limit_exceeded` 429, the API's hosted page
-            where the consumer moves to another plan.
+            where the consumer moves to another plan. On a platform tenant's
+            request budget or missing feature refusal, the tenant's plan page.
+        feature:
+          type: string
+          description: |
+            On a `tenant_feature_not_included` 403, the key of the plan
+            feature the platform tenant lacks.
         billing_portal_url: {type: string, format: uri}
         paddle_checkout_url:
           type: string

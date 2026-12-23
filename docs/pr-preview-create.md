@@ -267,6 +267,15 @@ first, with the command that continues each:
 - releases still building, staged at 0% traffic, split or rolling out;
 - first deploys reviewed with `gregale start` on this machine and not yet
   submitted.
+- releases waiting for approval, with the approval page when you may decide
+  and who can when you may not;
+- the newest promotion into each project environment while it runs, is
+  verified, or recently failed;
+- agent requests waiting for a person to approve;
+- releases scheduled for later, or whose schedule was blocked.
+
+Approvals are given on their page, signed in; `resume` prints the page and
+never approves.
 
 In a terminal, pick one and the CLI runs its next step, which still asks
 before it changes anything. Promotions are printed, never run. Scripts and

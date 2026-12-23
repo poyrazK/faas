@@ -1604,6 +1604,23 @@ CREATE TABLE usage_minutes (
  sandbox_id uuid,
  PRIMARY KEY (instance_id, minute)
 );
+-- ADR-20261027090019 §3: a run may name an agent context (migration
+-- 20261222214633100). Only the columns admission and claims read.
+CREATE TABLE agent_contexts (
+ id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ deleted_at timestamptz
+);
+CREATE TABLE agent_run_contexts (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ context_id uuid NOT NULL,
+ requested_version integer,
+ version_id uuid,
+ pinned_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
 -- Stored workflows a sandbox job definition delete checks for references
 -- (ADR-20261206154100); owned by the stored workflow migrations.
 CREATE TABLE stored_workflows (
@@ -1640,3 +1657,52 @@ CREATE TABLE sandbox_tool_statements (
  finalized_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX sandbox_tool_statements_period ON sandbox_tool_statements (account_id, period_start, grantee_kind, grantee_id);
+CREATE TABLE sandbox_warm_snapshots (
+ capture_id text PRIMARY KEY,
+ slot_id text NOT NULL,
+ state text NOT NULL,
+ node_id uuid NOT NULL,
+ account_id uuid,
+ base_key text NOT NULL,
+ drive_id text NOT NULL,
+ drive_key text NOT NULL,
+ vcpu integer NOT NULL,
+ ram_mb integer NOT NULL,
+ cpu_millicores integer NOT NULL,
+ network text NOT NULL,
+ browser boolean NOT NULL,
+ cpu_platform text NOT NULL,
+ storage_key text NOT NULL,
+ vmstate_storage_key text NOT NULL,
+ fc_version text NOT NULL DEFAULT '',
+ mem_bytes bigint NOT NULL DEFAULT 0,
+ changed_at timestamptz NOT NULL DEFAULT now(),
+ last_used_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX sandbox_warm_snapshots_live_slot ON sandbox_warm_snapshots (slot_id) WHERE state IN ('capturing', 'ready');
+
+CREATE TABLE agent_run_ai_spend (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ spent_millicents bigint NOT NULL DEFAULT 0,
+ calls bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_run_timelines (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ last_seq bigint NOT NULL DEFAULT 0,
+ dropped bigint NOT NULL DEFAULT 0,
+ finished_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_run_events (
+ run_id uuid NOT NULL,
+ seq bigint NOT NULL,
+ type text NOT NULL,
+ data jsonb NOT NULL DEFAULT '{}',
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY (run_id, seq)
+);
+CREATE FUNCTION append_agent_run_event(p_run uuid, p_account uuid, p_type text, p_data jsonb, p_max bigint)
+RETURNS bigint LANGUAGE sql AS $$ SELECT 1::bigint $$;

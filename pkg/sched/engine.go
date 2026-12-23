@@ -7699,18 +7699,32 @@ func (e *Engine) markPrimeFailed(ctx context.Context, deploymentID string, cause
 	if isServiceConflict {
 		observed = serviceConflict
 	}
-	_ = whycopy.Decorate(problem, code, observed)
 	// The fix names this app and deployment, not <slug> (ADR-20261123230000).
 	values := whycopy.Values{Deployment: deploymentID}
+	crash := whycopy.StartupCrash{Output: cause.Error()}
 	if app, appErr := e.store.AppByID(markCtx, dep.AppID); appErr == nil {
 		values.App = app.Slug
+		crash.App, crash.Scope, crash.Preview = startupCrashEnvironment(app, dep)
+		if code == api.CodeAppStartupCrash {
+			e.startupCrashSecrets(markCtx, app, dep, &crash)
+		}
 	}
+	if code == api.CodeAppStartupCrash {
+		observed = crash
+	}
+	_ = whycopy.Decorate(problem, code, observed)
 	_ = whycopy.Complete(problem, values)
 
 	message := "snapshot prime failed: " + cause.Error()
 	if capacity != nil {
 		// The node-budget refusal's own text names nodes and their ledgers.
 		message = "snapshot prime failed: " + capacity.Detail
+	}
+	if code == vmmdCatchAllCode && strings.Contains(cause.Error(), whycopy.ArtifactStorageFailedDetail) {
+		// vmmd withheld the store's own text (storageSafeProblem).
+		code = api.CodeDeployFailed
+		message = whycopy.ArtifactStorageFailedDetail
+		problem.Hint, problem.Why, problem.Fix = whycopy.ArtifactStorageFailure()
 	}
 	switch code {
 	case api.CodeStageSnapshotPrepareTimeout:
@@ -9021,7 +9035,8 @@ func (e *Engine) vmstateStorageKeyFor(nodeID, depID string) string {
 	return state.SnapVMStateKey(depID)
 }
 
-// snapshotAndPark is the unlocked park core (caller holds the app lock). It
+// snapshotAndPark is the unlocked park core (caller holds the app lock; the
+// capture of a refresh instance releases it and takes it back). It
 // walks RUNNING → SNAPSHOTTING → PARKED, writing the snapshot blob via vmmd and
 // emitting snapshot_written for imaged to record the row.
 func (e *Engine) snapshotAndPark(ctx context.Context, ins state.Instance) error {
@@ -9346,6 +9361,12 @@ func (e *Engine) snapshotAndParkMode(ctx context.Context, ins state.Instance, al
 	// and loses the process state needed to qualify park/restore (ADR-824).
 	profilingEnabled := app.Manifest.Profiling != nil && app.Manifest.Profiling.Enabled
 	beforeCheckpoint := app.Manifest.BeforeCheckpoint != nil || profilingEnabled || frozenFunction
+	// ADR-20261115113000 amendment 2026-12-22: a platform refresh captures
+	// without the app lock, so a customer's wake never waits for its upload.
+	unlocked := !allowReuse && state.IsRefresh(ins.Mode)
+	if unlocked {
+		e.unlockApp(ins.AppID)
+	}
 	if allowReuse && !profilingEnabled && !keepMemory {
 		b, reused, err = e.captureInitOrReuse(snapCtx, ins, vmstate, storageKey, vmstateStorageKey, beforeCheckpoint)
 	} else {
@@ -9359,6 +9380,12 @@ func (e *Engine) snapshotAndParkMode(ctx context.Context, ins state.Instance, al
 	}
 	snapCancel()
 	snapDuration := time.Since(snapStart)
+	if unlocked {
+		e.lockApp(ins.AppID)
+		if ownErr := e.refreshCaptureStillOwned(ctx, ins.ID); ownErr != nil {
+			return errors.Join(ownErr, err)
+		}
+	}
 	site := wire.InitSnapshotSitePark
 	if !allowReuse {
 		site = wire.InitSnapshotSitePrime
