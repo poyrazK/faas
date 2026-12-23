@@ -21,7 +21,6 @@ func TestSandboxFreePlan(t *testing.T) {
 		t.Skipf("the account is on %s; this journey needs a Free account", plan)
 	}
 	t.Parallel()
-	// The run's own key, not a scoped one: Free holds three API keys.
 	j := &sandboxJourney{tg: tg, key: tg.token, label: tg.slug("sbxfree"), top: t}
 	s := newStory(t)
 	if !s.step("plain_session", j.freePlainSession) {
@@ -35,6 +34,11 @@ func TestSandboxFreePlan(t *testing.T) {
 }
 
 func (j *sandboxJourney) freePlainSession(t *testing.T) {
+	// Free holds three API keys, so use the run's own where it has one. A run
+	// on the CLI's saved login has none to send to the API.
+	if j.key == "" {
+		j.key, _ = j.tg.scopedKeyWithID(t, j.cleanupOwner(t), "sandbox", "deploy:write", "sandboxes:write")
+	}
 	j.id = j.createSessionOwned(t, t, map[string]any{})
 	j.token = j.waitReady(t, j.id)
 	if out := j.mustRun(t, "", "echo free-ok"); out != "free-ok" {
