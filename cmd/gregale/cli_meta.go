@@ -6473,6 +6473,15 @@ var cliCommands = []cliCommand{
 			{Name: "versions", Short: "List a context's versions and what each pins", Positionals: []string{"<name>"}},
 			{Name: subRm, Short: "Delete a context", Positionals: []string{"<name>"}},
 			{Name: "package", Short: "Version what your agents read as context packages, read what they would see, and evaluate versions", Subcommands: []cliSub{
+				// ADR-20261218233807 amendment 10.
+				{Name: "init", Short: "Build a package from the agent instructions and skills a repository already has", Positionals: []string{"[<dir>]"}, Flags: []cliFlag{
+					{Name: "name", Short: "the package name (default: the directory name)", Value: "NAME"},
+					{Name: "out", Short: "where to write the package (default <dir>/agent-context)", Value: "DIR"},
+					{Name: "docs", Short: "a document or directory of documents to add as knowledge (repeatable)", Value: "PATH"},
+					{Name: "force", Short: "write into a directory that has files", Bool: true},
+				}, Notes: []string{
+					"Reads AGENTS.md, CLAUDE.md, GEMINI.md, Cursor, Claude and Copilot rules, and skills folders. It changes none of them and sends nothing.",
+				}, Examples: []string{"gregale agent package init", "gregale agent package init . --name shop --docs docs"}},
 				{Name: "push", Short: "Push a directory as the package's next version", Positionals: []string{"<dir>"}, Flags: []cliFlag{
 					{Name: "name", Short: "the package name (default: name in context.yaml, else the directory name)", Value: "NAME"},
 					{Name: "note", Short: "a note stored with the version", Value: "TEXT"},
