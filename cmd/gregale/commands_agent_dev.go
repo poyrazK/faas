@@ -67,7 +67,7 @@ func cmdAgentDev(args []string) int {
 	}
 	if err := followAgentRun(ctx, client, run.ID); err != nil {
 		if ctx.Err() != nil {
-			return cancelAgentDevRun(client, run.ID)
+			return cancelAgentDevRun(ctx, client, run.ID)
 		}
 		return printErr("Lost the run's timeline; the run goes on: "+run.ID, err)
 	}
@@ -181,7 +181,7 @@ func startAgentDevRun(ctx context.Context, runner *agentDevRunner, o agentDevOpt
 	if !jsonOutput {
 		PrintProgress(osStdout, "Uploading %d files (%d KiB)", files, (size+1023)/1024)
 	}
-	f, err := os.Open(archive)
+	f, err := os.Open(archive) //nolint:forbidigo // the archive this command just wrote.
 	if err != nil {
 		return api.AgentRun{}, err
 	}
@@ -240,7 +240,7 @@ func gitIgnoredPaths(dir string) ([]string, error) {
 }
 
 func archiveDigest(name string) (digest string, size int64, err error) {
-	f, err := os.Open(name)
+	f, err := os.Open(name) //nolint:forbidigo // the archive this command just wrote.
 	if err != nil {
 		return "", 0, err
 	}
@@ -359,13 +359,13 @@ func printAgentRunEvent(w io.Writer, runID string, e api.AgentRunEvent) {
 	_, _ = fmt.Fprintf(w, "%s  %s\n", e.At.Local().Format("15:04:05"), terminalSafe(terminalSafeLine(line, 200)))
 }
 
-// cancelAgentDevRun stops the run after Ctrl-C.
-func cancelAgentDevRun(client *Client, id string) int {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+// cancelAgentDevRun stops the run after Ctrl-C, which has ended ctx.
+func cancelAgentDevRun(ctx context.Context, client *Client, id string) int {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	err := client.CancelAgentRun(ctx, id)
 	var apiErr *APIError
-	if err != nil && !(errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeAgentRunFinished) {
+	if err != nil && (!errors.As(err, &apiErr) || apiErr.Problem.Code != api.CodeAgentRunFinished) {
 		return printErr("Could not cancel run "+id, err)
 	}
 	PrintWarn(osStderr, "Run %s cancelled", terminalSafe(id))

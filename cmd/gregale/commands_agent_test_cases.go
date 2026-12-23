@@ -141,7 +141,7 @@ func runAgentTestCase(ctx context.Context, runner *agentDevRunner, req api.Creat
 	result.RunID = run.ID
 	if run, err = waitAgentRun(ctx, client, run.ID); err != nil {
 		if ctx.Err() != nil {
-			cancelAgentDevRun(client, result.RunID)
+			cancelAgentDevRun(ctx, client, result.RunID)
 		}
 		return failed(err)
 	}
