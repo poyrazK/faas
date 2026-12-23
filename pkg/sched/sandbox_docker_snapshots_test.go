@@ -48,10 +48,14 @@ func TestSandboxDockerShape(t *testing.T) {
 		}
 	}
 
-	session(false, "")
+	// The first Docker session cold-boots and leaves the plain snapshot, which
+	// every session of the machine can restore.
+	if s := session(true, ""); s.Snapshot != nil || !s.Docker {
+		t.Fatalf("the first session %+v", s)
+	}
 	plain := captured(1)
 	first := session(true, "")
-	restored("the first Docker session", first, plain)
+	restored("the next Docker session", first, plain)
 	if !first.Docker {
 		t.Fatal("the session lost Docker")
 	}
@@ -70,7 +74,8 @@ func TestSandboxDockerShape(t *testing.T) {
 	router.mu.Lock()
 	router.failRestore = false
 	router.mu.Unlock()
-	captured(3)
+	docker = captured(3)
+	restored("a Docker session after its shape was captured again", session(true, ""), docker)
 	restored("a plain session after the Docker shape failed", session(false, ""), plain)
 
 	// A template has one shape, with or without Docker.
@@ -85,7 +90,7 @@ func TestSandboxDockerShape(t *testing.T) {
 }
 
 // A plain snapshot that fails under a Docker session leaves the plain slot,
-// not the empty Docker one.
+// not the empty Docker one, and the session's cold boot fills it again.
 func TestSandboxDockerFallbackDropsThePlainSnapshot(t *testing.T) {
 	runner, router, ledger := snapshotFixture(t, true)
 	run := func(id string, docker bool) sched.SandboxSpec {
@@ -113,14 +118,55 @@ func TestSandboxDockerFallbackDropsThePlainSnapshot(t *testing.T) {
 	router.mu.Lock()
 	router.failRestore = true
 	router.mu.Unlock()
-	if s := run("44444444-2222-3333-4444-000000000002", true); s.Snapshot == nil {
+	failed := run("44444444-2222-3333-4444-000000000002", true).Snapshot
+	if failed == nil {
 		t.Fatal("the Docker session was not offered the plain snapshot")
 	}
 	router.mu.Lock()
 	router.failRestore = false
 	router.mu.Unlock()
 	wait(2)
-	if s := run("44444444-2222-3333-4444-000000000003", false); s.Snapshot != nil {
-		t.Fatalf("a plain session was offered the snapshot that failed: %+v", s.Snapshot)
+	if s := run("44444444-2222-3333-4444-000000000003", false); s.Snapshot == nil || s.Snapshot == failed {
+		t.Fatalf("a plain session was given %+v; want the new capture, not the one that failed", s.Snapshot)
+	}
+}
+
+// A Docker capture that fails is not tried again by every session after it,
+// and Docker sessions keep the plain snapshot.
+func TestSandboxDockerCaptureFailureBacksOff(t *testing.T) {
+	runner, router, ledger := snapshotFixture(t, true)
+	router.failCapture = func(spec sched.SandboxSpec) bool { return spec.Docker }
+	for i := range 5 {
+		a := sandboxAdmission()
+		a.SandboxID, a.Docker = fmt.Sprintf("55555555-2222-3333-4444-%012d", i), true
+		if err := runner.RunSandbox(t.Context(), a, nil, sched.SandboxHooks{}, make(chan sched.SandboxControl)); err != nil {
+			t.Fatal(err)
+		}
+		if s := router.lastSpec(); (s.Snapshot != nil) != (i > 0) {
+			t.Fatalf("session %d was given %+v", i, s.Snapshot)
+		}
+		// A capture runs under its session's reservation.
+		deadline := time.Now().Add(5 * time.Second)
+		for ledger.ResidentFor(router.lastSpec().Instance) {
+			if time.Now().After(deadline) {
+				t.Fatal("the reservation was not released")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	if got := router.captures(); len(got) != 2 || got[0].spec.Docker || !got[1].spec.Docker {
+		t.Fatalf("captures %+v; want the plain one and one failed Docker one", got)
+	}
+}
+
+func TestSandboxDockerCaptureTimeout(t *testing.T) {
+	plain, docker := sched.SandboxCaptureTimeout(sched.SandboxSpec{}), sched.SandboxCaptureTimeout(sched.SandboxSpec{Docker: true})
+	// fcvm's bounds: 60 s for guest-init, 100 s for the browser's prewarm and
+	// 70 s for Docker's, before the memory is written.
+	if docker <= plain || docker < 230*time.Second+time.Minute {
+		t.Fatalf("docker capture budget %s, plain %s", docker, plain)
+	}
+	if docker >= sched.SandboxSnapshotAbandoned {
+		t.Fatalf("docker capture budget %s outlives the abandoned limit", docker)
 	}
 }

@@ -926,9 +926,11 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	// its capture runs under the session's reservation, which it releases. So
 	// does a Docker session that restored the snapshot without Docker.
 	proven := method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() || method != "" && held != shape
-	if !a.PinnedTemplateBuild && proven && r.claimSandboxCapture(ctx, shape, spec) {
-		capturing = true
-		go r.captureSandbox(context.WithoutCancel(ctx), placement, spec, shape, release)
+	if !a.PinnedTemplateBuild && proven {
+		if target, claimed := r.claimSessionCapture(ctx, shape, spec); claimed {
+			capturing = true
+			go r.captureSandbox(context.WithoutCancel(ctx), placement, spec, target, release)
+		}
 	}
 	return nil
 }

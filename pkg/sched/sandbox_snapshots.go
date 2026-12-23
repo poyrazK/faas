@@ -57,14 +57,21 @@ type sandboxSnapshot struct {
 const (
 	sandboxSnapshotCaptureTimeout = 3 * time.Minute
 	sandboxDesktopCaptureTimeout  = 6 * time.Minute
+	// sandboxDockerCaptureExtra covers reading the Docker Engine (fcvm's
+	// sandboxDockerPrewarmTimeout and its slack) on top of the rest.
+	sandboxDockerCaptureExtra = 2 * time.Minute
 )
 
 // sandboxCaptureTimeout is the budget for capturing spec's warm snapshot.
 func sandboxCaptureTimeout(spec SandboxSpec) time.Duration {
+	timeout := sandboxSnapshotCaptureTimeout
 	if storagekey.IsSandboxDesktopBase(spec.BaseKey) {
-		return sandboxDesktopCaptureTimeout
+		timeout = sandboxDesktopCaptureTimeout
 	}
-	return sandboxSnapshotCaptureTimeout
+	if spec.Docker {
+		timeout += sandboxDockerCaptureExtra
+	}
+	return timeout
 }
 
 // sandboxDriveKey is the drive1 a session boots.
@@ -150,6 +157,43 @@ func (r *AgentRunner) dropSandboxSnapshot(ctx context.Context, shape sandboxSnap
 	}
 }
 
+// claimSessionCapture claims the capture a cleanly ended session has earned
+// its machine, and returns the shape to capture. A Docker session captures
+// the shape without Docker first when that has no snapshot: every session of
+// the machine can restore it, and the next Docker session adds the Docker one.
+// A shape whose capture failed is left alone for SandboxWarmSnapshotRetryMin,
+// or every session of it would boot one more VM for nothing.
+func (r *AgentRunner) claimSessionCapture(ctx context.Context, shape sandboxSnapshotShape, spec SandboxSpec) (sandboxSnapshotShape, bool) {
+	if shape.docker {
+		plain := shape
+		plain.docker = false
+		if r.sandboxSnapshotFor(plain, spec) == nil {
+			shape = plain
+		}
+	}
+	r.snapMu.Lock()
+	failed, ok := r.sandboxCaptureFailed[shape]
+	r.snapMu.Unlock()
+	if ok && time.Since(failed) < api.SandboxWarmSnapshotRetryMin*time.Minute {
+		return shape, false
+	}
+	return shape, r.claimSandboxCapture(ctx, shape, spec)
+}
+
+// noteSandboxCaptureLocked records how a shape's capture ended, and forgets
+// failures too old to matter. The caller holds snapMu.
+func (r *AgentRunner) noteSandboxCaptureLocked(shape sandboxSnapshotShape, failed bool, now time.Time) {
+	delete(r.sandboxCaptureFailed, shape)
+	for s, at := range r.sandboxCaptureFailed {
+		if now.Sub(at) >= api.SandboxWarmSnapshotRetryMin*time.Minute {
+			delete(r.sandboxCaptureFailed, s)
+		}
+	}
+	if failed {
+		r.sandboxCaptureFailed[shape] = now
+	}
+}
+
 // claimSandboxCapture reports whether this caller should capture the
 // shape: snapshots are on, no capture runs, and the shape's slot is empty or
 // holds another build. A session that cold-booted while another session's
@@ -208,11 +252,11 @@ func (r *AgentRunner) idleSandboxSlotLocked(now time.Time) (sandboxSnapshotShape
 // this one may not have checked the slot's recorded snapshot yet.
 func (r *AgentRunner) captureSandbox(ctx context.Context, p AgentRunPlacement, spec SandboxSpec, shape sandboxSnapshotShape, release func()) {
 	defer release()
-	ctx, cancel := context.WithTimeout(ctx, sandboxCaptureTimeout(spec))
-	defer cancel()
 	capture := SandboxSpec{Instance: p.Instance, SandboxID: spec.SandboxID, AccountID: spec.AccountID, Plan: spec.Plan,
 		BaseKey: spec.BaseKey, LayerKey: spec.LayerKey, ImageKey: spec.ImageKey, VCPU: spec.VCPU, MemSizeMiB: spec.MemSizeMiB,
 		CPUMillicores: spec.CPUMillicores, Network: spec.Network, Browser: spec.Browser, Docker: shape.docker}
+	ctx, cancel := context.WithTimeout(ctx, sandboxCaptureTimeout(capture))
+	defer cancel()
 	namespace := storagekey.SandboxSnapshotNamespace(spec.AccountID, spec.ImageKey != "")
 	captureID, began, err := r.beginSandboxCapture(ctx, shape, sandboxDriveKey(spec), namespace)
 	var snap *AgentRunSnapshot
@@ -228,6 +272,7 @@ func (r *AgentRunner) captureSandbox(ctx context.Context, p AgentRunPlacement, s
 	now := time.Now()
 	r.snapMu.Lock()
 	delete(r.sandboxCapturing, shape)
+	r.noteSandboxCaptureLocked(shape, err != nil, now)
 	if began && err == nil {
 		r.sandboxSnaps[shape] = sandboxSnapshot{snap: snap, driveKey: sandboxDriveKey(spec), captureID: captureID, lastUsed: now, touched: now}
 	}
