@@ -1,7 +1,8 @@
 # Gregale sandboxes: beta guide
 
-This guide is for accounts invited to the sandbox beta. It shows how to get
-going, what the beta includes, the limits per plan, and what is still rough.
+Sandboxes are in open beta on every plan, Free included. This guide shows
+how to get going, what the beta includes, the limits per plan, and what is
+still rough.
 For the full reference, see [Move to Gregale sandboxes](sandbox-migration.md)
 and the [sandbox API](api-sandboxes.md).
 
@@ -13,8 +14,9 @@ frozen time is free.
 
 ## Get access
 
-1. Your account is on the beta once we turn on the `agents` capability for
-   it. `gregale feature list` shows it as enabled.
+1. Every account has sandboxes: `gregale feature list` shows the `agents`
+   capability as enabled. Starting a session needs a verified email
+   address, so confirm yours first if you have not.
 2. Create a key for your agent. A key that only drives sandboxes needs one
    scope:
 
@@ -235,7 +237,7 @@ See [plans](plans.md#sandbox-running-time).
 
 ## Not in the beta yet
 
-These are built but switched off. Ask us if you need one.
+These are built but switched off. Write to us if you need one.
 
 - The `code-interpreter` preset (Jupyter kernels behind `runCode` /
   `run_code`). Until it is on, run Python with commands and files.
@@ -254,8 +256,6 @@ These are built but switched off. Ask us if you need one.
 
 ## Known rough edges
 
-- Live stats can show a session's disk use from before its last write. A fix
-  is merged and ships with the next release.
 - The E2B clients refuse calls Gregale does not have yet, with
   `UnsupportedException` naming the call and what to use instead. Two
   examples: `beta_pause` on an ephemeral session, and MCP.
@@ -265,7 +265,7 @@ These are built but switched off. Ask us if you need one.
 
 ## Tell us
 
-Reply to your invite email with what you ran, what broke and what was
+Write to support@gregale.dev with what you ran, what broke and what was
 missing. Include the session id, which `gregale sandbox session list` shows.
 `gregale sandbox session doctor <id>` checks a session's state, egress and
 reachability, and its output helps us most.

@@ -10,8 +10,9 @@
 #         agents (sandbox sessions and jobs, agents, the SDK download) and
 #         stored_workflows (sandbox pipelines), and the sandbox_checkpoints /
 #         sandbox_named_volumes flags are on for it.
-# enable  refuses a Free or non-active account (Free plans hold no sandbox
-#         sessions), allows both beta flags for it, and checks each decision.
+# enable  refuses a non-active account, allows both beta flags for it, and
+#         checks each decision. Free accounts hold one plain session
+#         (ADR-20261222150000), so any plan may be let in.
 # disable revokes the account's explicit rule on both and checks each decision.
 #
 # Every change goes through gregalectl's flags commands, so apid's MFA
@@ -98,8 +99,7 @@ enable)
 	account_json
 	plan="$(field "$tmp/account.json" account plan)"
 	status="$(field "$tmp/account.json" account status)"
-	[[ "$plan" != "free" && -n "$plan" ]] ||
-		die "plan is '${plan:-unknown}': Free holds no sandbox sessions (SandboxPersistentMax 0); move the account to Hobby or above first"
+	[[ -n "$plan" ]] || die "gregalectl accounts show named no plan for $account"
 	[[ "$status" == "active" ]] || die "account status is '${status:-unknown}', not active"
 	for f in "${BETA_FLAGS[@]}"; do
 		"$GREGALECTL" flags allow --key "$f" --account-id "$account" --reason "${reason:-sandbox beta}" --yes ||
@@ -111,7 +111,7 @@ enable)
 	cat <<EOF
 
 Next, send the account:
-  - the beta guide: docs/sandbox-beta.md (private; send the text, it is not published)
+  - the beta guide: https://gregale.dev/docs/sandbox-beta
   - the SDK packages: gregale sandbox sdk download --kind npm|python
   - a key: gregale key create sandbox --scopes sandboxes:write
 EOF
