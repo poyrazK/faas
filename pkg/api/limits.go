@@ -10575,6 +10575,16 @@ const (
 	// that stays down, or a build that keeps taking vmmd down, cannot hold
 	// its deployment in "building".
 	BuildVMMInterruptionMaxWait = 15 * time.Minute
+	// BuildBaseScanRetryDelay is how long builderd waits, after vmmd refused
+	// a builder VM because the builder base has no finished vulnerability
+	// scan, before it returns the build to the queue. A release that carries
+	// a new builder base is in that state from the base's publication until
+	// its scan ends (about 1 to 6 minutes on production).
+	BuildBaseScanRetryDelay = 30 * time.Second
+	// BuildBaseScanMaxWait is how long after that first refusal a build is
+	// still returned to the queue on the next one. Past it the scan has
+	// failed or hangs, and the build fails as a build infrastructure failure.
+	BuildBaseScanMaxWait = 15 * time.Minute
 	// SnapshotPrimeCapacityMaxWait is how long after its snapshot_prepare
 	// stage started a built deployment keeps waiting for a compute node with
 	// room for its first boot. Inside the window a node-budget refusal
