@@ -219,7 +219,7 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		res, err := wsync.Apply(r.Context(), s.root, r.URL.Query().Get("path"), r.Body,
-			wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + uuid.NewString(), MaxEntries: 100, MaxBytes: 1 << 30,
+			wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + uuid.NewString(), MaxEntries: 1000, MaxBytes: 1 << 30,
 				Chunks: s.chunkSource(s.store())})
 		if err != nil && !errors.As(err, new(*wsync.ApplyError)) {
 			s.t.Errorf("apply: %v", err)
@@ -230,6 +230,11 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &missing) && missing.Code == wsync.ApplyCodeMissingChunk {
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(api.NewProblem(http.StatusConflict, api.CodeSandboxSyncMissingChunks, "Missing chunks", err.Error()))
+			return
+		}
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(api.NewProblem(http.StatusBadRequest, "sandbox_invalid_request", "Sync refused", err.Error()))
 			return
 		}
 		if !res.Applied {
