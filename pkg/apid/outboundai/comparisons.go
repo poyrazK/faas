@@ -107,6 +107,11 @@ func (s *Service) compare(w http.ResponseWriter, r *http.Request, acct state.Acc
 		fail(w)
 		return
 	}
+	if req.Quote == "" {
+		// An estimate may quote captured prompts, so it is never stored for
+		// replay. Asking again starts nothing.
+		httpkit.SkipIdempotentReplay(w)
+	}
 	plan := &job.Plan
 	if len(job.Cases) == 0 {
 		httpkit.WriteJSON(w, http.StatusOK, plan)
@@ -302,7 +307,9 @@ func (s *Service) queueQuotedComparison(w http.ResponseWriter, ctx context.Conte
 	case err != nil:
 		comparisonUnavailable(w)
 	default:
-		plan.ID, plan.State = run, "pending"
+		// The response is stored for replay; the caller has the captured
+		// prompts from the estimate.
+		plan.ID, plan.State, plan.Previews = run, "pending", nil
 		httpkit.WriteJSON(w, http.StatusAccepted, plan)
 	}
 }

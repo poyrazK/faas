@@ -3,6 +3,7 @@ package mcpmanagement
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,7 @@ const (
 type aiFixture struct {
 	mu      sync.Mutex
 	action  string // the review's recommendation
+	noText  bool   // the key may not read AI prompts and answers
 	writes  []string
 	bodies  []map[string]any
 	keys    []string
@@ -66,7 +68,7 @@ func (f *aiFixture) serve(w http.ResponseWriter, r *http.Request) {
 		answer(`{"id":"app-one","slug":"alpha"}`)
 	case path == comparisons+"/preview":
 		f.preview++
-		answer(`{"state":"ready","target":2,"quote":"q-1"}`)
+		answer(`{"state":"ready","target":2,"quote":"q-1","baseline":{"estimate_millicents":1000},"candidate":{"estimate_millicents":1500},"judge":{"estimate_millicents":500}}`)
 	case path == comparisons:
 		answer(`{"id":"` + aiCompare + `","state":"pending"}`)
 	case path == rollouts && r.Method == http.MethodGet:
@@ -76,7 +78,7 @@ func (f *aiFixture) serve(w http.ResponseWriter, r *http.Request) {
 	case path == rollouts+"/"+aiCanary:
 		answer(`{"rollout":` + rollout + `,"report":{"recommendation":{"action":"` + f.action + `","reasons":[]}}}`)
 	case path == "/v1/outbound/ai-routes":
-		answer(`{"items":[{"id":"` + aiRouteA + `"}]}`)
+		answer(fmt.Sprintf(`{"comparison_enabled":%t,"items":[{"id":"`+aiRouteA+`"}]}`, !f.noText))
 	case path == "/v1/account/outbound-integrations", path == "/v1/outbound/integrations":
 		answer(`{"items":[{"id":"` + aiJudge + `","name":"llm","origin":"https://secret.example","ai_provider":"openai","enabled":true},{"id":"x","name":"crm"}]}`)
 	case path == "/v1/outbound/ai-prompts":
@@ -105,6 +107,10 @@ func TestAIGatewayListsIDsOnly(t *testing.T) {
 	if _, err := limited.getAIGateway(t.Context(), aiGatewayArgs{}); err == nil {
 		t.Error("a connection limited to one app read account-wide routes")
 	}
+	m.opts.Org = "acme"
+	if _, err := m.getAIGateway(t.Context(), aiGatewayArgs{}); err == nil {
+		t.Error("a connection to an organization read the person's own routes")
+	}
 }
 
 func TestAIComparisonPlansThenRunsOnce(t *testing.T) {
@@ -130,6 +136,7 @@ func TestAIComparisonPlansThenRunsOnce(t *testing.T) {
 		"own quote":     {"quote": "q-2"},
 		"unknown field": {"webhook": "x"},
 		"no budget":     {"budget_millicents": 0},
+		"small budget":  {"budget_millicents": 2999},
 	} {
 		bad := map[string]any{}
 		for k, v := range request {
@@ -140,6 +147,28 @@ func TestAIComparisonPlansThenRunsOnce(t *testing.T) {
 		}
 		if _, err := m.planAIComparison(t.Context(), planAIComparisonArgs{Route: aiRouteA, Request: bad, Reason: "x"}); err == nil {
 			t.Errorf("%s accepted", name)
+		}
+	}
+	m.opts.Environments = &EnvironmentAccess{}
+	if _, err := m.planAIComparison(t.Context(), planAIComparisonArgs{Route: aiRouteA, Request: request, Reason: "x"}); err == nil {
+		t.Error("a connection with writes to no default environment planned account spend")
+	}
+}
+
+// The API answers a bare 404 when the key may not read prompts and answers;
+// the tools name the scope instead, before a person approves anything.
+func TestAIComparisonNamesTheMissingScope(t *testing.T) {
+	m, f := newAIFixture(t, nil)
+	f.noText = true
+	launch := map[string]any{"deployment_id": aiDeploy, "prompt_id": aiPrompt, "prompt_version": 3, "control_route": aiRouteA, "candidate_route": aiRouteB, "comparison_id": aiCompare,
+		"task_type": "support", "success_rule": "resolved", "enrollment_minutes": 60, "deadline_minutes": 10, "min_completion_percent": 80, "min_quality_percent": 90, "max_p95_ms": 30000}
+	request := map[string]any{"target": 2, "judge_integration_id": aiJudge, "judge_model": "m", "budget_millicents": 5000, "max_loss_rate": 20, "fixtures": []string{"hello"}}
+	_, plan := m.planAIComparison(t.Context(), planAIComparisonArgs{Route: aiRouteA, Request: request, Reason: "x"})
+	_, read := m.getAIComparison(t.Context(), aiComparisonArgs{Route: aiRouteA, Comparison: aiCompare})
+	_, canary := m.planAITaskCanary(t.Context(), planAITaskCanaryArgs{App: "alpha", Op: "launch", Launch: launch, Reason: "x"})
+	for name, err := range map[string]error{"plan": plan, "read": read, "canary citing a comparison": canary} {
+		if err == nil || !strings.Contains(err.Error(), "secrets:read") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
@@ -167,6 +196,11 @@ func TestAITaskCanaryPlans(t *testing.T) {
 	apply(planAITaskCanaryArgs{App: "alpha", Op: "stop", Canary: aiCanary, Reason: "done"})
 	if len(f.bodies) != 3 || f.bodies[0]["candidate_route"] != aiRouteB || f.bodies[1]["action"] != "promote" || f.bodies[1]["revision"] != 7.0 || f.bodies[2]["action"] != "stop" {
 		t.Fatalf("bodies = %v", f.bodies)
+	}
+	for _, key := range f.keys {
+		if !strings.HasPrefix(key, "mcp-reviewed-") {
+			t.Errorf("a write without the plan's idempotency key: %q", key)
+		}
 	}
 	f.action = "inconclusive"
 	if _, err := m.planAITaskCanary(t.Context(), planAITaskCanaryArgs{App: "alpha", Op: "promote", Canary: aiCanary, Reason: "x"}); err == nil || !strings.Contains(err.Error(), "does not suggest") {

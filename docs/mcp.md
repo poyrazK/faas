@@ -12613,6 +12613,12 @@ ADR-20261223120000. These tools are in the `release` toolset and cover
 - `gregale_plan_ai_task_canary` reviews a launch, promotion or stop. It refuses
   a promotion the canary's review does not suggest.
 
+A comparison shows prompts and answers, so its tools need an API key with the
+`secrets:read` or `admin` scope. An agent you connected in the browser cannot get
+that scope: it can use the task canary and study tools, and asks you to run
+`gregale ai routes compare`. The account-wide tools also refuse a connection made
+for an organization.
+
 Apply a plan with `gregale_apply_reviewed_change`. Running a comparison spends
 money on your provider accounts, and a launch or promotion changes what your
 customers get, so by default a person approves each first.

@@ -189,7 +189,8 @@ route.
 ## Let an agent do it
 
 Agents connected over [MCP](mcp.md#compare-ai-models-and-run-task-canaries) can
-estimate comparisons, read reviews and prepare a launch, promotion or stop. By
+read reviews and prepare a launch, promotion or stop. With an API key that may
+read AI content (`secrets:read` or `admin`) they can also run comparisons. By
 default a person approves anything that spends money or changes production.
 
 ## Limits

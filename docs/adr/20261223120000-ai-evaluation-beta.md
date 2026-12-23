@@ -35,7 +35,12 @@ account.
    the comparison, launch, promotion or stop, and those calls ask a person under
    the account's agent approval policy. A promotion plan is refused unless the
    review suggests the candidate, and carries that review's revision. Issuing a
-   development credential is class `credentials` and has no tool.
+   development credential is class `credentials` and has no tool. Comparisons
+   show prompts and answers, so their tools need `secrets:read` or `admin`,
+   which the OAuth consent does not offer; the tools say so. The account-wide
+   tools refuse connections limited to some apps or made for an organization.
+   Runs, launches and decisions honor `Idempotency-Key`, so retrying a plan
+   replays its first result. Estimates are not stored for replay.
 6. **CLI**: a canary launch can cite CI evidence (`--ci-run`, `--ci-suite`,
    `--ci-version`, `--ci-file` or `--ci-digest`).
 

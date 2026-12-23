@@ -3,6 +3,7 @@ package mcpmanagement
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -89,10 +90,37 @@ func registerAIEvaluations(s *mcp.Server, m *management) {
 }
 
 // aiAccountAccess refuses account-wide AI gateway resources to a connection
-// limited to some apps.
+// limited to some apps, and to one made for an organization: they belong to
+// the account behind the key, which that consent does not cover.
 func (m *management) aiAccountAccess() error {
-	if m.opts.AllowedApps != nil {
-		return invalid("app_access_denied", "AI routes, integrations and comparisons are shared by every app; this needs a connection to every app")
+	if m.opts.AllowedApps != nil || m.opts.Org != "" {
+		return invalid("app_access_denied", "AI routes, integrations and comparisons belong to your account and are shared by its apps; this needs a connection to your own account with every app")
+	}
+	return nil
+}
+
+// aiAccountWrite also refuses a connection that may write to some
+// environments only: a comparison spends for the whole account.
+func (m *management) aiAccountWrite() error {
+	if err := m.aiAccountAccess(); err != nil {
+		return err
+	}
+	if m.opts.Environments != nil && !m.opts.Environments.DefaultWrite {
+		return invalid("app_access_denied", "a comparison spends for the whole account; this needs a connection that may write to every environment")
+	}
+	return nil
+}
+
+// aiContentAccess explains a refusal the API answers with a bare 404: a
+// comparison shows prompts and answers, so its routes need the secrets:read
+// or admin scope, which an OAuth connection cannot hold.
+func (m *management) aiContentAccess(ctx context.Context) error {
+	routes, err := m.client.ListOutboundAIRoutes(ctx)
+	if err != nil {
+		return err
+	}
+	if !routes.ComparisonEnabled {
+		return invalid("ai_content_access_required", "model comparisons are off for this account, or this connection may not read AI prompts and answers. That needs an API key with the secrets:read or admin scope; a browser-connected agent cannot get it. Ask the user to run gregale ai routes compare")
 	}
 	return nil
 }
@@ -130,7 +158,7 @@ func (m *management) getAIGateway(ctx context.Context, _ aiGatewayArgs) (any, er
 	for _, prompt := range list.Items {
 		prompts = append(prompts, map[string]any{"id": prompt.ID, "name": prompt.Name, "live_version": prompt.LiveVersion})
 	}
-	return map[string]any{"routes": routes.Items, "integrations": integrations, "prompts": prompts}, nil
+	return map[string]any{"routes": routes.Items, "comparisons_available": routes.ComparisonEnabled, "integrations": integrations, "prompts": prompts}, nil
 }
 
 func (m *management) getAIComparison(ctx context.Context, a aiComparisonArgs) (any, error) {
@@ -141,6 +169,9 @@ func (m *management) getAIComparison(ctx context.Context, a aiComparisonArgs) (a
 		if err := validAIID(id, field); err != nil {
 			return nil, err
 		}
+	}
+	if err := m.aiContentAccess(ctx); err != nil {
+		return nil, err
 	}
 	result, err := m.client.GetOutboundAIComparison(ctx, a.Route, a.Comparison)
 	if err != nil {
@@ -153,7 +184,7 @@ func (m *management) planAIComparison(ctx context.Context, a planAIComparisonArg
 	if err := validateReason("comparison", a.Reason); err != nil {
 		return nil, err
 	}
-	if err := m.aiAccountAccess(); err != nil {
+	if err := m.aiAccountWrite(); err != nil {
 		return nil, err
 	}
 	if err := validAIID(a.Route, "route"); err != nil {
@@ -166,6 +197,9 @@ func (m *management) planAIComparison(ctx context.Context, a planAIComparisonArg
 	if req.Quote != "" || !req.Valid() {
 		return nil, invalid("invalid_argument", "request needs target 2 to 5, a judge, a budget and either fixtures or app_id with captures, and takes no quote")
 	}
+	if err := m.aiContentAccess(ctx); err != nil {
+		return nil, err
+	}
 	preview, err := m.client.PreviewOutboundAIComparison(ctx, a.Route, req)
 	if err != nil {
 		return nil, err
@@ -173,6 +207,9 @@ func (m *management) planAIComparison(ctx context.Context, a planAIComparisonArg
 	if preview.Quote == "" {
 		// Captures were named by app only: the agent picks from these.
 		return map[string]any{"preview": preview, "next": "No cases selected. Plan again with capture_ids taken from preview.eligible."}, nil
+	}
+	if estimate := preview.Baseline.Estimate + preview.Candidate.Estimate + preview.Judge.Estimate; estimate > req.Budget {
+		return nil, invalid("budget_too_small", fmt.Sprintf("the comparison is estimated at %d millicents and budget_millicents is %d; raise the budget or send fewer or shorter examples", estimate, req.Budget))
 	}
 	req.Quote = preview.Quote
 	account, err := m.client.Whoami(ctx)
@@ -239,6 +276,9 @@ func (m *management) planAITaskCanary(ctx context.Context, a planAITaskCanaryArg
 	var effect string
 	if a.Op == "launch" {
 		review, effect, err = change.launch(a)
+		if err == nil && change.Launch.Comparison != "" {
+			err = m.aiContentAccess(ctx)
+		}
 	} else {
 		review, effect, err = m.planAITaskCanaryDecision(ctx, a, &change)
 	}
@@ -295,7 +335,7 @@ func (m *management) planAITaskCanaryDecision(ctx context.Context, a planAITaskC
 }
 
 func (m *management) runAIComparison(ctx context.Context, p *reviewedPlan) (any, error) {
-	if err := m.aiAccountAccess(); err != nil {
+	if err := m.aiAccountWrite(); err != nil {
 		return nil, err
 	}
 	var change aiComparisonChange
