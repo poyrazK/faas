@@ -30,7 +30,7 @@ func TestPgAgentsOnlyApp(t *testing.T) {
 	release := func(prompt string) string {
 		t.Helper()
 		d, err := f.store.CreateDeployment(ctx, state.Deployment{AppID: f.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending,
-			StageState: []byte(`{"current":"snapshot_prepare"}`), AgentVersions: f.pins(t, prompt)})
+			StageState: []byte(`{"current":"snapshot_prepare"}`), AgentVersions: f.pins(ctx, t, prompt)})
 		if err != nil {
 			t.Fatal(err)
 		}

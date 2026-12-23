@@ -51,7 +51,7 @@ func newAgentTriggerFixture(t *testing.T) agentTriggerFixture {
 }
 
 // pins resolves the triage agent with every kind of trigger, as a deploy does.
-func (f agentTriggerFixture) pins(t *testing.T, prompt string) json.RawMessage {
+func (f agentTriggerFixture) pins(ctx context.Context, t *testing.T, prompt string) json.RawMessage {
 	t.Helper()
 	var triggers []api.AgentTrigger
 	add := func(trigger api.AgentTrigger, err error) {
@@ -63,7 +63,7 @@ func (f agentTriggerFixture) pins(t *testing.T, prompt string) json.RawMessage {
 	add(api.NewAgentScheduleTrigger("triage", 1, "* * * * *", "", "", json.RawMessage(`{"depth":2}`)))
 	add(api.NewAgentPullRequestTrigger("triage", 1, "acme/shop", []string{"opened"}, false))
 	add(api.NewAgentWebhookTrigger("triage", 1, "crm", []string{"deal.*"}))
-	versions, err := agentstore.New(f.owner).ResolveDeployment(t.Context(), agentstore.DeployTarget{AccountID: f.app.AccountID, AppID: f.app.ID, Scope: "default"},
+	versions, err := agentstore.New(f.owner).ResolveDeployment(ctx, agentstore.DeployTarget{AccountID: f.app.AccountID, AppID: f.app.ID, Scope: "default"},
 		[]agentstore.DeployedAgent{{Name: "triage", Spec: agentstore.VersionSpec{Harness: agentstore.Harness{Preset: "codex"},
 			PromptTemplate: prompt, TimeoutSec: 300, Triggers: triggers}}}, 10)
 	if err != nil {
@@ -144,12 +144,12 @@ func (f agentTriggerFixture) want(t *testing.T, what, deployment string) {
 func TestAgentTriggersFollowRelease(t *testing.T) {
 	f := newAgentTriggerFixture(t)
 	f.want(t, "never released", "")
-	first := f.release(t, "default", "complete", 100, f.pins(t, "one"), nil)
+	first := f.release(t, "default", "complete", 100, f.pins(t.Context(), t, "one"), nil)
 	f.want(t, "released", first)
 
-	f.release(t, "staging", "complete", 100, f.pins(t, "two"), nil)
+	f.release(t, "staging", "complete", 100, f.pins(t.Context(), t, "two"), nil)
 	f.want(t, "a stage deploys", first)
-	canary := f.release(t, "default", "rolling_out", 50, f.pins(t, "two"), nil)
+	canary := f.release(t, "default", "rolling_out", 50, f.pins(t.Context(), t, "two"), nil)
 	f.want(t, "canary", first)
 	f.exec(t, `update deployments set traffic_percent = 0 where id = $1`, first)
 	f.exec(t, `update deployments set traffic_percent = 100, rollout_state = 'complete' where id = $1`, canary)
@@ -169,7 +169,7 @@ func TestAgentTriggersFollowRelease(t *testing.T) {
 func TestAgentTriggersNeverStartInPreview(t *testing.T) {
 	for _, scope := range []string{"default", "staging"} {
 		f := newAgentTriggerFixture(t)
-		id := f.release(t, scope, "complete", 100, f.pins(t, "one"), nil)
+		id := f.release(t, scope, "complete", 100, f.pins(t.Context(), t, "one"), nil)
 		f.exec(t, `update apps set preview_of_slug = 'shop' where id = $1`, f.app.ID)
 		f.want(t, "preview in "+scope, "")
 		at := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
@@ -187,8 +187,8 @@ func TestAgentScheduleAdmission(t *testing.T) {
 	f := newAgentTriggerFixture(t)
 	ctx := t.Context()
 	nightly := json.RawMessage(`[{"name":"nightly","trigger":{"type":"schedule","schedule":"* * * * *"},"steps":[{"name":"a","path":"/a"}]}]`)
-	first := f.release(t, "default", "complete", 50, f.pins(t, "one"), nightly)
-	canary := f.release(t, "default", "rolling_out", 50, f.pins(t, "two"), nightly)
+	first := f.release(t, "default", "complete", 50, f.pins(t.Context(), t, "one"), nightly)
+	canary := f.release(t, "default", "rolling_out", 50, f.pins(t.Context(), t, "two"), nightly)
 	at := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
 	var cursor state.WorkflowScheduleCursor
 	for i := range 2 {
@@ -227,7 +227,7 @@ func TestAgentScheduleAdmission(t *testing.T) {
 func TestAgentTriggerEvents(t *testing.T) {
 	f := newAgentTriggerFixture(t)
 	ctx := t.Context()
-	first := f.release(t, "default", "complete", 100, f.pins(t, "one"), nil)
+	first := f.release(t, "default", "complete", 100, f.pins(t.Context(), t, "one"), nil)
 
 	recipients, err := f.store.ListMatchingEventWorkflows(ctx, f.app.AccountID, api.GitHubEventSource, "pull_request.closed", "", 10)
 	if err != nil || len(recipients) != 0 {

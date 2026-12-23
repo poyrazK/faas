@@ -129,7 +129,7 @@ func (s *Store) SweepDevSources(ctx context.Context, accountID string, cutoff ti
 			if err != nil {
 				return err
 			}
-			if err := s.q.DeleteAgentDevSource(ctx, tx, sqlc.DeleteAgentDevSourceParams{AccountID: old.AccountID, Sha256: old.Sha256}); err != nil {
+			if err := s.q.DeleteAgentDevSource(ctx, tx, sqlc.DeleteAgentDevSourceParams(old)); err != nil {
 				return err
 			}
 			return remove(ctx, old.AccountID, old.Sha256)

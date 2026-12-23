@@ -19,11 +19,11 @@ func TestValidateAgentSource(t *testing.T) {
 		prompt         func(t *testing.T, path string)
 		want           string // empty: valid
 	}{
-		{"valid", manifest, func(t *testing.T, path string) { writeAgentPrompt(t, path) }, ""},
+		{"valid", manifest, func(t *testing.T, path string) { writeAgentManifestFixture(t, path) }, ""},
 		{"no prompt file", manifest, func(*testing.T, string) {}, "not a file"},
 		{"linked prompt", manifest, func(t *testing.T, path string) {
 			outside := filepath.Join(t.TempDir(), "secret")
-			writeAgentPrompt(t, outside)
+			writeAgentManifestFixture(t, outside)
 			if err := os.Symlink(outside, path); err != nil {
 				t.Fatal(err)
 			}
@@ -54,7 +54,7 @@ func TestValidateAgentSource(t *testing.T) {
 	}
 }
 
-func writeAgentPrompt(t *testing.T, path string) {
+func writeAgentManifestFixture(t *testing.T, path string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte("Triage"), 0o600); err != nil {
 		t.Fatal(err)
