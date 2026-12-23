@@ -251,7 +251,9 @@ manifest, or the converge fails on the missing files:
   at least 32 random bytes for `FAAS_INTERNAL_MAIL_TOKEN`,
   `FAAS_INTERNAL_MAIL_TENANT_TOKEN` and `FAAS_INTERNAL_MAIL_OPERATIONS_TOKEN`
   (all different).
-- `mail.age` from `age-keygen`.
+- `mail.age` with only the `AGE-SECRET-KEY-` line from `age-keygen`: no
+  comment lines and no trailing newline, or maild refuses the key
+  (`age-keygen 2>/dev/null | grep '^AGE-SECRET-KEY-' | tr -d '\n'`).
 
 A converge does not notice an edited env file (role hashes cover the role,
 not the operator's files): after changing `maild.env`, copy it into place
