@@ -69260,6 +69260,24 @@ CREATE TABLE public.platform_tenant_reconciliation_receipts (
 
 
 --
+-- Name: platform_tenant_refusal_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_refusal_days (
+    tenant_id uuid NOT NULL,
+    day date NOT NULL,
+    kind text NOT NULL,
+    feature text DEFAULT ''::text NOT NULL,
+    account_id uuid NOT NULL,
+    refusals bigint NOT NULL,
+    last_refused_at timestamp with time zone NOT NULL,
+    CONSTRAINT platform_tenant_refusal_days_feature_chk CHECK ((((kind = 'feature'::text) = (feature <> ''::text)) AND (char_length(feature) <= 40))),
+    CONSTRAINT platform_tenant_refusal_days_kind_chk CHECK ((kind = ANY (ARRAY['feature'::text, 'requests_minute'::text, 'requests_day'::text, 'spend_cap'::text]))),
+    CONSTRAINT platform_tenant_refusal_days_refusals_chk CHECK ((refusals > 0))
+);
+
+
+--
 -- Name: platform_tenant_request_budgets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -96843,6 +96861,14 @@ ALTER TABLE ONLY public.platform_tenant_reconciliation_receipts
 
 
 --
+-- Name: platform_tenant_refusal_days platform_tenant_refusal_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_refusal_days
+    ADD CONSTRAINT platform_tenant_refusal_days_pkey PRIMARY KEY (tenant_id, day, kind, feature);
+
+
+--
 -- Name: platform_tenant_request_budgets platform_tenant_request_budgets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -114396,6 +114422,20 @@ CREATE UNIQUE INDEX platform_tenant_plans_self_serve_rank_uniq ON public.platfor
 --
 
 CREATE INDEX platform_tenant_reconciliation_receipts_history_idx ON public.platform_tenant_reconciliation_receipts USING btree (account_id, tenant_id, applied_at DESC, receipt_id DESC);
+
+
+--
+-- Name: platform_tenant_refusal_days_account_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_refusal_days_account_day_idx ON public.platform_tenant_refusal_days USING btree (account_id, day);
+
+
+--
+-- Name: platform_tenant_refusal_days_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_refusal_days_day_idx ON public.platform_tenant_refusal_days USING btree (day);
 
 
 --
@@ -143811,6 +143851,22 @@ ALTER TABLE ONLY public.platform_tenant_rate_cards
 
 ALTER TABLE ONLY public.platform_tenant_reconciliation_receipts
     ADD CONSTRAINT platform_tenant_reconciliation_receip_account_id_tenant_id_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_refusal_days platform_tenant_refusal_days_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_refusal_days
+    ADD CONSTRAINT platform_tenant_refusal_days_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_refusal_days platform_tenant_refusal_days_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_refusal_days
+    ADD CONSTRAINT platform_tenant_refusal_days_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
 
 
 --

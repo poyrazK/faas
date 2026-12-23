@@ -16532,6 +16532,16 @@ type PlatformTenantReconciliationReceipt struct {
 	Changes   []byte
 }
 
+type PlatformTenantRefusalDay struct {
+	TenantID      pgtype.UUID
+	Day           pgtype.Date
+	Kind          string
+	Feature       string
+	AccountID     pgtype.UUID
+	Refusals      int64
+	LastRefusedAt pgtype.Timestamptz
+}
+
 type PlatformTenantRequestBudget struct {
 	TenantID             pgtype.UUID
 	AccountID            pgtype.UUID

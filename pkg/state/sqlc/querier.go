@@ -123,6 +123,10 @@ type Querier interface {
 	// sends each instance-minute once per batch.
 	AddInstanceResourceMinutes(ctx context.Context, db DBTX, arg AddInstanceResourceMinutesParams) error
 	AddInstanceRouteMinutes(ctx context.Context, db DBTX, arg AddInstanceRouteMinutesParams) error
+	// Adds one gateway's batch to the daily counts (ADR-20261223120000 §2).
+	// A tenant deleted since it was refused is skipped. Rows are locked in key
+	// order, so two gateways' batches cannot deadlock.
+	AddPlatformTenantRefusals(ctx context.Context, db DBTX, arg AddPlatformTenantRefusalsParams) error
 	// ADR-20261103113952 amendment 2: the same flush folded to UTC hours, in
 	// the same shape as AddRequestAnalyticsMinutes.
 	// A purged app's late flush is skipped: its rows would outlive the purge.
@@ -1336,6 +1340,9 @@ type Querier interface {
 	// Each tenant's UTC days since since on which an AI customer limit (its own,
 	// its plan's or the integration's) refused a call.
 	CountPlatformTenantAILimitRefusals(ctx context.Context, db DBTX, arg CountPlatformTenantAILimitRefusalsParams) ([]CountPlatformTenantAILimitRefusalsRow, error)
+	// Each tenant's UTC days since since on which its request budget refused a
+	// request (ADR-20261223120000 §6).
+	CountPlatformTenantBudgetRefusalDays(ctx context.Context, db DBTX, arg CountPlatformTenantBudgetRefusalDaysParams) ([]CountPlatformTenantBudgetRefusalDaysRow, error)
 	CountPlatformTenantFeatureRoutes(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	CountPlatformTenantFeatures(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	// Each tenant's exported statements still unpaid past their due date, as of
@@ -1878,6 +1885,8 @@ type Querier interface {
 	DeletePlatformTenantFeatureRoute(ctx context.Context, db DBTX, arg DeletePlatformTenantFeatureRouteParams) (int64, error)
 	// Prunes points older than the kept history.
 	DeletePlatformTenantHealthDaysBefore(ctx context.Context, db DBTX, before pgtype.Date) (int64, error)
+	// Prunes counts older than the kept history.
+	DeletePlatformTenantRefusalsBefore(ctx context.Context, db DBTX, before pgtype.Date) (int64, error)
 	DeletePostgresPromotionCapturePolicy(ctx context.Context, db DBTX, arg DeletePostgresPromotionCapturePolicyParams) error
 	DeletePostgresPromotionQueryAlertPolicy(ctx context.Context, db DBTX, arg DeletePostgresPromotionQueryAlertPolicyParams) error
 	DeletePrivateNetworkPeeringForRevocation(ctx context.Context, db DBTX, arg DeletePrivateNetworkPeeringForRevocationParams) (DeletePrivateNetworkPeeringForRevocationRow, error)
@@ -4945,6 +4954,8 @@ type Querier interface {
 	ListAccountPlatformTenantHealth(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAccountPlatformTenantHealthRow, error)
 	// Every daily point of an account from since, by tenant and day.
 	ListAccountPlatformTenantHealthDays(ctx context.Context, db DBTX, arg ListAccountPlatformTenantHealthDaysParams) ([]ListAccountPlatformTenantHealthDaysRow, error)
+	// An account's daily refusal counts from since, by tenant and day.
+	ListAccountPlatformTenantRefusals(ctx context.Context, db DBTX, arg ListAccountPlatformTenantRefusalsParams) ([]ListAccountPlatformTenantRefusalsRow, error)
 	// Dashboard + GET /v1/apps/{slug}/debug/regressions read pattern.
 	// `since` is an interval (e.g. '1 hour') clamped handler-side to the
 	// plan's DebugTelemetryRetentionDays cap. Observations that include the
