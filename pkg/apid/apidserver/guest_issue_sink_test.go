@@ -114,9 +114,7 @@ func TestNewAppsStartWithIssueCapture(t *testing.T) {
 			if r.Code != http.StatusCreated {
 				t.Fatalf("create: %d %s", r.Code, r.Body)
 			}
-			var created struct {
-				IssueCapture string `json:"issue_capture"`
-			}
+			var created api.AppResponse
 			if err := json.Unmarshal(r.Body.Bytes(), &created); err != nil {
 				t.Fatal(err)
 			}
@@ -124,8 +122,8 @@ func TestNewAppsStartWithIssueCapture(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if created.IssueCapture != tc.want || stored.Manifest.IssueCapture != tc.want {
-				t.Fatalf("issue_capture = %q, stored %q, want %q", created.IssueCapture, stored.Manifest.IssueCapture, tc.want)
+			if got := created.EffectiveLimits.IssueCapture; got != tc.want || stored.Manifest.IssueCapture != tc.want {
+				t.Fatalf("issue_capture = %q, stored %q, want %q", got, stored.Manifest.IssueCapture, tc.want)
 			}
 		})
 	}
