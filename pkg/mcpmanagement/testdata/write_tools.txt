@@ -106,6 +106,7 @@ gregale_revalidate_repair_patch
 gregale_review_repair_patch
 gregale_revoke_sandbox_tool_grant
 gregale_rollback_sandbox_job_definition
+gregale_run_code
 gregale_run_sandbox_code
 gregale_run_sandbox_command
 gregale_run_sandbox_job_definition

@@ -1124,6 +1124,12 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 		s.log.Warn("sandbox: thaw before a pause failed", "instance", instance, "err", err)
 		return refuse("failed")
 	}
+	// The pause's named volume versions read the drives alone, for readers
+	// and for a session that ends without resuming. A guest that cannot sync
+	// is paused anyway: its capture's memory still holds the writes.
+	if len(act.namedWriters) > 0 {
+		s.syncSandboxGuest(ctx, instance, act)
+	}
 	started := time.Now()
 	captured, kept, err := pauser.PauseSandbox(ctx, fcvm.SandboxPause{Instance: instance, SandboxID: act.sandboxID,
 		AccountID: act.accountID, CaptureID: p.GetCaptureId(), DeltaBaseKey: p.GetDeltaBaseKey()})
