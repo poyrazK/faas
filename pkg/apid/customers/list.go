@@ -27,7 +27,10 @@ type RankInputs struct {
 	CostCurrency      string
 	// AI is each tenant's AI gateway tokens and USD cost
 	// (ADR-20261212122309).
-	AI      map[string]state.Customer360AITotals
+	AI map[string]state.Customer360AITotals
+	// Agents is each tenant's finished hosted agent runs and their USD
+	// model spend (ADR-20261222164500).
+	Agents  map[string]state.Customer360AgentTotals
 	Revenue []state.Customer360TenantRevenue
 	Issues  map[string]state.Customer360IssueCount
 	// Health is each scored tenant's stored health, read when HealthOn
@@ -74,6 +77,16 @@ func Rank(in RankInputs) []api.Customer360ListEntry {
 		e.AITokens, e.AICostMillicents = totals.Tokens, totals.CostMillicents
 		if e.CostCurrency == api.BillingCurrency {
 			e.CostMillicents += totals.CostMillicents
+		}
+	}
+	for id, totals := range in.Agents {
+		e := byTenant[id]
+		if e == nil {
+			continue
+		}
+		e.AgentRuns, e.AgentAICostMillicents = totals.Runs, totals.AICostMillicents
+		if e.CostCurrency == api.BillingCurrency {
+			e.CostMillicents += totals.AICostMillicents
 		}
 	}
 	for _, r := range in.Revenue {
@@ -181,6 +194,7 @@ func (s *Service) Ranking(ctx context.Context, acct state.Account, start, end, n
 	}
 	l.usage()
 	l.ai()
+	l.agents()
 	l.revenue()
 	l.issues()
 	l.health()
@@ -287,6 +301,21 @@ func (l *lister) ai() {
 		return
 	}
 	l.in.AI = totals
+}
+
+// agents reads every tenant's finished hosted agent runs; a store without
+// agent reads leaves them out.
+func (l *lister) agents() {
+	store, ok := l.s.Host.Store().(state.Customer360AgentStore)
+	if !ok {
+		return
+	}
+	totals, err := store.Customer360AccountAgentRuns(l.ctx, l.acct.ID, l.start, l.end)
+	if err != nil {
+		l.missing(PartAgents, err)
+		return
+	}
+	l.in.Agents = totals
 }
 
 func (l *lister) revenue() {

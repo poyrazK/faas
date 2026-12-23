@@ -40,6 +40,9 @@ type PlatformTenantStatementPlan struct {
 	// integration and minute above finalized AI coverage
 	// (ADR-20261212122309 slice 6), billed or not.
 	AIUsageDelta []PlatformTenantAIUsageMinute
+	// AgentRunDelta is the tenant's charged agent runs that no finalized
+	// statement bills (ADR-20261222164500).
+	AgentRunDelta []PlatformTenantAgentRuns
 }
 
 // PlatformTenantAIUsageMinute is one minute of a tenant's AI gateway use
@@ -69,6 +72,11 @@ type PlatformTenantStatementLine struct {
 	ConsumerID             string `json:"consumer_id,omitempty"`
 	SurfaceID              string `json:"surface_id,omitempty"`
 	JWTAuthorizationRuleID string `json:"jwt_authorization_rule_id,omitempty"`
+	// AgentID marks a line of hosted agent runs at the price of one offer
+	// revision (ADR-20261222164500): BillableUnits are runs, and it has no
+	// app, subject or rate card.
+	AgentID            string `json:"agent_id,omitempty"`
+	AgentOfferRevision int    `json:"agent_offer_revision,omitempty"`
 	// AIIntegrationID marks a line of AI gateway tokens billed at cost plus
 	// the card's markup (ADR-20261212122309 slice 6): BillableUnits are
 	// tokens, the price is 0, and AppID may be empty for a caller outside
@@ -209,17 +217,21 @@ type PlatformTenantStatementHandoffInput struct {
 	ExternalInvoiceID string
 }
 
-// validatePlatformTenantStatementInput checks a revision: its AI lines
-// against its AI coverage (ADR-20261212122309 slice 6), then the rest by
-// the request statement rules.
+// validatePlatformTenantStatementInput checks a revision: its agent lines
+// (ADR-20261222164500), its AI lines against its AI coverage
+// (ADR-20261212122309 slice 6), then the rest by the request statement rules.
 func validatePlatformTenantStatementInput(in PlatformTenantStatementInput) error {
 	in = normalizePlatformTenantStatementInput(in)
-	rest, hasAI, err := splitPlatformTenantAIStatement(in)
+	rest, hasAgents, err := splitPlatformTenantAgentStatement(in)
 	if err != nil {
 		return err
 	}
-	if hasAI && len(rest.Lines) == 0 && len(rest.Coverage) == 0 && len(rest.Fees) == 0 {
-		// A revision that bills only AI gateway use.
+	rest, hasAI, err := splitPlatformTenantAIStatement(rest)
+	if err != nil {
+		return err
+	}
+	if (hasAI || hasAgents) && len(rest.Lines) == 0 && len(rest.Coverage) == 0 && len(rest.Fees) == 0 {
+		// A revision that bills only AI gateway use or agent runs.
 		if rest.BillableUnits != 0 || rest.UnpricedUnits != 0 || rest.AmountMillicents != 0 {
 			return ErrInvalidArgument
 		}
@@ -243,7 +255,8 @@ func validatePlatformTenantStatementHeader(in PlatformTenantStatementInput) erro
 		return ErrInvalidArgument
 	}
 	if (in.Revision == 1 && in.PriorStatus != "") ||
-		(in.Revision > 1 && in.PriorStatus != APIConsumerUsageStatementDraft && in.PriorStatus != APIConsumerUsageStatementFinalized) {
+		(in.Revision > 1 && in.PriorStatus != APIConsumerUsageStatementDraft && in.PriorStatus != APIConsumerUsageStatementFinalized &&
+			in.PriorStatus != PlatformTenantStatementSuperseded) {
 		return ErrInvalidArgument
 	}
 	return nil
@@ -433,7 +446,7 @@ func normalizePlatformTenantStatementInput(in PlatformTenantStatementInput) Plat
 	if len(in.Coverage) == 0 && len(in.AICoverage) == 0 && len(in.Lines) > 0 {
 		legacyMinuteLines := true
 		for _, line := range in.Lines {
-			if line.AIIntegrationID != "" || !line.WindowEnd.Equal(line.WindowStart.Add(time.Minute)) {
+			if line.AIIntegrationID != "" || line.AgentLine() || !line.WindowEnd.Equal(line.WindowStart.Add(time.Minute)) {
 				legacyMinuteLines = false
 				break
 			}
@@ -519,6 +532,7 @@ func samePlatformTenantStatementSnapshot(existing PlatformTenantStatement, input
 		other := input.Lines[i]
 		if line.AppID != other.AppID || line.ConsumerID != other.ConsumerID || line.SurfaceID != other.SurfaceID ||
 			line.JWTAuthorizationRuleID != other.JWTAuthorizationRuleID || line.AIIntegrationID != other.AIIntegrationID ||
+			line.AgentID != other.AgentID || line.AgentOfferRevision != other.AgentOfferRevision ||
 			!line.WindowStart.Equal(other.WindowStart) ||
 			!line.WindowEnd.Equal(other.WindowEnd) || line.BillableUnits != other.BillableUnits ||
 			line.RateCardID != other.RateCardID || line.PlatformTenantRateCardID != other.PlatformTenantRateCardID ||

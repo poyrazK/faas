@@ -309,6 +309,27 @@ type AgentObjectImportBatch struct {
 	ExpiresAt      pgtype.Timestamptz
 }
 
+type AgentOffer struct {
+	AgentID        pgtype.UUID
+	AccountID      pgtype.UUID
+	State          string
+	LatestRevision int32
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type AgentOfferRevision struct {
+	AgentID         pgtype.UUID
+	Revision        int32
+	Title           string
+	Description     string
+	AgentVersion    pgtype.Int4
+	PricingModel    string
+	PriceMillicents int64
+	ModelKey        string
+	CreatedAt       pgtype.Timestamptz
+}
+
 type AgentPlatformCurrent struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -459,6 +480,7 @@ type AgentRun struct {
 	WorkflowStep           pgtype.Text
 	WorkflowEvent          pgtype.Text
 	InputUntrusted         bool
+	OfferRevision          pgtype.Int4
 }
 
 type AgentRunAiSpend struct {
@@ -512,6 +534,10 @@ type AgentRunCapabilitySummary struct {
 	LastCallAt   pgtype.Timestamptz
 	TaintedAt    pgtype.Timestamptz
 	TaintSource  pgtype.Text
+}
+
+type AgentRunChargeQueue struct {
+	RunID pgtype.UUID
 }
 
 type AgentRunContext struct {
@@ -777,6 +803,37 @@ type PlatformTenant struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
 	Status    string
+}
+
+type PlatformTenantModelKey struct {
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	TenantID            pgtype.UUID
+	Provider            string
+	AuthorizationSealed []byte
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+}
+
+type PlatformTenantPlan struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Currency  string
+}
+
+type PlatformTenantPlanAgent struct {
+	PlanID               pgtype.UUID
+	AgentID              pgtype.UUID
+	AccountID            pgtype.UUID
+	IncludedRunsPerMonth int64
+	UpdatedAt            pgtype.Timestamptz
+}
+
+type PlatformTenantRateCard struct {
+	PlatformTenantID pgtype.UUID
+	Currency         string
+	Unit             string
+	EffectiveFrom    pgtype.Timestamptz
 }
 
 type Project struct {

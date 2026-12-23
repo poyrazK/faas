@@ -120,6 +120,31 @@ func TestRankIncludesAICost(t *testing.T) {
 	}
 }
 
+// adr: 20261222164500 — agent runs' model spend adds to a USD cost and moves
+// the margin ranking.
+func TestRankIncludesAgentRuns(t *testing.T) {
+	in := customers.RankInputs{
+		Tenants:      []state.PlatformTenant{{ID: "t1", Name: "Alpha"}, {ID: "t2", Name: "Beta"}},
+		CostCurrency: api.BillingCurrency,
+		AI:           map[string]state.Customer360AITotals{"t2": {Tokens: 10, CostMillicents: 500}},
+		Agents:       map[string]state.Customer360AgentTotals{"t2": {Runs: 4, AICostMillicents: 11_000}, "gone": {Runs: 1}},
+		Revenue: []state.Customer360TenantRevenue{{TenantID: "t1", Currency: "USD", AmountMillicents: 10_000},
+			{TenantID: "t2", Currency: "USD", AmountMillicents: 10_000}},
+		Sort: api.Customer360SortMargin,
+	}
+	out := customers.Rank(in)
+	if len(out) != 2 || out[0].Customer.ID != "t2" || out[0].AgentRuns != 4 || out[0].AgentAICostMillicents != 11_000 ||
+		out[0].AICostMillicents != 500 || out[0].CostMillicents != 11_500 || *out[0].MarginMillicents != -1_500 || out[1].AgentRuns != 0 {
+		t.Fatalf("margin ranking = %+v", out)
+	}
+	in.CostCurrency = "EUR"
+	for _, e := range customers.Rank(in) {
+		if e.CostMillicents != 0 {
+			t.Fatalf("EUR cost = %+v", e)
+		}
+	}
+}
+
 // adr: 20261220191127 — sort=health ranks the lowest score first; customers
 // without a score, or whose score is unknown, come last and carry none.
 func TestRankByHealth(t *testing.T) {
