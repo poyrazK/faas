@@ -1,4 +1,4 @@
--- filename: 20261223090945200_agent_versions_spec_digest_idx.sql
+-- filename: 20261223130113200_agent_versions_spec_digest_idx.sql
 -- migration-compat: expand
 -- ADR-20261223120000 §2: one version per content of a deployed agent. Deploys
 -- of one agent already serialize on the account's agent lock; this is the
