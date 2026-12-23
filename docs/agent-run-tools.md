@@ -164,7 +164,8 @@ gregale debug issue explanation list ISSUE_ID --app my-api
 You need an OpenAI or Anthropic [AI integration](ai-gateway.md) with your own
 key. If you have several, name one with `--integration`. Your provider bills
 the model calls, at most $0.50 for each explanation, and Gregale bills the run
-like any other agent run. Pass `--no-source` to keep the repository out of it.
+like any other agent run. Pass `--no-source` to keep the repository out of it. If GitHub no longer has the
+failing commit, the run uses the issue's evidence alone.
 
 The answer gives a cause, the evidence for it, a confidence level, next steps
 and what stays unknown. A model writes it after reading your app's error text,

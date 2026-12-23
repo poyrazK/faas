@@ -32,6 +32,34 @@ func TestParseExplanationBoundsAndRedacts(t *testing.T) {
 	}
 }
 
+func TestParseExplanationRedactsAKeySplitByInvisibleCharacters(t *testing.T) {
+	head, tail := "sk_"+"live_"+"abcdefgh", "ijklmnopqrstuvwx"
+	for name, sep := range map[string]string{"zero width space": "\u200b", "control": "\x01", "soft hyphen": "\u00ad"} {
+		raw, err := json.Marshal(map[string]any{"summary": "s", "cause": "key " + head + sep + tail, "confidence": "low",
+			"evidence": []any{map[string]any{"detail": head + sep + tail}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := ParseExplanation(raw, nil)
+		if err != nil || strings.Contains(got.Cause+got.Evidence[0].Detail, tail) {
+			t.Errorf("%s: %+v %v", name, got, err)
+		}
+	}
+}
+
+func TestParseExplanationKeepsAnAnswerWithOddTypes(t *testing.T) {
+	raw := `{"summary":"s","cause":"c","confidence":"low","evidence":["seen in the log",{"reference":7,"detail":"x"},3],
+		"location":{"file":"a.go","line":"42"},"suspect_deployment_id":5,"next_steps":"Add a nil check","unknowns":[{"a":1},"why"]}`
+	got, err := ParseExplanation(json.RawMessage(raw), json.RawMessage(explanationTestInput))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Evidence) != 2 || got.Evidence[0].Detail != "seen in the log" || got.Location == nil || got.Location.Line != 42 ||
+		got.SuspectDeploymentID != "" || len(got.NextSteps) != 1 || got.NextSteps[0] != "Add a nil check" || len(got.Unknowns) != 1 {
+		t.Fatalf("answer = %+v", got)
+	}
+}
+
 func TestParseExplanationDropsReleaseItWasNotGiven(t *testing.T) {
 	for id, want := range map[string]string{"d0": "d0", "d2": "d2", "d9": ""} {
 		raw := `{"summary":"s","cause":"c","confidence":"low","evidence":[{"detail":"x"}],"suspect_deployment_id":"` + id + `"}`

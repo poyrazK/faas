@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -108,6 +109,11 @@ func waitIssueExplanation(ctx context.Context, c *api.Client, app, issue string,
 		}
 		next, err := c.GetIssueExplanation(ctx, app, issue, e.ID)
 		if err != nil {
+			// The run goes on without this command, so a restart or a network
+			// drop must not end the wait.
+			if retryableRolloutPoll(err) {
+				continue
+			}
 			return e, err
 		}
 		e = next
@@ -136,9 +142,13 @@ func renderIssueExplanation(w io.Writer, e api.IssueExplanation) {
 	if a.SuspectDeploymentID != "" {
 		_, _ = fmt.Fprintf(w, "  Suspect:     deployment %s\n", terminalSafe(a.SuspectDeploymentID))
 	}
-	_, _ = fmt.Fprintf(w, "\n%s\n\nCause\n  %s\n\nEvidence\n", terminalSafe(a.Summary), terminalSafe(a.Cause))
+	_, _ = fmt.Fprintln(w)
+	printExplanationText(w, "", a.Summary)
+	_, _ = fmt.Fprintln(w, "\nCause")
+	printExplanationText(w, "  ", a.Cause)
+	_, _ = fmt.Fprintln(w, "\nEvidence")
 	for _, item := range a.Evidence {
-		_, _ = fmt.Fprintf(w, "  - [%s] %s: %s\n", item.Source, terminalSafe(item.Reference), terminalSafe(item.Detail))
+		printExplanationText(w, "  - ", fmt.Sprintf("[%s] %s: %s", item.Source, item.Reference, item.Detail))
 	}
 	for _, list := range []struct {
 		title string
@@ -149,8 +159,19 @@ func renderIssueExplanation(w io.Writer, e api.IssueExplanation) {
 		}
 		_, _ = fmt.Fprintf(w, "\n%s\n", list.title)
 		for _, item := range list.items {
-			_, _ = fmt.Fprintf(w, "  - %s\n", terminalSafe(item))
+			printExplanationText(w, "  - ", item)
 		}
 	}
 	_, _ = fmt.Fprintln(w, "\nA model wrote this from your app's own error text. Check it before you act on it.")
+}
+
+// printExplanationText keeps the answer's line breaks and indents every line
+// after the first to match.
+func printExplanationText(w io.Writer, prefix, text string) {
+	for i, line := range terminalSafeLines(text) {
+		if i == 1 {
+			prefix = strings.Repeat(" ", len(prefix))
+		}
+		_, _ = fmt.Fprintln(w, prefix+line)
+	}
 }

@@ -619,6 +619,77 @@ func TestRunWithCheckout(t *testing.T) {
 	}
 }
 
+// An explanation whose source can never be fetched goes on with the issue's
+// evidence; one whose issue was deleted while it waited never boots.
+func TestIssueExplanationWithoutSourceOrIssue(t *testing.T) {
+	const app, issue, erased = "a0000000-0000-4000-8000-000000000001", "b0000000-0000-4000-8000-000000000001", "b0000000-0000-4000-8000-000000000002"
+	pool, store := openStore(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
+		INSERT INTO apps (id, account_id, slug) VALUES ('`+app+`', '`+account+`', 'shop');
+		INSERT INTO app_issues (id, app_id) VALUES ('`+issue+`', '`+app+`'), ('`+erased+`', '`+app+`');`); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"20261223122714100_agent_run_issues.sql", "20261223122714200_agent_run_issue_erasure.sql"} {
+		raw, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
+		if _, err := pool.Exec(ctx, up); err != nil {
+			t.Fatalf("apply %s: %v", name, err)
+		}
+	}
+	spec := agentstore.VersionSpec{Harness: agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{"ok", "{prompt}"}},
+		PromptTemplate: "Explain", RAMMB: 1024, TimeoutSec: 60}
+	if _, _, err := store.CreateAgent(ctx, account, "explainer", "", spec, 10); err != nil {
+		t.Fatal(err)
+	}
+	admit := func(issueID string) string {
+		run, _, err := store.AdmitRun(ctx, agentstore.Admission{AccountID: account, Agent: "explainer", Trigger: "api",
+			Inputs:   json.RawMessage(`{"title":"boom","source_commit":"` + commit + `","omitted":["previous_release"]}`),
+			Checkout: &agentstore.Checkout{Repository: "acme/app", Commit: commit},
+			Issue:    &agentstore.IssueLink{AppID: app, IssueID: issueID, PerDay: 10},
+			Limits:   agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run.ID
+	}
+	claim := func(fake *fakeSchedd, source *fakeSource) {
+		c, _ := checkouts(t, source)
+		if claimed, err := newAgentd(t, store, fake).WithCheckouts(c).ClaimOnce(ctx); err != nil || !claimed {
+			t.Fatalf("claim %v %v", claimed, err)
+		}
+	}
+
+	fake := &fakeSchedd{}
+	id := admit(issue)
+	claim(fake, &fakeSource{err: status.Error(codes.NotFound, "no such commit")})
+	if run := runState(t, store, id); run.State != agentstore.StateSucceeded || run.Checkout != nil || strings.Contains(string(run.Inputs), commit) ||
+		!strings.Contains(string(run.Inputs), `"source"`) || !strings.Contains(string(run.Inputs), "previous_release") {
+		t.Fatalf("without its source: %+v inputs %s", run, run.Inputs)
+	}
+	if fake.start.GetInputKey() != "" || fake.run.Checkout != nil {
+		t.Fatalf("start %+v checkout %+v", fake.start, fake.run.Checkout)
+	}
+	for _, f := range fake.run.Files {
+		if strings.Contains(string(f.Content), commit) {
+			t.Fatalf("%s still names the commit: %s", f.Path, f.Content)
+		}
+	}
+
+	fake, source := &fakeSchedd{}, &fakeSource{archive: repoArchive(t)}
+	id = admit(erased)
+	if _, err := pool.Exec(ctx, `DELETE FROM app_issues WHERE id=$1`, erased); err != nil {
+		t.Fatal(err)
+	}
+	claim(fake, source)
+	if run := runState(t, store, id); run.State != agentstore.StateCancelled || fake.start != nil || source.calls != 0 {
+		t.Fatalf("issue deleted while queued: %s, started %v, %d fetches", run.State, fake.start != nil, source.calls)
+	}
+}
+
 // fakeRunContexts pins every run to one version's images, or fails.
 type fakeRunContexts struct {
 	images agentcontexts.RunImages

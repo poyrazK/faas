@@ -99,3 +99,16 @@ func (s *Store) IssueRuns(ctx context.Context, accountID, appID string, issueIDs
 	}
 	return out, nil
 }
+
+// DropIssueSource removes the checkout of a starting run that explains an
+// issue and returns its remaining inputs. ok is false for any other run.
+func (s *Store) DropIssueSource(ctx context.Context, runID, token string) (json.RawMessage, bool, error) {
+	inputs, err := s.q.DropAgentRunIssueSource(ctx, s.pool, sqlc.DropAgentRunIssueSourceParams{RunID: runID, LeaseToken: token})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("drop issue run source: %w", err)
+	}
+	return inputs, true, nil
+}

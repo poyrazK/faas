@@ -4157,6 +4157,29 @@ func (q *Queries) DeletedSandboxNamedVolumeCopies(ctx context.Context, db DBTX, 
 	return items, nil
 }
 
+const dropAgentRunIssueSource = `-- name: DropAgentRunIssueSource :one
+UPDATE agent_runs r SET checkout_repository=NULL, checkout_commit=NULL, checkout_installation_id=NULL, updated_at=now(),
+  inputs=jsonb_set(r.inputs - 'source_commit', '{omitted}', coalesce(r.inputs->'omitted', '[]'::jsonb) || '["source"]'::jsonb)
+ WHERE r.id=$1::text::uuid AND r.lease_token=$2::text AND r.state='starting'
+   AND EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.issue_id IS NOT NULL)
+RETURNING r.inputs
+`
+
+type DropAgentRunIssueSourceParams struct {
+	RunID      string
+	LeaseToken string
+}
+
+// ADR-20261223090000: the failing commit cannot be fetched, so the run
+// explains its issue from the evidence alone. Only before the VM boots, and
+// not for a run whose issue was erased.
+func (q *Queries) DropAgentRunIssueSource(ctx context.Context, db DBTX, arg DropAgentRunIssueSourceParams) ([]byte, error) {
+	row := db.QueryRow(ctx, dropAgentRunIssueSource, arg.RunID, arg.LeaseToken)
+	var inputs []byte
+	err := row.Scan(&inputs)
+	return inputs, err
+}
+
 const dueAgentLockAccounts = `-- name: DueAgentLockAccounts :many
 SELECT l.account_id FROM agent_resource_locks l
  WHERE (l.state='held' AND l.expires_at <= now())
@@ -6139,7 +6162,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.queued_at, v.pause_during_model_calls,
-  v.capability_policy
+  v.capability_policy, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested
  FROM agent_runs r JOIN accounts a ON a.id=r.account_id JOIN agents ag ON ag.id=r.agent_id
   JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
  WHERE r.id=$1::text::uuid
@@ -6171,6 +6194,7 @@ type GetAgentRunClaimRow struct {
 	QueuedAt               pgtype.Timestamptz
 	PauseDuringModelCalls  bool
 	CapabilityPolicy       []byte
+	CancelRequested        bool
 }
 
 func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (GetAgentRunClaimRow, error) {
@@ -6202,6 +6226,7 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 		&i.QueuedAt,
 		&i.PauseDuringModelCalls,
 		&i.CapabilityPolicy,
+		&i.CancelRequested,
 	)
 	return i, err
 }

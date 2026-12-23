@@ -41,6 +41,7 @@ type Store interface {
 	VersionPeak(ctx context.Context, accountID, agentID string, version int, checkout bool) (peakMB, runs int, err error)
 	Renew(ctx context.Context, runID, token string, ttl time.Duration) (bool, error)
 	Requeue(ctx context.Context, runID, token string) error
+	DropIssueSource(ctx context.Context, runID, token string) (inputs json.RawMessage, ok bool, err error)
 	FinishRun(ctx context.Context, accountID, runID, token string, f agentstore.Finish) error
 	ExpireLeases(ctx context.Context) (int64, int64, error)
 	QueueStats(ctx context.Context) (int, time.Duration, error)
@@ -363,6 +364,12 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 	if !claim.QueuedAt.IsZero() {
 		a.metrics.stage(stageQueue, time.Since(claim.QueuedAt))
 	}
+	if claim.CancelRequested {
+		// The issue it explains was deleted while it waited, or it was queued
+		// again after a cancel: end it before it costs anything.
+		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateCancelled, OutcomeCode: "cancelled"})
+		return
+	}
 	machine, req, err := prepare(claim)
 	if err != nil {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
@@ -373,6 +380,10 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		prepared := time.Now()
 		key, checkout, err := a.prepareCheckout(ctx, claim)
 		if err != nil {
+			if evidenceOnly, ok := a.withoutIssueSource(ctx, claim, err); ok {
+				a.drive(ctx, evidenceOnly)
+				return
+			}
 			a.checkoutFailed(ctx, claim, err)
 			return
 		}
@@ -487,6 +498,26 @@ func (a *Agentd) holdLease(ctx context.Context, claim agentstore.Claim, stop con
 			return errCancelledBeforeBoot
 		}
 	}
+}
+
+// withoutIssueSource turns a run that explains an issue, and whose source can
+// never be fetched, into one that explains it from the evidence alone
+// (ADR-20261223090000). ok is false for every other run and failure.
+func (a *Agentd) withoutIssueSource(ctx context.Context, claim agentstore.Claim, cause error) (agentstore.Claim, bool) {
+	var final *CheckoutError
+	if !errors.As(cause, &final) {
+		return claim, false
+	}
+	inputs, ok, err := a.store.DropIssueSource(ctx, claim.RunID, claim.LeaseToken)
+	if err != nil {
+		a.log.Warn("agentd: drop issue source failed", "run_id", claim.RunID, "err", err)
+	}
+	if err != nil || !ok {
+		return claim, false
+	}
+	a.log.Info("agentd: explaining an issue without its source", "run_id", claim.RunID, "code", final.Code)
+	claim.Inputs, claim.Checkout, claim.QueuedAt = inputs, nil, time.Time{} // Its queue wait is already recorded.
+	return claim, true
 }
 
 // checkoutFailed ends or requeues a run whose checkout was not prepared.

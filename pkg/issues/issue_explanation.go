@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -76,64 +77,109 @@ const (
 var explanationConfidence = []string{"low", "medium", "high"}
 
 // ParseExplanation validates a run's result.json. A model wrote it after
-// reading untrusted text, so every string is redacted, cleaned and bounded,
-// and a suspect release the evidence does not name is dropped.
+// reading untrusted text, so every string is cleaned, redacted and bounded,
+// and a suspect release the evidence does not name is dropped. A part of the
+// wrong JSON type is dropped alone, so it cannot cost the whole answer.
 func ParseExplanation(raw, input json.RawMessage) (api.IssueExplanationAnswer, error) {
-	var in api.IssueExplanationAnswer
+	var in map[string]json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &in) != nil {
 		return api.IssueExplanationAnswer{}, ErrExplanationUnusable
 	}
 	text := explanationText()
-	out := api.IssueExplanationAnswer{Summary: text(in.Summary, explanationShortBytes), Cause: text(in.Cause, explanationTextBytes),
-		Confidence: strings.ToLower(strings.TrimSpace(in.Confidence)), NextSteps: []string{}, Unknowns: []string{},
-		Evidence: []api.IssueExplanationEvidence{}}
-	for _, e := range in.Evidence[:min(len(in.Evidence), explanationItems)] {
-		item := api.IssueExplanationEvidence{Source: "issue", Reference: text(e.Reference, api.IssueMaxFrameBytes),
-			Detail: text(e.Detail, explanationShortBytes)}
-		if e.Source == "code" {
-			item.Source = e.Source
-		}
-		if item.Reference != "" || item.Detail != "" {
-			out.Evidence = append(out.Evidence, item)
-		}
-	}
+	out := api.IssueExplanationAnswer{Summary: text(jsonText(in["summary"]), explanationShortBytes),
+		Cause:      text(jsonText(in["cause"]), explanationTextBytes),
+		Confidence: strings.ToLower(strings.TrimSpace(jsonText(in["confidence"]))),
+		Evidence:   explanationEvidence(in["evidence"], text), Location: explanationLocation(in["location"], text),
+		NextSteps: explanationList(in["next_steps"], text), Unknowns: explanationList(in["unknowns"], text)}
 	if out.Summary == "" || out.Cause == "" || len(out.Evidence) == 0 || !slices.Contains(explanationConfidence, out.Confidence) {
 		return api.IssueExplanationAnswer{}, ErrExplanationUnusable
 	}
-	if l := in.Location; l != nil {
-		if file := text(l.File, api.IssueMaxFrameBytes); file != "" {
-			out.Location = &api.IssueExplanationLocation{File: file, Line: max(l.Line, 0)}
-		}
-	}
-	if id := strings.TrimSpace(in.SuspectDeploymentID); id != "" && slices.Contains(evidenceDeployments(input), id) {
+	if id := strings.TrimSpace(jsonText(in["suspect_deployment_id"])); id != "" && slices.Contains(evidenceDeployments(input), id) {
 		out.SuspectDeploymentID = id
-	}
-	for _, list := range []struct {
-		from []string
-		to   *[]string
-	}{{in.NextSteps, &out.NextSteps}, {in.Unknowns, &out.Unknowns}} {
-		for _, s := range list.from[:min(len(list.from), explanationItems)] {
-			if s = text(s, explanationShortBytes); s != "" {
-				*list.to = append(*list.to, s)
-			}
-		}
 	}
 	return out, nil
 }
 
+func explanationEvidence(raw json.RawMessage, text func(string, int) string) []api.IssueExplanationEvidence {
+	out := []api.IssueExplanationEvidence{}
+	for _, one := range jsonList(raw) {
+		var e map[string]json.RawMessage
+		if json.Unmarshal(one, &e) != nil {
+			e = map[string]json.RawMessage{"detail": one}
+		}
+		item := api.IssueExplanationEvidence{Source: "issue", Reference: text(jsonText(e["reference"]), api.IssueMaxFrameBytes),
+			Detail: text(jsonText(e["detail"]), explanationShortBytes)}
+		if jsonText(e["source"]) == "code" {
+			item.Source = "code"
+		}
+		if item.Reference != "" || item.Detail != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func explanationLocation(raw json.RawMessage, text func(string, int) string) *api.IssueExplanationLocation {
+	var l map[string]json.RawMessage
+	if json.Unmarshal(raw, &l) != nil {
+		return nil
+	}
+	file := text(jsonText(l["file"]), api.IssueMaxFrameBytes)
+	if file == "" {
+		return nil
+	}
+	line, _ := strconv.Atoi(strings.Trim(string(l["line"]), `"`)) // 0: unknown.
+	return &api.IssueExplanationLocation{File: file, Line: max(line, 0)}
+}
+
+func explanationList(raw json.RawMessage, text func(string, int) string) []string {
+	out := []string{}
+	for _, one := range jsonList(raw) {
+		if s := text(jsonText(one), explanationShortBytes); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// jsonText is a JSON string's value, or "" for any other type.
+func jsonText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
+}
+
+// jsonList is a JSON array's first explanationItems elements. A lone value
+// is a list of one.
+func jsonList(raw json.RawMessage) []json.RawMessage {
+	if len(raw) == 0 {
+		return nil
+	}
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) != nil {
+		list = []json.RawMessage{raw}
+	}
+	return list[:min(len(list), explanationItems)]
+}
+
+// explanationText drops control and invisible characters before it redacts:
+// one inside a key would hide the key from the redactor.
 func explanationText() func(string, int) string {
 	redactors := map[int]*redact.Redactor{}
 	return func(s string, limit int) string {
 		if redactors[limit] == nil {
 			redactors[limit] = redact.New(limit)
 		}
-		s, _ = redactors[limit].Apply(strings.TrimSpace(s))
-		return strings.Map(func(r rune) rune {
+		s = strings.Map(func(r rune) rune {
 			if r != '\n' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
 				return -1
 			}
 			return r
 		}, safetext.Clean(s))
+		s, _ = redactors[limit].Apply(strings.TrimSpace(s))
+		return s
 	}
 }
 
