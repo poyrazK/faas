@@ -77,6 +77,7 @@ export type { APIConsumerResponse } from './APIConsumerResponse.js';
 export type { APIConsumerRouteUsage } from './APIConsumerRouteUsage.js';
 export type { APIConsumerSignedUpWebhookPayload } from './APIConsumerSignedUpWebhookPayload.js';
 export type { APIConsumerSpendCapResponse } from './APIConsumerSpendCapResponse.js';
+export type { APIConsumerStatementAgentTaskResponse } from './APIConsumerStatementAgentTaskResponse.js';
 export type { APIConsumerStatementFeeResponse } from './APIConsumerStatementFeeResponse.js';
 export type { APIConsumerTrialResponse } from './APIConsumerTrialResponse.js';
 export type { APIConsumerUsageAlertListResponse } from './APIConsumerUsageAlertListResponse.js';
