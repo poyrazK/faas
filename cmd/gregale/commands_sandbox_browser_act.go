@@ -20,7 +20,7 @@ import (
 
 const sandboxBrowserActUsage = "usage: gregale sandbox browser action run <sandbox-id> <kind> [--ref N | --selector CSS] [--url URL] " +
 	"[--text TEXT] [--submit] [--key KEY] [--direction up|down] [--value V]... [--path P]... [--wait-for C] [--wait-ms N] [--tab N] " +
-	"[--button left|middle|right] [--clicks N] [--to-ref N | --to-selector CSS] [--checked | --unchecked] [--screenshot FILE]"
+	"[--button left|middle|right] [--clicks N] [--to-ref N | --to-selector CSS] [--checked | --unchecked] [--reason R] [--screenshot FILE]"
 
 // sandboxBrowserActFlags are an action's fields as flags.
 type sandboxBrowserActFlags struct {
@@ -54,6 +54,7 @@ func newSandboxBrowserActFlagSet(f *sandboxBrowserActFlags) *flag.FlagSet {
 	fs.StringVar(&f.req.ToSelector, "to-selector", "", "drag's target element as a CSS selector")
 	fs.BoolVar(&f.checked, "checked", false, "check ticks the element")
 	fs.BoolVar(&f.unchecked, "unchecked", false, "check unticks the element")
+	fs.StringVar(&f.req.Reason, "reason", "", "request_help's reason: "+strings.Join(api.SandboxBrowserHelpReasons, ", "))
 	fs.StringVar(&f.screenshot, "screenshot", "", "also capture the viewport and write the JPEG to this file")
 	return fs
 }
@@ -105,8 +106,15 @@ func (f *sandboxBrowserActFlags) request(kind string, fs *flag.FlagSet) (api.San
 	if !slices.Contains(api.SandboxBrowserActionKinds, kind) || kind == api.SandboxBrowserActionMCP || api.IsSandboxBrowserCaptureKind(kind) ||
 		api.IsSandboxBrowserStorageStateKind(kind) || kind == api.SandboxBrowserActionPDF || kind == api.SandboxBrowserActionExtract {
 		return req, "kind must be a page action: navigate, click, type, press, scroll, back, snapshot, select, hover, wait, upload, " +
-			"tab_open, tab_switch, tab_close, drag or check (gregale sandbox browser pdf generate, data extract and state import " +
+			"tab_open, tab_switch, tab_close, drag, check or request_help (gregale sandbox browser pdf generate, data extract and state import " +
 			"have their own commands)"
+	}
+	if kind == api.SandboxBrowserActionRequestHelp {
+		if problem := api.ValidateSandboxBrowserHelp(req.Reason); problem != "" {
+			return req, problem
+		}
+	} else if req.Reason != "" {
+		return req, "--reason goes with request_help"
 	}
 	return req, api.ValidateSandboxBrowserForm(kind, req.Ref, req.Button, req.WaitFor, req.SandboxBrowserForm)
 }
@@ -142,6 +150,11 @@ func runSandboxBrowserAct(ctx context.Context, client *api.Client, id string, re
 		}
 	} else {
 		printSandboxBrowserPage(res)
+		if req.Kind == api.SandboxBrowserActionRequestHelp {
+			_, _ = fmt.Fprintf(osStdout, "Asked for help with %s (at most one message per session every %d minutes).\n"+
+				"They open the live view with: gregale sandbox browser watch %s --control\n",
+				api.SandboxDesktopHelpReasonText(req.Reason), api.SandboxBrowserChallengeNotifyIntervalSec/60, id)
+		}
 	}
 	return sandboxBrowserWaitExit(res)
 }
