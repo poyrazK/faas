@@ -6457,6 +6457,25 @@ type Limits struct {
 	// (ADR-20261031193635). A branch boots nothing until it is called, so the
 	// cap bounds rows and parked deployments, not running compute.
 	EnvironmentBranches int
+	// EnvironmentBranchMaxHours is how long after its creation an environment
+	// branch may live, at most EnvironmentBranchMaxTTL.
+	EnvironmentBranchMaxHours int
+	// EnvironmentBranchDataAllowed lets a branch copy the parent's managed
+	// databases and overlay its buckets. Without it a parent that binds
+	// either cannot be branched.
+	EnvironmentBranchDataAllowed bool
+	// EnvironmentBranchCronsAllowed copies the parent's crons, paused, into a
+	// branch. The copies count against the plan's cron limits, so on Free,
+	// with one cron, a project that has one could never be branched.
+	EnvironmentBranchCronsAllowed bool
+	// EnvironmentBranchPRPreviewsAllowed previews pull requests as branches.
+	// Without it they stay app previews, so a pull request never takes the
+	// plan's only branch.
+	EnvironmentBranchPRPreviewsAllowed bool
+	// ProjectEnvironmentsAllowed lets an account add project environments
+	// that are not branches. Each environment has its own concurrency and
+	// they have no count limit, so Free is limited to branches.
+	ProjectEnvironmentsAllowed bool
 	// OutboundRequestsPerDayMax (ADR-257) caps the customer-selected daily
 	// request limit on any one managed outbound integration. It is a policy
 	// ceiling, not an included usage allowance; an omitted limit remains uncapped.
@@ -8243,7 +8262,8 @@ var planLimits = map[Plan]Limits{
 		Plan:                      PlanFree,
 		DeployedApps:              1,
 		PreviewApps:               1,
-		EnvironmentBranches:       0, // beta on paid plans only (ADR-20261031193635 amendment 2026-12-15)
+		EnvironmentBranches:       1, // one 24 h branch without data (ADR-20261031193635 amendment 2026-12-22)
+		EnvironmentBranchMaxHours: 24,
 		OutboundRequestsPerDayMax: 100_000,
 		OutboundRatePerSecondMax:  10, OutboundBurstMax: 20, OutboundMaxInFlightMax: 10, OutboundRequestTimeoutMSMax: 30_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 60, OutboundAIAccountRatePerSecondMax: 20, OutboundAIPromptsMax: 0,
 		DeveloperLeaseMaxHours: 24, // `gregale dev --ttl` ceiling
@@ -8677,12 +8697,17 @@ var planLimits = map[Plan]Limits{
 		WorkflowMaxWaitDays:        0,
 	},
 	PlanHobby: {
-		Plan:                      PlanHobby,
-		DeployedApps:              5,
-		PreviewApps:               2,
-		EnvironmentBranches:       2,
-		OutboundRequestsPerDayMax: 1_000_000,
-		OutboundRatePerSecondMax:  20, OutboundBurstMax: 100, OutboundMaxInFlightMax: 50, OutboundRequestTimeoutMSMax: 60_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 120, OutboundAIAccountRatePerSecondMax: 40, OutboundAIPromptsMax: 25,
+		Plan:                               PlanHobby,
+		DeployedApps:                       5,
+		PreviewApps:                        2,
+		EnvironmentBranches:                2,
+		EnvironmentBranchMaxHours:          720,
+		EnvironmentBranchDataAllowed:       true,
+		EnvironmentBranchCronsAllowed:      true,
+		EnvironmentBranchPRPreviewsAllowed: true,
+		ProjectEnvironmentsAllowed:         true,
+		OutboundRequestsPerDayMax:          1_000_000,
+		OutboundRatePerSecondMax:           20, OutboundBurstMax: 100, OutboundMaxInFlightMax: 50, OutboundRequestTimeoutMSMax: 60_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 120, OutboundAIAccountRatePerSecondMax: 40, OutboundAIPromptsMax: 25,
 		DeveloperLeaseMaxHours: 72, // `gregale dev --ttl` ceiling
 
 		DeploysPerHour:        50,
@@ -9137,12 +9162,17 @@ var planLimits = map[Plan]Limits{
 		WorkflowMaxWaitDays:        30,
 	},
 	PlanPro: {
-		Plan:                      PlanPro,
-		DeployedApps:              25,
-		PreviewApps:               5,
-		EnvironmentBranches:       5,
-		OutboundRequestsPerDayMax: 10_000_000,
-		OutboundRatePerSecondMax:  100, OutboundBurstMax: 500, OutboundMaxInFlightMax: 250, OutboundRequestTimeoutMSMax: 120_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 600, OutboundAIAccountRatePerSecondMax: 200, OutboundAIPromptsMax: 100, OutboundAISemanticCacheAllowed: true,
+		Plan:                               PlanPro,
+		DeployedApps:                       25,
+		PreviewApps:                        5,
+		EnvironmentBranches:                5,
+		EnvironmentBranchMaxHours:          720,
+		EnvironmentBranchDataAllowed:       true,
+		EnvironmentBranchCronsAllowed:      true,
+		EnvironmentBranchPRPreviewsAllowed: true,
+		ProjectEnvironmentsAllowed:         true,
+		OutboundRequestsPerDayMax:          10_000_000,
+		OutboundRatePerSecondMax:           100, OutboundBurstMax: 500, OutboundMaxInFlightMax: 250, OutboundRequestTimeoutMSMax: 120_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 600, OutboundAIAccountRatePerSecondMax: 200, OutboundAIPromptsMax: 100, OutboundAISemanticCacheAllowed: true,
 		DeveloperLeaseMaxHours: 168, // `gregale dev --ttl` ceiling
 
 		DeploysPerHour:        250,
@@ -9563,12 +9593,17 @@ var planLimits = map[Plan]Limits{
 		WorkflowMaxWaitDays:        90,
 	},
 	PlanScale: {
-		Plan:                      PlanScale,
-		DeployedApps:              100,
-		PreviewApps:               20,
-		EnvironmentBranches:       20,
-		OutboundRequestsPerDayMax: MaxOutboundRequestsPerDay,
-		OutboundRatePerSecondMax:  500, OutboundBurstMax: 2000, OutboundMaxInFlightMax: 1000, OutboundRequestTimeoutMSMax: 300_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 3000, OutboundAIAccountRatePerSecondMax: 1000, OutboundAIPromptsMax: 500, OutboundAISemanticCacheAllowed: true,
+		Plan:                               PlanScale,
+		DeployedApps:                       100,
+		PreviewApps:                        20,
+		EnvironmentBranches:                20,
+		EnvironmentBranchMaxHours:          720,
+		EnvironmentBranchDataAllowed:       true,
+		EnvironmentBranchCronsAllowed:      true,
+		EnvironmentBranchPRPreviewsAllowed: true,
+		ProjectEnvironmentsAllowed:         true,
+		OutboundRequestsPerDayMax:          MaxOutboundRequestsPerDay,
+		OutboundRatePerSecondMax:           500, OutboundBurstMax: 2000, OutboundMaxInFlightMax: 1000, OutboundRequestTimeoutMSMax: 300_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 3000, OutboundAIAccountRatePerSecondMax: 1000, OutboundAIPromptsMax: 500, OutboundAISemanticCacheAllowed: true,
 		DeveloperLeaseMaxHours: 336, // `gregale dev --ttl` ceiling
 
 		DeploysPerHour:        1000,

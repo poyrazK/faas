@@ -54061,7 +54061,7 @@ paths:
       summary: Move an environment branch's expiry.
       description: |
         Sets the branch's expiry to now plus `ttl`, earlier or later. A branch
-        lives at most 30 days after its creation; a branch with managed
+        lives at most 30 days after its creation, 24 hours on the Free plan; a branch with managed
         PostgreSQL copies at most 7 days, so its copies stay in the plan's
         PostgreSQL branch allowance. The copies' expiry moves with the
         branch. A branch whose data is still being copied cannot be extended
@@ -151565,7 +151565,7 @@ components:
           description: Slug of the new environment.
         ttl:
           type: string
-          description: Time to live, a duration such as 24h between 1h and 720h. Defaults to 168h.
+          description: Time to live, a duration such as 24h between 1h and 720h. Defaults to 168h. On the Free plan the maximum and the default are 24h.
         egress:
           type: string
           enum: [live, contained, simulated]
@@ -151644,7 +151644,7 @@ components:
       description: "Moves a branch's expiry."
       type: object
       properties:
-        ttl: { type: string, description: "The time from now the branch lives, such as 48h. Empty takes the default (168h)." }
+        ttl: { type: string, description: "The time from now the branch lives, such as 48h; on the Free plan at most 24h. Empty takes the default (168h), or the rest of the branch's lifetime if that is shorter." }
 
     ProjectEnvironmentBranchListResponse:
       description: "The branches of one parent environment."

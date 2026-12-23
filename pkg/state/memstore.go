@@ -4711,6 +4711,9 @@ func (m *MemStore) UpdateProjectEnvironmentProtectionSettings(ctx context.Contex
 			if !ok {
 				return ProjectEnvironment{}, ErrProjectEnvironmentBackupWarning
 			}
+			if _, branch := m.projectEnvironmentBranches[id]; branch && update.Protected != nil && *update.Protected {
+				return ProjectEnvironment{}, ErrProjectEnvironmentBranchProtected
+			}
 			if update.Protected != nil && *update.Protected || update.BackupMaxAgeSeconds != nil && *update.BackupMaxAgeSeconds > 0 {
 				for _, op := range m.projectEnvironmentCloneOperations {
 					if op.AccountID == accountID && op.ProjectID == projectID && op.TargetEnvironment == slug &&

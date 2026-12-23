@@ -2440,6 +2440,7 @@
       "description": "Branch a project environment in one step: configuration is copied and each workload reuses the parent's build, activating on its first request.",
       "maturity": "beta",
       "plans": [
+        "free",
         "hobby",
         "pro",
         "scale"

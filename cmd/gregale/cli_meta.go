@@ -10233,10 +10233,10 @@ var cliCommands = []cliCommand{
 				{Name: "branch", Short: "Branch an environment; workloads start on first request", Notes: []string{
 					"Deleted at its TTL or with `environment delete`.",
 					"`--status`, `--extend` and `--reset` act on an existing branch named by the second slug.",
-					"A branch lives at most 30 days after its creation, 7 with database copies; `--reset` starts a new lifetime and gives its workloads new URLs.",
+					"A branch lives at most 30 days after its creation, 7 with database copies, 24 hours on the Free plan; `--reset` starts a new lifetime and gives its workloads new URLs.",
 				}, Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{
 					{Name: "from", Value: "ENV", Short: "parent environment (default production)"},
-					{Name: "ttl", Value: "DURATION", Short: "time to live, 1h to 720h (default 168h)"},
+					{Name: "ttl", Value: "DURATION", Short: "time to live, 1h to 720h (default 168h; 24h at most on the Free plan)"},
 					{Name: "list", Bool: true, Short: "list the parent's branches"},
 					{Name: "egress", Value: "MODE", Short: "live (default), contained or simulated"},
 					{Name: "private-networks", Value: "MODE", Short: "off (default) or join"},
