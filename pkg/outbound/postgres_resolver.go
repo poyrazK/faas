@@ -83,7 +83,7 @@ const integrationPolicySQL = `
 // integration, the customer bindings of the integration's own account.
 const integrationAppsSQL = `
 	SELECT attachment.app_id::text, NULL::text[], NULL::text[], true, NULL::bigint, NULL::bigint,
-	       NULL::bigint, NULL::bigint, NULL::text[], NULL::bigint
+	       NULL::bigint, NULL::bigint, NULL::text[], NULL::bigint, NULL::text, NULL::integer
 	  FROM outbound_integration_apps attachment
 	  JOIN outbound_integrations integration ON integration.id = attachment.integration_id
 	  JOIN apps app ON app.id = attachment.app_id
@@ -91,9 +91,12 @@ const integrationAppsSQL = `
 	UNION ALL
 	SELECT binding.app_id::text, binding.allowed_methods, binding.allowed_path_prefixes, false, binding.daily_request_limit,
 	       binding.ai_daily_token_limit, binding.ai_requests_per_minute::bigint, binding.ai_tokens_per_minute,
-	       binding.ai_allowed_models, binding.ai_max_output_tokens::bigint
+	       binding.ai_allowed_models, binding.ai_max_output_tokens::bigint, context.package, context.version
 	  FROM outbound_app_bindings binding
 	  JOIN outbound_integrations integration ON integration.id = binding.integration_id
+	  LEFT JOIN agent_context_bindings context
+	    ON context.app_id = binding.app_id AND context.integration_id = binding.integration_id
+	   AND context.account_id = binding.account_id
 	  JOIN apps app ON app.id = binding.app_id
 	 WHERE binding.integration_id = $1 AND binding.account_id = integration.account_id
 	   AND app.account_id = integration.account_id AND app.status <> 'deleted'
@@ -218,15 +221,22 @@ func scanIntegration(id string, results pgx.BatchResults) (Integration, error) {
 	bindingDailyRequestLimits := make(map[string]*int64)
 	bindingDailyAITokenLimits := make(map[string]*int64)
 	bindingAIGuardrails := make(map[string]AIGuardrails)
+	bindingContexts := make(map[string]BindingContext)
 	for rows.Next() {
 		var appID string
 		var methods, paths []string
 		var operator bool
 		var bindingDailyRequestLimit, bindingDailyAITokenLimit *int64
 		var guard AIGuardrails
+		var contextPackage *string
+		var contextVersion *int32
 		if err := rows.Scan(&appID, &methods, &paths, &operator, &bindingDailyRequestLimit, &bindingDailyAITokenLimit,
-			&guard.RequestsPerMinute, &guard.TokensPerMinute, &guard.AllowedModels, &guard.MaxOutputTokens); err != nil {
+			&guard.RequestsPerMinute, &guard.TokensPerMinute, &guard.AllowedModels, &guard.MaxOutputTokens,
+			&contextPackage, &contextVersion); err != nil {
 			return Integration{}, err
+		}
+		if !operator && aiProvider != "" && contextPackage != nil && contextVersion != nil {
+			bindingContexts[appID] = BindingContext{Package: *contextPackage, Version: int(*contextVersion)}
 		}
 		if !operator && aiProvider != "" && (guard.restrictsCalls() || guard.RequestsPerMinute != nil || guard.TokensPerMinute != nil) {
 			bindingAIGuardrails[appID] = guard
@@ -283,7 +293,7 @@ func scanIntegration(id string, results pgx.BatchResults) (Integration, error) {
 		PolicyRevision:                 policyUpdatedAt.UnixNano(),
 		ProviderAuthMode:               providerAuthMode, CredentialSource: credentialSource, OwnerKind: ownerKind, AllowedMethods: allowedMethods,
 		AllowedPathPrefixes: allowedPathPrefixes, Enabled: true, AIProvider: aiProvider,
-		BindingDailyAITokenLimits: bindingDailyAITokenLimits, AIPrices: prices,
+		BindingDailyAITokenLimits: bindingDailyAITokenLimits, BindingContexts: bindingContexts, AIPrices: prices,
 		BindingAIGuardrails: bindingAIGuardrails, AIRequestLogEnabled: aiRequestLogEnabled, AIRequestLogContent: aiRequestLogContent,
 		AccountPlan:       api.Plan(plan),
 		AccountStatus:     accountStatus,

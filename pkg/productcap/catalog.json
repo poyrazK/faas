@@ -70,6 +70,31 @@
       ]
     },
     {
+      "id": "agent-contexts",
+      "name": "Agent context packages",
+      "category": "runtime",
+      "description": "Version the instructions, knowledge, examples and skills an agent reads as packages with dependencies, and serve a pinned resolution to agents as an index, files and keyword search.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261218233807-agent-context-packages-inspector-evals",
+      "acceptance_test": "pkg/apid/agentcontexts/handler_test.go::TestHandlerLifecycle",
+      "parent": "agents",
+      "routes": [
+        "/v1/agent-context-bindings",
+        "/v1/agent-context-needs",
+        "/v1/agent-context-packages",
+        "/v1/agent-context-resolutions",
+        "/v1/agent-context-runs",
+        "/v1/agent-contexts"
+      ],
+      "cli": [
+        "agent-contexts"
+      ],
+      "consumers": [
+        "outboundd"
+      ]
+    },
+    {
       "id": "agents",
       "name": "Agents",
       "category": "runtime",
