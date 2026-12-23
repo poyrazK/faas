@@ -582,6 +582,10 @@ const (
 	// api.ExemptAuthAppsPerAccount (ADR-20261206194000). Creation never
 	// reports it: an Auth app past the allowance is created as a plain app.
 	QuotaErrorKindAuthApps QuotaErrorKind = "auth_apps"
+	// QuotaErrorKindAgentImages trips when an account would hold more agent
+	// images (their build apps) than api.AgentImagesPerAccount
+	// (ADR-20261223120000 §6).
+	QuotaErrorKindAgentImages QuotaErrorKind = "agent_images"
 	// QuotaErrorKindConsumerCredentialFields trips when an app would declare
 	// more than api.ConsumerCredentialFieldsMax consumer credential fields
 	// (ADR-20261206150000).

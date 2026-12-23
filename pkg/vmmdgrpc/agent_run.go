@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/grpcerr"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 	"google.golang.org/grpc/codes"
 )
 
@@ -153,6 +154,12 @@ func agentRunStartFromProto(start *vmmdpb.RunAgentStart) (fcvm.AgentRunWakeReque
 			return fcvm.AgentRunWakeRequest{}, agentrunproto.Request{}, invalid("a context and its image keys go together")
 		}
 		wake.ContextSrcKey, wake.ContextDepsKey, wake.ContextPkgKey = src, deps, pkg
+	}
+	if key := start.GetImageKey(); key != "" {
+		if !storagekey.IsSandboxTemplateLayer(key) || wake.Snapshot != nil {
+			return fcvm.AgentRunWakeRequest{}, agentrunproto.Request{}, invalid("image_key must be a built image, without a snapshot")
+		}
+		wake.ImageKey = key
 	}
 	if ms := start.GetModelWaitPauseAfterMs(); ms != 0 {
 		if ms < 0 || ms > api.AgentWaitPauseAfterMaxMillis {
