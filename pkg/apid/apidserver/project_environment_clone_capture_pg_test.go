@@ -48,7 +48,7 @@ func TestPGCloneCoordinatorDrivesFrozenConfigurationCapture(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			(*(*f.Store()).LoseCaptureAck()) = mode == "lost_capture_ack"
+			*f.Faults().LoseCaptureAck() = mode == "lost_capture_ack"
 			err := (*f.Srv()).ProcessNextProjectEnvironmentClone(ctx, (*f.Store()))
 			if mode == "lost_capture_ack" {
 				if err == nil {

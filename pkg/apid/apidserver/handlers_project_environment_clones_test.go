@@ -19,6 +19,7 @@ import (
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 func TestFullProjectEnvironmentCloneAdmissionDoesNotCreatePartialTarget(t *testing.T) {
@@ -93,7 +94,7 @@ func TestProjectEnvironmentCloneStatusIsScopedAndExcludesPrivateCapture(t *testi
 }
 
 type cloneSchemaCoverageTestStore struct {
-	*state.MemStore
+	MemStore             *state.MemStore
 	report               state.ProjectEnvironmentCloneSchemaCoverage
 	err                  error
 	accountID, projectID string
@@ -121,7 +122,7 @@ func TestFullProjectEnvironmentCloneNamesSchemaBlockersAndFailsClosed(t *testing
 				if failed {
 					coverageStore.err = errors.New("private-state-reader-error")
 				}
-				(*srv.Store()) = coverageStore
+				(*srv.Store()) = statetest.NewMem(coverageStore)
 				req, rec := apidserver.ProjectRequest(http.MethodPost, "/v1/projects/shop/environment-clones", project.Slug,
 					[]byte(`{"slug":"stage","from_environment":"production","full":true}`))
 				if dedicated {
@@ -172,11 +173,11 @@ func TestFullProjectEnvironmentCloneHidesInternalHostingBlockers(t *testing.T) {
 					if operator {
 						srv.WithAdminAllowlist(acct.Email)
 					}
-					(*srv.Store()) = &cloneSchemaCoverageTestStore{MemStore: store, report: state.ProjectEnvironmentCloneSchemaCoverage{Blockers: []state.ProjectEnvironmentCloneCoverageBlocker{
+					(*srv.Store()) = statetest.NewMem(&cloneSchemaCoverageTestStore{MemStore: store, report: state.ProjectEnvironmentCloneSchemaCoverage{Blockers: []state.ProjectEnvironmentCloneCoverageBlocker{
 						{Table: "queue_bindings", Code: "isolated_strategy_unavailable"},
 						{Table: "hosting_sites", Code: "isolated_strategy_unavailable"},
 						{Table: "hosting_releases", Column: "artifact_bytes", Code: "isolated_data_strategy_unavailable"},
-					}}}
+					}}})
 					req, rec := apidserver.ProjectRequest(http.MethodPost, "/v1/projects/shop/environment-clones", project.Slug,
 						[]byte(`{"slug":"stage","from_environment":"production","full":true}`))
 					if dedicated {
