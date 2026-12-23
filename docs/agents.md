@@ -259,6 +259,9 @@ and Gemini CLI at the file. See
   `gregale_search_docs` and read a page or one section with
   `gregale_get_docs_page`, in the default `core` toolset. Results link to the
   page and heading on gregale.dev.
+- An agent that finds a page wrong or incomplete can
+  [report it](mcp.md#report-a-problem-with-the-docs) with
+  `gregale_report_docs_problem`.
 
 ## Run the MCP server locally
 

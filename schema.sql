@@ -52352,6 +52352,24 @@ CREATE TABLE public.developer_sync_history (
 
 
 --
+-- Name: docs_feedback; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.docs_feedback (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    page text NOT NULL,
+    section text DEFAULT ''::text NOT NULL,
+    message text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT docs_feedback_created_at_check CHECK (isfinite(created_at)),
+    CONSTRAINT docs_feedback_message_check CHECK (((char_length(message) >= 1) AND (char_length(message) <= 2000))),
+    CONSTRAINT docs_feedback_page_check CHECK (((char_length(page) >= 1) AND (char_length(page) <= 200))),
+    CONSTRAINT docs_feedback_section_check CHECK ((char_length(section) <= 200))
+);
+
+
+--
 -- Name: domain_doctor_observations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -89658,6 +89676,14 @@ ALTER TABLE ONLY public.developer_sync_history
 
 
 --
+-- Name: docs_feedback docs_feedback_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.docs_feedback
+    ADD CONSTRAINT docs_feedback_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: domain_doctor_observations domain_doctor_observations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -108591,6 +108617,20 @@ CREATE INDEX dev_source_patches_app_idx ON public.dev_source_patches USING btree
 --
 
 CREATE INDEX developer_sync_history_app_created_idx ON public.developer_sync_history USING btree (app_id, created_at DESC, id DESC);
+
+
+--
+-- Name: docs_feedback_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX docs_feedback_account_idx ON public.docs_feedback USING btree (account_id, created_at);
+
+
+--
+-- Name: docs_feedback_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX docs_feedback_created_idx ON public.docs_feedback USING btree (created_at DESC, id DESC);
 
 
 --
@@ -136449,6 +136489,14 @@ ALTER TABLE ONLY public.developer_sync_history
 
 ALTER TABLE ONLY public.developer_sync_history
     ADD CONSTRAINT developer_sync_history_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: docs_feedback docs_feedback_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.docs_feedback
+    ADD CONSTRAINT docs_feedback_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

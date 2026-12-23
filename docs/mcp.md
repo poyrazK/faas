@@ -597,6 +597,7 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 | `gregale_context` | Selected profile, endpoint, account, plan, grants and capabilities. Pass `compact: true` for a summary, visible entry points and discovery guidance. |
 | `gregale_search_docs` | An exact listed tool name returns its current reference without fetching the website. Other queries search published docs, up to 10 ranked sections (`limit`, default 5) and at most two per page. |
 | `gregale_get_docs_page` | Read the returned `page` as Markdown. A tool reference includes its input schema and result fields. It has no public URL and requires the tool to remain listed. Published pages also accept a `section` or gregale.dev/docs URL. Output is limited to 48 KiB. |
+| `gregale_report_docs_problem` | Tell Gregale that a docs page is wrong, unclear or missing something. Listed only on connections that may make changes. See [Report a problem with the docs](#report-a-problem-with-the-docs). |
 | `gregale_list_actions` | Bounded connection-local deploy, rollback, service/worker rollout, service abort, configuration, scaling, cron, route-budget and regression-triage history for one exact app/environment, with keyset continuation. |
 | `gregale_get_action` | One recorded plan's attempts, redacted native receipts and recovery guidance; historical acceptance does not prove deployment completion. |
 | `gregale_list_environment_actions` | Connection-local promotion/rollback history for an exact project and target environment; requires consent for both environments and every project workload. |
@@ -680,6 +681,25 @@ For a preview that selects `preview_response_check` in its committed
 verification contract, `gregale_get_preview` reports the automatic result in
 `diagnosis.verification`, including the exact deployment ID and HTTP status.
 A passing result includes the signed-in review URL.
+
+### Report a problem with the docs
+
+An agent that finds a docs page wrong, unclear or incomplete can say so with
+`gregale_report_docs_problem`. The report goes to the people who maintain the
+docs; nothing in your account changes.
+
+| Argument | |
+|---|---|
+| `page` | The page's name, such as `rollouts`, or its gregale.dev/docs URL |
+| `section` | Optional heading, when one section is wrong |
+| `feedback` | What is wrong, and what is true instead. At most 2,000 characters |
+
+The tool is in the default `core` toolset, and only on connections that may
+make changes. Gregale stores the text with your account ID for 180 days.
+Credentials it recognizes are removed first, but don't include secrets,
+personal data or private code. An account can send 20 reports in 24 hours;
+after that the answer is `docs_feedback_limit`. For help with your own app,
+contact support instead: nobody replies to a docs report.
 
 ### Review a PR preview in chat
 

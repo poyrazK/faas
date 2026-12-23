@@ -17414,6 +17414,34 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /v1/docs/feedback:
+    post:
+      tags: [account]
+      operationId: submitDocsFeedback
+      summary: Report a problem with a docs page.
+      description: |
+        Tells Gregale that a page of the customer docs is wrong, unclear or
+        incomplete. Do not send secrets, personal data or private code. An
+        account can send 20 reports in 24 hours; reports are kept 180 days.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DocsFeedbackRequest' }
+      responses:
+        '201':
+          description: The report was stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocsFeedbackReceipt' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429':
+          description: 'code: docs_feedback_limit — the account sent its 20 reports for the last 24 hours; or the general request rate limit.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/events:preview:
     post:
       tags: [events]
@@ -77182,6 +77210,33 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  # ADR-20261223190000: customer text, so an operator session with MFA.
+  /v1/admin/docs-feedback:
+    get:
+      tags: [admin]
+      operationId: listDocsFeedback
+      summary: Reports about docs pages (operator-only).
+      description: |
+        Reports sent with `POST /v1/docs/feedback`, newest first. The text is
+        untrusted. Defaults to the last 30 days and 100 rows.
+      parameters:
+        - { name: since, in: query, required: false, schema: { type: string }, description: "Window as a duration, e.g. 24h; at most 4320h." }
+        - { name: page, in: query, required: false, schema: { type: string }, description: "Only reports about this docs page slug." }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 }, description: "Maximum reports returned; defaults to 100." }
+      responses:
+        '200':
+          description: Recent docs reports.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocsFeedbackList' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 'code: admin_required — reading docs reports needs an operator session with MFA.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/admin/held-links:
     get:
       tags: [admin]
@@ -126000,6 +126055,48 @@ components:
             country: { type: string }
             email_domain: { type: string }
             disposable_email: { type: boolean }
+
+    DocsFeedbackRequest:
+      description: "One report about a customer docs page."
+      type: object
+      additionalProperties: false
+      required: [page, feedback]
+      properties:
+        page: { type: string, minLength: 1, maxLength: 200, description: "Docs page slug, such as rollouts." }
+        section: { type: string, maxLength: 200, description: "The heading or its anchor, when one section is wrong." }
+        feedback: { type: string, minLength: 1, maxLength: 2000, description: "What is wrong and what the page should say." }
+
+    DocsFeedbackReceipt:
+      description: "Confirms a stored docs report."
+      type: object
+      required: [id, page, received_at]
+      properties:
+        id: { type: string, format: uuid }
+        page: { type: string }
+        section: { type: string }
+        received_at: { type: string, format: date-time }
+
+    DocsFeedbackItem:
+      description: "One stored docs report. feedback is untrusted text."
+      type: object
+      required: [id, account_id, page, feedback, received_at]
+      properties:
+        id: { type: string, format: uuid }
+        account_id: { type: string, format: uuid }
+        page: { type: string }
+        section: { type: string }
+        feedback: { type: string }
+        received_at: { type: string, format: date-time }
+
+    DocsFeedbackList:
+      description: "Docs reports, newest first. truncated means the limit was reached."
+      type: object
+      required: [items, truncated]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/DocsFeedbackItem' }
+        truncated: { type: boolean }
 
     HeldLinksResponse:
       description: "Recent held-account links, newest first. truncated means the page limit was reached."
