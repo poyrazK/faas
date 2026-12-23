@@ -7,7 +7,6 @@ import (
 	"os"
 
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
 type agentValidation struct {

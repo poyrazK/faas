@@ -43,7 +43,8 @@ func TestAgentsSection(t *testing.T) {
 		{"delivery twice", oneAgent("    deliver: [{ type: email }, { type: email }]\n"), api.PlanPro, "once"},
 		{"bucket without a name", oneAgent("    deliver: [{ type: bucket }]\n"), api.PlanPro, "bucket"},
 		{"unknown key", oneAgent("    schedule: daily\n"), api.PlanPro, `unknown key "schedule"`},
-		{"with functions", oneAgent("") + "functions:\n  - name: api\n    handler: a.mjs\n    runtime: node22\n", api.PlanPro, "function's manifest"},
+		{"with functions", oneAgent("") + "functions:\n  - name: api\n    handler: a.mjs\n    runtime: node22\n", api.PlanPro, "cannot be combined with agents"},
+		{"with a function", oneAgent("") + "function:\n  runtime: node22\n", api.PlanPro, "function's manifest"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, err := gregalemanifest.ParseBytes([]byte(tc.yaml))
