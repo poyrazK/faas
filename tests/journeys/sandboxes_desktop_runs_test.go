@@ -234,10 +234,17 @@ func (j *desktopRunsJourney) get(t *testing.T, id string) desktopRunView {
 	return desktopRunFrom(t, j.tg.run(t, time.Minute, "sandbox", "desktop", "runs", "get", j.id, id))
 }
 
+// sh runs a shell command in the session with a fresh token: a token lasts
+// 15 minutes, which the probe's build and the runs together can pass.
+func (j *desktopRunsJourney) sh(t *testing.T, script string) string {
+	t.Helper()
+	return j.mustRunIn(t, j.id, j.view(t, j.id).Token, script)
+}
+
 // typed is what the model's commands wrote.
 func (j *desktopRunsJourney) typed(t *testing.T) string {
 	t.Helper()
-	return j.mustRunIn(t, j.id, j.token, "cat "+desktopRunFile)
+	return j.sh(t, "cat "+desktopRunFile)
 }
 
 func (j *desktopRunsJourney) runAnswers(t *testing.T) {
@@ -375,7 +382,7 @@ func (j *desktopRunsJourney) helpAndHandBack(t *testing.T) {
 	person := j.takeOver(t)
 	person.typeLine(t, "echo person >> "+file)
 	eventually(t, "what the person typed", 30*time.Second, time.Second, func() (bool, string) {
-		got := j.mustRunIn(t, j.id, j.token, "cat "+file+" 2>/dev/null || true")
+		got := j.sh(t, "cat "+file+" 2>/dev/null || true")
 		return strings.TrimSpace(got) == "person", got
 	})
 	// Longer than agentd's 15 s help poll: a person still there has not
@@ -400,7 +407,7 @@ func (j *desktopRunsJourney) helpAndHandBack(t *testing.T) {
 	if done.Help != nil {
 		t.Errorf("the finished run still shows help %+v", done.Help)
 	}
-	if got := j.mustRunIn(t, j.id, j.token, "cat "+file); strings.TrimSpace(got) != "person\nafter" {
+	if got := j.sh(t, "cat "+file); strings.TrimSpace(got) != "person\nafter" {
 		t.Errorf("the person and then the model wrote %q", got)
 	}
 }
@@ -420,7 +427,7 @@ func (j *desktopRunsJourney) openAIRun(t *testing.T) {
 	if u := run.Usage; run.Steps != 3 || u.Calls != 4 || u.InputTokens != 4*8 || u.CacheRead != 4*4 || u.OutputTokens != 4*30 {
 		t.Errorf("%d steps and usage %+v, want 3 steps and 4 calls of 8 new, 4 cached and 30 output tokens", run.Steps, u)
 	}
-	if got := j.mustRunIn(t, j.id, j.token, "cat /tmp/e2e-desktop-openai"); strings.TrimSpace(got) != j.marker {
+	if got := j.sh(t, "cat /tmp/e2e-desktop-openai"); strings.TrimSpace(got) != j.marker {
 		t.Errorf("the typed command wrote %q, want %q", got, j.marker)
 	}
 }
@@ -449,7 +456,7 @@ func (j *desktopRunsJourney) realModel(t *testing.T) {
 		model = "claude-sonnet-5-5"
 	}
 	value := randomHex(t, 8)
-	j.mustRunIn(t, j.id, j.token, "echo "+value+" > /tmp/e2e-desktop-value")
+	j.sh(t, "echo "+value+" > /tmp/e2e-desktop-value")
 	res := j.tg.run(t, desktopRunWait, "sandbox", "desktop", "run", j.id, "--integration", integration, "--model", model,
 		"--max-steps", "12", "--goal", "In the open terminal window run: clear; cat /tmp/e2e-desktop-value . Then answer with the 8 characters it printed.")
 	run := desktopRunFrom(t, res)
