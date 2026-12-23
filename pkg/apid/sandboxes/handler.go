@@ -366,13 +366,15 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 // (ADR-20261208174206 §4): what linking a group needs, the secrets:write
 // scope (a dashboard session acts as admin). An organization's or an app's
 // key is refused: organization groups need org.manage_secret_groups, which
-// sessions do not check yet.
-func groupCredentialAccess(r *http.Request) *api.Problem {
-	_, key, _ := middleware.AccountFromContext(r)
+// sessions do not check yet. A key bound to the caller's own personal
+// organization is a personal key: POST /v1/keys binds every key it mints
+// to it, so refusing any key with an organization refused them all.
+func (h *Handler) groupCredentialAccess(r *http.Request) *api.Problem {
+	acct, key, _ := middleware.AccountFromContext(r)
 	if key == nil {
 		return nil
 	}
-	if key.AppID != "" || key.OrgID != "" {
+	if key.AppID != "" || key.OrgID != "" && !h.personalOrgKey(r.Context(), key.OrgID, acct.ID) {
 		return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Secret groups unavailable to this key",
 			"a session's secret group credentials need a personal API key; organization and app keys cannot use them yet")
 	}
@@ -381,6 +383,18 @@ func groupCredentialAccess(r *http.Request) *api.Problem {
 			"a session's secret group credentials need the secrets:write scope, as linking a group does")
 	}
 	return nil
+}
+
+// personalOrgKey reports whether orgID is accountID's personal organization.
+// Without a store that resolves organizations by ID it is false, which
+// refuses the key.
+func (h *Handler) personalOrgKey(ctx context.Context, orgID, accountID string) bool {
+	orgs, ok := h.Orgs.(middleware.OrgByIDResolver)
+	if !ok {
+		return false
+	}
+	org, err := orgs.OrgByID(ctx, orgID)
+	return err == nil && org.Personal && org.PersonalOwnerAccountID != nil && *org.PersonalOwnerAccountID == accountID
 }
 
 // sessionCreator names who creates a session for secretd's record of a
@@ -433,7 +447,7 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 	// another image: secretd records each group value it seals, which a
 	// request refused later should not leave behind.
 	if prob == nil {
-		caller := credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r), Registry: body.RegistryCredentials}
+		caller := credentialCaller{By: sessionCreator(r, acct), Groups: h.groupCredentialAccess(r), Registry: body.RegistryCredentials}
 		if body.RegistryCredentials != nil {
 			caller.RegistryKey, caller.RegistryAccess = registryCredentialAccess(r)
 		}

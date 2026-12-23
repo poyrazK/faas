@@ -212,7 +212,7 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 		return change, a, api.ErrValidation("this session's registry credentials are set when it is created; " +
 			"a network update cannot change its credentials")
 	case body.Credentials != nil && len(*body.Credentials) > 0:
-		caller := credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r)}
+		caller := credentialCaller{By: sessionCreator(r, acct), Groups: h.groupCredentialAccess(r)}
 		if prob := h.credentials(ctx, acct, *body.Credentials, caller, &a); prob != nil {
 			return change, a, prob
 		}

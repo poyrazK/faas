@@ -222,6 +222,10 @@ func TestGroupCredentialsNeedSecretsWrite(t *testing.T) {
 	f.h.SealGroupCredential = func(context.Context, state.Account, string, string, string, string) ([]byte, *api.Problem) {
 		return []byte("sealed-by-secretd"), nil
 	}
+	owner, other := account, "another-account"
+	f.h.Orgs = personalOrgs{"personal-mine": {ID: "personal-mine", Personal: true, PersonalOwnerAccountID: &owner},
+		"personal-theirs": {ID: "personal-theirs", Personal: true, PersonalOwnerAccountID: &other},
+		"org-1":           {ID: "org-1"}}
 	body := `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["github.com"],"secret":{"group":"ci","key":"K"}}]}`
 	inline := `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["github.com"],"value":"value-0001"}]}`
 	for name, tc := range map[string]struct {
@@ -229,12 +233,18 @@ func TestGroupCredentialsNeedSecretsWrite(t *testing.T) {
 		body string
 		want int
 	}{
-		"dashboard session":        {nil, body, http.StatusCreated},
-		"secrets:write key":        {&state.APIKey{ID: "k1", Scopes: []string{api.ScopeSecretsWrite}}, body, http.StatusCreated},
-		"admin key":                {&state.APIKey{ID: "k2", Scopes: []string{api.ScopeAdmin}}, body, http.StatusCreated},
-		"sandboxes key":            {&state.APIKey{ID: "k3", Scopes: []string{"sandboxes:write"}}, body, http.StatusForbidden},
-		"organization key":         {&state.APIKey{ID: "k4", OrgID: "org-1", Scopes: []string{api.ScopeAdmin}}, body, http.StatusForbidden},
-		"sandboxes key and inline": {&state.APIKey{ID: "k5", Scopes: []string{"sandboxes:write"}}, inline, http.StatusCreated},
+		"dashboard session": {nil, body, http.StatusCreated},
+		"secrets:write key": {&state.APIKey{ID: "k1", Scopes: []string{api.ScopeSecretsWrite}}, body, http.StatusCreated},
+		"admin key":         {&state.APIKey{ID: "k2", Scopes: []string{api.ScopeAdmin}}, body, http.StatusCreated},
+		"sandboxes key":     {&state.APIKey{ID: "k3", Scopes: []string{"sandboxes:write"}}, body, http.StatusForbidden},
+		"organization key":  {&state.APIKey{ID: "k4", OrgID: "org-1", Scopes: []string{api.ScopeAdmin}}, body, http.StatusForbidden},
+		// POST /v1/keys binds every key to the holder's personal organization.
+		"personal organization key":         {&state.APIKey{ID: "k6", OrgID: "personal-mine", Scopes: []string{api.ScopeSecretsWrite}}, body, http.StatusCreated},
+		"personal organization, no scope":   {&state.APIKey{ID: "k7", OrgID: "personal-mine", Scopes: []string{"sandboxes:write"}}, body, http.StatusForbidden},
+		"another person's organization key": {&state.APIKey{ID: "k8", OrgID: "personal-theirs", Scopes: []string{api.ScopeAdmin}}, body, http.StatusForbidden},
+		"unknown organization key":          {&state.APIKey{ID: "k9", OrgID: "org-gone", Scopes: []string{api.ScopeAdmin}}, body, http.StatusForbidden},
+		"app key":                           {&state.APIKey{ID: "k10", AppID: "app-1", OrgID: "personal-mine", Scopes: []string{api.ScopeAdmin}}, body, http.StatusForbidden},
+		"sandboxes key and inline":          {&state.APIKey{ID: "k5", Scopes: []string{"sandboxes:write"}}, inline, http.StatusCreated},
 	} {
 		r := httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(tc.body))
 		r = r.WithContext(middleware.WithPrincipal(r.Context(), pro(), tc.key, nil))
@@ -244,4 +254,28 @@ func TestGroupCredentialsNeedSecretsWrite(t *testing.T) {
 			t.Errorf("%s: create = %d, want %d (%s)", name, w.Code, tc.want, w.Body.String())
 		}
 	}
+}
+
+// personalOrgs resolves organizations by ID for the key checks; the other
+// lookups find nothing.
+type personalOrgs map[string]state.Org
+
+func (o personalOrgs) OrgByID(_ context.Context, id string) (state.Org, error) {
+	org, ok := o[id]
+	if !ok {
+		return state.Org{}, state.ErrNotFound
+	}
+	return org, nil
+}
+
+func (personalOrgs) OrgBySlug(context.Context, string) (state.Org, error) {
+	return state.Org{}, state.ErrNotFound
+}
+
+func (personalOrgs) OrgMemberByAccount(context.Context, string, string) (state.OrgMembership, error) {
+	return state.OrgMembership{}, state.ErrNotFound
+}
+
+func (personalOrgs) OrgAccessSnapshot(context.Context, string, string) (state.OrgAccessSnapshot, error) {
+	return state.OrgAccessSnapshot{}, state.ErrNotFound
 }
