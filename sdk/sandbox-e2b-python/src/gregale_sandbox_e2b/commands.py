@@ -11,16 +11,23 @@ from __future__ import annotations
 
 import base64
 import codecs
+import http.client
 import json
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
+from .api import ApiError
 from .connection import Connection
-from .errors import CommandExitException, CommandResult, NotFoundException, UnsupportedException
+from .errors import CommandExitException, CommandResult, NotFoundException, TimeoutException, UnsupportedException
 
 POLL_S = 0.2
+#: Failed polls in a row before a command's output is given up on, and the
+#: wait after the first; it doubles up to RETRY_MAX_S.
+POLL_ATTEMPTS = 6
+RETRY_S = 1.0
+RETRY_MAX_S = 8.0
 
 OutputHandler = Callable[[str], None]
 PtyHandler = Callable[[bytes], None]
@@ -63,6 +70,14 @@ def _result_of(res: Dict[str, Any], stdout: Optional[str] = None, stderr: Option
     )
 
 
+def _transient(err: Exception) -> bool:
+    """Whether a poll that failed this way may work when asked again."""
+    if isinstance(err, (TimeoutException, OSError, http.client.HTTPException, json.JSONDecodeError)):
+        return True
+    cause = err.__cause__
+    return isinstance(cause, ApiError) and cause.status >= 500
+
+
 class CommandHandle:
     """A background command, polled for its output.
 
@@ -91,7 +106,7 @@ class CommandHandle:
         # the cut bytes for its next chunk.
         self._stdout_text = codecs.getincrementaldecoder("utf-8")("replace")
         self._stderr_text = codecs.getincrementaldecoder("utf-8")("replace")
-        self._truncated = False
+        self._truncated = self._stdout_truncated = False
         self._error: Optional[str] = None
         self._offsets = (0, 0)
         self._exit_code: Optional[int] = None
@@ -120,16 +135,42 @@ class CommandHandle:
         more than the session keeps between two polls (the plan's output cap)."""
         return self._truncated
 
+    @property
+    def stdout_truncated(self) -> bool:
+        """Gregale only: truncated, for stdout alone."""
+        return self._stdout_truncated
+
+    def _poll(self) -> Optional[Dict[str, Any]]:
+        """The output past the offsets. A dropped poll is asked again from the
+        same place; None once disconnected."""
+        failures = 0
+        while True:
+            try:
+                return self._conn.json("GET", f"/exec/{self._handle}", query={"stdout_offset": self._offsets[0], "stderr_offset": self._offsets[1]})
+            except Exception as err:
+                failures += 1
+                if failures >= POLL_ATTEMPTS or not _transient(err):
+                    raise
+                if self._disconnected:
+                    return None
+                time.sleep(min(RETRY_S * 2 ** (failures - 1), RETRY_MAX_S))
+
     def __iter__(self) -> Iterator[Tuple[Optional[str], Optional[str], Optional[bytes]]]:
         """Yields (stdout, stderr, pty) chunks until the command ends.
 
         A terminal's output comes as pty bytes; other commands' as text.
         """
         while True:
-            out = self._conn.json("GET", f"/exec/{self._handle}", query={"stdout_offset": self._offsets[0], "stderr_offset": self._offsets[1]})
+            out = self._poll()
+            if out is None:
+                return
             raw = base64.b64decode(out["stdout"]) if out.get("stdout") else b""
             offsets = (int(out.get("stdout_offset", 0)), int(out.get("stderr_offset", 0)))
             progressed = offsets != self._offsets
+            # Offsets count every byte written, so a jump past the bytes that
+            # came with it is output the session no longer had.
+            if offsets[0] - self._offsets[0] > len(raw):
+                self._stdout_truncated = True
             self._offsets = offsets
             self._truncated = self._truncated or bool(out.get("skipped_output"))
             ended = not out.get("running") and not progressed

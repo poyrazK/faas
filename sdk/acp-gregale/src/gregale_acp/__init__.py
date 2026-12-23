@@ -69,8 +69,15 @@ class AsyncACPAgent:
         if self._started:
             raise RuntimeError("start() was already called; make a new AsyncACPAgent to start again")
         self._started = True
+        launch = asyncio.ensure_future(self._sandbox.commands.run(self._command, background=True, stdin=True, **self._run))
         try:
-            handle = await self._sandbox.commands.run(self._command, background=True, stdin=True, **self._run)
+            handle = await asyncio.shield(launch)
+        except asyncio.CancelledError:
+            # The process starts anyway, so stop it once it has a handle.
+            with contextlib.suppress(Exception):
+                await (await launch).kill()
+            self._started = False
+            raise
         except BaseException:
             self._started = False
             raise

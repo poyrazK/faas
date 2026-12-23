@@ -26,7 +26,10 @@ async function prompt(id: number | string, text: string): Promise<void> {
     process.stderr.write('no API key set\n');
     process.exit(3);
   } else if (text === 'hang') return;
-  else say(`echo ${text.length} ${text.slice(0, 40)}`);
+  else {
+    if (text === 'log') process.stderr.write('a log line\n');
+    say(`echo ${text.length} ${text.slice(0, 40)}`);
+  }
   send({ id, result: { stopReason: 'end_turn' } });
 }
 

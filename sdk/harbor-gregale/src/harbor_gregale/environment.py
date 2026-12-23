@@ -21,12 +21,8 @@ from typing import Any, Dict, List, Optional, override
 
 from gregale_sandbox_e2b import (
     AsyncSandbox,
-    AuthenticationException,
     CommandExitException,
-    InvalidArgumentException,
-    NotFoundException,
     RateLimitException,
-    SandboxException,
 )
 from pydantic import Field, model_validator
 
@@ -54,8 +50,6 @@ TIMED_OUT = 124
 TRANSFER_TIMEOUT_S = 300
 FILE_REQUEST_TIMEOUT_S = 300
 POLL_REQUEST_TIMEOUT_S = 60
-#: Failed polls in a row before a command's output is given up on.
-POLL_ATTEMPTS = 6
 
 # su takes a name, and Harbor may give a uid. It keeps the environment and
 # the working directory.
@@ -70,6 +64,7 @@ class GregaleOptions(EnvironmentOptions):
     vcpu: Optional[int] = Field(default=None, ge=1, description="vCPUs per session; the plan's default when unset.")
     lifetime_sec: Optional[int] = Field(default=None, ge=1, description="Longest a session may live; the plan's maximum when unset.")
     ready_timeout_sec: float = Field(default=900, gt=0, description="Longest wait for a session to start, its first image pull included.")
+    allow_subdomains: bool = Field(default=False, description="Run tasks whose network allowlist names hosts, opening each host with all its subdomains.")
     labels: Dict[str, str] = Field(default_factory=dict, description="Labels to put on every session.")
 
     @model_validator(mode="after")
@@ -110,11 +105,14 @@ class GregaleEnvironment(BaseEnvironment):
     @property
     @override
     def capabilities(self) -> EnvironmentCapabilities:
+        # Harbor wants an allowlist kept exactly or the task refused, and a
+        # Gregale rule for a name covers every name below it too.
+        named = self.options.allow_subdomains
         return EnvironmentCapabilities(
             disable_internet=True,
             network_allowlist=True,
-            network_allowlist_hostnames=True,
-            network_allowlist_wildcard_hostnames=True,
+            network_allowlist_hostnames=named,
+            network_allowlist_wildcard_hostnames=named,
         )
 
     @classmethod
@@ -173,7 +171,8 @@ class GregaleEnvironment(BaseEnvironment):
         # would reach everything.
         if mode == NetworkMode.NO_NETWORK or (mode == NetworkMode.ALLOWLIST and not hosts):
             return {"network": "none"}
-        return {"network": "web", "allow": hosts or None}
+        # Gregale writes "*.example.com" as example.com, which includes it.
+        return {"network": "web", "allow": sorted({host.removeprefix("*.") for host in hosts}) or None}
 
     @override
     async def stop(self, delete: bool) -> None:
@@ -232,10 +231,12 @@ class GregaleEnvironment(BaseEnvironment):
             handlers = {"on_stdout": lambda text: emit(text, "stdout"), "on_stderr": lambda text: emit(text, "stderr")}
         handle, limit_s = await self._launch(argv, cwd, env, timeout_sec)
         try:
-            result = await self._follow(handle, handlers)
-        except asyncio.CancelledError:
-            # Harbor cancels a command at its own deadline. Left alone, it
-            # would keep working while the verifier runs.
+            result = await handle.wait(**handlers)
+        except CommandExitException as exited:
+            result = exited
+        except BaseException:
+            # Harbor cancels a command at its own deadline, or its output is
+            # lost. Left alone, it would keep working while the verifier runs.
             with contextlib.suppress(Exception):
                 await asyncio.shield(handle.kill())
             raise
@@ -266,24 +267,6 @@ class GregaleEnvironment(BaseEnvironment):
                     raise
                 self._command_cap_s = cap
                 self.logger.warning("Your Gregale plan stops a command after %d seconds; longer agent runs need a higher plan", cap)
-
-    async def _follow(self, handle: Any, handlers: Dict[str, Any]) -> Any:
-        """Waits for a command. A dropped poll is retried where it left off."""
-        failures, seen = 0, -1
-        while True:
-            try:
-                return await handle.wait(**handlers)
-            except CommandExitException as result:
-                return result
-            except (NotFoundException, AuthenticationException, InvalidArgumentException, RateLimitException):
-                raise
-            except (SandboxException, OSError) as err:
-                got = len(handle.stdout) + len(handle.stderr)
-                failures, seen = (failures + 1 if got == seen else 1), got
-                if failures >= POLL_ATTEMPTS:
-                    raise
-                self.logger.debug("Lost a Gregale command's output stream, trying again: %s", err)
-                await asyncio.sleep(min(2 ** (failures - 1), 8))
 
     async def _must(self, command: str, what: str) -> ExecResult:
         res = await self._run(command, timeout_sec=TRANSFER_TIMEOUT_S)

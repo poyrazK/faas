@@ -154,7 +154,7 @@ An agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com
 harbor run -d terminal-bench@2.0 -a claude-code -m anthropic/claude-opus-5-6 --env harbor_gregale:GregaleEnvironment
 ```
 
-A task needs a prebuilt image, or a template built from its `Dockerfile`. In both packages the agent is one command, so the plan's command time cap applies (300 s on Hobby, 1,800 s on Pro, 3,600 s on Scale).
+A task needs a prebuilt image, or a template built from its `Dockerfile`. A task whose network allowlist names hosts also needs `--ek allow_subdomains=true`, because a Gregale rule for a host opens its subdomains too. In both packages the agent is one command, so the plan's command time cap applies (300 s on Hobby, 1,800 s on Pro, 3,600 s on Scale).
 
 ## Batch create
 

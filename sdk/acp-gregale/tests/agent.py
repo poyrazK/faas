@@ -46,6 +46,8 @@ while line := sys.stdin.readline():
             sys.stderr.write("no API key set\n")
             sys.exit(3)
         else:
+            if text == "log":
+                print("a log line", file=sys.stderr, flush=True)
             say(f"echo {len(text)} {text[:40]}")
         send(id=m["id"], result={"stopReason": "end_turn"})
 if os.environ.get("IGNORE_EOF"):

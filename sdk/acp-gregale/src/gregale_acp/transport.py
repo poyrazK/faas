@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import inspect
 import json
+import logging
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
 
@@ -23,6 +24,8 @@ STDERR_TAIL = 4096
 # One stdin write takes at most 1 MiB.
 WRITE_BYTES = 768 * 1024
 METHOD_NOT_FOUND = -32601
+
+logger = logging.getLogger("gregale_acp")
 
 
 class ACPException(Exception):
@@ -84,18 +87,28 @@ class ACPTransport:
     async def send(self, message: Dict[str, Any]) -> None:
         """Sends one message; messages never interleave, however long."""
         data = (json.dumps(_without_local_capabilities(message), separators=(",", ":"), ensure_ascii=False) + "\n").encode()
-        async with self._lock:
-            if self._failure:
-                raise ConnectionError(self._failure)
-            try:
-                for at in range(0, len(data), WRITE_BYTES):
-                    await self._handle.send_stdin(data[at : at + WRITE_BYTES])
-            except BaseException as err:
-                # A half-written message leaves the agent's input unusable.
-                await self._break(f"could not write to the agent: {err!r}")
-                if isinstance(err, Exception):
-                    raise ConnectionError(self._failure) from err
-                raise
+        await self._lock.acquire()
+        # In a task: a caller that stops waiting must not cut a message that
+        # has begun, so the task finishes it and then gives up the lock.
+        write = asyncio.create_task(self._write(data))
+        write.add_done_callback(self._written)
+        await asyncio.shield(write)
+
+    async def _write(self, data: bytes) -> None:
+        if self._failure:
+            raise ConnectionError(self._failure)
+        try:
+            for at in range(0, len(data), WRITE_BYTES):
+                await self._handle.send_stdin(data[at : at + WRITE_BYTES])
+        except Exception as err:
+            # A half-written message leaves the agent's input unusable.
+            await self._break(f"could not write to the agent: {err!r}")
+            raise ConnectionError(self._failure) from err
+
+    def _written(self, write: "asyncio.Task[None]") -> None:
+        self._lock.release()
+        if not write.cancelled():
+            write.exception()  # the caller may be gone; do not report it twice
 
     async def receive(self) -> Optional[Dict[str, Any]]:
         message = await self._messages.get()
@@ -123,12 +136,17 @@ class ACPTransport:
             if not self._failure and self._line_bytes:
                 await self._take("".join(self._line))  # a last message without its newline
             result.exit_code = self._handle.exit_code if self._handle.exit_code is not None else -1
-            if result.exit_code != 0:
+            # An agent that handles the signal at its timeout exits 0.
+            timed_out = self._handle.error is not None
+            if timed_out or result.exit_code != 0:
                 tail = self._stderr.strip()
-                hint = f" (killed; a command also ends at its timeout, here {self._timeout:g} s)" if result.exit_code == 137 else ""
-                result.error = f"the agent exited with code {result.exit_code}{hint}{': ' + tail if tail else ''}"
+                why = f"the agent was stopped at its timeout of {self._timeout:g} s" if timed_out else f"the agent exited with code {result.exit_code}"
+                result.error = f"{why}{': ' + tail if tail else ''}"
         except Exception as err:
             result.error = f"lost the agent: {err!r}"
+            # Nobody can talk to it any more.
+            with contextlib.suppress(Exception):
+                await self._handle.kill()
         result.error = self._failure or result.error
         self._failure = result.error or "the agent has exited"
         self._messages.put_nowait(None)
@@ -137,7 +155,7 @@ class ACPTransport:
     async def _read(self, data: str) -> None:
         if self._failure:
             return
-        if self._handle.truncated:
+        if self._handle.stdout_truncated:
             await self._break("the agent wrote more than the session keeps between two reads, so messages were lost")
             return
         *lines, rest = data.split("\n")
@@ -186,9 +204,12 @@ class ACPTransport:
     async def _log(self, text: str) -> None:
         if self._on_stderr is None:
             return
-        out = self._on_stderr(text)
-        if inspect.isawaitable(out):
-            await out
+        try:
+            out = self._on_stderr(text)
+            if inspect.isawaitable(out):
+                await out
+        except Exception:
+            logger.exception("on_stderr failed")  # a log handler's error must not end the agent
 
     async def _break(self, why: str) -> None:
         """The connection cannot continue: end it and the process."""

@@ -100,7 +100,7 @@ export class ACPTransport {
       onStdout: (data) => t.#read(data),
       onStderr: async (data) => {
         t.#stderr = (t.#stderr + data).slice(-STDERR_TAIL);
-        await opts.onStderr?.(data);
+        await t.#log(data);
       },
     });
     void t.#watch();
@@ -123,11 +123,13 @@ export class ACPTransport {
 
   async #watch(): Promise<void> {
     const result = await this.#handle.wait().then(
-      (r): ACPAgentResult => ({ exitCode: r.exitCode }),
-      (err: unknown): ACPAgentResult => {
-        if (!(err instanceof CommandExitError)) return { exitCode: -1, error: `lost the agent: ${err instanceof Error ? err.message : String(err)}` };
-        const tail = this.#stderr.trim();
-        return { exitCode: err.exitCode, error: `the agent exited with code ${err.exitCode}${this.#endedBySignal()}${tail ? `: ${tail}` : ''}` };
+      // An agent that handles the signal at its timeout exits 0.
+      (r): ACPAgentResult => (r.error ? { exitCode: r.exitCode, error: this.#why(r.exitCode) } : { exitCode: r.exitCode }),
+      async (err: unknown): Promise<ACPAgentResult> => {
+        if (err instanceof CommandExitError) return { exitCode: err.exitCode, error: this.#why(err.exitCode) };
+        // Nobody can talk to it any more.
+        await this.#handle.kill().catch(() => undefined);
+        return { exitCode: -1, error: `lost the agent: ${err instanceof Error ? err.message : String(err)}` };
       },
     );
     // A last message without its newline still counts.
@@ -138,14 +140,25 @@ export class ACPTransport {
     this.#settle(result);
   }
 
-  #endedBySignal(): string {
-    const signal = this.#handle.signal;
-    return signal ? ` (signal ${signal}; a command also ends at its timeoutMs, here ${this.#opts.timeoutMs} ms)` : '';
+  #why(exitCode: number): string {
+    const { error, signal } = this.#handle;
+    const tail = this.#stderr.trim();
+    const why = error ? `the agent was stopped at its timeoutMs of ${this.#opts.timeoutMs}` : `the agent exited with code ${exitCode}${signal ? ` (signal ${signal})` : ''}`;
+    return `${why}${tail ? `: ${tail}` : ''}`;
+  }
+
+  /** Hands text to the caller's log. An error there must not end the agent. */
+  async #log(text: string): Promise<void> {
+    try {
+      await this.#opts.onStderr?.(text);
+    } catch (err) {
+      console.error('onStderr failed:', err);
+    }
   }
 
   #read(data: string): void {
     if (this.#failure) return;
-    if (this.#handle.truncated) {
+    if (this.#handle.stdoutTruncated) {
       this.#break('the agent wrote more than the session keeps between two reads, so messages were lost');
       return;
     }
@@ -180,7 +193,7 @@ export class ACPTransport {
       // Not JSON: a wrapper or a login script printed to stdout.
     }
     if (message === null || typeof message !== 'object') {
-      void Promise.resolve(this.#opts.onStderr?.(`${line}\n`)).catch(() => undefined);
+      void this.#log(`${line}\n`);
       return;
     }
     if (isLocalMethod(message.method)) {

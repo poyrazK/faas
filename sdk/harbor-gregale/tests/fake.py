@@ -3,6 +3,7 @@ this machine. The session's /workspace, /logs and /app live under one
 temporary directory, so commands that name them are rewritten to it."""
 
 import base64
+import http.client
 import io
 import json
 import subprocess
@@ -71,7 +72,7 @@ class FakeGregale:
     def _poll(self, handle, query):
         if self.drop_polls:
             self.drop_polls -= 1
-            raise ConnectionResetError("the connection dropped")
+            raise http.client.IncompleteRead(b"") if self.drop_polls % 2 else ConnectionResetError("the connection dropped")
         proc = self.commands[handle]
         if proc.poll() is None and "wait" not in self.poll_extra:
             try:

@@ -17,8 +17,11 @@ export class FakeGregale {
   writes: number[] = [];
   /** The most bytes one read answers, to cut lines and characters. */
   readMax = Infinity;
-  /** Reads say output was dropped. */
-  skipped = false;
+  /** A stream whose reads each miss their first byte. */
+  lose?: 'stdout' | 'stderr';
+  /** This many polls fail with this status. */
+  failPolls = { count: 0, status: 502 };
+  timedOut = false;
   failInput = false;
   readonly commands = new Map<string, Command>();
 
@@ -58,15 +61,19 @@ export class FakeGregale {
       process.kill(-c.child.pid!, 'SIGKILL');
       return json(200, {});
     }
+    if (this.failPolls.count > 0) {
+      this.failPolls.count--;
+      return json(this.failPolls.status, { code: 'x', detail: 'poll failed' });
+    }
     const from = { out: Number(query.get('stdout_offset')), err: Number(query.get('stderr_offset')) };
     const stdout = c.stdout.subarray(from.out, from.out + this.readMax);
     const stderr = c.stderr.subarray(from.err, from.err + this.readMax);
     const ended = c.exit !== undefined;
     return json(200, {
       handle, argv: [], running: !ended, exit_code: c.exit, signal: c.signal,
-      stdout: stdout.toString('base64'), stderr: stderr.toString('base64'),
+      stdout: stdout.subarray(this.lose === 'stdout' ? 1 : 0).toString('base64'), stderr: stderr.subarray(this.lose === 'stderr' ? 1 : 0).toString('base64'),
       stdout_offset: from.out + stdout.length, stderr_offset: from.err + stderr.length,
-      ...(this.skipped ? { skipped_output: true } : {}),
+      ...(this.lose ? { skipped_output: true } : {}), timed_out: this.timedOut,
     });
   }
 

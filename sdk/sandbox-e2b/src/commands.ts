@@ -5,9 +5,9 @@
 // polled like any background command's, and its input, end of input and
 // resizes go to POST …/exec/{handle}/input.
 
-import { type RequestArgs } from './api.js';
+import { ApiError, type RequestArgs } from './api.js';
 import { sleep, type Connection } from './connection.js';
-import { CommandExitError, NotFoundError, UnsupportedError, type CommandResult } from './errors.js';
+import { CommandExitError, NotFoundError, SandboxError, TimeoutError, UnsupportedError, type CommandResult } from './errors.js';
 
 /** User a command runs as: "root", or the session's unprivileged user. */
 export type Username = string;
@@ -59,6 +59,15 @@ const base64 = (data: string | Uint8Array) => Buffer.from(data).toString('base64
 type ExecOutput = GuestCommand & { stdout: string | null; stderr: string | null; stdout_offset: number; stderr_offset: number; skipped_output?: boolean };
 
 const POLL_MS = 200;
+// Failed polls in a row before a command's output is given up on, and the
+// waits between them.
+const RETRY_MS = [1_000, 2_000, 4_000, 8_000, 8_000];
+
+/** Whether a poll that failed this way may work when asked again. */
+function transient(err: unknown): boolean {
+  if (!(err instanceof SandboxError)) return true; // the network, or an answer cut short
+  return err instanceof TimeoutError || (err.cause instanceof ApiError && err.cause.status >= 500);
+}
 
 // A poll can end in the middle of a character, so each stream keeps the cut
 // bytes for its next chunk.
@@ -88,6 +97,7 @@ export class CommandHandle {
   readonly #stdoutText = utf8();
   readonly #stderrText = utf8();
   #truncated = false;
+  #stdoutTruncated = false;
   #stdoutOffset = 0;
   #stderrOffset = 0;
   #exitCode?: number;
@@ -147,6 +157,11 @@ export class CommandHandle {
     return this.#truncated;
   }
 
+  /** Gregale only: truncated, for stdout alone. */
+  get stdoutTruncated(): boolean {
+    return this.#stdoutTruncated;
+  }
+
   /** Waits for the command to end. A non-zero exit throws CommandExitError. */
   async wait(): Promise<CommandResult> {
     this.#wait ??= this.#follow();
@@ -175,13 +190,28 @@ export class CommandHandle {
     await sendInput(this.#conn, this.#handle, { data: base64(data) }, opts);
   }
 
+  /** The output past the offsets. A dropped poll is asked again from the same place. */
+  async #poll(): Promise<ExecOutput> {
+    for (let failures = 0; ; failures++) {
+      try {
+        return await this.#conn.json<ExecOutput>('GET', `/exec/${this.#handle}`, {
+          query: { stdout_offset: this.#stdoutOffset, stderr_offset: this.#stderrOffset },
+        });
+      } catch (err) {
+        if (failures >= RETRY_MS.length || this.#disconnected || !transient(err)) throw err;
+        await sleep(RETRY_MS[failures]!);
+      }
+    }
+  }
+
   async #follow(): Promise<CommandResult> {
     for (;;) {
-      const out = await this.#conn.json<ExecOutput>('GET', `/exec/${this.#handle}`, {
-        query: { stdout_offset: this.#stdoutOffset, stderr_offset: this.#stderrOffset },
-      });
+      const out = await this.#poll();
       const raw = out.stdout ? Buffer.from(out.stdout, 'base64') : undefined;
       if (out.skipped_output) this.#truncated = true;
+      // Offsets count every byte written, so a jump past the bytes that came
+      // with it is output the session no longer had.
+      if (out.stdout_offset - this.#stdoutOffset > (raw?.length ?? 0)) this.#stdoutTruncated = true;
       if (raw && this.#onData) await this.#onData(new Uint8Array(raw));
       const progressed = out.stdout_offset !== this.#stdoutOffset || out.stderr_offset !== this.#stderrOffset;
       const ended = !out.running && !progressed;

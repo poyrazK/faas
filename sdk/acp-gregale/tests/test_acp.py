@@ -15,11 +15,12 @@ import sys
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import acp
 from acp.schema import AllowedOutcome, ClientCapabilities, FileSystemCapabilities, RequestPermissionResponse, TextContentBlock
 from gregale_acp import AsyncACPAgent
-from gregale_sandbox_e2b import AsyncSandbox, InvalidArgumentException, Sandbox
+from gregale_sandbox_e2b import AsyncSandbox, InvalidArgumentException, Sandbox, commands
 from gregale_sandbox_e2b.commands import Commands
 from gregale_sandbox_e2b.errors import NotFoundException, SandboxException
 
@@ -33,20 +34,29 @@ class FakeConnection:
         self.envs = {}
         self.execs, self.writes, self.commands = [], [], {}
         self.read_max = None
-        self.skipped = self.fail_input = False
+        self.fail_input = self.timed_out = False
+        self.lose = None  # a stream whose reads each miss their first byte
+        self.fail_polls = 0
+        self.gate = None  # what a start and a write wait for
 
     def json(self, method, sub, query=None, json_body=None, timeout=None):
         if method == "POST":
+            self._wait()
             return {"handle": self._spawn(json_body)}
+        if self.fail_polls:
+            self.fail_polls -= 1
+            raise ConnectionResetError("the connection dropped")
         c = self.commands.get(sub.split("/")[2])
         if c is None:
             raise NotFoundException(sub)
         ended = c["done"].is_set()
-        out = {"running": not ended, "exit_code": c["exit"], **({"skipped_output": True} if self.skipped else {})}
+        out = {"running": not ended, "exit_code": c["exit"], "timed_out": self.timed_out}
         for name in ("stdout", "stderr"):
             at = query[f"{name}_offset"]
             data = bytes(c[name][at:])[: self.read_max]
             out[name], out[f"{name}_offset"] = base64.b64encode(data).decode(), at + len(data)
+            if data and name == self.lose:
+                out[name], out["skipped_output"] = base64.b64encode(data[1:]).decode(), True
         return out
 
     def call(self, method, sub, json_body=None, timeout=None, **_):
@@ -58,11 +68,16 @@ class FakeConnection:
         elif json_body.get("eof"):
             c["proc"].stdin.close()
         else:
+            self._wait()
             data = base64.b64decode(json_body["data"])
             self.writes.append(len(data))
             c["proc"].stdin.write(data)
             c["proc"].stdin.flush()
         return io.BytesIO()
+
+    def _wait(self):
+        if self.gate:
+            self.gate.wait(5)
 
     def _spawn(self, body):
         self.execs.append(body)
@@ -171,17 +186,70 @@ class ACPAgentTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_broken_connection_ends_the_agent(self):
         for name, opts, attr, want in (
-            ("lost output", {}, "skipped", "messages were lost"),
+            ("lost output", {}, "lose", "messages were lost"),
             ("oversized", {"max_message_bytes": 150}, None, "over max_message_bytes (150)"),
             ("stalled input", {}, "fail_input", "could not write to the agent"),
         ):
             with self.subTest(name):
                 conn, agent, _, prompt = await self.connect(**opts)
                 if attr:
-                    setattr(conn, attr, True)
+                    setattr(conn, attr, "stdout" if attr == "lose" else True)
                 with self.assertRaises(ConnectionError):
                     await prompt("x" * 40)
                 self.assertIn(want, (await agent.wait()).error)
+
+    async def test_dropped_polls_lost_logs_and_a_failing_log_handler_do_not_end_the_agent(self):
+        def log(_):
+            raise ValueError("closed file")
+
+        conn, agent, client, prompt = await self.connect(on_stderr=log)
+        conn.fail_polls, conn.lose = 3, "stderr"
+        with mock.patch.object(commands, "RETRY_S", 0.01), self.assertLogs("gregale_acp"):
+            await prompt("log")
+            await prompt("hi")
+        self.assertEqual(client.said, ["echo 3 log", "echo 2 hi"])
+        self.assertEqual((await agent.stop()).error, None)
+
+    async def test_an_agent_whose_output_is_lost_for_good_is_killed(self):
+        conn, agent, _, prompt = await self.connect()
+        with mock.patch.object(commands, "RETRY_S", 0.001):
+            conn.fail_polls = 100
+            with self.assertRaises(ConnectionError):
+                await prompt("hi")
+            self.assertIn("lost the agent", (await agent.wait()).error)
+        self.assertTrue(await asyncio.to_thread(conn.commands["c1"]["done"].wait, 5))
+
+    async def test_an_agent_stopped_at_its_timeout_says_so_even_with_exit_code_0(self):
+        conn, agent, _, _ = await self.connect(timeout=12)
+        conn.timed_out = True
+        result = await agent.stop()
+        self.assertEqual((result.exit_code, result.error), (0, "the agent was stopped at its timeout of 12 s"))
+
+    async def test_a_start_cancelled_on_its_way_leaves_no_agent(self):
+        conn, sbx = fake_sandbox()
+        conn.gate = threading.Event()
+        start = asyncio.create_task(AsyncACPAgent(sbx, AGENT, Client()).start())
+        await asyncio.wait({start}, timeout=0.1)
+        start.cancel()
+        await asyncio.wait({start}, timeout=0.05)
+        conn.gate.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await start
+        self.assertTrue(await asyncio.to_thread(conn.commands["c1"]["done"].wait, 5))
+
+    async def test_a_call_cancelled_while_it_is_sent_leaves_the_agent_usable(self):
+        conn, agent, client, prompt = await self.connect()
+        conn.gate = threading.Event()
+        first = asyncio.create_task(prompt("one"))
+        await asyncio.wait({first}, timeout=0.1)
+        first.cancel()
+        await asyncio.wait({first}, timeout=0.05)
+        conn.gate.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await first
+        await prompt("two")
+        self.assertEqual(client.said, ["echo 3 one", "echo 3 two"])
+        await agent.stop()
 
     async def test_stop_kills_an_agent_that_ignores_eof(self):
         _, agent, _, _ = await self.connect(envs={"IGNORE_EOF": "1"})

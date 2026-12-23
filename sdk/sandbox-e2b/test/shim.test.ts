@@ -620,10 +620,39 @@ test('background output keeps characters that two polls cut, and says when some 
   assert.equal(cmd.truncated, true);
 });
 
+test('dropped polls are asked again, a refusal is not, and lost stdout is told apart from lost stderr', async () => {
+  const { opts } = setup();
+  let steps: (Error | number | object)[] = [];
+  let asked = 0;
+  const flaky = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    if ((init.method ?? 'GET') !== 'GET' || !/\/exec\/c\d+$/.test(new URL(String(input)).pathname)) return opts.fetch(input, init);
+    asked++;
+    const step = steps.shift() ?? {};
+    if (step instanceof Error) throw step;
+    if (typeof step === 'number') return new Response(JSON.stringify({ code: 'x', detail: 'no' }), { status: step });
+    return new Response(JSON.stringify({ handle: 'c1', running: steps.length > 0, exit_code: 0, stdout_offset: 3, stderr_offset: 0, ...step }), { status: 200 });
+  };
+  const sbx = await Sandbox.create({ ...opts, fetch: flaky });
+  const run = () => sbx.commands.run('worker', { background: true });
+  steps = [new TypeError('fetch failed'), { stdout: Buffer.from('abc').toString('base64') }, 502, {}];
+  assert.equal((await (await run()).wait()).stdout, 'abc');
+  asked = 0;
+  steps = [409];
+  await assert.rejects((await run()).wait(), /no/);
+  assert.equal(asked, 1);
+  for (const [stream, want] of [['stdout', true], ['stderr', false]] as const) {
+    const lost = { stdout_offset: 0, skipped_output: true, [stream]: 'dGFpbA==', [`${stream}_offset`]: 10 };
+    steps = [lost, { ...lost, stdout: null, stderr: null }];
+    const cmd = await run();
+    await cmd.wait();
+    assert.deepEqual([cmd.truncated, cmd.stdoutTruncated], [true, want]);
+  }
+});
+
 test('an image, domain rules and an argument list pass through', async () => {
   const { fake, opts } = setup();
-  const sbx = await Sandbox.create({ ...opts, image: 'ghcr.io/acme/task:1', allow: ['pypi.org'], deny: ['*.evil.test'] });
-  assert.deepEqual(fake.created, { image: 'ghcr.io/acme/task:1', network: { mode: 'web', allow: ['pypi.org'], deny: ['*.evil.test'] } });
+  const sbx = await Sandbox.create({ ...opts, image: 'ghcr.io/acme/task:1', allow: ['pypi.org'], deny: ['evil.test'] });
+  assert.deepEqual(fake.created, { image: 'ghcr.io/acme/task:1', network: { mode: 'web', allow: ['pypi.org'], deny: ['evil.test'] } });
   await sbx.commands.run(['printenv', 'PATH']);
   assert.deepEqual(fake.execs.at(-1)!.cmd, ['printenv', 'PATH']);
   await assert.rejects(Sandbox.create('mine', { ...opts, image: 'x' }), InvalidArgumentError);

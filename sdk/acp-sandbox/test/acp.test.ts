@@ -3,6 +3,7 @@
 // client's machine, and a clear failure when the agent dies or output is lost.
 
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { client, methods, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
@@ -88,7 +89,7 @@ test('an agent that dies fails the prompt with its code and stderr', async () =>
 
 test('lost output, an oversized message and a stalled input each end the agent', async () => {
   for (const [name, opts, breakIt, want] of [
-    ['lost output', {}, (f: FakeGregale) => (f.skipped = true), /messages were lost/],
+    ['lost output', {}, (f: FakeGregale) => (f.lose = 'stdout'), /messages were lost/],
     ['oversized', { maxMessageBytes: 150 }, () => undefined, /over maxMessageBytes \(150\)/],
     ['stalled input', {}, (f: FakeGregale) => (f.failInput = true), /could not write to the agent/],
   ] as const) {
@@ -98,6 +99,31 @@ test('lost output, an oversized message and a stalled input each end the agent',
     await assert.rejects(prompt('x'.repeat(40)), Error, name);
     assert.match((await agent.wait()).error ?? '', want, name);
   }
+});
+
+test('a dropped poll, lost logs and a failing onStderr do not end the agent; output lost for good kills it', async (t) => {
+  const reported = t.mock.method(console, 'error', () => undefined);
+  const fake = new FakeGregale();
+  const { agent, said, prompt } = await connect(fake, { onStderr: () => { throw new Error('closed file'); } });
+  fake.failPolls.count = 1;
+  fake.lose = 'stderr';
+  await prompt('log');
+  await prompt('hi');
+  assert.deepEqual(said, ['echo 3 log', 'echo 2 hi']);
+  assert.equal(reported.mock.callCount(), 1);
+  fake.failPolls = { count: 1, status: 409 };
+  await assert.rejects(prompt('hang'));
+  assert.match((await agent.wait()).error!, /lost the agent: .*poll failed/);
+  const { child } = fake.commands.get('c1')!;
+  if (child.exitCode === null && child.signalCode === null) await once(child, 'exit');
+  assert.equal(child.signalCode, 'SIGKILL');
+});
+
+test('an agent stopped at its timeout says so even with exit code 0', async () => {
+  const fake = new FakeGregale();
+  const { agent } = await connect(fake, { timeoutMs: 12_000 });
+  fake.timedOut = true;
+  assert.deepEqual(await agent.stop(), { exitCode: 0, error: 'the agent was stopped at its timeoutMs of 12000' });
 });
 
 test('stop kills an agent that ignores the end of its input; closing the connection stops it too', async () => {

@@ -5,6 +5,7 @@
 
 import asyncio
 import contextlib
+import http.client
 import logging
 import tempfile
 import unittest
@@ -38,7 +39,7 @@ class Case(unittest.IsolatedAsyncioTestCase):
         for patch in (
             mock.patch.object(AsyncSandbox, "create", lambda **o: real(**o, api_key="key-1", api_base="https://api.gregale.test", transport=self.fake)),
             mock.patch.object(shim_commands, "POLL_S", 0.01),
-            mock.patch.object(module.asyncio, "sleep", mock.AsyncMock()),
+            mock.patch.object(shim_commands, "RETRY_S", 0),
             mock.patch.dict("os.environ", {"GREGALE_API_KEY": "key-1"}),
         ):
             patch.start()
@@ -80,13 +81,19 @@ class Case(unittest.IsolatedAsyncioTestCase):
     async def test_network_policies(self):
         for policy, want in (
             (NetworkPolicy(network_mode=NetworkMode.NO_NETWORK), {"mode": "none"}),
-            (NetworkPolicy(network_mode=NetworkMode.ALLOWLIST, allowed_hosts=["pypi.org", "*.example.com"]), {"mode": "web", "allow": ["pypi.org", "*.example.com"]}),
+            (NetworkPolicy(network_mode=NetworkMode.ALLOWLIST, allowed_hosts=["pypi.org", "*.example.com", "example.com"]), {"mode": "web", "allow": ["example.com", "pypi.org"]}),
             (NetworkPolicy(network_mode=NetworkMode.ALLOWLIST), {"mode": "none"}),
         ):
-            async with self.started(policy=policy):
+            async with self.started(policy=policy, allow_subdomains=True):
                 self.assertEqual(self.fake.created[-1]["network"], want)
+        # A rule covers a name's subdomains too, so by default a task that names hosts is refused.
+        for host in ("pypi.org", "*.example.com"):
+            with self.assertRaisesRegex(ValueError, "hostname"):
+                self.env(policy=NetworkPolicy(network_mode=NetworkMode.ALLOWLIST, allowed_hosts=[host]))
+        async with self.started(policy=NetworkPolicy(network_mode=NetworkMode.ALLOWLIST)):
+            self.assertEqual(self.fake.created[-1]["network"], {"mode": "none"})
         with self.assertRaisesRegex(ValueError, "IPv4 addresses"):
-            self.env(policy=NetworkPolicy(network_mode=NetworkMode.ALLOWLIST, allowed_hosts=["10.0.0.1"]))
+            self.env(allow_subdomains=True, policy=NetworkPolicy(network_mode=NetworkMode.ALLOWLIST, allowed_hosts=["10.0.0.1"]))
 
     async def test_exec_answers_output_and_exit_code(self):
         async with self.started({"env": {"TASK": "one"}}) as env:
@@ -158,9 +165,10 @@ class Case(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await env.exec("echo still here")).stdout, "still here\n")
             self.assertEqual(sum(e["cmd"][-1] == "echo still here" for e in self.fake.execs), 1)
             self.fake.drop_polls = 100
-            with self.assertRaises(ConnectionResetError):
-                await env.exec("true")
+            with self.assertRaises((ConnectionResetError, http.client.IncompleteRead)):
+                await env.exec("exec sleep 60")
             self.fake.drop_polls = 0
+            self.assertEqual(self.fake.killed, [f"c{len(self.fake.commands) - 1}"])  # not left running for the verifier
 
     async def test_output_is_streamed_to_harbor(self):
         seen = []

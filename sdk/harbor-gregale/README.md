@@ -29,6 +29,7 @@ Pass these with `--ek name=value`.
 | `vcpu` | the plan's | vCPUs per session, where your account may choose them |
 | `lifetime_sec` | the plan's maximum | Longest a session may live |
 | `ready_timeout_sec` | `900` | Longest wait for a session to start, its first image pull included |
+| `allow_subdomains` | `false` | Run tasks whose allowlist names hosts; see [How it maps](#how-it-maps) |
 | `labels` | — | Labels for every session, as JSON |
 
 Each session also gets the label `harbor-session` with Harbor's session ID, so `gregale sandbox session list` shows which trial it runs.
@@ -39,11 +40,13 @@ Each session also gets the label `harbor-session` with Harbor's session ID, so `
 |---|---|
 | Network `public` | `web`: public hosts on TCP 80 and 443 only |
 | `no-network`, or an allowlist with no hosts | `none` |
-| `allowlist` | `web` with `allow` rules for host names and `*.example.com`. IP addresses and ranges are refused |
+| `allowlist` with host names | Refused unless you pass `--ek allow_subdomains=true`; then `web` with an `allow` rule per host. IP addresses and ranges are always refused |
 | `memory_mb` | `ram_mb`, rounded up to a multiple of 512. Asking for more than the plan allows is an error |
 | `cpus`, `storage_mb` | Not applied: vCPUs and disk come with the plan. Use `vcpu` for the first |
 | A command's `user` | Root by default; another user or UID through `su` |
 | A command's timeout | Exit code 124, with the output so far |
+
+**Allowlists.** Harbor expects an allowlist to be kept exactly. A Gregale rule for `example.com` also opens every name below it, so by default a task that names hosts is refused. With `allow_subdomains=true` it runs, and both `example.com` and `*.example.com` open the name and all its subdomains. Do not use it for a host whose subdomains anyone can register, such as `github.io` or `amazonaws.com`, if the eval depends on isolation.
 
 The network policy holds for the whole session, so a task whose phases need different network modes is refused.
 
