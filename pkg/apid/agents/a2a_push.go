@@ -27,7 +27,7 @@ type a2aPushStore interface {
 	A2APushConfigs(ctx context.Context, consumer, taskID string, now time.Time) ([]agentstore.A2APushConfig, error)
 	DeleteA2APush(ctx context.Context, consumer, taskID, id string, now time.Time) error
 	ClaimA2APushes(ctx context.Context, now time.Time, batch int32) ([]agentstore.A2APush, error)
-	FinishA2APush(ctx context.Context, taskID, id, delivered string, attempts, status int, next time.Time) error
+	FinishA2APush(ctx context.Context, claimed agentstore.A2APush, delivered string, attempts, status int, next time.Time) error
 }
 
 var _ a2aPushStore = (*agentstore.Store)(nil)
@@ -225,20 +225,20 @@ func (h *Handler) claimA2APushes(ctx context.Context, limit int32) ([]a2aOutside
 	}
 	due, err := ps.ClaimA2APushes(ctx, h.now(), limit)
 	if err != nil {
-		return nil, fmt.Errorf("claim a2a pushes: %w", err)
+		err = fmt.Errorf("claim a2a pushes: %w", err)
 	}
 	jobs := make([]a2aOutsideJob, 0, len(due))
 	for _, p := range due {
 		jobs = append(jobs, func(ctx context.Context) error { return h.deliverA2APush(ctx, ps, tasks, p) })
 	}
-	return jobs, nil
+	return jobs, err
 }
 
 func (h *Handler) deliverA2APush(ctx context.Context, ps a2aPushStore, tasks a2aStore, p agentstore.A2APush) error {
 	now := h.now()
 	t, err := tasks.A2ATask(ctx, p.Consumer, p.TaskID, now)
 	if errors.Is(err, agentstore.ErrNotFound) {
-		return ps.FinishA2APush(ctx, p.TaskID, p.ID, p.DeliveredKey, 0, 0, time.Time{})
+		return ps.FinishA2APush(ctx, p, p.DeliveredKey, 0, 0, time.Time{})
 	}
 	if err != nil {
 		return err
@@ -249,18 +249,18 @@ func (h *Handler) deliverA2APush(ctx context.Context, ps a2aPushStore, tasks a2a
 	}
 	key := a2aPushKey(t)
 	if key == p.DeliveredKey {
-		return ps.FinishA2APush(ctx, p.TaskID, p.ID, key, 0, 0, idle)
+		return ps.FinishA2APush(ctx, p, key, 0, 0, idle)
 	}
 	status, err := h.postA2APush(ctx, p, t)
 	if err == nil {
-		return ps.FinishA2APush(ctx, p.TaskID, p.ID, key, 0, status, idle)
+		return ps.FinishA2APush(ctx, p, key, 0, status, idle)
 	}
 	attempts := p.Attempts + 1
 	if attempts >= api.AgentA2APushAttempts {
 		// Give up on this change; the next one is delivered afresh.
-		return ps.FinishA2APush(ctx, p.TaskID, p.ID, key, 0, status, idle)
+		return ps.FinishA2APush(ctx, p, key, 0, status, idle)
 	}
-	return ps.FinishA2APush(ctx, p.TaskID, p.ID, p.DeliveredKey, attempts, status, now.Add(time.Duration(1<<attempts)*time.Second))
+	return ps.FinishA2APush(ctx, p, p.DeliveredKey, attempts, status, now.Add(time.Duration(1<<attempts)*time.Second))
 }
 
 func (h *Handler) a2aPushClient() *http.Client {

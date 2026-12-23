@@ -100,7 +100,7 @@ func (s *server) stageSourceDeploymentManifest(r *http.Request, acct state.Accou
 		staged.reconcilePostgresChanges, staged.postgresChanges = capture.reconcilePostgresChanges, capture.postgresChanges
 	}
 	if problem == nil {
-		staged.agentCard, problem = productionAgentCard(m, rollout.Scope)
+		staged.agentCard, problem = manifestAgentCard(m)
 	}
 	if problem == nil {
 		staged.buildAccess = s.sourceBuildAccess(acct, app, m, rollout)

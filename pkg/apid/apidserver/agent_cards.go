@@ -22,10 +22,11 @@ func (s *server) agentCards() agentCardStore {
 	return cards
 }
 
-// productionAgentCard is the manifest's checked agent.card for a production
-// deploy, or nil: only production releases are served by the directory.
-func productionAgentCard(m *gregalemanifest.Manifest, scope string) ([]byte, *api.Problem) {
-	if m == nil || !state.IsProductionScope(scope) {
+// manifestAgentCard is the manifest's checked agent.card, or nil. Every
+// scope stores it: the directory serves only production releases, and a
+// promotion into production copies the card of the release it promotes.
+func manifestAgentCard(m *gregalemanifest.Manifest) ([]byte, *api.Problem) {
+	if m == nil {
 		return nil, nil
 	}
 	card, err := m.AgentCard()
@@ -67,4 +68,18 @@ func (s *server) prepareSourceBuild(acct state.Account, app state.App, staged so
 		}
 		return nil
 	}
+}
+
+// copyDeploymentAgentCard gives a deployment made from another one's
+// artifact, without a build, that deployment's agent card
+// (ADR-20261218143724 §2.1). Stores without cards have nothing to copy.
+func copyDeploymentAgentCard(ctx context.Context, store any, from, to string) error {
+	cards, ok := store.(state.DeploymentAgentCardStore)
+	if !ok {
+		return nil
+	}
+	if err := cards.CopyDeploymentAgentCard(ctx, from, to); err != nil {
+		return fmt.Errorf("copy agent card: %w", err)
+	}
+	return nil
 }

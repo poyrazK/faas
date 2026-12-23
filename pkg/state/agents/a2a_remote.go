@@ -417,7 +417,8 @@ func (s *Store) RetryA2AOutboundPoll(ctx context.Context, claimed Handoff, retry
 		RetryAt: eventTime(retryAt)})
 }
 
-// ClaimA2AOutboundPolls leases open outbound tasks due for a check.
+// ClaimA2AOutboundPolls leases open outbound tasks due for a check. A row
+// that cannot be read is in the error; the others are returned with it.
 func (s *Store) ClaimA2AOutboundPolls(ctx context.Context, now, leaseUntil time.Time, limit int32) ([]Handoff, error) {
 	rows, err := s.q.ClaimAgentA2AOutboundPolls(ctx, s.pool, sqlc.ClaimAgentA2AOutboundPollsParams{AsOf: eventTime(now),
 		LeaseUntil: eventTime(leaseUntil), MaxRows: limit})
@@ -425,15 +426,17 @@ func (s *Store) ClaimA2AOutboundPolls(ctx context.Context, now, leaseUntil time.
 		return nil, err
 	}
 	out := make([]Handoff, 0, len(rows))
+	var failures []error
 	for _, r := range rows {
 		h, err := s.openHandoff(ctx, r, handoffRow(r))
 		if err != nil {
-			return nil, err
+			failures = append(failures, fmt.Errorf("handoff %s: %w", r.ID, err))
+			continue
 		}
 		h.lease = r.A2aPollAt
 		out = append(out, h)
 	}
-	return out, nil
+	return out, errors.Join(failures...)
 }
 
 // AskA2AOutbound records the outside agent's question to the sending

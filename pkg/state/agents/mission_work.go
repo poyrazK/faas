@@ -63,7 +63,7 @@ func (s *Store) ReserveMissionWork(ctx context.Context, w MissionWork, now time.
 		if err := s.q.LockAgentHandoffs(ctx, tx, o.AccountID); err != nil {
 			return err
 		}
-		member, err := s.q.AgentMissionThread(ctx, tx, sqlc.AgentMissionThreadParams{EndpointID: eventID(o.EndpointID), ThreadID: o.ThreadID})
+		member, err := s.activeMember(ctx, tx, eventID(o.EndpointID), o.ThreadID, now)
 		// Slice 3b: an outside member's jobs, runs and sandboxes are its
 		// own account's work, billed and cancelled there; only its handoffs
 		// count toward the mission.
@@ -121,12 +121,14 @@ func (s *Store) admitMissionWork(ctx context.Context, tx pgx.Tx, member sqlc.Age
 	if missionRow(m, now).State != MissionOpen {
 		return ErrMissionClosed
 	}
-	refuse := func(code, limit string, max, observed int) error {
+	refuse := func(code, limit string, max, observed int) *MissionRefusal {
 		return &MissionRefusal{Code: code, Limit: limit, Max: max, Observed: observed,
 			mission: m.ID, app: app, thread: member.ThreadID, depth: member.Depth, peer: w.Kind}
 	}
 	if m.BudgetReachedAt.Valid {
-		return refuse(MissionBudgetReached, "budget_cents", int(m.BudgetCents), int(m.SpentMillicents/api.MillicentsPerCent))
+		r := refuse(MissionBudgetReached, "budget_cents", int(m.BudgetCents), int(m.SpentMillicents/api.MillicentsPerCent))
+		r.full = true
+		return r
 	}
 	// A worker that claims the job joins one level down.
 	if depth := int(member.Depth) + 1; w.Kind == MissionWorkJob && depth > int(m.MaxDepth) {
@@ -174,7 +176,7 @@ func (s *Store) workEvent(ctx context.Context, tx sqlc.DBTX, r sqlc.AgentMission
 
 // JoinMissionByJob adds the thread that claimed a job to the mission of
 // the thread that queued it. A job outside any mission, a thread already in
-// a mission and an ended mission change nothing; the cancel worker stops
+// an open mission and an ended mission change nothing; the cancel worker stops
 // work of an ended mission.
 func (s *Store) JoinMissionByJob(ctx context.Context, worker EventOwner, messageID string, now time.Time) error {
 	if messageID == "" {
@@ -192,7 +194,7 @@ func (s *Store) JoinMissionByJob(ctx context.Context, worker EventOwner, message
 			return err
 		}
 		endpoint := eventID(worker.EndpointID)
-		if _, err := s.q.AgentMissionThread(ctx, tx, sqlc.AgentMissionThreadParams{EndpointID: endpoint, ThreadID: worker.ThreadID}); err == nil {
+		if _, err := s.activeMember(ctx, tx, endpoint, worker.ThreadID, now); err == nil {
 			return nil
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err

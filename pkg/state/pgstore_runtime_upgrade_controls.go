@@ -67,6 +67,11 @@ func (s *PgStore) ReserveRuntimeUpgradeOperation(ctx context.Context, r RuntimeU
 	}); err != nil {
 		return RuntimeUpgradeOperation{}, fmt.Errorf("reserve runtime upgrade candidate: %w", runtimeUpgradeBaselineError(mapErr(err)))
 	}
+	// The rebuild has no manifest to read the agent card from.
+	if err := q.CopyDeploymentAgentCard(ctx, tx, sqlc.CopyDeploymentAgentCardParams{FromDeployment: mustPgUUID(r.ServingDeploymentID),
+		ToDeployment: mustPgUUID(r.DeploymentID)}); err != nil {
+		return RuntimeUpgradeOperation{}, fmt.Errorf("copy agent card to runtime upgrade candidate: %w", mapErr(err))
+	}
 	op, err := registerRuntimeUpgradeOperationPhaseDB(ctx, tx, r, RuntimeUpgradeReserved, sourcePath)
 	if err != nil {
 		return RuntimeUpgradeOperation{}, fmt.Errorf("retain runtime upgrade reservation: %w", runtimeUpgradeBaselineError(err))

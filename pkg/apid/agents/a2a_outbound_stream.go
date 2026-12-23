@@ -169,10 +169,10 @@ func (h *Handler) refreshA2AOutbound(ctx context.Context, r agentstore.Handoff) 
 	}
 	var t a2aTask
 	err = h.a2aCall(ctx, remote, "GetTask", map[string]any{"id": cur.Recipient.CallID}, &t)
-	var refusal *a2aRemoteRefusal
+	reason, gone := a2aTaskGone(err)
 	switch {
-	case errors.As(err, &refusal):
-		return true, h.declineA2AOutbound(ctx, store, cur, cur.Recipient.CallID, cur.RemoteState, refusal.reason)
+	case gone:
+		return true, h.declineA2AOutbound(ctx, store, cur, cur.Recipient.CallID, cur.RemoteState, reason)
 	case err != nil:
 		return false, err
 	case t.ID != cur.Recipient.CallID:

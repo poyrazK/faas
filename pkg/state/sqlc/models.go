@@ -1277,6 +1277,7 @@ type AgentMissionParkedCall struct {
 	Operation       string
 	Invocation      []byte
 	ParkBudgetCents int64
+	BudgetFull      bool
 	ParkedAt        pgtype.Timestamptz
 	LeaseUntil      pgtype.Timestamptz
 	LeaseToken      pgtype.UUID

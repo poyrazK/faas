@@ -50,10 +50,14 @@ type outsideAgent struct {
 	// endpoint's answer.
 	onSend      func()
 	tokenStatus int
+	// token is what the token endpoint issues and the agent takes; pollCode
+	// and pollStatus are a JSON-RPC error and an HTTP status for GetTask.
+	token                string
+	pollCode, pollStatus int
 }
 
 func newOutsideAgent(t *testing.T) *outsideAgent {
-	a := &outsideAgent{skills: []string{"research"}, state: "TASK_STATE_WORKING"}
+	a := &outsideAgent{skills: []string{"research"}, state: "TASK_STATE_WORKING", token: "tok-1"}
 	a.srv = httptest.NewTLSServer(http.HandlerFunc(a.serve))
 	t.Cleanup(a.srv.Close)
 	return a
@@ -104,10 +108,10 @@ func (a *outsideAgent) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(a.tokenStatus)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok-1", "token_type": "Bearer", "expires_in": 3600})
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": a.token, "token_type": "Bearer", "expires_in": 3600})
 		return
 	}
-	if r.Header.Get("Authorization") == "Bearer tok-1" {
+	if r.Header.Get("Authorization") == "Bearer "+a.token {
 		r.Header.Set("X-Api-Key", "k-1")
 	}
 	if r.Method == http.MethodGet {
@@ -118,6 +122,14 @@ func (a *outsideAgent) serve(w http.ResponseWriter, r *http.Request) {
 	a.keys = append(a.keys, r.Header.Get("X-Api-Key")+"|"+r.Header.Get("A2A-Version"))
 	if r.Header.Get("X-Api-Key") != "k-1" {
 		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if req.Method == "GetTask" && a.pollStatus != 0 {
+		w.WriteHeader(a.pollStatus)
+		return
+	}
+	if req.Method == "GetTask" && a.pollCode != 0 {
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "error": map[string]any{"code": a.pollCode, "message": "no"}})
 		return
 	}
 	status := func() map[string]any {

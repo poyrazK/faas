@@ -71,19 +71,19 @@ func cmdAgentListings(args []string) int {
 		if err != nil {
 			return printErr("Could not list the agent", err)
 		}
-		return printAgentListings([]api.AgentListing{l})
+		return printAgentListings(verb, []api.AgentListing{l})
 	case "list":
 		out, err := client.ListAgentListings(ctx)
 		if err != nil {
 			return printErr("Could not list the account's agent listings", err)
 		}
-		return printAgentListings(out.Items)
+		return printAgentListings(verb, out.Items)
 	case "revoke":
 		l, err := client.RevokeAgentListing(ctx, fs.Arg(0))
 		if err != nil {
 			return printErr("Could not revoke the listing", err)
 		}
-		return printAgentListings([]api.AgentListing{l})
+		return printAgentListings(verb, []api.AgentListing{l})
 	case "pending":
 		out, err := client.ListAgentListingOffers(ctx)
 		if err != nil {
@@ -236,9 +236,9 @@ func revokedState(live bool) string {
 	return "revoked"
 }
 
-func printAgentListings(items []api.AgentListing) int {
+func printAgentListings(verb string, items []api.AgentListing) int {
 	if jsonOutput {
-		if len(items) == 1 {
+		if verb != "list" {
 			return jsonOut(writeJSON(items[0]))
 		}
 		return jsonOut(writeJSON(api.AgentListingList{Items: items}))
@@ -267,7 +267,8 @@ func printAgentListings(items []api.AgentListing) int {
 }
 
 // printAgentHeldHandoffs prints offers held for a person. Task text is
-// untrusted agent output, so it is cut to one line.
+// untrusted agent output, possibly from another account: it is cut to one
+// line and cannot move the cursor.
 func printAgentHeldHandoffs(items []api.AgentHeldHandoff, empty string) int {
 	if jsonOutput {
 		if empty == "" && len(items) == 1 {
@@ -282,8 +283,9 @@ func printAgentHeldHandoffs(items []api.AgentHeldHandoff, empty string) int {
 	tw := tabwriter.NewWriter(osStdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "ID\tFROM\tAGENT\tSKILL\tWAITING ON\tTASK")
 	for _, h := range items {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", h.ID, h.From, h.Agent, h.Skill,
-			strings.Join(h.Holds, ","), truncateRunes(strings.Join(strings.Fields(h.Task), " "), agentRunArgumentsWidth))
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", terminalSafe(h.ID), terminalSafe(terminalSafeLine(h.From, 128)),
+			terminalSafe(terminalSafeLine(h.Agent, 128)), terminalSafe(terminalSafeLine(h.Skill, 128)),
+			terminalSafe(strings.Join(h.Holds, ",")), terminalSafe(terminalSafeLine(h.Task, agentRunArgumentsWidth)))
 	}
 	return jsonOut(tw.Flush())
 }

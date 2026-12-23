@@ -70,10 +70,7 @@ func (h *Handler) DeliverHandoffs(ctx context.Context) (int, error) {
 		}
 	}
 	batch, err := store.ClaimHandoffs(ctx, h.now(), runCallbackBatch)
-	if err != nil {
-		return 0, err
-	}
-	var failures []error
+	failures := []error{err}
 	n := 0
 	for _, leased := range batch {
 		ok, err := h.deliverClaimedHandoff(ctx, store, leased)

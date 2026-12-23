@@ -102,7 +102,7 @@ func (h *Handler) claimA2AOutbound(ctx context.Context, limit int32) ([]a2aOutsi
 	}
 	batch, err := store.ClaimA2AOutbound(ctx, h.now(), a2aOutsideLease(h.now()), limit)
 	if err != nil {
-		return nil, fmt.Errorf("claim outbound a2a tasks: %w", err)
+		err = fmt.Errorf("claim outbound a2a tasks: %w", err)
 	}
 	jobs := make([]a2aOutsideJob, 0, len(batch))
 	for _, leased := range batch {
@@ -115,7 +115,7 @@ func (h *Handler) claimA2AOutbound(ctx context.Context, limit int32) ([]a2aOutsi
 			return err
 		})
 	}
-	return jobs, nil
+	return jobs, err
 }
 
 // claimA2AOutboundPolls takes open outbound tasks due for a status check.
@@ -126,7 +126,7 @@ func (h *Handler) claimA2AOutboundPolls(ctx context.Context, limit int32) ([]a2a
 	}
 	batch, err := store.ClaimA2AOutboundPolls(ctx, h.now(), a2aOutsideLease(h.now()), limit)
 	if err != nil {
-		return nil, fmt.Errorf("claim outbound a2a checks: %w", err)
+		err = fmt.Errorf("claim outbound a2a checks: %w", err)
 	}
 	jobs := make([]a2aOutsideJob, 0, len(batch))
 	for _, r := range batch {
@@ -139,7 +139,7 @@ func (h *Handler) claimA2AOutboundPolls(ctx context.Context, limit int32) ([]a2a
 			return err
 		})
 	}
-	return jobs, nil
+	return jobs, err
 }
 
 // checkA2AOutbound asks the outside agent for one open task's state.
@@ -148,12 +148,21 @@ func (h *Handler) checkA2AOutbound(ctx context.Context, store a2aOutboundStore, 
 	if err != nil {
 		return err
 	}
+	if !remote.RevokedAt.IsZero() && remote.RevokedAt.Year() > 1 {
+		// Reading the handoff cancels it; its delivery then asks the outside
+		// agent to cancel the task.
+		_, err := h.handoffStore().Handoff(ctx, r.Sender.EventOwner, r.ID, h.now())
+		if errors.Is(err, agentstore.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
 	var t a2aTask
 	err = h.a2aCall(ctx, remote, "GetTask", map[string]any{"id": r.Recipient.CallID}, &t)
-	var refusal *a2aRemoteRefusal
+	reason, gone := a2aTaskGone(err)
 	switch {
-	case errors.As(err, &refusal):
-		return h.declineA2AOutbound(ctx, store, r, r.Recipient.CallID, r.RemoteState, refusal.reason)
+	case gone:
+		return h.declineA2AOutbound(ctx, store, r, r.Recipient.CallID, r.RemoteState, reason)
 	case err != nil:
 		return err
 	case t.ID != r.Recipient.CallID:

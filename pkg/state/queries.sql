@@ -15640,6 +15640,14 @@ ON CONFLICT(deployment_id,workload_name) DO UPDATE SET artifact_id=EXCLUDED.arti
 UPDATE deployments SET rootfs_path=sqlc.arg(rootfs_path)::text,rootfs_key=sqlc.arg(storage_key)::text,rootfs_bytes=sqlc.arg(content_bytes)::bigint
 WHERE id=sqlc.arg(deployment_id)::uuid AND status IN ('pending','building','imaging','snapshotting');
 
+-- name: CopyDeploymentAgentCard :exec
+-- ADR-20261218143724 §2.1: a deployment made from another one's artifact
+-- serves the same agent card.
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, c.app_id, c.account_id, c.card, c.search FROM agent_cards c JOIN deployments d ON d.app_id = c.app_id
+ WHERE c.deployment_id = sqlc.arg(from_deployment)::uuid AND d.id = sqlc.arg(to_deployment)::uuid
+ON CONFLICT (deployment_id) DO NOTHING;
+
 -- name: StampDeploymentRuntimeBase :exec
 UPDATE deployments SET runtime_base=sqlc.arg(runtime_base)::text
 WHERE id=sqlc.arg(deployment_id)::uuid AND status IN ('pending','building','imaging','snapshotting');

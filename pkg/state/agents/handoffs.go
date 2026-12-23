@@ -226,7 +226,7 @@ func (s *Store) insertHandoff(ctx context.Context, tx pgx.Tx, in HandoffOffer, n
 	}
 	// ADR-20261218143724: a member thread's handoff is checked against its
 	// mission, and the receiving thread joins the same mission.
-	member, err := s.q.AgentMissionThread(ctx, tx, sqlc.AgentMissionThreadParams{EndpointID: eventID(o.EndpointID), ThreadID: o.ThreadID})
+	member, err := s.activeMember(ctx, tx, eventID(o.EndpointID), o.ThreadID, now)
 	inMission := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return Handoff{}, err
@@ -449,6 +449,8 @@ func (s *Store) ClaimHandoffs(ctx context.Context, now time.Time, limit int32) (
 	return s.claimHandoffs(ctx, now, now.Add(30*time.Second), limit, false)
 }
 
+// claimHandoffs reports a row it cannot read in the error and returns the
+// others with it, so one bad row does not hold up its batch.
 func (s *Store) claimHandoffs(ctx context.Context, now, leaseUntil time.Time, limit int32, outside bool) ([]Handoff, error) {
 	if err := s.q.SweepAgentHandoffs(ctx, s.pool, sqlc.SweepAgentHandoffsParams{
 		AsOf: eventTime(now), Cutoff: eventTime(now.Add(-handoffRetention))}); err != nil {
@@ -460,15 +462,17 @@ func (s *Store) claimHandoffs(ctx context.Context, now, leaseUntil time.Time, li
 		return nil, err
 	}
 	out := make([]Handoff, 0, len(rows))
+	var failures []error
 	for _, r := range rows {
 		h, err := s.openHandoff(ctx, r, handoffRow(r))
 		if err != nil {
-			return nil, err
+			failures = append(failures, fmt.Errorf("handoff %s: %w", r.ID, err))
+			continue
 		}
 		h.lease = r.NextAttemptAt
 		out = append(out, h)
 	}
-	return out, nil
+	return out, errors.Join(failures...)
 }
 
 // MarkHandoffDelivered ends a claimed handoff's delivery. A transition, a

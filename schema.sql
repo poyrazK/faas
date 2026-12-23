@@ -42085,6 +42085,7 @@ CREATE TABLE public.agent_mission_parked_calls (
     operation text NOT NULL,
     invocation bytea NOT NULL,
     park_budget_cents bigint NOT NULL,
+    budget_full boolean DEFAULT false NOT NULL,
     parked_at timestamp with time zone NOT NULL,
     lease_until timestamp with time zone,
     lease_token uuid,

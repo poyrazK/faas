@@ -30214,6 +30214,7 @@
     "columns": [
       "account_id",
       "attempts",
+      "budget_full",
       "call_id",
       "endpoint_id",
       "id",

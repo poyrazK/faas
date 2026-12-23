@@ -34,7 +34,7 @@ func (h *Handler) queueMissionBudgetNotices(ctx context.Context) error {
 }
 
 type missionParkStore interface {
-	ParkMissionCall(ctx context.Context, o agentstore.EventOwner, mission, callID, operation string, invocation []byte, now time.Time) (bool, error)
+	ParkMissionCall(ctx context.Context, o agentstore.EventOwner, refusal *agentstore.MissionRefusal, callID, operation string, invocation []byte, now time.Time) (bool, error)
 	ClaimParkedMissionCalls(ctx context.Context, now time.Time) ([]agentstore.ParkedCall, error)
 	FinishParkedMissionCall(ctx context.Context, c agentstore.ParkedCall) error
 }
@@ -65,7 +65,7 @@ func (h *Handler) refuseOrPark(ctx context.Context, g CallbackToken, inv rapInvo
 		raw, merr := json.Marshal(inv)
 		owner := agentstore.EventOwner{AccountID: g.AccountID, EndpointID: g.EndpointID, ThreadID: g.ThreadID}
 		if merr == nil {
-			parked, perr := store.ParkMissionCall(ctx, owner, refusal.MissionID(), inv.ID, inv.Operation, raw, h.now())
+			parked, perr := store.ParkMissionCall(ctx, owner, refusal, inv.ID, inv.Operation, raw, h.now())
 			switch {
 			case perr != nil:
 				h.warn("park mission call", "err", perr, "mission_id", refusal.MissionID())
@@ -78,16 +78,13 @@ func (h *Handler) refuseOrPark(ctx context.Context, g CallbackToken, inv rapInvo
 }
 
 // resumeParkedMissionCalls runs parked calls whose mission's budget was
-// raised or whose mission ended. A call refused again parks again.
+// raised or freed, or whose mission ended. A call refused again parks again.
 func (h *Handler) resumeParkedMissionCalls(ctx context.Context) error {
 	store := h.missionParkStore()
 	if store == nil {
 		return nil
 	}
-	calls, err := store.ClaimParkedMissionCalls(ctx, h.now())
-	if err != nil {
-		return err
-	}
+	calls, claimErr := store.ClaimParkedMissionCalls(ctx, h.now())
 	for _, c := range calls {
 		if err := h.resumeParkedCall(ctx, c); err != nil {
 			h.warn("resume parked mission call", "err", err, "call_id", c.CallID, "attempt", c.Attempts)
@@ -100,7 +97,7 @@ func (h *Handler) resumeParkedMissionCalls(ctx context.Context) error {
 			h.warn("finish parked mission call", "err", err, "call_id", c.CallID)
 		}
 	}
-	return nil
+	return claimErr
 }
 
 // parkedGrant reads a parked call back. ok is false when nobody can take

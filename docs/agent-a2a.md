@@ -219,6 +219,9 @@ streaming, otherwise by asking for its state every few seconds.
 `gregale_get_handoff` shows it like any handoff: `accepted` while the
 outside agent works, `completed` with its text and first data part as the
 result (cut to fit), `declined` with the reason if it fails or refuses.
+A task the outside agent already took is not declined when a status check
+fails, for example because its credential expired: Gregale keeps checking
+until the deadline, so you can put the credential right.
 Cancelling the handoff, or its deadline, cancels the outside task. At most
 16 tasks per outside agent are open at once.
 

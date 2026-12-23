@@ -102,7 +102,7 @@ func (s *server) prepareSourcePostgresChanges(ctx context.Context, acct state.Ac
 func (s *server) prepareBridgeBuild(ctx context.Context, acct state.Account, app state.App, manifest *gregalemanifest.Manifest, scope string) (func(context.Context, state.Deployment) error, *api.Problem) {
 	staged, problem := s.prepareSourcePostgresChanges(ctx, acct, app, manifest, scope)
 	if problem == nil {
-		staged.agentCard, problem = productionAgentCard(manifest, scope)
+		staged.agentCard, problem = manifestAgentCard(manifest)
 	}
 	return s.prepareSourceBuild(acct, app, staged), problem
 }

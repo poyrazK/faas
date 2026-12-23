@@ -70,7 +70,7 @@ type sourceRefManifestStaged struct {
 	// stored with the deployment and reconciled when it serves production.
 	postgresChanges          *deploymentPostgresChanges
 	reconcilePostgresChanges bool
-	// agentCard is the checked agent.card of a production deploy, stored
+	// agentCard is the checked agent.card of the deploy, stored
 	// with the deployment (ADR-20261218143724 §2.1).
 	agentCard []byte
 	// buildAccess applies the access declaration with build acceptance.

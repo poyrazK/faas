@@ -193,11 +193,13 @@ func (s *Store) a2aContextMission(ctx context.Context, tx pgx.Tx, route sqlc.Age
 // the mission's depth and counts, and its budget, which the receiving
 // account pays.
 func (s *Store) admitA2AMission(ctx context.Context, tx pgx.Tx, m sqlc.AgentMission, route sqlc.AgentA2ARouteRow, depth int, now time.Time) error {
-	refuse := func(code, limit string, max, observed int) error {
+	refuse := func(code, limit string, max, observed int) *MissionRefusal {
 		return &MissionRefusal{Code: code, Limit: limit, Max: max, Observed: observed, mission: m.ID, app: "a2a", peer: route.RecipientApp}
 	}
 	if m.BudgetReachedAt.Valid {
-		return refuse(MissionBudgetReached, "budget_cents", int(m.BudgetCents), int(m.SpentMillicents/api.MillicentsPerCent))
+		r := refuse(MissionBudgetReached, "budget_cents", int(m.BudgetCents), int(m.SpentMillicents/api.MillicentsPerCent))
+		r.full = true
+		return r
 	}
 	if depth > int(m.MaxDepth) {
 		return refuse("mission_depth_exceeded", "max_depth", int(m.MaxDepth), depth)

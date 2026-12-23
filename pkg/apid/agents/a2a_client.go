@@ -235,12 +235,12 @@ func (h *Handler) a2aCredential(ctx context.Context, r agentstore.A2ARemoteSecre
 		return r, nil
 	}
 	if h.OpenA2ACredential == nil {
-		return r, &a2aRemoteRefusal{reason: "secret group credentials for outside agents are not on for this control plane"}
+		return r, &a2aRemoteRefusal{reason: "secret group credentials for outside agents are not on for this control plane", auth: true}
 	}
 	value, err := h.OpenA2ACredential(ctx, r.SecretAccount, r.SecretGroup, r.SecretKey, r.ID)
 	var refused *A2ACredentialRefused
 	if errors.As(err, &refused) {
-		return r, &a2aRemoteRefusal{reason: fmt.Sprintf("the credential secret %s/%s cannot be sent: %s", r.SecretGroup, r.SecretKey, refused.Reason)}
+		return r, &a2aRemoteRefusal{reason: fmt.Sprintf("the credential secret %s/%s cannot be sent: %s", r.SecretGroup, r.SecretKey, refused.Reason), auth: true}
 	}
 	if err != nil {
 		return r, err
@@ -270,12 +270,27 @@ func (h *Handler) a2aAuthorize(ctx context.Context, req *http.Request, r agentst
 	return nil
 }
 
+func a2aTokenKey(r agentstore.A2ARemoteSecret) string {
+	sum := sha256.Sum256(append([]byte(r.ID+"\n"+r.TokenURL+"\n"+r.ClientID+"\n"+r.Scopes+"\n"), r.Secret...))
+	return hex.EncodeToString(sum[:])
+}
+
+// dropA2AToken forgets a cached token the outside agent refused.
+func (h *Handler) dropA2AToken(token string) {
+	h.a2aTokens.mu.Lock()
+	defer h.a2aTokens.mu.Unlock()
+	for key, t := range h.a2aTokens.tokens {
+		if t.token == token {
+			delete(h.a2aTokens.tokens, key)
+		}
+	}
+}
+
 // a2aClientToken gets a client-credentials token from the allowance's
 // token endpoint (client_secret_basic), cached until a minute before it
 // expires.
 func (h *Handler) a2aClientToken(ctx context.Context, r agentstore.A2ARemoteSecret) (string, error) {
-	sum := sha256.Sum256(append([]byte(r.ID+"\n"+r.TokenURL+"\n"+r.ClientID+"\n"+r.Scopes+"\n"), r.Secret...))
-	key := hex.EncodeToString(sum[:])
+	key := a2aTokenKey(r)
 	now := h.now()
 	h.a2aTokens.mu.Lock()
 	if t, ok := h.a2aTokens.tokens[key]; ok && now.Before(t.expires) {
@@ -317,7 +332,7 @@ func (h *Handler) a2aClientToken(ctx context.Context, r agentstore.A2ARemoteSecr
 	case resp.StatusCode < 400 || resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusRequestTimeout:
 		return "", fmt.Errorf("the outside agent's token endpoint answered HTTP %d", resp.StatusCode)
 	default:
-		return "", &a2aRemoteRefusal{reason: fmt.Sprintf("the outside agent's token endpoint refused the client credentials (HTTP %d)", resp.StatusCode)}
+		return "", &a2aRemoteRefusal{reason: fmt.Sprintf("the outside agent's token endpoint refused the client credentials (HTTP %d)", resp.StatusCode), auth: true}
 	}
 	ttl := time.Duration(out.ExpiresIn) * time.Second
 	if ttl <= 0 || ttl > time.Hour {
@@ -335,15 +350,34 @@ func (h *Handler) a2aClientToken(ctx context.Context, r agentstore.A2ARemoteSecr
 	return out.AccessToken, nil
 }
 
-// a2aRemoteRefusal is an answer from the outside agent that ends the
-// task: a JSON-RPC error, an HTTP 4xx, or a credential it refuses.
-// Anything else is retried until the handoff's deadline.
+// a2aRemoteRefusal is a refusal of one call by the outside agent: a
+// JSON-RPC error, an HTTP 4xx, or a credential it does not take. It ends a
+// task that is being offered; a task the agent already took ends only when
+// that agent says it is gone. Anything else is retried until the handoff's
+// deadline.
 type a2aRemoteRefusal struct {
 	reason string
 	code   int
+	// auth marks a refused credential, which a person can put right.
+	auth bool
 }
 
 func (e *a2aRemoteRefusal) Error() string { return e.reason }
+
+const (
+	a2aCodeInternal     = -32603
+	a2aCodeTaskNotFound = -32001
+)
+
+// a2aTaskGone reports whether a failed status check means the outside agent
+// no longer has the task.
+func a2aTaskGone(err error) (string, bool) {
+	var refusal *a2aRemoteRefusal
+	if errors.As(err, &refusal) && refusal.code == a2aCodeTaskNotFound {
+		return refusal.reason, true
+	}
+	return "", false
+}
 
 // a2aRequest builds one authorized JSON-RPC request to the outside agent.
 func (h *Handler) a2aRequest(ctx context.Context, r agentstore.A2ARemoteSecret, method string, params any, accept string) (*http.Request, error) {
@@ -368,22 +402,43 @@ func (h *Handler) a2aRequest(ctx context.Context, r agentstore.A2ARemoteSecret, 
 	return req, nil
 }
 
+// a2aDo sends one JSON-RPC request. A 401 to an OAuth token gets one
+// more try with a new token: the old one may have been revoked, or have
+// lived shorter than its issuer said.
+func (h *Handler) a2aDo(ctx context.Context, r agentstore.A2ARemoteSecret, method string, params any) (*http.Response, error) {
+	for again := true; ; again = false {
+		req, err := h.a2aRequest(ctx, r, method, params, "application/json")
+		if err != nil {
+			return nil, err
+		}
+		resp, err := h.a2aClient().Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusUnauthorized || r.AuthScheme != agentstore.A2AAuthClientCredentials {
+			return resp, nil
+		}
+		h.dropA2AToken(strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "))
+		if !again {
+			return resp, nil
+		}
+		_ = resp.Body.Close()
+	}
+}
+
 // a2aCall makes one JSON-RPC call to the outside agent.
 func (h *Handler) a2aCall(ctx context.Context, r agentstore.A2ARemoteSecret, method string, params any, out any) error {
-	req, err := h.a2aRequest(ctx, r, method, params, "application/json")
-	if err != nil {
-		return err
-	}
-	resp, err := h.a2aClient().Do(req)
+	resp, err := h.a2aDo(ctx, r, method, params)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch {
-	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode >= 500:
 		return fmt.Errorf("the outside agent answered HTTP %d", resp.StatusCode)
 	case resp.StatusCode >= 300:
-		return &a2aRemoteRefusal{reason: fmt.Sprintf("the outside agent refused the call (HTTP %d)", resp.StatusCode)}
+		return &a2aRemoteRefusal{reason: fmt.Sprintf("the outside agent refused the call (HTTP %d)", resp.StatusCode),
+			auth: resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden}
 	}
 	var envelope struct {
 		Result json.RawMessage `json:"result"`
@@ -394,6 +449,9 @@ func (h *Handler) a2aCall(ctx context.Context, r agentstore.A2ARemoteSecret, met
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, api.AgentA2AResponseMaxBytes)).Decode(&envelope); err != nil {
 		return fmt.Errorf("the outside agent's answer is not JSON-RPC: %w", err)
+	}
+	if envelope.Error != nil && envelope.Error.Code == a2aCodeInternal {
+		return fmt.Errorf("the outside agent answered an internal error: %s", truncateUTF8(envelope.Error.Message, 300))
 	}
 	if envelope.Error != nil {
 		return &a2aRemoteRefusal{reason: fmt.Sprintf("the outside agent answered error %d: %s", envelope.Error.Code, truncateUTF8(envelope.Error.Message, 300)),
@@ -537,8 +595,10 @@ func (h *Handler) sendA2AOutboundAnswer(ctx context.Context, store a2aOutboundSt
 	}
 	var out a2aRemoteAnswer
 	err = h.a2aCall(ctx, remote, "SendMessage", map[string]any{"message": m, "configuration": map[string]any{"returnImmediately": true}}, &out)
+	// A refused credential does not end a task the agent already took: the
+	// answer is sent again until the credential works or the deadline.
 	var refusal *a2aRemoteRefusal
-	if errors.As(err, &refusal) {
+	if errors.As(err, &refusal) && !refusal.auth {
 		return h.declineA2AOutbound(ctx, store, r, r.Recipient.CallID, r.RemoteState, refusal.reason)
 	}
 	if err != nil {
@@ -719,11 +779,16 @@ func (h *Handler) askA2AOutbound(ctx context.Context, store a2aOutboundStore, r 
 		question = "(the outside agent asked for more input without a question)"
 	}
 	key := messageID
+	// Without a message ID the key is the text, and the same text may be a
+	// new question: it is once the task left input-required after the last
+	// answer.
+	asked := true
 	if key == "" || len(key) > 400 {
+		asked = r.RemoteState == state
 		sum := sha256.Sum256([]byte(question))
 		key = "sha256:" + hex.EncodeToString(sum[:])
 	}
-	waiting := r.State == agentstore.HandoffAccepted && (r.InputTurns > r.Answered || r.Answered > r.AnswersDelivered || key == r.QuestionKey)
+	waiting := r.State == agentstore.HandoffAccepted && (r.InputTurns > r.Answered || r.Answered > r.AnswersDelivered || asked && key == r.QuestionKey)
 	switch {
 	case waiting:
 		return store.SetA2AOutboundPoll(ctx, r.ID, state, pollAt)

@@ -233,6 +233,7 @@ type AgentExecutionWorkflow struct {
 	ID         pgtype.UUID
 	AccountID  pgtype.UUID
 	WorkflowID string
+	FinishedAt pgtype.Timestamptz
 }
 
 type AgentFileAccess struct {
@@ -491,6 +492,7 @@ type AgentMissionParkedCall struct {
 	Operation       string
 	Invocation      []byte
 	ParkBudgetCents int64
+	BudgetFull      bool
 	ParkedAt        pgtype.Timestamptz
 	LeaseUntil      pgtype.Timestamptz
 	LeaseToken      pgtype.UUID
@@ -996,6 +998,7 @@ type Execution struct {
 	MemoryMb   int32
 	WallTimeMs int64
 	WorkflowID pgtype.Text
+	FinishedAt pgtype.Timestamptz
 }
 
 type GithubInstallation struct {
@@ -1010,6 +1013,13 @@ type IdempotencyKey struct {
 	ResponseStatus int32
 	ResponseBody   []byte
 	CreatedAt      pgtype.Timestamptz
+}
+
+type Invocation struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	State       string
+	CompletedAt pgtype.Timestamptz
 }
 
 type Job struct {

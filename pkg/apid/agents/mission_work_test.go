@@ -61,7 +61,8 @@ func TestMissionJobsJoinLimitAndCancel(t *testing.T) {
 			t.Fatalf("work for %s not cancelled: %v", id, err)
 		}
 	}
-	if text := f.call(t, "worker", "complete_work", "done", map[string]string{"queue": "jobs", "claim_id": claim.ClaimID}); !strings.HasPrefix(text, "mission_closed") {
+	// The worker is no member of the ended mission; its cancelled job is gone.
+	if text := f.call(t, "worker", "complete_work", "done", map[string]string{"queue": "jobs", "claim_id": claim.ClaimID}); !strings.HasPrefix(text, "claim expired, already settled") {
 		t.Fatal(text)
 	}
 	status := queueResult(t, f.call(t, "outsider", "queue_status", "status", map[string]string{"queue": "jobs"}), "active")

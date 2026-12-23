@@ -1799,13 +1799,22 @@ CREATE TABLE executions (
     account_id uuid NOT NULL,
     memory_mb integer NOT NULL,
     wall_time_ms bigint NOT NULL DEFAULT 0,
-    workflow_id text
+    workflow_id text,
+    finished_at timestamptz
+);
+
+CREATE TABLE invocations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    state text NOT NULL DEFAULT 'pending',
+    completed_at timestamptz
 );
 
 CREATE TABLE agent_execution_workflows (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL,
-    workflow_id text NOT NULL
+    workflow_id text NOT NULL,
+    finished_at timestamptz
 );
 
 CREATE TABLE outbound_ai_tag_usage_daily (
@@ -1836,6 +1845,7 @@ CREATE TABLE agent_mission_parked_calls (
     operation text NOT NULL,
     invocation bytea NOT NULL,
     park_budget_cents bigint NOT NULL,
+    budget_full boolean NOT NULL DEFAULT false,
     parked_at timestamptz NOT NULL,
     lease_until timestamptz,
     lease_token uuid,

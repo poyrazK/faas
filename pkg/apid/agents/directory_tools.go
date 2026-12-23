@@ -50,6 +50,8 @@ type directorySkillSummary struct {
 	Description string `json:"description"`
 	Input       bool   `json:"input_schema,omitempty"`
 	Output      bool   `json:"output_contract,omitempty"`
+	// PriceCents is what one completed handoff costs this organization.
+	PriceCents int64 `json:"price_cents,omitempty"`
 }
 
 type directorySummary struct {
@@ -80,8 +82,12 @@ func summarize(e api.AgentDirectoryEntry) directorySummary {
 			out.More = len(e.Card.Skills) - i
 			break
 		}
-		out.Skills = append(out.Skills, directorySkillSummary{ID: s.ID, Description: clip(s.Description, api.AgentDirectorySummaryBytes/2),
-			Input: len(s.InputSchema) > 0, Output: s.Output != nil})
+		sum := directorySkillSummary{ID: s.ID, Description: clip(s.Description, api.AgentDirectorySummaryBytes/2),
+			Input: len(s.InputSchema) > 0, Output: s.Output != nil}
+		if e.OtherAccount {
+			sum.PriceCents = s.PriceCents
+		}
+		out.Skills = append(out.Skills, sum)
 	}
 	return out
 }
@@ -173,7 +179,9 @@ func describeAgent(g CallbackToken, inv rapInvocation, entries []api.AgentDirect
 		Skill   api.AgentCardSkill `json:"skill"`
 		Omitted bool               `json:"schemas_omitted,omitempty"`
 	}
-	s.PriceCents = 0
+	if !e.OtherAccount {
+		s.PriceCents = 0 // the account's own agents are not charged for
+	}
 	d := detail{Agent: e.App, Skill: s}
 	body, _ := json.Marshal(d)
 	if _, problem := toolResultPost(g, inv, string(body)); problem != nil {

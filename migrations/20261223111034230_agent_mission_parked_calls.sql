@@ -2,8 +2,8 @@
 -- migration-compat: expand
 -- ADR-20261218143724 slice 1d (D2): a mission member's tool call refused
 -- because the mission's budget is used up waits here, unanswered, until a
--- person raises the budget (park_budget_cents is the budget it waited on)
--- or the mission ends. The callback worker then runs it again through the
+-- person raises the budget (park_budget_cents is the budget it waited on),
+-- the budget has room again or the mission ends. The callback worker then runs it again through the
 -- ordinary tool path, which answers it. invocation is the sealed RAP
 -- invocation; it carries the thread's callback URL.
 -- +goose Up
@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS agent_mission_parked_calls (
     operation text NOT NULL CHECK (char_length(operation) BETWEEN 1 AND 64),
     invocation bytea NOT NULL CHECK (octet_length(invocation) BETWEEN 1 AND 1048576),
     park_budget_cents bigint NOT NULL CHECK (park_budget_cents >= 1),
+    -- The mission had reached its budget, rather than one price not fitting:
+    -- the call runs again once the budget has room.
+    budget_full boolean NOT NULL DEFAULT false,
     parked_at timestamptz NOT NULL,
     lease_until timestamptz,
     lease_token uuid,

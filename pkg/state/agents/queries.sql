@@ -5600,6 +5600,24 @@ SELECT m.id FROM agent_missions m
  AND NOT EXISTS (SELECT 1 FROM agent_mission_threads t JOIN agent_handoffs h ON h.sender_endpoint = t.endpoint_id AND h.sender_thread = t.thread_id
    WHERE t.mission_id = m.id AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of))
  AND NOT EXISTS (SELECT 1 FROM agent_mission_work w WHERE w.mission_id = m.id AND w.created_at > sqlc.arg(cutoff))
+ -- Started work still going, or ended since the cutoff: closing the mission
+ -- would cancel it. Refs of other shapes match nothing.
+ AND NOT EXISTS (
+   SELECT 1 FROM agent_mission_work w CROSS JOIN LATERAL (
+     SELECT CASE WHEN r.ref ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN r.ref::uuid END AS ref_id
+       FROM unnest(w.refs) AS r(ref)) x
+    WHERE w.mission_id = m.id AND w.state = 'started' AND CASE w.kind
+     WHEN 'job' THEN EXISTS (SELECT 1 FROM invocations i WHERE i.id = x.ref_id AND i.account_id = m.account_id
+       AND (i.state IN ('pending', 'dispatching') OR i.completed_at > sqlc.arg(cutoff)))
+     WHEN 'run' THEN EXISTS (SELECT 1 FROM agent_runs a WHERE a.id = x.ref_id AND a.account_id = m.account_id
+       AND (a.finished_at IS NULL OR a.finished_at > sqlc.arg(cutoff)))
+     WHEN 'task' THEN EXISTS (SELECT 1 FROM executions e WHERE e.id = x.ref_id AND e.account_id = m.account_id
+       AND (e.finished_at IS NULL OR e.finished_at > sqlc.arg(cutoff)))
+     WHEN 'pipeline' THEN EXISTS (SELECT 1 FROM agent_execution_workflows f WHERE f.id = x.ref_id AND f.account_id = m.account_id
+       AND (f.finished_at IS NULL OR f.finished_at > sqlc.arg(cutoff)))
+     WHEN 'sandbox' THEN EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.id = x.ref_id AND s.account_id = m.account_id
+       AND (s.closed_at IS NULL OR s.closed_at > sqlc.arg(cutoff)))
+     ELSE false END)
  -- One mission, to recheck it under its lock.
  AND (sqlc.narg(mission_id)::uuid IS NULL OR m.id = sqlc.narg(mission_id))
  ORDER BY m.created_at LIMIT 32;
@@ -5613,7 +5631,13 @@ RETURNING *;
 -- name: InsertAgentMissionThread :exec
 INSERT INTO agent_mission_threads (endpoint_id, thread_id, mission_id, app_id, depth, lineage, handoff_id, work_id, joined_at, outside)
 VALUES (sqlc.arg(endpoint_id), sqlc.arg(thread_id), sqlc.arg(mission_id), sqlc.arg(app_id), sqlc.arg(depth),
- sqlc.arg(lineage)::uuid[], sqlc.narg(handoff_id), sqlc.narg(work_id), sqlc.arg(joined_at), sqlc.arg(outside));
+ sqlc.arg(lineage)::uuid[], sqlc.narg(handoff_id), sqlc.narg(work_id), sqlc.arg(joined_at), sqlc.arg(outside))
+-- A worker that joined by claiming a job may join again after that mission
+-- ended; callers check that it did.
+ON CONFLICT (endpoint_id, thread_id) DO UPDATE SET mission_id = EXCLUDED.mission_id, app_id = EXCLUDED.app_id, depth = EXCLUDED.depth,
+ lineage = EXCLUDED.lineage, handoff_id = EXCLUDED.handoff_id, work_id = EXCLUDED.work_id, joined_at = EXCLUDED.joined_at,
+ outside = EXCLUDED.outside, member_ref = gen_random_uuid()
+ WHERE agent_mission_threads.work_id IS NOT NULL;
 
 -- name: InsertAgentMissionEvent :exec
 INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, reason, ref, outside)
@@ -5689,7 +5713,7 @@ SELECT t.mission_id, sqlc.arg(at), sqlc.arg(kind), h.sender_app, t.thread_id, t.
 
 -- name: AgentMissionThreadState :one
 -- Checked on every tool call of a thread, so one indexed join.
-SELECT m.state, m.deadline_at FROM agent_mission_threads t JOIN agent_missions m ON m.id = t.mission_id
+SELECT m.state, m.deadline_at, (t.work_id IS NOT NULL)::boolean AS by_job FROM agent_mission_threads t JOIN agent_missions m ON m.id = t.mission_id
  WHERE t.endpoint_id = sqlc.arg(endpoint_id) AND t.thread_id = sqlc.arg(thread_id);
 
 -- Slice 1b: mission work outside handoffs.
@@ -5825,11 +5849,10 @@ SELECT id, account_id, created_at FROM agent_missions
 -- name: RecordAgentMissionSpend :one
 UPDATE agent_missions
    SET spent_millicents = sqlc.arg(spent_millicents), spend_checked_at = sqlc.arg(as_of),
-       budget_reached_at = CASE
-           WHEN budget_reached_at IS NOT NULL THEN budget_reached_at
-           -- committed adds reserved and charged prices of paid handoffs.
-           WHEN sqlc.arg(committed_millicents)::bigint >= budget_cents * 1000 THEN sqlc.arg(as_of)
-       END
+       -- committed adds reserved and charged prices of paid handoffs. A
+       -- reservation that ends without a charge makes room again.
+       budget_reached_at = CASE WHEN sqlc.arg(committed_millicents)::bigint >= budget_cents * 1000
+           THEN coalesce(budget_reached_at, sqlc.arg(as_of)::timestamptz) END
  WHERE id = sqlc.arg(id) AND state = 'open'
 RETURNING *;
 
@@ -5882,7 +5905,14 @@ SELECT a.slug, live.id AS deployment_id, c.card, (a.account_id <> sqlc.arg(accou
      OR (sqlc.arg(include_listed)::boolean AND lst.skills IS NOT NULL))
    AND a.id IS DISTINCT FROM sqlc.narg(exclude_app)::uuid
    AND (sqlc.arg(slug)::text = '' OR a.slug = sqlc.arg(slug))
-   AND (sqlc.arg(query)::text = '' OR strpos(c.search, sqlc.arg(query)) > 0)
+   -- Another account's search sees only what its listing offers.
+   AND (sqlc.arg(query)::text = '' OR CASE WHEN a.account_id = sqlc.arg(account_id) OR cardinality(lst.skills) = 0
+     THEN strpos(c.search, sqlc.arg(query)) > 0
+     ELSE strpos(lower(concat_ws(E'\n', c.card->>'name', c.card->>'description', (
+       SELECT string_agg(concat_ws(E'\n', k.skill->>'id', k.skill->>'name', k.skill->>'description', (
+           SELECT string_agg(g.tag, ' ') FROM jsonb_array_elements_text(coalesce(k.skill->'tags', '[]'::jsonb)) AS g(tag))), E'\n')
+         FROM jsonb_array_elements(coalesce(c.card->'skills', '[]'::jsonb)) AS k(skill)
+        WHERE k.skill->>'id' = ANY(lst.skills)))), sqlc.arg(query)) > 0 END)
    AND a.slug > sqlc.arg(after)::text
    AND EXISTS (SELECT 1 FROM managed_realtime_endpoints e
                 WHERE e.app_id = a.id AND e.account_id = a.account_id AND e.slug = 'handoffs' AND e.enabled)
@@ -6402,7 +6432,9 @@ RETURNING p.*;
 -- name: FinishAgentA2APush :exec
 UPDATE agent_a2a_push_configs SET delivered_key = sqlc.arg(delivered_key), attempts = sqlc.arg(attempts),
  next_attempt_at = sqlc.narg(next_attempt_at), last_status = sqlc.arg(last_status)
- WHERE handoff_id = sqlc.arg(handoff_id) AND config_id = sqlc.arg(config_id);
+ WHERE handoff_id = sqlc.arg(handoff_id) AND config_id = sqlc.arg(config_id)
+ -- A config replaced since this claim is due for its own delivery.
+ AND next_attempt_at = sqlc.arg(lease)::timestamptz;
 
 -- ADR-20261218143724 slice 5a-2: callers signed in with the listing's
 -- external OAuth issuer. Each token subject is an API consumer of the app.
@@ -6541,27 +6573,30 @@ SELECT count(*)::integer FROM agent_a2a_remotes WHERE org_id = $1 AND revoked_at
 -- ADR-20261218143724 slice 1d: calls waiting for a mission budget decision.
 
 -- name: ParkAgentMissionCall :one
--- Park a call (again) on the mission's current budget, up to max_parked per
+-- Park a call (again) on the budget its refusal saw, up to max_parked per
 -- mission. A retried call replaces its own row.
 INSERT INTO agent_mission_parked_calls (mission_id, account_id, endpoint_id, thread_id, call_id, operation, invocation,
- park_budget_cents, parked_at)
+ park_budget_cents, budget_full, parked_at)
 SELECT m.id, m.account_id, sqlc.arg(endpoint_id), sqlc.arg(thread_id), sqlc.arg(call_id), sqlc.arg(operation),
- sqlc.arg(invocation), m.budget_cents, sqlc.arg(parked_at)
+ sqlc.arg(invocation), sqlc.arg(park_budget_cents), sqlc.arg(budget_full), sqlc.arg(parked_at)
  FROM agent_missions m WHERE m.id = sqlc.arg(mission_id) AND m.state = 'open'
  AND (SELECT count(*) FROM agent_mission_parked_calls p WHERE p.mission_id = m.id
       AND NOT (p.endpoint_id = sqlc.arg(endpoint_id) AND p.thread_id = sqlc.arg(thread_id) AND p.call_id = sqlc.arg(call_id))) < sqlc.arg(max_parked)::integer
 ON CONFLICT (endpoint_id, thread_id, call_id) DO UPDATE SET mission_id = EXCLUDED.mission_id, invocation = EXCLUDED.invocation,
- operation = EXCLUDED.operation, park_budget_cents = EXCLUDED.park_budget_cents, parked_at = EXCLUDED.parked_at,
+ operation = EXCLUDED.operation, park_budget_cents = EXCLUDED.park_budget_cents, budget_full = EXCLUDED.budget_full, parked_at = EXCLUDED.parked_at,
  lease_until = NULL, lease_token = NULL, attempts = 0
 RETURNING id;
 
 -- name: ClaimAgentMissionParkedCalls :many
--- Calls whose mission's budget was raised since they parked, or whose
--- mission ended, leased for one resume attempt.
+-- Calls whose mission's budget was raised since they parked, that parked on
+-- a full budget which has room again, or whose mission ended, leased for one
+-- resume attempt. A price that did not fit waits for a raise, so it does not
+-- spin.
 UPDATE agent_mission_parked_calls p SET lease_until = sqlc.arg(lease_until)::timestamptz, lease_token = gen_random_uuid(), attempts = p.attempts + 1
  WHERE p.id IN (SELECT c.id FROM agent_mission_parked_calls c JOIN agent_missions m ON m.id = c.mission_id
    WHERE (c.lease_until IS NULL OR c.lease_until < sqlc.arg(as_of)::timestamptz)
-   AND (m.state <> 'open' OR m.deadline_at <= sqlc.arg(as_of) OR m.budget_cents > c.park_budget_cents)
+   AND (m.state <> 'open' OR m.deadline_at <= sqlc.arg(as_of) OR m.budget_cents > c.park_budget_cents
+    OR c.budget_full AND m.budget_reached_at IS NULL)
    ORDER BY c.parked_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF c SKIP LOCKED)
 RETURNING p.*;
 

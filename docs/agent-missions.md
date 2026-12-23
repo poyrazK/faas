@@ -105,7 +105,9 @@ A call that creates nothing gives its unit back. A retry with the same call
 ID counts once. A thread that claims a member's job with
 `gregale_claim_work`, including a worker-pool thread, joins the mission one
 level below the thread that queued it, so queued jobs also count against
-`max_depth`. A thread already in a mission stays in its own.
+`max_depth`. A thread already in an open mission stays in its own. Once a
+mission ends, a thread that joined it by claiming a job goes on claiming
+work and can join another mission; a thread that joined by a handoff cannot.
 
 Refused work answers with a code, like a refused handoff:
 
@@ -227,6 +229,8 @@ recorded spend reaches the budget:
   Waiting calls then run again within about a minute. A call that still
   does not fit waits again, and people are told about the new budget once
   it is reached.
+- Waiting calls also run again when a reached budget has room again, for
+  example because a paid offer was declined.
 - Cancelling the mission (on the page or with `gregale agent mission cancel`)
   answers waiting calls with `mission_closed`, as does the mission's
   deadline passing.

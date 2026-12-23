@@ -1368,7 +1368,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 				capture.postgresChanges.OwnerEnv = manifest.PostgresChanges.ConnectionURLEnv
 			}
 		}
-		if card, problem := productionAgentCard(manifest, environment); problem != nil {
+		if card, problem := manifestAgentCard(manifest); problem != nil {
 			_ = os.Remove(staged)
 			if rbErr := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), settings); rbErr != nil {
 				s.log.Warn("apid: roll back project service settings", "app_id", app.ID, "err", rbErr)

@@ -3,9 +3,11 @@ package agents
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
@@ -27,6 +29,7 @@ type A2APush struct {
 	A2APushConfig
 	DeliveredKey string
 	Attempts     int
+	lease        pgtype.Timestamptz
 }
 
 func pushConfig(r sqlc.AgentA2aPushConfig) A2APushConfig {
@@ -91,30 +94,33 @@ func (s *Store) DeleteA2APush(ctx context.Context, consumer, taskID, id string, 
 	return err
 }
 
-// ClaimA2APushes leases due push configs for one delivery attempt each.
+// ClaimA2APushes leases due push configs for one delivery attempt each. A
+// row that cannot be read is in the error; the others are returned with it.
 func (s *Store) ClaimA2APushes(ctx context.Context, now time.Time, batch int32) ([]A2APush, error) {
 	rows, err := s.q.ClaimAgentA2APushes(ctx, s.pool, sqlc.ClaimAgentA2APushesParams{AsOf: eventTime(now), Batch: batch})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]A2APush, 0, len(rows))
+	var failures []error
 	for _, r := range rows {
-		p := A2APush{A2APushConfig: pushConfig(r), DeliveredKey: r.DeliveredKey, Attempts: int(r.Attempts)}
+		p := A2APush{A2APushConfig: pushConfig(r), DeliveredKey: r.DeliveredKey, Attempts: int(r.Attempts), lease: r.NextAttemptAt}
 		if r.Credentials != nil {
 			if p.Credentials, err = s.payloads.Open(ctx, "a2a-push-credentials", r.Credentials, p.TaskID, p.ID); err != nil {
-				return nil, err
+				failures = append(failures, fmt.Errorf("push config %s of task %s: %w", p.ID, p.TaskID, err))
+				continue
 			}
 		}
 		out = append(out, p)
 	}
-	return out, nil
+	return out, errors.Join(failures...)
 }
 
 // FinishA2APush records an attempt. A zero next ends deliveries until the
-// config changes.
-func (s *Store) FinishA2APush(ctx context.Context, taskID, id, delivered string, attempts, status int, next time.Time) error {
+// config changes. A config replaced since the claim is due again and stays so.
+func (s *Store) FinishA2APush(ctx context.Context, claimed A2APush, delivered string, attempts, status int, next time.Time) error {
 	p := sqlc.FinishAgentA2APushParams{DeliveredKey: delivered, Attempts: int32(attempts), LastStatus: int32(status),
-		HandoffID: eventID(taskID), ConfigID: id}
+		HandoffID: eventID(claimed.TaskID), ConfigID: claimed.ID, Lease: claimed.lease}
 	if !next.IsZero() {
 		p.NextAttemptAt = eventTime(next)
 	}

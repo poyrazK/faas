@@ -52,6 +52,9 @@ type MissionRefusal struct {
 	depth   int32
 	peer    string
 	outside bool
+	// full is a mission that had reached its budget, rather than one price
+	// that did not fit what was left.
+	full bool
 }
 
 func (e *MissionRefusal) Error() string {
@@ -144,7 +147,7 @@ func (s *Store) StartMission(ctx context.Context, in MissionStart, now time.Time
 		if err := s.q.LockAgentHandoffs(ctx, tx, o.AccountID); err != nil {
 			return err
 		}
-		t, err := s.q.AgentMissionThread(ctx, tx, sqlc.AgentMissionThreadParams{EndpointID: eventID(o.EndpointID), ThreadID: o.ThreadID})
+		t, err := s.activeMember(ctx, tx, eventID(o.EndpointID), o.ThreadID, now)
 		if err == nil {
 			out, err = s.retryStart(ctx, tx, t, in, now)
 			return err
@@ -263,8 +266,23 @@ func (s *Store) MissionFor(ctx context.Context, o EventOwner, now time.Time) (Mi
 	return s.missionView(ctx, s.pool, m, t, now)
 }
 
+// activeMember is the thread's membership. A worker that joined by claiming
+// a job is not a member any more once that mission ended: it serves its
+// queue, not the mission, and takes other work next.
+func (s *Store) activeMember(ctx context.Context, db sqlc.DBTX, endpoint pgtype.UUID, thread string, now time.Time) (sqlc.AgentMissionThread, error) {
+	t, err := s.q.AgentMissionThread(ctx, db, sqlc.AgentMissionThreadParams{EndpointID: endpoint, ThreadID: thread})
+	if err != nil || !t.WorkID.Valid {
+		return t, err
+	}
+	m, err := s.q.AgentMission(ctx, db, t.MissionID)
+	if err == nil && missionRow(m, now).State != MissionOpen {
+		return sqlc.AgentMissionThread{}, pgx.ErrNoRows
+	}
+	return t, err
+}
+
 // MissionThreadOpen reports whether a thread belongs to a mission and
-// whether that mission is still open.
+// whether that mission is still open. See activeMember for job workers.
 func (s *Store) MissionThreadOpen(ctx context.Context, endpointID, threadID string, now time.Time) (member, open bool, err error) {
 	r, err := s.q.AgentMissionThreadState(ctx, s.pool, sqlc.AgentMissionThreadStateParams{EndpointID: eventID(endpointID), ThreadID: threadID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -273,7 +291,8 @@ func (s *Store) MissionThreadOpen(ctx context.Context, endpointID, threadID stri
 	if err != nil {
 		return false, false, err
 	}
-	return true, r.State == MissionOpen && now.Before(r.DeadlineAt.Time), nil
+	open = r.State == MissionOpen && now.Before(r.DeadlineAt.Time)
+	return open || !r.ByJob, open, nil
 }
 
 // CloseMission finishes or cancels the root thread's mission. Both cancel
@@ -426,14 +445,16 @@ func (s *Store) admitMissionHandoff(ctx context.Context, tx pgx.Tx, member sqlc.
 	if missionRow(m, now).State != MissionOpen {
 		return ErrMissionClosed
 	}
-	refuse := func(code, limit string, max, observed int) error {
+	refuse := func(code, limit string, max, observed int) *MissionRefusal {
 		return &MissionRefusal{Code: code, Limit: limit, Max: max, Observed: observed,
 			mission: m.ID, app: route.SenderApp, thread: member.ThreadID, depth: member.Depth, peer: recipient, outside: member.Outside}
 	}
 	// An outside member's own handoffs are paid by its account, so the
 	// owner's budget does not stop them; depth, loops and counts still do.
 	if m.BudgetReachedAt.Valid && !member.Outside {
-		return refuse(MissionBudgetReached, "budget_cents", int(m.BudgetCents), int(m.SpentMillicents/api.MillicentsPerCent))
+		r := refuse(MissionBudgetReached, "budget_cents", int(m.BudgetCents), int(m.SpentMillicents/api.MillicentsPerCent))
+		r.full = true
+		return r
 	}
 	// A paid handoff reserves its price now (slice 3c): recorded spend
 	// plus every open or charged price plus this one must fit the budget.

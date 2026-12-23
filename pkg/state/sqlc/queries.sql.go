@@ -11618,6 +11618,25 @@ func (q *Queries) ControlApplicationStandardOperation(ctx context.Context, db DB
 	return result.RowsAffected(), nil
 }
 
+const copyDeploymentAgentCard = `-- name: CopyDeploymentAgentCard :exec
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, c.app_id, c.account_id, c.card, c.search FROM agent_cards c JOIN deployments d ON d.app_id = c.app_id
+ WHERE c.deployment_id = $1::uuid AND d.id = $2::uuid
+ON CONFLICT (deployment_id) DO NOTHING
+`
+
+type CopyDeploymentAgentCardParams struct {
+	FromDeployment pgtype.UUID
+	ToDeployment   pgtype.UUID
+}
+
+// ADR-20261218143724 §2.1: a deployment made from another one's artifact
+// serves the same agent card.
+func (q *Queries) CopyDeploymentAgentCard(ctx context.Context, db DBTX, arg CopyDeploymentAgentCardParams) error {
+	_, err := db.Exec(ctx, copyDeploymentAgentCard, arg.FromDeployment, arg.ToDeployment)
+	return err
+}
+
 const copyDeploymentRuntimeUpgradeBaseline = `-- name: CopyDeploymentRuntimeUpgradeBaseline :exec
 INSERT INTO deployment_runtime_upgrade_baselines(deployment_id,serving_deployment_id,serving_rootfs_key,serving_runtime_release_id,
  target_release_id,configuration_fingerprint,secret_fingerprint,input_fingerprint,input_secret_fingerprint,captured_at)

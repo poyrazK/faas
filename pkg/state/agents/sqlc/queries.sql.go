@@ -1402,7 +1402,14 @@ SELECT a.slug, live.id AS deployment_id, c.card, (a.account_id <> $1) AS listed,
      OR ($4::boolean AND lst.skills IS NOT NULL))
    AND a.id IS DISTINCT FROM $5::uuid
    AND ($6::text = '' OR a.slug = $6)
-   AND ($7::text = '' OR strpos(c.search, $7) > 0)
+   -- Another account's search sees only what its listing offers.
+   AND ($7::text = '' OR CASE WHEN a.account_id = $1 OR cardinality(lst.skills) = 0
+     THEN strpos(c.search, $7) > 0
+     ELSE strpos(lower(concat_ws(E'\n', c.card->>'name', c.card->>'description', (
+       SELECT string_agg(concat_ws(E'\n', k.skill->>'id', k.skill->>'name', k.skill->>'description', (
+           SELECT string_agg(g.tag, ' ') FROM jsonb_array_elements_text(coalesce(k.skill->'tags', '[]'::jsonb)) AS g(tag))), E'\n')
+         FROM jsonb_array_elements(coalesce(c.card->'skills', '[]'::jsonb)) AS k(skill)
+        WHERE k.skill->>'id' = ANY(lst.skills)))), $7) > 0 END)
    AND a.slug > $8::text
    AND EXISTS (SELECT 1 FROM managed_realtime_endpoints e
                 WHERE e.app_id = a.id AND e.account_id = a.account_id AND e.slug = 'handoffs' AND e.enabled)
@@ -2553,7 +2560,7 @@ func (q *Queries) AgentMissionThread(ctx context.Context, db DBTX, arg AgentMiss
 }
 
 const agentMissionThreadState = `-- name: AgentMissionThreadState :one
-SELECT m.state, m.deadline_at FROM agent_mission_threads t JOIN agent_missions m ON m.id = t.mission_id
+SELECT m.state, m.deadline_at, (t.work_id IS NOT NULL)::boolean AS by_job FROM agent_mission_threads t JOIN agent_missions m ON m.id = t.mission_id
  WHERE t.endpoint_id = $1 AND t.thread_id = $2
 `
 
@@ -2565,13 +2572,14 @@ type AgentMissionThreadStateParams struct {
 type AgentMissionThreadStateRow struct {
 	State      string
 	DeadlineAt pgtype.Timestamptz
+	ByJob      bool
 }
 
 // Checked on every tool call of a thread, so one indexed join.
 func (q *Queries) AgentMissionThreadState(ctx context.Context, db DBTX, arg AgentMissionThreadStateParams) (AgentMissionThreadStateRow, error) {
 	row := db.QueryRow(ctx, agentMissionThreadState, arg.EndpointID, arg.ThreadID)
 	var i AgentMissionThreadStateRow
-	err := row.Scan(&i.State, &i.DeadlineAt)
+	err := row.Scan(&i.State, &i.DeadlineAt, &i.ByJob)
 	return i, err
 }
 
@@ -4536,9 +4544,10 @@ const claimAgentMissionParkedCalls = `-- name: ClaimAgentMissionParkedCalls :man
 UPDATE agent_mission_parked_calls p SET lease_until = $1::timestamptz, lease_token = gen_random_uuid(), attempts = p.attempts + 1
  WHERE p.id IN (SELECT c.id FROM agent_mission_parked_calls c JOIN agent_missions m ON m.id = c.mission_id
    WHERE (c.lease_until IS NULL OR c.lease_until < $2::timestamptz)
-   AND (m.state <> 'open' OR m.deadline_at <= $2 OR m.budget_cents > c.park_budget_cents)
+   AND (m.state <> 'open' OR m.deadline_at <= $2 OR m.budget_cents > c.park_budget_cents
+    OR c.budget_full AND m.budget_reached_at IS NULL)
    ORDER BY c.parked_at LIMIT $3::integer FOR UPDATE OF c SKIP LOCKED)
-RETURNING p.id, p.mission_id, p.account_id, p.endpoint_id, p.thread_id, p.call_id, p.operation, p.invocation, p.park_budget_cents, p.parked_at, p.lease_until, p.lease_token, p.attempts
+RETURNING p.id, p.mission_id, p.account_id, p.endpoint_id, p.thread_id, p.call_id, p.operation, p.invocation, p.park_budget_cents, p.budget_full, p.parked_at, p.lease_until, p.lease_token, p.attempts
 `
 
 type ClaimAgentMissionParkedCallsParams struct {
@@ -4547,8 +4556,10 @@ type ClaimAgentMissionParkedCallsParams struct {
 	MaxRows    int32
 }
 
-// Calls whose mission's budget was raised since they parked, or whose
-// mission ended, leased for one resume attempt.
+// Calls whose mission's budget was raised since they parked, that parked on
+// a full budget which has room again, or whose mission ended, leased for one
+// resume attempt. A price that did not fit waits for a raise, so it does not
+// spin.
 func (q *Queries) ClaimAgentMissionParkedCalls(ctx context.Context, db DBTX, arg ClaimAgentMissionParkedCallsParams) ([]AgentMissionParkedCall, error) {
 	rows, err := db.Query(ctx, claimAgentMissionParkedCalls, arg.LeaseUntil, arg.AsOf, arg.MaxRows)
 	if err != nil {
@@ -4568,6 +4579,7 @@ func (q *Queries) ClaimAgentMissionParkedCalls(ctx context.Context, db DBTX, arg
 			&i.Operation,
 			&i.Invocation,
 			&i.ParkBudgetCents,
+			&i.BudgetFull,
 			&i.ParkedAt,
 			&i.LeaseUntil,
 			&i.LeaseToken,
@@ -8729,6 +8741,8 @@ const finishAgentA2APush = `-- name: FinishAgentA2APush :exec
 UPDATE agent_a2a_push_configs SET delivered_key = $1, attempts = $2,
  next_attempt_at = $3, last_status = $4
  WHERE handoff_id = $5 AND config_id = $6
+ -- A config replaced since this claim is due for its own delivery.
+ AND next_attempt_at = $7::timestamptz
 `
 
 type FinishAgentA2APushParams struct {
@@ -8738,6 +8752,7 @@ type FinishAgentA2APushParams struct {
 	LastStatus    int32
 	HandoffID     pgtype.UUID
 	ConfigID      string
+	Lease         pgtype.Timestamptz
 }
 
 func (q *Queries) FinishAgentA2APush(ctx context.Context, db DBTX, arg FinishAgentA2APushParams) error {
@@ -8748,6 +8763,7 @@ func (q *Queries) FinishAgentA2APush(ctx context.Context, db DBTX, arg FinishAge
 		arg.LastStatus,
 		arg.HandoffID,
 		arg.ConfigID,
+		arg.Lease,
 	)
 	return err
 }
@@ -11259,6 +11275,24 @@ SELECT m.id FROM agent_missions m
  AND NOT EXISTS (SELECT 1 FROM agent_mission_threads t JOIN agent_handoffs h ON h.sender_endpoint = t.endpoint_id AND h.sender_thread = t.thread_id
    WHERE t.mission_id = m.id AND h.finished_at IS NULL AND h.expires_at > $2)
  AND NOT EXISTS (SELECT 1 FROM agent_mission_work w WHERE w.mission_id = m.id AND w.created_at > $1)
+ -- Started work still going, or ended since the cutoff: closing the mission
+ -- would cancel it. Refs of other shapes match nothing.
+ AND NOT EXISTS (
+   SELECT 1 FROM agent_mission_work w CROSS JOIN LATERAL (
+     SELECT CASE WHEN r.ref ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN r.ref::uuid END AS ref_id
+       FROM unnest(w.refs) AS r(ref)) x
+    WHERE w.mission_id = m.id AND w.state = 'started' AND CASE w.kind
+     WHEN 'job' THEN EXISTS (SELECT 1 FROM invocations i WHERE i.id = x.ref_id AND i.account_id = m.account_id
+       AND (i.state IN ('pending', 'dispatching') OR i.completed_at > $1))
+     WHEN 'run' THEN EXISTS (SELECT 1 FROM agent_runs a WHERE a.id = x.ref_id AND a.account_id = m.account_id
+       AND (a.finished_at IS NULL OR a.finished_at > $1))
+     WHEN 'task' THEN EXISTS (SELECT 1 FROM executions e WHERE e.id = x.ref_id AND e.account_id = m.account_id
+       AND (e.finished_at IS NULL OR e.finished_at > $1))
+     WHEN 'pipeline' THEN EXISTS (SELECT 1 FROM agent_execution_workflows f WHERE f.id = x.ref_id AND f.account_id = m.account_id
+       AND (f.finished_at IS NULL OR f.finished_at > $1))
+     WHEN 'sandbox' THEN EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.id = x.ref_id AND s.account_id = m.account_id
+       AND (s.closed_at IS NULL OR s.closed_at > $1))
+     ELSE false END)
  -- One mission, to recheck it under its lock.
  AND ($3::uuid IS NULL OR m.id = $3)
  ORDER BY m.created_at LIMIT 32
@@ -12483,6 +12517,10 @@ const insertAgentMissionThread = `-- name: InsertAgentMissionThread :exec
 INSERT INTO agent_mission_threads (endpoint_id, thread_id, mission_id, app_id, depth, lineage, handoff_id, work_id, joined_at, outside)
 VALUES ($1, $2, $3, $4, $5,
  $6::uuid[], $7, $8, $9, $10)
+ON CONFLICT (endpoint_id, thread_id) DO UPDATE SET mission_id = EXCLUDED.mission_id, app_id = EXCLUDED.app_id, depth = EXCLUDED.depth,
+ lineage = EXCLUDED.lineage, handoff_id = EXCLUDED.handoff_id, work_id = EXCLUDED.work_id, joined_at = EXCLUDED.joined_at,
+ outside = EXCLUDED.outside, member_ref = gen_random_uuid()
+ WHERE agent_mission_threads.work_id IS NOT NULL
 `
 
 type InsertAgentMissionThreadParams struct {
@@ -12498,6 +12536,8 @@ type InsertAgentMissionThreadParams struct {
 	Outside    bool
 }
 
+// A worker that joined by claiming a job may join again after that mission
+// ended; callers check that it did.
 func (q *Queries) InsertAgentMissionThread(ctx context.Context, db DBTX, arg InsertAgentMissionThreadParams) error {
 	_, err := db.Exec(ctx, insertAgentMissionThread,
 		arg.EndpointID,
@@ -19940,31 +19980,33 @@ func (q *Queries) OrgAgentA2ARemote(ctx context.Context, db DBTX, arg OrgAgentA2
 const parkAgentMissionCall = `-- name: ParkAgentMissionCall :one
 
 INSERT INTO agent_mission_parked_calls (mission_id, account_id, endpoint_id, thread_id, call_id, operation, invocation,
- park_budget_cents, parked_at)
+ park_budget_cents, budget_full, parked_at)
 SELECT m.id, m.account_id, $1, $2, $3, $4,
- $5, m.budget_cents, $6
- FROM agent_missions m WHERE m.id = $7 AND m.state = 'open'
+ $5, $6, $7, $8
+ FROM agent_missions m WHERE m.id = $9 AND m.state = 'open'
  AND (SELECT count(*) FROM agent_mission_parked_calls p WHERE p.mission_id = m.id
-      AND NOT (p.endpoint_id = $1 AND p.thread_id = $2 AND p.call_id = $3)) < $8::integer
+      AND NOT (p.endpoint_id = $1 AND p.thread_id = $2 AND p.call_id = $3)) < $10::integer
 ON CONFLICT (endpoint_id, thread_id, call_id) DO UPDATE SET mission_id = EXCLUDED.mission_id, invocation = EXCLUDED.invocation,
- operation = EXCLUDED.operation, park_budget_cents = EXCLUDED.park_budget_cents, parked_at = EXCLUDED.parked_at,
+ operation = EXCLUDED.operation, park_budget_cents = EXCLUDED.park_budget_cents, budget_full = EXCLUDED.budget_full, parked_at = EXCLUDED.parked_at,
  lease_until = NULL, lease_token = NULL, attempts = 0
 RETURNING id
 `
 
 type ParkAgentMissionCallParams struct {
-	EndpointID pgtype.UUID
-	ThreadID   string
-	CallID     string
-	Operation  string
-	Invocation []byte
-	ParkedAt   pgtype.Timestamptz
-	MissionID  pgtype.UUID
-	MaxParked  int32
+	EndpointID      pgtype.UUID
+	ThreadID        string
+	CallID          string
+	Operation       string
+	Invocation      []byte
+	ParkBudgetCents int64
+	BudgetFull      bool
+	ParkedAt        pgtype.Timestamptz
+	MissionID       pgtype.UUID
+	MaxParked       int32
 }
 
 // ADR-20261218143724 slice 1d: calls waiting for a mission budget decision.
-// Park a call (again) on the mission's current budget, up to max_parked per
+// Park a call (again) on the budget its refusal saw, up to max_parked per
 // mission. A retried call replaces its own row.
 func (q *Queries) ParkAgentMissionCall(ctx context.Context, db DBTX, arg ParkAgentMissionCallParams) (pgtype.UUID, error) {
 	row := db.QueryRow(ctx, parkAgentMissionCall,
@@ -19973,6 +20015,8 @@ func (q *Queries) ParkAgentMissionCall(ctx context.Context, db DBTX, arg ParkAge
 		arg.CallID,
 		arg.Operation,
 		arg.Invocation,
+		arg.ParkBudgetCents,
+		arg.BudgetFull,
 		arg.ParkedAt,
 		arg.MissionID,
 		arg.MaxParked,
@@ -20877,11 +20921,10 @@ func (q *Queries) RecordAbandonedSandboxSessionCapture(ctx context.Context, db D
 const recordAgentMissionSpend = `-- name: RecordAgentMissionSpend :one
 UPDATE agent_missions
    SET spent_millicents = $1, spend_checked_at = $2,
-       budget_reached_at = CASE
-           WHEN budget_reached_at IS NOT NULL THEN budget_reached_at
-           -- committed adds reserved and charged prices of paid handoffs.
-           WHEN $3::bigint >= budget_cents * 1000 THEN $2
-       END
+       -- committed adds reserved and charged prices of paid handoffs. A
+       -- reservation that ends without a charge makes room again.
+       budget_reached_at = CASE WHEN $3::bigint >= budget_cents * 1000
+           THEN coalesce(budget_reached_at, $2::timestamptz) END
  WHERE id = $4 AND state = 'open'
 RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id
 `

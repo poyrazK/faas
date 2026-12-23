@@ -26,7 +26,8 @@ func (c *cardRecorder) CopyAgentCard(_ context.Context, from, to string) error {
 }
 
 // adr: 20261218143724 §2.1 — a pushed production build stores its agent card
-// like an uploaded one, a branch build does not, and a retry copies the card
+// like an uploaded one, so does a branch build, whose release may be promoted
+// into production, and a retry copies the card
 // of the deployment it retries.
 func TestAgentCardOnPushAndRetry(t *testing.T) {
 	m, err := gregalemanifest.ParseBytes([]byte(`agent:
@@ -43,7 +44,7 @@ func TestAgentCardOnPushAndRetry(t *testing.T) {
 	cards := &cardRecorder{saved: map[string]string{}, copied: map[string]string{}}
 	s := &server{store: state.NewMemStore(), agentAPI: &agents.Handler{Store: cards}}
 	ctx := t.Context()
-	for scope, want := range map[string]bool{"": true, "staging": false} {
+	for _, scope := range []string{"", "staging"} {
 		prepare, problem := s.prepareBridgeBuild(ctx, state.Account{ID: "acct"}, state.App{ID: "app"}, m, scope)
 		if problem != nil {
 			t.Fatal(problem)
@@ -53,8 +54,8 @@ func TestAgentCardOnPushAndRetry(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if got := cards.saved["dep-"+scope] != ""; got != want {
-			t.Errorf("scope %q: card saved = %v, want %v", scope, got, want)
+		if cards.saved["dep-"+scope] == "" {
+			t.Errorf("scope %q: card not saved", scope)
 		}
 	}
 	if err := s.copyRetriedAgentCard(ctx, "dep-", "dep-2"); err != nil || cards.copied["dep-2"] != "dep-" {
@@ -83,5 +84,38 @@ func TestStatementAgentTasksCurrency(t *testing.T) {
 		if currency != tc.want || len(billed) != tc.billed {
 			t.Errorf("%s: %s with %d tasks, want %s with %d", tc.name, currency, len(billed), tc.want, tc.billed)
 		}
+	}
+}
+
+// cardCopyStore is a store whose deployments have cards.
+type cardCopyStore struct {
+	state.Store
+	copied map[string]string
+}
+
+func (c *cardCopyStore) CopyDeploymentAgentCard(_ context.Context, from, to string) error {
+	c.copied[to] = from
+	return nil
+}
+
+// adr: 20261218143724 §2.1 — a promoted release has the agent card of the
+// release it promotes, whose artifact it runs.
+func TestPromotionCopiesAgentCard(t *testing.T) {
+	ctx := t.Context()
+	_, mem, _, _, app := NewProjectLifecycleFixture(t)
+	store := &cardCopyStore{Store: mem, copied: map[string]string{}}
+	source, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Status: state.DeployPending})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Status: state.DeployPending})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := copyPromotedArtifactStamps(ctx, store, source, target.ID); err != nil {
+		t.Fatal(err)
+	}
+	if store.copied[target.ID] != source.ID {
+		t.Fatalf("copied cards %v, want %s from %s", store.copied, target.ID, source.ID)
 	}
 }

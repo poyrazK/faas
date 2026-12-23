@@ -7,6 +7,7 @@ package agents
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -44,15 +45,16 @@ const parkedField = "mission-parked-call"
 
 // ParkMissionCall parks a member's call. It reports false when the mission
 // ended or already holds AgentMissionParkedCallsMax calls; the caller then
-// answers the refusal at once.
-func (s *Store) ParkMissionCall(ctx context.Context, o EventOwner, mission, callID, operation string, invocation []byte, now time.Time) (bool, error) {
+// answers the refusal at once. The call waits on the budget its refusal
+// saw, so a raise that came in between resumes it.
+func (s *Store) ParkMissionCall(ctx context.Context, o EventOwner, refusal *MissionRefusal, callID, operation string, invocation []byte, now time.Time) (bool, error) {
 	sealed, err := s.payloads.Seal(parkedField, invocation, 1<<20, o.AccountID, o.EndpointID, o.ThreadID, callID)
 	if err != nil {
 		return false, err
 	}
 	_, err = s.q.ParkAgentMissionCall(ctx, s.pool, sqlc.ParkAgentMissionCallParams{EndpointID: eventID(o.EndpointID), ThreadID: o.ThreadID,
-		CallID: callID, Operation: operation, Invocation: sealed, ParkedAt: eventTime(now), MissionID: eventID(mission),
-		MaxParked: api.AgentMissionParkedCallsMax})
+		CallID: callID, Operation: operation, Invocation: sealed, ParkedAt: eventTime(now), MissionID: refusal.mission,
+		ParkBudgetCents: int64(refusal.Max), BudgetFull: refusal.full, MaxParked: api.AgentMissionParkedCallsMax})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -60,7 +62,10 @@ func (s *Store) ParkMissionCall(ctx context.Context, o EventOwner, mission, call
 }
 
 // ClaimParkedMissionCalls leases calls ready to run again: their mission's
-// budget was raised since they parked, or the mission ended.
+// budget was raised since they parked or has room again, or the mission
+// ended. A call that cannot be read is in the error, the others are returned
+// with it; after AgentMissionParkedAttempts tries it is dropped, since the
+// address of its answer cannot be read either.
 func (s *Store) ClaimParkedMissionCalls(ctx context.Context, now time.Time) ([]ParkedCall, error) {
 	rows, err := s.q.ClaimAgentMissionParkedCalls(ctx, s.pool, sqlc.ClaimAgentMissionParkedCallsParams{
 		LeaseUntil: eventTime(now.Add(api.AgentMissionParkedLeaseSeconds * time.Second)), AsOf: eventTime(now),
@@ -69,15 +74,20 @@ func (s *Store) ClaimParkedMissionCalls(ctx context.Context, now time.Time) ([]P
 		return nil, err
 	}
 	out := make([]ParkedCall, 0, len(rows))
+	var failures []error
 	for _, r := range rows {
 		c := ParkedCall{ID: r.ID.String(), MissionID: r.MissionID.String(), AccountID: r.AccountID.String(), EndpointID: r.EndpointID.String(),
 			ThreadID: r.ThreadID, CallID: r.CallID, Operation: r.Operation, ParkedAt: r.ParkedAt.Time.UTC(), Attempts: int(r.Attempts), leaseToken: r.LeaseToken.String()}
 		if c.Invocation, err = s.payloads.Open(ctx, parkedField, r.Invocation, c.AccountID, c.EndpointID, c.ThreadID, c.CallID); err != nil {
-			return nil, err
+			failures = append(failures, fmt.Errorf("parked call %s: %w", c.ID, err))
+			if c.Attempts >= api.AgentMissionParkedAttempts {
+				failures = append(failures, s.FinishParkedMissionCall(ctx, c))
+			}
+			continue
 		}
 		out = append(out, c)
 	}
-	return out, nil
+	return out, errors.Join(failures...)
 }
 
 // FinishParkedMissionCall drops a call after its resume attempt. A call
