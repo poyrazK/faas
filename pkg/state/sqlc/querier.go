@@ -1920,6 +1920,10 @@ type Querier interface {
 	// A customer deletes one capture of a live app; its profiles cascade.
 	DeleteProfileCapture(ctx context.Context, db DBTX, arg DeleteProfileCaptureParams) (int64, error)
 	DeleteProfileInvestigation(ctx context.Context, db DBTX, arg DeleteProfileInvestigationParams) (int64, error)
+	// The receipt restricts deleting its clone operation so cleanup can read it.
+	// Callers hold the project lock and have checked that no clone is unfinished
+	// and no stage is left, so nothing reads it again.
+	DeleteProjectCloneConfigurationOwnership(ctx context.Context, db DBTX, arg DeleteProjectCloneConfigurationOwnershipParams) error
 	DeleteProjectEnvironmentCloneTargetPolicies(ctx context.Context, db DBTX, arg DeleteProjectEnvironmentCloneTargetPoliciesParams) error
 	DeleteProjectEnvironmentSecret(ctx context.Context, db DBTX, arg DeleteProjectEnvironmentSecretParams) (int64, error)
 	DeleteProjectRegistryCredential(ctx context.Context, db DBTX, arg DeleteProjectRegistryCredentialParams) (int64, error)
@@ -5748,6 +5752,12 @@ type Querier interface {
 	// first) and 'other' for branch captures, crash captures and in-flight live
 	// migrations, which reference captures outside the snapshots table. A warm
 	// sandbox snapshot is only in its node's cache, so it is 'live' until retired.
+	// A sandbox session's pause, fork or checkpoint capture is 'other', evicted
+	// before live deployments' snapshots. A consumed one is listed only while this
+	// node may still read it: a waiting fork restores it, a pause not yet uploaded
+	// is a delta against it, or it is the capture a running session came from,
+	// which its next pause may be a delta against. The rest (older delta bases,
+	// abandoned pauses) are needed in the shared store at most.
 	ListReferencedSnapshotCaptureKeys(ctx context.Context, db DBTX) ([]ListReferencedSnapshotCaptureKeysRow, error)
 	// Approval policies whose only remaining approvals-capable channel is this
 	// one: deleting it would leave releases waiting for approval unannounced
