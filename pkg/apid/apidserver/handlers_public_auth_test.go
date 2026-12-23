@@ -38,8 +38,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -61,11 +60,11 @@ func withPublicAuthTestRecipient(t *testing.T) {
 	t.Helper()
 	prev := (*apidserver.SetSecretRecipient)
 	t.Cleanup(func() { (*apidserver.SetSecretRecipient) = prev })
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}
-	(*apidserver.SetSecretRecipient) = func() *age.X25519Recipient { return id.Recipient() }
+	(*apidserver.SetSecretRecipient) = func() *agekey.Recipient { return id.Recipient() }
 }
 
 // patchPublicAuth is the PATCH helper for this file's

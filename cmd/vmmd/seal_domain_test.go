@@ -9,8 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -23,7 +22,7 @@ func TestLoadRuntimeSealDomain(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "domains"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,16 +46,16 @@ func TestLoadRuntimeSealDomain(t *testing.T) {
 // identities after it; a contracted vmmd (ADR 20261022111812) has no legacy
 // identities and refuses to start without both domains.
 func TestUnsealIdentities(t *testing.T) {
-	newID := func() *age.X25519Identity {
-		id, err := age.GenerateX25519Identity()
+	newID := func() *agekey.Identity {
+		id, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}
 		return id
 	}
 	runtime, build, fleet, host := newID(), newID(), newID(), newID()
-	ids := func(xs ...*age.X25519Identity) []*age.X25519Identity { return xs }
-	same := func(got, want []*age.X25519Identity) bool {
+	ids := func(xs ...*agekey.Identity) []*agekey.Identity { return xs }
+	same := func(got, want []*agekey.Identity) bool {
 		if len(got) != len(want) {
 			return false
 		}
@@ -79,7 +78,7 @@ func TestUnsealIdentities(t *testing.T) {
 	if err != nil || !same(gotHost, ids(runtime)) || !same(gotRegistry, ids(build)) {
 		t.Fatalf("contracted = %v, %v, %v; want each domain alone", gotHost, gotRegistry, err)
 	}
-	for name, staged := range map[string][2][]*age.X25519Identity{
+	for name, staged := range map[string][2][]*agekey.Identity{
 		"no runtime domain": {nil, ids(build)},
 		"no build domain":   {ids(runtime), nil},
 	} {
@@ -113,7 +112,7 @@ func TestUnsealIdentities(t *testing.T) {
 // contracted, pulls builder registries through the secretd mirror, and has
 // no build identity left on disk.
 func TestCheckBuildRetired(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +178,7 @@ func TestLoadConfig_BuildSealDomainRetiredSwitch(t *testing.T) {
 // opens runtime secrets, opens them through secretd, and seals capture keys
 // to the runtime recipient.
 func TestRuntimeRetiredRecipient(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +245,7 @@ func TestRun_ContractedVMMDSkipsLegacyIdentities(t *testing.T) {
 		configPath:  cfgPath,
 		detectFC:    func(context.Context) (string, error) { return "1.7.0", nil },
 		loadHostKey: load,
-		loadHostKeys: func(string) ([]*age.X25519Identity, error) {
+		loadHostKeys: func(string) ([]*agekey.Identity, error) {
 			t.Fatal("a contracted vmmd loaded the fleet and host identities")
 			return nil, nil
 		},

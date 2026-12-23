@@ -23,9 +23,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	commitwork "github.com/onebox-faas/faas/pkg/commit"
 	"github.com/onebox-faas/faas/pkg/commitmanaged"
@@ -114,7 +114,7 @@ func runCommitProducerHandoff(t *testing.T, h *e2etest.Harness, store *state.PgS
 	if _, err := customer.Exec(ctx, `INSERT INTO public.gregale_commit_binding(source_id) VALUES($1::uuid)`, src.ID); err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +384,7 @@ func runCommitProducerHandoff(t *testing.T, h *e2etest.Harness, store *state.PgS
 			t.Fatal(err)
 		}
 		t.Setenv("PGSSLROOTCERT", cluster.CAPath)
-		peer := &commitmanaged.Manager{Store: store, Identities: []*age.X25519Identity{identity}, Policy: commitwork.NetworkPolicy{
+		peer := &commitmanaged.Manager{Store: store, Identities: []*agekey.Identity{identity}, Policy: commitwork.NetworkPolicy{
 			Hosts: map[string]bool{"localhost": true}, Prefixes: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")},
 		}}
 		peerCtx, cancelPeer := context.WithCancel(t.Context())

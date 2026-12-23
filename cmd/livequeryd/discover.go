@@ -13,8 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/livequery/liveserver"
 	"github.com/onebox-faas/faas/pkg/livequery/schemalog"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -79,7 +78,7 @@ func discover(ctx context.Context, f *fleet, keys *keySource, d discovery, log *
 
 // discovered opens each row's login into a database. A row whose login does
 // not open is skipped and logged.
-func discovered(rows []livekeys.LiveDatabase, identities []*age.X25519Identity, d discovery, log *slog.Logger) []database {
+func discovered(rows []livekeys.LiveDatabase, identities []*agekey.Identity, d discovery, log *slog.Logger) []database {
 	out := make([]database, 0, len(rows))
 	for _, row := range rows {
 		db, err := discoveredDatabase(row, identities, d)
@@ -92,7 +91,7 @@ func discovered(rows []livekeys.LiveDatabase, identities []*age.X25519Identity, 
 	return out
 }
 
-func discoveredDatabase(row livekeys.LiveDatabase, identities []*age.X25519Identity, d discovery) (database, error) {
+func discoveredDatabase(row livekeys.LiveDatabase, identities []*agekey.Identity, d discovery) (database, error) {
 	if !databaseIDPattern.MatchString(row.DatabaseID) {
 		return database{}, fmt.Errorf("database ID %q", row.DatabaseID)
 	}

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/clonevalues"
 	"github.com/onebox-faas/faas/pkg/apid/dataapimcp"
@@ -156,7 +156,7 @@ func (s *server) cloneMCPSourceKeys(ctx context.Context, op state.ProjectEnviron
 // sealCloneValueChange seals the change's new secret values as app secrets
 // are sealed (sealSecretValue).
 func sealCloneValueChange(accountID string, change clonevalues.Change, captured map[string]state.ProjectEnvironmentCloneSecretValue,
-	recipient *age.X25519Recipient, fingerprint func(string) string, maxBytes int) (state.ProjectEnvironmentCloneValueOverride, error) {
+	recipient *agekey.Recipient, fingerprint func(string) string, maxBytes int) (state.ProjectEnvironmentCloneValueOverride, error) {
 	override := state.ProjectEnvironmentCloneValueOverride{DropVariables: change.DropVariables, DropSecrets: change.DropSecrets}
 	if len(change.Variables) > 0 {
 		override.Variables = change.Variables

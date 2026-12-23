@@ -10,8 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/livequeries"
 	"github.com/onebox-faas/faas/pkg/livequery/seal"
@@ -115,14 +114,14 @@ type harness struct {
 	svc      *livequeries.Service
 	db       *databases
 	keys     *keys
-	identity *age.X25519Identity
+	identity *agekey.Identity
 	changed  int
 	audits   []string
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

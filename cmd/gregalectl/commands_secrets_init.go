@@ -52,10 +52,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"filippo.io/age"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	dbbounds "github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/releaseinstall"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -369,7 +368,7 @@ func enforceFileMode(path string, mode os.FileMode) error {
 
 // writeHostAge calls secretbox.GenerateAndSaveHostKey to write a
 // fresh X25519 identity with mode 0400.
-func writeHostAge(path string, force bool) (*age.X25519Identity, error) {
+func writeHostAge(path string, force bool) (*agekey.Identity, error) {
 	if !force {
 		if _, err := os.Stat(path); err == nil {
 			return nil, fmt.Errorf("%w: %s", ErrSecretsInitRefuseOverwrite, path)
@@ -391,7 +390,7 @@ func writeHostAge(path string, force bool) (*age.X25519Identity, error) {
 // (0444). apid loads it through LoadCredential=cd_host_age_recipient; a fresh
 // control plane had host.age but no host.age.pub, so apid never started
 // (status 243/CREDENTIALS). The file is derived, so a stale copy is replaced.
-func writeHostAgeRecipient(path string, id *age.X25519Identity) error {
+func writeHostAgeRecipient(path string, id *agekey.Identity) error {
 	want := []byte(id.Recipient().String())
 	if got, err := os.ReadFile(path); err == nil && bytes.Equal(got, want) {
 		return enforceFileMode(path, 0o444)
@@ -411,7 +410,7 @@ func writeHostAgeRecipient(path string, id *age.X25519Identity) error {
 // writeOrLoadHostAge is the deployment-retry variant of writeHostAge. An
 // existing identity is load-bearing state: preserve it and derive the
 // fingerprint from the same bytes instead of rotating it during a retry.
-func writeOrLoadHostAge(path string, force, preserveExisting bool) (*age.X25519Identity, error) {
+func writeOrLoadHostAge(path string, force, preserveExisting bool) (*agekey.Identity, error) {
 	if preserveExisting {
 		if _, err := os.Stat(path); err == nil {
 			id, loadErr := secretbox.LoadHostKey(path)

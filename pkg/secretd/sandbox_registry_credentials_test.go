@@ -6,11 +6,11 @@ import (
 	"log/slog"
 	"testing"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/pki"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -52,10 +52,10 @@ func TestSealSandboxRegistryCredential(t *testing.T) {
 		{"project:" + sandboxProject, "index.docker.io"}: {username: "hubuser", sealed: sealRegistry(secretd.RegistryCredentialNamespace, "dckr_pat_hub")},
 	}
 	store := &sandboxRegistryStore{fakeStore: f.store}
-	server := secretd.NewServer(store, []*age.X25519Identity{f.id}, 0, slog.New(slog.NewTextHandler(io.Discard, nil))).
+	server := secretd.NewServer(store, []*agekey.Identity{f.id}, 0, slog.New(slog.NewTextHandler(io.Discard, nil))).
 		WithPeerNode(func(context.Context) (string, error) { return f.caller, nil }).
 		WithSandboxCredentialRecipient(fleet.Recipient()).
-		WithBuildIdentities([]*age.X25519Identity{build})
+		WithBuildIdentities([]*agekey.Identity{build})
 	seal := func(project, registry string) (*secretdpb.SealSandboxRegistryCredentialResponse, codes.Code) {
 		resp, err := server.SealSandboxRegistryCredential(f.ctx, &secretdpb.SealSandboxRegistryCredentialRequest{AccountId: sandboxAccount,
 			ProjectId: project, Registry: registry, CredentialSet: credentialSet, CreatedBy: "key:k1"})
@@ -73,7 +73,7 @@ func TestSealSandboxRegistryCredential(t *testing.T) {
 	if code != codes.OK {
 		t.Fatalf("seal = %v", code)
 	}
-	ns, plain, err := secretbox.OpenBytesMulti([]*age.X25519Identity{fleet}, resp.GetSealed())
+	ns, plain, err := secretbox.OpenBytesMulti([]*agekey.Identity{fleet}, resp.GetSealed())
 	if err != nil || ns != api.SandboxCredentialsNamespace(credentialSet) || string(plain) != "ghp_registry_secret" || resp.GetUsername() != "octo" {
 		t.Fatalf("opened %q %q %q %v", ns, plain, resp.GetUsername(), err)
 	}
@@ -105,7 +105,7 @@ func TestSealSandboxRegistryCredential(t *testing.T) {
 		t.Fatalf("docker hub alias = %v %q", code, resp.GetUsername())
 	}
 	// Without the build identities secretd cannot open the password.
-	off := secretd.NewServer(store, []*age.X25519Identity{f.id}, 0, slog.New(slog.NewTextHandler(io.Discard, nil))).
+	off := secretd.NewServer(store, []*agekey.Identity{f.id}, 0, slog.New(slog.NewTextHandler(io.Discard, nil))).
 		WithPeerNode(func(context.Context) (string, error) { return pki.ApidSandboxCredentialsClient, nil }).
 		WithSandboxCredentialRecipient(fleet.Recipient())
 	if _, err := off.SealSandboxRegistryCredential(f.ctx, &secretdpb.SealSandboxRegistryCredentialRequest{AccountId: sandboxAccount,
@@ -114,9 +114,9 @@ func TestSealSandboxRegistryCredential(t *testing.T) {
 	}
 }
 
-func mustIdentity(t *testing.T) *age.X25519Identity {
+func mustIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,7 @@ package apidserver_test
 import (
 	"encoding/json"
 	"errors"
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -17,8 +17,8 @@ func TestNamedPipelineRetryRestartBudgetAndCancellation(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	identity := apidserver.EnableExecutionAPIForTest(t, &e)
 	old, olds := *apidserver.MfaIdentity, *apidserver.MfaIdentities
-	*apidserver.MfaIdentity = func() *age.X25519Identity { return identity }
-	*apidserver.MfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	*apidserver.MfaIdentity = func() *agekey.Identity { return identity }
+	*apidserver.MfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	t.Cleanup(func() { *apidserver.MfaIdentity, *apidserver.MfaIdentities = old, olds })
 	server := *e.S()
 	store := *e.Store()

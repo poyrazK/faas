@@ -14,8 +14,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/checkpoint"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/connectionfence"
@@ -109,7 +109,7 @@ func (s Sealed) ValidateMetadata() error {
 	if len(s.Ciphertext) > api.PostgresCopyCiphertextMaxBytes {
 		return pgerrors.ErrQuotaExceeded
 	}
-	key, err := age.ParseX25519Recipient(s.KeyID)
+	key, err := agekey.ParseRecipient(s.KeyID)
 	if err != nil || key.String() != s.KeyID || len(s.Ciphertext) == 0 || !hexDigest(s.Fingerprint) || !hexDigest(s.CiphertextSHA256) {
 		return pgerrors.ErrInvalid
 	}
@@ -120,7 +120,7 @@ func (s Sealed) ValidateMetadata() error {
 	return nil
 }
 
-func Seal(recipient *age.X25519Recipient, scope Scope, request checkpoint.CheckpointConnectionRequest, key [32]byte) (Sealed, error) {
+func Seal(recipient *agekey.Recipient, scope Scope, request checkpoint.CheckpointConnectionRequest, key [32]byte) (Sealed, error) {
 	if recipient == nil || scope.Validate() != nil || request.Validate() != nil || key == ([32]byte{}) {
 		return Sealed{}, pgerrors.ErrInvalid
 	}
@@ -155,7 +155,7 @@ func Seal(recipient *age.X25519Recipient, scope Scope, request checkpoint.Checkp
 
 // Recover the committed original selection only. Missing keys, mismatched
 // scope or damaged ciphertext never permit a new selection or fingerprint key.
-func Open(identities []*age.X25519Identity, expected Scope, sealed Sealed) (Selection, error) {
+func Open(identities []*agekey.Identity, expected Scope, sealed Sealed) (Selection, error) {
 	if expected.Validate() != nil {
 		return Selection{}, pgerrors.ErrInvalid
 	}
@@ -165,7 +165,7 @@ func Open(identities []*age.X25519Identity, expected Scope, sealed Sealed) (Sele
 	if expected != sealed.Scope {
 		return Selection{}, pgerrors.ErrConflict
 	}
-	matching := []*age.X25519Identity{}
+	matching := []*agekey.Identity{}
 	for _, identity := range identities {
 		if identity != nil && identity.Recipient().String() == sealed.KeyID {
 			matching = append(matching, identity)

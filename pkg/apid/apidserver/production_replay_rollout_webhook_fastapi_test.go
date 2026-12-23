@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/previewrepro"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -44,12 +44,12 @@ type comparisonRolloutWebhookFixture struct {
 func newComparisonRolloutWebhookFixture(ctx context.Context, t *testing.T, f productionDiagnosisFixture, log *slog.Logger,
 	disconnect, restart func()) *comparisonRolloutWebhookFixture {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	secret := uuid.NewString()
-	sealed, err := secretbox.SealBytesTo([]*age.X25519Recipient{identity.Recipient()}, api.AppWebhookSecretNamespace, []byte(secret), api.AppWebhookSecretMaxBytes)
+	sealed, err := secretbox.SealBytesTo([]*agekey.Recipient{identity.Recipient()}, api.AppWebhookSecretNamespace, []byte(secret), api.AppWebhookSecretMaxBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func newComparisonRolloutWebhookFixture(ctx context.Context, t *testing.T, f pro
 	}
 	dispatcher := webhook.NewDispatcher(f.store, nil, log).WithTick(20 * time.Millisecond).
 		WithBackoffs(map[state.AppWebhookRetryPolicy][]time.Duration{state.AppWebhookRetryDefault: {50 * time.Millisecond}})
-	dispatcher.IdentityLoader = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	dispatcher.IdentityLoader = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	dispatcher.HTTPClient = receiver.Client()
 	run, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)

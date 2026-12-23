@@ -5,15 +5,15 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 func TestFleetPreviousIdentityOverlap(t *testing.T) {
 	for _, credentials := range []bool{false, true} {
 		t.Run(map[bool]string{false: "canonical", true: "credentials"}[credentials], func(t *testing.T) {
 			dir := t.TempDir()
-			current, _ := age.GenerateX25519Identity()
-			previous, _ := age.GenerateX25519Identity()
+			current, _ := agekey.GenerateClassicIdentity()
+			previous, _ := agekey.GenerateClassicIdentity()
 			name, oldName := "fleet.age", "fleet.age.previous"
 			if credentials {
 				name, oldName = "faas_fleet_age_identity", "faas_fleet_age_identity_previous"

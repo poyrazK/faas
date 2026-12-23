@@ -13,6 +13,7 @@ import (
 
 	"filippo.io/age"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/analyticsarchive"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -71,7 +72,7 @@ type fixture struct {
 	ctx      context.Context
 	store    *state.MemStore
 	objects  *fakeObjects
-	identity *age.X25519Identity
+	identity *agekey.Identity
 	scope    state.FeatureFlagScope
 	customer string
 	now      time.Time
@@ -97,7 +98,7 @@ func newFixture(t *testing.T, plan api.Plan) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +197,7 @@ func TestArchiveMovesOldDaysToTheBucket(t *testing.T) {
 	if err != nil || len(page.Rows) != 1 || page.More || page.Rows[0].Name != "order_completed" || page.Rows[0].Value != 1200 {
 		t.Fatalf("page 2 = %+v, %v", page, err)
 	}
-	other, _ := age.GenerateX25519Identity()
+	other, _ := agekey.GenerateClassicIdentity()
 	if _, err := (analyticsarchive.Reader{Objects: f.objects, Identities: func() []age.Identity { return []age.Identity{other} }}).
 		ReadPart(f.ctx, key, 0, "", from, until, 10); err == nil {
 		t.Fatal("another identity opened the archive")

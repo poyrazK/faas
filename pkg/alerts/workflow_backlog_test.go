@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
@@ -35,7 +35,7 @@ func TestEvaluatorStoredWorkflowBacklogThresholdCooldownAndRecovery(t *testing.T
 	dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
 	now := wake.Add(-time.Second)
 	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: store, Audit: audit.New(store, discardLog(), nil, "meterd"),
-		Identity: func() *age.X25519Identity { return ident }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
+		Identity: func() *agekey.Identity { return ident }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
 	tick := func(at time.Time, fires int) {
 		t.Helper()
 		now = at

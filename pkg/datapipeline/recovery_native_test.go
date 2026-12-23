@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/commit"
 )
@@ -112,7 +112,7 @@ func newNativeRecoveryFixture(t *testing.T, initialSQL string, serving ...*api.D
 	if _, err = f.source.Exec(ctx, initialSQL); err != nil {
 		t.Fatal(err)
 	}
-	var identity *age.X25519Identity
+	var identity *agekey.Identity
 	var account string
 	f.service, f.store, identity, account = testService(t)
 	f.connection, err = f.service.CreateConnection(ctx, account, api.CreateDataConnectionRequest{Name: "recovery-source", ConnectionURL: f.raw})
@@ -156,7 +156,7 @@ func newNativeRecoveryFixture(t *testing.T, initialSQL string, serving ...*api.D
 			return u.String(), nil
 		},
 	}
-	f.worker = &Worker{Store: f.store, Engine: f.engine, Identities: []*age.X25519Identity{identity}, Allowed: f.service.Allowed}
+	f.worker = &Worker{Store: f.store, Engine: f.engine, Identities: []*agekey.Identity{identity}, Allowed: f.service.Allowed}
 	f.await(t, "live")
 	return f
 }

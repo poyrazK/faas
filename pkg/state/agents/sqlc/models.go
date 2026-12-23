@@ -1670,6 +1670,7 @@ type SandboxWarmSnapshot struct {
 	MemBytes          int64
 	ChangedAt         pgtype.Timestamptz
 	LastUsedAt        pgtype.Timestamptz
+	Docker            bool
 }
 
 type SandboxWorkflowStage struct {

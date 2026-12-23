@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copydatabases"
@@ -76,8 +76,8 @@ func TestPGClonePostgresDatabaseSQLPinsWorkerRetainsOriginalReceiptAcrossLostRec
 	}
 	before := x.p.targetSQLCalls
 	oldKey := mfaIdentities()[0]
-	current, _ := age.GenerateX25519Identity()
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current, nil, oldKey} }
+	current, _ := agekey.GenerateClassicIdentity()
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current, nil, oldKey} }
 	setSecretRecipient = nil
 	service := x.f.srv.managedPostgres
 	x.f.srv.managedPostgres = nil
@@ -130,7 +130,7 @@ func TestPGClonePostgresDatabaseSQLPinsWorkerRejectsUnchargedAndChangedFirstCapt
 			oid := f.closedOID
 			switch fault {
 			case "recipient":
-				setSecretRecipient = func() *age.X25519Recipient { other, _ := age.GenerateX25519Identity(); return other.Recipient() }
+				setSecretRecipient = func() *agekey.Recipient { other, _ := agekey.GenerateClassicIdentity(); return other.Recipient() }
 			case "provider pre":
 				x.beforeSQL = func(context.Context) error { return managedpostgres.ErrConflict }
 			case "provider post":

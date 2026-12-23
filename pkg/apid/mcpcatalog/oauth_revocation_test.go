@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -35,7 +35,7 @@ func testOAuthRevocation(t *testing.T, store state.Store, success bool) {
 	monitor := store.(state.MCPCatalogMonitorStore)
 	flows := store.(state.MCPCatalogOAuthStore)
 	jobs := store.(state.MCPCatalogOAuthRevocationStore)
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	clientSealed, _ := secretbox.Seal(identity.Recipient(), secretbox.Envelope{"CLIENT": "PRIVATE_CLIENT"})
 	if err = store.UpsertAppSecret(ctx, acct.ID, app.ID, "CLIENT", clientSealed); err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func testOAuthRevocation(t *testing.T, store state.Store, success bool) {
 		t.Fatal(err)
 	}
 	calls := []string{}
-	runner := ObserverRunner{Store: store, Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} }, Client: &http.Client{Transport: oauthRoundTripper(func(req *http.Request) (*http.Response, error) {
+	runner := ObserverRunner{Store: store, Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} }, Client: &http.Client{Transport: oauthRoundTripper(func(req *http.Request) (*http.Response, error) {
 		if req.URL.String() != cfg.Observer.OAuth.RevocationEndpoint {
 			t.Error("wrong immutable endpoint")
 		}

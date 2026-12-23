@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
@@ -40,7 +40,7 @@ func startEnvironmentBackupRefreshWorkers(t *testing.T, pool *pgxpool.Pool, data
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func startEnvironmentBackupRefreshWorkers(t *testing.T, pool *pgxpool.Pool, data
 	for _, db := range databases {
 		provider.databases[db.ID] = db
 	}
-	exports := postgresexport.New(pool, staging, provider, identity.Recipient, func() []*age.X25519Identity { return []*age.X25519Identity{identity} })
+	exports := postgresexport.New(pool, staging, provider, identity.Recipient, func() []*agekey.Identity { return []*agekey.Identity{identity} })
 	schedules := postgresexport.NewBackupSchedules(pool, exports, provider)
 	verifications := postgresexport.NewBackupVerifications(schedules, provider, provider)
 	ctx, cancel := context.WithCancel(t.Context())

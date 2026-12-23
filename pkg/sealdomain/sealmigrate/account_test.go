@@ -6,8 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/executionpayload"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
@@ -70,21 +69,21 @@ func (f *accountValues) ResealAccountValue(_ context.Context, v state.AccountSea
 
 func TestMigrateAccount(t *testing.T) {
 	domain, fleet := mustIdentity(t), mustIdentity(t)
-	to := func(ids ...*age.X25519Identity) []*age.X25519Recipient {
-		var rs []*age.X25519Recipient
+	to := func(ids ...*agekey.Identity) []*agekey.Recipient {
+		var rs []*agekey.Recipient
 		for _, id := range ids {
 			rs = append(rs, id.Recipient())
 		}
 		return rs
 	}
-	envelope := func(env secretbox.Envelope, ids ...*age.X25519Identity) []byte {
+	envelope := func(env secretbox.Envelope, ids ...*agekey.Identity) []byte {
 		b, err := secretbox.SealTo(to(ids...), env)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return b
 	}
-	blob := func(namespace, value string, ids ...*age.X25519Identity) []byte {
+	blob := func(namespace, value string, ids ...*agekey.Identity) []byte {
 		b, err := secretbox.SealBytesTo(to(ids...), namespace, []byte(value), 4096)
 		if err != nil {
 			t.Fatal(err)
@@ -113,7 +112,7 @@ func TestMigrateAccount(t *testing.T) {
 	f.put(state.AccountSealedValue{Kind: state.AccountSealedPagerDutyAck, ID: "rule-1/fallback", Sealed: blob(api.MCPReadinessPagerDutyWebhookSecretNamespace, "pd-secret-2", fleet)})
 	f.rotate = "rule-1/fallback"
 
-	report, err := sealmigrate.MigrateAccount(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateAccount(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +132,7 @@ func TestMigrateAccount(t *testing.T) {
 			t.Errorf("%s %s still opens with the fleet identity", kind, id)
 		}
 	}
-	if env, err := secretbox.OpenMulti([]*age.X25519Identity{domain}, f.rows[state.AccountSealedMFASecret]["a1"].Sealed); err != nil || env["MFA_SECRET"] != mfa["MFA_SECRET"] {
+	if env, err := secretbox.OpenMulti([]*agekey.Identity{domain}, f.rows[state.AccountSealedMFASecret]["a1"].Sealed); err != nil || env["MFA_SECRET"] != mfa["MFA_SECRET"] {
 		t.Fatalf("TOTP secret domain open = %v", err)
 	}
 	if ns, _, err := secretbox.OpenBytes(domain, f.rows[state.AccountSealedBillingKey]["acct-1/stripe"].Sealed); err != nil || ns != api.BillingProviderKeyNamespace("stripe", "acct-1") {
@@ -143,11 +142,11 @@ func TestMigrateAccount(t *testing.T) {
 	if p.KID != domain.Recipient().String() {
 		t.Fatalf("plan key id = %q, want the domain recipient", p.KID)
 	}
-	if got, err := executionpayload.DecodeWorkflowPlan(context.Background(), []*age.X25519Identity{domain}, p.Sealed, p.KID); err != nil || !bytes.Equal(got, plan) {
+	if got, err := executionpayload.DecodeWorkflowPlan(context.Background(), []*agekey.Identity{domain}, p.Sealed, p.KID); err != nil || !bytes.Equal(got, plan) {
 		t.Fatalf("worker decode of the re-sealed plan = %q, %v", got, err)
 	}
 
-	again, err := sealmigrate.MigrateAccount(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateAccount(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil || again.Resealed != 1 || again.Changed != 0 || again.Current != 7 {
 		t.Fatalf("second run = %+v, %v; want only the rotated acknowledgement re-sealed", again, err)
 	}
@@ -158,7 +157,7 @@ func TestMigrateAccount(t *testing.T) {
 func TestMigrateAccountReportsCloneRows(t *testing.T) {
 	domain, fleet := mustIdentity(t), mustIdentity(t)
 	f := &accountValues{rows: map[string]map[string]state.AccountSealedValue{}, clones: 3}
-	report, err := sealmigrate.MigrateAccount(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateAccount(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -26,8 +26,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -82,7 +82,7 @@ func newCustomerHTTPFixture(t *testing.T) *customerHTTPFixture {
 	objectPath, backend := customerWorkflowAccounting(t)
 	configPath := filepath.Join(t.TempDir(), "apid.toml")
 	mustCustomerHTTP(t, os.WriteFile(configPath, []byte(fmt.Sprintf("operations_preview_policy_path = %q\noperations_workload_jwks_path = %q\n", f.policyPath, jwksPath)), 0600))
-	ageKey, err := age.GenerateX25519Identity()
+	ageKey, err := agekey.GenerateClassicIdentity()
 	mustCustomerHTTP(t, err)
 	agePath := filepath.Join(t.TempDir(), "host.age")
 	mustCustomerHTTP(t, secretbox.WriteHostKeyAtPath(agePath, ageKey))
