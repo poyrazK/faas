@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -243,8 +244,10 @@ func TestGroupCredentialsNeedSecretsWrite(t *testing.T) {
 		"personal organization, no scope":   {&state.APIKey{ID: "k7", OrgID: "personal-mine", Scopes: []string{"sandboxes:write"}}, body, http.StatusForbidden},
 		"another person's organization key": {&state.APIKey{ID: "k8", OrgID: "personal-theirs", Scopes: []string{api.ScopeAdmin}}, body, http.StatusForbidden},
 		"unknown organization key":          {&state.APIKey{ID: "k9", OrgID: "org-gone", Scopes: []string{api.ScopeAdmin}}, body, http.StatusForbidden},
-		"app key":                           {&state.APIKey{ID: "k10", AppID: "app-1", OrgID: "personal-mine", Scopes: []string{api.ScopeAdmin}}, body, http.StatusForbidden},
-		"sandboxes key and inline":          {&state.APIKey{ID: "k5", Scopes: []string{"sandboxes:write"}}, inline, http.StatusCreated},
+		// A store failure is retryable, not a permission refusal.
+		"organization lookup fails": {&state.APIKey{ID: "k11", OrgID: orgLookupFails, Scopes: []string{api.ScopeSecretsWrite}}, body, http.StatusServiceUnavailable},
+		"app key":                   {&state.APIKey{ID: "k10", AppID: "app-1", OrgID: "personal-mine", Scopes: []string{api.ScopeAdmin}}, body, http.StatusForbidden},
+		"sandboxes key and inline":  {&state.APIKey{ID: "k5", Scopes: []string{"sandboxes:write"}}, inline, http.StatusCreated},
 	} {
 		r := httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(tc.body))
 		r = r.WithContext(middleware.WithPrincipal(r.Context(), pro(), tc.key, nil))
@@ -261,12 +264,18 @@ func TestGroupCredentialsNeedSecretsWrite(t *testing.T) {
 type personalOrgs map[string]state.Org
 
 func (o personalOrgs) OrgByID(_ context.Context, id string) (state.Org, error) {
+	if id == orgLookupFails {
+		return state.Org{}, errors.New("pool exhausted")
+	}
 	org, ok := o[id]
 	if !ok {
 		return state.Org{}, state.ErrNotFound
 	}
 	return org, nil
 }
+
+// orgLookupFails is the organization ID whose lookup fails with a store error.
+const orgLookupFails = "org-store-down"
 
 func (personalOrgs) OrgBySlug(context.Context, string) (state.Org, error) {
 	return state.Org{}, state.ErrNotFound

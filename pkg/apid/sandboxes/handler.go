@@ -374,7 +374,17 @@ func (h *Handler) groupCredentialAccess(r *http.Request) *api.Problem {
 	if key == nil {
 		return nil
 	}
-	if key.AppID != "" || key.OrgID != "" && !h.personalOrgKey(r.Context(), key.OrgID, acct.ID) {
+	personal := key.OrgID == ""
+	if !personal && key.AppID == "" {
+		var err error
+		if personal, err = h.personalOrgKey(r.Context(), key.OrgID, acct.ID); err != nil {
+			if h.Log != nil {
+				h.Log.Error("sandbox group credentials: look up the key's organization", "key_id", key.ID, "org_id", key.OrgID, "err", err)
+			}
+			return api.ErrCapacity("could not check the key's organization; retry shortly")
+		}
+	}
+	if key.AppID != "" || !personal {
 		return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Secret groups unavailable to this key",
 			"a session's secret group credentials need a personal API key; organization and app keys cannot use them yet")
 	}
@@ -386,15 +396,22 @@ func (h *Handler) groupCredentialAccess(r *http.Request) *api.Problem {
 }
 
 // personalOrgKey reports whether orgID is accountID's personal organization.
-// Without a store that resolves organizations by ID it is false, which
-// refuses the key.
-func (h *Handler) personalOrgKey(ctx context.Context, orgID, accountID string) bool {
+// An organization that does not exist, or a store that cannot resolve one by
+// ID, is not personal; any other lookup failure is returned, so a store
+// outage is not answered as a permission refusal.
+func (h *Handler) personalOrgKey(ctx context.Context, orgID, accountID string) (bool, error) {
 	orgs, ok := h.Orgs.(middleware.OrgByIDResolver)
 	if !ok {
-		return false
+		return false, nil
 	}
 	org, err := orgs.OrgByID(ctx, orgID)
-	return err == nil && org.Personal && org.PersonalOwnerAccountID != nil && *org.PersonalOwnerAccountID == accountID
+	if errors.Is(err, state.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("look up organization %s: %w", orgID, err)
+	}
+	return org.Personal && org.PersonalOwnerAccountID != nil && *org.PersonalOwnerAccountID == accountID, nil
 }
 
 // sessionCreator names who creates a session for secretd's record of a
