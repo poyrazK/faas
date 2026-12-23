@@ -251,7 +251,8 @@ These are built but switched off. Ask us if you need one.
   /v1/sandbox-egress-addresses` returns the list. It needs `web` or
   `registries` and does not combine with an egress proxy. In the CLI:
   `gregale sandbox egress address list` and
-  `gregale sandbox session create --static-egress shared`.
+  `gregale sandbox session create --static-egress shared`. The list covers
+  IPv4 only; IPv6 connections leave from other addresses.
 - Browser request rules (block, change or mock requests), form actions by
   selector, and structured extraction.
 

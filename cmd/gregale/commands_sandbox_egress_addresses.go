@@ -47,5 +47,8 @@ func printSandboxEgressAddresses(a api.SandboxEgressAddresses) {
 	}
 	if len(a.Shared) > 0 {
 		_, _ = fmt.Fprintln(osStdout, "Allow every shared address, then use: gregale sandbox session create --static-egress shared")
+		// ADR-20261220090000 §4: a pool node may also give the session IPv6,
+		// which leaves from an address this list does not hold yet.
+		_, _ = fmt.Fprintln(osStdout, "The list covers IPv4 only. A session may reach a host that has an IPv6 address over IPv6, so connect to an allowlisted host over IPv4.")
 	}
 }

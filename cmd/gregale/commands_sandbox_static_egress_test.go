@@ -48,23 +48,20 @@ func TestSandboxEgressAddressList(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		addresses api.SandboxEgressAddresses
-		args      []string
 		want      []string
 		not       string
 	}{
-		{"empty pool", api.SandboxEgressAddresses{}, nil, []string{"No static egress addresses"}, "--static-egress"},
-		{"shared", api.SandboxEgressAddresses{Shared: []string{"203.0.113.7", "203.0.113.8"}}, nil,
-			[]string{"203.0.113.7  shared\n", "203.0.113.8  shared\n", "--static-egress shared"}, "dedicated"},
-		{"dedicated only", api.SandboxEgressAddresses{Dedicated: []string{"203.0.113.9"}}, nil,
+		{"empty pool", api.SandboxEgressAddresses{}, []string{"No static egress addresses"}, "--static-egress"},
+		{"shared", api.SandboxEgressAddresses{Shared: []string{"203.0.113.7", "203.0.113.8"}},
+			[]string{"203.0.113.7  shared\n", "203.0.113.8  shared\n", "--static-egress shared", "IPv4 only"}, "dedicated"},
+		{"dedicated only", api.SandboxEgressAddresses{Dedicated: []string{"203.0.113.9"}},
 			[]string{"203.0.113.9  dedicated\n"}, "--static-egress shared"},
-		{"json", api.SandboxEgressAddresses{Shared: []string{"203.0.113.7"}, Dedicated: []string{}}, []string{"--json"},
-			[]string{`"shared"`, `"203.0.113.7"`}, "Allow every"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeStaticEgressAPI{addresses: tc.addresses}
 			f.serve(t)
 			out, restore := main.CaptureStdout(t)
-			code := main.Run(append(tc.args, "sandbox", "egress", "address", "list"))
+			code := main.Run([]string{"sandbox", "egress", "address", "list"})
 			restore()
 			if code != 0 {
 				t.Fatalf("exit %d\n%s", code, out)
@@ -78,6 +75,18 @@ func TestSandboxEgressAddressList(t *testing.T) {
 				t.Errorf("output holds %q:\n%s", tc.not, out)
 			}
 		})
+	}
+}
+
+func TestSandboxEgressAddressListJSON(t *testing.T) {
+	f := &fakeStaticEgressAPI{addresses: api.SandboxEgressAddresses{Shared: []string{"203.0.113.7"}, Dedicated: []string{}}}
+	f.serve(t)
+	out, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"sandbox-egress-addresses", "list", "--json"})
+	restore()
+	var got api.SandboxEgressAddresses
+	if err := json.Unmarshal(out.Bytes(), &got); code != 0 || err != nil || len(got.Shared) != 1 || got.Shared[0] != "203.0.113.7" {
+		t.Fatalf("exit %d, %v:\n%s", code, err, out)
 	}
 }
 
