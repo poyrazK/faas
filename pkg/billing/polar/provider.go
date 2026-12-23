@@ -195,13 +195,13 @@ func newProvider(cfg Config, log *slog.Logger, dedupe usageDedupe) (*Provider, e
 		sandboxStorageMeter:  cfg.SandboxStorageMeterID,
 		products:             products,
 		aiCreditPacks:        aiCreditPacks,
-		successURL: cfg.SuccessURL,
-		returnURL:  cfg.ReturnURL,
-		client:     &http.Client{Timeout: polarHTTPTimeout},
-		log:        log,
-		dedupe:     dedupe,
-		webhookTol: time.Duration(cfg.ToleranceSeconds) * time.Second,
-		now:        time.Now,
+		successURL:           cfg.SuccessURL,
+		returnURL:            cfg.ReturnURL,
+		client:               &http.Client{Timeout: polarHTTPTimeout},
+		log:                  log,
+		dedupe:               dedupe,
+		webhookTol:           time.Duration(cfg.ToleranceSeconds) * time.Second,
+		now:                  time.Now,
 	}, nil
 }
 
