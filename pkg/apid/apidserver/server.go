@@ -4355,6 +4355,7 @@ func (s *server) handler() http.Handler {
 	// ADR-20261027090013 §12 amendment 2026-12-17: the beta SDK package files.
 	mux.HandleFunc("GET /v1/sandbox-sdk", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).SDK)))))
 	mux.HandleFunc("GET /v1/sandbox-sdk/{file}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).SDKFile)))))
+	mux.HandleFunc("GET /v1/sandbox-usage", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).UsageReport)))))
 	mux.HandleFunc("GET /v1/sandbox-storage", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).Storage)))))
 	mux.HandleFunc("GET /v1/sandbox-storage/insights", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).StorageInsights))))))
 	mux.HandleFunc("POST /v1/sandbox-storage/cleanup-preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).StorageInsights))))))
@@ -4445,6 +4446,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/ports", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).ExposePort)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/ports", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListPorts)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/ports/{port}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).GetPort)))))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/ports/{port}/tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CreatePreviewToken)))))
 	mux.HandleFunc("DELETE /v1/sandboxes/{id}/ports/{port}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).UnexposePort)))))
 	// ADR-20261027090013 step 7: persisted workspaces.
 	mux.HandleFunc("POST /v1/sandbox-snapshots/source", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).UploadSource))))))

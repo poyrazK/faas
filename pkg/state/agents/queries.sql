@@ -5554,6 +5554,30 @@ SELECT
               WHERE su.account_id = sqlc.arg(account_id)::uuid
                 AND su.month = (sqlc.arg(month_start)::timestamptz AT TIME ZONE 'UTC')::date), 0)::bigint AS shadow_mb_seconds;
 
+-- name: SandboxRunningUseByLabel :many
+-- adr: 20261223210000 §3 — an account's billed sandbox running time in a
+-- window, grouped by one label's value, most use first. Every row repeats
+-- the window's totals and the number of groups, so a cut list still adds up.
+WITH used AS (
+  SELECT um.sandbox_id, sum(um.mb_seconds)::bigint AS mb_seconds FROM usage_minutes um
+   WHERE um.account_id = sqlc.arg(account_id)::uuid AND um.meter_kind = 'sandbox'
+     AND um.minute >= sqlc.arg(from_time)::timestamptz AND um.minute < sqlc.arg(to_time)::timestamptz
+   GROUP BY um.sandbox_id
+), grouped AS (
+  SELECT coalesce(sb.labels ->> sqlc.arg(label_key)::text, '')::text AS label_value,
+         (sb.labels ->> sqlc.arg(label_key)::text IS NOT NULL)::boolean AS labelled,
+         sum(used.mb_seconds)::bigint AS mb_seconds, count(*)::bigint AS sessions
+    FROM used LEFT JOIN sandbox_sessions sb ON sb.id = used.sandbox_id
+   GROUP BY 1, 2
+)
+SELECT g.label_value, g.labelled, g.mb_seconds, g.sessions,
+       (sum(g.mb_seconds) OVER ())::bigint AS total_mb_seconds,
+       (sum(g.sessions) OVER ())::bigint AS total_sessions,
+       (count(*) OVER ())::bigint AS group_count
+  FROM grouped g
+ ORDER BY g.mb_seconds DESC, g.labelled DESC, g.label_value
+ LIMIT sqlc.arg(max_groups)::int;
+
 -- name: SandboxSessionsAmong :many
 -- The ids among sqlc.arg(ids) that are the account's sandbox sessions, so
 -- usage rows can name them (ADR-20261214155209 amendment 1).

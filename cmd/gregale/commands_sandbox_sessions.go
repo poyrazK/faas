@@ -72,6 +72,8 @@ func cmdSandboxSessions(args []string) int {
 		return cmdSandboxSessionGet(args[1:])
 	case "usage":
 		return cmdSandboxSessionUsage(args[1:])
+	case "preview-token":
+		return cmdSandboxSessionPreviewToken(args[1:])
 	case "stats":
 		return cmdSandboxSessionStats(args[1:])
 	case "pause":
@@ -431,9 +433,8 @@ func cmdSandboxSessionGet(args []string) int {
 // cmdSandboxSessionUsage prints a session's measured use and its unbilled
 // estimate (ADR-20261214155209 §1).
 func cmdSandboxSessionUsage(args []string) int {
-	if len(args) != 1 {
-		PrintUsage(os.Stderr, "usage: gregale sandbox session usage <id>", "sandbox-sessions")
-		return 1
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		return cmdSandboxUsageReport(args)
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -537,6 +538,9 @@ func printSandboxSession(s api.Sandbox) {
 	row("forked_from", s.ForkedFrom)
 	if s.Outcome != nil {
 		row("outcome", strings.TrimSpace(s.Outcome.Code+" "+s.Outcome.Message))
+	}
+	if s.EndedInError != nil {
+		row("ended_in_error", strconv.FormatBool(*s.EndedInError))
 	}
 }
 

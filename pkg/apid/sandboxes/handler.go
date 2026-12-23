@@ -861,6 +861,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	if out.Labels == nil {
 		out.Labels = map[string]string{}
 	}
+	out.EndedInError = api.SandboxEndedInError(sb.State)
 	if sb.OutcomeCode != "" {
 		out.Outcome = &api.SandboxOutcome{Code: sb.OutcomeCode, Message: sb.OutcomeMessage}
 	}

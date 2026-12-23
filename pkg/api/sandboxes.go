@@ -995,6 +995,37 @@ type SandboxUsage struct {
 	Estimate SandboxUsageEstimate `json:"estimate"`
 }
 
+// SandboxUsageReport is GET /v1/sandbox-usage (ADR-20261223210000 §3): the
+// account's billed sandbox running time in [From, To), in total and, with
+// GroupBy, by that label's value, most use first. GroupsOmitted counts the
+// values past SandboxUsageGroupsMax, which the totals include.
+type SandboxUsageReport struct {
+	From    time.Time `json:"from"`
+	To      time.Time `json:"to"`
+	GroupBy string    `json:"group_by,omitempty"`
+	SandboxUsageTotal
+	RateMillicentsPerGBHour int64               `json:"rate_millicents_per_gb_hour"`
+	Groups                  []SandboxUsageGroup `json:"groups"`
+	GroupsOmitted           int64               `json:"groups_omitted,omitempty"`
+}
+
+// SandboxUsageTotal sums sessions' billed running time. ValueMillicents is
+// it at the overage rate, before the plan's included GB-hours, which the
+// whole account shares: it compares groups and is not an invoice amount.
+type SandboxUsageTotal struct {
+	GBHours         float64 `json:"gb_hours"`
+	Sessions        int64   `json:"sessions"`
+	ValueMillicents int64   `json:"value_millicents"`
+}
+
+// SandboxUsageGroup is the use of the sessions sharing one label value.
+// Unlabelled marks the sessions without the label, whose Value is empty.
+type SandboxUsageGroup struct {
+	Value      string `json:"value"`
+	Unlabelled bool   `json:"unlabelled,omitempty"`
+	SandboxUsageTotal
+}
+
 // SandboxUsageCharge is what the session's running time costs this month
 // (ADR-20261214155209 amendment 1). Basis is included while the account's
 // monthly allowance covers it (AmountMillicents 0) and overage once part of
@@ -1132,23 +1163,27 @@ type ForkSandboxResponse struct {
 // returned on create and on every read of a live session; it is never
 // stored, and the session's end revokes it.
 type Sandbox struct {
-	ID               string            `json:"id"`
-	State            string            `json:"state"`
-	Kind             string            `json:"kind"`
-	Preset           string            `json:"preset"`
-	RAMMB            int               `json:"ram_mb"`
-	Network          SandboxNetwork    `json:"network"`
-	Tenant           string            `json:"tenant,omitempty"`
-	IdleTimeoutS     int               `json:"idle_timeout_s"`
-	ExpiresAt        time.Time         `json:"expires_at"`
-	Labels           map[string]string `json:"labels"`
-	Outcome          *SandboxOutcome   `json:"outcome,omitempty"`
-	CloseRequestedAt *time.Time        `json:"close_requested_at,omitempty"`
-	CreatedAt        time.Time         `json:"created_at"`
-	UpdatedAt        time.Time         `json:"updated_at"`
-	ClosedAt         *time.Time        `json:"closed_at,omitempty"`
-	Token            string            `json:"token,omitempty"`
-	TokenExpiresAt   *time.Time        `json:"token_expires_at,omitempty"`
+	ID           string            `json:"id"`
+	State        string            `json:"state"`
+	Kind         string            `json:"kind"`
+	Preset       string            `json:"preset"`
+	RAMMB        int               `json:"ram_mb"`
+	Network      SandboxNetwork    `json:"network"`
+	Tenant       string            `json:"tenant,omitempty"`
+	IdleTimeoutS int               `json:"idle_timeout_s"`
+	ExpiresAt    time.Time         `json:"expires_at"`
+	Labels       map[string]string `json:"labels"`
+	Outcome      *SandboxOutcome   `json:"outcome,omitempty"`
+	// EndedInError is whether the session broke, once it has ended
+	// (ADR-20261223210000 §2): false for a close, an expiry or a limit,
+	// whatever the outcome code; absent until it ends.
+	EndedInError     *bool      `json:"ended_in_error,omitempty"`
+	CloseRequestedAt *time.Time `json:"close_requested_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+	ClosedAt         *time.Time `json:"closed_at,omitempty"`
+	Token            string     `json:"token,omitempty"`
+	TokenExpiresAt   *time.Time `json:"token_expires_at,omitempty"`
 	// SnapshotID is the persisted workspace the session started from.
 	SnapshotID string `json:"snapshot_id,omitempty"`
 	// Image is the normalized seller image the session boots, if any.
@@ -1309,7 +1344,7 @@ type SandboxSyncConflict struct {
 	Base   string `json:"base"`
 }
 
-// SandboxOutcome says how a session ended. On a paused session it says why
+// SandboxOutcome says how a session ended, Code one of SandboxEndReasons. On a paused session it says why
 // its last resume did not start (code docker_unavailable: Docker did not
 // start, ADR-20261207161113 §1); it clears when the session resumes.
 type SandboxOutcome struct {
@@ -1446,6 +1481,26 @@ type SandboxPort struct {
 	// paused session refuses its connections until it resumes.
 	TCPPublicPort int    `json:"tcp_public_port,omitempty"`
 	TCPAddress    string `json:"tcp_address,omitempty"`
+}
+
+// CreateSandboxPreviewTokenRequest mints a private port's preview token for
+// one of the account's own users (ADR-20261223210000 §1). UserData is a JSON
+// object of at most SandboxPreviewUserDataMaxBytes; the port's app reads it
+// from the Gregale-Preview-User-Data header, which only the gateway sets.
+// TTLSeconds is at most SandboxPreviewTokenTTLSec, its default.
+type CreateSandboxPreviewTokenRequest struct {
+	UserData   json.RawMessage `json:"user_data,omitempty"`
+	TTLSeconds int             `json:"ttl_seconds,omitempty"`
+}
+
+// SandboxPreviewToken is a minted preview token. OpenURL is the port's
+// preview URL carrying the token, to open once in a browser.
+type SandboxPreviewToken struct {
+	Port      int       `json:"port"`
+	URL       string    `json:"url"`
+	Token     string    `json:"token"`
+	OpenURL   string    `json:"open_url"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // SandboxPortList is a session's exposed ports, by port.

@@ -19675,6 +19675,83 @@ func (q *Queries) SandboxRunningMonth(ctx context.Context, db DBTX, arg SandboxR
 	return i, err
 }
 
+const sandboxRunningUseByLabel = `-- name: SandboxRunningUseByLabel :many
+WITH used AS (
+  SELECT um.sandbox_id, sum(um.mb_seconds)::bigint AS mb_seconds FROM usage_minutes um
+   WHERE um.account_id = $2::uuid AND um.meter_kind = 'sandbox'
+     AND um.minute >= $3::timestamptz AND um.minute < $4::timestamptz
+   GROUP BY um.sandbox_id
+), grouped AS (
+  SELECT coalesce(sb.labels ->> $5::text, '')::text AS label_value,
+         (sb.labels ->> $5::text IS NOT NULL)::boolean AS labelled,
+         sum(used.mb_seconds)::bigint AS mb_seconds, count(*)::bigint AS sessions
+    FROM used LEFT JOIN sandbox_sessions sb ON sb.id = used.sandbox_id
+   GROUP BY 1, 2
+)
+SELECT g.label_value, g.labelled, g.mb_seconds, g.sessions,
+       (sum(g.mb_seconds) OVER ())::bigint AS total_mb_seconds,
+       (sum(g.sessions) OVER ())::bigint AS total_sessions,
+       (count(*) OVER ())::bigint AS group_count
+  FROM grouped g
+ ORDER BY g.mb_seconds DESC, g.labelled DESC, g.label_value
+ LIMIT $1::int
+`
+
+type SandboxRunningUseByLabelParams struct {
+	MaxGroups int32
+	AccountID pgtype.UUID
+	FromTime  pgtype.Timestamptz
+	ToTime    pgtype.Timestamptz
+	LabelKey  string
+}
+
+type SandboxRunningUseByLabelRow struct {
+	LabelValue     string
+	Labelled       bool
+	MbSeconds      int64
+	Sessions       int64
+	TotalMbSeconds int64
+	TotalSessions  int64
+	GroupCount     int64
+}
+
+// adr: 20261223210000 §3 — an account's billed sandbox running time in a
+// window, grouped by one label's value, most use first. Every row repeats
+// the window's totals and the number of groups, so a cut list still adds up.
+func (q *Queries) SandboxRunningUseByLabel(ctx context.Context, db DBTX, arg SandboxRunningUseByLabelParams) ([]SandboxRunningUseByLabelRow, error) {
+	rows, err := db.Query(ctx, sandboxRunningUseByLabel,
+		arg.MaxGroups,
+		arg.AccountID,
+		arg.FromTime,
+		arg.ToTime,
+		arg.LabelKey,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxRunningUseByLabelRow{}
+	for rows.Next() {
+		var i SandboxRunningUseByLabelRow
+		if err := rows.Scan(
+			&i.LabelValue,
+			&i.Labelled,
+			&i.MbSeconds,
+			&i.Sessions,
+			&i.TotalMbSeconds,
+			&i.TotalSessions,
+			&i.GroupCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sandboxSessionBrowserProfile = `-- name: SandboxSessionBrowserProfile :one
 SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS mode, p.kind, p.generation,
   coalesce(CASE WHEN NOT access.denied THEN p.storage_key END, '')::text AS storage_key,

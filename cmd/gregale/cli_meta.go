@@ -6390,9 +6390,20 @@ var cliCommands = []cliCommand{
 				{Name: "limit", Short: "sessions per page (default 50)", Value: "N"},
 			}, Examples: []string{"gregale sandbox session list --paused"}},
 			{Name: subGet, Short: "Show one session", Positionals: []string{"<id>"}},
-			{Name: "usage", Short: "Show a session's measured running, paused and memory use and cost", Positionals: []string{"<id>"},
+			{Name: "preview-token", Short: "Mint a private port's preview token carrying your data about a user", Positionals: []string{"<id>", "<port>"},
+				Flags: []cliFlag{
+					{Name: "user-data", Short: "JSON object the port's app reads from the Gregale-Preview-User-Data header", Value: "JSON"},
+					{Name: "ttl", Short: "how long the token lasts, at most 1h (default 1h)", Value: "DURATION"},
+				},
+				Examples: []string{`gregale sandbox session preview-token $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m`}},
+			{Name: "usage", Short: "Show a session's measured use and cost, or the account's sandbox use by label", Positionals: []string{"[id]"},
+				Flags: []cliFlag{
+					{Name: "by", Short: "group the account's use by this label's values", Value: "LABEL"},
+					{Name: "from", Short: "start, RFC 3339 or YYYY-MM-DD (default the start of this UTC month)", Value: "TIME"},
+					{Name: "to", Short: "end, RFC 3339 or YYYY-MM-DD, exclusive (default now)", Value: "TIME"},
+				},
 				Notes:    []string{"Running time draws on your plan's included GB-hours first, then costs the GB-hour overage rate. Paused and frozen time cost nothing. The figures lag the session by up to a minute and add up across pauses and resumes."},
-				Examples: []string{"gregale sandbox session usage $SANDBOX_ID --json"}},
+				Examples: []string{"gregale sandbox session usage $SANDBOX_ID --json", "gregale sandbox session usage --by team --from 2026-12-01"}},
 			{Name: "stats", Short: "Show session resource usage or the status and usage of one background command", Positionals: []string{"<id>", "[handle]"},
 				Flags: []cliFlag{
 					{Name: "watch", Short: "refresh session stats every sampling interval until interrupted", Bool: true},
