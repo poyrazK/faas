@@ -75,6 +75,13 @@ type AgentCallbackRevocation struct {
 	RevokedAt  pgtype.Timestamptz
 }
 
+type AgentContext struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	DeletedAt pgtype.Timestamptz
+}
+
 type AgentDelivery struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -530,6 +537,16 @@ type AgentRunCapabilitySummary struct {
 
 type AgentRunChargeQueue struct {
 	RunID pgtype.UUID
+}
+
+type AgentRunContext struct {
+	RunID            pgtype.UUID
+	AccountID        pgtype.UUID
+	ContextID        pgtype.UUID
+	RequestedVersion pgtype.Int4
+	VersionID        pgtype.UUID
+	PinnedAt         pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
 }
 
 type AgentRunEvent struct {

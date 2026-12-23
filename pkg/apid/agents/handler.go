@@ -73,7 +73,11 @@ type Handler struct {
 	Inbox           CallbackInbox
 	CallbackBaseURL string
 	AgentsEnabled   func(ctx context.Context, accountID string) (bool, error)
-	Now             func() time.Time
+	// RunContextsEnabled reports whether the account's runs may name an
+	// agent context (the agent_run_contexts platform flag, on once every
+	// agent node attaches context drives); nil refuses them.
+	RunContextsEnabled func(acct state.Account) bool
+	Now                func() time.Time
 	// Revocations records closed threads; without it the callback routes
 	// answer capacity_unavailable.
 	Revocations CallbackRevocations
@@ -326,6 +330,9 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	admission, prob := runRequest(body)
+	if prob == nil {
+		prob = h.runContextProblem(acct, admission)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -502,6 +509,17 @@ func pageSize(r *http.Request) (int, *api.Problem) {
 	return n, nil
 }
 
+// runContextProblem refuses a run that names a context while runs with
+// contexts are not released: an agent node of the previous release would
+// start it without its drives.
+func (h *Handler) runContextProblem(acct state.Account, a agentstore.Admission) *api.Problem {
+	if a.Context == nil || h.RunContextsEnabled != nil && h.RunContextsEnabled(acct) {
+		return nil
+	}
+	return api.NewProblem(http.StatusUnprocessableEntity, "agent_run_contexts_unavailable", "Agent contexts are not available to runs yet",
+		"runs cannot name an agent context until every agent node attaches context drives")
+}
+
 // problem maps a store error to the customer's problem.
 func (h *Handler) problem(acct state.Account, operation string, err error) *api.Problem {
 	var limit *agentstore.LimitError
@@ -534,6 +552,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrCheckoutUnavailable):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentCheckoutUnavailable, "Checkout unavailable",
 			"the account has no such GitHub installation; install the Gregale GitHub App on the repository's owner first")
+	case errors.Is(err, agentstore.ErrContextUnavailable):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunContextUnavailable, "Agent context unavailable",
+			"the account has no such agent context; create it with `gregale agent context create` first")
 	case errors.Is(err, agentstore.ErrGitHubUnavailable):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentGitHubUnavailable, "GitHub unavailable",
 			"the account has no such GitHub installation; install the Gregale GitHub App on the repository's owner first")
