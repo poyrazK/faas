@@ -16,7 +16,7 @@ import (
 func TestSandboxWarmSnapshots(t *testing.T) {
 	pool, s := agentdFixture(t)
 	ctx := context.Background()
-	for _, name := range []string{"20261223074456562_sandbox_warm_snapshots.sql", "20261223082304070_sandbox_warm_snapshot_docker.sql"} {
+	for _, name := range []string{"20261223074456562_sandbox_warm_snapshots.sql", "20261223115127662_sandbox_warm_snapshot_docker.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
