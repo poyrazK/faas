@@ -1,0 +1,330 @@
+//go:build metal
+
+// adr: 20261027090013 §10 — what root in a sandbox session can reach outside
+// its VM: on the host, only its own resolver and its own vsock channels; of
+// another account's session, nothing.
+package fcvm
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/netns"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
+)
+
+// useMetalHostFirewall loads the node's host firewall with the host's real
+// uplink. The bridge may reach every host port through it, as in production,
+// so what a guest cannot reach is its own namespace's doing. Only the
+// Gregale table is replaced, and it is put back afterwards.
+func useMetalHostFirewall(t *testing.T) {
+	t.Helper()
+	oldPolicy := *netns.ActiveHostPolicyForRender()
+	t.Cleanup(func() { netns.SwapActiveHostPolicy(oldPolicy) })
+	agMetalPublicPolicy(t)
+
+	const replace = "table inet faas\ndelete table inet faas\n"
+	dir := t.TempDir()
+	load := func(name, table string) error {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(replace+table), 0o600); err != nil {
+			return err
+		}
+		if out, err := exec.Command("nft", "-f", path).CombinedOutput(); err != nil {
+			return fmt.Errorf("nft -f %s: %w\n%s", name, err, out)
+		}
+		return nil
+	}
+	saved := ""
+	if exec.Command("nft", "list", "table", "inet", "faas").Run() == nil {
+		saved = agRun(t, "nft", "list", "table", "inet", "faas") + "\n"
+	}
+	rendered := netns.ActiveHostPolicyForRender().Render()
+	table := strings.Replace(rendered, "flush ruleset\n", "", 1)
+	if table == rendered {
+		t.Fatal("the host policy no longer starts with a flush; check how this test replaces it")
+	}
+	t.Cleanup(func() {
+		if err := load("restore.nft", saved); err != nil {
+			t.Errorf("restore the host firewall: %v", err)
+		}
+	})
+	if err := load("host.nft", table); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// hostUDPSink records which datagram bodies reached which host port.
+type hostUDPSink struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (s *hostUDPSink) got() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.seen)
+}
+
+// serveHostPorts listens on every host address, over TCP and UDP, as the
+// node's daemons do. A TCP port something already serves is kept as it is.
+func serveHostPorts(t *testing.T, ports []int) *hostUDPSink {
+	t.Helper()
+	sink := &hostUDPSink{}
+	for _, port := range ports {
+		addr := ":" + strconv.Itoa(port)
+		ln, err := net.Listen("tcp", addr)
+		switch {
+		case err == nil:
+			t.Cleanup(func() { _ = ln.Close() })
+			go func() {
+				for {
+					c, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					_ = c.Close()
+				}
+			}()
+		case !errors.Is(err, syscall.EADDRINUSE):
+			t.Fatal(err)
+		}
+		pc, err := net.ListenPacket("udp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = pc.Close() })
+		go func() {
+			buf := make([]byte, 256)
+			for {
+				n, _, err := pc.ReadFrom(buf)
+				if err != nil {
+					return
+				}
+				sink.mu.Lock()
+				sink.seen = append(sink.seen, fmt.Sprintf("%s:%d", buf[:n], port))
+				sink.mu.Unlock()
+			}
+		}()
+	}
+	return sink
+}
+
+// openTargets dials each target from the session as root and returns the
+// ones that answered.
+func openTargets(t *testing.T, m *Manager, req SandboxWakeRequest, targets []string) []string {
+	t.Helper()
+	out, code := rootExec(t, m, req.Instance, req.SandboxID, `python3 -c '
+import socket, sys
+from concurrent.futures import ThreadPoolExecutor
+def dial(target):
+    host, port = target.rsplit(":", 1)
+    try:
+        socket.create_connection((host.strip("[]"), int(port)), 3).close(); return "open " + target
+    except Exception:
+        return "closed " + target
+with ThreadPoolExecutor(8) as pool:
+    print("\n".join(pool.map(dial, sys.argv[1:])))
+' `+strings.Join(targets, " "))
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if code != 0 || len(lines) != len(targets) {
+		t.Fatalf("%s: probe exit %d:\n%s", req.Instance, code, out)
+	}
+	var open []string
+	for _, line := range lines {
+		if target, ok := strings.CutPrefix(line, "open "); ok {
+			open = append(open, target)
+		}
+	}
+	return open
+}
+
+func TestMetalSandboxReachesNoHostServiceOrNeighbour(t *testing.T) {
+	m, base := newWebMetalManager(t)
+	m.WithTenantIPv6(true)
+	useMetalHostFirewall(t)
+	prepareIPv6MetalHost(t, m)
+	ctx := context.Background()
+
+	// Channels as vmmd opens them: one for every VM, two for some sessions.
+	const everyVMPort = VsockOutboundRelayHostPort
+	callers := make(chan string, 64)
+	v := m.vmm.(*JailerVMM)
+	if err := v.RegisterGuestVsockStreamHandler(everyVMPort, func(instance string, _ net.Conn) (string, error) {
+		callers <- instance
+		return "", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, port := range []uint32{sandboxproto.CLIHostPort, sandboxproto.DockerMirrorHostPort} {
+		if err := v.registerGuestVsockLeaseHandler(port, 0, func(l Lease, _ net.Conn) (string, error) {
+			callers <- l.Instance
+			return "", nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	web := webMetalWake(t, base, "sbx-iso-web")
+	web.EgressAllow = []string{"v6.example.com"}
+	registries := webMetalWake(t, base, "sbx-iso-reg")
+	registries.AccountID, registries.Network = "acct-sandbox-other", api.SandboxNetworkRegistries
+	type session struct {
+		req     SandboxWakeRequest
+		inst    *Instance
+		dnsPort int
+	}
+	sessions := []*session{{req: web, dnsPort: netns.SandboxWebDNSPort}, {req: registries, dnsPort: netns.SandboxRegistriesDNSPort}}
+	for _, s := range sessions {
+		inst, err := m.WakeSandbox(ctx, s.req)
+		if err != nil {
+			t.Fatalf("wake %s: %v", s.req.Instance, err)
+		}
+		s.inst = inst
+		t.Cleanup(func() { _ = m.Destroy(context.Background(), s.req.Instance) })
+	}
+	bridge := netns.DefaultHostBridgeIP
+	bridge6 := netns.TenantIPv6Addr(bridge)
+
+	t.Run("host services", func(t *testing.T) {
+		// sshd, vmmd's gRPC and metrics, the service proxies and every
+		// bridge resolver.
+		ports := []int{22, 9091, 10080, 10085, 50051, netns.ServiceDiscoveryDNSPort, netns.SandboxRegistriesDNSPort, netns.SandboxWebDNSPort}
+		sink := serveHostPorts(t, ports)
+		hosts := []string{bridge.String(), "[" + bridge6.String() + "]", metalUplinkAddr(t)}
+		var targets []string
+		for _, host := range hosts {
+			for _, port := range ports {
+				target := host + ":" + strconv.Itoa(port)
+				c, err := net.DialTimeout("tcp", target, 3*time.Second)
+				if err != nil {
+					t.Fatalf("%s does not answer on the host itself: %v", target, err)
+				}
+				_ = c.Close()
+				targets = append(targets, target)
+			}
+		}
+		for _, s := range sessions {
+			resolver := bridge.String() + ":" + strconv.Itoa(s.dnsPort)
+			if open := openTargets(t, m, s.req, targets); !slices.Equal(open, []string{resolver}) {
+				t.Errorf("%s reaches %v on the host, want only its resolver %s", s.req.Instance, open, resolver)
+			}
+			rootExec(t, m, s.req.Instance, s.req.SandboxID, `python3 -c '
+import socket, sys
+for target in sys.argv[1:]:
+    host, port = target.rsplit(":", 1); host = host.strip("[]")
+    s = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_DGRAM)
+    for _ in range(3):
+        try: s.sendto(b"`+s.req.Instance+`", (host, int(port)))
+        except OSError: pass
+' `+strings.Join(targets, " "))
+		}
+		time.Sleep(500 * time.Millisecond)
+		reached := map[string]bool{}
+		for _, got := range sink.got() {
+			reached[got] = true
+		}
+		for _, s := range sessions {
+			own := fmt.Sprintf("%s:%d", s.req.Instance, s.dnsPort)
+			if !reached[own] {
+				t.Errorf("no datagram reached the session's own resolver %s", own)
+			}
+			delete(reached, own)
+		}
+		if len(reached) > 0 {
+			t.Errorf("datagrams reached the host on %v", reached)
+		}
+	})
+
+	t.Run("another account's session", func(t *testing.T) {
+		ports := []int{22, 3000, 8080}
+		for _, s := range sessions {
+			for _, port := range ports {
+				rootExec(t, m, s.req.Instance, s.req.SandboxID, fmt.Sprintf(
+					"setsid python3 -m http.server %d --bind :: --directory /etc >/dev/null 2>&1 < /dev/null & "+
+						"for i in $(seq 50); do python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", %d), 1)' 2>/dev/null && break; sleep 0.1; done", port, port))
+				body, _ := portRequest(t, m, s.req.Instance, s.req.SandboxID, port, "GET / HTTP/1.0\r\n\r\n")
+				if !strings.HasPrefix(body, "HTTP/1.0 200") {
+					t.Fatalf("%s does not serve port %d: %q", s.req.Instance, port, body)
+				}
+			}
+		}
+		for i, s := range sessions {
+			other := sessions[1-i].inst.Net.HostIP
+			var targets []string
+			for _, port := range ports {
+				targets = append(targets, fmt.Sprintf("%s:%d", other, port), fmt.Sprintf("[%s]:%d", netns.TenantIPv6Addr(other), port))
+			}
+			if open := openTargets(t, m, s.req, targets); len(open) > 0 {
+				t.Errorf("%s reaches another account's session on %v", s.req.Instance, open)
+			}
+		}
+	})
+
+	t.Run("vsock", func(t *testing.T) {
+		for _, s := range sessions {
+			for len(callers) > 0 {
+				<-callers
+			}
+			// Every host port (CID 2), then the VM-side port vmmd dials on
+			// every other context ID a neighbour could hold.
+			out, code := rootExec(t, m, s.req.Instance, s.req.SandboxID, fmt.Sprintf(`python3 -c '
+import fcntl, socket, struct
+from concurrent.futures import ThreadPoolExecutor
+def dial(cid, port, wait):
+    s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM); s.settimeout(wait)
+    try:
+        s.connect((cid, port)); return True
+    except Exception:
+        return False
+    finally:
+        s.close()
+print("host", *[p for p in range(1, 20000) if dial(2, p, 2)])
+with open("/dev/vsock") as f:
+    own = struct.unpack("I", fcntl.ioctl(f, 0x7b9, b"\0" * 4))[0]
+cids = [c for c in range(3, 259) if c != own]
+with ThreadPoolExecutor(64) as pool:
+    print("cids", *[c for c, ok in zip(cids, pool.map(lambda c: dial(c, %d, 2), cids)) if ok])
+'`, sandboxproto.VsockPort))
+			want := fmt.Sprintf("host %d %d\ncids\n", everyVMPort, sandboxproto.CLIHostPort)
+			if code != 0 || out != want {
+				t.Errorf("%s: vsock (exit %d):\n%s\nwant:\n%s", s.req.Instance, code, out, want)
+			}
+			// vmmd names the caller by its listener, never by the guest's word.
+			for range 2 {
+				select {
+				case got := <-callers:
+					if got != s.req.Instance {
+						t.Errorf("a channel opened by %s was credited to %s", s.req.Instance, got)
+					}
+				case <-time.After(5 * time.Second):
+					t.Errorf("%s: a channel it opened never reached its handler", s.req.Instance)
+				}
+			}
+		}
+	})
+}
+
+// metalUplinkAddr is the host's own address on its default route.
+func metalUplinkAddr(t *testing.T) string {
+	t.Helper()
+	c, err := net.Dial("udp4", "1.1.1.1:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	return c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().String()
+}
