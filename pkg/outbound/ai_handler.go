@@ -266,7 +266,7 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 		h.settleAICacheHit(ctx, integration, appID, settlement, observer, span, metricIntegrationID)
 		return
 	}
-	usage := observer.Finish()
+	usage := suppliedUsage(integration, observer.Finish())
 	status, upstreamStarted := settlement.status, settlement.started
 	outcome := aiUsageOutcome(status, usage)
 	if outcome == AIUsageOutcomeError {
@@ -391,6 +391,9 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 		CallID: settlement.callID, QualityFlags: settled.qualityFlags, InstanceID: instanceID,
 		settledCost: &settledCost,
 	}
+	if integration.Supplied != nil {
+		record.SupplierID = integration.Supplied.SupplierID
+	}
 	record.task = h.taskCall(integration, settlement, record)
 	record.rollout = rolloutSettlement(ctx, integration, settlement, record)
 	if timeToFirstByte > 0 {
@@ -442,7 +445,7 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 // usage. Nothing was spent, so caps, end users and tags are not touched.
 func (h *Handler) settleAICacheHit(ctx context.Context, integration Integration, appID string, settlement aiSettlement,
 	observer *aiUsageObserver, span oteltrace.Span, metricIntegrationID string) {
-	usage := observer.Finish()
+	usage := suppliedUsage(integration, observer.Finish())
 	saved := aiCallCostMillicents(integration, usage)
 	span.SetAttributes(attribute.Int64("gregale.ai.cache_saved_millicents", saved))
 	h.Metrics.ObserveAIResponseCacheSaved(metricIntegrationID, saved)

@@ -75,6 +75,7 @@
 # object_storage_usage_event_name = "faas_object_storage_usage"
 # sandbox_storage_billing_mode = "off" # off | shadow | live; disabled by default; needs FAAS_SANDBOX_STORAGE_BILLING=record
 # sandbox_storage_billing_from = "" # RFC3339 UTC-month boundary required for shadow/live
+# ai_credit_packs = "" # AI credit packs: "1000=<one-time product id>,5000=<...>" (price in cents)
 # sandbox_storage_meter_id = "" # separate meter summing metadata.charge_millicents
 # sandbox_storage_usage_event_name = "faas_sandbox_storage_usage"
 # success_url            = "" # optional hosted-checkout redirect

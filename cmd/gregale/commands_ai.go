@@ -17,7 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const aiUsageText = "usage: gregale ai <policy|content-policy|app-limit|request-policy|guardrails|prices|catalog|usage|users|customers|customer-limits|tags|tag-limits|traces|feedback|quality-alerts|deployments|routes|keys|alerts|logs|replay|evaluate|tokens|studies|task-canaries|dev> ..."
+const aiUsageText = "usage: gregale ai <policy|content-policy|app-limit|request-policy|guardrails|prices|catalog|models|credit|usage|users|customers|customer-limits|tags|tag-limits|traces|feedback|quality-alerts|deployments|routes|keys|alerts|logs|replay|evaluate|tokens|studies|task-canaries|dev> ..."
 
 func cmdAI(args []string) int {
 	parent, _ := lookupCliCommand("ai")
@@ -40,6 +40,10 @@ func cmdAI(args []string) int {
 		return cmdAIUsage(args[1:])
 	case "catalog":
 		return cmdAICatalog(args[1:])
+	case "models":
+		return cmdAIModels(args[1:])
+	case "credit":
+		return cmdAICredit(args[1:])
 	case "users":
 		return cmdAIUsers(args[1:])
 	case "customers":

@@ -1,0 +1,107 @@
+# ADR 20261223123851 · AI models supplied by Gregale
+
+- **Status:** proposed (owner decisions 2026-12-23)
+- **Date:** 2026-12-23
+- **Amends:** ADR-991 (which left a Gregale-provided model key to a later
+  pricing decision), ADR-20261223163000 (agents on any site, decision 4)
+
+## Context
+
+Every AI gateway integration needs the customer's own provider key. A new
+customer cannot call a model before opening an account with a provider.
+ADR-991 deferred a Gregale key because it needed a pricing and billing
+decision. The owner made it on 2026-12-23:
+
+1. Each paid plan includes a monthly allowance; prepaid credit pays for use
+   above it. At zero, calls are refused. There is no invoice in arrears.
+2. Paid plans only (Hobby, Pro, Scale).
+3. No markup: customers pay the supplier's price.
+4. The supplier is chosen later, so nothing may depend on one host.
+5. No free trial here; it stays with ADR-20261223163000.
+
+## Decision
+
+### 1. One API, any host
+
+A Gregale model speaks the OpenAI-compatible API, on exactly
+`POST /v1/chat/completions` and `POST /v1/embeddings`, plus
+`GET /v1/models`, which the gateway answers itself. An operator records
+**suppliers** (an HTTPS origin and a sealed bearer key) and **models** (a
+public name, the supplier, the supplier's name for it, prices, context and
+output limits). The gateway rewrites the model name on the way out, so a model
+can move to another host without a customer change.
+
+### 2. An integration with another credential source
+
+A customer connects once. That creates one AI integration per account with
+`credential_source = 'gregale'`. Caps, guardrails, content policy, usage,
+request log, traces and routes work on it unchanged. Its stored origin is a
+placeholder: the supplier's address and key exist only in operator tables, and
+only outboundd opens the key.
+
+### 3. The shared key is a tenant boundary
+
+All customers' calls use one supplier account, so the gateway forwards only
+what cannot reach stored or shared data:
+
+- exact method and path, no query string;
+- an allowlist of request fields; any other field is refused by name. This
+  excludes `store`, `service_tier`, web search and other paid tools;
+- text content and function tools only;
+- `Content-Type` and `Accept` request headers only;
+- a short allowlist of response headers. Supplier errors other than 400 and
+  422 are replaced, since they can name Gregale's supplier account.
+
+Agent runs, stateless Runs and workflows require a customer key and stay
+refused. Gregale-supplied models are never offered to Claude Code runs
+(ADR-20261027090010).
+
+### 4. Money
+
+`ai_model_wallets` holds each account's prepaid credit and this UTC month's
+used allowance, in millicents. Admission adds one more budget to the hard caps
+of ADR-991: allowance left plus credit. Live reservations count against it, so
+concurrent calls cannot spend the same money. Settlement charges the call in
+the transaction that records its usage, allowance first. A price is always the
+model row's, whatever model name the supplier reports.
+
+Unused allowance does not carry over. Credit does not expire. A refund or
+chargeback can make credit negative; the debt then uses up allowance too. On
+Free, credit is kept but calls are refused.
+
+Allowances are operator settings, changed without a release, and start at 0.
+
+### 5. Limits on Gregale's loss
+
+- Each supplier has a daily cost limit across all accounts. It counts settled
+  calls, so calls in flight can pass it; it is a brake, not a hard cap.
+- A supplier cannot be enabled without a recorded reference to its written
+  resale approval. Anthropic's and OpenAI's terms restrict resale.
+- Everything is behind the `gregale_models` platform flag, off by default.
+
+### 6. Buying credit
+
+Credit packs are one-time Polar products. The order's product decides the
+credit, not the amount paid, which includes tax. The provider's order ID makes
+the grant idempotent. Refunds take back a proportional amount. Operators can
+also grant credit by hand. Every change is a row in
+`ai_model_credit_entries`.
+
+## Consequences
+
+- With no markup, Gregale pays the payment provider's fees on each pack.
+- Gregale prepays suppliers; the worst case is a chargeback after use.
+- Prices are typed by operators. A supplier price rise costs Gregale until the
+  model row is updated.
+- Images, audio, the Responses API, batches and realtime are not supported.
+
+## Rejected alternatives
+
+- **Invoice in arrears.** Gregale would carry unpaid model bills.
+- **The `operator_env` credential source.** It binds one key to one
+  integration ID in outboundd's configuration, so each customer would need a
+  configuration change.
+- **Passing unknown request fields through.** New supplier features could then
+  cost money or reach shared data before anyone reviewed them.
+- **A real-time hard cap per supplier.** It would lock one row for every call
+  of every customer.

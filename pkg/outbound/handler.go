@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 
+	"github.com/onebox-faas/faas/pkg/aimodels"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/credhash"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -437,6 +438,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"The account's AI calls per second are at the plan limit", "1")
 		return
 	}
+	if integration.GregaleSupplied() {
+		if !h.suppliedModelsOn(integration) {
+			h.Metrics.ObserveRejection(metricIntegrationID, codeSuppliedUnavailable)
+			writeProblem(w, http.StatusForbidden, codeSuppliedUnavailable, "Models supplied by Gregale are not available to this account", "")
+			return
+		}
+		if r.Method == http.MethodGet && path == aimodels.PathModels {
+			writeSuppliedModels(w, integration)
+			return
+		}
+	}
 	aiEndUser, aiAffinity, ok := aiCallerKeys(r, integration)
 	if !ok {
 		h.Metrics.ObserveRejection(metricIntegrationID, "outbound_ai_user_invalid")
@@ -485,7 +497,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var managedAuthorization string
 	var poolKeys []ManagedKey
-	if integration.ProviderAuthMode == ProviderAuthManaged && integration.CredentialSource != CredentialSourceCustomerSealed {
+	if integration.ProviderAuthMode == ProviderAuthManaged && integration.CredentialSource != CredentialSourceCustomerSealed && !integration.GregaleSupplied() {
 		managedAuthorization = h.managedAuthorization[integration.ID]
 		if !ValidManagedAuthorization(managedAuthorization) {
 			writeProblem(w, http.StatusServiceUnavailable, "outbound_provider_credential_unavailable", "Outbound provider credential is unavailable", "1")
@@ -541,6 +553,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		bindingAppID = internal.trial.app
 		bindingDailyRequestLimit = integration.BindingDailyRequestLimits[bindingAppID]
 		bindingDailyAITokenLimit = integration.BindingDailyAITokenLimits[bindingAppID]
+	}
+	if integration.GregaleSupplied() {
+		var refused *aiCallRejection
+		if integration, refused = selectSuppliedModel(r, integration, path, aiReq); refused != nil {
+			h.Metrics.ObserveRejection(metricIntegrationID, refused.code)
+			writeProblem(w, refused.status, refused.code, refused.title, "")
+			return
+		}
 	}
 	aiPlan, rejection := planAICall(r, integration, bindingAppID, path, aiReq, aiForm)
 	if aiPlan != nil {
@@ -636,6 +656,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		PolicyRevision:                 integration.PolicyRevision,
 		AgentRun:                       isAgentRun,
 		GatewayOwn:                     (isInternal || isReplay) && appID == "",
+	}
+	if integration.Supplied != nil {
+		spec.SupplierID = integration.Supplied.SupplierID
 	}
 	decision, err := h.Backend.Admit(r.Context(), spec)
 	if err == nil && !decision.Granted && batch == nil && realtime == realtimeNone {
@@ -737,6 +760,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer h.dropUnconfirmedBatch(ctx, batch)
 	}
 	var moderation aiModerationOutcome
+	if integration.Supplied != nil {
+		if managedAuthorization, ok = h.prepareSuppliedCall(ctx, w, integration, aiPlan, aiReq); !ok {
+			return
+		}
+	}
 	if integration.ProviderAuthMode == ProviderAuthManaged && integration.CredentialSource == CredentialSourceCustomerSealed {
 		if h.CredentialResolver == nil {
 			writeProblem(w, http.StatusServiceUnavailable, "outbound_provider_credential_unavailable", "Outbound provider credential is unavailable", "1")
@@ -794,6 +822,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upstreamReq.Header = forwardedHeaders(r.Header)
+	if integration.Supplied != nil {
+		upstreamReq.Header = suppliedRequestHeaders(r.Header)
+	}
 	if integration.AIProvider != "" {
 		// ADR-1435: the transport negotiates compression and decompresses, so
 		// usage and response checks read plain bytes.
@@ -1058,6 +1089,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeProblem(w, http.StatusBadGateway, "outbound_upstream_unavailable", "Outbound provider could not be reached", "1")
 		return
+	}
+	if integration.Supplied != nil && !cacheHit {
+		hideSupplier(resp)
 	}
 	dependencySpan.SetAttributes(attribute.Int("http.response.status_code", resp.StatusCode))
 	if resp.StatusCode >= http.StatusBadRequest {
@@ -1462,6 +1496,10 @@ func admissionRefusalProblem(reason string) (code, title string) {
 	switch {
 	case strings.HasSuffix(reason, ReasonReservationSuffix):
 		return CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget
+	case reason == ReasonSuppliedCredit:
+		return codeSuppliedCredit, titleSuppliedCredit
+	case reason == ReasonSupplierPaused:
+		return codeSupplierPaused, titleSupplierPaused
 	case reason == ReasonRate || reason == ReasonConcurrency || reason == ReasonRequestsPerMinute || reason == ReasonTokensPerMinute:
 		return CodeOutboundRateLimited, titleOutboundRateLimited
 	case reason == ReasonCustomerDailyTokenLimit || reason == ReasonCustomerDailyCostLimit:
@@ -1505,7 +1543,7 @@ const sdkRetryWaitLimit = 60
 // within the SDK's wait (official SDK compatibility test, 2026-12-06).
 func refusalWorthRetrying(code, retryAfter string) bool {
 	switch code {
-	case CodeAIReservationExceedsBudget:
+	case CodeAIReservationExceedsBudget, codeSuppliedCredit, codeSupplierPaused:
 		return false
 	case CodeOutboundBudgetExhausted:
 		seconds, err := strconv.Atoi(retryAfter)
@@ -1521,6 +1559,10 @@ func writeAdmissionRefusal(w http.ResponseWriter, reason, retry string) {
 		w.Header().Set(ShouldRetryHeader, "false")
 	}
 	switch code {
+	case codeSuppliedCredit:
+		writeProblem(w, http.StatusPaymentRequired, codeSuppliedCredit, titleSuppliedCredit, "")
+	case codeSupplierPaused:
+		writeProblem(w, http.StatusServiceUnavailable, codeSupplierPaused, titleSupplierPaused, retry)
 	case CodeAIReservationExceedsBudget:
 		writeProblem(w, http.StatusTooManyRequests, CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget, retry)
 	case CodeOutboundRateLimited:

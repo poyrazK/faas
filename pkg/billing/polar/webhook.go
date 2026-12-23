@@ -153,6 +153,10 @@ func parsePolarEvent(payload []byte, eventID string, p *Provider) (billing.Event
 		Currency:       strings.ToUpper(firstString(data, "currency", "price_currency")),
 		Invoice:        polarInvoice(raw.Type, data),
 	}
+	if strings.HasPrefix(raw.Type, "order.") && raw.Type != "order.refunded" {
+		event.AICreditPackCents = p.aiCreditPack(firstString(data, "product_id", nestedString(data, "product", "id")))
+		event.AICreditAccountID = nestedString(data, "metadata", metadataAccountID)
+	}
 	if event.Type == billing.EventRefundProcessed {
 		if strings.HasPrefix(raw.Type, "refund.") {
 			event.ProviderRefundID = firstString(data, "id", "refund_id")

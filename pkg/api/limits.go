@@ -24379,3 +24379,14 @@ func SandboxToolTimeoutMaxSec(planMaxSec, examples int) int {
 	}
 	return min(planMaxSec, (SandboxToolPublishSec-SandboxToolPublishSetupSec)/examples-SandboxToolExampleStartSec)
 }
+
+// Gregale-supplied AI models: the largest monthly allowance a plan can
+// include and the largest single operator credit grant (USD 1,000 and
+// USD 10,000 in millicents), credit entries listed, request body and the
+// operator key's size.
+const (
+	AIModelAllowanceMaxMillicents   int64 = 100_000_000
+	AIModelCreditGrantMaxMillicents int64 = 1_000_000_000
+	AIModelCreditEntriesListed            = 50
+	AIModelRequestMaxBytes                = 16 << 10
+)

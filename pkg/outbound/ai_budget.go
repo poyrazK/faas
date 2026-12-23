@@ -82,6 +82,9 @@ type aiBudgetLimits struct {
 	// customerTokens and customerCost apply only to a call that names a
 	// customer (ADR-20261212122309).
 	customerTokens, customerCost *int64
+	// suppliedCredit is what the account's allowance and credit leave for
+	// Gregale-supplied models; settled use is already taken off it.
+	suppliedCredit *int64
 	// customerTokensFromPlan and customerCostFromPlan report that the
 	// customer's tenant plan set that limit (ADR-20261219084814 §5): a
 	// bigger plan would lift it, so its refusal carries an upgrade link.
@@ -159,6 +162,7 @@ func aiBudgetFit(utcNow time.Time, state aiBudgetState, limits aiBudgetLimits, r
 		{limits.customerTokens, state.customerTokens, state.inflightCustomerTokens, reserve.tokens, ReasonCustomerDailyTokenLimit, nextDay},
 		{limits.customerCost, state.customerCost, state.inflightCustomerCost, reserve.cost, ReasonCustomerDailyCostLimit, nextDay},
 	}
+	checks = append(checks, budgetCheck{limits.suppliedCredit, 0, state.inflightCost, reserve.cost, ReasonSuppliedCredit, nextMonth})
 	for _, tag := range state.tags {
 		checks = append(checks, budgetCheck{&tag.limit, tag.used, tag.held, reserve.cost, ReasonTagDailyCostLimit, nextDay})
 	}
@@ -217,6 +221,7 @@ func aiBudgetRoom(state aiBudgetState, limits aiBudgetLimits) AIBudgetLeft {
 	room(&left.CostMillicents, limits.monthlyCost, state.monthlyCost)
 	room(&left.CostMillicents, limits.userCost, state.userCost)
 	room(&left.CostMillicents, limits.customerCost, state.customerCost)
+	room(&left.CostMillicents, limits.suppliedCredit, 0)
 	for _, tag := range state.tags {
 		room(&left.CostMillicents, &tag.limit, tag.used)
 	}

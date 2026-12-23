@@ -62,6 +62,9 @@ func planAICall(r *http.Request, integration Integration, bindingAppID, path str
 		return nil, nil
 	}
 	plan := &aiCallPlan{endpoint: classifyAIEndpoint(integration.AIProvider, path), path: path}
+	if integration.Supplied != nil && plan.endpoint.generation {
+		plan.endpoint.openAIOutputField = integration.Supplied.OutputField
+	}
 	if !plan.endpoint.metered() && !aiWriteFree(integration.AIProvider, path) {
 		if !integration.AIAllowUnmetered {
 			return nil, unmeteredRejection
@@ -272,6 +275,9 @@ func estimateAIReservation(r *http.Request, integration Integration, plan *aiCal
 // past their reservation and overshoot a hard spend cap. A model the catalog
 // does not know reserves api.OutboundAIUnknownModelOutputReserveTokens.
 func modelOutputReserve(integration Integration, model string) int64 {
+	if integration.Supplied != nil {
+		return integration.Supplied.MaxOutputTokens
+	}
 	if limit, ok := aiprices.Default().MaxOutputTokens(integration.AIProvider, model); ok {
 		return max(limit, api.OutboundAIDefaultOutputReserveTokens)
 	}

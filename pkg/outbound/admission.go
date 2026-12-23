@@ -70,7 +70,12 @@ const (
 	ReasonProviderCooldown  = "provider_cooldown"
 	ReasonDailyTokenLimit   = "daily_token_limit"
 	ReasonDailyCostLimit    = "daily_cost_limit"
-	ReasonMonthlyCostLimit  = "monthly_cost_limit"
+	// ReasonSuppliedCredit refuses a call the account's allowance and credit
+	// for Gregale-supplied models cannot pay for; ReasonSupplierPaused one
+	// whose supplier reached its daily cost limit or was turned off.
+	ReasonSuppliedCredit   = "gregale_model_credit"
+	ReasonSupplierPaused   = "gregale_model_paused"
+	ReasonMonthlyCostLimit = "monthly_cost_limit"
 	// Per-app per-minute AI limits (ADR-991).
 	ReasonRequestsPerMinute = "requests_per_minute_limit"
 	ReasonTokensPerMinute   = "tokens_per_minute_limit"
@@ -96,8 +101,11 @@ const (
 	ProviderAuthManaged            = "managed"
 	CredentialSourceOperatorEnv    = "operator_env"
 	CredentialSourceCustomerSealed = "customer_sealed"
-	IntegrationOwnerOperator       = "operator"
-	IntegrationOwnerCustomer       = "customer"
+	// CredentialSourceGregale marks an account's integration for the models
+	// Gregale supplies; the key is the supplier's.
+	CredentialSourceGregale  = "gregale"
+	IntegrationOwnerOperator = "operator"
+	IntegrationOwnerCustomer = "customer"
 )
 
 // Integration is the immutable policy used for one provider. TokenHash is a
@@ -207,6 +215,10 @@ type Integration struct {
 	// calls for the online evaluation worker; zero is off
 	// (ADR 20261021171712).
 	AIOnlineEvalPercent int
+	// SuppliedModels are the models a Gregale-supplied integration serves,
+	// by public name; Supplied is the one the current call named.
+	SuppliedModels map[string]SuppliedModel
+	Supplied       *SuppliedModel
 }
 
 // AIGuardrails are one app binding's AI restrictions; nil fields are unset.
@@ -372,7 +384,7 @@ func (i Integration) Validate() error {
 	if i.ProviderAuthMode != "" && i.ProviderAuthMode != ProviderAuthApplication && i.ProviderAuthMode != ProviderAuthManaged {
 		return fmt.Errorf("%w: provider authentication mode is invalid", ErrInvalidIntegration)
 	}
-	if i.CredentialSource != "" && i.CredentialSource != CredentialSourceOperatorEnv && i.CredentialSource != CredentialSourceCustomerSealed {
+	if i.CredentialSource != "" && i.CredentialSource != CredentialSourceOperatorEnv && i.CredentialSource != CredentialSourceCustomerSealed && !i.GregaleSupplied() {
 		return fmt.Errorf("%w: credential source is invalid", ErrInvalidIntegration)
 	}
 	if i.OwnerKind != "" && i.OwnerKind != IntegrationOwnerOperator && i.OwnerKind != IntegrationOwnerCustomer {
@@ -381,7 +393,10 @@ func (i Integration) Validate() error {
 	if i.CredentialSource == CredentialSourceCustomerSealed && i.ProviderAuthMode != ProviderAuthManaged {
 		return fmt.Errorf("%w: customer credential source requires managed authentication", ErrInvalidIntegration)
 	}
-	if i.OwnerKind == IntegrationOwnerCustomer && (i.ProviderAuthMode != ProviderAuthManaged || i.CredentialSource != CredentialSourceCustomerSealed) {
+	if i.GregaleSupplied() && (i.OwnerKind != IntegrationOwnerCustomer || i.AIProvider != api.OutboundAIProviderOpenAI) {
+		return fmt.Errorf("%w: Gregale-supplied integration must be a customer's OpenAI-format integration", ErrInvalidIntegration)
+	}
+	if i.OwnerKind == IntegrationOwnerCustomer && (i.ProviderAuthMode != ProviderAuthManaged || (i.CredentialSource != CredentialSourceCustomerSealed && !i.GregaleSupplied())) {
 		return fmt.Errorf("%w: customer-owned integration requires managed customer credentials", ErrInvalidIntegration)
 	}
 	return i.validateRoutePolicy()
@@ -466,6 +481,10 @@ type AdmissionSpec struct {
 	// verified workload identity, never from a guest-controlled header.
 	BindingAppID             string
 	BindingDailyRequestLimit *int64
+	// SupplierID names the supplier of a Gregale-supplied model. Admission
+	// then also needs the reservation to fit the account's allowance and
+	// credit, and the supplier to be under its daily cost limit.
+	SupplierID string
 	// AgentRun admits an agent run's relayed call (ADR-20261027090010 §7). Its run
 	// grant authorizes it instead of an app binding, so a customer
 	// integration admits it without a BindingAppID; the integration's own

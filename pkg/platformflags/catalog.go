@@ -46,6 +46,8 @@ const (
 	AIGatewayCostPerQualityPass  = "ai_gateway_cost_per_quality_pass"
 	AIGatewaySimulatedToolTrials = "ai_gateway_simulated_tool_trials"
 	AIGatewayFallbackAnalysis    = "ai_gateway_fallback_analysis"
+	// GregaleModels releases the AI models Gregale supplies.
+	GregaleModels = "gregale_models"
 
 	// AgentRunContexts admits agent runs that name an agent context
 	// (ADR-20261027090019 amendment 5). Off until every agentd, schedd and
@@ -314,6 +316,14 @@ var catalog = []Spec{
 		Description: "Issue scoped development credentials, isolate preview usage and check reviewed fixtures in CI. Includes the bring-your-own-key pilot.",
 		Consumers:   []string{"apid", "outboundd"},
 		ADR:         "ADR-20261217191000",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         GregaleModels,
+		Label:       "Gregale-supplied AI models",
+		Description: "Let paid accounts call models Gregale supplies through the AI gateway, paid from their allowance and prepaid credit.",
+		Consumers:   []string{"apid", "outboundd"},
+		ADR:         "ADR-20261223123851",
 		Default:     Definition{Enabled: false, Default: false},
 	},
 	{

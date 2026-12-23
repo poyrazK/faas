@@ -68,6 +68,7 @@ Commands:
   support-access  Customer-granted support access (request|grants|status|deploy|retry|cancel|rollback|restart)
   billing      Operator billing catalog, credits, refunds, Postgres accounting, reconciliation, and webhook diagnostics
   config       Inspect and safely change hot runtime configuration (list|show|history|set|rollback)
+  ai-models    AI models Gregale supplies: suppliers, models, plan allowances and account credit (list|supplier|model|allowances|grant)
   static-egress-ips  Static egress address inventory: node routing and account assignment (list|set|move|remove)
   audit        Correlate operator intents and events by trace ID (audit trace)
   builds       Authenticated recovery for stuck builds (builds sweep-stuck)
@@ -257,6 +258,8 @@ func run(args []string) int {
 		// Runtime configuration reads and hot-only mutations through
 		// apid. The CLI refuses apply modes that require a rollout.
 		return cmdConfigDispatch(args[1:])
+	case dispatchAIModels:
+		return cmdAIModels(args[1:])
 	case dispatchStaticEgress:
 		// ADR-20261128090000: the static egress address inventory.
 		return cmdStaticEgressIPs(args[1:])

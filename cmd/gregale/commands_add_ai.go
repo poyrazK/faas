@@ -67,7 +67,7 @@ func regionalOrigin(format string) func(string) (string, error) {
 	}
 }
 
-const addAIUsage = "usage: gregale add ai [--app <slug>] --provider <openai|anthropic|gemini|azure_openai|bedrock|vertex> " +
+const addAIUsage = "usage: gregale add ai [--app <slug>] --provider <openai|anthropic|gemini|azure_openai|bedrock|vertex|gregale> " +
 	"[--integration <id>] [--name NAME] [--origin URL] [--region REGION] [--key-env NAME|--key-stdin|--key-file PATH] [--no-env] [--scope SCOPE]"
 
 // cmdAddAI sets up the AI gateway for an app in one step (ADR
@@ -96,7 +96,7 @@ func cmdAddAI(args []string) int {
 		return printErr("Invalid add ai arguments", errors.New(addAIUsage))
 	}
 	setup, ok := addAIProviders[*provider]
-	if !ok {
+	if supplied := *provider == addAIGregaleProvider; !ok && !supplied {
 		return printErr("Unknown --provider", errors.New(addAIUsage))
 	}
 	if !*noEnv && !addAIProductionScope(*scope) {
@@ -107,6 +107,10 @@ func cmdAddAI(args []string) int {
 				"(set it with gregale env set --env %s), or pass --no-env", *scope, *scope))
 	}
 	plan := addAIPlan{app: *app, provider: *provider, integrationID: *integrationID, name: *name, scope: *scope, setEnv: !*noEnv}
+	if *provider == addAIGregaleProvider {
+		plan.origin, plan.keyExplicit = *origin+*region, *keyEnv != "" || *keyStdin || *keyFile != ""
+		return addAIGregale(plan)
+	}
 	if plan.name == "" {
 		plan.name = *provider
 	}
@@ -132,7 +136,24 @@ func cmdAddAI(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	result, err := plan.apply(context.Background(), client)
+	return plan.run(client, setup.keyEnv)
+}
+
+// addAIGregale binds the app to the models Gregale supplies.
+func addAIGregale(plan addAIPlan) int {
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	if plan, err = plan.connectGregaleModels(context.Background(), client); err != nil {
+		return printErr("AI gateway setup failed", err)
+	}
+	return plan.run(client, "")
+}
+
+// run applies the plan and prints what changed.
+func (p addAIPlan) run(client *api.Client, defaultKeyEnv string) int {
+	result, err := p.apply(context.Background(), client)
 	if err != nil {
 		return printErr("AI gateway setup failed", err)
 	}
@@ -148,8 +169,8 @@ func cmdAddAI(args []string) int {
 		_, _ = fmt.Fprintln(osStdout, "Stored the provider key; Gregale seals it and never returns it")
 	} else if result.KeyKept {
 		flagName := "--key-env NAME"
-		if setup.keyEnv != "" {
-			flagName = "--key-env " + setup.keyEnv
+		if defaultKeyEnv != "" {
+			flagName = "--key-env " + defaultKeyEnv
 		}
 		_, _ = fmt.Fprintf(osStdout, "Kept the integration's stored key; pass %s (or --key-stdin, --key-file) to replace it for every app it serves\n", flagName)
 	}

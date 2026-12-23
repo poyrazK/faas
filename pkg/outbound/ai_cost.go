@@ -168,6 +168,14 @@ func matchAIPrice(prices []AIPrice, model string) (AIPrice, bool) {
 // list first, where "*" catches every model, then the built-in catalog for
 // the integration's provider.
 func aiPriceFor(integration Integration, model string) (AIPrice, bool) {
+	if integration.GregaleSupplied() {
+		// The customer pays the called model's price, whatever name the
+		// supplier's answer carries, and never a catalog price.
+		if integration.Supplied == nil {
+			return AIPrice{}, false
+		}
+		return integration.Supplied.Price, true
+	}
 	if price, ok := matchAIPrice(integration.AIPrices, model); ok {
 		return price, true
 	}

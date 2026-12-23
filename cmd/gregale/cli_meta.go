@@ -827,7 +827,7 @@ var cliCommands = []cliCommand{
 				"gregale add ai --app my-api --provider azure_openai --origin https://my-resource.openai.azure.com --key-stdin",
 			}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug (defaults to the linked app)", Value: "APP"},
-				{Name: "provider", Short: "AI provider", Req: true, Value: "PROVIDER", ClosedSet: []string{"openai", "anthropic", "gemini", "azure_openai", "bedrock", "vertex"}},
+				{Name: "provider", Short: "AI provider; gregale needs no key", Req: true, Value: "PROVIDER", ClosedSet: []string{"openai", "anthropic", "gemini", "azure_openai", "bedrock", "vertex", "gregale"}},
 				{Name: "integration", Short: "existing AI integration to bind instead of creating one", Value: "ID"},
 				{Name: "name", Short: "integration name (default the provider)", Value: "NAME"},
 				{Name: "origin", Short: "provider origin, for Azure OpenAI or an OpenAI-compatible API", Value: "URL"},
@@ -1435,6 +1435,10 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: "prices", Short: "Show the price list, or replace it with prices set", Notes: []string{"Replace with: prices set <integration-id> --price ..."}, Positionals: []string{"[set]", "<integration-id>"}, Flags: []cliFlag{
 				{Name: "price", Short: "model=PREFIX,input=USD,output=USD[,cached=USD][,cache-write=USD][,input-image=USD][,output-image=USD] per million tokens, [,image=USD] per image, [,audio-minute=USD] per minute, [,characters=USD] per million characters, [,video-second=USD] per second of video, with model=<model>@<resolution> for one resolution, [,web-search=USD] [,file-search=USD] per use, [,code-session-gb=USD] per GB container session, [,input-audio=USD][,cached-audio=USD][,output-audio=USD] per million audio tokens, [,cache-write-1h=USD] per million one-hour cache-write tokens, [,long-context=TOKENS:IN%:OUT%] to scale prices above a prompt size, such as 200000:200:150 (repeat; none clears)", Value: "SPEC"},
+			}},
+			{Name: "models", Short: "List the models Gregale supplies, with prices", Notes: []string{"They need no provider key: gregale add ai --provider gregale."}},
+			{Name: "credit", Short: "Show the monthly allowance and credit for Gregale's models, or buy credit", Notes: []string{"Buy with: credit buy --amount <USD>. The pack sizes are listed by gregale ai credit."}, Positionals: []string{"[buy]"}, Flags: []cliFlag{
+				{Name: "amount", Short: "buy: pack price in US dollars", Value: "USD"},
 			}},
 			{Name: "catalog", Short: "Show built-in prices for models missing from a price list", Positionals: []string{"<provider>"}, Flags: []cliFlag{
 				{Name: "model", Short: "show only the entry that prices this model", Value: "NAME"},

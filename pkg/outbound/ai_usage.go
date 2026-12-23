@@ -146,6 +146,9 @@ type AIUsageRecord struct {
 	Cached                     bool
 	CacheSavedMillicents       int64
 	PromptCacheSavedMillicents int64
+	// SupplierID is set for a Gregale-supplied model: settlement charges the
+	// account's allowance and credit and adds to the supplier's day.
+	SupplierID string
 }
 
 // AIRouteAttemptRecord is one settled attempt of a route with a canary.

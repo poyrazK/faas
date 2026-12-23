@@ -38,6 +38,7 @@ func (r *PostgresResolver) Integration(ctx context.Context, id string) (Integrat
 	batch.Queue(integrationPolicySQL, integrationID)
 	batch.Queue(integrationAppsSQL, integrationID)
 	batch.Queue(currentAIPricesSQL, integrationID)
+	batch.Queue(suppliedModelsSQL, integrationID)
 	results := r.pool.SendBatch(ctx, batch)
 	integration, err := scanIntegration(id, results)
 	if closeErr := results.Close(); err == nil && closeErr != nil {
@@ -279,6 +280,14 @@ func scanIntegration(id string, results pgx.BatchResults) (Integration, error) {
 	if aiProvider == "" {
 		prices = nil
 	}
+	suppliedRows, err := results.Query()
+	if err != nil {
+		return Integration{}, err
+	}
+	supplied, err := scanSuppliedModels(suppliedRows)
+	if err != nil {
+		return Integration{}, err
+	}
 	i := Integration{ID: id, AccountID: accountID.String(), Name: name, Origin: u, TokenHash: hash, StoredTokenHash: append([]byte(nil), tokenHash...), AppIDs: apps,
 		OperatorAppIDs: operatorApps, BindingAppIDs: bindingApps, CustomerAppRoutes: customerRoutes,
 		RatePerSecond: rate, Burst: burst, MaxInFlight: maxInFlight,
@@ -308,7 +317,8 @@ func scanIntegration(id string, results pgx.BatchResults) (Integration, error) {
 		AICustomerDailyTokenLimit: positiveLimit(aiCustomerTokenLimitValue),
 		AICustomerDailyCostLimit:  positiveLimit(aiCustomerCostLimitValue),
 		AITraceMaxCalls:           positiveLimit(traceLimits.calls), AITraceMaxCostMillicents: positiveLimit(traceLimits.cost),
-		AITraceMaxRepeatedToolCalls: positiveLimit(traceLimits.repeats), AIOnlineEvalPercent: onlineEvalPercent}
+		AITraceMaxRepeatedToolCalls: positiveLimit(traceLimits.repeats), AIOnlineEvalPercent: onlineEvalPercent,
+		SuppliedModels: supplied}
 	// ADR-1436: the integration's tag limits.
 	for index, tag := range tagLimitTags {
 		if index < len(tagLimitCosts) {

@@ -61,6 +61,7 @@ type Provider struct {
 	egressMeterID        string
 	egressPrice          int64
 	egressIncluded       map[api.Plan]int64
+	aiCreditPacks        map[int64]string
 	objectStorageMode    string
 	objectStorageFrom    time.Time
 	objectStorageEvent   string
@@ -136,6 +137,15 @@ func newProvider(cfg Config, log *slog.Logger, dedupe usageDedupe) (*Provider, e
 	if err := validateSandboxStorageConfig(cfg); err != nil {
 		return nil, err
 	}
+	products := map[api.Plan]string{
+		api.PlanHobby: cfg.HobbyProductID,
+		api.PlanPro:   cfg.ProProductID,
+		api.PlanScale: cfg.ScaleProductID,
+	}
+	aiCreditPacks, err := parseAICreditPacks(cfg.AICreditPacks, products)
+	if err != nil {
+		return nil, err
+	}
 	egressFrom, _ := time.Parse(time.RFC3339, cfg.EgressBillingFrom)
 	objectStorageFrom, _ := time.Parse(time.RFC3339, cfg.ObjectStorageBillingFrom)
 	postgresFrom, _ := time.Parse(time.RFC3339, cfg.ManagedPostgresBillingFrom)
@@ -183,11 +193,8 @@ func newProvider(cfg Config, log *slog.Logger, dedupe usageDedupe) (*Provider, e
 		sandboxStorageFrom:   sandboxStorageFrom.UTC(),
 		sandboxStorageEvent:  cfg.SandboxStorageUsageEventName,
 		sandboxStorageMeter:  cfg.SandboxStorageMeterID,
-		products: map[api.Plan]string{
-			api.PlanHobby: cfg.HobbyProductID,
-			api.PlanPro:   cfg.ProProductID,
-			api.PlanScale: cfg.ScaleProductID,
-		},
+		products:             products,
+		aiCreditPacks:        aiCreditPacks,
 		successURL: cfg.SuccessURL,
 		returnURL:  cfg.ReturnURL,
 		client:     &http.Client{Timeout: polarHTTPTimeout},
@@ -476,6 +483,9 @@ func (p *Provider) EnsurePlanProducts(ctx context.Context) error {
 		return err
 	}
 	if err := p.validateCatalog(ctx); err != nil {
+		return err
+	}
+	if err := p.validateAICreditPacks(ctx); err != nil {
 		return err
 	}
 	p.catalogMu.Lock()
