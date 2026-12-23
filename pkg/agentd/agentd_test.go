@@ -114,7 +114,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261126171607300_sandbox_volumes.sql", "20261127074004247_sandbox_session_forks.sql", "20261128170918790_sandbox_storage_hours.sql",
 		"20261130084554100_sandbox_browser_profiles.sql", "20261130084554200_sandbox_browser_profiles_idx.sql",
 		// ADR-20261128180713: the actions API's columns and kinds.
-		"20261130084554300_sandbox_actions_api.sql", "20261130084554500_sandbox_actions_api_validate.sql",
+		"20261130084554300_sandbox_actions_api.sql", "20261130084554400_sandbox_actions_api_idx.sql",
+		"20261130084554500_sandbox_actions_api_validate.sql",
 		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261201164451100_sandbox_browser_recordings.sql",
 		"20261201164451200_sandbox_storage_hours_browser_recordings.sql", "20261213140400255_sandbox_storage_sweeps.sql", "20261214110257100_sandbox_storage_billing_periods.sql",
 		"20261202085353100_sandbox_sessions_desktop.sql",
@@ -187,6 +188,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261216064421100_agent_runaway_guardrails.sql",
 		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
 		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
+		// Kind CHECK v17: the artifact actions.
+		"20261217122042090_agent_artifact_actions.sql", "20261217122042100_agent_artifact_actions_validate.sql",
 		// ADR-20261213134629 §7: whether a session VM has IPv6 egress.
 		"20261219140324100_sandbox_network_ipv6.sql",
 		// ADR-20261206154100: session claims share dispatch turns with workflow stages.

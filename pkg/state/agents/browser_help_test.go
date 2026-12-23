@@ -13,16 +13,16 @@ import (
 // request about a CAPTCHA are one ask, and one about anything else is not.
 func TestRecordSandboxBrowserHelp(t *testing.T) {
 	pool, s := agentdFixture(t)
-	ctx := context.Background()
 	session := func() string {
 		t.Helper()
 		sb := admitSandbox(t, s, agents.SandboxAdmission{NetworkMode: "web", Browser: true})
-		if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='starting',
+		if _, err := pool.Exec(context.Background(), `UPDATE sandbox_sessions SET state='starting',
 			lease_token='test', lease_expires_at=now()+interval '1 minute' WHERE id=$1`, sb.ID); err != nil {
 			t.Fatal(err)
 		}
 		return sb.ID
 	}
+	ctx := context.Background()
 	const every = 15 * time.Minute
 	help := func(id, token, reason string) bool {
 		t.Helper()
