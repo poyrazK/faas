@@ -1669,6 +1669,100 @@ CREATE TABLE sandbox_tool_statements (
  finalized_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX sandbox_tool_statements_period ON sandbox_tool_statements (account_id, period_start, grantee_kind, grantee_id);
+-- ADR-20261222164500 slice 2 (migration 20261223161804200).
+ALTER TABLE agent_runs ADD COLUMN offer_revision integer;
+ALTER TABLE agent_runs ADD COLUMN customer_started boolean NOT NULL DEFAULT false;
+CREATE TABLE agent_offers (
+ agent_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ state text NOT NULL DEFAULT 'active',
+ latest_revision integer NOT NULL DEFAULT 1,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_offer_revisions (
+ agent_id uuid NOT NULL,
+ revision integer NOT NULL,
+ title text NOT NULL,
+ description text NOT NULL DEFAULT '',
+ agent_version integer,
+ pricing_model text NOT NULL,
+ price_millicents bigint NOT NULL,
+ model_key text NOT NULL DEFAULT 'seller',
+ input_schema json,
+ customer_start boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE platform_tenant_model_keys (
+ id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ tenant_id uuid NOT NULL,
+ provider text NOT NULL,
+ authorization_sealed bytea NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (tenant_id, provider)
+);
+CREATE TABLE agent_run_charge_queue (
+ run_id uuid PRIMARY KEY
+);
+CREATE TABLE platform_tenant_rate_cards (
+ platform_tenant_id uuid NOT NULL,
+ currency text NOT NULL,
+ unit text NOT NULL,
+ effective_from timestamptz NOT NULL
+);
+CREATE TABLE platform_tenant_plans (
+ id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ currency text NOT NULL
+);
+CREATE TABLE platform_tenant_plan_agents (
+ plan_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ included_runs_per_month bigint NOT NULL DEFAULT 0,
+ max_runs_per_day integer,
+ max_concurrent integer,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+-- ADR-20261222164500 slice 4 (migration 20261223161804600).
+CREATE TABLE agent_customer_settings (
+ id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ tenant_id uuid,
+ starts_paused boolean NOT NULL DEFAULT false,
+ monthly_spend_millicents bigint,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE NULLS NOT DISTINCT (account_id, tenant_id)
+);
+-- meterd writes charges and pkg/state owns the tables below; only the
+-- columns a customer's runs and limits read.
+CREATE TABLE agent_run_charges (
+ run_id uuid PRIMARY KEY,
+ tenant_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ amount_millicents bigint NOT NULL,
+ reason text NOT NULL,
+ finished_at timestamptz NOT NULL
+);
+CREATE TABLE agent_run_charge_waivers (
+ run_id uuid PRIMARY KEY
+);
+CREATE TABLE platform_tenant_plan_assignments (
+ tenant_id uuid NOT NULL,
+ plan_id uuid NOT NULL,
+ effective_from timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE platform_tenant_spend_caps (
+ platform_tenant_id uuid PRIMARY KEY,
+ capped boolean NOT NULL DEFAULT false,
+ month_start timestamptz
+);
+CREATE TABLE platform_tenant_overdue_holds (
+ platform_tenant_id uuid PRIMARY KEY
+);
 CREATE TABLE sandbox_tool_spend (
  tool_id uuid NOT NULL,
  period_start timestamptz NOT NULL,
