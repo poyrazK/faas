@@ -610,9 +610,13 @@ Native/provider deployment qualification remains separate.
 
 ## Event substrate benchmark (V12) — 2026-10-22
 
-## Managed PostgreSQL GA — 2026-10-31 (on production for the owner's account)
+## Managed PostgreSQL GA — 2026-10-31 (on production for every plan since 2026-11-21)
 
 **2026-12-23 public-release gate ([ADR-20261031091607](adr/20261031091607-managed-postgres-ga.md)):**
+
+The owner opened `managed_postgres` to every plan on 2026-11-21 (rollout step 6),
+before the gate was green. These items are therefore open work on a feature
+customers already use.
 
 - **PG-01, lifecycle evidence: journey green, release checks open.**
   `TestManagedPostgres` passed 16 of 16 steps against production on 2026-12-20
@@ -634,18 +638,37 @@ Native/provider deployment qualification remains separate.
   | purge | 6.5 |
 
   This closes the three failures of 2026-11-15 below. Still open:
-  - the qualification evidence is not part of the release checks: the full
+  - the qualification evidence is not part of the release checks. The portable
     qualification tests run in the nightly tier (`ci.yml`), which gates no release
-    (ADR-20261018104452). Its managed PostgreSQL jobs (pg shards 2b and 2c) passed
-    on 2026-12-23, although the nightly run as a whole failed in other jobs;
+    (ADR-20261018104452). The live Neon qualification and the native run
+    (`make test-managed-postgres-native`) are manual and in no workflow, so gating
+    on the nightly jobs alone would not close this item;
+  - the nightly was red on 2026-12-23. Pg shards 2b and 2c, which hold
+    `pkg/managedpostgres` and the native gates, passed, and so did the managed
+    PostgreSQL API tests in shard 1. `TestPostgresRecoveryCIPreflightCommand`
+    (shard 2d4) and `TestSharedAppPostgresMembershipAndResourceStorage` (shard 1)
+    failed and need triage;
   - the journey restarts the app but not the platform's daemons, so restart
     recovery rests on the October qualification runs, not on production.
-- **PG-03, customer recovery: open.** The first production run of
-  `TestManagedPostgresRestoreSwitch` (2026-12-22, rc.417) failed with
-  `drain_timeout`, and the app was unavailable for almost 11 minutes. The fix
-  ([ADR-20261222135238](adr/20261222135238-observed-postgres-drain-retirement.md))
-  is merged but not released, and `database_rollbacks` is off on production until
-  it is. PG-03 then needs three production runs within the targets of amendment 2.
+- **PG-02, sustained production use: in place, not yet proven.** On production,
+  overage is on for every account (`postgres_overage`, 2026-11-22), its Polar
+  billing is `live`, and the compute and storage caps are enforced. No overage
+  charge has been delivered yet, so invoicing that reconciles with provider usage
+  has no production evidence. The caps run with the cap notice requirement waived
+  (ADR-20261025094915, amendment 2026-11-22).
+- **PG-03, customer recovery: open.** `TestManagedPostgresRestoreSwitch` has not
+  passed on production. Two runs failed, for different reasons:
+  - 2026-12-20 (rc.415): the switch stayed in `verifying`, because the migration
+    credential was refused. Fixed in #9058, released in rc.417.
+  - 2026-12-22 (rc.417): the first switch to reach the drain failed with
+    `drain_timeout`, and the app was unavailable for almost 11 minutes. Fixed in
+    #9176 ([ADR-20261222135238](adr/20261222135238-observed-postgres-drain-retirement.md)),
+    not released.
+
+  `database_rollbacks` is off on production for every account. Once every compute
+  node runs the fix, enable it with the default still `false` and the rule for the
+  owner's account only. PG-03 needs three runs within the targets of amendment 2.
+  Open it to other accounts only after they pass.
 
 **2026-11-15 production journey (rc.344, owner account):**
 `TestManagedPostgres` ran against production for the first time. It passed:
@@ -676,8 +699,8 @@ database become their own preview, `database-rollbacks`. The code-side GA
 blockers from the 2026-10-23 review are closed (caps, storage pool, delete
 undo window, SQL probe, the Neon review fixes); all of it is unreleased.
 
-Managed PostgreSQL launches GA with the public release. Customers get it when
-the flag opens, after the public-release gate in the ADR: the P0 workstreams
+The plan was to launch managed PostgreSQL GA with the public release and open the
+flag after the public-release gate in the ADR: the P0 workstreams
 of [#6146](https://github.com/poyrazK/faas/issues/6146) (lifecycle evidence,
 sustained production use with priced continuation, customer recovery).
 
