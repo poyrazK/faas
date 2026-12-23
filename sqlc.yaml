@@ -451,6 +451,7 @@ sql:
       - "pkg/state/customer_360_queries.sql"
       - "pkg/state/customer_margin_queries.sql"
       - "pkg/state/platform_tenant_health_queries.sql"
+      - "pkg/state/platform_tenant_refusal_queries.sql"
       - "pkg/state/platform_tenant_feature_queries.sql"
       - "pkg/state/flag_tenant_plan_queries.sql"
       - "pkg/state/outbound_ai_customer_queries.sql"

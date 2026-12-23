@@ -2506,6 +2506,20 @@ const (
 	PlatformTenantFeatureFirstRetryAfter = 250 * time.Millisecond
 )
 
+// Refusals counted per platform tenant and UTC day (ADR-20261223120000 §2).
+const (
+	// PlatformTenantRefusalFlushInterval is how often a gateway writes the
+	// refusals it counted, and PlatformTenantRefusalFlushTimeout bounds one
+	// write.
+	PlatformTenantRefusalFlushInterval = 15 * time.Second
+	PlatformTenantRefusalFlushTimeout  = 5 * time.Second
+	// PlatformTenantRefusalBufferMax bounds the tenant, day, kind and
+	// feature counts a gateway holds between writes.
+	PlatformTenantRefusalBufferMax = 10_000
+	// PlatformTenantRefusalDays is how long the daily counts are kept.
+	PlatformTenantRefusalDays = 30
+)
+
 // Self-serve tenant plan changes (ADR-20261219084814).
 const (
 	// PlatformTenantSelfServePlanRankMax bounds a plan's self_serve_rank:

@@ -17998,6 +17998,19 @@
     "kind": "operational"
   },
   {
+    "table": "platform_tenant_refusal_days",
+    "columns": [
+      "account_id",
+      "day",
+      "feature",
+      "kind",
+      "last_refused_at",
+      "refusals",
+      "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "platform_tenant_request_budgets",
     "columns": [
       "account_id",

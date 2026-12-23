@@ -189,7 +189,7 @@ func (p *healthPass) readMargins() {
 
 func (p *healthPass) inputs(t state.PlatformTenant) HealthInputs {
 	in := HealthInputs{RequestsLast: p.last[t.ID], RequestsPrior: p.prior[t.ID], WorseApps: p.worse[t.ID],
-		OpenIssues: int(p.issues[t.ID].OpenIssues), LimitRefusals: p.signals.AILimitRefusals[t.ID],
+		OpenIssues: int(p.issues[t.ID].OpenIssues), LimitRefusals: p.signals.AILimitRefusals[t.ID] + p.signals.BudgetRefusalDays[t.ID],
 		OverdueStatements: p.signals.OverdueStatements[t.ID], Suspended: t.Status == state.PlatformTenantSuspended}
 	// A trial followed by a planned plan is no billing signal: it neither
 	// costs points nor makes a dormant tenant active.

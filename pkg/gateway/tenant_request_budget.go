@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // TenantRequestBudgetStore admits one request against a customer-wide,
@@ -37,6 +38,10 @@ const TenantBudgetScopeOverdue = "overdue"
 // TenantBudgetScopeSpendCap refuses a tenant past its monthly spend cap
 // (ADR-20261019100331).
 const TenantBudgetScopeSpendCap = "spend_cap"
+
+// TenantBudgetScopeDay refuses a tenant that used its requests for the UTC
+// day; its other budget scope is the minute.
+const TenantBudgetScopeDay = "day"
 
 type suppressFinancialUsageKey struct{}
 
@@ -82,9 +87,15 @@ func (h *Handler) enforceTenantRequestBudget(w http.ResponseWriter, r *http.Requ
 		return false
 	}
 	if decision.Scope == TenantBudgetScopeSpendCap {
+		h.tenantRefusals.record(app.AccountID, tenantID, state.PlatformTenantRefusalSpendCap, "")
 		h.denyTenantSpendCap(w, r, rec, app, decision)
 		return false
 	}
+	kind := state.PlatformTenantRefusalRequestsMinute
+	if decision.Scope == TenantBudgetScopeDay {
+		kind = state.PlatformTenantRefusalRequestsDay
+	}
+	h.tenantRefusals.record(app.AccountID, tenantID, kind, "")
 	if decision.RetryAfterSeconds < 1 {
 		decision.RetryAfterSeconds = 1
 	}

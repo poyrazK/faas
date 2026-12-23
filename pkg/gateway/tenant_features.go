@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // Tenant plan features (ADR-20261221215854 §5–§6). An owner says which
@@ -301,6 +302,7 @@ func missingTenantFeatures(set TenantFeatureSet, needed []string) []string {
 // bigger plan the tenant can pick includes all of them, its plan page.
 func (h *Handler) denyTenantFeature(w http.ResponseWriter, r *http.Request, rec *statusRecorder, app App, tenantID string, missing []string) {
 	recordTrafficRefusal(r.Context(), "authorization")
+	h.tenantRefusals.record(app.AccountID, tenantID, state.PlatformTenantRefusalFeature, missing[0])
 	suppressFinancialUsage(r)
 	detail := fmt.Sprintf("the customer's plan does not include %q", missing[0])
 	if len(missing) > 1 {

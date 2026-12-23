@@ -61,6 +61,11 @@ func (s *server) checkCustomerHealth(ctx context.Context, now time.Time) int {
 	if _, err := st.PrunePlatformTenantHealthDays(ctx, now.AddDate(0, 0, -api.CustomerHealthHistoryDays)); err != nil {
 		s.log.Warn("customer health check: prune days", "err", err)
 	}
+	if refusals, ok := s.store.(state.PlatformTenantRefusalStore); ok {
+		if _, err := refusals.PrunePlatformTenantRefusals(ctx, now.AddDate(0, 0, -api.PlatformTenantRefusalDays)); err != nil {
+			s.log.Warn("customer health check: prune refusals", "err", err)
+		}
+	}
 	return scored
 }
 

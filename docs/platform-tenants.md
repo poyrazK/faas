@@ -388,7 +388,7 @@ same for every account:
 | `usage_down` | Requests in the last 7 days against the 7 before: down 25%, down 50%, or stopped | 15, 30, 40 |
 | `errors_worse` | An app where the customer's error rate is at least twice the app's | 20 |
 | `open_issues` | Open issues that reached the customer | 5 each, at most 15 |
-| `limits_hit` | An [AI limit](ai-gateway-customer-spend.md) refused the customer's calls in the last 7 days | 10 |
+| `limits_hit` | An [AI limit](ai-gateway-customer-spend.md) or the customer's request budget refused its calls in the last 7 days | 10 |
 | `negative_margin` | The customer cost you more than it paid, this month or last | 15 |
 | `invoice_overdue` | An exported statement is unpaid past its due date | 25 |
 | `trial_ending` | A trial ends within 3 days and no plan was assigned since it started | 10 |

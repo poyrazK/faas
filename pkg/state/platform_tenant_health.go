@@ -49,7 +49,10 @@ type PlatformTenantHealthSignals struct {
 	// AILimitRefusals counts UTC days on which an AI customer limit refused
 	// one of the tenant's calls.
 	AILimitRefusals map[string]int64
-	TrialsEnding    map[string]PlatformTenantTrialEnding
+	// BudgetRefusalDays counts UTC days on which the tenant's request budget
+	// refused a request (ADR-20261223120000 §6).
+	BudgetRefusalDays map[string]int64
+	TrialsEnding      map[string]PlatformTenantTrialEnding
 }
 
 // PlatformTenantHealthDay is a tenant's owner score on one UTC day.
@@ -83,7 +86,7 @@ type PlatformTenantHealthStore interface {
 	// since's UTC day by tenant ID, oldest first.
 	AccountPlatformTenantHealthDays(ctx context.Context, accountID string, since time.Time) (map[string][]PlatformTenantHealthDay, error)
 	// PlatformTenantHealthSignals reads the account's overdue statements, AI
-	// limit refusals since since and trials ending in (now, now+ahead].
+	// limit and request budget refusals since since and trials ending in (now, now+ahead].
 	PlatformTenantHealthSignals(ctx context.Context, accountID string, now, since time.Time, ahead time.Duration) (PlatformTenantHealthSignals, error)
 	// TryAcquireCustomerHealthLock makes one non-blocking attempt at the
 	// pass's lock, so one apid replica scores at a time and events are not
@@ -231,11 +234,11 @@ func (m *MemStore) AccountPlatformTenantHealthDays(_ context.Context, accountID 
 
 // PlatformTenantHealthSignals: the MemStore keeps no AI limit markers
 // (outboundd writes them in Postgres), so AILimitRefusals is empty.
-func (m *MemStore) PlatformTenantHealthSignals(_ context.Context, accountID string, now, _ time.Time, ahead time.Duration) (PlatformTenantHealthSignals, error) {
+func (m *MemStore) PlatformTenantHealthSignals(_ context.Context, accountID string, now, since time.Time, ahead time.Duration) (PlatformTenantHealthSignals, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := PlatformTenantHealthSignals{OverdueStatements: map[string]int{}, AILimitRefusals: map[string]int64{},
-		TrialsEnding: map[string]PlatformTenantTrialEnding{}}
+		BudgetRefusalDays: m.budgetRefusalDaysLocked(accountID, since), TrialsEnding: map[string]PlatformTenantTrialEnding{}}
 	for _, e := range m.statementInvoiceExports {
 		if e.SourceKind != StatementSourcePlatformTenant || e.AccountID != accountID || !overdueExport(e, 0, now) {
 			continue

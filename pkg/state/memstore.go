@@ -1535,6 +1535,9 @@ type MemStore struct {
 	// tenants' health scores (ADR-20261220191127).
 	platformTenantHealth     map[string]PlatformTenantHealth
 	platformTenantHealthDays map[memTenantHealthDayKey]memTenantHealthDay
+	// platformTenantRefusals counts refusals by tenant, day, kind and
+	// feature (ADR-20261223120000).
+	platformTenantRefusals map[memTenantRefusalKey]PlatformTenantRefusal
 	// customerHealthLocked is the health pass lock.
 	customerHealthLocked bool
 	// apiConsumerUsageStatements is keyed by statement ID. statement keys
@@ -25781,6 +25784,11 @@ func (m *MemStore) DeleteAccount(ctx context.Context, id string) error {
 			delete(m.platformTenantHostnamePolicies, tid)
 			delete(m.platformTenantCredentialPolicies, tid)
 			delete(m.platformTenantConsumerPolicies, tid)
+		}
+	}
+	for key, r := range m.platformTenantRefusals {
+		if r.AccountID == id {
+			delete(m.platformTenantRefusals, key)
 		}
 	}
 	m.purgeAccountFeaturesLocked(id)

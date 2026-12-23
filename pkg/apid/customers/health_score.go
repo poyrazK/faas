@@ -16,8 +16,8 @@ type HealthInputs struct {
 	WorseApps int
 	// OpenIssues counts unresolved issues linked to the tenant.
 	OpenIssues int
-	// LimitRefusals counts request-budget and plan-AI-limit refusals in the
-	// last api.CustomerHealthWindow.
+	// LimitRefusals counts the UTC days in the last api.CustomerHealthWindow
+	// on which an AI limit or the request budget refused the tenant.
 	LimitRefusals int64
 	// NegativeMargin: the current or last month's margin is below zero.
 	NegativeMargin bool
