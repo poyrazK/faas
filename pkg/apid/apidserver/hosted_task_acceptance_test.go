@@ -20,13 +20,13 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
@@ -143,7 +143,7 @@ type hostedTaskAcceptance struct {
 	apps                  map[string]state.App
 	owner, agent          *api.Client
 	apidURL, agentToken   string
-	runtime               *age.X25519Identity
+	runtime               *agekey.Identity
 	webSecret             state.AppSecret
 	webDSN                string
 	connections, cliCalls atomic.Int32
@@ -166,20 +166,20 @@ func newHostedTaskAcceptance(t *testing.T) *hostedTaskAcceptance {
 		f.apps[role] = app
 		mustHostedTaskAcceptance(t, f.store.UpsertAppEnv(ctx, f.account.ID, app.ID, "MCP_TASK_NAMESPACE", acceptanceNamespace))
 	}
-	f.runtime, err = age.GenerateX25519Identity()
+	f.runtime, err = agekey.GenerateClassicIdentity()
 	mustHostedTaskAcceptance(t, err)
-	accountIdentity, err := age.GenerateX25519Identity()
+	accountIdentity, err := agekey.GenerateClassicIdentity()
 	mustHostedTaskAcceptance(t, err)
 	dsns, _, connect, _ := bindingtest.Postgres(t)
 	f.seedBindings(t, dsns)
 	executor := toolregistry.NewPrivateExecutor(f.store, toolregistry.PrivateExecutionOptions{
 		SourceRetentionEnabled:     true,
 		BindingVerificationEnabled: true,
-		ConnectionRecipients: func() ([]*age.X25519Recipient, error) {
-			return []*age.X25519Recipient{accountIdentity.Recipient()}, nil
+		ConnectionRecipients: func() ([]*agekey.Recipient, error) {
+			return []*agekey.Recipient{accountIdentity.Recipient()}, nil
 		},
-		ConnectionIdentities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{accountIdentity} },
-		Identities:           func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{f.runtime} },
+		ConnectionIdentities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{accountIdentity} },
+		Identities:           func(context.Context) []*agekey.Identity { return []*agekey.Identity{f.runtime} },
 		BindingProbeConnect: func(ctx context.Context, config *pgx.ConnConfig) (*pgx.Conn, error) {
 			f.connections.Add(1)
 			return connect(ctx, config)

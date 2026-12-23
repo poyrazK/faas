@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -92,7 +92,7 @@ func (r *Replayer) resealEnvelope(e state.SecretRekeyEnvelope) (state.SecretReke
 		return e, fmt.Errorf("rekey: sealed envelope has no matching secret")
 	}
 	// Keep the envelope's account binding (ADR-20261023173624).
-	sealed, err := secretbox.SealBound([]*age.X25519Recipient{r.active}, binding, values)
+	sealed, err := secretbox.SealBound([]*agekey.Recipient{r.active}, binding, values)
 	if err != nil {
 		return e, fmt.Errorf("rekey: cannot reseal envelope")
 	}

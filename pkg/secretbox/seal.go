@@ -23,6 +23,7 @@ import (
 
 	"filippo.io/age"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -51,17 +52,17 @@ func (e Envelope) Validate() error {
 // Seal encrypts env under recipient using age X25519 + ChaCha20-Poly1305.
 // The returned blob is the age file format (ASCII-armoured stanza header
 // followed by binary body) suitable for bytea storage in PG.
-func Seal(recipient *age.X25519Recipient, env Envelope) ([]byte, error) {
+func Seal(recipient *agekey.Recipient, env Envelope) ([]byte, error) {
 	if recipient == nil {
 		return nil, errors.New("secretbox: nil recipient")
 	}
-	return SealTo([]*age.X25519Recipient{recipient}, env)
+	return SealTo([]*agekey.Recipient{recipient}, env)
 }
 
 // SealTo is Seal for several recipients (ADR 20261022111812): any one of
 // the matching identities opens the result. Duplicate recipients are
 // written once.
-func SealTo(recipients []*age.X25519Recipient, env Envelope) ([]byte, error) {
+func SealTo(recipients []*agekey.Recipient, env Envelope) ([]byte, error) {
 	stanzas, err := dedupeRecipients(recipients)
 	if err != nil {
 		return nil, err
@@ -77,7 +78,7 @@ func SealTo(recipients []*age.X25519Recipient, env Envelope) ([]byte, error) {
 }
 
 // sealPlaintext encrypts already-encoded envelope plaintext to recipients.
-func sealPlaintext(recipients []*age.X25519Recipient, plaintext []byte) ([]byte, error) {
+func sealPlaintext(recipients []*agekey.Recipient, plaintext []byte) ([]byte, error) {
 	stanzas, err := dedupeRecipients(recipients)
 	if err != nil {
 		return nil, err
@@ -106,14 +107,14 @@ func encryptPlaintext(stanzas []age.Recipient, plaintext []byte) ([]byte, error)
 //
 // Open is a 1-element convenience wrapper around OpenMulti and exists
 // for backward compatibility — new callers (issue #316 / ADR-057
-// rotation) should pass `[]*age.X25519Identity{ident}` directly to
+// rotation) should pass `[]*agekey.Identity{ident}` directly to
 // OpenMulti to enable the multi-recipient fallback across current +
 // previous identities during the rotation overlap window.
-func Open(identity *age.X25519Identity, blob []byte) (Envelope, error) {
+func Open(identity *agekey.Identity, blob []byte) (Envelope, error) {
 	if identity == nil {
 		return nil, errors.New("secretbox: nil identity")
 	}
-	return OpenMulti([]*age.X25519Identity{identity}, blob)
+	return OpenMulti([]*agekey.Identity{identity}, blob)
 }
 
 // OpenMulti decrypts blob under any of the supplied identities and
@@ -138,21 +139,21 @@ func Open(identity *age.X25519Identity, blob []byte) (Envelope, error) {
 //
 // Bound envelopes (ADR-20261023173624) open too; their binding is dropped.
 // A caller that decrypts for a workload uses OpenMultiBound and checks it.
-func OpenMulti(identities []*age.X25519Identity, blob []byte) (Envelope, error) {
+func OpenMulti(identities []*agekey.Identity, blob []byte) (Envelope, error) {
 	env, _, err := OpenMultiBound(identities, blob)
 	return env, err
 }
 
 // openPlaintext decrypts blob under any of identities.
-func openPlaintext(identities []*age.X25519Identity, blob []byte) ([]byte, error) {
+func openPlaintext(identities []*agekey.Identity, blob []byte) ([]byte, error) {
 	if len(identities) == 0 {
 		return nil, errors.New("secretbox: no identities supplied")
 	}
 	if len(blob) == 0 {
 		return nil, errors.New("secretbox: empty blob")
 	}
-	// age.Decrypt panics on a nil *age.X25519Identity (x25519.go:158
-	// Unwrap dereferences). Filter silently-supplied nil entries
+	// age.Decrypt panics on a nil *agekey.Identity (its Unwrap
+	// dereferences the wrapped key). Filter silently-supplied nil entries
 	// before widening; the unwrap path would otherwise SIGSEGV.
 	filtered := identities[:0:0]
 	for _, id := range identities {
@@ -172,7 +173,7 @@ func openPlaintext(identities []*age.X25519Identity, blob []byte) ([]byte, error
 //
 // The byte cap is checked HERE (not by the caller) so the seal path is the
 // single trust boundary for "no over-cap ciphertext ever lands in PG".
-func SealOne(recipient *age.X25519Recipient, key, value string, maxValueBytes int) ([]byte, error) {
+func SealOne(recipient *agekey.Recipient, key, value string, maxValueBytes int) ([]byte, error) {
 	if maxValueBytes > 0 && len(value) > maxValueBytes {
 		return nil, api.ErrSecretValueTooLarge(api.Limits{SecretValueMaxBytes: maxValueBytes}, len(value))
 	}
@@ -191,11 +192,11 @@ func SealOne(recipient *age.X25519Recipient, key, value string, maxValueBytes in
 // can disambiguate (currently unused but the prefix is future-
 // proofing for multi-secret-per-blob cases). Pass "" for no
 // namespace; the namespace MUST be lowercase + no whitespace.
-func SealBytes(recipient *age.X25519Recipient, namespace string, plaintext []byte, maxValueBytes int) ([]byte, error) {
+func SealBytes(recipient *agekey.Recipient, namespace string, plaintext []byte, maxValueBytes int) ([]byte, error) {
 	if recipient == nil {
 		return nil, errors.New("secretbox: nil recipient")
 	}
-	return SealBytesTo([]*age.X25519Recipient{recipient}, namespace, plaintext, maxValueBytes)
+	return SealBytesTo([]*agekey.Recipient{recipient}, namespace, plaintext, maxValueBytes)
 }
 
 // SealBytesTo is SealBytes for several recipients (ADR 20261022111812).
@@ -203,7 +204,7 @@ func SealBytes(recipient *age.X25519Recipient, namespace string, plaintext []byt
 // domain is introduced: writers seal to the domain and the fleet recipient
 // until every reader holds the domain identity, then to the domain alone.
 // Duplicate recipients are written once.
-func SealBytesTo(recipients []*age.X25519Recipient, namespace string, plaintext []byte, maxValueBytes int) ([]byte, error) {
+func SealBytesTo(recipients []*agekey.Recipient, namespace string, plaintext []byte, maxValueBytes int) ([]byte, error) {
 	stanzas, err := dedupeRecipients(recipients)
 	if err != nil {
 		return nil, err
@@ -237,16 +238,30 @@ func SealBytesTo(recipients []*age.X25519Recipient, namespace string, plaintext 
 	return out.Bytes(), nil
 }
 
+// ErrHybridSealing is returned for a post-quantum recipient. In slice 1 of
+// ADR-20261203090749, secretbox opens hybrid envelopes but seals none: a
+// hybrid envelope and its age1pq1… key id do not fit the sealed-value and
+// key-id CHECKs until the slice 2 migrations widen them. It covers secretbox
+// only, not files other packages encrypt with age directly. Slice 2 removes
+// this.
+var ErrHybridSealing = errors.New("secretbox: sealing to a post-quantum recipient needs the ADR-20261203090749 slice 2 storage limits")
+
 // dedupeRecipients returns recipients as age stanzas, each written once.
-func dedupeRecipients(recipients []*age.X25519Recipient) ([]age.Recipient, error) {
+func dedupeRecipients(recipients []*agekey.Recipient) ([]age.Recipient, error) {
 	if len(recipients) == 0 {
 		return nil, errors.New("secretbox: no recipients")
+	}
+	if err := agekey.SameKind(recipients...); err != nil {
+		return nil, fmt.Errorf("secretbox: %w", err)
 	}
 	stanzas := make([]age.Recipient, 0, len(recipients))
 	seen := make(map[string]struct{}, len(recipients))
 	for _, r := range recipients {
 		if r == nil {
 			return nil, errors.New("secretbox: nil recipient")
+		}
+		if r.Kind() == agekey.Hybrid {
+			return nil, fmt.Errorf("seal to %s recipient: %w", r.Kind(), ErrHybridSealing)
 		}
 		if _, dup := seen[r.String()]; dup {
 			continue
@@ -264,30 +279,30 @@ func dedupeRecipients(recipients []*age.X25519Recipient) ([]age.Recipient, error
 //
 // OpenBytes is a 1-element convenience wrapper around OpenBytesMulti
 // and exists for backward compatibility — new callers (issue #316
-// / ADR-057 rotation) should pass `[]*age.X25519Identity{ident}`
+// / ADR-057 rotation) should pass `[]*agekey.Identity{ident}`
 // directly to OpenBytesMulti to enable the multi-recipient fallback
 // across current + previous identities during the rotation overlap
 // window.
-func OpenBytes(identity *age.X25519Identity, blob []byte) (namespace string, plaintext []byte, err error) {
+func OpenBytes(identity *agekey.Identity, blob []byte) (namespace string, plaintext []byte, err error) {
 	if identity == nil {
 		return "", nil, errors.New("secretbox: nil identity")
 	}
-	return OpenBytesMulti([]*age.X25519Identity{identity}, blob)
+	return OpenBytesMulti([]*agekey.Identity{identity}, blob)
 }
 
 // OpenBytesMulti is the multi-identity counterpart of OpenBytes.
 // Used by alert evaluator paths (pkg/alerts/evaluator.go) during the
 // rotation overlap window so a webhook secret sealed under the
 // previous host.age remains readable after rotate.
-func OpenBytesMulti(identities []*age.X25519Identity, blob []byte) (namespace string, plaintext []byte, err error) {
+func OpenBytesMulti(identities []*agekey.Identity, blob []byte) (namespace string, plaintext []byte, err error) {
 	if len(identities) == 0 {
 		return "", nil, errors.New("secretbox: no identities supplied")
 	}
 	if len(blob) == 0 {
 		return "", nil, errors.New("secretbox: empty blob")
 	}
-	// age.Decrypt panics on a nil *age.X25519Identity (x25519.go:158
-	// Unwrap dereferences). Filter silently-supplied nil entries
+	// age.Decrypt panics on a nil *agekey.Identity (its Unwrap
+	// dereferences the wrapped key). Filter silently-supplied nil entries
 	// before widening; the unwrap path would otherwise SIGSEGV.
 	// A nil entry here is always a caller bug — the loader closure
 	// returned a slice with a nil slot — not a runtime condition we

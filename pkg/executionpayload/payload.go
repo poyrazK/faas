@@ -15,8 +15,7 @@ import (
 	"slices"
 	"strings"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/runenv"
 	"github.com/onebox-faas/faas/pkg/runfile"
@@ -114,23 +113,23 @@ func (e Envelope) Validate() error {
 
 // Seal validates and age-encrypts one source/input envelope. The returned
 // ciphertext is suitable for execution_payloads.sealed_payload.
-func Seal(recipient *age.X25519Recipient, source string, input json.RawMessage) ([]byte, error) {
+func Seal(recipient *agekey.Recipient, source string, input json.RawMessage) ([]byte, error) {
 	return SealRequest(recipient, api.ResolvedExecutionRequest{Source: source, Input: input})
 }
 
 // SealRequest validates and age-encrypts either the legacy source string or a
 // multi-file ephemeral bundle together with its JSON input.
-func SealRequest(recipient *age.X25519Recipient, request api.ResolvedExecutionRequest) ([]byte, error) {
+func SealRequest(recipient *agekey.Recipient, request api.ResolvedExecutionRequest) ([]byte, error) {
 	if recipient == nil {
 		return nil, fmt.Errorf("%w: recipient is nil", ErrInvalid)
 	}
-	return SealRequestTo([]*age.X25519Recipient{recipient}, request)
+	return SealRequestTo([]*agekey.Recipient{recipient}, request)
 }
 
 // SealRequestTo is SealRequest for several recipients: the delivery seal
 // domain and the fleet recipient while the domain rolls out (ADR
 // 20261022111812). Any one of them opens the payload.
-func SealRequestTo(recipients []*age.X25519Recipient, request api.ResolvedExecutionRequest) ([]byte, error) {
+func SealRequestTo(recipients []*agekey.Recipient, request api.ResolvedExecutionRequest) ([]byte, error) {
 	if len(recipients) == 0 || slices.Contains(recipients, nil) {
 		return nil, fmt.Errorf("%w: recipient is nil", ErrInvalid)
 	}
@@ -175,17 +174,17 @@ func SealRequestTo(recipients []*age.X25519Recipient, request api.ResolvedExecut
 
 // SealWorkflowPlan encrypts the complete bounded plan before it is persisted.
 // Plan plaintext contains customer source and input and must never be logged.
-func SealWorkflowPlan(recipient *age.X25519Recipient, plan []byte) ([]byte, error) {
+func SealWorkflowPlan(recipient *agekey.Recipient, plan []byte) ([]byte, error) {
 	if recipient == nil {
 		return nil, fmt.Errorf("%w: workflow plan recipient is nil", ErrInvalid)
 	}
-	return SealWorkflowPlanTo([]*age.X25519Recipient{recipient}, plan)
+	return SealWorkflowPlanTo([]*agekey.Recipient{recipient}, plan)
 }
 
 // SealWorkflowPlanTo is SealWorkflowPlan for several recipients: the account
 // seal domain and the fleet recipient while the domain rolls out (ADR
 // 20261022111812).
-func SealWorkflowPlanTo(recipients []*age.X25519Recipient, plan []byte) ([]byte, error) {
+func SealWorkflowPlanTo(recipients []*agekey.Recipient, plan []byte) ([]byte, error) {
 	if len(recipients) == 0 || slices.Contains(recipients, nil) || len(plan) == 0 || len(plan) > api.ExecutionWorkflowManagedPlanMaxBytes || !json.Valid(plan) {
 		return nil, fmt.Errorf("%w: workflow plan is invalid or outside hard bounds", ErrInvalid)
 	}
@@ -199,7 +198,7 @@ func SealWorkflowPlanTo(recipients []*age.X25519Recipient, plan []byte) ([]byte,
 // DecodeWorkflowPlan opens an encrypted server-managed plan only for the
 // identity named by kid. The caller must discard the returned plaintext after
 // one worker iteration.
-func DecodeWorkflowPlan(ctx context.Context, identities []*age.X25519Identity, sealed []byte, kid string) ([]byte, error) {
+func DecodeWorkflowPlan(ctx context.Context, identities []*agekey.Identity, sealed []byte, kid string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -236,7 +235,7 @@ func DecodeWorkflowPlan(ctx context.Context, identities []*age.X25519Identity, s
 // returns the source/input only after authenticating both the age envelope and
 // the stamped key id. The returned error intentionally carries no ciphertext,
 // source, input, storage path, or key material.
-func Decode(ctx context.Context, identities []*age.X25519Identity, sealed []byte, kid string) (string, json.RawMessage, error) {
+func Decode(ctx context.Context, identities []*agekey.Identity, sealed []byte, kid string) (string, json.RawMessage, error) {
 	decoded, err := DecodeRequest(ctx, identities, sealed, kid)
 	if err != nil {
 		return "", nil, err
@@ -249,7 +248,7 @@ func Decode(ctx context.Context, identities []*age.X25519Identity, sealed []byte
 
 // DecodeRequest opens one ciphertext and returns the authenticated source
 // contract, including an optional file bundle.
-func DecodeRequest(ctx context.Context, identities []*age.X25519Identity, sealed []byte, kid string) (DecodedPayload, error) {
+func DecodeRequest(ctx context.Context, identities []*agekey.Identity, sealed []byte, kid string) (DecodedPayload, error) {
 	if err := ctx.Err(); err != nil {
 		return DecodedPayload{}, err
 	}
@@ -291,8 +290,8 @@ func DecodeRequest(ctx context.Context, identities []*age.X25519Identity, sealed
 // NewDecoder adapts Decode to sched.ExecutionPayloadDecoder without making
 // this package depend on scheduler internals. It snapshots the identity slice
 // so callers cannot mutate the key set while a claim is being processed.
-func NewDecoder(identities []*age.X25519Identity) func(context.Context, []byte, string) (DecodedPayload, error) {
-	keys := append([]*age.X25519Identity(nil), identities...)
+func NewDecoder(identities []*agekey.Identity) func(context.Context, []byte, string) (DecodedPayload, error) {
+	keys := append([]*agekey.Identity(nil), identities...)
 	return func(ctx context.Context, sealed []byte, kid string) (DecodedPayload, error) {
 		return DecodeRequest(ctx, keys, sealed, kid)
 	}
@@ -306,7 +305,7 @@ func cloneFiles(files []api.ExecutionFile) []api.ExecutionFile {
 	return cloned
 }
 
-func identityForKID(identities []*age.X25519Identity, kid string) *age.X25519Identity {
+func identityForKID(identities []*agekey.Identity, kid string) *agekey.Identity {
 	if strings.TrimSpace(kid) != kid || kid == "" || len(kid) > 255 {
 		return nil
 	}
@@ -322,7 +321,7 @@ func identityForKID(identities []*age.X25519Identity, kid string) *age.X25519Ide
 	return nil
 }
 
-func opensWithAnotherIdentity(identities []*age.X25519Identity, selected *age.X25519Identity, sealed []byte) bool {
+func opensWithAnotherIdentity(identities []*agekey.Identity, selected *agekey.Identity, sealed []byte) bool {
 	for _, identity := range identities {
 		if identity == nil || identity == selected {
 			continue

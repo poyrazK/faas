@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"strings"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/outboundai"
 	"github.com/onebox-faas/faas/pkg/outbound"
@@ -16,7 +16,7 @@ import (
 
 // Only the fleet recipient is valid for outbound credentials: outboundd may
 // run on a different host and receives the fleet private key, never a host key.
-var outboundCredentialRecipient func() *age.X25519Recipient
+var outboundCredentialRecipient func() *agekey.Recipient
 
 func outboundOfferResponse(offer state.OutboundIntegrationOffer) api.OutboundIntegrationOffer {
 	return api.OutboundIntegrationOffer{

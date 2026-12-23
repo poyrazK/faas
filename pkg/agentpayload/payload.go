@@ -9,8 +9,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
@@ -20,8 +19,8 @@ var ErrIdentity = errors.New("agent payload identity mismatch")
 // Keys resolves recipients and identities on use so rotation takes effect
 // without retaining a private key on a store or in a serialized request.
 type Keys struct {
-	Recipients func() ([]*age.X25519Recipient, error)
-	Identities func(context.Context) []*age.X25519Identity
+	Recipients func() ([]*agekey.Recipient, error)
+	Identities func(context.Context) []*agekey.Identity
 }
 
 func namespace(field string, ids []string) string {
