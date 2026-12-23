@@ -5,8 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/issuetrackers"
@@ -80,10 +80,10 @@ func TestNativeIssueLinearOAuthConsentRefreshFencesAndRevocation(t *testing.T) {
 	reporter := apidserver.IssueCreateToken(t, e, app.Slug, dep)
 	base := "/v1/apps/" + app.Slug
 	accepted := apidserver.IssueDecode[api.IssueEventResponse](t, e.Do(t, "POST", base+"/issue-events", api.IssueEvent{EventID: uuid.NewString(), OccurredAt: time.Now().UTC(), ExceptionType: "OAuthError", Message: "failed"}, map[string]string{"Authorization": "Bearer " + reporter.Token}), 202)
-	key, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
 	oldR, oldI := *apidserver.SetSecretRecipient, *apidserver.MfaIdentities
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return key.Recipient() }
-	*apidserver.MfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{key} }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return key.Recipient() }
+	*apidserver.MfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{key} }
 	t.Cleanup(func() { *apidserver.SetSecretRecipient = oldR; *apidserver.MfaIdentities = oldI })
 	cfg := issuetracker.LinearOAuthConfig{ClientID: "linear_client", ClientSecret: "client_secret", RedirectURI: "https://api.gregale.test/oauth/linear/callback"}
 	team := uuid.NewString()
@@ -184,7 +184,7 @@ func TestNativeIssueLinearOAuthConsentRefreshFencesAndRevocation(t *testing.T) {
 	apidserver.IssueNativeSetClients(e, nil, statuses)
 	apidserver.IssueDecode[api.NativeLinearIssueTrackerStatus](t, e.Do(t, "GET", base+"/issues/"+accepted.IssueID+"/tracker-links/"+link.ID+"/native-linear-status", nil, nil), 200)
 	account := apidserver.IssueNativeAccount(e)
-	service := issuetrackers.LinearOAuthService{Store: store, Provider: provider, Verifier: &nativeLinearFake{}, Config: cfg, Recipients: []*age.X25519Recipient{key.Recipient()}, Identities: []*age.X25519Identity{key}}
+	service := issuetrackers.LinearOAuthService{Store: store, Provider: provider, Verifier: &nativeLinearFake{}, Config: cfg, Recipients: []*agekey.Recipient{key.Recipient()}, Identities: []*agekey.Identity{key}}
 	getRecord := func() state.IssueTrackerLinearRecord {
 		t.Helper()
 		r, err := store.GetIssueTrackerLinearConnection(t.Context(), app.ID, account.ID)
@@ -197,7 +197,7 @@ func TestNativeIssueLinearOAuthConsentRefreshFencesAndRevocation(t *testing.T) {
 		t.Helper()
 		r := getRecord()
 		scope := issuetrackers.LinearCredentialScope{AccountID: account.ID, AppID: app.ID, Identity: issuetracker.LinearIdentity{WorkspaceID: r.Connection.WorkspaceID, ViewerID: r.Connection.ViewerID, TeamID: r.Connection.TeamID}}
-		c, err := issuetrackers.OpenLinearOAuthCredential([]*age.X25519Identity{key}, scope, r.SealedCredential)
+		c, err := issuetrackers.OpenLinearOAuthCredential([]*agekey.Identity{key}, scope, r.SealedCredential)
 		if err != nil {
 			t.Fatal(err)
 		}

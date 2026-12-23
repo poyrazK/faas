@@ -44,10 +44,23 @@ Operators must publish and validate the profile image and matching guest
 artifacts before use. On imaged, set `FAAS_EXECUTION_PYTHON_DATA_V1_BASE_REF`
 to the concrete linux/amd64 OCI manifest reference (`...@sha256:...`). It
 opts into the existing verified staging path under
-`base/runner-python-data-v1-amd64.ext4`; omission stages no data base. Use the
-reported image configuration digest for `BASE_DIGEST` below, and publish a
-separate payload-free execution layer preserving the data profile marker.
-The scheduler reads all eight artifact fields from
+`base/runner-python-data-v1-amd64.ext4`; omission stages no data base. With
+`FAAS_EXECUTION_MARKER_LAYERS=1`, imaged also publishes
+`layers/run-python-data-v1.ext4`, the execution layer with the profile marker.
+schedd then resolves the profile from that base's producer record, as it does
+for the plain runtimes; nothing else needs setting.
+
+With Ansible, turn it on in two converges:
+
+1. `faas_code_runs_python_data_image` in `group_vars/compute_nodes/code_runs.yml`
+   (the linux/amd64 child manifest). Wait until every compute node has staged
+   the base and the layer.
+2. `faas_code_runs_python_data: true` in
+   `group_vars/control_plane/code_runs.yml`. Add a `python-data-v1` template
+   shape only after step 1.
+
+An operator can still pin the profile by hand. Any one of the eight fields
+below switches the profile to the pinned path, which needs all of them, from
 `FAAS_EXECUTION_PYTHON313_PYTHON_DATA_V1_`: `ARCH`, `KERNEL_DIGEST`,
 `EXECUTOR_DIGEST`, `BASE_DIGEST`, `KERNEL_KEY`, `BASE_KEY`, `LAYER_KEY`, and
 `FC_VERSION`. Digests are lowercase SHA-256 hex without the `sha256:` prefix.
@@ -57,6 +70,22 @@ Then set `FAAS_EXECUTION_PYTHON_DATA_V1_ENABLED=1` on apid: until then
 This namespace never falls back to plain `FAAS_EXECUTION_PYTHON313_*` values.
 Dependency profiles require guest protocol v3 and native KVM/leak acceptance;
 see [ADR-383](../adr/383-curated-stateless-execution-profiles.md) for rollout.
+
+## Run extension switches
+
+All are off by default and set in `group_vars/*/code_runs.yml`. apid refuses
+new work for a feature while its switch is off and keeps existing records
+readable, so turning one off is the rollback.
+
+| Variable | Where | Feature |
+| --- | --- | --- |
+| `faas_code_runs_files` | control plane | Stored files and JSON Schema contracts |
+| `faas_code_runs_extended` | control plane | Five-minute runs; needs `files` |
+| `faas_code_runs_environments` | compute nodes first, then control plane | Customers' own locked packages; needs `files` |
+| `faas_code_runs_environment_bases` | control plane | Digest-pinned installer image per runtime |
+
+The installer images (`images/execution-environment-*.Dockerfile`) are not
+published by CI; build, scan and push them before turning environments on.
 
 ## Scheduler observability
 

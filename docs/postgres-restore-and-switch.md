@@ -52,7 +52,7 @@ gregale release rollback status my-api SWITCH_ID --cancel
 - **Downtime:** from the fence until the first request after the switch,
   usually under a minute plus a cold start.
 - **Time limits:** the restore has 1 hour, instances have 2 minutes to settle
-  after the fence, and the drain has 10 minutes. A step that runs over fails
+  after the fence, and the drain has 3 minutes. A step that runs over fails
   the switch, and the app resumes on `orders`.
 - **One app per switch.** Other apps bound to `orders` stay on it.
 - **Room:** the copy becomes the app's database, so it must fit inside your

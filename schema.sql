@@ -5441,6 +5441,7 @@ CREATE TABLE public.snapshots (
     sealed_key bytea,
     sealed_capture_id uuid,
     CONSTRAINT snapshots_recovery_generation_check CHECK ((recovery_generation >= 0)),
+    CONSTRAINT snapshots_sealed_key_check CHECK ((((sealed_key IS NULL) AND (sealed_capture_id IS NULL)) OR ((sealed_key IS NOT NULL) AND (sealed_capture_id IS NOT NULL) AND ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 7168)) AND (storage_key ~~ (('%/captures/'::text || (sealed_capture_id)::text) || '/v2/mem'::text))))),
     CONSTRAINT snapshots_stored_bytes_nonnegative CHECK ((stored_bytes >= 0)),
     CONSTRAINT snapshots_tier_check CHECK ((tier = ANY (ARRAY['init'::text, 'warm'::text])))
 );
@@ -7166,6 +7167,26 @@ BEGIN
  NEW.org_id:=owner_org;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: blank_erased_agent_run_outputs(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.blank_erased_agent_run_outputs() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+    PERFORM set_config('search_path', format('pg_catalog, %I, pg_temp', TG_TABLE_SCHEMA), true);
+    IF EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id = NEW.run_id AND l.issue_id IS NULL) THEN
+        NEW.result := NULL;
+        NEW.files := '[]'::jsonb;
+        NEW.log_tail := '';
+    END IF;
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -14727,6 +14748,25 @@ SELECT CASE WHEN environment IS NULL OR app IS NULL OR
  WHEN revision ~ '^([a-f0-9]{40}|[a-f0-9]{64})$'
   THEN 'gregale-source://' || environment::text || '/' || app::text || '/' || revision END
 $_$;
+
+
+--
+-- Name: erase_agent_run_issue(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.erase_agent_run_issue() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+BEGIN
+    PERFORM set_config('search_path', format('pg_catalog, %I, pg_temp', TG_TABLE_SCHEMA), true);
+    UPDATE agent_runs SET inputs = '{}'::jsonb, prompt = NULL, updated_at = now(),
+        cancel_requested_at = CASE WHEN finished_at IS NULL THEN coalesce(cancel_requested_at, now()) ELSE cancel_requested_at END
+     WHERE id = NEW.run_id;
+    UPDATE agent_run_outputs SET result = NULL, files = '[]'::jsonb, log_tail = '' WHERE run_id = NEW.run_id;
+    RETURN NULL;
+END;
+$$;
 
 
 --
@@ -27733,7 +27773,7 @@ CREATE TABLE public.object_storage_s3_credentials (
     CONSTRAINT object_s3_issuer_pair CHECK ((((issuer_account_id IS NULL) AND (issuer_access_revision IS NULL)) OR ((issuer_account_id IS NOT NULL) AND (issuer_access_revision IS NOT NULL) AND (issuer_access_revision > 0)))),
     CONSTRAINT object_storage_s3_credentials_access_key_id_check CHECK ((access_key_id ~ '^GRGA[A-Z2-7]{16}$'::text)),
     CONSTRAINT object_storage_s3_credentials_check CHECK ((((status = 'active'::text) AND (revoked_at IS NULL)) OR ((status = 'revoked'::text) AND (revoked_at IS NOT NULL)))),
-    CONSTRAINT object_storage_s3_credentials_kid_check CHECK (((length(kid) >= 1) AND (length(kid) <= 255))),
+    CONSTRAINT object_storage_s3_credentials_kid_check CHECK (((length(kid) >= 1) AND (length(kid) <= 2048))),
     CONSTRAINT object_storage_s3_credentials_label_check CHECK (((length(label) >= 1) AND (length(label) <= 64))),
     CONSTRAINT object_storage_s3_credentials_managed_shape_check CHECK ((((managed_app_id IS NULL) AND (managed_scope IS NULL) AND (managed_prefix IS NULL)) OR ((managed_app_id IS NOT NULL) AND (managed_scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text) AND (managed_prefix ~ '^[A-Z][A-Z0-9_]{0,47}$'::text)))),
     CONSTRAINT object_storage_s3_credentials_permission_check CHECK ((permission = ANY (ARRAY['read'::text, 'write'::text, 'read_write'::text]))),
@@ -32061,6 +32101,27 @@ $$;
 
 
 --
+-- Name: publish_tenant_connection_event(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_tenant_connection_event() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE name text := CASE NEW.state WHEN 'active' THEN 'tenant_connection.connected' ELSE 'tenant_connection.reconnect_required' END;
+DECLARE event_id uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO app_webhook_deliveries (webhook_id, app_id, account_id, event, payload, source_event_id)
+    SELECT w.id, NULL, w.account_id, name, jsonb_strip_nulls(jsonb_build_object(
+        'connection_id', NEW.id, 'tenant', NEW.platform_tenant_id, 'provider', NEW.provider,
+        'scopes', to_jsonb(NEW.scopes), 'state', NEW.state, 'reason', NULLIF(NEW.reason, ''))), event_id
+      FROM app_webhooks w
+     WHERE w.account_id = NEW.account_id AND w.scope = 'account' AND w.enabled AND name = ANY(w.event_filter);
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: purge_inactive_outbound_credential(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -32142,6 +32203,21 @@ BEGIN
         END
     ON CONFLICT (cohort_id, channel_id) DO NOTHING;
     RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: queue_tenant_connection_revocation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.queue_tenant_connection_revocation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO tenant_connection_revocations (connection_id, account_id, oauth_client_id, provider, tokens_sealed)
+    VALUES (OLD.id, OLD.account_id, OLD.oauth_client_id, OLD.provider, OLD.tokens_sealed);
+    RETURN NULL;
 END;
 $$;
 
@@ -33958,7 +34034,7 @@ CREATE TABLE public.secret_group_values (
     value_changed_at timestamp with time zone,
     CONSTRAINT secret_group_values_ciphertext_present CHECK ((octet_length(ciphertext) > 0)),
     CONSTRAINT secret_group_values_key_shape CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
-    CONSTRAINT secret_group_values_kid_shape CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 128))),
+    CONSTRAINT secret_group_values_kid_shape CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 2048))),
     CONSTRAINT secret_group_values_secret_version_positive CHECK ((secret_version >= 1)),
     CONSTRAINT secret_group_values_value_hash_shape CHECK (((length(value_hash) >= 1) AND (length(value_hash) <= 16)))
 );
@@ -34003,7 +34079,7 @@ CREATE TABLE public.project_environment_secrets (
     CONSTRAINT project_environment_secrets_ciphertext_present CHECK ((octet_length(ciphertext) > 0)),
     CONSTRAINT project_environment_secrets_environment_slug_shape CHECK ((environment_slug ~ '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$'::text)),
     CONSTRAINT project_environment_secrets_key_shape_v2 CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
-    CONSTRAINT project_environment_secrets_kid_shape CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 128))),
+    CONSTRAINT project_environment_secrets_kid_shape CHECK (((kid ~ '^age1[a-z0-9]+$'::text) AND (length(kid) <= 2048))),
     CONSTRAINT project_environment_secrets_secret_version_positive CHECK ((secret_version >= 1)),
     CONSTRAINT project_environment_secrets_value_hash_shape CHECK (((length(value_hash) >= 1) AND (length(value_hash) <= 16)))
 );
@@ -39372,7 +39448,7 @@ CREATE TABLE public.account_subject_keys (
     account_id uuid NOT NULL,
     key_sealed bytea NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT account_subject_keys_key_sealed_chk CHECK (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 4096)))
+    CONSTRAINT account_subject_keys_key_sealed_chk CHECK (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 7168)))
 );
 
 
@@ -39695,8 +39771,8 @@ CREATE TABLE public.agent_handoffs (
     CONSTRAINT agent_handoffs_check3 CHECK (((state = 'completed'::text) = (result_body IS NOT NULL))),
     CONSTRAINT agent_handoffs_check4 CHECK (((accepted_at IS NOT NULL) = ((recipient_issued_at IS NOT NULL) AND (recipient_call <> ''::text)))),
     CONSTRAINT agent_handoffs_check5 CHECK (((state <> ALL (ARRAY['accepted'::text, 'completed'::text])) OR (accepted_at IS NOT NULL))),
-    CONSTRAINT agent_handoffs_request_body_check CHECK (((octet_length(request_body) >= 1) AND (octet_length(request_body) <= 2304))),
-    CONSTRAINT agent_handoffs_result_body_check CHECK (((octet_length(result_body) >= 1) AND (octet_length(result_body) <= 2304))),
+    CONSTRAINT agent_handoffs_request_body_check CHECK (((octet_length(request_body) >= 1) AND (octet_length(request_body) <= 5376))),
+    CONSTRAINT agent_handoffs_result_body_check CHECK (((octet_length(result_body) >= 1) AND (octet_length(result_body) <= 5376))),
     CONSTRAINT agent_handoffs_sender_call_check CHECK (((char_length(sender_call) >= 1) AND (char_length(sender_call) <= 512))),
     CONSTRAINT agent_handoffs_sender_thread_check CHECK (((char_length(sender_thread) >= 1) AND (char_length(sender_thread) <= 64))),
     CONSTRAINT agent_handoffs_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'accepted'::text, 'completed'::text, 'cancelled'::text, 'expired'::text])))
@@ -39741,7 +39817,7 @@ CREATE TABLE public.managed_realtime_endpoints (
     CONSTRAINT managed_realtime_endpoints_slug_check CHECK (((slug IS NULL) OR (slug ~ '^[a-z0-9][a-z0-9-]{0,47}$'::text))),
     CONSTRAINT managed_realtime_paths_len_chk CHECK ((((length(connect_path) >= 1) AND (length(connect_path) <= 256)) AND ((length(message_path) >= 1) AND (length(message_path) <= 256)) AND ((length(disconnect_path) >= 1) AND (length(disconnect_path) <= 256)))),
     CONSTRAINT managed_realtime_paths_shape_chk CHECK ((("left"(connect_path, 1) = '/'::text) AND ("left"(message_path, 1) = '/'::text) AND ("left"(disconnect_path, 1) = '/'::text))),
-    CONSTRAINT managed_realtime_tokens_len_chk CHECK (((octet_length(callback_auth_token_sealed) <= 4096) AND (octet_length(auth_token_sealed) <= 4096) AND (octet_length(auth_token_previous_sealed) <= 4096)))
+    CONSTRAINT managed_realtime_tokens_len_chk CHECK (((octet_length(callback_auth_token_sealed) <= 7168) AND (octet_length(auth_token_sealed) <= 7168) AND (octet_length(auth_token_previous_sealed) <= 7168)))
 );
 
 
@@ -40731,7 +40807,7 @@ CREATE TABLE public.agent_queue_calls (
     CONSTRAINT agent_queue_calls_check CHECK (((operation = 'claim_work'::text) OR ((wait_until IS NULL) AND (next_attempt_at IS NULL) AND (lease_fingerprint IS NULL)))),
     CONSTRAINT agent_queue_calls_lease_fingerprint_check CHECK ((octet_length(lease_fingerprint) = 32)),
     CONSTRAINT agent_queue_calls_operation_check CHECK ((operation = ANY (ARRAY['enqueue'::text, 'claim_work'::text, 'extend_work'::text, 'complete_work'::text, 'retry_work'::text, 'checkpoint_work'::text, 'clear_work_checkpoint'::text, 'publish_work_artifact'::text, 'validate_work_output'::text]))),
-    CONSTRAINT agent_queue_calls_receipt_check CHECK (((octet_length(receipt) >= 1) AND (octet_length(receipt) <= 2048))),
+    CONSTRAINT agent_queue_calls_receipt_check CHECK (((octet_length(receipt) >= 1) AND (octet_length(receipt) <= 5120))),
     CONSTRAINT agent_queue_calls_request_hash_check CHECK ((octet_length(request_hash) = 32)),
     CONSTRAINT agent_queue_calls_routing_check CHECK (((octet_length(routing) >= 1) AND (octet_length(routing) <= 2048))),
     CONSTRAINT agent_queue_calls_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
@@ -40853,7 +40929,7 @@ CREATE TABLE public.agent_work_items (
     finished_at timestamp with time zone,
     CONSTRAINT agent_work_items_artifact_ids_check CHECK ((cardinality(artifact_ids) <= 4)),
     CONSTRAINT agent_work_items_position_index_check CHECK (((position_index >= 1) AND (position_index <= 16))),
-    CONSTRAINT agent_work_items_result_data_check CHECK (((octet_length(result_data) >= 1) AND (octet_length(result_data) <= 2048)))
+    CONSTRAINT agent_work_items_result_data_check CHECK (((octet_length(result_data) >= 1) AND (octet_length(result_data) <= 5120)))
 );
 
 
@@ -41197,7 +41273,7 @@ CREATE TABLE public.agent_execution_workflows (
     CONSTRAINT agent_execution_workflows_id_check CHECK (((length(workflow_id) >= 1) AND (length(workflow_id) <= 96))),
     CONSTRAINT agent_execution_workflows_lease_pair_check CHECK ((((lease_token IS NULL) = (lease_owner IS NULL)) AND ((lease_owner IS NULL) = (lease_expires_at IS NULL)))),
     CONSTRAINT agent_execution_workflows_next_step_check CHECK (((next_step >= 0) AND (next_step <= step_count))),
-    CONSTRAINT agent_execution_workflows_payload_kid_check CHECK ((((payload_kid = ''::text) AND (status = ANY (ARRAY['succeeded'::text, 'failed'::text]))) OR (((length(payload_kid) >= 1) AND (length(payload_kid) <= 255)) AND (status = ANY (ARRAY['queued'::text, 'running'::text]))))),
+    CONSTRAINT agent_execution_workflows_payload_kid_check CHECK ((((payload_kid = ''::text) AND (status = ANY (ARRAY['succeeded'::text, 'failed'::text]))) OR ((length(payload_kid) >= 1) AND (length(payload_kid) <= 2048) AND (status = ANY (ARRAY['queued'::text, 'running'::text]))))),
     CONSTRAINT agent_execution_workflows_plan_id_check CHECK ((plan_id ~ '^[0-9a-f]{24}$'::text)),
     CONSTRAINT agent_execution_workflows_plan_retention_check CHECK (((status = ANY (ARRAY['succeeded'::text, 'failed'::text])) = (sealed_plan IS NULL))),
     CONSTRAINT agent_execution_workflows_sealed_plan_check CHECK (((sealed_plan IS NULL) OR ((octet_length(sealed_plan) >= 1) AND (octet_length(sealed_plan) <= 4259840)))),
@@ -41359,13 +41435,13 @@ CREATE TABLE public.agent_human_inputs (
     answered_by text,
     closed_at timestamp with time zone,
     next_attempt_at timestamp with time zone,
-    CONSTRAINT agent_human_inputs_answer_check CHECK (((octet_length(answer) >= 1) AND (octet_length(answer) <= 2144))),
+    CONSTRAINT agent_human_inputs_answer_check CHECK (((octet_length(answer) >= 1) AND (octet_length(answer) <= 5216))),
     CONSTRAINT agent_human_inputs_check CHECK (((expires_at > created_at) AND (expires_at <= (created_at + '24:00:00'::interval)))),
     CONSTRAINT agent_human_inputs_check1 CHECK (((state = 'pending'::text) = (closed_at IS NULL))),
     CONSTRAINT agent_human_inputs_check2 CHECK (((state = 'answered'::text) = (answer IS NOT NULL))),
     CONSTRAINT agent_human_inputs_check3 CHECK (((state = 'answered'::text) = (answered_by IS NOT NULL))),
     CONSTRAINT agent_human_inputs_check4 CHECK (((state <> 'answered'::text) OR registered)),
-    CONSTRAINT agent_human_inputs_definition_check CHECK (((octet_length(definition) >= 1) AND (octet_length(definition) <= 2624))),
+    CONSTRAINT agent_human_inputs_definition_check CHECK (((octet_length(definition) >= 1) AND (octet_length(definition) <= 5696))),
     CONSTRAINT agent_human_inputs_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'answered'::text, 'cancelled'::text, 'expired'::text]))),
     CONSTRAINT agent_human_inputs_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
     CONSTRAINT agent_human_inputs_tool_call_id_check CHECK (((octet_length(tool_call_id) >= 1) AND (octet_length(tool_call_id) <= 512)))
@@ -41406,7 +41482,7 @@ CREATE TABLE public.agent_inbox_payloads (
     endpoint_id uuid NOT NULL,
     body bytea NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT agent_inbox_payloads_body_check CHECK (((octet_length(body) >= 1) AND (octet_length(body) <= 8192)))
+    CONSTRAINT agent_inbox_payloads_body_check CHECK (((octet_length(body) >= 1) AND (octet_length(body) <= 11264)))
 );
 
 
@@ -41666,8 +41742,8 @@ CREATE TABLE public.agent_mcp_actions (
     CONSTRAINT agent_mcp_actions_check1 CHECK ((isfinite(expires_at) AND (expires_at > created_at))),
     CONSTRAINT agent_mcp_actions_request_key_check CHECK ((request_key ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT agent_mcp_actions_request_sha256_check CHECK ((request_sha256 ~ '^[0-9a-f]{64}$'::text)),
-    CONSTRAINT agent_mcp_actions_sealed_request_check CHECK (((octet_length(sealed_request) >= 1) AND (octet_length(sealed_request) <= 65536))),
-    CONSTRAINT agent_mcp_actions_sealed_result_check CHECK (((octet_length(sealed_result) >= 1) AND (octet_length(sealed_result) <= 65536))),
+    CONSTRAINT agent_mcp_actions_sealed_request_check CHECK (((octet_length(sealed_request) >= 1) AND (octet_length(sealed_request) <= 68608))),
+    CONSTRAINT agent_mcp_actions_sealed_result_check CHECK (((octet_length(sealed_result) >= 1) AND (octet_length(sealed_result) <= 68608))),
     CONSTRAINT agent_mcp_actions_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'denied'::text, 'dispatching'::text, 'failed'::text, 'completed'::text, 'tool_error'::text, 'unknown'::text])))
 );
 
@@ -42153,6 +42229,27 @@ COMMENT ON TABLE public.agent_run_events IS 'ADR-20261222121500: append-only met
 
 
 --
+-- Name: agent_run_issues; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_issues (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid,
+    issue_id uuid,
+    deployment_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE agent_run_issues; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_issues IS 'ADR-20261223090000: the issue an agent run explains; a null issue_id means its evidence and answer were erased.';
+
+
+--
 -- Name: agent_run_outputs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42504,7 +42601,7 @@ CREATE TABLE public.agent_webhook_receipts (
     received_at timestamp with time zone NOT NULL,
     event_body bytea NOT NULL,
     delivered_at timestamp with time zone,
-    CONSTRAINT agent_webhook_receipts_event_body_check CHECK (((octet_length(event_body) >= 1) AND (octet_length(event_body) <= 3072))),
+    CONSTRAINT agent_webhook_receipts_event_body_check CHECK (((octet_length(event_body) >= 1) AND (octet_length(event_body) <= 6144))),
     CONSTRAINT agent_webhook_receipts_event_id_check CHECK (((char_length(event_id) >= 1) AND (char_length(event_id) <= 128)))
 );
 
@@ -42531,7 +42628,7 @@ CREATE TABLE public.agent_work_checkpoints (
     completed integer NOT NULL,
     total integer NOT NULL,
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT agent_work_checkpoints_check CHECK ((((state_data IS NULL) AND (completed = 0) AND (total = 0)) OR ((state_data IS NOT NULL) AND ((octet_length(state_data) >= 1) AND (octet_length(state_data) <= 2048)) AND (total > 0) AND ((completed >= 0) AND (completed <= total))))),
+    CONSTRAINT agent_work_checkpoints_check CHECK ((((state_data IS NULL) AND (completed = 0) AND (total = 0)) OR ((state_data IS NOT NULL) AND ((octet_length(state_data) >= 1) AND (octet_length(state_data) <= 5120)) AND (total > 0) AND ((completed >= 0) AND (completed <= total))))),
     CONSTRAINT agent_work_checkpoints_version_check CHECK ((version > 0))
 );
 
@@ -42549,8 +42646,8 @@ CREATE TABLE public.agent_work_contracts (
     CONSTRAINT agent_work_contracts_check CHECK (((result_schema IS NOT NULL) OR (cardinality(required_artifacts) > 0))),
     CONSTRAINT agent_work_contracts_check1 CHECK (((validation_errors IS NULL) OR (checked_claim_id IS NOT NULL))),
     CONSTRAINT agent_work_contracts_required_artifacts_check CHECK ((cardinality(required_artifacts) <= 4)),
-    CONSTRAINT agent_work_contracts_result_schema_check CHECK (((octet_length(result_schema) >= 1) AND (octet_length(result_schema) <= 2048))),
-    CONSTRAINT agent_work_contracts_validation_errors_check CHECK (((octet_length(validation_errors) >= 1) AND (octet_length(validation_errors) <= 1792)))
+    CONSTRAINT agent_work_contracts_result_schema_check CHECK (((octet_length(result_schema) >= 1) AND (octet_length(result_schema) <= 5120))),
+    CONSTRAINT agent_work_contracts_validation_errors_check CHECK (((octet_length(validation_errors) >= 1) AND (octet_length(validation_errors) <= 4864)))
 );
 
 
@@ -46274,7 +46371,7 @@ CREATE TABLE public.app_webhooks (
     data_change_filter jsonb,
     CONSTRAINT app_webhooks_delivery_format_chk CHECK ((delivery_format = ANY (ARRAY['json'::text, 'cloudevents'::text, 'datadog'::text]))),
     CONSTRAINT app_webhooks_retry_policy_chk CHECK ((retry_policy = ANY (ARRAY['default'::text, 'aggressive'::text, 'none'::text]))),
-    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text, 'sandbox.pipeline.finished'::text, 'sandbox.pipeline.superseded'::text, 'sandbox.stage.retry_scheduled'::text, 'sandbox.pipeline.budget_exceeded'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
+    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'agent_run.approval_requested'::text, 'tenant_connection.connected'::text, 'tenant_connection.reconnect_required'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text, 'sandbox.pipeline.finished'::text, 'sandbox.pipeline.superseded'::text, 'sandbox.stage.retry_scheduled'::text, 'sandbox.pipeline.budget_exceeded'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
     CONSTRAINT app_webhooks_target_url_len_chk CHECK (((char_length(target_url) >= 8) AND (char_length(target_url) <= 2048)))
 );
 
@@ -46506,7 +46603,7 @@ CREATE TABLE public.application_standard_log_destinations (
     config_hash text NOT NULL,
     created_by uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT application_standard_log_destinations_auth_header_sealed_check CHECK ((octet_length(auth_header_sealed) <= 8192)),
+    CONSTRAINT application_standard_log_destinations_auth_header_sealed_check CHECK ((octet_length(auth_header_sealed) <= 11264)),
     CONSTRAINT application_standard_log_destinations_config_hash_check CHECK ((config_hash ~ '^[a-f0-9]{64}$'::text)),
     CONSTRAINT application_standard_log_destinations_kind_check CHECK ((kind = ANY (ARRAY['http_json'::text, 'otlp'::text]))),
     CONSTRAINT application_standard_log_destinations_name_check CHECK (((octet_length(name) >= 1) AND (octet_length(name) <= 128))),
@@ -48802,8 +48899,8 @@ CREATE TABLE public.consumer_credentials (
     key_id text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT consumer_credentials_key_id_chk CHECK ((char_length(key_id) <= 128)),
-    CONSTRAINT consumer_credentials_sealed_chk CHECK (((octet_length(sealed_value) >= 1) AND (octet_length(sealed_value) <= 16384)))
+    CONSTRAINT consumer_credentials_key_id_chk CHECK ((char_length(key_id) <= 2048)),
+    CONSTRAINT consumer_credentials_sealed_chk CHECK (((octet_length(sealed_value) >= 1) AND (octet_length(sealed_value) <= 19456)))
 );
 
 
@@ -48973,7 +49070,7 @@ CREATE TABLE public.crash_captures (
     sealed_key bytea,
     encrypted_at timestamp with time zone,
     reason text DEFAULT ''::text NOT NULL,
-    CONSTRAINT crash_captures_encryption_chk CHECK (((plaintext_state = ANY (ARRAY['present'::text, 'purging'::text, 'absent'::text, 'staging'::text, 'staged'::text, 'sealed'::text])) AND ((encrypted_at IS NULL) OR (status = ANY (ARRAY['ready'::text, 'expired'::text]))) AND ((status = 'expired'::text) OR ((encrypted_at IS NULL) = (plaintext_state = 'present'::text))) AND ((status = 'expired'::text) OR ((encrypted_at IS NULL) = (sealed_key IS NULL))) AND ((status <> 'expired'::text) OR ((sealed_key IS NULL) AND (plaintext_state = 'absent'::text))) AND ((plaintext_state <> 'sealed'::text) OR (status = 'ready'::text)) AND ((sealed_key IS NULL) OR ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 4096))))),
+    CONSTRAINT crash_captures_encryption_chk CHECK (((plaintext_state = ANY (ARRAY['present'::text, 'purging'::text, 'absent'::text, 'staging'::text, 'staged'::text, 'sealed'::text])) AND ((encrypted_at IS NULL) OR (status = ANY (ARRAY['ready'::text, 'expired'::text]))) AND ((status = 'expired'::text) OR ((encrypted_at IS NULL) = (plaintext_state = 'present'::text))) AND ((status = 'expired'::text) OR ((encrypted_at IS NULL) = (sealed_key IS NULL))) AND ((status <> 'expired'::text) OR ((sealed_key IS NULL) AND (plaintext_state = 'absent'::text))) AND ((plaintext_state <> 'sealed'::text) OR (status = 'ready'::text)) AND ((sealed_key IS NULL) OR ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 7168))))),
     CONSTRAINT crash_captures_failure_shape_chk CHECK ((((failure_code IS NULL) = (failure_message IS NULL)) AND ((status = 'failed'::text) = (failure_code IS NOT NULL)) AND ((failure_code IS NULL) OR ((octet_length(failure_code) >= 1) AND (octet_length(failure_code) <= 64))) AND ((failure_message IS NULL) OR (octet_length(failure_message) <= 4096)))),
     CONSTRAINT crash_captures_finished_chk CHECK (((status = ANY (ARRAY['failed'::text, 'expired'::text])) = (finished_at IS NOT NULL))),
     CONSTRAINT crash_captures_keys_chk CHECK ((((storage_key IS NULL) OR ((octet_length(storage_key) >= 1) AND (octet_length(storage_key) <= 1024))) AND ((vmstate_storage_key IS NULL) OR ((octet_length(vmstate_storage_key) >= 1) AND (octet_length(vmstate_storage_key) <= 1024))) AND ((fc_version IS NULL) OR ((octet_length(fc_version) >= 1) AND (octet_length(fc_version) <= 64))) AND ((mem_bytes IS NULL) OR (mem_bytes >= 0)))),
@@ -50244,7 +50341,7 @@ CREATE TABLE public.data_api_mcp_environment_keys (
     read_only boolean DEFAULT false NOT NULL,
     agents_only_listed boolean DEFAULT false NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT data_api_mcp_environment_keys_sealed_key_check CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192))),
+    CONSTRAINT data_api_mcp_environment_keys_sealed_key_check CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 11264))),
     CONSTRAINT data_api_mcp_environment_keys_subject_check CHECK (((octet_length(subject) <= 255) AND (strpos(subject, chr(10)) = 0) AND (strpos(subject, chr(13)) = 0))),
     CONSTRAINT data_api_mcp_environment_keys_updated_at_check CHECK (isfinite(updated_at))
 );
@@ -50268,7 +50365,7 @@ CREATE TABLE public.data_api_mcp_keys (
     read_only boolean DEFAULT false NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     agents_only_listed boolean DEFAULT false NOT NULL,
-    CONSTRAINT data_api_mcp_keys_sealed_key_check CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192))),
+    CONSTRAINT data_api_mcp_keys_sealed_key_check CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 11264))),
     CONSTRAINT data_api_mcp_keys_subject_check CHECK (((octet_length(subject) <= 255) AND (strpos(subject, chr(10)) = 0) AND (strpos(subject, chr(13)) = 0))),
     CONSTRAINT data_api_mcp_keys_updated_at_check CHECK (isfinite(updated_at))
 );
@@ -50472,7 +50569,7 @@ CREATE TABLE public.data_pipeline_alerts (
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT data_pipeline_alerts_candidate_code_v3_check CHECK ((candidate_code = ANY (ARRAY[''::text, 'recovered'::text, 'monitoring_stale'::text, 'sync_blocked'::text, 'retention_pressure'::text, 'apply_unconfirmed'::text, 'freshness_unconfirmed'::text, 'quality_failed'::text, 'snapshot_stale'::text]))),
     CONSTRAINT data_pipeline_alerts_check CHECK (((NOT enabled) OR (octet_length(ciphertext) > 0))),
-    CONSTRAINT data_pipeline_alerts_ciphertext_check CHECK ((octet_length(ciphertext) <= 16384)),
+    CONSTRAINT data_pipeline_alerts_ciphertext_check CHECK ((octet_length(ciphertext) <= 19456)),
     CONSTRAINT data_pipeline_alerts_incident_code_v3_check CHECK ((incident_code = ANY (ARRAY[''::text, 'monitoring_stale'::text, 'sync_blocked'::text, 'retention_pressure'::text, 'apply_unconfirmed'::text, 'freshness_unconfirmed'::text, 'quality_failed'::text, 'snapshot_stale'::text]))),
     CONSTRAINT data_pipeline_alerts_incident_id_check CHECK (((incident_id = ''::text) OR (incident_id ~ '^[0-9a-f-]{36}$'::text))),
     CONSTRAINT data_pipeline_alerts_revision_check CHECK ((revision > 0))
@@ -50491,7 +50588,7 @@ CREATE TABLE public.data_pipeline_connections (
     ciphertext bytea NOT NULL,
     identity text NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT data_pipeline_connections_ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 16384))),
+    CONSTRAINT data_pipeline_connections_ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 19456))),
     CONSTRAINT data_pipeline_connections_identity_check CHECK ((identity ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT data_pipeline_connections_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$'::text)),
     CONSTRAINT data_pipeline_connections_revision_check CHECK ((revision > 0))
@@ -52024,7 +52121,7 @@ CREATE TABLE public.deployment_sidecar_env_reseals (
     resealed_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT deployment_sidecar_env_reseals_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
     CONSTRAINT deployment_sidecar_env_reseals_env_key_check CHECK ((env_key <> ''::text)),
-    CONSTRAINT deployment_sidecar_env_reseals_kid_check CHECK ((kid ~ '^age1[0-9a-z]{58}$'::text)),
+    CONSTRAINT deployment_sidecar_env_reseals_kid_check CHECK ((kid ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
     CONSTRAINT deployment_sidecar_env_reseals_sidecar_name_check CHECK ((sidecar_name <> ''::text)),
     CONSTRAINT deployment_sidecar_env_reseals_source_sha256_check CHECK ((source_sha256 ~ '^[0-9a-f]{64}$'::text))
 );
@@ -52508,7 +52605,7 @@ CREATE TABLE public.edge_rule_header_secrets (
     app_id uuid NOT NULL,
     ciphertext bytea NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT edge_rule_header_secrets_ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 16384))),
+    CONSTRAINT edge_rule_header_secrets_ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 19456))),
     CONSTRAINT edge_rule_header_secrets_created_at_check CHECK (isfinite(created_at))
 );
 
@@ -52641,8 +52738,8 @@ CREATE TABLE public.edge_tls_certificates (
     CONSTRAINT edge_tls_certificates_chain_pem_check CHECK (((octet_length(chain_pem) >= 1) AND (octet_length(chain_pem) <= 65536))),
     CONSTRAINT edge_tls_certificates_check CHECK ((isfinite(not_after) AND (not_after > not_before))),
     CONSTRAINT edge_tls_certificates_issued_at_check CHECK (isfinite(issued_at)),
-    CONSTRAINT edge_tls_certificates_key_kid_check CHECK (((octet_length(key_kid) >= 1) AND (octet_length(key_kid) <= 256))),
-    CONSTRAINT edge_tls_certificates_key_sealed_check CHECK (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 65536))),
+    CONSTRAINT edge_tls_certificates_key_kid_check CHECK (((octet_length(key_kid) >= 1) AND (octet_length(key_kid) <= 2048))),
+    CONSTRAINT edge_tls_certificates_key_sealed_check CHECK (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 68608))),
     CONSTRAINT edge_tls_certificates_names_check CHECK (((cardinality(names) >= 1) AND (cardinality(names) <= 10))),
     CONSTRAINT edge_tls_certificates_not_before_check CHECK (isfinite(not_before)),
     CONSTRAINT edge_tls_certificates_serial_check CHECK ((serial ~ '^[0-9a-f]{1,64}$'::text)),
@@ -55287,7 +55384,7 @@ CREATE TABLE public.execution_files (
     CONSTRAINT execution_files_check1 CHECK (((status <> 'ready'::text) OR (sha256 <> ''::text))),
     CONSTRAINT execution_files_check2 CHECK (((status <> ALL (ARRAY['uploading'::text, 'deleting'::text])) OR ((token IS NOT NULL) AND (lease_expires_at IS NOT NULL)))),
     CONSTRAINT execution_files_kind_check CHECK ((kind = ANY (ARRAY['upload'::text, 'output'::text]))),
-    CONSTRAINT execution_files_sealed_key_check CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192))),
+    CONSTRAINT execution_files_sealed_key_check CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 11264))),
     CONSTRAINT execution_files_sha256_check CHECK (((sha256 = ''::text) OR (sha256 ~ '^sha256:[0-9a-f]{64}$'::text))),
     CONSTRAINT execution_files_size_bytes_check CHECK (((size_bytes >= 0) AND (size_bytes <= 67108864))),
     CONSTRAINT execution_files_status_check CHECK ((status = ANY (ARRAY['uploading'::text, 'pending'::text, 'ready'::text, 'failed'::text, 'deleting'::text]))),
@@ -55314,7 +55411,7 @@ CREATE TABLE public.execution_payloads (
     sealed_payload bytea NOT NULL,
     kid text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT execution_payloads_kid_check CHECK (((length(kid) >= 1) AND (length(kid) <= 255))),
+    CONSTRAINT execution_payloads_kid_check CHECK (((length(kid) >= 1) AND (length(kid) <= 2048))),
     CONSTRAINT execution_payloads_sealed_payload_check CHECK (((octet_length(sealed_payload) >= 1) AND (octet_length(sealed_payload) <= 3145728)))
 );
 
@@ -55424,7 +55521,7 @@ CREATE TABLE public.execution_task_versions (
     CONSTRAINT execution_task_version_content CHECK (((status = 'active'::text) = (octet_length(sealed_definition) > 0))),
     CONSTRAINT execution_task_versions_agent_endpoint_ids_check CHECK (((cardinality(agent_endpoint_ids) <= 16) AND (array_position(agent_endpoint_ids, NULL::uuid) IS NULL))),
     CONSTRAINT execution_task_versions_digest_check CHECK ((digest ~ '^[a-f0-9]{64}$'::text)),
-    CONSTRAINT execution_task_versions_kid_check CHECK (((length(kid) >= 1) AND (length(kid) <= 200))),
+    CONSTRAINT execution_task_versions_kid_check CHECK (((length(kid) >= 1) AND (length(kid) <= 2048))),
     CONSTRAINT execution_task_versions_metadata_check CHECK (((jsonb_typeof(metadata) = 'object'::text) AND (octet_length((metadata)::text) <= 262144))),
     CONSTRAINT execution_task_versions_name_check CHECK ((name ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
     CONSTRAINT execution_task_versions_runtime_check CHECK ((runtime = ANY (ARRAY['node22'::text, 'node24'::text, 'python312'::text, 'python313'::text]))),
@@ -56906,7 +57003,8 @@ CREATE TABLE public.github_webhook_secrets (
     secret_value bytea,
     upgraded_at timestamp with time zone DEFAULT now() NOT NULL,
     upgraded_by text DEFAULT 'platform'::text NOT NULL,
-    secret_sealed bytea
+    secret_sealed bytea,
+    CONSTRAINT github_webhook_secrets_secret_sealed_chk CHECK (((secret_sealed IS NULL) OR ((octet_length(secret_sealed) >= 1) AND (octet_length(secret_sealed) <= 7168))))
 );
 
 
@@ -59196,7 +59294,7 @@ CREATE TABLE public.issue_slack_installations (
     CONSTRAINT issue_slack_installations_revision_check CHECK ((revision > 0)),
     CONSTRAINT issue_slack_installations_slack_app_id_check CHECK ((slack_app_id ~ '^A[A-Z0-9]{8,31}$'::text)),
     CONSTRAINT issue_slack_installations_status_check CHECK ((status = ANY (ARRAY['connected'::text, 'disconnected'::text, 'revoked'::text]))),
-    CONSTRAINT issue_slack_installations_token_sealed_check CHECK ((octet_length(token_sealed) <= 8192)),
+    CONSTRAINT issue_slack_installations_token_sealed_check CHECK ((octet_length(token_sealed) <= 11264)),
     CONSTRAINT issue_slack_installations_workspace_id_check CHECK ((workspace_id ~ '^T[A-Z0-9]{8,31}$'::text)),
     CONSTRAINT issue_slack_installations_workspace_name_check CHECK (((octet_length(workspace_name) >= 1) AND (octet_length(workspace_name) <= 256)))
 );
@@ -59401,7 +59499,7 @@ CREATE TABLE public.issue_slack_interaction_policies (
     slack_app_id text NOT NULL,
     secret_sealed bytea NOT NULL,
     CONSTRAINT issue_slack_interaction_policies_revision_check CHECK ((revision > 0)),
-    CONSTRAINT issue_slack_interaction_policies_secret_sealed_check CHECK (((octet_length(secret_sealed) >= 1) AND (octet_length(secret_sealed) <= 8192))),
+    CONSTRAINT issue_slack_interaction_policies_secret_sealed_check CHECK (((octet_length(secret_sealed) >= 1) AND (octet_length(secret_sealed) <= 11264))),
     CONSTRAINT issue_slack_interaction_policies_slack_app_id_check CHECK ((slack_app_id ~ '^A[A-Z0-9]{8,31}$'::text)),
     CONSTRAINT issue_slack_interaction_policies_workspace_id_check CHECK ((workspace_id ~ '^T[A-Z0-9]{8,31}$'::text))
 );
@@ -59441,7 +59539,7 @@ CREATE TABLE public.issue_slack_oauth_flows (
     expires_at timestamp with time zone NOT NULL,
     CONSTRAINT issue_slack_oauth_flows_expected_revision_check CHECK ((expected_revision >= 0)),
     CONSTRAINT issue_slack_oauth_flows_phase_check CHECK ((phase = ANY (ARRAY['authorizing'::text, 'exchanging'::text, 'choosing'::text]))),
-    CONSTRAINT issue_slack_oauth_flows_sealed_check CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 16384))),
+    CONSTRAINT issue_slack_oauth_flows_sealed_check CHECK (((octet_length(sealed) >= 1) AND (octet_length(sealed) <= 19456))),
     CONSTRAINT issue_slack_oauth_flows_state_credhash_chk CHECK ((state_hash ~ '^[0-9a-f]{64}([0-9a-f]{2})?$'::text))
 );
 
@@ -61242,8 +61340,8 @@ CREATE TABLE public.managed_postgres_live_keys (
     sealed_secret_sig bytea,
     CONSTRAINT managed_postgres_live_keys_check CHECK (((retires_at IS NULL) OR (retires_at > created_at))),
     CONSTRAINT managed_postgres_live_keys_kid_check CHECK ((kid ~ '^[0-9a-f]{16}$'::text)),
-    CONSTRAINT managed_postgres_live_keys_recipient_check CHECK ((recipient ~ '^age1[0-9a-z]{58}$'::text)),
-    CONSTRAINT managed_postgres_live_keys_sealed_secret_check CHECK (((octet_length(sealed_secret) >= 1) AND (octet_length(sealed_secret) <= 4096))),
+    CONSTRAINT managed_postgres_live_keys_recipient_check CHECK ((recipient ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT managed_postgres_live_keys_sealed_secret_check CHECK (((octet_length(sealed_secret) >= 1) AND (octet_length(sealed_secret) <= 7168))),
     CONSTRAINT managed_postgres_live_keys_sealed_secret_sig_check CHECK (((sealed_secret_sig IS NULL) OR (octet_length(sealed_secret_sig) = 64)))
 );
 
@@ -61294,8 +61392,8 @@ CREATE TABLE public.managed_postgres_live_logins (
     CONSTRAINT managed_postgres_live_logins_data_resource_id_check CHECK (((data_resource_id IS NULL) OR ((length(data_resource_id) >= 1) AND (length(data_resource_id) <= 255)))),
     CONSTRAINT managed_postgres_live_logins_dataset_pair_check CHECK (((data_resource_id IS NULL) = (authorized_identity_id IS NULL))),
     CONSTRAINT managed_postgres_live_logins_provider_identity_id_check CHECK ((provider_identity_id ~ '^[a-z0-9_]{1,63}$'::text)),
-    CONSTRAINT managed_postgres_live_logins_recipient_check CHECK ((recipient ~ '^age1[0-9a-z]{58}$'::text)),
-    CONSTRAINT managed_postgres_live_logins_sealed_login_check CHECK (((octet_length(sealed_login) >= 1) AND (octet_length(sealed_login) <= 8192))),
+    CONSTRAINT managed_postgres_live_logins_recipient_check CHECK ((recipient ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT managed_postgres_live_logins_sealed_login_check CHECK (((octet_length(sealed_login) >= 1) AND (octet_length(sealed_login) <= 11264))),
     CONSTRAINT managed_postgres_live_logins_sealed_login_sig_check CHECK (((sealed_login_sig IS NULL) OR (octet_length(sealed_login_sig) = 64))),
     CONSTRAINT managed_postgres_live_logins_slot_check CHECK ((slot ~ '^[a-z0-9_]{1,63}$'::text))
 );
@@ -63308,7 +63406,7 @@ CREATE TABLE public.mcp_readiness_fallback_policies (
     CONSTRAINT mcp_readiness_fallback_policies_after_failures_check CHECK (((after_failures >= 0) AND (after_failures <= 10))),
     CONSTRAINT mcp_readiness_fallback_policies_check CHECK ((((NOT enabled) AND (provider = 'webhook'::text) AND (webhook_url = ''::text) AND (octet_length(webhook_secret_sealed) = 0) AND (after_failures = 0) AND (region = ''::text) AND (octet_length(integration_key_sealed) = 0) AND (fingerprint = ''::text)) OR (enabled AND (after_failures > 0) AND (((provider = 'webhook'::text) AND (webhook_url <> ''::text) AND (octet_length(webhook_secret_sealed) > 0) AND (region = ''::text) AND (octet_length(integration_key_sealed) = 0) AND (fingerprint = ''::text)) OR ((provider = 'pagerduty'::text) AND (webhook_url = ''::text) AND (octet_length(webhook_secret_sealed) = 0) AND (region = ANY (ARRAY['us'::text, 'eu'::text])) AND (octet_length(integration_key_sealed) > 0) AND (fingerprint <> ''::text)))))),
     CONSTRAINT mcp_readiness_fallback_policies_fingerprint_check CHECK (((fingerprint = ''::text) OR (fingerprint ~ '^[a-f0-9]{64}$'::text))),
-    CONSTRAINT mcp_readiness_fallback_policies_integration_key_sealed_check CHECK ((octet_length(integration_key_sealed) <= 4096)),
+    CONSTRAINT mcp_readiness_fallback_policies_integration_key_sealed_check CHECK ((octet_length(integration_key_sealed) <= 7168)),
     CONSTRAINT mcp_readiness_fallback_policies_provider_check CHECK ((provider = ANY (ARRAY['webhook'::text, 'pagerduty'::text]))),
     CONSTRAINT mcp_readiness_fallback_policies_region_check CHECK ((region = ANY (ARRAY[''::text, 'us'::text, 'eu'::text]))),
     CONSTRAINT mcp_readiness_fallback_policies_version_check CHECK ((version > 0)),
@@ -63501,7 +63599,7 @@ CREATE TABLE public.mcp_readiness_pagerduty_acknowledgements (
     fallback_version bigint DEFAULT 0 NOT NULL,
     legacy_receiver boolean DEFAULT false NOT NULL,
     sync_unacknowledgements boolean DEFAULT false NOT NULL,
-    CONSTRAINT mcp_readiness_pagerduty_acknowledge_signing_secret_sealed_check CHECK ((octet_length(signing_secret_sealed) <= 4096)),
+    CONSTRAINT mcp_readiness_pagerduty_acknowledge_signing_secret_sealed_check CHECK ((octet_length(signing_secret_sealed) <= 7168)),
     CONSTRAINT mcp_readiness_pagerduty_acknowledgement_pagerduty_version_check CHECK ((pagerduty_version >= 0)),
     CONSTRAINT mcp_readiness_pagerduty_acknowledgements_check CHECK (((enabled AND (octet_length(signing_secret_sealed) > 0) AND (region <> ''::text) AND (fingerprint <> ''::text) AND (service_id <> ''::text) AND (((destination = 'primary'::text) AND (pagerduty_version > 0) AND (fallback_version = 0)) OR ((destination = 'fallback'::text) AND (pagerduty_version = 0) AND (fallback_version > 0)))) OR ((NOT enabled) AND (octet_length(signing_secret_sealed) = 0) AND (pagerduty_version = 0) AND (fallback_version = 0) AND (region = ''::text) AND (fingerprint = ''::text) AND (service_id = ''::text)))),
     CONSTRAINT mcp_readiness_pagerduty_acknowledgements_check1 CHECK ((enabled OR (NOT sync_unacknowledgements))),
@@ -63528,7 +63626,7 @@ CREATE TABLE public.mcp_readiness_pagerduty_policies (
     CONSTRAINT mcp_readiness_pagerduty_disabled_region_check CHECK ((enabled OR (region = 'us'::text))),
     CONSTRAINT mcp_readiness_pagerduty_policies_check CHECK (((enabled AND (octet_length(integration_key_sealed) > 0) AND (fingerprint <> ''::text)) OR ((NOT enabled) AND (octet_length(integration_key_sealed) = 0) AND (fingerprint = ''::text)))),
     CONSTRAINT mcp_readiness_pagerduty_policies_fingerprint_check CHECK (((fingerprint = ''::text) OR (fingerprint ~ '^[a-f0-9]{64}$'::text))),
-    CONSTRAINT mcp_readiness_pagerduty_policies_integration_key_sealed_check CHECK ((octet_length(integration_key_sealed) <= 4096)),
+    CONSTRAINT mcp_readiness_pagerduty_policies_integration_key_sealed_check CHECK ((octet_length(integration_key_sealed) <= 7168)),
     CONSTRAINT mcp_readiness_pagerduty_policies_region_check CHECK ((region = ANY (ARRAY['us'::text, 'eu'::text]))),
     CONSTRAINT mcp_readiness_pagerduty_policies_version_check CHECK ((version > 0))
 );
@@ -64488,7 +64586,7 @@ CREATE TABLE public.neon_project_keys (
     CONSTRAINT neon_project_keys_created_at_check CHECK (isfinite(created_at)),
     CONSTRAINT neon_project_keys_key_id_check CHECK ((key_id > 0)),
     CONSTRAINT neon_project_keys_project_id_check CHECK ((project_id ~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$'::text)),
-    CONSTRAINT neon_project_keys_sealed_key_check CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192)))
+    CONSTRAINT neon_project_keys_sealed_key_check CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 11264)))
 );
 
 
@@ -66341,7 +66439,7 @@ CREATE TABLE public.object_storage_workload_credentials (
     CONSTRAINT object_storage_workload_credentials_instance_id_check CHECK (((octet_length(instance_id) >= 1) AND (octet_length(instance_id) <= 128))),
     CONSTRAINT object_storage_workload_credentials_job_scope_check CHECK ((((task_index IS NULL) OR (task_index >= 0)) AND ((write_key_prefix IS NULL) OR (((octet_length(write_key_prefix) >= 1) AND (octet_length(write_key_prefix) <= 512)) AND ("left"(write_key_prefix, 1) <> '/'::text))))),
     CONSTRAINT object_storage_workload_credentials_key_prefix_check CHECK (((key_prefix IS NULL) OR (((octet_length(key_prefix) >= 1) AND (octet_length(key_prefix) <= 512)) AND ("left"(key_prefix, 1) <> '/'::text)))),
-    CONSTRAINT object_storage_workload_credentials_kid_check CHECK (((length(kid) >= 1) AND (length(kid) <= 255))),
+    CONSTRAINT object_storage_workload_credentials_kid_check CHECK (((length(kid) >= 1) AND (length(kid) <= 2048))),
     CONSTRAINT object_storage_workload_credentials_permission_check CHECK ((permission = ANY (ARRAY['read'::text, 'write'::text, 'read_write'::text]))),
     CONSTRAINT object_storage_workload_credentials_secret_sealed_check CHECK ((octet_length(secret_sealed) > 0))
 );
@@ -68260,7 +68358,7 @@ CREATE TABLE public.outbound_integration_credential_keys (
     authorization_sealed bytea NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT outbound_integration_credential_keys_label_chk CHECK ((label ~ '^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'::text)),
-    CONSTRAINT outbound_integration_credential_keys_sealed_chk CHECK (((octet_length(authorization_sealed) >= 1) AND (octet_length(authorization_sealed) <= 65536)))
+    CONSTRAINT outbound_integration_credential_keys_sealed_chk CHECK (((octet_length(authorization_sealed) >= 1) AND (octet_length(authorization_sealed) <= 68608)))
 );
 
 
@@ -68273,7 +68371,7 @@ CREATE TABLE public.outbound_integration_credentials (
     account_id uuid NOT NULL,
     authorization_sealed bytea NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT outbound_integration_credentials_authorization_sealed_check CHECK (((octet_length(authorization_sealed) >= 1) AND (octet_length(authorization_sealed) <= 65536)))
+    CONSTRAINT outbound_integration_credentials_authorization_sealed_check CHECK (((octet_length(authorization_sealed) >= 1) AND (octet_length(authorization_sealed) <= 68608)))
 );
 
 
@@ -68705,14 +68803,14 @@ CREATE TABLE public.platform_mail_producer_outbox (
     CONSTRAINT platform_mail_producer_outbox_recipient_address_check CHECK (((length(recipient_address) <= 254) AND (POSITION((chr(10)) IN (recipient_address)) = 0) AND (POSITION((chr(13)) IN (recipient_address)) = 0))),
     CONSTRAINT platform_mail_producer_outbox_restored_check CHECK ((((template = 'account_restored'::text) AND (account_restored_revision IS NOT NULL) AND (account_restored_revision > 0)) OR ((template <> 'account_restored'::text) AND (account_restored_revision IS NULL)))),
     CONSTRAINT platform_mail_producer_outbox_revision_check CHECK ((revision > 0)),
-    CONSTRAINT platform_mail_producer_outbox_security_alert_check CHECK ((((template <> ALL (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text, 'secret_rotation_due'::text])) AND (octet_length(sealed_security_alert) = 0) AND (security_alert_key_id = ''::text)) OR ((template = ANY (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text, 'secret_rotation_due'::text])) AND (((state = ANY (ARRAY['queued'::text, 'claimed'::text])) AND ((octet_length(sealed_security_alert) >= 64) AND (octet_length(sealed_security_alert) <= 4096)) AND (security_alert_key_id ~ '^[0-9a-f]{64}$'::text)) OR ((state <> ALL (ARRAY['queued'::text, 'claimed'::text])) AND (octet_length(sealed_security_alert) = 0) AND (security_alert_key_id = ''::text)))))),
+    CONSTRAINT platform_mail_producer_outbox_security_alert_check CHECK ((((template <> ALL (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text, 'secret_rotation_due'::text])) AND (octet_length(sealed_security_alert) = 0) AND (security_alert_key_id = ''::text)) OR ((template = ANY (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text, 'secret_rotation_due'::text])) AND (((state = ANY (ARRAY['queued'::text, 'claimed'::text])) AND ((octet_length(sealed_security_alert) >= 64) AND (octet_length(sealed_security_alert) <= 7168)) AND (security_alert_key_id ~ '^[0-9a-f]{64}$'::text)) OR ((state <> ALL (ARRAY['queued'::text, 'claimed'::text])) AND (octet_length(sealed_security_alert) = 0) AND (security_alert_key_id = ''::text)))))),
     CONSTRAINT platform_mail_producer_outbox_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'claimed'::text, 'admitted'::text, 'failed'::text, 'expired'::text, 'cancelled'::text, 'suppressed'::text]))),
     CONSTRAINT platform_mail_producer_outbox_subscription_ended_check CHECK ((((template = 'subscription_ended'::text) AND (subscription_ended_revision IS NOT NULL) AND (subscription_ended_revision > 0)) OR ((template <> 'subscription_ended'::text) AND (subscription_ended_revision IS NULL)))),
     CONSTRAINT platform_mail_producer_outbox_suspended_check CHECK ((((template = 'account_suspended'::text) AND (suspension_past_due_at IS NOT NULL) AND isfinite(suspension_past_due_at) AND (account_suspended_revision IS NOT NULL) AND (account_suspended_revision > 0)) OR ((template <> 'account_suspended'::text) AND (suspension_past_due_at IS NULL) AND (account_suspended_revision IS NULL)))),
     CONSTRAINT platform_mail_producer_outbox_template_check CHECK ((template = ANY (ARRAY['account_deletion_pending'::text, 'email_verification'::text, 'password_reset'::text, 'magic_link'::text, 'mfa_recovery_used'::text, 'mfa_disable_request'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text, 'secret_rotation_due'::text]))),
     CONSTRAINT platform_mail_producer_outbox_template_version_check CHECK ((template_version = 1)),
     CONSTRAINT platform_mail_producer_outbox_updated_at_check CHECK (isfinite(updated_at)),
-    CONSTRAINT platform_mail_producer_outbox_verification_v2_check CHECK ((((template = 'account_deletion_pending'::text) AND (deletion_requested_at IS NOT NULL) AND (restore_until IS NOT NULL) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text)) OR ((template = ANY (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text, 'secret_rotation_due'::text])) AND (deletion_requested_at IS NULL) AND (restore_until IS NULL) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text)) OR ((template = ANY (ARRAY['email_verification'::text, 'password_reset'::text, 'magic_link'::text, 'mfa_disable_request'::text])) AND (deletion_requested_at IS NULL) AND (restore_until IS NULL) AND (((state = ANY (ARRAY['queued'::text, 'claimed'::text])) AND (verification_token_hash IS NOT NULL) AND (octet_length(verification_token_hash) = ANY (ARRAY[32, 33])) AND ((octet_length(sealed_verification) >= 64) AND (octet_length(sealed_verification) <= 4096)) AND (verification_key_id ~ '^[0-9a-f]{64}$'::text) AND ((length(verification_origin) >= 9) AND (length(verification_origin) <= 2048)) AND (verification_origin ~ '^https://[^/?#[:space:]]+$'::text)) OR ((state <> ALL (ARRAY['queued'::text, 'claimed'::text])) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text))))))
+    CONSTRAINT platform_mail_producer_outbox_verification_v2_check CHECK ((((template = 'account_deletion_pending'::text) AND (deletion_requested_at IS NOT NULL) AND (restore_until IS NOT NULL) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text)) OR ((template = ANY (ARRAY['mfa_recovery_used'::text, 'mfa_disabled'::text, 'password_changed'::text, 'mfa_enabled'::text, 'payment_failed'::text, 'account_restored'::text, 'account_suspended'::text, 'nonpayment_deletion'::text, 'quota_warning'::text, 'subscription_ended'::text, 'deployment_failed'::text, 'managed_postgres_cap'::text, 'agent_run_delivered'::text, 'managed_postgres_restore_slot'::text, 'managed_postgres_plan_excess'::text, 'managed_postgres_awake'::text, 'secret_rotation_due'::text])) AND (deletion_requested_at IS NULL) AND (restore_until IS NULL) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text)) OR ((template = ANY (ARRAY['email_verification'::text, 'password_reset'::text, 'magic_link'::text, 'mfa_disable_request'::text])) AND (deletion_requested_at IS NULL) AND (restore_until IS NULL) AND (((state = ANY (ARRAY['queued'::text, 'claimed'::text])) AND (verification_token_hash IS NOT NULL) AND (octet_length(verification_token_hash) = ANY (ARRAY[32, 33])) AND ((octet_length(sealed_verification) >= 64) AND (octet_length(sealed_verification) <= 7168)) AND (verification_key_id ~ '^[0-9a-f]{64}$'::text) AND ((length(verification_origin) >= 9) AND (length(verification_origin) <= 2048)) AND (verification_origin ~ '^https://[^/?#[:space:]]+$'::text)) OR ((state <> ALL (ARRAY['queued'::text, 'claimed'::text])) AND (verification_token_hash IS NULL) AND (octet_length(sealed_verification) = 0) AND (verification_key_id = ''::text) AND (verification_origin = ''::text))))))
 );
 
 
@@ -69688,7 +69786,7 @@ CREATE TABLE public.postgres_database_tasks (
     CONSTRAINT postgres_database_tasks_failure_shape_chk CHECK ((((failure_code IS NULL) = (failure_message IS NULL)) AND ((failure_code IS NULL) OR (status = ANY (ARRAY['failed'::text, 'timed_out'::text]))) AND ((failure_code IS NULL) OR ((octet_length(failure_code) >= 1) AND (octet_length(failure_code) <= 64))) AND ((failure_message IS NULL) OR (octet_length(failure_message) <= 4096)))),
     CONSTRAINT postgres_database_tasks_lease_shape_chk CHECK ((((lease_token IS NULL) AND (lease_owner IS NULL) AND (lease_expires_at IS NULL)) OR ((lease_token IS NOT NULL) AND (lease_owner IS NOT NULL) AND (lease_expires_at IS NOT NULL)))),
     CONSTRAINT postgres_database_tasks_lease_status_chk CHECK (((status = ANY (ARRAY['starting'::text, 'running'::text])) = (lease_token IS NOT NULL))),
-    CONSTRAINT postgres_database_tasks_login_chk CHECK ((((credential_ciphertext IS NULL) OR ((login_issued_at IS NOT NULL) AND ((octet_length(credential_ciphertext) >= 1) AND (octet_length(credential_ciphertext) <= 16384)))) AND ((login_disabled_at IS NULL) OR (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text]))) AND ((login_disabled_at IS NULL) OR (credential_ciphertext IS NULL)))),
+    CONSTRAINT postgres_database_tasks_login_chk CHECK ((((credential_ciphertext IS NULL) OR ((login_issued_at IS NOT NULL) AND ((octet_length(credential_ciphertext) >= 1) AND (octet_length(credential_ciphertext) <= 19456)))) AND ((login_disabled_at IS NULL) OR (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text]))) AND ((login_disabled_at IS NULL) OR (credential_ciphertext IS NULL)))),
     CONSTRAINT postgres_database_tasks_max_rows_chk CHECK (((max_rows >= 1) AND (max_rows <= 10000))),
     CONSTRAINT postgres_database_tasks_mode_chk CHECK ((mode = ANY (ARRAY['read'::text, 'write'::text]))),
     CONSTRAINT postgres_database_tasks_script_chk CHECK (((octet_length(script_sha256) = 32) AND ((script_bytes >= 1) AND (script_bytes <= 1048576)))),
@@ -70263,11 +70361,11 @@ CREATE TABLE public.product_control_email_deliveries (
     CONSTRAINT product_control_email_deliveries_preference_version_check CHECK (((preference_version >= 1) AND (preference_version <= 1000000))),
     CONSTRAINT product_control_email_deliveries_reason_check CHECK ((reason = ANY (ARRAY[''::text, 'access_changed'::text, 'preferences_changed'::text, 'source_changed'::text, 'authorization_unavailable'::text, 'transport_unavailable'::text, 'provider_rejected'::text, 'retry_exhausted'::text, 'expired'::text, 'recipient_suppressed'::text, 'unsubscribed'::text]))),
     CONSTRAINT product_control_email_deliveries_recipient_generation_check CHECK (((recipient_generation >= 1) AND (recipient_generation <= 1000000))),
-    CONSTRAINT product_control_email_deliveries_recipient_sealed_check CHECK ((octet_length(recipient_sealed) <= 4096)),
+    CONSTRAINT product_control_email_deliveries_recipient_sealed_check CHECK ((octet_length(recipient_sealed) <= 7168)),
     CONSTRAINT product_control_email_deliveries_source_revision_check CHECK ((source_revision ~ '^[a-f0-9]{64}$'::text)),
     CONSTRAINT product_control_email_deliveries_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'leased'::text, 'captured'::text, 'provider_accepted'::text, 'delivered'::text, 'bounced'::text, 'complained'::text, 'failed'::text, 'cancelled'::text]))),
     CONSTRAINT product_control_email_deliveries_unsubscribe_credhash_chk CHECK (((unsubscribe_hash IS NULL) OR (octet_length(unsubscribe_hash) = ANY (ARRAY[32, 33])))),
-    CONSTRAINT product_control_email_deliveries_unsubscribe_sealed_check CHECK ((octet_length(unsubscribe_sealed) <= 4096)),
+    CONSTRAINT product_control_email_deliveries_unsubscribe_sealed_check CHECK ((octet_length(unsubscribe_sealed) <= 7168)),
     CONSTRAINT product_control_email_deliveries_updated_at_check CHECK (isfinite(updated_at)),
     CONSTRAINT product_email_feedback_shape CHECK ((((provider_id IS NOT NULL) OR ((delivered_at IS NULL) AND (bounced_at IS NULL) AND (complained_at IS NULL))) AND ((NOT hard_bounced) OR (bounced_at IS NOT NULL)))),
     CONSTRAINT product_email_feedback_status_shape CHECK ((((status <> 'delivered'::text) OR (delivered_at IS NOT NULL)) AND ((status <> 'bounced'::text) OR (bounced_at IS NOT NULL)) AND ((status <> 'complained'::text) OR (complained_at IS NOT NULL)))),
@@ -70378,7 +70476,7 @@ CREATE TABLE public.product_control_email_subscriptions (
     pause_recipient_sealed bytea DEFAULT '\x'::bytea NOT NULL,
     billing_notices boolean DEFAULT false NOT NULL,
     billing_since timestamp with time zone,
-    CONSTRAINT product_control_email_subscription_pause_recipient_sealed_check CHECK ((octet_length(pause_recipient_sealed) <= 4096)),
+    CONSTRAINT product_control_email_subscription_pause_recipient_sealed_check CHECK ((octet_length(pause_recipient_sealed) <= 7168)),
     CONSTRAINT product_control_email_subscriptions_actor_id_check CHECK ((actor_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT product_control_email_subscriptions_app_slug_check CHECK (((octet_length(app_slug) >= 1) AND (octet_length(app_slug) <= 63))),
     CONSTRAINT product_control_email_subscriptions_auth_app_id_check CHECK ((auth_app_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
@@ -70386,7 +70484,7 @@ CREATE TABLE public.product_control_email_subscriptions (
     CONSTRAINT product_control_email_subscriptions_billing_since_chk CHECK ((((billing_since IS NULL) OR isfinite(billing_since)) AND ((NOT billing_notices) OR (billing_since IS NOT NULL)))),
     CONSTRAINT product_control_email_subscriptions_check1 CHECK (((expires_at IS NULL) OR (isfinite(expires_at) AND (octet_length(grant_sealed) > 0)))),
     CONSTRAINT product_control_email_subscriptions_consent_v2 CHECK (((work_outcomes OR help_replies OR billing_notices) = (expires_at IS NOT NULL))),
-    CONSTRAINT product_control_email_subscriptions_grant_sealed_check CHECK ((octet_length(grant_sealed) <= 4096)),
+    CONSTRAINT product_control_email_subscriptions_grant_sealed_check CHECK ((octet_length(grant_sealed) <= 7168)),
     CONSTRAINT product_control_email_subscriptions_help_since_check CHECK (isfinite(help_since)),
     CONSTRAINT product_control_email_subscriptions_organization_id_check CHECK ((organization_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT product_control_email_subscriptions_pause_reason_check CHECK ((pause_reason = ANY (ARRAY[''::text, 'hard_bounce'::text, 'complaint'::text]))),
@@ -71392,9 +71490,9 @@ CREATE TABLE public.project_environment_clone_checkpoint_pg_connection_values (
     activation_operation_id uuid,
     CONSTRAINT clone_checkpoint_pg_connection_activation_owner CHECK (((activation_operation_id IS NULL) OR (activation_operation_id = operation_id))),
     CONSTRAINT project_environment_clone_checkpoint_pg_ciphertext_sha256_check CHECK ((ciphertext_sha256 ~ '^[a-f0-9]{64}$'::text)),
-    CONSTRAINT project_environment_clone_checkpoint_pg_connec_ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 4096))),
+    CONSTRAINT project_environment_clone_checkpoint_pg_connec_ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 7168))),
     CONSTRAINT project_environment_clone_checkpoint_pg_connection__state_check CHECK ((state = ANY (ARRAY['planned'::text, 'sealed'::text]))),
-    CONSTRAINT project_environment_clone_checkpoint_pg_connection_key_id_check CHECK (((length(key_id) >= 1) AND (length(key_id) <= 255))),
+    CONSTRAINT project_environment_clone_checkpoint_pg_connection_key_id_check CHECK (((length(key_id) >= 1) AND (length(key_id) <= 2048))),
     CONSTRAINT project_environment_clone_checkpoint_pg_connection_v_plan_check CHECK ((jsonb_typeof(plan) = 'object'::text)),
     CONSTRAINT project_environment_clone_checkpoint_pg_connection_values_check CHECK ((((state = 'planned'::text) AND (ciphertext IS NULL) AND (key_id IS NULL) AND (ciphertext_sha256 IS NULL) AND (sealed_at IS NULL)) OR ((state = 'sealed'::text) AND (ciphertext IS NOT NULL) AND (key_id IS NOT NULL) AND (ciphertext_sha256 IS NOT NULL) AND (sealed_at IS NOT NULL))))
 );
@@ -71501,8 +71599,8 @@ CREATE TABLE public.project_environment_clone_checkpoint_postgres_credentials (
     prepared_at timestamp with time zone,
     CONSTRAINT project_environment_clone_checkpoint__observation_sha256_check3 CHECK ((observation_sha256 ~ '^[a-f0-9]{64}$'::text)),
     CONSTRAINT project_environment_clone_checkpoint_po_ciphertext_sha256_check CHECK ((ciphertext_sha256 ~ '^[a-f0-9]{64}$'::text)),
-    CONSTRAINT project_environment_clone_checkpoint_postgres__ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 4096))),
-    CONSTRAINT project_environment_clone_checkpoint_postgres_cred_key_id_check CHECK (((length(key_id) >= 1) AND (length(key_id) <= 255))),
+    CONSTRAINT project_environment_clone_checkpoint_postgres__ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 7168))),
+    CONSTRAINT project_environment_clone_checkpoint_postgres_cred_key_id_check CHECK (((length(key_id) >= 1) AND (length(key_id) <= 2048))),
     CONSTRAINT project_environment_clone_checkpoint_postgres_crede_state_check CHECK ((state = ANY (ARRAY['planned'::text, 'sealed'::text, 'requested'::text, 'prepared'::text]))),
     CONSTRAINT project_environment_clone_checkpoint_postgres_creden_plan_check CHECK ((jsonb_typeof(plan) = 'object'::text)),
     CONSTRAINT project_environment_clone_checkpoint_postgres_credentials_check CHECK ((((state = 'planned'::text) AND (ciphertext IS NULL) AND (key_id IS NULL) AND (ciphertext_sha256 IS NULL) AND (requested_at IS NULL) AND (observation_sha256 IS NULL) AND (prepared_at IS NULL)) OR ((state = 'sealed'::text) AND (ciphertext IS NOT NULL) AND (key_id IS NOT NULL) AND (ciphertext_sha256 IS NOT NULL) AND (requested_at IS NULL) AND (observation_sha256 IS NULL) AND (prepared_at IS NULL)) OR ((state = 'requested'::text) AND (ciphertext IS NOT NULL) AND (key_id IS NOT NULL) AND (ciphertext_sha256 IS NOT NULL) AND (requested_at IS NOT NULL) AND (observation_sha256 IS NULL) AND (prepared_at IS NULL)) OR ((state = 'prepared'::text) AND (ciphertext IS NOT NULL) AND (key_id IS NOT NULL) AND (ciphertext_sha256 IS NOT NULL) AND (requested_at IS NOT NULL) AND (observation_sha256 IS NOT NULL) AND (prepared_at IS NOT NULL))))
@@ -72048,7 +72146,7 @@ CREATE TABLE public.project_environment_clone_postgres_archives (
     CONSTRAINT project_environment_clone_postgres_archives_check5 CHECK ((((state = 'reserved'::text) AND (upload_started_at IS NULL) AND (retained_at IS NULL) AND (plaintext_bytes IS NULL) AND (ciphertext_bytes IS NULL) AND (ciphertext_sha256 IS NULL)) OR ((state = 'uploading'::text) AND (upload_started_at IS NOT NULL) AND (retained_at IS NULL) AND (plaintext_bytes IS NULL) AND (ciphertext_bytes IS NULL) AND (ciphertext_sha256 IS NULL)) OR ((state = 'retained'::text) AND (upload_started_at IS NOT NULL) AND (retained_at IS NOT NULL) AND (plaintext_bytes IS NOT NULL) AND (ciphertext_bytes IS NOT NULL) AND (ciphertext_sha256 IS NOT NULL)))),
     CONSTRAINT project_environment_clone_postgres_archives_created_at_check CHECK (isfinite(created_at)),
     CONSTRAINT project_environment_clone_postgres_archives_database_oid_check CHECK (((database_oid >= 1) AND (database_oid <= '4294967295'::bigint))),
-    CONSTRAINT project_environment_clone_postgres_archives_key_id_check CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)),
+    CONSTRAINT project_environment_clone_postgres_archives_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
     CONSTRAINT project_environment_clone_postgres_archives_retained_at_check CHECK (isfinite(retained_at)),
     CONSTRAINT project_environment_clone_postgres_archives_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text)),
     CONSTRAINT project_environment_clone_postgres_archives_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'uploading'::text, 'retained'::text]))),
@@ -72092,7 +72190,7 @@ CREATE TABLE public.project_environment_clone_postgres_checkpoint_selections (
     CONSTRAINT project_environment_clone_postgres_chec_ciphertext_sha256_check CHECK ((ciphertext_sha256 ~ '^[a-f0-9]{64}$'::text)),
     CONSTRAINT project_environment_clone_postgres_checkpoint__ciphertext_check CHECK (((octet_length(ciphertext) > 0) AND (octet_length(ciphertext) <= 4276224))),
     CONSTRAINT project_environment_clone_postgres_checkpoint_fingerprint_check CHECK ((fingerprint ~ '^[a-f0-9]{64}$'::text)),
-    CONSTRAINT project_environment_clone_postgres_checkpoint_sele_key_id_check CHECK (((key_id <> ''::text) AND (length(key_id) <= 255))),
+    CONSTRAINT project_environment_clone_postgres_checkpoint_sele_key_id_check CHECK (((key_id <> ''::text) AND (length(key_id) <= 2048))),
     CONSTRAINT project_environment_clone_postgres_checkpoint_selec_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text))
 );
 
@@ -72135,7 +72233,7 @@ CREATE TABLE public.project_environment_clone_postgres_contents (
     CONSTRAINT project_environment_clone_postgres_contents_created_at_check CHECK (isfinite(created_at)),
     CONSTRAINT project_environment_clone_postgres_contents_database_oid_check CHECK (((database_oid >= 1) AND (database_oid <= '4294967295'::bigint))),
     CONSTRAINT project_environment_clone_postgres_contents_fingerprint_check CHECK ((fingerprint ~ '^[0-9a-f]{64}$'::text)),
-    CONSTRAINT project_environment_clone_postgres_contents_key_id_check CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)),
+    CONSTRAINT project_environment_clone_postgres_contents_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
     CONSTRAINT project_environment_clone_postgres_contents_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text)),
     CONSTRAINT project_environment_clone_postgres_contents_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'captured'::text]))),
     CONSTRAINT project_environment_clone_postgres_inventory_fingerprint_check6 CHECK ((inventory_fingerprint ~ '^[0-9a-f]{64}$'::text)),
@@ -72257,7 +72355,7 @@ CREATE TABLE public.project_environment_clone_postgres_database_plans (
     CONSTRAINT project_environment_clone_postgres_database_p_captured_at_check CHECK (isfinite(captured_at)),
     CONSTRAINT project_environment_clone_postgres_database_pl_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
     CONSTRAINT project_environment_clone_postgres_database_plans_check CHECK (((target_database_id <> operation_id) AND (target_database_id <> source_database_id))),
-    CONSTRAINT project_environment_clone_postgres_database_plans_key_id_check CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)),
+    CONSTRAINT project_environment_clone_postgres_database_plans_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
     CONSTRAINT project_environment_clone_postgres_database_plans_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text)),
     CONSTRAINT project_environment_clone_postgres_inventory_fingerprint_check4 CHECK ((inventory_fingerprint ~ '^[0-9a-f]{64}$'::text))
 );
@@ -72295,7 +72393,7 @@ CREATE TABLE public.project_environment_clone_postgres_database_sql_pins (
     CONSTRAINT project_environment_clone_postgres_database__database_oid_check CHECK (((database_oid >= 1) AND (database_oid <= '4294967295'::bigint))),
     CONSTRAINT project_environment_clone_postgres_database_s_captured_at_check CHECK (isfinite(captured_at)),
     CONSTRAINT project_environment_clone_postgres_database_sq_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
-    CONSTRAINT project_environment_clone_postgres_database_sql_pi_key_id_check CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)),
+    CONSTRAINT project_environment_clone_postgres_database_sql_pi_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
     CONSTRAINT project_environment_clone_postgres_database_sql_pin_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text)),
     CONSTRAINT project_environment_clone_postgres_database_sql_pins_check CHECK (((target_database_id <> operation_id) AND (target_database_id <> source_database_id))),
     CONSTRAINT project_environment_clone_postgres_database_sql_pins_check1 CHECK ((captured_at >= target_provider_created_at)),
@@ -72370,7 +72468,7 @@ CREATE TABLE public.project_environment_clone_postgres_inventories (
     CONSTRAINT project_environment_clone_postgres_inventorie_fingerprint_check CHECK ((fingerprint ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT project_environment_clone_postgres_inventories_check CHECK ((capture_database_id <> source_database_id)),
     CONSTRAINT project_environment_clone_postgres_inventories_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
-    CONSTRAINT project_environment_clone_postgres_inventories_key_id_check CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)),
+    CONSTRAINT project_environment_clone_postgres_inventories_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
     CONSTRAINT project_environment_clone_postgres_inventories_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text))
 );
 
@@ -72403,7 +72501,7 @@ CREATE TABLE public.project_environment_clone_postgres_membership_plans (
     CONSTRAINT project_environment_clone_postgres_memb_ciphertext_sha256_check CHECK ((ciphertext_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT project_environment_clone_postgres_membership__ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
     CONSTRAINT project_environment_clone_postgres_membership_captured_at_check CHECK (isfinite(captured_at)),
-    CONSTRAINT project_environment_clone_postgres_membership_plan_key_id_check CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)),
+    CONSTRAINT project_environment_clone_postgres_membership_plan_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
     CONSTRAINT project_environment_clone_postgres_membership_plans_check CHECK (((target_database_id <> operation_id) AND (target_database_id <> source_database_id))),
     CONSTRAINT project_environment_clone_postgres_membership_plans_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text))
 );
@@ -72436,7 +72534,7 @@ CREATE TABLE public.project_environment_clone_postgres_role_plans (
     CONSTRAINT project_environment_clone_postgres_role_plans_captured_at_check CHECK (isfinite(captured_at)),
     CONSTRAINT project_environment_clone_postgres_role_plans_check CHECK (((target_database_id <> operation_id) AND (target_database_id <> source_database_id))),
     CONSTRAINT project_environment_clone_postgres_role_plans_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
-    CONSTRAINT project_environment_clone_postgres_role_plans_key_id_check CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)),
+    CONSTRAINT project_environment_clone_postgres_role_plans_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
     CONSTRAINT project_environment_clone_postgres_role_plans_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text))
 );
 
@@ -72571,7 +72669,7 @@ CREATE TABLE public.project_environment_clone_postgres_target_sql_pins (
     CONSTRAINT project_environment_clone_postgres_target_sql_captured_at_check CHECK (isfinite(captured_at)),
     CONSTRAINT project_environment_clone_postgres_target_sql_pins_check CHECK (((target_database_id <> operation_id) AND (target_database_id <> source_database_id))),
     CONSTRAINT project_environment_clone_postgres_target_sql_pins_check1 CHECK ((captured_at >= target_provider_created_at)),
-    CONSTRAINT project_environment_clone_postgres_target_sql_pins_key_id_check CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)),
+    CONSTRAINT project_environment_clone_postgres_target_sql_pins_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
     CONSTRAINT project_environment_clone_postgres_target_sql_pins_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text))
 );
 
@@ -72619,7 +72717,7 @@ CREATE TABLE public.project_environment_clone_postgres_verification_attempts (
     CONSTRAINT project_environment_clone_postgres_verificat_verified_at_check1 CHECK (isfinite(verified_at)),
     CONSTRAINT project_environment_clone_postgres_verificati_created_at_check1 CHECK (isfinite(created_at)),
     CONSTRAINT project_environment_clone_postgres_verification_a_attempt_check CHECK (((attempt >= 1) AND (attempt <= 3))),
-    CONSTRAINT project_environment_clone_postgres_verification_at_key_id_check CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)),
+    CONSTRAINT project_environment_clone_postgres_verification_at_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
     CONSTRAINT project_environment_clone_postgres_verification_att_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'verifying'::text, 'compared'::text, 'verified'::text, 'failed'::text]))),
     CONSTRAINT project_environment_clone_postgres_verification_attempt_check10 CHECK ((((state = 'failed'::text) AND (failed_at IS NOT NULL) AND (native_closed_at IS NOT NULL) AND (verified_at IS NULL)) OR ((state = 'verified'::text) AND (failed_at IS NULL) AND (native_closed_at IS NOT NULL) AND (verified_at IS NOT NULL)) OR ((state = ANY (ARRAY['reserved'::text, 'verifying'::text, 'compared'::text])) AND (failed_at IS NULL) AND (native_closed_at IS NULL) AND (verified_at IS NULL)))),
     CONSTRAINT project_environment_clone_postgres_verification_attempts_check CHECK (((octet_length(ciphertext) > 0) AND (octet_length(ciphertext) <= reserved_bytes))),
@@ -72747,7 +72845,7 @@ CREATE TABLE public.project_environment_clone_postgres_verifications (
     CONSTRAINT project_environment_clone_postgres_verifications_check6 CHECK ((((state = 'reserved'::text) AND (request_started_at IS NULL) AND (ciphertext IS NULL)) OR ((state = 'verifying'::text) AND (request_started_at IS NOT NULL) AND (ciphertext IS NULL)) OR ((state = ANY (ARRAY['compared'::text, 'verified'::text])) AND (request_started_at IS NOT NULL) AND (window_opened_at IS NOT NULL) AND (target_database_oid IS NOT NULL) AND (fingerprint IS NOT NULL) AND (ciphertext IS NOT NULL) AND (ciphertext_sha256 IS NOT NULL) AND (compared_at IS NOT NULL)))),
     CONSTRAINT project_environment_clone_postgres_verifications_check7 CHECK ((((ciphertext IS NULL) AND (fingerprint IS NULL) AND (ciphertext_sha256 IS NULL) AND (window_opened_at IS NULL) AND (target_database_oid IS NULL) AND (compared_at IS NULL)) OR (ciphertext IS NOT NULL))),
     CONSTRAINT project_environment_clone_postgres_verifications_check8 CHECK ((((state = 'verified'::text) AND (native_closed_at IS NOT NULL) AND (verified_at IS NOT NULL)) OR ((state <> 'verified'::text) AND (native_closed_at IS NULL) AND (verified_at IS NULL)))),
-    CONSTRAINT project_environment_clone_postgres_verifications_key_id_check CHECK ((key_id ~ '^age1[0-9a-z]{58}$'::text)),
+    CONSTRAINT project_environment_clone_postgres_verifications_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
     CONSTRAINT project_environment_clone_postgres_verifications_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text)),
     CONSTRAINT project_environment_clone_postgres_verifications_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'verifying'::text, 'compared'::text, 'verified'::text])))
 );
@@ -75341,7 +75439,7 @@ CREATE TABLE public.release_secret_key_retirement_fence (
 CREATE TABLE public.release_secret_key_retirements (
     kid text NOT NULL,
     retired_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT release_secret_key_retirements_kid_check CHECK ((kid ~ '^age1[0-9a-z]{58}$'::text)),
+    CONSTRAINT release_secret_key_retirements_kid_check CHECK ((kid ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
     CONSTRAINT release_secret_key_retirements_retired_at_check CHECK (isfinite(retired_at))
 );
 
@@ -78132,7 +78230,7 @@ CREATE TABLE public.sandbox_browser_profiles (
     CONSTRAINT sandbox_browser_profiles_kind_check CHECK ((kind = ANY (ARRAY['browser'::text, 'desktop'::text]))),
     CONSTRAINT sandbox_browser_profiles_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9_-]{0,62}$'::text)),
     CONSTRAINT sandbox_browser_profiles_saved_check CHECK ((((generation = 0) = (storage_key IS NULL)) AND ((storage_key IS NULL) = (sealed_key IS NULL)) AND ((storage_key IS NULL) = (sha256 IS NULL)))),
-    CONSTRAINT sandbox_browser_profiles_sealed_key_check CHECK (((sealed_key IS NULL) OR ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 4096)))),
+    CONSTRAINT sandbox_browser_profiles_sealed_key_check CHECK (((sealed_key IS NULL) OR ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 7168)))),
     CONSTRAINT sandbox_browser_profiles_sha256_check CHECK (((sha256 IS NULL) OR (sha256 ~ '^[0-9a-f]{64}$'::text))),
     CONSTRAINT sandbox_browser_profiles_storage_key_check CHECK (((storage_key IS NULL) OR ((char_length(storage_key) >= 1) AND (char_length(storage_key) <= 512))))
 );
@@ -78543,7 +78641,7 @@ CREATE TABLE public.sandbox_egress_proxies (
     CONSTRAINT sandbox_egress_proxies_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text)),
     CONSTRAINT sandbox_egress_proxies_port_check CHECK ((((port >= 1) AND (port <= 65535)) AND (port <> ALL (ARRAY[25, 465, 587])))),
     CONSTRAINT sandbox_egress_proxies_scheme_check CHECK ((scheme = ANY (ARRAY['http'::text, 'https'::text]))),
-    CONSTRAINT sandbox_egress_proxies_sealed_url_check CHECK (((octet_length(sealed_url) >= 1) AND (octet_length(sealed_url) <= 8192)))
+    CONSTRAINT sandbox_egress_proxies_sealed_url_check CHECK (((octet_length(sealed_url) >= 1) AND (octet_length(sealed_url) <= 11264)))
 );
 
 
@@ -78690,7 +78788,7 @@ CREATE TABLE public.sandbox_job_secrets (
     key text NOT NULL,
     ciphertext bytea NOT NULL,
     version bigint DEFAULT 1 NOT NULL,
-    CONSTRAINT sandbox_job_secrets_ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 8192))),
+    CONSTRAINT sandbox_job_secrets_ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 11264))),
     CONSTRAINT sandbox_job_secrets_key_check CHECK ((key ~ '^[A-Za-z][A-Za-z0-9_]{0,127}$'::text)),
     CONSTRAINT sandbox_job_secrets_version_check CHECK ((version > 0))
 );
@@ -80013,6 +80111,7 @@ CREATE TABLE public.sandbox_warm_snapshots (
     mem_bytes bigint DEFAULT 0 NOT NULL,
     changed_at timestamp with time zone DEFAULT now() NOT NULL,
     last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    docker boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_warm_snapshots_base_key_check CHECK ((base_key <> ''::text)),
     CONSTRAINT sandbox_warm_snapshots_capture_id_check CHECK ((capture_id ~ '^[0-9a-f]{32}$'::text)),
     CONSTRAINT sandbox_warm_snapshots_check CHECK (((state <> 'ready'::text) OR ((fc_version <> ''::text) AND (mem_bytes > 0)))),
@@ -80961,8 +81060,8 @@ CREATE TABLE public.secret_syncs (
     CONSTRAINT secret_syncs_source_ref_shape CHECK (((length(source_ref) >= 1) AND (length(source_ref) <= 512))),
     CONSTRAINT secret_syncs_status_check CHECK ((status = ANY (ARRAY['active'::text, 'failing'::text, 'paused_large_removal'::text, 'disabled'::text]))),
     CONSTRAINT secret_syncs_target_kind_check CHECK ((target_kind = ANY (ARRAY['app'::text, 'project_environment'::text, 'secret_group'::text]))),
-    CONSTRAINT secret_syncs_token_present CHECK (((octet_length(token_sealed) >= 1) AND (octet_length(token_sealed) <= 8192))),
-    CONSTRAINT secret_syncs_webhook_secret_size CHECK (((webhook_secret_sealed IS NULL) OR ((octet_length(webhook_secret_sealed) >= 1) AND (octet_length(webhook_secret_sealed) <= 8192))))
+    CONSTRAINT secret_syncs_token_present CHECK (((octet_length(token_sealed) >= 1) AND (octet_length(token_sealed) <= 11264))),
+    CONSTRAINT secret_syncs_webhook_secret_size CHECK (((webhook_secret_sealed IS NULL) OR ((octet_length(webhook_secret_sealed) >= 1) AND (octet_length(webhook_secret_sealed) <= 11264))))
 );
 
 
@@ -82257,6 +82356,108 @@ CREATE TABLE public.task_tool_release_intents (
 
 
 --
+-- Name: tenant_connection_attempts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_connection_attempts (
+    connection_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    link_sha256 text NOT NULL,
+    return_url text NOT NULL,
+    phase text DEFAULT 'open'::text NOT NULL,
+    state_sha256 text,
+    browser_sha256 text,
+    exchange_sealed bytea,
+    lease_id uuid,
+    lease_until timestamp with time zone,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT tenant_connection_attempts_browser_sha256_check CHECK ((browser_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT tenant_connection_attempts_check CHECK (((phase = 'authorizing'::text) <= ((state_sha256 IS NOT NULL) AND (browser_sha256 IS NOT NULL)))),
+    CONSTRAINT tenant_connection_attempts_check1 CHECK (((phase = 'exchanging'::text) = (exchange_sealed IS NOT NULL))),
+    CONSTRAINT tenant_connection_attempts_exchange_sealed_check CHECK (((octet_length(exchange_sealed) >= 1) AND (octet_length(exchange_sealed) <= 68608))),
+    CONSTRAINT tenant_connection_attempts_link_sha256_check CHECK ((link_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT tenant_connection_attempts_phase_check CHECK ((phase = ANY (ARRAY['open'::text, 'authorizing'::text, 'exchanging'::text, 'done'::text]))),
+    CONSTRAINT tenant_connection_attempts_return_url_check CHECK (((char_length(return_url) >= 1) AND (char_length(return_url) <= 2048))),
+    CONSTRAINT tenant_connection_attempts_state_sha256_check CHECK ((state_sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: TABLE tenant_connection_attempts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.tenant_connection_attempts IS 'ADR-20261027090017 amendment 1: one sign-in, from the single-use link to the exchange. exchange_sealed holds the code and PKCE verifier for outboundd until it is used.';
+
+
+--
+-- Name: tenant_connection_revocations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_connection_revocations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    connection_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    oauth_client_id uuid NOT NULL,
+    provider text NOT NULL,
+    tokens_sealed bytea NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tenant_connection_revocations_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT tenant_connection_revocations_tokens_sealed_check CHECK (((octet_length(tokens_sealed) >= 1) AND (octet_length(tokens_sealed) <= 68608)))
+);
+
+
+--
+-- Name: TABLE tenant_connection_revocations; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.tenant_connection_revocations IS 'ADR-20261027090017: tokens no longer used, sealed for outboundd, until it has told the provider. Filled by trigger; rows end within a day.';
+
+
+--
+-- Name: tenant_connections; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_connections (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    platform_tenant_id uuid NOT NULL,
+    oauth_client_id uuid NOT NULL,
+    provider text NOT NULL,
+    scopes text[] NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    tokens_sealed bytea,
+    generation bigint DEFAULT 0 NOT NULL,
+    expires_at timestamp with time zone,
+    refreshable boolean DEFAULT false NOT NULL,
+    refresh_after timestamp with time zone DEFAULT now() NOT NULL,
+    lease_id uuid,
+    lease_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    connected_at timestamp with time zone,
+    CONSTRAINT tenant_connections_check CHECK (((state = ANY (ARRAY['active'::text, 'refreshing'::text])) = (tokens_sealed IS NOT NULL))),
+    CONSTRAINT tenant_connections_check1 CHECK (((state = 'refreshing'::text) = ((lease_id IS NOT NULL) AND (lease_until IS NOT NULL)))),
+    CONSTRAINT tenant_connections_check2 CHECK (((state <> ALL (ARRAY['active'::text, 'refreshing'::text])) OR (connected_at IS NOT NULL))),
+    CONSTRAINT tenant_connections_generation_check CHECK ((generation >= 0)),
+    CONSTRAINT tenant_connections_provider_check CHECK ((provider ~ '^[a-z][a-z0-9_]{1,31}$'::text)),
+    CONSTRAINT tenant_connections_reason_check CHECK ((char_length(reason) <= 64)),
+    CONSTRAINT tenant_connections_scopes_check CHECK (((cardinality(scopes) >= 1) AND (cardinality(scopes) <= 50))),
+    CONSTRAINT tenant_connections_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'active'::text, 'refreshing'::text, 'reconnect_required'::text, 'revoked'::text]))),
+    CONSTRAINT tenant_connections_tokens_sealed_check CHECK (((octet_length(tokens_sealed) >= 1) AND (octet_length(tokens_sealed) <= 68608)))
+);
+
+
+--
+-- Name: TABLE tenant_connections; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.tenant_connections IS 'ADR-20261027090017: one platform tenant''s OAuth grant at a provider. Tokens are sealed for outboundd and leave no other way.';
+
+
+--
 -- Name: tenant_hostnames; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -82272,6 +82473,36 @@ CREATE TABLE public.tenant_hostnames (
     platform_tenant_managed boolean DEFAULT false NOT NULL,
     CONSTRAINT tenant_hostnames_hostname_len_chk CHECK (((hostname OPERATOR(public.<>) ''::public.citext) AND (length((hostname)::text) <= 253)))
 );
+
+
+--
+-- Name: tenant_oauth_clients; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_oauth_clients (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    platform_tenant_id uuid,
+    provider text NOT NULL,
+    display_name text NOT NULL,
+    client_id text NOT NULL,
+    client_secret_sealed bytea,
+    return_origins text[] NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tenant_oauth_clients_client_id_check CHECK (((char_length(client_id) >= 1) AND (char_length(client_id) <= 512))),
+    CONSTRAINT tenant_oauth_clients_client_secret_sealed_check CHECK (((octet_length(client_secret_sealed) >= 1) AND (octet_length(client_secret_sealed) <= 19456))),
+    CONSTRAINT tenant_oauth_clients_display_name_check CHECK (((char_length(display_name) >= 1) AND (char_length(display_name) <= 100))),
+    CONSTRAINT tenant_oauth_clients_provider_check CHECK ((provider ~ '^[a-z][a-z0-9_]{1,31}$'::text)),
+    CONSTRAINT tenant_oauth_clients_return_origins_check CHECK (((cardinality(return_origins) >= 1) AND (cardinality(return_origins) <= 10)))
+);
+
+
+--
+-- Name: TABLE tenant_oauth_clients; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.tenant_oauth_clients IS 'ADR-20261027090017: a seller''s OAuth client for a provider, for all its tenants or for one. The secret is sealed for outboundd.';
 
 
 --
@@ -82351,7 +82582,7 @@ CREATE TABLE public.tool_oauth_authorizations (
     CONSTRAINT tool_oauth_authorizations_check CHECK (((phase = 'pending'::text) = (flow_ciphertext IS NOT NULL))),
     CONSTRAINT tool_oauth_authorizations_connection_id_check CHECK ((connection_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT tool_oauth_authorizations_expires_at_check CHECK (isfinite(expires_at)),
-    CONSTRAINT tool_oauth_authorizations_flow_ciphertext_check CHECK (((flow_ciphertext IS NULL) OR ((octet_length(flow_ciphertext) >= 1) AND (octet_length(flow_ciphertext) <= 16384)))),
+    CONSTRAINT tool_oauth_authorizations_flow_ciphertext_check CHECK (((flow_ciphertext IS NULL) OR ((octet_length(flow_ciphertext) >= 1) AND (octet_length(flow_ciphertext) <= 19456)))),
     CONSTRAINT tool_oauth_authorizations_phase_check CHECK ((phase = ANY (ARRAY['pending'::text, 'exchanging'::text, 'completed'::text, 'failed'::text]))),
     CONSTRAINT tool_oauth_authorizations_state_sha256_check CHECK ((state_sha256 ~ '^[0-9a-f]{64}$'::text))
 );
@@ -84648,6 +84879,14 @@ ALTER TABLE ONLY public.agent_run_contexts
 
 ALTER TABLE ONLY public.agent_run_events
     ADD CONSTRAINT agent_run_events_pkey PRIMARY KEY (run_id, seq);
+
+
+--
+-- Name: agent_run_issues agent_run_issues_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_issues
+    ADD CONSTRAINT agent_run_issues_pkey PRIMARY KEY (run_id);
 
 
 --
@@ -91424,14 +91663,6 @@ ALTER TABLE ONLY public.github_webhook_secrets
 
 ALTER TABLE public.github_webhook_secrets
     ADD CONSTRAINT github_webhook_secrets_secret_present_chk CHECK (((secret_value IS NOT NULL) OR (secret_sealed IS NOT NULL))) NOT VALID;
-
-
---
--- Name: github_webhook_secrets github_webhook_secrets_secret_sealed_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE public.github_webhook_secrets
-    ADD CONSTRAINT github_webhook_secrets_secret_sealed_chk CHECK (((secret_sealed IS NULL) OR ((octet_length(secret_sealed) >= 1) AND (octet_length(secret_sealed) <= 4096)))) NOT VALID;
 
 
 --
@@ -102123,14 +102354,6 @@ ALTER TABLE ONLY public.snapshots
 
 
 --
--- Name: snapshots snapshots_sealed_key_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE public.snapshots
-    ADD CONSTRAINT snapshots_sealed_key_check CHECK ((((sealed_key IS NULL) AND (sealed_capture_id IS NULL)) OR ((sealed_key IS NOT NULL) AND (sealed_capture_id IS NOT NULL) AND ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 4096)) AND (storage_key ~~ (('%/captures/'::text || (sealed_capture_id)::text) || '/v2/mem'::text))))) NOT VALID;
-
-
---
 -- Name: snapshots snapshots_stale_at_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -102651,11 +102874,59 @@ ALTER TABLE ONLY public.task_tool_release_intents
 
 
 --
+-- Name: tenant_connection_attempts tenant_connection_attempts_link_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_attempts
+    ADD CONSTRAINT tenant_connection_attempts_link_sha256_key UNIQUE (link_sha256);
+
+
+--
+-- Name: tenant_connection_attempts tenant_connection_attempts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_attempts
+    ADD CONSTRAINT tenant_connection_attempts_pkey PRIMARY KEY (connection_id);
+
+
+--
+-- Name: tenant_connection_attempts tenant_connection_attempts_state_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_attempts
+    ADD CONSTRAINT tenant_connection_attempts_state_sha256_key UNIQUE (state_sha256);
+
+
+--
+-- Name: tenant_connection_revocations tenant_connection_revocations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_revocations
+    ADD CONSTRAINT tenant_connection_revocations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: tenant_connections tenant_connections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connections
+    ADD CONSTRAINT tenant_connections_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: tenant_hostnames tenant_hostnames_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.tenant_hostnames
     ADD CONSTRAINT tenant_hostnames_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: tenant_oauth_clients tenant_oauth_clients_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_oauth_clients
+    ADD CONSTRAINT tenant_oauth_clients_pkey PRIMARY KEY (id);
 
 
 --
@@ -104130,6 +104401,34 @@ CREATE INDEX agent_run_capability_decisions_run_idx ON public.agent_run_capabili
 --
 
 CREATE INDEX agent_run_contexts_version_idx ON public.agent_run_contexts USING btree (version_id) WHERE (version_id IS NOT NULL);
+
+
+--
+-- Name: agent_run_issues_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_issues_account_idx ON public.agent_run_issues USING btree (account_id, created_at);
+
+
+--
+-- Name: agent_run_issues_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_issues_app_idx ON public.agent_run_issues USING btree (app_id);
+
+
+--
+-- Name: agent_run_issues_issue_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_issues_issue_idx ON public.agent_run_issues USING btree (issue_id, created_at DESC) WHERE (issue_id IS NOT NULL);
+
+
+--
+-- Name: agent_run_issues_retention_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_issues_retention_idx ON public.agent_run_issues USING btree (created_at) WHERE (issue_id IS NOT NULL);
 
 
 --
@@ -118547,6 +118846,48 @@ CREATE INDEX synthetic_check_runs_started_idx ON public.synthetic_check_runs USI
 
 
 --
+-- Name: tenant_connection_attempts_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_connection_attempts_expiry_idx ON public.tenant_connection_attempts USING btree (expires_at) WHERE (phase <> 'done'::text);
+
+
+--
+-- Name: tenant_connection_revocations_next_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_connection_revocations_next_idx ON public.tenant_connection_revocations USING btree (next_at);
+
+
+--
+-- Name: tenant_connections_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_connections_account_idx ON public.tenant_connections USING btree (account_id, id);
+
+
+--
+-- Name: tenant_connections_client_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_connections_client_idx ON public.tenant_connections USING btree (oauth_client_id);
+
+
+--
+-- Name: tenant_connections_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_connections_expiry_idx ON public.tenant_connections USING btree (expires_at) WHERE (state = 'active'::text);
+
+
+--
+-- Name: tenant_connections_live_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX tenant_connections_live_idx ON public.tenant_connections USING btree (platform_tenant_id, provider) WHERE (state = ANY (ARRAY['active'::text, 'refreshing'::text]));
+
+
+--
 -- Name: tenant_hostnames_hostname_uniq; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -118586,6 +118927,20 @@ CREATE INDEX tenant_hostnames_surface_idx ON public.tenant_hostnames USING btree
 --
 
 CREATE INDEX tenant_hostnames_verified_idx ON public.tenant_hostnames USING btree (surface_id) WHERE (verified_at IS NOT NULL);
+
+
+--
+-- Name: tenant_oauth_clients_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX tenant_oauth_clients_account_idx ON public.tenant_oauth_clients USING btree (account_id, provider) WHERE (platform_tenant_id IS NULL);
+
+
+--
+-- Name: tenant_oauth_clients_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX tenant_oauth_clients_tenant_idx ON public.tenant_oauth_clients USING btree (account_id, provider, platform_tenant_id) WHERE (platform_tenant_id IS NOT NULL);
 
 
 --
@@ -119783,6 +120138,20 @@ CREATE TRIGGER accounts_subscription_mail_revision_guard BEFORE UPDATE OF plan, 
 --
 
 CREATE TRIGGER accounts_traffic_security_epoch AFTER INSERT OR DELETE OR UPDATE OF status, abuse_hold_at ON public.accounts FOR EACH ROW EXECUTE FUNCTION public.account_traffic_security_epoch_trigger();
+
+
+--
+-- Name: agent_run_issues agent_run_issues_erase; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER agent_run_issues_erase AFTER UPDATE OF issue_id ON public.agent_run_issues FOR EACH ROW WHEN (((old.issue_id IS NOT NULL) AND (new.issue_id IS NULL))) EXECUTE FUNCTION public.erase_agent_run_issue();
+
+
+--
+-- Name: agent_run_outputs agent_run_outputs_blank_erased; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER agent_run_outputs_blank_erased BEFORE INSERT ON public.agent_run_outputs FOR EACH ROW EXECUTE FUNCTION public.blank_erased_agent_run_outputs();
 
 
 --
@@ -128371,6 +128740,27 @@ CREATE TRIGGER stored_workflows_environment_key BEFORE INSERT OR UPDATE OF envir
 
 
 --
+-- Name: tenant_connections tenant_connections_event; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tenant_connections_event AFTER UPDATE OF state ON public.tenant_connections FOR EACH ROW WHEN ((((old.state = 'pending'::text) AND (new.state = 'active'::text)) OR ((old.state <> new.state) AND (new.state = 'reconnect_required'::text) AND (new.reason <> 'sign_in_expired'::text)))) EXECUTE FUNCTION public.publish_tenant_connection_event();
+
+
+--
+-- Name: tenant_connections tenant_connections_revoke_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tenant_connections_revoke_delete AFTER DELETE ON public.tenant_connections FOR EACH ROW WHEN ((old.tokens_sealed IS NOT NULL)) EXECUTE FUNCTION public.queue_tenant_connection_revocation();
+
+
+--
+-- Name: tenant_connections tenant_connections_revoke_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tenant_connections_revoke_update AFTER UPDATE ON public.tenant_connections FOR EACH ROW WHEN (((old.tokens_sealed IS NOT NULL) AND (new.tokens_sealed IS NULL) AND (new.reason <> 'replaced'::text))) EXECUTE FUNCTION public.queue_tenant_connection_revocation();
+
+
+--
 -- Name: tenant_hostnames tenant_hostnames_emit_change; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -129867,6 +130257,30 @@ ALTER TABLE ONLY public.agent_run_contexts
 
 ALTER TABLE ONLY public.agent_run_events
     ADD CONSTRAINT agent_run_events_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_run_timelines(run_id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_issues agent_run_issues_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_issues
+    ADD CONSTRAINT agent_run_issues_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_run_issues agent_run_issues_issue_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_issues
+    ADD CONSTRAINT agent_run_issues_issue_id_fkey FOREIGN KEY (issue_id) REFERENCES public.app_issues(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_run_issues agent_run_issues_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_issues
+    ADD CONSTRAINT agent_run_issues_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --
@@ -150966,11 +151380,67 @@ ALTER TABLE ONLY public.task_tool_release_intents
 
 
 --
+-- Name: tenant_connection_attempts tenant_connection_attempts_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_attempts
+    ADD CONSTRAINT tenant_connection_attempts_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_connection_attempts tenant_connection_attempts_connection_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connection_attempts
+    ADD CONSTRAINT tenant_connection_attempts_connection_id_fkey FOREIGN KEY (connection_id) REFERENCES public.tenant_connections(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_connections tenant_connections_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connections
+    ADD CONSTRAINT tenant_connections_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_connections tenant_connections_oauth_client_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connections
+    ADD CONSTRAINT tenant_connections_oauth_client_id_fkey FOREIGN KEY (oauth_client_id) REFERENCES public.tenant_oauth_clients(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_connections tenant_connections_platform_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_connections
+    ADD CONSTRAINT tenant_connections_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: tenant_hostnames tenant_hostnames_surface_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.tenant_hostnames
     ADD CONSTRAINT tenant_hostnames_surface_id_fkey FOREIGN KEY (surface_id) REFERENCES public.tenant_surfaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_oauth_clients tenant_oauth_clients_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_oauth_clients
+    ADD CONSTRAINT tenant_oauth_clients_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_oauth_clients tenant_oauth_clients_platform_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_oauth_clients
+    ADD CONSTRAINT tenant_oauth_clients_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
 
 
 --

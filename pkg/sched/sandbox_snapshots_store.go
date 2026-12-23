@@ -81,7 +81,7 @@ func (r *AgentRunner) beginSandboxCapture(ctx context.Context, shape sandboxSnap
 	began, err := r.cfg.SandboxSnapshotStore.BeginSandboxWarmSnapshot(ctx, agentstore.SandboxWarmSnapshot{
 		CaptureID: captureID, SlotID: slot, NodeID: shape.node, AccountID: shape.account, BaseKey: shape.base, DriveID: shape.drive,
 		DriveKey: driveKey, VCPU: shape.vcpu, RAMMB: shape.memMiB, CPUMillicores: shape.cpuMilli, Network: shape.network,
-		Browser: shape.browser, CPUPlatform: platform, StorageKey: key, VMStateStorageKey: state.SnapshotVMStateKey(state.Snapshot{StorageKey: key}),
+		Browser: shape.browser, Docker: shape.docker, CPUPlatform: platform, StorageKey: key, VMStateStorageKey: state.SnapshotVMStateKey(state.Snapshot{StorageKey: key}),
 	})
 	if err != nil {
 		return "", false, fmt.Errorf("sched: claim sandbox snapshot slot: %w", err)
@@ -135,7 +135,7 @@ func (r *AgentRunner) touchSandboxSnapshot(ctx context.Context, captureID string
 
 func recordedSandboxShape(rec agentstore.SandboxWarmSnapshot) sandboxSnapshotShape {
 	return sandboxSnapshotShape{node: rec.NodeID, base: rec.BaseKey, drive: rec.DriveID, account: rec.AccountID,
-		vcpu: rec.VCPU, memMiB: rec.RAMMB, cpuMilli: rec.CPUMillicores, network: rec.Network, browser: rec.Browser}
+		vcpu: rec.VCPU, memMiB: rec.RAMMB, cpuMilli: rec.CPUMillicores, network: rec.Network, browser: rec.Browser, docker: rec.Docker}
 }
 
 // SettleSandboxSnapshots retires the recorded snapshots no session should

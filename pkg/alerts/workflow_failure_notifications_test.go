@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -34,7 +34,7 @@ func TestStoredWorkflowFailureNotificationLifecycle(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
-	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: store, Identity: func() *age.X25519Identity { return ident }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
+	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: store, Identity: func() *agekey.Identity { return ident }, Dispatcher: dispatch, Now: func() time.Time { return now }, Log: discardLog()})
 	tick := func(want int) {
 		t.Helper()
 		stats, err := evaluator.RunOnce(t.Context())

@@ -41,7 +41,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 // ErrRecipientInsecurePerms is returned by LoadRecipient when host.age.pub's
@@ -103,7 +103,7 @@ var ErrHostKeyNotFound = errors.New("secretbox: host key not found")
 // ErrHostKeyInsecurePerms is returned for any deviation; the vmmd startup
 // path fails-fast on this so a stolen/loosened host.age cannot reach the
 // unseal path.
-func LoadHostKey(path string) (*age.X25519Identity, error) {
+func LoadHostKey(path string) (*agekey.Identity, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -129,7 +129,7 @@ func LoadHostKey(path string) (*age.X25519Identity, error) {
 	if len(data) == 0 {
 		return nil, fmt.Errorf("secretbox: host key %q is empty", path)
 	}
-	id, err := age.ParseX25519Identity(string(data))
+	id, err := agekey.ParseIdentity(string(data))
 	if err != nil {
 		return nil, fmt.Errorf("secretbox: parse host key %q: %w", path, err)
 	}
@@ -155,8 +155,8 @@ func LoadHostKey(path string) (*age.X25519Identity, error) {
 // On a fresh box this is the bootstrap moment: vmmd is the only root
 // component, so it owns key generation. apid never generates — it
 // consumes the recipient + identity via LoadCredential.
-func GenerateAndSaveHostKey(path string) (*age.X25519Identity, error) {
-	id, err := age.GenerateX25519Identity()
+func GenerateAndSaveHostKey(path string) (*agekey.Identity, error) {
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		return nil, fmt.Errorf("secretbox: generate host key: %w", err)
 	}
@@ -170,7 +170,7 @@ func GenerateAndSaveHostKey(path string) (*age.X25519Identity, error) {
 // apid stores this in memory and uses it for Seal; vmmd uses the identity
 // for Open. The pair (RecipientString, identity) is the only state
 // secretbox cares about.
-func RecipientString(id *age.X25519Identity) string {
+func RecipientString(id *agekey.Identity) string {
 	return id.Recipient().String()
 }
 
@@ -186,7 +186,7 @@ const DefaultFleetAgeRecipientPath = "/etc/faas/secrets/fleet.age.pub"
 // Called by vmmd after LoadOrGenerate. apid reads the file at startup;
 // both daemons are owned by root so the file is root-readable (and the
 // public key is intentionally non-secret anyway).
-func WriteRecipientFile(path string, id *age.X25519Identity) error {
+func WriteRecipientFile(path string, id *agekey.Identity) error {
 	want := []byte(RecipientString(id))
 	if existing, err := os.ReadFile(path); err == nil && bytes.Equal(existing, want) {
 		return nil
@@ -213,7 +213,7 @@ func WriteRecipientFile(path string, id *age.X25519Identity) error {
 // owner-write (0o200), group-read (0o040), and other-read (0o004). That
 // accepts the production modes 0o400, 0o440, 0o404, 0o444. Any other bit
 // (group/other write, any exec, setuid, setgid, sticky) is rejected.
-func LoadRecipient(path string) (*age.X25519Recipient, error) {
+func LoadRecipient(path string) (*agekey.Recipient, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, fmt.Errorf("secretbox: stat recipient %q: %w", path, err)
@@ -230,7 +230,7 @@ func LoadRecipient(path string) (*age.X25519Recipient, error) {
 	if len(data) == 0 {
 		return nil, fmt.Errorf("secretbox: recipient file %q is empty", path)
 	}
-	r, err := age.ParseX25519Recipient(strings.TrimSpace(string(data)))
+	r, err := agekey.ParseRecipient(strings.TrimSpace(string(data)))
 	if err != nil {
 		return nil, fmt.Errorf("secretbox: parse recipient %q: %w", path, err)
 	}
@@ -262,7 +262,7 @@ func LoadRecipient(path string) (*age.X25519Recipient, error) {
 // Each file is parsed via LoadHostKey so the same 0o400/0o440 perm
 // tripwire applies — a loose .previous file is the same leak as a
 // loose current file.
-func LoadHostKeys(dir string) ([]*age.X25519Identity, error) {
+func LoadHostKeys(dir string) ([]*agekey.Identity, error) {
 	currentPath := filepath.Join(dir, "host.age")
 	previousPath := filepath.Join(dir, "host.age.previous")
 
@@ -277,7 +277,7 @@ func LoadHostKeys(dir string) ([]*age.X25519Identity, error) {
 			// been promoted-by-rename (operator flipped .previous →
 			// host.age but the rename hasn't happened yet) still loads.
 			if prev, prevErr := LoadHostKey(previousPath); prevErr == nil {
-				return []*age.X25519Identity{prev}, nil
+				return []*agekey.Identity{prev}, nil
 			} else if !errors.Is(prevErr, ErrHostKeyNotFound) {
 				return nil, fmt.Errorf("secretbox: load host.age.previous %q: %w", previousPath, prevErr)
 			}
@@ -289,11 +289,11 @@ func LoadHostKeys(dir string) ([]*age.X25519Identity, error) {
 	if err != nil {
 		if errors.Is(err, ErrHostKeyNotFound) {
 			// Normal pre-rotation state: only current exists.
-			return []*age.X25519Identity{current}, nil
+			return []*agekey.Identity{current}, nil
 		}
 		return nil, fmt.Errorf("secretbox: load host.age.previous %q: %w", previousPath, err)
 	}
-	return []*age.X25519Identity{current, previous}, nil
+	return []*agekey.Identity{current, previous}, nil
 }
 
 // LoadFleetAndHostKeys loads the fleet identity first, followed by the
@@ -305,12 +305,12 @@ func LoadHostKeys(dir string) ([]*age.X25519Identity, error) {
 // canonical on-disk names and the credential names emitted by
 // pkg/daemonunitspec are accepted. fleet.age is mandatory: callers that need
 // the legacy single-host posture must continue to call LoadHostKeys.
-func LoadFleetAndHostKeys(dir string) ([]*age.X25519Identity, error) {
+func LoadFleetAndHostKeys(dir string) ([]*agekey.Identity, error) {
 	fleet, err := loadFirstIdentity(dir, []string{"fleet.age", "faas_fleet_age_identity"})
 	if err != nil {
 		return nil, fmt.Errorf("secretbox: load fleet identity: %w", err)
 	}
-	identities := []*age.X25519Identity{fleet}
+	identities := []*agekey.Identity{fleet}
 	seen := map[string]struct{}{fleet.Recipient().String(): {}}
 
 	for _, names := range [][]string{
@@ -335,7 +335,7 @@ func LoadFleetAndHostKeys(dir string) ([]*age.X25519Identity, error) {
 	return identities, nil
 }
 
-func loadFirstIdentity(dir string, names []string) (*age.X25519Identity, error) {
+func loadFirstIdentity(dir string, names []string) (*agekey.Identity, error) {
 	for _, name := range names {
 		id, err := LoadHostKey(filepath.Join(dir, name))
 		if err == nil {
@@ -365,7 +365,7 @@ func loadFirstIdentity(dir string, names []string) (*age.X25519Identity, error) 
 // or a future installer path) is responsible for ensuring the secrets
 // dir exists with mode 0700 root:root. Silently MkdirAll'ing would
 // mask the canonical "role hasn't run yet" failure mode.
-func WriteHostKeyAtPath(path string, id *age.X25519Identity) error {
+func WriteHostKeyAtPath(path string, id *agekey.Identity) error {
 	if id == nil {
 		return errors.New("secretbox: nil identity")
 	}

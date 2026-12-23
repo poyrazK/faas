@@ -165,6 +165,14 @@ CREATE TABLE agent_run_callbacks (
  delivered_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE agent_run_issues (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ app_id uuid,
+ issue_id uuid,
+ deployment_id uuid,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE agent_github_subscriptions (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
@@ -1707,7 +1715,8 @@ CREATE TABLE sandbox_warm_snapshots (
  fc_version text NOT NULL DEFAULT '',
  mem_bytes bigint NOT NULL DEFAULT 0,
  changed_at timestamptz NOT NULL DEFAULT now(),
- last_used_at timestamptz NOT NULL DEFAULT now()
+ last_used_at timestamptz NOT NULL DEFAULT now(),
+ docker boolean NOT NULL DEFAULT false
 );
 CREATE UNIQUE INDEX sandbox_warm_snapshots_live_slot ON sandbox_warm_snapshots (slot_id) WHERE state IN ('capturing', 'ready');
 

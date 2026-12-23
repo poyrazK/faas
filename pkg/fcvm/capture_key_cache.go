@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 const (
@@ -20,7 +20,7 @@ const (
 type captureKeyRef struct{ appID, captureID string }
 
 type captureKeyEntry struct {
-	identity *age.X25519Identity
+	identity *agekey.Identity
 	expires  time.Time
 }
 
@@ -33,7 +33,7 @@ type captureKeyCache struct {
 	entries map[captureKeyRef]captureKeyEntry
 }
 
-func (c *captureKeyCache) get(ref captureKeyRef, now time.Time) (*age.X25519Identity, bool) {
+func (c *captureKeyCache) get(ref captureKeyRef, now time.Time) (*agekey.Identity, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.entries[ref]
@@ -44,7 +44,7 @@ func (c *captureKeyCache) get(ref captureKeyRef, now time.Time) (*age.X25519Iden
 	return e.identity, true
 }
 
-func (c *captureKeyCache) put(ref captureKeyRef, identity *age.X25519Identity, now time.Time) {
+func (c *captureKeyCache) put(ref captureKeyRef, identity *agekey.Identity, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.entries == nil {
@@ -71,7 +71,7 @@ func (c *captureKeyCache) put(ref captureKeyRef, identity *age.X25519Identity, n
 
 // openRemoteCaptureKey opens a sealed capture's key through secretd, from
 // the node's cache for a sealed park or warm snapshot.
-func (m *Manager) openRemoteCaptureKey(ctx context.Context, remote CaptureKeyOpener, appID string, snap *Snapshot) (*age.X25519Identity, error) {
+func (m *Manager) openRemoteCaptureKey(ctx context.Context, remote CaptureKeyOpener, appID string, snap *Snapshot) (*agekey.Identity, error) {
 	if !snap.SealedCache {
 		return remote.OpenCaptureKey(ctx, appID, snap.CaptureID)
 	}
