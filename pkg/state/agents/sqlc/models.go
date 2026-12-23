@@ -75,6 +75,13 @@ type AgentCallbackRevocation struct {
 	RevokedAt  pgtype.Timestamptz
 }
 
+type AgentContext struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	DeletedAt pgtype.Timestamptz
+}
+
 type AgentDelivery struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -505,6 +512,16 @@ type AgentRunCapabilitySummary struct {
 	LastCallAt   pgtype.Timestamptz
 	TaintedAt    pgtype.Timestamptz
 	TaintSource  pgtype.Text
+}
+
+type AgentRunContext struct {
+	RunID            pgtype.UUID
+	AccountID        pgtype.UUID
+	ContextID        pgtype.UUID
+	RequestedVersion pgtype.Int4
+	VersionID        pgtype.UUID
+	PinnedAt         pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
 }
 
 type AgentRunEvent struct {
@@ -1612,6 +1629,29 @@ type SandboxVolumeBackup struct {
 	UploadedBytes int64
 	CreatedAt     pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+}
+
+type SandboxWarmSnapshot struct {
+	CaptureID         string
+	SlotID            string
+	State             string
+	NodeID            pgtype.UUID
+	AccountID         pgtype.UUID
+	BaseKey           string
+	DriveID           string
+	DriveKey          string
+	Vcpu              int32
+	RamMb             int32
+	CpuMillicores     int32
+	Network           string
+	Browser           bool
+	CpuPlatform       string
+	StorageKey        string
+	VmstateStorageKey string
+	FcVersion         string
+	MemBytes          int64
+	ChangedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
 }
 
 type SandboxWorkflowStage struct {

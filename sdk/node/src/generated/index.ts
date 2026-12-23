@@ -806,6 +806,9 @@ export type { CreateOutboundCredentialKeyRequest } from './models/CreateOutbound
 export type { CreateOutboundIntegrationRequest } from './models/CreateOutboundIntegrationRequest.js';
 export type { CreatePlatformTenantAccessTokenRequest } from './models/CreatePlatformTenantAccessTokenRequest.js';
 export type { CreatePlatformTenantAccessTokenResponse } from './models/CreatePlatformTenantAccessTokenResponse.js';
+export type { CreatePlatformTenantFeatureRequest } from './models/CreatePlatformTenantFeatureRequest.js';
+export type { CreatePlatformTenantFeatureRouteRequest } from './models/CreatePlatformTenantFeatureRouteRequest.js';
+export type { CreatePlatformTenantFeatureRouteResponse } from './models/CreatePlatformTenantFeatureRouteResponse.js';
 export type { CreatePlatformTenantRateCardRequest } from './models/CreatePlatformTenantRateCardRequest.js';
 export type { CreatePlatformTenantRequest } from './models/CreatePlatformTenantRequest.js';
 export type { CreatePlatformTenantSelfConsumerRequest } from './models/CreatePlatformTenantSelfConsumerRequest.js';
@@ -1718,6 +1721,7 @@ export type { GitHubReleaseCheckEvidence } from './models/GitHubReleaseCheckEvid
 export type { GitHubWebhookActivity } from './models/GitHubWebhookActivity.js';
 export type { GithubWebhookDeliveryRecord } from './models/GithubWebhookDeliveryRecord.js';
 export type { GraceWindowResponse } from './models/GraceWindowResponse.js';
+export type { GrantPlatformTenantFeatureRequest } from './models/GrantPlatformTenantFeatureRequest.js';
 export type { GregaleRelease } from './models/GregaleRelease.js';
 export type { GregaleRevision } from './models/GregaleRevision.js';
 export type { GuardedDebugRegressionActionRequest } from './models/GuardedDebugRegressionActionRequest.js';
@@ -3283,6 +3287,13 @@ export type { PlatformTenantCreditListResponse } from './models/PlatformTenantCr
 export type { PlatformTenantCreditResponse } from './models/PlatformTenantCreditResponse.js';
 export type { PlatformTenantCustomerLifecycleWebhookPayload } from './models/PlatformTenantCustomerLifecycleWebhookPayload.js';
 export type { PlatformTenantDetailResponse } from './models/PlatformTenantDetailResponse.js';
+export type { PlatformTenantFeatureAccess } from './models/PlatformTenantFeatureAccess.js';
+export type { PlatformTenantFeatureGrantResponse } from './models/PlatformTenantFeatureGrantResponse.js';
+export type { PlatformTenantFeatureListResponse } from './models/PlatformTenantFeatureListResponse.js';
+export type { PlatformTenantFeatureResponse } from './models/PlatformTenantFeatureResponse.js';
+export type { PlatformTenantFeatureRouteListResponse } from './models/PlatformTenantFeatureRouteListResponse.js';
+export type { PlatformTenantFeatureRouteResponse } from './models/PlatformTenantFeatureRouteResponse.js';
+export type { PlatformTenantFeaturesResponse } from './models/PlatformTenantFeaturesResponse.js';
 export type { PlatformTenantHostnamePolicyResponse } from './models/PlatformTenantHostnamePolicyResponse.js';
 export type { PlatformTenantHostnameVerifiedWebhookPayload } from './models/PlatformTenantHostnameVerifiedWebhookPayload.js';
 export type { PlatformTenantInvocationResponse } from './models/PlatformTenantInvocationResponse.js';
@@ -4210,6 +4221,7 @@ export type { ReleaseTrafficSnapshot } from './models/ReleaseTrafficSnapshot.js'
 export type { RemoveConsumerTeamMemberResponse } from './models/RemoveConsumerTeamMemberResponse.js';
 export type { RemoveEnvironmentGitOpsOverrideRequest } from './models/RemoveEnvironmentGitOpsOverrideRequest.js';
 export type { RenameAppRequest } from './models/RenameAppRequest.js';
+export type { RenamePlatformTenantFeatureRequest } from './models/RenamePlatformTenantFeatureRequest.js';
 export type { ReopenSupportTicketRequest } from './models/ReopenSupportTicketRequest.js';
 export type { RepairSubmissionApply } from './models/RepairSubmissionApply.js';
 export type { RepairSubmissionFile } from './models/RepairSubmissionFile.js';
@@ -4522,6 +4534,7 @@ export type { SandboxJobRevisionSummary } from './models/SandboxJobRevisionSumma
 export type { SandboxScenarioExpectedRevision } from './models/SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './models/SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './models/SandboxSourceDeploymentID.js';
+export type { SandboxSyncConflict } from './models/SandboxSyncConflict.js';
 export type { SandboxUsageSummaryResponse } from './models/SandboxUsageSummaryResponse.js';
 export type { SavedFunnelReleaseComparisonPreview } from './models/SavedFunnelReleaseComparisonPreview.js';
 export type { SavedInsight } from './models/SavedInsight.js';
