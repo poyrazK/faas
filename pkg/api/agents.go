@@ -83,6 +83,11 @@ const (
 	// CodeAgentEndpointNotFound: a webhook trigger of a gregale.yaml names
 	// an inbound endpoint the app does not have.
 	CodeAgentEndpointNotFound = "agent_endpoint_not_found"
+	// CodeIssueExplanationIntegration: an explanation needs one usable model
+	// integration, and the account has none or did not say which.
+	CodeIssueExplanationIntegration = "issue_explanation_integration_required"
+	// CodeIssueExplanationNotFound: the issue has no such explanation.
+	CodeIssueExplanationNotFound = "issue_explanation_not_found"
 )
 
 // Agent delivery destinations (ADR-20261027090010 §8).
@@ -266,15 +271,14 @@ var AgentCapabilityTools = []string{AgentCapabilityWebFetch, AgentCapabilityBrow
 // §3, amendment 1). Sensitive names tools to treat as sensitive besides the
 // catalog's, and TaintMode is what happens to a sensitive call that acts
 // once the run is tainted: approve (the default) or deny (amendment 5). Data
-// is refused until its rollout step ships, so a seller never believes a rule
-// is enforced that is not.
+// names the MCP servers a run may call (ADR-20261027090017 amendment 1).
 type AgentCapabilityPolicy struct {
 	Tools     []AgentCapabilityTool   `json:"tools,omitempty"`
 	Budgets   *AgentCapabilityBudgets `json:"budgets,omitempty"`
 	Sensitive []string                `json:"sensitive,omitempty"`
 	TaintMode string                  `json:"taint_mode,omitempty"`
 	Web       json.RawMessage         `json:"web,omitempty"`
-	Data      json.RawMessage         `json:"data,omitempty"`
+	Data      *AgentCapabilityData    `json:"data,omitempty"`
 }
 
 // AgentCapabilityTool sets one tool's mode.
@@ -299,6 +303,9 @@ func (p *AgentCapabilityPolicy) Mode(tool string) string {
 		if t.Name == tool {
 			return t.Mode
 		}
+	}
+	if _, t, ok := p.ConnectionTool(tool); ok {
+		return t.EffectiveMode()
 	}
 	return AgentCapabilityDeny
 }
@@ -636,7 +643,7 @@ type AgentRunList struct {
 // limit names the pkg/api/limits.go entry.
 func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 	status := http.StatusForbidden
-	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" {
+	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" || limit == "IssueExplanationsPerDay" {
 		status = http.StatusTooManyRequests
 	}
 	return NewProblem(status, CodeAgentLimit, "Agent limit reached",

@@ -541,6 +541,14 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent input respond", "agents inputs respond"},
 	{"agent mcp generate", "agents mcp-generate"},
 	{"agent validate", "agents validate"},
+	// What a seller's customers connected (ADR-20261027090017).
+	{"agent oauth client list", "agents oauth-clients list"},
+	{"agent oauth client create", "agents oauth-clients create"},
+	{"agent oauth client delete", "agents oauth-clients delete"},
+	{"agent connection list", "agents connections list"},
+	{"agent connection get", "agents connections get"},
+	{"agent connection start", "agents connections start"},
+	{"agent connection revoke", "agents connections revoke"},
 
 	// Account.
 	{"account mfa", "mfa"},
@@ -647,6 +655,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"debug issue token create", "issues create-token"},
 	{"debug issue token revoke", "issues revoke-token"},
 	{"debug issue token list", "issues tokens"},
+	{"debug issue explanation list", "issues explanations"},
 	{"edge rule waf review", "edge-rules waf-review"},
 	{"environment release-sets stage cancel", "projects environments release-sets cancel-stage"},
 	{"environment release-sets deactivation prepare", "projects environments release-sets prepare-deactivation"},

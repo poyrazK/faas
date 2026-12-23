@@ -241,6 +241,24 @@ func (q *Queries) ActiveAgentLocks(ctx context.Context, db DBTX, arg ActiveAgent
 	return items, nil
 }
 
+const activeIssueRun = `-- name: ActiveIssueRun :one
+SELECT r.id::text AS id FROM agent_run_issues l JOIN agent_runs r ON r.id=l.run_id
+ WHERE l.account_id=$1::text::uuid AND l.issue_id=$2::text::uuid AND r.finished_at IS NULL
+ ORDER BY l.created_at DESC LIMIT 1
+`
+
+type ActiveIssueRunParams struct {
+	AccountID string
+	IssueID   string
+}
+
+func (q *Queries) ActiveIssueRun(ctx context.Context, db DBTX, arg ActiveIssueRunParams) (string, error) {
+	row := db.QueryRow(ctx, activeIssueRun, arg.AccountID, arg.IssueID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const activeSandboxDesktopRun = `-- name: ActiveSandboxDesktopRun :one
 SELECT id::text AS id FROM sandbox_desktop_runs
  WHERE session_id = $1::text::uuid
@@ -603,6 +621,36 @@ func (q *Queries) AgentCallbacksRevokedAt(ctx context.Context, db DBTX, arg Agen
 	var revoked_at pgtype.Timestamptz
 	err := row.Scan(&revoked_at)
 	return revoked_at, err
+}
+
+const agentConnectionIntegration = `-- name: AgentConnectionIntegration :one
+SELECT i.allowed_methods, i.allowed_path_prefixes
+ FROM outbound_integrations i
+ JOIN accounts a ON a.id=i.account_id AND a.status NOT IN ('suspended','deleted_pending')
+ JOIN outbound_integration_credentials c ON c.integration_id=i.id AND c.account_id=i.account_id
+ WHERE i.id=$1::text::uuid AND i.account_id=$2::text::uuid
+ AND i.enabled AND i.owner_kind='customer' AND i.ai_provider IS NULL
+ AND i.provider_auth_mode='managed' AND i.credential_source='customer_sealed'
+`
+
+type AgentConnectionIntegrationParams struct {
+	ID        string
+	AccountID string
+}
+
+type AgentConnectionIntegrationRow struct {
+	AllowedMethods      []string
+	AllowedPathPrefixes []string
+}
+
+// An integration that can serve a version's connection to the seller's own
+// MCP server (ADR-20261027090017 amendment 1): enabled, the account's own,
+// not an AI one, and with a sealed credential.
+func (q *Queries) AgentConnectionIntegration(ctx context.Context, db DBTX, arg AgentConnectionIntegrationParams) (AgentConnectionIntegrationRow, error) {
+	row := db.QueryRow(ctx, agentConnectionIntegration, arg.ID, arg.AccountID)
+	var i AgentConnectionIntegrationRow
+	err := row.Scan(&i.AllowedMethods, &i.AllowedPathPrefixes)
+	return i, err
 }
 
 const agentEventHistory = `-- name: AgentEventHistory :many
@@ -3335,6 +3383,18 @@ func (q *Queries) CountHumanInputs(ctx context.Context, db DBTX, arg CountHumanI
 	return i, err
 }
 
+const countIssueRunsToday = `-- name: CountIssueRunsToday :one
+SELECT count(*)::integer FROM agent_run_issues
+ WHERE account_id=$1::text::uuid AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+`
+
+func (q *Queries) CountIssueRunsToday(ctx context.Context, db DBTX, accountID string) (int32, error) {
+	row := db.QueryRow(ctx, countIssueRunsToday, accountID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countLiveAgentGitHubSubscriptions = `-- name: CountLiveAgentGitHubSubscriptions :one
 SELECT count(*)::integer FROM agent_github_subscriptions
  WHERE endpoint_id = $1::text::uuid AND expires_at > $2::timestamptz
@@ -4293,6 +4353,29 @@ func (q *Queries) DeploymentAgentVersion(ctx context.Context, db DBTX, arg Deplo
 	var version int32
 	err := row.Scan(&version)
 	return version, err
+}
+
+const dropAgentRunIssueSource = `-- name: DropAgentRunIssueSource :one
+UPDATE agent_runs r SET checkout_repository=NULL, checkout_commit=NULL, checkout_installation_id=NULL, updated_at=now(),
+  inputs=jsonb_set(r.inputs - 'source_commit', '{omitted}', coalesce(r.inputs->'omitted', '[]'::jsonb) || '["source"]'::jsonb)
+ WHERE r.id=$1::text::uuid AND r.lease_token=$2::text AND r.state='starting'
+   AND EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.issue_id IS NOT NULL)
+RETURNING r.inputs
+`
+
+type DropAgentRunIssueSourceParams struct {
+	RunID      string
+	LeaseToken string
+}
+
+// ADR-20261223090000: the failing commit cannot be fetched, so the run
+// explains its issue from the evidence alone. Only before the VM boots, and
+// not for a run whose issue was erased.
+func (q *Queries) DropAgentRunIssueSource(ctx context.Context, db DBTX, arg DropAgentRunIssueSourceParams) ([]byte, error) {
+	row := db.QueryRow(ctx, dropAgentRunIssueSource, arg.RunID, arg.LeaseToken)
+	var inputs []byte
+	err := row.Scan(&inputs)
+	return inputs, err
 }
 
 const dueAgentLockAccounts = `-- name: DueAgentLockAccounts :many
@@ -6279,7 +6362,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.queued_at, v.pause_during_model_calls,
-  v.capability_policy
+  v.capability_policy, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested
  FROM agent_runs r JOIN accounts a ON a.id=r.account_id JOIN agents ag ON ag.id=r.agent_id
   JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
  WHERE r.id=$1::text::uuid
@@ -6311,6 +6394,7 @@ type GetAgentRunClaimRow struct {
 	QueuedAt               pgtype.Timestamptz
 	PauseDuringModelCalls  bool
 	CapabilityPolicy       []byte
+	CancelRequested        bool
 }
 
 func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (GetAgentRunClaimRow, error) {
@@ -6342,6 +6426,7 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 		&i.QueuedAt,
 		&i.PauseDuringModelCalls,
 		&i.CapabilityPolicy,
+		&i.CancelRequested,
 	)
 	return i, err
 }
@@ -8729,6 +8814,31 @@ func (q *Queries) InsertAgentRunFinishedDeliveries(ctx context.Context, db DBTX,
 	return result.RowsAffected(), nil
 }
 
+const insertAgentRunIssue = `-- name: InsertAgentRunIssue :exec
+INSERT INTO agent_run_issues (run_id, account_id, app_id, issue_id, deployment_id)
+VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid,
+  $4::text::uuid, $5::text::uuid)
+`
+
+type InsertAgentRunIssueParams struct {
+	RunID        string
+	AccountID    string
+	AppID        string
+	IssueID      string
+	DeploymentID pgtype.Text
+}
+
+func (q *Queries) InsertAgentRunIssue(ctx context.Context, db DBTX, arg InsertAgentRunIssueParams) error {
+	_, err := db.Exec(ctx, insertAgentRunIssue,
+		arg.RunID,
+		arg.AccountID,
+		arg.AppID,
+		arg.IssueID,
+		arg.DeploymentID,
+	)
+	return err
+}
+
 const insertAgentRunOutputs = `-- name: InsertAgentRunOutputs :exec
 INSERT INTO agent_run_outputs (run_id, account_id, result, files, log_tail, log_truncated)
  VALUES ($1::text::uuid, $2::text::uuid, $3::jsonb, $4::jsonb,
@@ -10936,6 +11046,44 @@ func (q *Queries) ListConsumedSandboxSessionCaptures(ctx context.Context, db DBT
 	return items, nil
 }
 
+const listCustomerModelIntegrations = `-- name: ListCustomerModelIntegrations :many
+SELECT id::text AS id, name, ai_provider::text AS ai_provider FROM outbound_integrations
+ WHERE account_id=$1::text::uuid AND enabled AND owner_kind='customer' AND ai_provider IN ('openai','anthropic')
+ ORDER BY name, id LIMIT $2::integer
+`
+
+type ListCustomerModelIntegrationsParams struct {
+	AccountID string
+	MaxRows   int32
+}
+
+type ListCustomerModelIntegrationsRow struct {
+	ID         string
+	Name       string
+	AiProvider string
+}
+
+// ADR-20261223090000: the integrations an issue explanation may use.
+func (q *Queries) ListCustomerModelIntegrations(ctx context.Context, db DBTX, arg ListCustomerModelIntegrationsParams) ([]ListCustomerModelIntegrationsRow, error) {
+	rows, err := db.Query(ctx, listCustomerModelIntegrations, arg.AccountID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCustomerModelIntegrationsRow{}
+	for rows.Next() {
+		var i ListCustomerModelIntegrationsRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.AiProvider); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDeadKeysWithOpenSandboxSessions = `-- name: ListDeadKeysWithOpenSandboxSessions :many
 SELECT DISTINCT sb.created_by_key_id::text AS key_id
  FROM sandbox_sessions sb JOIN api_keys k ON k.id=sb.created_by_key_id
@@ -11048,6 +11196,82 @@ func (q *Queries) ListFreeQuotaSuspendedAccountsWithRunningSandboxSessions(ctx c
 			return nil, err
 		}
 		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIssueRuns = `-- name: ListIssueRuns :many
+SELECT l.run_id::text AS run_id, l.issue_id::text AS issue_id, coalesce(l.deployment_id::text,'')::text AS deployment_id, r.state, r.inputs,
+  r.outcome_code, r.outcome_message, r.checkout_commit, r.queued_at, r.running_at, r.finished_at, o.result,
+  coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=l.run_id),0)::bigint AS spend_millicents
+ FROM agent_run_issues l JOIN agent_runs r ON r.id=l.run_id LEFT JOIN agent_run_outputs o ON o.run_id=l.run_id
+ WHERE l.account_id=$1::text::uuid AND l.app_id=$2::text::uuid
+  AND l.issue_id::text=ANY($3::text[])
+  AND ($4::text IS NULL OR l.run_id::text=$4::text)
+ ORDER BY l.created_at DESC, l.run_id DESC LIMIT $5::integer
+`
+
+type ListIssueRunsParams struct {
+	AccountID string
+	AppID     string
+	IssueIds  []string
+	RunID     pgtype.Text
+	MaxRows   int32
+}
+
+type ListIssueRunsRow struct {
+	RunID           string
+	IssueID         string
+	DeploymentID    string
+	State           string
+	Inputs          []byte
+	OutcomeCode     pgtype.Text
+	OutcomeMessage  pgtype.Text
+	CheckoutCommit  pgtype.Text
+	QueuedAt        pgtype.Timestamptz
+	RunningAt       pgtype.Timestamptz
+	FinishedAt      pgtype.Timestamptz
+	Result          []byte
+	SpendMillicents int64
+}
+
+// The newest explanations of an issue and of the issues merged into it.
+func (q *Queries) ListIssueRuns(ctx context.Context, db DBTX, arg ListIssueRunsParams) ([]ListIssueRunsRow, error) {
+	rows, err := db.Query(ctx, listIssueRuns,
+		arg.AccountID,
+		arg.AppID,
+		arg.IssueIds,
+		arg.RunID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueRunsRow{}
+	for rows.Next() {
+		var i ListIssueRunsRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.IssueID,
+			&i.DeploymentID,
+			&i.State,
+			&i.Inputs,
+			&i.OutcomeCode,
+			&i.OutcomeMessage,
+			&i.CheckoutCommit,
+			&i.QueuedAt,
+			&i.RunningAt,
+			&i.FinishedAt,
+			&i.Result,
+			&i.SpendMillicents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

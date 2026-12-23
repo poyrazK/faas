@@ -562,6 +562,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			return store.RecordCloneCheckpointMigrationResume(ctx, instance, node, lease)
 		}).
 		WithFinancialComputeAuthority(store)
+	// A draining node takes no new work, but its instances still have to be
+	// stopped after a schedd restart (ADR-20261222135238).
+	if draining, err := store.NodeList(ctx, state.NodeLifecycleDraining); err != nil {
+		log.Warn("schedd: list draining compute_nodes failed; the router learns them on their next change", "err", err)
+	} else {
+		for _, n := range draining {
+			vmmRouter.RefreshNode(n.ID, n.TargetURL, n.Name)
+		}
+	}
 	nodeRegistry := sched.NewNodeRegistry(nodes)
 
 	// Tier A3: subscribe to compute_node_changed and refresh the
