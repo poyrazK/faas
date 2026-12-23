@@ -102,7 +102,7 @@ sealing customer secrets but can no longer open them.
 | domain | identity | readers | node role | opens |
 |---|---|---|---|---|
 | `runtime` | `domains/runtime.age` | vmmd | compute | `app_secrets`, `project_environment_secrets`, `app_config_guard_secrets`, `managed_postgres_cutover_credentials`, `deployment_release_secret_snapshots`, `project_release_secret_bundles`, sidecar env |
-| `outbound` | `domains/outbound.age` | outboundd | control plane | `outbound_integration_credentials`, `outbound_integration_credential_keys` |
+| `outbound` | `domains/outbound.age` | outboundd | control plane | `outbound_integration_credentials`, `outbound_integration_credential_keys`, `platform_tenant_model_keys` (ADR-20261222164500) |
 | `build` | `domains/build.age` | imaged | compute | `app_registry_credentials`, `job_registry_credentials` |
 | `source` | `domains/source.age` | githubd | control plane | `github_installations.sealed_install_token`, `github_webhook_secrets` (sealed by this ADR, see 5) |
 | `edge` | `domains/edge.age` | gatewayd-internal | compute | `apps.public_auth_basic`, `app_log_drains`, `application_standard_log_destinations`, rehearsal object credentials |

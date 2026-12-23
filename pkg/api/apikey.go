@@ -508,6 +508,9 @@ const (
 	// ScopePlatformTenantHealthRead lets a tenant read its own health score,
 	// without the owner's margin (ADR-20261220191127 §4).
 	ScopePlatformTenantHealthRead = "platform_tenant:health:read"
+	// ScopePlatformTenantAgentKeysManage lets a tenant store and remove its
+	// own model provider keys for agents it buys (ADR-20261222164500 §5).
+	ScopePlatformTenantAgentKeysManage = "platform_tenant:agents:keys"
 )
 
 // validScopes is the closed set of scope strings the API accepts. The

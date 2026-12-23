@@ -25,6 +25,8 @@ func TestCmdPlatformTenantOverview(t *testing.T) {
 			ComputeCostMillicents: 9_000, AICostMillicents: 4_000},
 		AI: api.Customer360AI{Currency: "USD", Requests: 2, Tokens: 300, CostMillicents: 4_000,
 			Usage: []api.Customer360AIUsage{{IntegrationID: "ai1", IntegrationName: "openai", AppID: "a1", AppName: "api", Requests: 2, Tokens: 300, CostMillicents: 4_000}}},
+		Agents: &api.Customer360Agents{Currency: "USD", Runs: 3, Succeeded: 2, Failed: 1, AICostMillicents: 2_000,
+			Usage: []api.Customer360AgentUsage{{AgentID: "g1", AgentName: "triage", Runs: 3, Succeeded: 2, Failed: 1, AICostMillicents: 2_000}}},
 		Issues: []api.Customer360Issue{{ID: "i1", AppName: "api", State: "open", Title: "TypeError in checkout", Events: 3}},
 	}
 	stdout := withConsumersTestAPI(t, func(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +48,8 @@ func TestCmdPlatformTenantOverview(t *testing.T) {
 		t.Fatalf("paths = %v", paths)
 	}
 	out := stdout.String()
-	for _, want := range []string{"Customer 42", "Margin:", "TypeError in checkout", "api", "AI gateway: 2 requests, 300 tokens", "openai"} {
+	for _, want := range []string{"Customer 42", "Margin:", "TypeError in checkout", "api", "AI gateway: 2 requests, 300 tokens", "openai",
+		"Agent runs: 3 finished, 2 succeeded", "triage"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output lacks %q:\n%s", want, out)
 		}

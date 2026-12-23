@@ -1,0 +1,308 @@
+package agents
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+)
+
+var (
+	// ErrPresetNotOfferable means the agent runs Claude Code, which a
+	// tenant may only run on its own model key (ADR-20261222164500 §5).
+	ErrPresetNotOfferable = errors.New("agents: preset cannot be offered to tenants")
+	// ErrTenantCurrency means the tenant, or the plan, bills in another
+	// currency than USD, the only one offers have.
+	ErrTenantCurrency = errors.New("agents: tenant does not bill in USD")
+	// ErrOfferNotFound means the agent has no active offer.
+	ErrOfferNotFound = errors.New("agents: agent has no offer")
+	// ErrPlanNotFound means the account has no such tenant plan.
+	ErrPlanNotFound = errors.New("agents: tenant plan not found")
+)
+
+// OfferSpec is what a seller offers its platform tenants
+// (ADR-20261222164500 §1).
+type OfferSpec struct {
+	Title       string
+	Description string
+	// Version pins an agent version; 0 runs the latest.
+	Version         int
+	PricingModel    string
+	PriceMillicents int64
+	// ModelKey is whose provider key a tenant's run uses: the seller's or
+	// the customer's own.
+	ModelKey string
+}
+
+// Offer is an agent's offer at its latest revision.
+type Offer struct {
+	OfferSpec
+	AgentID   string
+	AgentName string
+	Revision  int
+	CreatedAt time.Time
+	RevisedAt time.Time
+}
+
+// PlanAgent is how many runs of an agent a tenant plan includes.
+type PlanAgent struct {
+	AgentName            string
+	IncludedRunsPerMonth int64
+	UpdatedAt            time.Time
+}
+
+// PutOffer offers an agent, or revises its offer. An offer equal to the
+// current one keeps its revision. It returns the version the offer runs.
+func (s *Store) PutOffer(ctx context.Context, accountID, agentName string, spec OfferSpec, maxOffers int) (offer Offer, version Version, err error) {
+	if spec.ModelKey == "" {
+		spec.ModelKey = api.AgentModelKeySeller
+	}
+	err = s.locked(ctx, accountID, func(tx pgx.Tx) error {
+		agent, err := s.activeAgent(ctx, tx, accountID, agentName)
+		if err != nil {
+			return err
+		}
+		if version, err = s.version(ctx, tx, accountID, agent.ID, offeredVersion(spec, agent)); err != nil {
+			return err
+		}
+		if version.Harness.Preset == api.AgentPresetClaudeCode {
+			return ErrPresetNotOfferable
+		}
+		if spec.ModelKey == api.AgentModelKeyCustomer {
+			if _, err := s.missingCustomerKeys(ctx, tx, accountID, "", agent.ID, version.Version); err != nil {
+				return err
+			}
+		}
+		current, active, err := s.offer(ctx, tx, accountID, agent.ID)
+		if err != nil && !errors.Is(err, ErrOfferNotFound) {
+			return err
+		}
+		if active && current.OfferSpec == spec {
+			offer = current
+			return nil
+		}
+		others, err := s.q.CountOtherAgentOffers(ctx, tx, sqlc.CountOtherAgentOffersParams{AccountID: accountID, AgentID: agent.ID})
+		if err != nil {
+			return fmt.Errorf("count agent offers: %w", err)
+		}
+		if int(others) >= maxOffers {
+			return &LimitError{Limit: "AgentOffersPerAccount", Max: maxOffers, Observed: int(others) + 1}
+		}
+		revision, err := s.q.UpsertAgentOffer(ctx, tx, sqlc.UpsertAgentOfferParams{AgentID: agent.ID, AccountID: accountID})
+		if err != nil {
+			return fmt.Errorf("save agent offer: %w", err)
+		}
+		if err := s.q.InsertAgentOfferRevision(ctx, tx, sqlc.InsertAgentOfferRevisionParams{AgentID: agent.ID, Revision: revision, Title: spec.Title,
+			Description: spec.Description, AgentVersion: optInt(spec.Version), PricingModel: spec.PricingModel,
+			PriceMillicents: spec.PriceMillicents, ModelKey: spec.ModelKey}); err != nil {
+			return fmt.Errorf("save agent offer revision: %w", err)
+		}
+		offer, _, err = s.offer(ctx, tx, accountID, agent.ID)
+		return err
+	})
+	if err != nil {
+		return Offer{}, Version{}, err
+	}
+	return offer, version, nil
+}
+
+func offeredVersion(spec OfferSpec, agent Agent) int {
+	if spec.Version != 0 {
+		return spec.Version
+	}
+	return agent.LatestVersion
+}
+
+// offer reads an agent's offer and whether it is active.
+func (s *Store) offer(ctx context.Context, db sqlc.DBTX, accountID, agentID string) (Offer, bool, error) {
+	row, err := s.q.GetAgentOffer(ctx, db, sqlc.GetAgentOfferParams{AgentID: agentID, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Offer{}, false, ErrOfferNotFound
+	}
+	if err != nil {
+		return Offer{}, false, fmt.Errorf("read agent offer: %w", err)
+	}
+	return offerFrom(row), row.State == "active", nil
+}
+
+// Offer reads an agent's active offer.
+func (s *Store) Offer(ctx context.Context, accountID, agentName string) (Offer, error) {
+	agent, err := s.activeAgent(ctx, s.pool, accountID, agentName)
+	if err != nil {
+		return Offer{}, err
+	}
+	offer, active, err := s.offer(ctx, s.pool, accountID, agent.ID)
+	if err == nil && !active {
+		err = ErrOfferNotFound
+	}
+	if err != nil {
+		return Offer{}, err
+	}
+	return offer, nil
+}
+
+// Offers lists the account's active offers by agent name.
+func (s *Store) Offers(ctx context.Context, accountID string) ([]Offer, error) {
+	rows, err := s.q.ListAgentOffers(ctx, s.pool, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("list agent offers: %w", err)
+	}
+	out := make([]Offer, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, offerFrom(sqlc.GetAgentOfferRow(row)))
+	}
+	return out, nil
+}
+
+// WithdrawOffer ends an agent's offer. Runs already admitted under it keep
+// their price.
+func (s *Store) WithdrawOffer(ctx context.Context, accountID, agentName string) error {
+	return s.locked(ctx, accountID, func(tx pgx.Tx) error {
+		agent, err := s.activeAgent(ctx, tx, accountID, agentName)
+		if err != nil {
+			return err
+		}
+		n, err := s.q.WithdrawAgentOffer(ctx, tx, sqlc.WithdrawAgentOfferParams{AgentID: agent.ID, AccountID: accountID})
+		if err != nil {
+			return fmt.Errorf("withdraw agent offer: %w", err)
+		}
+		if n == 0 {
+			return ErrOfferNotFound
+		}
+		return nil
+	})
+}
+
+// admissionOffer is the offer a tenant's run is admitted under and the
+// version it runs; a revision of 0 means nothing is charged. A version the
+// caller names wins over the offer's.
+func (s *Store) admissionOffer(ctx context.Context, tx pgx.Tx, a Admission, agent Agent) (under Offer, version int, err error) {
+	version = a.Version
+	if a.TenantID != "" {
+		offer, active, err := s.offer(ctx, tx, a.AccountID, agent.ID)
+		if err != nil && !errors.Is(err, ErrOfferNotFound) {
+			return Offer{}, 0, err
+		}
+		if active {
+			under = offer
+			if version == 0 {
+				version = offer.Version
+			}
+		}
+	}
+	if version == 0 {
+		version = agent.LatestVersion
+	}
+	return under, version, nil
+}
+
+// checkOffer refuses a tenant's run under an offer that could not be
+// billed: a preset that cannot be offered, which a newer version may have
+// brought, or a tenant billed in another currency. An offer on the
+// customer's own keys also needs one for each provider the version names.
+func (s *Store) checkOffer(ctx context.Context, tx pgx.Tx, a Admission, offer Offer, v Version) error {
+	if v.Harness.Preset == api.AgentPresetClaudeCode {
+		return ErrPresetNotOfferable
+	}
+	foreign, err := s.q.TenantBillsOutsideUSD(ctx, tx, a.TenantID)
+	if err != nil {
+		return fmt.Errorf("read tenant currency: %w", err)
+	}
+	if foreign {
+		return ErrTenantCurrency
+	}
+	if offer.ModelKey != api.AgentModelKeyCustomer {
+		return nil
+	}
+	missing, err := s.missingCustomerKeys(ctx, tx, a.AccountID, a.TenantID, offer.AgentID, v.Version)
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		return &CustomerKeyError{Providers: missing}
+	}
+	return nil
+}
+
+// PutPlanAgent includes runs of an agent in a tenant plan.
+func (s *Store) PutPlanAgent(ctx context.Context, accountID, planID, agentName string, included int64) error {
+	return s.planAgent(ctx, accountID, planID, agentName, func(tx pgx.Tx, currency string, agent Agent) error {
+		if currency != api.BillingCurrency {
+			return ErrTenantCurrency
+		}
+		if err := s.q.PutTenantPlanAgent(ctx, tx, sqlc.PutTenantPlanAgentParams{PlanID: planID, AgentID: agent.ID, AccountID: accountID,
+			IncludedRunsPerMonth: included}); err != nil {
+			return fmt.Errorf("save plan agent: %w", err)
+		}
+		return nil
+	})
+}
+
+// DeletePlanAgent takes an agent out of a tenant plan.
+func (s *Store) DeletePlanAgent(ctx context.Context, accountID, planID, agentName string) error {
+	return s.planAgent(ctx, accountID, planID, agentName, func(tx pgx.Tx, _ string, agent Agent) error {
+		n, err := s.q.DeleteTenantPlanAgent(ctx, tx, sqlc.DeleteTenantPlanAgentParams{PlanID: planID, AgentID: agent.ID, AccountID: accountID})
+		if err != nil {
+			return fmt.Errorf("delete plan agent: %w", err)
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+// PlanAgents lists the agents a tenant plan includes runs of.
+func (s *Store) PlanAgents(ctx context.Context, accountID, planID string) ([]PlanAgent, error) {
+	if _, err := s.planCurrency(ctx, s.pool, accountID, planID); err != nil {
+		return nil, err
+	}
+	rows, err := s.q.ListTenantPlanAgents(ctx, s.pool, sqlc.ListTenantPlanAgentsParams{PlanID: planID, AccountID: accountID})
+	if err != nil {
+		return nil, fmt.Errorf("list plan agents: %w", err)
+	}
+	out := make([]PlanAgent, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, PlanAgent{AgentName: row.AgentName, IncludedRunsPerMonth: row.IncludedRunsPerMonth, UpdatedAt: row.UpdatedAt.Time})
+	}
+	return out, nil
+}
+
+func (s *Store) planAgent(ctx context.Context, accountID, planID, agentName string, fn func(tx pgx.Tx, currency string, agent Agent) error) error {
+	return s.locked(ctx, accountID, func(tx pgx.Tx) error {
+		currency, err := s.planCurrency(ctx, tx, accountID, planID)
+		if err != nil {
+			return err
+		}
+		agent, err := s.activeAgent(ctx, tx, accountID, agentName)
+		if err != nil {
+			return err
+		}
+		return fn(tx, currency, agent)
+	})
+}
+
+func (s *Store) planCurrency(ctx context.Context, db sqlc.DBTX, accountID, planID string) (string, error) {
+	if !isUUID(planID) {
+		return "", ErrPlanNotFound
+	}
+	currency, err := s.q.GetTenantPlanCurrency(ctx, db, sqlc.GetTenantPlanCurrencyParams{PlanID: planID, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrPlanNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read tenant plan: %w", err)
+	}
+	return currency, nil
+}
+
+func offerFrom(row sqlc.GetAgentOfferRow) Offer {
+	return Offer{OfferSpec: OfferSpec{Title: row.Title, Description: row.Description, Version: int(row.AgentVersion),
+		PricingModel: row.PricingModel, PriceMillicents: row.PriceMillicents, ModelKey: row.ModelKey},
+		AgentID: row.AgentID, AgentName: row.AgentName, Revision: int(row.Revision), CreatedAt: row.CreatedAt.Time, RevisedAt: row.RevisedAt.Time}
+}

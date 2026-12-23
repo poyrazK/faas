@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -26,8 +27,13 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
+		CREATE TABLE platform_tenant_plans (id uuid PRIMARY KEY, account_id uuid NOT NULL, currency text NOT NULL DEFAULT 'USD');
+		CREATE TABLE platform_tenant_rate_cards (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, platform_tenant_id uuid NOT NULL,
+			currency text NOT NULL, unit text NOT NULL DEFAULT 'request', effective_from timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE platform_tenant_statements (id uuid PRIMARY KEY);
+		CREATE TABLE platform_tenant_credit_grants (id uuid PRIMARY KEY);
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id),
-			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text);
+			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text, origin text NOT NULL DEFAULT 'https://api.openai.com');
 		CREATE TABLE agent_contexts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, name text NOT NULL, deleted_at timestamptz);
 		CREATE TABLE agent_run_contexts (run_id uuid PRIMARY KEY, account_id uuid NOT NULL, context_id uuid NOT NULL,
 			requested_version integer, version_id uuid, pinned_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
@@ -48,7 +54,8 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261031122245453_agent_run_usage.sql", "20261119124526531_agent_capability_policy.sql",
 		"20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
-		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql"} {
+		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql",
+		"20261223101301200_agent_offers.sql", "20261223101301300_platform_tenant_model_keys.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -119,6 +126,44 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 		tc.mutate(&i)
 		if _, ok, err := a.AuthorizeAgentRun(ctx, i, tc.integration); err != nil || ok {
 			t.Errorf("%s was authorized: %v %v", name, ok, err)
+		}
+	}
+
+	// adr: 20261222164500 — suspending the tenant stops its run's next call.
+	setTenant := func(status string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE platform_tenants SET status = $2 WHERE id = $1`, tenant, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setTenant("suspended")
+	if _, ok, err := a.AuthorizeAgentRun(ctx, identity, integration); err != nil || ok {
+		t.Fatalf("a suspended tenant's run was authorized: %v %v", ok, err)
+	}
+	setTenant("active")
+	if _, ok, err := a.AuthorizeAgentRun(ctx, identity, integration); err != nil || !ok {
+		t.Fatalf("a reactivated tenant's run was refused: %v %v", ok, err)
+	}
+
+	// adr: 20261222164500 — the revision the run was admitted under decides
+	// whose key it uses, whatever the offer says now.
+	setKey := func(key string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO agent_offers (agent_id, account_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, agent.ID, account); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO agent_offer_revisions (agent_id, revision, title, pricing_model, price_millicents, model_key)
+			VALUES ($1, 1, 'T', 'per_run', 1, $2) ON CONFLICT (agent_id, revision) DO UPDATE SET model_key = $2`, agent.ID, key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE agent_runs SET offer_revision = 1 WHERE id = $1`, run.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, key := range []string{api.AgentModelKeyCustomer, api.AgentModelKeySeller} {
+		setKey(key)
+		if grant, ok, err := a.AuthorizeAgentRun(ctx, identity, integration); err != nil || !ok || grant.CustomerKey != (key == api.AgentModelKeyCustomer) {
+			t.Fatalf("grant under model_key %s = %+v %v %v", key, grant, ok, err)
 		}
 	}
 

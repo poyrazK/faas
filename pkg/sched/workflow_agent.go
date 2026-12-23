@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -140,6 +141,7 @@ func workflowAgentRequest(run *state.WorkflowRun, step *state.WorkflowStep, spec
 // fix; it is empty for success and for errors worth retrying.
 func agentAdmissionFailure(err error) string {
 	var limit *agentstore.LimitError
+	var customerKey *agentstore.CustomerKeyError
 	switch {
 	case err == nil:
 		return ""
@@ -151,6 +153,14 @@ func agentAdmissionFailure(err error) string {
 		return "the agent declares a GitHub comment; the step input names no github target"
 	case errors.Is(err, agentstore.ErrGitHubUnavailable), errors.Is(err, agentstore.ErrCheckoutUnavailable):
 		return "the account has no such GitHub installation"
+	case errors.Is(err, agentstore.ErrPresetNotOfferable):
+		return "the agent is offered to platform tenants, but its version uses the claude-code preset, which cannot be sold"
+	case errors.Is(err, agentstore.ErrTenantCurrency):
+		return "the agent's offer is priced in USD, but the platform tenant is billed in another currency"
+	case errors.As(err, &customerKey):
+		return "the platform tenant has stored no model key for " + strings.Join(customerKey.Providers, ", ")
+	case errors.Is(err, agentstore.ErrCustomerKeyIntegration):
+		return "the agent is offered on the customer's own model key, but its version cannot use one"
 	case errors.As(err, &limit):
 		return fmt.Sprintf("agent run refused by the plan limit %s (%d)", limit.Limit, limit.Max)
 	}

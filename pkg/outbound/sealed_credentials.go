@@ -8,6 +8,7 @@ import (
 
 	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -144,5 +145,39 @@ func (r *PostgresSealedCredentialResolver) Authorizations(ctx context.Context, i
 	return keys, nil
 }
 
+// TenantAuthorization opens a platform tenant's own key for a provider
+// (ADR-20261222164500 slice 3). A suspended tenant has none.
+func (r *PostgresSealedCredentialResolver) TenantAuthorization(ctx context.Context, accountID, tenantID, provider string) (string, error) {
+	account, accountErr := uuid.Parse(accountID)
+	tenant, tenantErr := uuid.Parse(tenantID)
+	if accountErr != nil || tenantErr != nil {
+		return "", errors.New("tenant model key account or tenant ID is invalid")
+	}
+	var sealed []byte
+	err := r.pool.QueryRow(ctx, `
+		SELECT key.authorization_sealed
+		  FROM platform_tenant_model_keys key
+		  JOIN platform_tenants tenant ON tenant.id = key.tenant_id AND tenant.account_id = key.account_id
+		 WHERE key.account_id = $1 AND key.tenant_id = $2 AND key.provider = $3 AND tenant.status = 'active'`,
+		account, tenant, provider).Scan(&sealed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrTenantModelKeyNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("tenant model key unavailable: %w", err)
+	}
+	namespace, plaintext, err := secretbox.OpenBytesMulti(r.identities, sealed)
+	if err != nil {
+		return "", fmt.Errorf("tenant model key cannot be opened: %w", err)
+	}
+	defer clear(plaintext)
+	value := string(plaintext)
+	if namespace != ManagedAuthorizationSealNamespace || !ValidManagedAuthorization(value) {
+		return "", errors.New("tenant model key namespace or value is invalid")
+	}
+	return value, nil
+}
+
+var _ TenantModelKeyResolver = (*PostgresSealedCredentialResolver)(nil)
 var _ ManagedCredentialResolver = (*PostgresSealedCredentialResolver)(nil)
 var _ ManagedKeyPoolResolver = (*PostgresSealedCredentialResolver)(nil)

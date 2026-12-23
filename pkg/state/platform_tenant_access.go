@@ -91,7 +91,7 @@ func validatePlatformTenantAccessTokenInput(in PlatformTenantAccessTokenInput) e
 			scope != api.ScopePlatformTenantEventsRead && scope != api.ScopePlatformTenantEventsManage &&
 			scope != api.ScopePlatformTenantStoredWorkflowsRead && scope != api.ScopePlatformTenantStoredWorkflowsManage &&
 			scope != api.ScopePlatformTenantPlanRead && scope != api.ScopePlatformTenantPlanManage &&
-			scope != api.ScopePlatformTenantHealthRead) || seen[scope] {
+			scope != api.ScopePlatformTenantHealthRead && scope != api.ScopePlatformTenantAgentKeysManage) || seen[scope] {
 			return ErrInvalidArgument
 		}
 		seen[scope] = true

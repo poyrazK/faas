@@ -35,7 +35,10 @@ type Inputs struct {
 	CostCurrency         string
 	// AI is the customer's AI gateway usage per integration and app
 	// (ADR-20261212122309).
-	AI          []state.Customer360AIUsage
+	AI []state.Customer360AIUsage
+	// Agents is the customer's finished hosted agent runs per agent
+	// (ADR-20261222164500).
+	Agents      []state.Customer360AgentRuns
 	Issues      []state.Customer360Issue
 	Deployments []state.Deployment
 	// Activity and SLOEpisodes are slice 1c's timeline sources.
@@ -65,6 +68,12 @@ func Build(in Inputs) api.Customer360Response {
 	out.Cost.AICostMillicents = out.AI.CostMillicents
 	if out.Cost.Currency == out.AI.Currency {
 		out.Cost.CostMillicents += out.AI.CostMillicents
+	}
+	if out.Agents = agentRuns(in); out.Agents != nil {
+		out.Cost.AgentAICostMillicents = out.Agents.AICostMillicents
+		if out.Cost.Currency == out.Agents.Currency {
+			out.Cost.CostMillicents += out.Agents.AICostMillicents
+		}
 	}
 	if out.Billing.Currency != "" && out.Billing.Currency == out.Cost.Currency {
 		margin := out.Billing.RevenueMillicents - out.Cost.CostMillicents
@@ -165,6 +174,28 @@ func aiSpend(in Inputs) api.Customer360AI {
 		out.CacheWriteTokens += u.CacheWriteTokens
 		out.Tokens += tokens
 		out.CostMillicents += u.CostMillicents
+	}
+	return out
+}
+
+// agentRuns sums the customer's hosted agent runs, or is nil without any.
+func agentRuns(in Inputs) *api.Customer360Agents {
+	if len(in.Agents) == 0 {
+		return nil
+	}
+	out := &api.Customer360Agents{Currency: api.BillingCurrency, Usage: make([]api.Customer360AgentUsage, 0, len(in.Agents))}
+	for _, a := range in.Agents {
+		failed := a.Runs - a.Succeeded - a.Cancelled
+		out.Usage = append(out.Usage, api.Customer360AgentUsage{AgentID: a.AgentID, AgentName: a.AgentName, Runs: a.Runs,
+			Succeeded: a.Succeeded, Failed: failed, Cancelled: a.Cancelled, ModelCalls: a.ModelCalls,
+			AICostMillicents: a.AICostMillicents, UnsuccessfulAICostMillicents: a.UnsuccessfulAICostMillicents,
+			RevenueMillicents: a.ChargedMillicents, ComputeMBMS: a.BillableMBMS})
+		out.Runs += a.Runs
+		out.Succeeded += a.Succeeded
+		out.Failed += failed
+		out.Cancelled += a.Cancelled
+		out.AICostMillicents += a.AICostMillicents
+		out.RevenueMillicents += a.ChargedMillicents
 	}
 	return out
 }
