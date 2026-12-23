@@ -23,9 +23,9 @@ or any HTTP client, live within minutes of having an idea.
 ## Owner decisions (2026-12-23)
 
 1. **Gregale ships a default agent loop** for this product.
-2. **Trial model usage:** Gregale pays for a small, capped, one-time allowance
-   on one low-cost model, for verified accounts, under a platform-wide daily
-   cap. Afterwards the agent asks its developer for a key.
+2. **No free model usage.** Gregale gives no AI credits; every agent runs on
+   its developer's own key. (The first decision that day was a small
+   Gregale-paid trial. The owner dropped it before anything was built.)
 3. **Web first.** The hosted chat page covers desktop and mobile through a
    webview.
 4. **The AI gateway is the only path to a model.** Customers bring their key
@@ -129,9 +129,8 @@ with the visitor's own sign-in and confirmation.
      running `agent create` again with a key flag replaces the key.
    - The command is separate from the `agents` command, which belongs to an
      internal capability.
-3. **Trial model.** A Gregale-paid integration with the caps of decision 2, and
-   the gateway on Free for agents. It needs its own amendment first for the
-   amount, the abuse checks and the provider's terms.
+3. **Free plan.** The gateway on Free for agents only (decision 5), with the
+   developer's key and low limits.
 4. **In-page tools and signed-in users.** `agent.tool(name, fn)` in the page, a
    React component and hook, and a token from the site's backend that names the
    user.
@@ -142,8 +141,8 @@ with the visitor's own sign-in and confirmation.
 
 - Agents already created do not get later fixes to the starter by themselves.
   An update path is still needed before this is announced.
-- Until slice 3, a developer needs a paid plan for the gateway and a provider
-  key. That is not yet the two-minute start this ADR aims for.
+- A developer needs a provider key before the first agent answers, and until
+  slice 3 a paid plan for the gateway.
 - The starter supports Claude only. Other providers can follow through the
   gateway's OpenAI-format routes.
 
