@@ -25,6 +25,10 @@ export type HostedAgentRun = {
     number: number;
     installation_id?: number;
   };
+  /**
+   * The agent context whose drives the run's VM gets, as name or name@version.
+   */
+  context?: string;
   state: 'queued' | 'starting' | 'running' | 'delivering' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'out_of_memory';
   ram_mb?: number;
   timeout_sec: number;

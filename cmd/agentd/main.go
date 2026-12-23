@@ -23,6 +23,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -94,6 +95,18 @@ func run(ctx context.Context, log *slog.Logger) error {
 		log.Info("agentd: running sandbox sessions", "owner", cfg.Owner, "workspaces", scfg.Workspaces != nil,
 			"concurrency", scfg.Concurrency, "ephemeral_detach", scfg.EphemeralDetach, "desktop_runs", scfg.DesktopRuns)
 	}
+	// ADR-20261027090019 §3: attach context drives to runs that name a
+	// context. Off until the runtime release whose guest-init mounts them
+	// has reached every agent node.
+	if os.Getenv("FAAS_AGENTD_RUN_CONTEXTS") == "1" {
+		replica.WithRunContexts(agentcontexts.New(pool))
+		log.Info("agentd: run contexts enabled")
+	}
+	closeContexts, err := startContextBuilds(ctx, os.Getenv, pool, cfg.Owner, log)
+	if err != nil {
+		return err
+	}
+	defer closeContexts()
 	log.Info("agentd: running agent runs", "owner", cfg.Owner, "schedd", target, "concurrency", cfg.Concurrency)
 	return replica.Run(ctx)
 }

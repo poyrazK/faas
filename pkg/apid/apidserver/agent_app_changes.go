@@ -18,8 +18,11 @@ import (
 )
 
 func (s *server) agentAppChanges() *agents.AppChanges {
+	// List the state.Store methods used instead of embedding it: the compiler
+	// spells an unnamed interface out in full in every wrapper symbol, so a
+	// Store-sized one adds gigabytes to this package's archive.
 	store, ok := s.store.(interface {
-		state.Store
+		AppByID(context.Context, string) (state.App, error)
 		state.ReleaseReviewStore
 		state.DeploymentSubmissionStore
 		state.EnvBatchStore
