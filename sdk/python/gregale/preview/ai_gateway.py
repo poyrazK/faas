@@ -26,6 +26,12 @@ from typing import Any
 from urllib.parse import quote
 
 from ..release_context import AI_CUSTOMER_HEADER
+from .agent_context import (
+    AGENT_CONTEXT_HEADER,
+    AGENT_CONTEXT_RUN_HEADER,
+    is_valid_agent_context,
+    is_valid_context_run,
+)
 
 AI_USER_HEADER = "X-Gregale-AI-User"
 AI_SESSION_HEADER = "X-Gregale-AI-Session"
@@ -92,8 +98,14 @@ def ai_gateway_headers(
     tags: Mapping[str, str] | None = None,
     trace: str | None = None,
     customer: str | None = None,
+    context: str | None = None,
+    context_run: str | None = None,
 ) -> dict[str, str]:
-    """Headers naming a call's end user, conversation, tags, trace and customer.
+    """Headers naming a call's end user, conversation, tags, trace, customer and context.
+
+    ``context`` is the context package whose pinned files the gateway adds,
+    ``<name>@live`` or ``<name>@<version>``; ``context_run`` names the run the
+    call belongs to, such as a task ID.
 
     ``customer`` names the customer (platform tenant) the call serves: its UUID
     or ``ref:EXTERNAL_REF``. Without it, a call made through
@@ -120,6 +132,14 @@ def ai_gateway_headers(
         if not _AI_ID_PATTERN.fullmatch(trace):
             raise AIGatewayError(f"{AI_TRACE_HEADER} must be 1 to 64 letters, digits or . _ : @ + = / | -")
         headers[AI_TRACE_HEADER] = trace
+    if context is not None:
+        if not is_valid_agent_context(context):
+            raise AIGatewayError(f"{AGENT_CONTEXT_HEADER} must be <name>, <name>@live or <name>@<version>")
+        headers[AGENT_CONTEXT_HEADER] = context
+    if context_run is not None:
+        if not is_valid_context_run(context_run):
+            raise AIGatewayError(f"{AGENT_CONTEXT_RUN_HEADER} must be 1 to 128 letters, digits or . _ : @ + = | -")
+        headers[AGENT_CONTEXT_RUN_HEADER] = context_run
     if tags is not None:
         if not 1 <= len(tags) <= _AI_TAGS_MAX:
             raise AIGatewayError(f"{AI_TAGS_HEADER} takes 1 to {_AI_TAGS_MAX} tags")
