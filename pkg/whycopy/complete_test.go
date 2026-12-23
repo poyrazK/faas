@@ -28,7 +28,7 @@ func TestCompleteFillsTheStartupCrashFix(t *testing.T) {
 	if strings.Contains(p.Fix, "<slug>") || !strings.Contains(p.Fix, "gregale logs voting-demo-worker --since 30m") {
 		t.Fatalf("fix = %q; want the app filled in", p.Fix)
 	}
-	for _, want := range []string{"gregale logs voting-demo-worker --since 30m", "gregale secrets list --app voting-demo-worker"} {
+	for _, want := range []string{"gregale logs voting-demo-worker --since 30m", "gregale env list --app voting-demo-worker"} {
 		if !slices.Contains(p.FixCommands, want) {
 			t.Errorf("FixCommands = %q; want %q", p.FixCommands, want)
 		}

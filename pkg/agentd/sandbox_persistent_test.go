@@ -293,9 +293,9 @@ func TestSandboxResumeRefusedForItsNodeBacksOff(t *testing.T) {
 
 // A downgrade to a plan without persistent sessions keeps a paused session
 // and its capture: the store refuses a new resume, and a resume asked for
-// before the downgrade is not claimed (Free runs no sessions), so the session
-// stays paused with its capture until an upgrade resumes it. drive's own
-// return-to-paused guards a plan that runs sessions but no persistent ones.
+// before the downgrade is claimed (Free runs sessions, ADR-20261222150000) and
+// returned to paused by drive, once, so the session stays paused with its
+// capture until an upgrade resumes it.
 func TestSandboxResumeAfterADowngradeKeepsTheSession(t *testing.T) {
 	pool, store := openStore(t)
 	ctx := context.Background()
@@ -308,8 +308,11 @@ func TestSandboxResumeAfterADowngradeKeepsTheSession(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE accounts SET plan = 'free' WHERE id = $1`, account); err != nil {
 		t.Fatal(err)
 	}
+	if found, err := sbx.ClaimOnce(ctx); err != nil || !found {
+		t.Fatalf("claim on Free = %v, %v; want the resume claimed and returned", found, err)
+	}
 	if found, err := sbx.ClaimOnce(ctx); err != nil || found {
-		t.Fatalf("claim on Free = %v, %v", found, err)
+		t.Fatalf("second claim on Free = %v, %v; want the returned resume left alone", found, err)
 	}
 	sb := sandboxState(t, store, id)
 	if sb.State != agentstore.SandboxPaused || sb.ClosedAt != nil {

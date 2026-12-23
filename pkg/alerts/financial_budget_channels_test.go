@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -28,7 +28,7 @@ func TestDeliverFinancialBudgetChannels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestDeliverFinancialBudgetChannels(t *testing.T) {
 	now := evaluated.Add(time.Hour)
 	ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store:            store,
-		Identity:         func() *age.X25519Identity { return ident },
+		Identity:         func() *agekey.Identity { return ident },
 		Channels:         channels,
 		ChannelOutcome:   func(kind, outcome string) { outcomes = append(outcomes, kind+"="+outcome) },
 		DashboardBaseURL: "https://gregale.dev",

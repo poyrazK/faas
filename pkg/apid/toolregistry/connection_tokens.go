@@ -13,8 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -171,7 +170,7 @@ func (e *PrivateExecutor) renewConnection(ctx context.Context, c state.ToolOAuth
 	return e.sealConnectionResponse(c, response, refresh, recipients)
 }
 
-func (e *PrivateExecutor) sealConnectionResponse(c state.ToolOAuthConnection, response executionOAuthResponse, refresh string, recipients []*age.X25519Recipient) (string, []byte, *time.Time, string) {
+func (e *PrivateExecutor) sealConnectionResponse(c state.ToolOAuthConnection, response executionOAuthResponse, refresh string, recipients []*agekey.Recipient) (string, []byte, *time.Time, string) {
 	r := c.Record
 	if response.Scope != "" {
 		approved := append([]string{}, r.Intent.Scopes...)

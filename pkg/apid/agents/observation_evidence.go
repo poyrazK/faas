@@ -3,6 +3,7 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"slices"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/logsearch"
 	"github.com/onebox-faas/faas/pkg/apid/selectedtrace"
 	"github.com/onebox-faas/faas/pkg/appmetrics"
+	"github.com/onebox-faas/faas/pkg/issues"
 	"github.com/onebox-faas/faas/pkg/redact"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -162,6 +164,83 @@ func (o *Observations) issues(ctx context.Context, app state.App) (any, error) {
 		items = append(items, map[string]any{"id": i.ID, "title": title, "events": i.EventCount, "regressions": i.RegressionCount, "last_seen": i.LastSeenAt})
 	}
 	return map[string]any{"issues": items, "more": page.NextCursor != "" || len(page.Items) > 4, "untrusted": true}, nil
+}
+
+type issueDetailReader interface {
+	GetIssueDetail(context.Context, string, string, time.Time, time.Time, state.IssueDetailCursors) (api.IssueDetail, error)
+}
+
+// An inbox message holds 4 KiB, so the answer steps down until one fits.
+var issueEvidenceTiers = []issues.EvidenceLimits{
+	{Frames: 8, Causes: 2, CauseFrames: 2, Breadcrumbs: 3, LogLines: 6, Releases: 2, Routes: 3, MessageBytes: 400, FrameBytes: 160, StackBytes: 1200, LogLineBytes: 200},
+	{Frames: 5, Causes: 1, CauseFrames: 1, LogLines: 4, Routes: 1, MessageBytes: 240, FrameBytes: 120, StackBytes: 600, LogLineBytes: 120},
+	{Frames: 3, LogLines: 1, MessageBytes: 120, FrameBytes: 80, StackBytes: 240, LogLineBytes: 80},
+}
+
+type hostedIssueEvidence struct {
+	issues.Evidence
+	PreviousReleaseID string `json:"previous_release_id,omitempty"`
+}
+
+func (o *Observations) issue(ctx context.Context, app state.App, id string, retentionDays int, releases bool) (any, error) {
+	store, ok := o.Store.(issueDetailReader)
+	if !ok {
+		return nil, state.ErrNotFound
+	}
+	until := time.Now().UTC()
+	since := until.AddDate(0, 0, -retentionDays)
+	d, err := store.GetIssueDetail(ctx, app.ID, id, since, until, state.IssueDetailCursors{})
+	if err != nil {
+		return nil, err
+	}
+	if d.Issue.AppID != app.ID {
+		return nil, state.ErrNotFound
+	}
+	first, err := issues.FirstRelease(d, func(cursor string) (api.IssueDetail, error) {
+		next, err := state.DecodeIssueCursor(cursor)
+		if err != nil {
+			return api.IssueDetail{}, err
+		}
+		return store.GetIssueDetail(ctx, app.ID, id, since, until, state.IssueDetailCursors{Releases: next})
+	})
+	if err != nil {
+		return nil, err
+	}
+	previous := ""
+	if releases && first != nil && o.Previous != nil {
+		// The issue is worth answering without its baseline.
+		previous, _ = o.previousReleaseID(ctx, app, first.DeploymentID)
+	}
+	var out evidenceTiers
+	for _, limits := range issueEvidenceTiers {
+		e := issues.BuildEvidence(d, first, limits)
+		if previous == "" {
+			e.Omitted = append(e.Omitted, "previous_release")
+		}
+		out = append(out, hostedIssueEvidence{Evidence: e, PreviousReleaseID: previous})
+	}
+	return out, nil
+}
+
+// previousReleaseID names the release that served before id in the same
+// environment, or nothing when that history is gone.
+func (o *Observations) previousReleaseID(ctx context.Context, app state.App, id string) (string, error) {
+	d, err := o.Store.DeploymentByID(ctx, id)
+	if errors.Is(err, state.ErrNotFound) || err == nil && d.AppID != app.ID {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	prev, err := o.Previous(ctx, app.ID, d)
+	if err != nil || prev == nil || prev.AppID != app.ID || prev.ID == d.ID {
+		return "", err
+	}
+	bothProduction := state.ProductionDeploymentScope(prev.Scope) && state.ProductionDeploymentScope(d.Scope)
+	if prev.Scope != d.Scope && !bothProduction {
+		return "", nil
+	}
+	return prev.ID, nil
 }
 
 func (o *Observations) trace(ctx context.Context, app state.App, id string, retention int) (any, error) {

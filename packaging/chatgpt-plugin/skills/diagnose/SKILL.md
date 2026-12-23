@@ -39,6 +39,10 @@ investigation there.
 
 ## 3. Errors and output
 
+- `gregale_list_issues` and `gregale_get_issue`: grouped exceptions and
+  crashes, then one issue's stack trace, crash logs and first release
+  (`gregale --non-interactive --json debug issue list --app <app>`). Compare its
+  `first_release` with `previous_release` before blaming a release.
 - `gregale_list_error_groups`: which errors recur, and since when.
 - `gregale_get_logs`: the app's output, filtered by severity, deployment or
   text.

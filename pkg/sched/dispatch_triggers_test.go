@@ -35,12 +35,12 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -102,13 +102,13 @@ func TestNewPollerForTriggerPreservesFactoryError(t *testing.T) {
 }
 
 func TestDispatchTriggerOpensSealedKafkaCredentialsForFactory(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}
 	sealed, err := triggerconfig.Seal(api.TriggerKindKafka,
 		json.RawMessage(`{"brokers":["b:9092"],"topic":"orders","group":"g","sasl":{"mechanism":"PLAIN","username":"svc","password":"runtime-secret"}}`),
-		[]*age.X25519Recipient{identity.Recipient()})
+		[]*agekey.Recipient{identity.Recipient()})
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestDispatchTriggerOpensSealedKafkaCredentialsForFactory(t *testing.T) {
 		factoryConfig = append([]byte(nil), trigger.Config...)
 		return &fakePollerForFilter{}, nil
 	})
-	l := makeLoopForDLQ().WithTriggerSecretIdentities([]*age.X25519Identity{identity})
+	l := makeLoopForDLQ().WithTriggerSecretIdentities([]*agekey.Identity{identity})
 	trigger := sqlc.Trigger{
 		ID:   pgtypeUUIDFromString(t, "00000000-0000-0000-0000-000000000099"),
 		Kind: string(api.TriggerKindKafka), Config: sealed,
@@ -154,7 +154,7 @@ func TestDispatchTriggerAcceptsLegacyPlaintextKafkaConfig(t *testing.T) {
 }
 
 func TestDispatchTriggerRejectsCorruptSecretWithoutDisclosure(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestDispatchTriggerRejectsCorruptSecretWithoutDisclosure(t *testing.T) {
 		t.Fatal("factory must not run for corrupt credentials")
 		return nil, nil
 	})
-	l := makeLoopForDLQ().WithTriggerSecretIdentities([]*age.X25519Identity{identity})
+	l := makeLoopForDLQ().WithTriggerSecretIdentities([]*agekey.Identity{identity})
 	const ciphertext = "bm90LWFnZQ=="
 	trigger := sqlc.Trigger{
 		ID:     pgtypeUUIDFromString(t, "00000000-0000-0000-0000-000000000097"),

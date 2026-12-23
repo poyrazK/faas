@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialdelivery"
@@ -58,7 +58,7 @@ func TestCandidatePostgresCredentialStepRecordsOnlyVerifiedDeliveries(t *testing
 }
 
 func TestCandidatePostgresCredentialVerifierChecksSealedDelivery(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestCandidatePostgresCredentialVerifierChecksSealedDelivery(t *testing.T) {
 		probed = append(probed, dsn)
 		return nil
 	}
-	ids := []*age.X25519Identity{identity}
+	ids := []*agekey.Identity{identity}
 	if err := apidserver.VerifyCandidatePostgresCredentialForTest(t.Context(), check, ids, hmac, probe); err != nil || len(probed) != 1 {
 		t.Fatal("exact delivery was not verified", err)
 	}

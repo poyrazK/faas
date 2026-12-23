@@ -53,7 +53,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm/leakcheck"
 	faasnetns "github.com/onebox-faas/faas/pkg/netns"
@@ -254,7 +254,7 @@ func TestMetalSidecarSecretReloadNamedUserRestart(t *testing.T) {
 	m := newMetalManager(t, kernel)
 	ledger := installMetalSecretGenerationReceiver(t, m)
 	withCgroupRootAt(t, "/sys/fs/cgroup")
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

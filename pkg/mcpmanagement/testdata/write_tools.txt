@@ -47,6 +47,7 @@ gregale_checkout_sandbox_repo
 gregale_close_sandbox
 gregale_close_sandbox_port
 gregale_compare_production_replays
+gregale_context_need
 gregale_continue_first_deploy
 gregale_continue_first_git_preview
 gregale_create_sandbox
@@ -105,6 +106,7 @@ gregale_revalidate_repair_patch
 gregale_review_repair_patch
 gregale_revoke_sandbox_tool_grant
 gregale_rollback_sandbox_job_definition
+gregale_run_code
 gregale_run_sandbox_code
 gregale_run_sandbox_command
 gregale_run_sandbox_job_definition
@@ -136,6 +138,7 @@ gregale_start_sandbox_stack
 gregale_stop_sandbox_service
 gregale_stop_sandbox_stack
 gregale_subscribe_rollout_outcomes
+gregale_sync_sandbox_workspace
 gregale_test_notification_channel
 gregale_test_tool
 gregale_track_first_git_production

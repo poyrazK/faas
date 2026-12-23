@@ -351,8 +351,8 @@ unless all three are set:
 - `GREGALE_E2E_PRIVATE_IMAGE_USER` and `GREGALE_E2E_PRIVATE_IMAGE_PASSWORD`:
   the registry user and a read-only token for it.
 
-`TestRunsFreePlanRefused` runs only on a Free account; the
-`free-plan-journeys` workflow runs it daily on the Free fixture.
+`TestRunsFreePlanRefused` and `TestSandboxFreePlan` run only on a Free account;
+the `free-plan-journeys` workflow runs them daily on the Free fixture.
 
 ### Secret sync
 
@@ -542,7 +542,9 @@ than the bucket allows. 24 users calling a three-second function for 60
 seconds must get `503 data_api_overloaded` with `Retry-After`, and reads must
 be served again within 30 seconds. Then it imports 1,000,000 CSV rows and
 checks the count and sum, and checks that `data-api usage` reports exactly
-the requests sent. The probe app is the users' OIDC issuer. Run it on
+the requests sent. Last, 4, 8, 16 and 32 closed-loop readers run for ten
+seconds each with engine batching on and then off, to record what one
+instance serves. The probe app is the users' OIDC issuer. Run it on
 production only with the owner's approval. Set `GREGALE_E2E_DATA_API_LOAD_OUT`
 to a path to write the measurements as JSON:
 

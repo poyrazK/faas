@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
@@ -33,7 +33,7 @@ import (
 type signedPartDownloadHost struct {
 	*storageControlHost
 	app      state.App
-	identity *age.X25519Identity
+	identity *agekey.Identity
 }
 
 func (h signedPartDownloadHost) LoadApp(_ http.ResponseWriter, _ *http.Request, _ state.Account, _ string) (state.App, bool) {
@@ -48,8 +48,8 @@ func (h signedPartDownloadHost) RequireScope(...string) func(httpkit.AccountHand
 	return func(next httpkit.AccountHandler) httpkit.AccountHandler { return next }
 }
 
-func (h signedPartDownloadHost) StorageCredentialRecipients() ([]*age.X25519Recipient, string, error) {
-	return []*age.X25519Recipient{h.identity.Recipient()}, "signed-part-test", nil
+func (h signedPartDownloadHost) StorageCredentialRecipients() ([]*agekey.Recipient, string, error) {
+	return []*agekey.Recipient{h.identity.Recipient()}, "signed-part-test", nil
 }
 
 func TestSignedPartDownloadEndToEnd(t *testing.T) {
@@ -200,7 +200,7 @@ func newSignedDownloadFixture(t *testing.T, st state.Store, registry *objectstor
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func newSignedDownloadFixture(t *testing.T, st state.Store, registry *objectstor
 	return issue, redeem, plan, batch, client
 }
 
-func newSignedDownloadGateway(t *testing.T, st state.Store, registry *objectstorage.Registry, identity *age.X25519Identity, timeShift *atomic.Int64) *http.Client {
+func newSignedDownloadGateway(t *testing.T, st state.Store, registry *objectstorage.Registry, identity *agekey.Identity, timeShift *atomic.Int64) *http.Client {
 	t.Helper()
 	var handler http.Handler
 	public := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))

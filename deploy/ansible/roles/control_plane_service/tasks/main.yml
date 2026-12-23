@@ -320,6 +320,20 @@
     mode: "0644"
   notify: restart faas-apid
 
+- name: control_plane_service — assert the run extension switches agree (ADR-171)
+  ansible.builtin.assert:
+    that:
+      - faas_code_runs_enabled | bool or not (faas_code_runs_python_data | bool or faas_code_runs_files | bool)
+      - faas_code_runs_files | bool or not (faas_code_runs_extended | bool or faas_code_runs_environments | bool)
+      - not (faas_code_runs_environments | bool) or faas_code_runs_environment_bases | length > 0
+      - faas_code_runs_environment_bases | length == (faas_code_runs_environment_bases.keys() | intersect(['node22', 'node24', 'python312', 'python313']) | length)
+      - faas_code_runs_environment_bases | length == (faas_code_runs_environment_bases.values() | select('match', '^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$') | list | length)
+    fail_msg: >-
+      Run extensions need faas_code_runs_enabled; the extended class and
+      environments also need faas_code_runs_files; environments need
+      faas_code_runs_environment_bases to map offered runtimes to
+      digest-pinned installer images.
+
 - name: control_plane_service — set code runs gate (ADR-171)
   ansible.builtin.template:
     src: 99-faas-code-runs.conf.j2

@@ -249,6 +249,14 @@ const (
 	// CodeSandboxInputStalled: a background command stopped reading its
 	// input; part of it may have been written, so it is not safe to resend.
 	CodeSandboxInputStalled = "sandbox_input_stalled"
+	// CodeSandboxSyncConflict: a workspace sync met paths that both sides
+	// changed since they last agreed (ADR-20261218140941); the problem's
+	// sync_conflicts lists them and nothing was changed.
+	CodeSandboxSyncConflict = "sandbox_sync_conflict"
+	// CodeSandboxSyncMissingChunks: a chunked sync named chunks the sandbox
+	// does not hold (dropped from its store, or a file they were in
+	// changed); send them again and retry.
+	CodeSandboxSyncMissingChunks = "sandbox_sync_missing_chunks"
 
 	// Persisted workspaces (ADR-20261027090013 step 7).
 	// CodeSandboxSnapshotNotFound: no such snapshot, or one not ready,
@@ -676,6 +684,12 @@ const SandboxDesktopActionSteps = "desktop_steps"
 // steps itself are not steps.
 var SandboxDesktopStepKinds = []string{"desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down", "desktop_mouse_up",
 	"desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_element", SandboxDesktopActionChooseFile}
+
+// SandboxDesktopStepWait is the desktop_steps step that pauses, for its
+// wait_ms (ADR-20261215080439 amendment 5). Only agentd records it, for a
+// computer-use run's wait members; it is no action of its own and not one
+// of the kinds an agent's steps take (SandboxDesktopStepKinds).
+const SandboxDesktopStepWait = "desktop_wait"
 
 // SandboxDesktopTreeScopes are what a desktop tree reads (ADR-20261124075005
 // amendment 9): the focused program's active window, or every program's
@@ -1249,6 +1263,50 @@ type PersistSandboxWorkspaceResponse struct {
 type HydrateSandboxWorkspaceResponse struct {
 	Bytes   int64 `json:"bytes"`
 	Entries int64 `json:"entries"`
+}
+
+// SandboxManifestRequest is POST /v1/sandboxes/{id}/files:manifest
+// (ADR-20261218140941): the directory to list, empty for the workspace, and
+// .gitignore-style patterns relative to it naming what to skip.
+type SandboxManifestRequest struct {
+	Path   string   `json:"path,omitempty"`
+	Ignore []string `json:"ignore,omitempty"`
+}
+
+// SandboxManifestLine is one line of a files:manifest answer
+// (application/x-ndjson): an entry, or the last line, End.
+type SandboxManifestLine struct {
+	Path string `json:"path,omitempty"`
+	Type string `json:"type,omitempty"`
+	Mode uint32 `json:"mode,omitempty"`
+	Size int64  `json:"size,omitempty"`
+	Hash string `json:"hash,omitempty"`
+	// End closes a complete manifest; an answer without it was cut short.
+	End *SandboxManifestEnd `json:"end,omitempty"`
+}
+
+// SandboxManifestEnd counts a manifest's entries and their bytes.
+type SandboxManifestEnd struct {
+	Entries int   `json:"entries"`
+	Bytes   int64 `json:"bytes"`
+}
+
+// SandboxSyncResult answers POST /v1/sandboxes/{id}/files:sync.
+type SandboxSyncResult struct {
+	Applied bool  `json:"applied"`
+	Written int   `json:"written"`
+	Deleted int   `json:"deleted"`
+	Bytes   int64 `json:"bytes"`
+}
+
+// SandboxSyncConflict is one path a workspace sync refused: what the push
+// sent (local), what the sandbox holds (remote) and what the push expected
+// there (base), each a version such as "f:<sha256>" or "-" for absent.
+type SandboxSyncConflict struct {
+	Path   string `json:"path"`
+	Local  string `json:"local"`
+	Remote string `json:"remote"`
+	Base   string `json:"base"`
 }
 
 // SandboxOutcome says how a session ended. On a paused session it says why

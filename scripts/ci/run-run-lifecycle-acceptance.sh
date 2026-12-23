@@ -6,7 +6,7 @@ umask 077
 die() { echo "Run lifecycle acceptance: $*" >&2; exit 1; }
 cohort=${FAAS_RUN_LIFECYCLE_COHORT:-baseline}
 case "$cohort" in
-  controls|tasks|baseline|warm-oom|template-clones|native-recovery|files-contracts|extended-environments|system-environments|report-agent-json|report-agent-files|report-agent-hosted|report-agent-setup|report-agent-recovery|report-agent-background) ;;
+  controls|tasks|baseline|warm-oom|template-clones|native-recovery|files-contracts|python-data|extended-environments|system-environments|report-agent-json|report-agent-files|report-agent-hosted|report-agent-setup|report-agent-recovery|report-agent-background) ;;
   *) die 'unknown qualification cohort' ;;
 esac
 [[ $EUID == 0 && $(uname -sm) == 'Linux x86_64' ]] || die 'root on Linux x86_64 is required'
@@ -341,6 +341,37 @@ if [[ $cohort == extended-environments || $cohort == system-environments ]]; the
   warm_oom_rc=$?
   set -e
   ((warm_oom_rc == 0)) || die 'extended/environment journey failed; inspect retained logs'
+  exit 0
+fi
+if [[ $cohort == python-data ]]; then
+  : "${FAAS_RUN_PYTHON_DATA_BASE:?select an ext4 of the published execution-python-data-v1 image}"
+  export FAAS_TEST_PYTHON_DATA_BASE=$stage/work/run-python-data.ext4
+  cp --reflink=auto --sparse=always "$FAAS_RUN_PYTHON_DATA_BASE" "$FAAS_TEST_PYTHON_DATA_BASE"
+  chmod 0600 "$FAAS_TEST_PYTHON_DATA_BASE"
+  # Wolfi links /sbin to usr/sbin or usr/bin, depending on its release.
+  data_sbin=$(debugfs -R 'stat /sbin' "$FAAS_TEST_PYTHON_DATA_BASE" 2>>"$output/build.log")
+  case "$data_sbin" in
+    *'Type: directory'*) data_init=/sbin/init ;;
+    *'Fast link dest: "usr/sbin"'*|*'Fast link dest: "/usr/sbin"'*) data_init=/usr/sbin/init ;;
+    *'Fast link dest: "usr/bin"'*|*'Fast link dest: "/usr/bin"'*) data_init=/usr/bin/init ;;
+    *) die 'unsupported python-data /sbin layout' ;;
+  esac
+  {
+    debugfs -w -R "rm $data_init" "$FAAS_TEST_PYTHON_DATA_BASE"
+    debugfs -w -R "write $FAAS_GUEST_INIT $data_init" "$FAAS_TEST_PYTHON_DATA_BASE"
+    debugfs -w -R "set_inode_field $data_init mode 0100755" "$FAAS_TEST_PYTHON_DATA_BASE"
+    debugfs -R "dump /sbin/init $stage/work/staged-data-init" "$FAAS_TEST_PYTHON_DATA_BASE"
+  } >>"$output/build.log" 2>&1
+  cmp "$FAAS_GUEST_INIT" "$stage/work/staged-data-init" || die 'python-data init staging changed bytes'
+  e2fsck -fn "$FAAS_TEST_PYTHON_DATA_BASE" >>"$output/build.log" 2>&1 || die 'staged python-data base is inconsistent'
+  chmod 0444 "$FAAS_TEST_PYTHON_DATA_BASE"
+  sha256sum "$FAAS_TEST_EXECUTION_BASE" "$FAAS_RUN_PYTHON_DATA_BASE" "$FAAS_TEST_PYTHON_DATA_BASE" "$FAAS_GUEST_INIT" "$FAAS_TEST_KERNEL" "$(command -v firecracker)" "$(command -v jailer)" "$stage"/bin/* >"$output/artifacts.sha256"
+  echo 'Run acceptance: python-data-v1 cold boot, template restore and isolation'
+  set +e
+  "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=15m -run '^TestSourcePythonDataMetal$' ./pkg/e2etest/runlifecycle >"$output/python-data.jsonl" 2>"$output/python-data.stderr"
+  warm_oom_rc=$?
+  set -e
+  ((warm_oom_rc == 0)) || die 'python-data journey failed; inspect retained logs'
   exit 0
 fi
 if [[ $cohort == files-contracts ]]; then

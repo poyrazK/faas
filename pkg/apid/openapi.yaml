@@ -23164,6 +23164,217 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
+  /v1/account/platform-tenant-features:
+    get:
+      tags: [platform-tenants]
+      operationId: listPlatformTenantFeatures
+      summary: List the account's plan features by key.
+      responses:
+        '200':
+          description: The feature catalog, with the plans that list each feature.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantFeatureListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [platform-tenants]
+      operationId: createPlatformTenantFeature
+      summary: Add a named feature that tenant plans can include.
+      description: |
+        An account keeps at most 50 features. The key never changes; plans, feature
+        routes and grants refer to it.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePlatformTenantFeatureRequest' }
+      responses:
+        '201':
+          description: The new feature.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantFeatureResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /v1/account/platform-tenant-features/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        description: Key of the feature to rename or delete.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,39}$' }
+    patch:
+      tags: [platform-tenants]
+      operationId: renamePlatformTenantFeature
+      summary: Change a feature's display name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RenamePlatformTenantFeatureRequest' }
+      responses:
+        '200':
+          description: The renamed feature.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantFeatureResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    delete:
+      tags: [platform-tenants]
+      operationId: deletePlatformTenantFeature
+      summary: Delete a feature and the grants of it.
+      description: |
+        A feature that a plan or a feature route names answers
+        `409 platform_tenant_feature_in_use`. A deleted app keeps its feature routes
+        until it is purged.
+      responses:
+        '204':
+          description: The feature is deleted.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/apps/{slug}/tenant-feature-routes:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: App whose feature routes are listed or added.
+        schema: { type: string }
+    get:
+      tags: [platform-tenants]
+      operationId: listPlatformTenantFeatureRoutes
+      summary: List the app's feature routes by path.
+      responses:
+        '200':
+          description: The app's feature routes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantFeatureRouteListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [platform-tenants]
+      operationId: createPlatformTenantFeatureRoute
+      summary: Make the app's requests on a path need a plan feature.
+      description: |
+        A request must satisfy every feature route that matches it. An app keeps at
+        most 100. The response names the plans whose customers still pass, because
+        they do not list features. A feature route is not authentication: it does not
+        refuse a request without a verified customer.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePlatformTenantFeatureRouteRequest' }
+      responses:
+        '201':
+          description: The new feature route, with warnings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreatePlatformTenantFeatureRouteResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /v1/apps/{slug}/tenant-feature-routes/{route_id}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: App the feature route belongs to.
+        schema: { type: string }
+      - name: route_id
+        in: path
+        required: true
+        description: Feature route to delete.
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [platform-tenants]
+      operationId: deletePlatformTenantFeatureRoute
+      summary: Delete a feature route.
+      responses:
+        '204':
+          description: The feature route is deleted.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/account/platform-tenants/{id}/features:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Tenant whose features are read.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [platform-tenants]
+      operationId: getPlatformTenantFeatures
+      summary: Read which features a tenant has now, and why.
+      description: |
+        A tenant has the features of its plan in effect and those granted to it.
+        Without a plan in effect, or on a plan without a feature list, it has every
+        feature.
+      responses:
+        '200':
+          description: The tenant's features and grants.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantFeaturesResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/account/platform-tenants/{id}/feature-grants/{key}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Tenant the feature is granted to.
+        schema: { type: string, format: uuid }
+      - name: key
+        in: path
+        required: true
+        description: Key of the granted feature.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,39}$' }
+    put:
+      tags: [platform-tenants]
+      operationId: grantPlatformTenantFeature
+      summary: Give a tenant a feature outside its plan.
+      description: |
+        Replaces an earlier grant of the same feature. The grant outlives plan
+        changes and ends at `expires_at` when set.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GrantPlatformTenantFeatureRequest' }
+      responses:
+        '200':
+          description: The grant.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantFeatureGrantResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    delete:
+      tags: [platform-tenants]
+      operationId: revokePlatformTenantFeature
+      summary: Remove a tenant's grant of a feature.
+      responses:
+        '204':
+          description: The grant is removed.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /v1/account/platform-tenants/{id}/plan-assignments:
     parameters:
       - name: id
@@ -27314,6 +27525,26 @@ paths:
               schema: { $ref: '#/components/schemas/PlatformTenantSelfPlanResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/platform-tenant-self/features:
+    get:
+      tags: [platform-tenants]
+      operationId: getPlatformTenantSelfFeatures
+      summary: Read which features this tenant has now.
+      description: |
+        Requires a tenant-bound access token with platform_tenant:plan:read.
+        Lists the features the tenant has, and those that a plan it may pick
+        would add with `allowed: false`. Other features of the provider are
+        left out.
+      responses:
+        '200':
+          description: The tenant's features.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantSelfFeaturesResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /v1/platform-tenant-self/health:
     get:
@@ -32813,7 +33044,8 @@ paths:
       description: |
         Joins each instance's per-minute memory and CPU with the routes that
         instance served in the same minutes. A memory peak is a minute whose
-        memory rose by at least high_memory_rise_mb above where it started; a
+        memory rose by at least high_memory_rise_mb above where it started, or
+        above where the instance's previous minute ended when that is lower; a
         CPU peak is a minute whose busiest second reached 80% of the CPU limit.
         For each route the response gives the share of peaks it was in flight
         for, how often it ran at all, and the p95 peak in minutes with and
@@ -32931,12 +33163,15 @@ paths:
       summary: Reverse a finished route split.
       description: |
         Gives the app its previous size back, removes the split's edge rules
-        and deletes the route's app. A split that is still in flight is
+        and deletes the route's app. While instances of the smaller size still
+        run, they are replaced first and the split is returned done with
+        undo_requested_at set; the route stays on its own app until then, and
+        the undo finishes on its own. A split that is still in flight is
         refused with route_split_in_flight; a rolled-back or undone split is
         returned as it is.
       responses:
         '200':
-          description: The undone split.
+          description: The undone split, or the done split whose undo is under way (undo_requested_at).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RouteSplit' }
@@ -53850,7 +54085,7 @@ paths:
       summary: Move an environment branch's expiry.
       description: |
         Sets the branch's expiry to now plus `ttl`, earlier or later. A branch
-        lives at most 30 days after its creation; a branch with managed
+        lives at most 30 days after its creation, 24 hours on the Free plan; a branch with managed
         PostgreSQL copies at most 7 days, so its copies stay in the plan's
         PostgreSQL branch allowance. The copies' expiry moves with the
         branch. A branch whose data is still being copied cannot be extended
@@ -73790,7 +74025,7 @@ paths:
       tags: [workflows]
       operationId: getHostedAgentRun
       summary: Read a hosted run.
-      description: Available after the run finishes. Requires hosted agent access and read scope.
+      description: The run's state and what it has used so far. Requires hosted agent access and read scope.
       parameters:
         - $ref: '#/components/parameters/HostedAgentRunID'
       responses:
@@ -73821,12 +74056,45 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/agent-runs/{id}/events:
+    get:
+      tags: [workflows]
+      operationId: listHostedAgentRunEvents
+      summary: Read or follow a run's timeline.
+      description: |
+        The run's state changes, tool calls, approvals, model calls and
+        output volume in one order. Events hold metadata only: no prompts,
+        tool arguments, results or output text. With `Accept:
+        text/event-stream` the response follows the run: each event is sent
+        with its `seq` as the event ID, and an `end` event closes the stream
+        once the run has ended. A stream closes after 5 minutes; reconnect
+        with `Last-Event-ID` to continue without a gap. Requires hosted
+        agent access and read scope.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentRunID'
+        - { name: after, in: query, required: false, schema: { type: integer, format: int64, minimum: 0, default: 0 }, description: "Return events after this `seq`. With `Last-Event-ID`, the later of the two applies." }
+        - { name: Last-Event-ID, in: header, required: false, schema: { type: integer, format: int64, minimum: 0 }, description: The last event ID a reconnecting stream received. }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 50 }, description: Timeline events to return per page. }
+      responses:
+        '200':
+          description: A page of events, oldest first, or the live stream.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostedAgentRunEventList' }
+            text/event-stream:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/agent-runs/{id}/outputs:
     get:
       tags: [workflows]
       operationId: getHostedAgentRunOutputs
       summary: Read the result, file manifest and log tail of a finished run.
-      description: Includes open, decided and expired requests. Requires hosted agent access and read scope.
+      description: Available after the run finishes. Requires hosted agent access and read scope.
       parameters:
         - $ref: '#/components/parameters/HostedAgentRunID'
       responses:
@@ -73846,7 +74114,7 @@ paths:
       tags: [workflows]
       operationId: listHostedAgentRunApprovals
       summary: Read the tool requests and decisions for a run.
-      description: Requires hosted agent access and read scope.
+      description: Includes open, decided and expired requests. Requires hosted agent access and read scope.
       parameters:
         - $ref: '#/components/parameters/HostedAgentRunID'
       responses:
@@ -131214,6 +131482,7 @@ components:
         ai_customer_daily_cost_limit_millicents: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 1000000000000, description: "AI cost in USD millicents each customer on the plan may use per UTC day in every AI integration of the account. Same rules as ai_customer_daily_token_limit." }
         ai_markup_basis_points: { type: [integer, 'null'], format: int64, minimum: 0, maximum: 100000, description: "AI gateway markup the rate card an assignment creates bills (USD request plans only). On update, null clears it and a missing key keeps it." }
         self_serve_rank: { type: [integer, 'null'], minimum: 1, maximum: 20, description: "Offers the plan to tenants, who may pick it themselves; a higher rank is a bigger plan. Unique per account. A plan with a monthly fee or minimum needs prorate_monthly_fees. On update, null clears it and a missing key keeps it." }
+        features: { type: [array, 'null'], maxItems: 50, items: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,39}$' }, description: "Feature keys the plan includes. Null does not restrict features; an empty list includes none. Applies at once to customers on the plan. On update, null clears the list and a missing key keeps it." }
 
     PlatformTenantPlanResponse:
       description: "One tenant plan."
@@ -131241,6 +131510,7 @@ components:
         ai_customer_daily_cost_limit_millicents: { type: integer, format: int64, description: "AI cost in USD millicents per customer per UTC day in every AI integration; absent when unset." }
         ai_markup_basis_points: { type: integer, format: int64, description: "AI markup an assignment copies into the rate card; absent when unset." }
         self_serve_rank: { type: integer, minimum: 1, maximum: 20, description: "Rank among the plans tenants may pick themselves; absent when the plan is not offered." }
+        features: { type: [array, 'null'], items: { type: string }, description: "Feature keys the plan includes; null when it does not restrict features." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -131252,6 +131522,113 @@ components:
         plans:
           type: array
           items: { $ref: '#/components/schemas/PlatformTenantPlanResponse' }
+
+    CreatePlatformTenantFeatureRequest:
+      description: "A named feature for the account's catalog."
+      type: object
+      required: [key, name]
+      properties:
+        key: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,39}$' }
+        name: { type: string, minLength: 1, maxLength: 80 }
+
+    RenamePlatformTenantFeatureRequest:
+      description: "A feature's new display name."
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+
+    PlatformTenantFeatureResponse:
+      description: "One feature of the account's catalog."
+      type: object
+      required: [key, name, plans, created_at, updated_at]
+      properties:
+        key: { type: string }
+        name: { type: string }
+        plans: { type: array, items: { type: string }, description: "Names of the plans that list the feature." }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    PlatformTenantFeatureListResponse:
+      description: "The account's features by key."
+      type: object
+      required: [features]
+      properties:
+        features: { type: array, items: { $ref: '#/components/schemas/PlatformTenantFeatureResponse' } }
+
+    CreatePlatformTenantFeatureRouteRequest:
+      description: "The requests that need a feature."
+      type: object
+      required: [path, feature]
+      properties:
+        method: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS], description: "Method the route covers; every method when absent. GET covers HEAD." }
+        path: { type: string, pattern: '^/', maxLength: 1024, description: "Path glob, as in edge rules: a trailing /* or /** covers everything below." }
+        feature: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,39}$' }
+
+    PlatformTenantFeatureRouteResponse:
+      description: "One feature route."
+      type: object
+      required: [id, path, feature, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        method: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS], description: "Absent when the route covers every method." }
+        path: { type: string }
+        feature: { type: string }
+        created_at: { type: string, format: date-time }
+
+    PlatformTenantFeatureRouteListResponse:
+      description: "An app's feature routes by path."
+      type: object
+      required: [routes]
+      properties:
+        routes: { type: array, items: { $ref: '#/components/schemas/PlatformTenantFeatureRouteResponse' } }
+
+    CreatePlatformTenantFeatureRouteResponse:
+      description: "The new feature route, and what still lets customers past it."
+      type: object
+      required: [route, unrestricted_plans, warnings]
+      properties:
+        route: { $ref: '#/components/schemas/PlatformTenantFeatureRouteResponse' }
+        unrestricted_plans: { type: array, items: { type: string }, description: "Plans without a feature list; their customers have every feature." }
+        warnings: { type: array, items: { type: string } }
+
+    GrantPlatformTenantFeatureRequest:
+      description: "A feature grant's optional end."
+      type: object
+      properties:
+        expires_at: { type: string, format: date-time, description: "When the grant ends; it has no end when absent." }
+
+    PlatformTenantFeatureGrantResponse:
+      description: "One grant of a feature to a tenant. An ended grant stays listed."
+      type: object
+      required: [feature, granted_by, active, created_at]
+      properties:
+        feature: { type: string }
+        granted_by: { type: string, description: "Who made it: api:<key id> or dashboard:<account id>." }
+        active: { type: boolean }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
+    PlatformTenantFeatureAccess:
+      description: "One feature and whether the tenant has it."
+      type: object
+      required: [key, name, allowed]
+      properties:
+        key: { type: string }
+        name: { type: string }
+        allowed: { type: boolean }
+        source: { type: string, enum: [plan, grant, unrestricted], description: "Why the tenant has it; absent when it does not." }
+
+    PlatformTenantFeaturesResponse:
+      description: "What a tenant has now."
+      type: object
+      required: [tenant_id, restricted, features, grants]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        restricted: { type: boolean, description: "False without a plan in effect, or on a plan without a feature list: the tenant has every feature." }
+        features: { type: array, items: { $ref: '#/components/schemas/PlatformTenantFeatureAccess' } }
+        grants: { type: array, items: { $ref: '#/components/schemas/PlatformTenantFeatureGrantResponse' } }
+        next_change_at: { type: string, format: date-time, description: "When an assigned plan starts or a grant ends; absent when neither is ahead." }
 
     AssignPlatformTenantPlanRequest:
       description: "Moves a tenant onto a plan from the next minute."
@@ -131296,6 +131673,25 @@ components:
         request_budget: { $ref: '#/components/schemas/PlatformTenantPlanBudget' }
         ai_customer_daily_token_limit: { type: integer, format: int64 }
         ai_customer_daily_cost_limit_millicents: { type: integer, format: int64 }
+        features: { type: [array, 'null'], items: { $ref: '#/components/schemas/PlatformTenantSelfPlanFeature' }, description: "What the plan includes; null when it includes everything." }
+
+    PlatformTenantSelfPlanFeature:
+      description: "A feature a plan includes."
+      type: object
+      required: [key, name]
+      properties:
+        key: { type: string }
+        name: { type: string, description: "The provider's display name." }
+
+    PlatformTenantSelfFeaturesResponse:
+      description: "What the calling tenant has now."
+      type: object
+      required: [tenant_id, restricted, features]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        restricted: { type: boolean, description: "False when the tenant has every feature." }
+        features: { type: array, items: { $ref: '#/components/schemas/PlatformTenantFeatureAccess' } }
+        next_change_at: { type: string, format: date-time, description: "When this answer may next change: a new plan starts or a granted feature ends." }
 
     PlatformTenantSelfPlanChange:
       description: "A tenant's plan change: an upgrade applies from the next minute, a downgrade from the next UTC month, and a cancel drops a pending downgrade."
@@ -151212,7 +151608,7 @@ components:
           description: Slug of the new environment.
         ttl:
           type: string
-          description: Time to live, a duration such as 24h between 1h and 720h. Defaults to 168h.
+          description: Time to live, a duration such as 24h between 1h and 720h. Defaults to 168h. On the Free plan the maximum and the default are 24h.
         egress:
           type: string
           enum: [live, contained, simulated]
@@ -151291,7 +151687,7 @@ components:
       description: "Moves a branch's expiry."
       type: object
       properties:
-        ttl: { type: string, description: "The time from now the branch lives, such as 48h. Empty takes the default (168h)." }
+        ttl: { type: string, description: "The time from now the branch lives, such as 48h; on the Free plan at most 24h. Empty takes the default (168h), or the rest of the branch's lifetime if that is shorter." }
 
     ProjectEnvironmentBranchListResponse:
       description: "The branches of one parent environment."
@@ -161944,6 +162340,9 @@ components:
             repository: { type: string }
             number: { type: integer, format: int64 }
             installation_id: { type: integer, format: int64 }
+        context:
+          type: string
+          description: The agent context whose drives the run's VM gets, as name or name@version.
         state: { type: string, enum: [queued, starting, running, delivering, succeeded, failed, cancelled, timed_out, out_of_memory] }
         ram_mb: { type: integer }
         timeout_sec: { type: integer }
@@ -161954,6 +162353,40 @@ components:
         cancel_requested_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
         outcome: { $ref: '#/components/schemas/HostedAgentOutcome' }
+        usage: { $ref: '#/components/schemas/HostedAgentRunUsage' }
+
+    HostedAgentRunUsage:
+      description: What a hosted run has used so far. Only reading one run returns it.
+      type: object
+      required: [model_spend_millicents, model_calls, tool_calls, refused_tool_calls]
+      properties:
+        model_spend_millicents: { type: integer, format: int64 }
+        model_budget_millicents: { type: integer, format: int64, description: "The run's model spend cap, once it is running." }
+        model_calls: { type: integer, format: int64 }
+        tool_calls: { type: integer }
+        refused_tool_calls: { type: integer }
+        boot_ms: { type: integer }
+        peak_memory_mb: { type: integer, format: int64, description: "Set once the run's VM has stopped." }
+
+    HostedAgentRunEventList:
+      description: A page of a hosted run's timeline, oldest first.
+      type: object
+      required: [items, next_after, dropped, finished]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/HostedAgentRunEvent' } }
+        next_after: { type: integer, format: int64, description: "The `after` value of the next page." }
+        dropped: { type: integer, format: int64, description: Events left out because the timeline was full. }
+        finished: { type: boolean, description: The run has ended and this page reaches the end of its timeline. }
+
+    HostedAgentRunEvent:
+      description: One entry of a hosted run's timeline.
+      type: object
+      required: [seq, type, at, data]
+      properties:
+        seq: { type: integer, format: int64, description: "The event's position, from 1 without gaps." }
+        type: { type: string, enum: [state, boot, cancel_requested, output, tool_started, tool_finished, tool_refused, approval_requested, approval_closed, tainted, model_call] }
+        at: { type: string, format: date-time }
+        data: { type: object, additionalProperties: true, description: Metadata of the event; its keys depend on the type. }
 
     HostedAgentApprovalList:
       description: The tool requests of one hosted run.
@@ -168288,7 +168721,7 @@ components:
         mem_peak_p95_mb: { type: integer }
         mem_peak_max_mb: { type: integer }
         mem_limit_mb: { type: integer, description: "The app's memory limit; 0 when unknown." }
-        high_memory_rise_mb: { type: integer, description: "Rise above the minute's starting memory that counted as a memory peak in this window." }
+        high_memory_rise_mb: { type: integer, description: "Rise above the minute's starting memory (or the previous minute's last, when lower) that counted as a memory peak in this window." }
         high_memory_minutes: { type: integer }
         unattributed_high_memory_minutes: { type: integer, description: "Memory peaks with no request in flight, such as background work." }
         cpu_peak_p95_millicores: { type: integer }
@@ -168330,6 +168763,7 @@ components:
         phase: { type: string, enum: [creating, deploying, rule_live, done, rolled_back, undone] }
         warning: { type: string }
         error: { type: string }
+        undo_requested_at: { type: string, format: date-time, description: "Set on a done split whose undo is under way: the route stays on its own app until the app runs at previous_ram_mb again." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     RouteSplitsResponse:
@@ -172339,6 +172773,15 @@ components:
             Empty on the success path — `status` carries the
             closed-set signal there.
 
+    SandboxSyncConflict:
+      type: object
+      required: [path, local, remote, base]
+      description: "A path a workspace sync refused: what the push sent (local), what the sandbox holds (remote) and what the push expected there (base), each a version such as f:<sha256>, s:<sha256> for a link, or - for absent."
+      properties:
+        path: { type: string, description: "Path relative to the synced directory." }
+        local: { type: string }
+        remote: { type: string }
+        base: { type: string }
     SandboxJobRevisionSummary:
       type: object
       description: Retained execution counts and measurements for a single sandbox job revision.
@@ -172481,6 +172924,10 @@ components:
           type: array
           items: { $ref: '#/components/schemas/ReleaseRestorePoint' }
           description: "rollback_crosses_release: how to restore each managed PostgreSQL database to before those releases."
+        sync_conflicts:
+          type: array
+          items: { $ref: '#/components/schemas/SandboxSyncConflict' }
+          description: "sandbox_sync_conflict: each path a workspace sync refused; nothing was changed."
         restore_plan_hash:
           type: string
           pattern: '^[0-9a-f]{64}$'
@@ -172527,7 +172974,13 @@ components:
           format: uri
           description: |
             On a `consumer_plan_limit_exceeded` 429, the API's hosted page
-            where the consumer moves to another plan.
+            where the consumer moves to another plan. On a platform tenant's
+            request budget or missing feature refusal, the tenant's plan page.
+        feature:
+          type: string
+          description: |
+            On a `tenant_feature_not_included` 403, the key of the plan
+            feature the platform tenant lacks.
         billing_portal_url: { type: string, format: uri }
         paddle_checkout_url:
           type: string

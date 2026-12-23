@@ -47,3 +47,28 @@ func TestMigrateUpFailsOnAnInvalidIndex(t *testing.T) {
 		t.Fatalf("after dropping it: %v", err)
 	}
 }
+
+// Test packages migrate their own schemas of one shared database. An index
+// that another schema is still building, or left half built, must not fail
+// this schema's migration.
+func TestCheckNoInvalidIndexesIgnoresOtherSchemas(t *testing.T) {
+	ctx := t.Context()
+	mine, other := pgtest.Open(t), pgtest.Open(t)
+	for _, stmt := range []string{
+		`CREATE TABLE h73_other (v int)`,
+		`INSERT INTO h73_other VALUES (1), (1)`,
+	} {
+		if _, err := other.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := other.Exec(ctx, `CREATE UNIQUE INDEX CONCURRENTLY h73_other_v ON h73_other (v)`); err == nil {
+		t.Fatal("unique build over duplicates succeeded")
+	}
+	if err := db.CheckNoInvalidIndexes(ctx, other); !errors.Is(err, db.ErrInvalidIndexes) || !strings.Contains(err.Error(), "h73_other_v") {
+		t.Fatalf("the schema with the invalid index = %v, want ErrInvalidIndexes naming it", err)
+	}
+	if err := db.CheckNoInvalidIndexes(ctx, mine); err != nil {
+		t.Fatalf("another schema's invalid index: %v", err)
+	}
+}

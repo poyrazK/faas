@@ -51,5 +51,9 @@ export type PlatformTenantPlanRequest = {
    * Offers the plan to tenants, who may pick it themselves; a higher rank is a bigger plan. Unique per account. A plan with a monthly fee or minimum needs prorate_monthly_fees. On update, null clears it and a missing key keeps it.
    */
   self_serve_rank?: number | null;
+  /**
+   * Feature keys the plan includes. Null does not restrict features; an empty list includes none. Applies at once to customers on the plan. On update, null clears the list and a missing key keeps it.
+   */
+  features?: any[] | null;
 };
 

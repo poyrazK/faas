@@ -165,6 +165,20 @@ func routeSplits(t *testing.T, s contractTestStore) {
 	if err != nil || containsSplit(inFlight, split.ID) {
 		t.Fatalf("a done split is still in flight: %+v, %v", inFlight, err)
 	}
+	// An undo that waits for the app's instances is the worker's again.
+	undoing := got
+	undoing.UndoRequestedAt = time.Now().UTC().Truncate(time.Millisecond)
+	if undoing, err = s.AdvanceRouteSplit(ctx, undoing, state.RouteSplitDone); err != nil || !undoing.Undoing() {
+		t.Fatalf("record an undo = %+v, %v", undoing, err)
+	}
+	inFlight, err = s.InFlightRouteSplits(ctx, state.RouteSplitCursor{}, 10)
+	if err != nil || !containsSplit(inFlight, split.ID) {
+		t.Fatalf("a split being undone is not listed: %+v, %v", inFlight, err)
+	}
+	undoing.UndoRequestedAt = time.Time{}
+	if undoing, err = s.AdvanceRouteSplit(ctx, undoing, state.RouteSplitDone); err != nil || undoing.Undoing() {
+		t.Fatalf("drop an undo = %+v, %v", undoing, err)
+	}
 	listed, err := s.RouteSplitsForApp(ctx, acct.ID, source.ID, 10)
 	if err != nil || len(listed) != 1 || listed[0].ID != split.ID {
 		t.Fatalf("listed = %+v, %v", listed, err)

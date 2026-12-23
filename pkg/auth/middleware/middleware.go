@@ -925,8 +925,9 @@ func platformTenantSelfPathAllowed(method, path string) bool {
 	if suffix == "product" || suffix == "product/billing" {
 		return method == http.MethodGet
 	}
-	// ADR-20261219084814: a customer reads and changes its own plan.
-	if suffix == "plan" {
+	// ADR-20261219084814: a customer reads and changes its own plan;
+	// ADR-20261221215854: and reads its features.
+	if suffix == "plan" || suffix == "features" {
 		return method == http.MethodGet
 	}
 	if suffix == "plan-changes" {

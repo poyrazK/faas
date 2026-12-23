@@ -211,12 +211,19 @@ message ConsumerUpgradeLinkRequest {
 message PlatformTenantUpgradeLinkRequest {
   string account_id = 1;
   string tenant_id = 2;
+  // features, when set, asks for a link only if a bigger plan the tenant
+  // can pick includes all of them (ADR-20261221215854 §5).
+  repeated string features = 3;
 }
 
 message ConsumerUpgradeLinkResponse {
   // url is empty when the app offers no upgrade.
   string url = 1;
   int64 expires_at_unix_ms = 2;
+  // checked_features echoes the features of a PlatformTenantUpgradeLink
+  // request the answer took into account. An apid that predates the field
+  // leaves it empty, and its link must not be used for a feature.
+  repeated string checked_features = 3;
 }
 
 message EnrollOAuthConsumerRequest {

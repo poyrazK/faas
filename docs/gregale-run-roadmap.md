@@ -31,7 +31,7 @@ structured results, artifacts and per-customer controls**.
 
 ## Baseline
 
-- Source Runs are preview; image runs and Agents remain internally gated.
+- Source Runs are beta (ADR-171 amendment 10); image runs and Agents remain internally gated.
 - This branch replaces the source Run response cache with atomic 24-hour
   admission identities. Runs-only replay keys remain scoped by API-key family.
 - Mainline already checks unsuccessful terminal Run statuses in JSON wait mode
@@ -196,7 +196,7 @@ and redrive. Agents can release their compute while work runs and resume from a
 verified, deduplicated completion event. Account receiver management remains
 separate from runs-only credentials. See the
 [diagnostics and completion ADR](adr/20261115160000-run-diagnostics-and-completion.md)
-and [usage guide](executions.md#build-diagnostics). New subscriptions retain the
+and [usage guide](run-extensions.md#build-diagnostics). New subscriptions retain the
 Run API/V2 preview gates; disabling writers preserves reads and pending deliveries.
 The hosted Agents service still needs its own persisted resume and deduplication
 journey using these primitives.

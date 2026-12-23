@@ -41,6 +41,14 @@ type fakeHost struct {
 	// releasedAfterDelete is set when a release came after the app's delete.
 	releasedAfterDelete bool
 	releaseErr          *api.Problem
+	// replaced counts the requests to replace an app's instances.
+	replaced   map[string]int
+	replaceErr *api.Problem
+}
+
+func (h *fakeHost) ReplaceInstances(_ context.Context, _ state.Account, app state.App) *api.Problem {
+	h.replaced[app.ID]++
+	return h.replaceErr
 }
 
 func (h *fakeHost) Bindings(context.Context, state.App) ([]routesplit.Binding, *api.Problem) {
@@ -170,7 +178,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f := &fixture{ctx: ctx, store: store, acct: acct, source: source, clock: time.Now()}
 	f.host = &fakeHost{store: store, resized: map[string]int{}, deleted: map[string]bool{},
-		bound: map[string][]routesplit.Binding{}, boundFrom: map[string]string{}, released: map[string]bool{},
+		bound: map[string][]routesplit.Binding{}, boundFrom: map[string]string{}, released: map[string]bool{}, replaced: map[string]int{},
 		split: &routeresources.Split{Kind: routeresources.SplitMemory, Route: "GET /exports/{id}", Method: "GET", PathGlob: "/exports/*",
 			RouteRAMMB: 1920, CurrentRAMMB: 1024, MainRAMMB: 256}}
 	f.svc = &routesplit.Service{Store: store, Host: f.host, Now: func() time.Time { return f.clock }}
@@ -833,6 +841,159 @@ func TestUndoKeepsSplitWhenTargetSurvives(t *testing.T) {
 	}
 	if got := f.read(t, split.ID); got.Phase != state.RouteSplitDone {
 		t.Fatalf("split after a failed undo = %+v", got)
+	}
+}
+
+// splitToDone applies the fixture's memory split and runs it to done.
+func (f *fixture) splitToDone(t *testing.T) state.RouteSplit {
+	t.Helper()
+	split, prob := f.svc.Apply(f.ctx, f.acct, f.source, f.request())
+	if prob != nil {
+		t.Fatalf("apply: %+v", prob)
+	}
+	if err := f.store.MarkDeploymentLive(f.ctx, split.TargetDeploymentID); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Step(f.ctx)
+	f.svc.Step(f.ctx)
+	done := f.read(t, split.ID)
+	if done.Phase != state.RouteSplitDone || !done.MainResized {
+		t.Fatalf("split = %+v", done)
+	}
+	return done
+}
+
+func (f *fixture) instance(t *testing.T, st state.State, ramMB int) state.Instance {
+	t.Helper()
+	deps, err := f.store.ListDeploymentsForApp(f.ctx, f.source.ID, 1, 0)
+	if err != nil || len(deps) != 1 {
+		t.Fatalf("source deployments = %v, %v", deps, err)
+	}
+	ins, err := f.store.CreateInstance(f.ctx, f.source.ID, deps[0].ID, string(st), ramMB, "node-1", uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ins
+}
+
+// routed reports whether the route still goes to its own app.
+func (f *fixture) routed(t *testing.T, split state.RouteSplit) bool {
+	t.Helper()
+	rules, err := f.store.ListEdgeRulesForApp(f.ctx, f.source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted := f.host.deleted[split.TargetAppID]; deleted == (len(rules) > 0) {
+		t.Fatalf("route's app deleted = %v with %d rules", deleted, len(rules))
+	}
+	return len(rules) > 0
+}
+
+// Amendment 9: an undo sends the route back only once no instance of the
+// smaller size can take its requests.
+func TestUndoWaitsForUndersizedInstances(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state state.State
+		ramMB int
+		waits bool
+	}{
+		{"running at the smaller size", state.StateRunning, 256, true},
+		{"starting at the smaller size", state.StateColdBooting, 256, true},
+		{"frozen at the smaller size", state.StateFrozen, 256, true},
+		{"draining at the smaller size", state.StateDraining, 256, false},
+		{"parked at the smaller size", state.StateParked, 256, false},
+		{"running at the size it gets back", state.StateRunning, 1024, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			done := f.splitToDone(t)
+			ins := f.instance(t, tc.state, tc.ramMB)
+			got, prob := f.svc.Undo(f.ctx, f.acct, f.source, done)
+			if prob != nil {
+				t.Fatalf("undo: %+v", prob)
+			}
+			if f.host.resized[f.source.ID] != 1024 {
+				t.Fatalf("resized %v", f.host.resized)
+			}
+			if !tc.waits {
+				if got.Phase != state.RouteSplitUndone || f.routed(t, done) || f.host.replaced[f.source.ID] != 0 {
+					t.Fatalf("undo = %+v, replaced %v", got, f.host.replaced)
+				}
+				return
+			}
+			if !got.Undoing() || !f.routed(t, done) || f.host.replaced[f.source.ID] != 1 {
+				t.Fatalf("undo = %+v, replaced %v", got, f.host.replaced)
+			}
+			if resp := routesplit.Response(got, "shop"); resp.Phase != "done" || resp.UndoRequestedAt == "" {
+				t.Fatalf("response = %+v", resp)
+			}
+			f.svc.Step(f.ctx)
+			if now := f.read(t, done.ID); !now.Undoing() || !f.routed(t, done) {
+				t.Fatalf("with the instance still small the split is %+v", now)
+			}
+			if err := f.store.UpdateInstanceState(f.ctx, ins.ID, string(state.StateDraining)); err != nil {
+				t.Fatal(err)
+			}
+			f.instance(t, state.StateRunning, 1024)
+			f.svc.Step(f.ctx)
+			if now := f.read(t, done.ID); now.Phase != state.RouteSplitUndone || !now.UndoRequestedAt.IsZero() || f.routed(t, done) {
+				t.Fatalf("after the replacement the split is %+v", now)
+			}
+		})
+	}
+}
+
+// While an undo waits, asking again answers the same split and a new split of
+// the app is refused; a refused replacement is asked for again.
+func TestUndoUnderWay(t *testing.T) {
+	f := newFixture(t)
+	done := f.splitToDone(t)
+	f.instance(t, state.StateRunning, 256)
+	f.host.replaceErr = api.NewProblem(http.StatusConflict, api.CodeConflict, "Restart already in progress", "wait")
+	first, prob := f.svc.Undo(f.ctx, f.acct, f.source, done)
+	if prob != nil || !first.Undoing() {
+		t.Fatalf("undo = %+v, %+v", first, prob)
+	}
+	again, prob := f.svc.Undo(f.ctx, f.acct, f.source, f.read(t, done.ID))
+	if prob != nil || !again.UndoRequestedAt.Equal(first.UndoRequestedAt) || f.host.replaced[f.source.ID] != 2 {
+		t.Fatalf("second undo = %+v, %+v, replaced %v", again, prob, f.host.replaced)
+	}
+	held, ok, err := f.store.ClaimRouteSplit(f.ctx, again, time.Now().Add(time.Minute))
+	if err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	if busy, prob := f.svc.Undo(f.ctx, f.acct, f.source, again); prob != nil || !busy.Undoing() {
+		t.Fatalf("undo while the worker holds it = %+v, %+v", busy, prob)
+	}
+	if err := f.store.ReleaseRouteSplit(f.ctx, held); err != nil {
+		t.Fatal(err)
+	}
+	if _, prob := f.svc.Apply(f.ctx, f.acct, f.source, f.request()); prob == nil || prob.Code != api.CodeRouteSplitInFlight {
+		t.Fatalf("apply during an undo: %+v", prob)
+	}
+}
+
+// An undo whose instances are never replaced ends with a warning and the
+// route still on its own app; it can be asked for again.
+func TestUndoGivesUpAfterTimeout(t *testing.T) {
+	f := newFixture(t)
+	done := f.splitToDone(t)
+	ins := f.instance(t, state.StateRunning, 256)
+	if _, prob := f.svc.Undo(f.ctx, f.acct, f.source, done); prob != nil {
+		t.Fatalf("undo: %+v", prob)
+	}
+	f.clock = f.clock.Add(api.RouteSplitUndoTimeout + time.Second)
+	f.svc.Step(f.ctx)
+	got := f.read(t, done.ID)
+	if got.Phase != state.RouteSplitDone || got.Undoing() || !strings.Contains(got.Warning, "1024 MB") || !f.routed(t, done) {
+		t.Fatalf("split after the timeout = %+v", got)
+	}
+	if err := f.store.UpdateInstanceState(f.ctx, ins.ID, string(state.StateStopped)); err != nil {
+		t.Fatal(err)
+	}
+	if undone, prob := f.svc.Undo(f.ctx, f.acct, f.source, got); prob != nil || undone.Phase != state.RouteSplitUndone || f.routed(t, done) {
+		t.Fatalf("second undo = %+v, %+v", undone, prob)
 	}
 }
 

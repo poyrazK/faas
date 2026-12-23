@@ -21,9 +21,12 @@ func captureBranchAutomationDB(ctx context.Context, db sqlc.DBTX, clone *Project
 	clone.capturedCrons = make(map[string]projectCloneCrons, len(apps))
 	clone.capturedEventSubscriptions = make(map[string]projectCloneEventSubscriptions, len(apps))
 	for _, appID := range apps {
-		crons, err := captureCloneCronsDB(ctx, db, appID, clone.SourceSlug)
-		if err != nil {
-			return err
+		var crons projectCloneCrons
+		if clone.branch == nil || !clone.branch.OmitCrons {
+			var err error
+			if crons, err = captureCloneCronsDB(ctx, db, appID, clone.SourceSlug); err != nil {
+				return err
+			}
 		}
 		subscriptions, err := captureCloneEventSubscriptionsDB(ctx, db, appID, clone.SourceSlug)
 		if err != nil {
@@ -38,9 +41,12 @@ func (m *MemStore) captureBranchAutomationLocked(clone *ProjectEnvironmentClone,
 	clone.capturedCrons = make(map[string]projectCloneCrons, len(apps))
 	clone.capturedEventSubscriptions = make(map[string]projectCloneEventSubscriptions, len(apps))
 	for appID := range apps {
-		crons, err := m.captureCloneCronsLocked(appID, clone.SourceSlug)
-		if err != nil {
-			return err
+		var crons projectCloneCrons
+		if clone.branch == nil || !clone.branch.OmitCrons {
+			var err error
+			if crons, err = m.captureCloneCronsLocked(appID, clone.SourceSlug); err != nil {
+				return err
+			}
 		}
 		subscriptions, err := m.captureCloneEventSubscriptionsLocked(appID, clone.SourceSlug)
 		if err != nil {

@@ -205,7 +205,7 @@ func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, a
 			continue
 		}
 		if s.scfg.DesktopRunSteps {
-			if g, ok := planDesktopRunGroup(uses, i, answered, w, h); ok {
+			if g, ok := planDesktopRunGroup(uses, i, answered, w, h, s.scfg.DesktopRunWaitSteps); ok {
 				group := s.runDesktopRunGroup(ctx, work, uses, g)
 				if group == nil {
 					return
@@ -306,16 +306,21 @@ func (s *Sandboxes) runDesktopRunTool(ctx context.Context, work *desktopRunWork,
 	return desktopRunError(u, "no tool named "+u.Name), ""
 }
 
-// desktopRunWait pauses for a wait member, at most SandboxDesktopRunWaitMaxSec.
-func desktopRunWait(ctx context.Context, u desktoprun.ToolUse) agentstore.SandboxDesktopRunResult {
+// desktopRunWaitFor is how long a wait member pauses, at most
+// SandboxDesktopRunWaitMaxSec.
+func desktopRunWaitFor(input json.RawMessage) time.Duration {
 	var in struct {
 		Duration float64 `json:"duration"`
 	}
-	_ = json.Unmarshal(u.Input, &in)
-	d := time.Duration(min(max(in.Duration, 0), float64(api.SandboxDesktopRunWaitMaxSec)) * float64(time.Second))
+	_ = json.Unmarshal(input, &in)
+	return time.Duration(min(max(in.Duration, 0), float64(api.SandboxDesktopRunWaitMaxSec)) * float64(time.Second))
+}
+
+// desktopRunWait pauses for a wait member that is no step of a group.
+func desktopRunWait(ctx context.Context, u desktoprun.ToolUse) agentstore.SandboxDesktopRunResult {
 	select {
 	case <-ctx.Done():
-	case <-time.After(d):
+	case <-time.After(desktopRunWaitFor(u.Input)):
 	}
 	return agentstore.SandboxDesktopRunResult{ToolUseID: u.ID, Toolset: u.Toolset, Member: u.Name, Input: u.Input, Text: "OK"}
 }

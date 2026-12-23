@@ -5,8 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -29,7 +28,7 @@ type StorageStore interface {
 // as they are. Run it only after every s3-gatewayd holds the domain
 // identity: a re-sealed credential no longer opens with the fleet identity,
 // and a gateway without the domain refuses to start over it.
-func MigrateStorage(ctx context.Context, store StorageStore, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func MigrateStorage(ctx context.Context, store StorageStore, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil || len(legacy) == 0 {
 		return MigrationReport{}, errors.New("sealmigrate: storage migration needs the store, the domain identity and the legacy identities")
 	}
@@ -45,7 +44,7 @@ type StorageLister interface {
 // identities still open (ADR 20261022111812, the contract step's
 // precondition): s3-gatewayd may drop the fleet and host identities only
 // once Pending is zero.
-func CheckStorage(ctx context.Context, store StorageLister, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func CheckStorage(ctx context.Context, store StorageLister, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil {
 		return MigrationReport{}, errors.New("sealmigrate: storage check needs the store and the domain identity")
 	}
@@ -54,7 +53,7 @@ func CheckStorage(ctx context.Context, store StorageLister, domain *age.X25519Id
 
 // walkStorage visits every listed S3 credential. With reseal nil it only
 // counts.
-func walkStorage(ctx context.Context, store StorageLister, domain *age.X25519Identity, legacy []*age.X25519Identity, reseal func(ctx context.Context, id string, old []byte, kid string, sealed []byte) (bool, error)) (MigrationReport, error) {
+func walkStorage(ctx context.Context, store StorageLister, domain *agekey.Identity, legacy []*agekey.Identity, reseal func(ctx context.Context, id string, old []byte, kid string, sealed []byte) (bool, error)) (MigrationReport, error) {
 	kid := domain.Recipient().String()
 	report := MigrationReport{Domain: sealdomain.Storage, Target: kid}
 	afterID := ""

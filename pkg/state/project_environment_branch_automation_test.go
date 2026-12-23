@@ -2,6 +2,7 @@ package state_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -59,12 +60,32 @@ func projectEnvironmentBranchCopiesAutomationPaused(t *testing.T, s contractTest
 		t.Fatal(err)
 	}
 
+	// A plan whose branches carry no crons is not held to the cron limit.
+	noRoom := limits
+	noRoom.CronLimitPerApp, noRoom.CronLimitPerAccount = 2, 2
+	withoutCrons := state.ProjectEnvironmentBranchCreate{
+		AccountID: acct.ID, ProjectID: project.ID, ParentSlug: "production", Slug: "pr-8",
+		ExpiresAt: time.Now().Add(time.Hour), EgressMode: state.EnvironmentBranchEgressLive,
+		MaxDepth: api.EnvironmentBranchMaxDepth, MaxBranches: limits.EnvironmentBranches,
+	}
+	var quota *state.CronQuotaError
+	if _, _, _, err := s.CreateProjectEnvironmentBranch(ctx, withoutCrons, noRoom); !errors.As(err, &quota) {
+		t.Fatalf("branch past the cron limit: %v", err)
+	}
+	withoutCrons.OmitCrons = true
+	if _, _, _, err := s.CreateProjectEnvironmentBranch(ctx, withoutCrons, noRoom); err != nil {
+		t.Fatalf("branch without crons: %v", err)
+	}
+
 	crons, err := s.ListCronsForApp(ctx, app.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	branchCrons := map[string]state.Cron{}
 	for _, c := range crons {
+		if c.DeploymentScope == "pr-8" {
+			t.Fatalf("a branch without crons has one: %+v", c)
+		}
 		if c.DeploymentScope == "pr-7" {
 			branchCrons[c.Path] = c
 		}

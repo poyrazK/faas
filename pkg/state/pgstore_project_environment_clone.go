@@ -171,7 +171,7 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 		}
 	}
 	if !clone.ShareResources && !clone.ManagedBindingsPrepared {
-		if clone.branch != nil {
+		if clone.branch != nil && !clone.branch.RefuseManagedData {
 			// A branch copies managed PostgreSQL and object storage after it
 			// is created (ADR-20261031193635 slices 2 and 3).
 			postgres, err := checkProjectEnvironmentBranchManagedBindings(ctx, tx, clone)

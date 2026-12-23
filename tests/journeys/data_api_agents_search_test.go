@@ -448,10 +448,12 @@ func (j *dataAPIAgentsSearchJourney) queryInsights(t *testing.T) {
 		report = buf.String()
 		return strings.Contains(report, ".journey_docs") && strings.Contains(report, `"indexes":"live"`), tail(report, 600)
 	})
-	tool := j.mcp.callTool(t, "gregale_get_data_insights", map[string]any{"app": j.app, "since": "1h"})
-	if !strings.Contains(tool, "journey_docs") {
-		t.Fatalf("gregale_get_data_insights does not rank the journey_docs reads: %s", tail(tool, 600))
-	}
+	// Each report reads the retained request log again, and one read can come
+	// back partial ("log_gap") without the reads the previous one had.
+	eventually(t, "gregale_get_data_insights to rank the journey_docs reads", time.Minute, 5*time.Second, func() (bool, string) {
+		tool := j.mcp.callTool(t, "gregale_get_data_insights", map[string]any{"app": j.app, "since": "1h"})
+		return strings.Contains(tool, "journey_docs"), tail(tool, 600)
+	})
 }
 
 // signedFileLink stores a file with a server key, signs a 7-day download

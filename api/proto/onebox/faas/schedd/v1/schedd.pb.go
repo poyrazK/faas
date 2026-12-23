@@ -8011,7 +8011,17 @@ type AgentRunStart struct {
 	// deadline_sec is the seller's timeout when the run's timeout_sec is a
 	// guest ceiling above it (ADR-20261027090016 amendment 3); 0: the run's
 	// timeout_sec.
-	DeadlineSec   int32 `protobuf:"varint,12,opt,name=deadline_sec,json=deadlineSec,proto3" json:"deadline_sec,omitempty"`
+	DeadlineSec int32 `protobuf:"varint,12,opt,name=deadline_sec,json=deadlineSec,proto3" json:"deadline_sec,omitempty"`
+	// context_src_key and context_deps_key are the storage keys of the run's
+	// agent context images (ADR-20261027090019 §3), attached read-only after
+	// the input drive. Empty (or an older agentd): no context. A run with a
+	// context cold boots; deps needs src.
+	ContextSrcKey  string `protobuf:"bytes,13,opt,name=context_src_key,json=contextSrcKey,proto3" json:"context_src_key,omitempty"`
+	ContextDepsKey string `protobuf:"bytes,14,opt,name=context_deps_key,json=contextDepsKey,proto3" json:"context_deps_key,omitempty"`
+	// context_pkg_key is the storage key of the context's package image
+	// (ADR-20261218233807 §2), attached read-only after the others and
+	// mounted at /context. Empty (or an older agentd): none. It needs src.
+	ContextPkgKey string `protobuf:"bytes,15,opt,name=context_pkg_key,json=contextPkgKey,proto3" json:"context_pkg_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8128,6 +8138,27 @@ func (x *AgentRunStart) GetDeadlineSec() int32 {
 		return x.DeadlineSec
 	}
 	return 0
+}
+
+func (x *AgentRunStart) GetContextSrcKey() string {
+	if x != nil {
+		return x.ContextSrcKey
+	}
+	return ""
+}
+
+func (x *AgentRunStart) GetContextDepsKey() string {
+	if x != nil {
+		return x.ContextDepsKey
+	}
+	return ""
+}
+
+func (x *AgentRunStart) GetContextPkgKey() string {
+	if x != nil {
+		return x.ContextPkgKey
+	}
+	return ""
 }
 
 // AgentRunRelay is placement data for the run's relay assertion (ADR-20261027090010
@@ -13694,7 +13725,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05frame\"-\n" +
 	"\x0eAgentRunExtend\x12\x1b\n" +
 	"\tcredit_ms\x18\x01 \x01(\x03R\bcreditMs\"\x11\n" +
-	"\x0fAgentRunProceed\"\xa9\x03\n" +
+	"\x0fAgentRunProceed\"\xa3\x04\n" +
 	"\rAgentRunStart\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1d\n" +
 	"\n" +
@@ -13709,7 +13740,10 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x18pause_during_model_calls\x18\n" +
 	" \x01(\bR\x15pauseDuringModelCalls\x125\n" +
 	"\x17history_peak_private_mb\x18\v \x01(\x05R\x14historyPeakPrivateMb\x12!\n" +
-	"\fdeadline_sec\x18\f \x01(\x05R\vdeadlineSec\"\x8d\x01\n" +
+	"\fdeadline_sec\x18\f \x01(\x05R\vdeadlineSec\x12&\n" +
+	"\x0fcontext_src_key\x18\r \x01(\tR\rcontextSrcKey\x12(\n" +
+	"\x10context_deps_key\x18\x0e \x01(\tR\x0econtextDepsKey\x12&\n" +
+	"\x0fcontext_pkg_key\x18\x0f \x01(\tR\rcontextPkgKey\"\x8d\x01\n" +
 	"\rAgentRunRelay\x12\x1f\n" +
 	"\vlease_token\x18\x01 \x01(\tR\n" +
 	"leaseToken\x12\x1b\n" +

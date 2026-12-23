@@ -84,6 +84,10 @@ type AgentRunConfig struct {
 	// (ADR-20261128180407 amendment 2 §5). None: only cold sessions'
 	// captures fill the slots.
 	SandboxPrewarm []SandboxPrewarmShape
+	// SandboxSnapshotStore records the warm session snapshots, so a restart
+	// keeps those that still restore (ADR-20261027090013 §12). nil: they
+	// last as long as the process.
+	SandboxSnapshotStore SandboxSnapshotStore
 }
 
 // AgentRunAdmission is one run's machine (ADR-20261027090010 §5), already checked
@@ -99,6 +103,12 @@ type AgentRunAdmission struct {
 	Relay *AgentRunRelay
 	// InputKey is the run's input drive; empty: none.
 	InputKey string
+	// ContextSrcKey and ContextDepsKey are the run's context images
+	// (ADR-20261027090019 §3); empty: none. Such a run cold boots.
+	ContextSrcKey  string
+	ContextDepsKey string
+	// ContextPkgKey is the context's package image (ADR-20261218233807 §2).
+	ContextPkgKey string
 	// PauseDuringModelCalls is the version's model-wait pause opt-in.
 	PauseDuringModelCalls bool
 	// HistoryPeakMB is the version's p95 private peak (ADR-20261027090015
@@ -183,9 +193,11 @@ type AgentRunner struct {
 	snapshots map[agentSnapshotShape]*AgentRunSnapshot
 	capturing map[agentSnapshotShape]bool
 	// sandboxSnaps and sandboxCapturing are sessions' warm snapshots, under
-	// snapMu, per schedd process like the preset snapshots.
+	// snapMu. cfg.SandboxSnapshotStore, if set, keeps them over a restart.
 	sandboxSnaps     map[sandboxSnapshotShape]sandboxSnapshot
 	sandboxCapturing map[sandboxSnapshotShape]bool
+	// sandboxCaptureFailed is when a shape's last capture failed.
+	sandboxCaptureFailed map[sandboxSnapshotShape]time.Time
 }
 
 // NewAgentRunner returns a runner, or ErrAgentRunsDisabled when the config
@@ -215,7 +227,8 @@ func NewAgentRunner(engine *Engine, router agentRunRouter, cfg AgentRunConfig) (
 	return &AgentRunner{engine: engine, router: router, cfg: cfg, pool: pool, largePool: largePool, basePool: basePool,
 		prewarmSalt: uuid.NewString(),
 		snapshots:   map[agentSnapshotShape]*AgentRunSnapshot{}, capturing: map[agentSnapshotShape]bool{},
-		sandboxSnaps: map[sandboxSnapshotShape]sandboxSnapshot{}, sandboxCapturing: map[sandboxSnapshotShape]bool{}}, nil
+		sandboxSnaps: map[sandboxSnapshotShape]sandboxSnapshot{}, sandboxCapturing: map[sandboxSnapshotShape]bool{},
+		sandboxCaptureFailed: map[sandboxSnapshotShape]time.Time{}}, nil
 }
 
 // Run admits one agent run, streams it on the chosen node's vmmd, and
@@ -245,7 +258,14 @@ func (r *AgentRunner) Run(ctx context.Context, a AgentRunAdmission, run agentrun
 	shape := agentSnapshotShape{node: placement.NodeID, vcpu: a.VCPU, memMiB: a.RAMMB, cpuMilli: a.CPUMillicores}
 	spec := AgentRunSpec{Instance: placement.Instance, AccountID: a.AccountID, Plan: a.Plan, BaseKey: r.cfg.BaseKey,
 		LayerKey: r.cfg.LayerKey, VCPU: a.VCPU, MemSizeMiB: a.RAMMB, CPUMillicores: a.CPUMillicores, Relay: a.Relay,
-		InputKey: a.InputKey, Snapshot: r.snapshotFor(shape), ModelWaitPauseAfter: r.modelWaitPauseAfter(a), DeadlineSec: a.DeadlineSec}
+		InputKey: a.InputKey, ContextSrcKey: a.ContextSrcKey, ContextDepsKey: a.ContextDepsKey, ContextPkgKey: a.ContextPkgKey,
+		Snapshot: r.snapshotFor(shape), ModelWaitPauseAfter: r.modelWaitPauseAfter(a), DeadlineSec: a.DeadlineSec}
+	if spec.ContextSrcKey != "" {
+		// Preset snapshots carry no context drives yet, so a run with a
+		// context cold boots (ADR-20261027090019 §3). Sending the snapshot
+		// would also drop it below as if it had failed.
+		spec.Snapshot = nil
+	}
 	var method string
 	booted := hooks.Booted
 	hooks.Booted = func(ctx context.Context, m string, bootMs int64) error {

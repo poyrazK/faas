@@ -11,7 +11,7 @@ export type CreateProjectEnvironmentBranchRequest = {
    */
   slug: string;
   /**
-   * Time to live, a duration such as 24h between 1h and 720h. Defaults to 168h.
+   * Time to live, a duration such as 24h between 1h and 720h. Defaults to 168h. On the Free plan the maximum and the default are 24h.
    */
   ttl?: string;
   /**

@@ -43773,6 +43773,31 @@ func (q *Queries) IssueEnrichAttribution(ctx context.Context, db DBTX, arg Issue
 	return result.RowsAffected(), nil
 }
 
+const issueEraseExpiredExplanations = `-- name: IssueEraseExpiredExplanations :execrows
+WITH expired AS (
+ SELECT l.run_id FROM agent_run_issues l JOIN app_resource_accounts c ON c.app_id=l.app_id
+ WHERE l.issue_id IS NOT NULL AND c.plan=$1 AND l.created_at<$2
+ ORDER BY l.created_at LIMIT $3 FOR UPDATE OF l SKIP LOCKED
+)
+UPDATE agent_run_issues l SET issue_id=NULL FROM expired x WHERE l.run_id=x.run_id
+`
+
+type IssueEraseExpiredExplanationsParams struct {
+	Plan       string
+	Before     pgtype.Timestamptz
+	BatchLimit int32
+}
+
+// ADR-20261223090000: an explanation quotes occurrences, so it leaves with
+// them. Clearing issue_id erases the run's evidence and answer.
+func (q *Queries) IssueEraseExpiredExplanations(ctx context.Context, db DBTX, arg IssueEraseExpiredExplanationsParams) (int64, error) {
+	result, err := db.Exec(ctx, issueEraseExpiredExplanations, arg.Plan, arg.Before, arg.BatchLimit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const issueEvictOldestEvents = `-- name: IssueEvictOldestEvents :execrows
 WITH oldest AS (
  SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e
@@ -100481,6 +100506,22 @@ END)::text, '')::text
  ) AS w(app_id, account_id, org_id)
  JOIN apps a ON a.id=w.app_id AND a.account_id=w.account_id AND coalesce(a.org_id::text,'')=w.org_id
  WHERE a.project_id=$6::uuid AND a.status<>'deleted'
+ UNION ALL
+ -- A pending member outside the active release may still serve the legacy
+ -- default scope, so its databases there count beside the production ones.
+ SELECT a.id, 'default'
+ FROM ROWS FROM (
+    unnest($3::uuid[]), unnest($4::uuid[]), unnest($5::text[])
+ ) AS w(app_id, account_id, org_id)
+ JOIN apps a ON a.id=w.app_id AND a.account_id=w.account_id AND coalesce(a.org_id::text,'')=w.org_id
+ JOIN project_pending_members pending ON pending.app_id=a.id AND pending.project_id=a.project_id
+ WHERE a.project_id=$6::uuid AND a.status<>'deleted'
+   AND $1::text = 'production' AND $2::boolean
+   AND NOT EXISTS (SELECT 1 FROM project_release_sets production JOIN project_release_members included ON included.release_id = production.id
+                   WHERE production.project_id = a.project_id AND production.environment_slug = 'production' AND production.active
+                     AND included.app_id = a.id)
+   AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.app_id = a.id AND d.status = 'live'
+                     AND d.scope = 'production' AND d.traffic_percent > 0)
 ), bindings AS MATERIALIZED (
  SELECT a.app_id, b.scope, b.id AS binding_id, b.environment_key, b.state AS binding_state, b.database_id, b.database_account_id
  FROM destination a
@@ -100531,7 +100572,7 @@ END)::text, '')::text
    ) v
  ) r ON true
 )
-SELECT (SELECT count(*) FROM destination WHERE scope<>'')::bigint AS workload_count,
+SELECT (SELECT count(DISTINCT app_id) FROM destination WHERE scope<>'')::bigint AS workload_count,
  coalesce((SELECT jsonb_agg(jsonb_build_object(
     'app_id',app_id,'binding_id',binding_id,'database_id',database_id,
     'environment_key',environment_key,'state',binding_state) ORDER BY app_id,binding_id)

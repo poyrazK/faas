@@ -90,7 +90,10 @@ def sync_detailed(
     """Reverse a finished route split.
 
      Gives the app its previous size back, removes the split's edge rules
-    and deletes the route's app. A split that is still in flight is
+    and deletes the route's app. While instances of the smaller size still
+    run, they are replaced first and the split is returned done with
+    undo_requested_at set; the route stays on its own app until then, and
+    the undo finishes on its own. A split that is still in flight is
     refused with route_split_in_flight; a rolled-back or undone split is
     returned as it is.
 
@@ -127,7 +130,10 @@ def sync(
     """Reverse a finished route split.
 
      Gives the app its previous size back, removes the split's edge rules
-    and deletes the route's app. A split that is still in flight is
+    and deletes the route's app. While instances of the smaller size still
+    run, they are replaced first and the split is returned done with
+    undo_requested_at set; the route stays on its own app until then, and
+    the undo finishes on its own. A split that is still in flight is
     refused with route_split_in_flight; a rolled-back or undone split is
     returned as it is.
 
@@ -159,7 +165,10 @@ async def asyncio_detailed(
     """Reverse a finished route split.
 
      Gives the app its previous size back, removes the split's edge rules
-    and deletes the route's app. A split that is still in flight is
+    and deletes the route's app. While instances of the smaller size still
+    run, they are replaced first and the split is returned done with
+    undo_requested_at set; the route stays on its own app until then, and
+    the undo finishes on its own. A split that is still in flight is
     refused with route_split_in_flight; a rolled-back or undone split is
     returned as it is.
 
@@ -194,7 +203,10 @@ async def asyncio(
     """Reverse a finished route split.
 
      Gives the app its previous size back, removes the split's edge rules
-    and deletes the route's app. A split that is still in flight is
+    and deletes the route's app. While instances of the smaller size still
+    run, they are replaced first and the split is returned done with
+    undo_requested_at set; the route stays on its own app until then, and
+    the undo finishes on its own. A split that is still in flight is
     refused with route_split_in_flight; a rolled-back or undone split is
     returned as it is.
 

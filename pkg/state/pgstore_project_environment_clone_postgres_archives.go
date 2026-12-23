@@ -7,9 +7,9 @@ import (
 	"errors"
 	"io"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
@@ -21,7 +21,7 @@ func clonePostgresArchiveKey(operationID, ownerID string) string {
 }
 
 func validClonePostgresArchiveRequest(r ProjectEnvironmentClonePostgresArchiveRequest, limits ProjectEnvironmentClonePostgresArchiveLimits) bool {
-	recipient, err := age.ParseX25519Recipient(r.KeyID)
+	recipient, err := agekey.ParseRecipient(r.KeyID)
 	return r.Scope.Validate() == nil && r.DatabaseOID != 0 && validCloneObjectSHA256(r.InventoryFingerprint) && err == nil && recipient.String() == r.KeyID &&
 		validCloneSnapshotID(r.StorageID) && validCloneObjectSHA256(r.StorageFingerprint) && r.ReservedBytes > 0 && r.ReservedBytes <= api.PostgresCopyArchiveCiphertextMaxBytes &&
 		limits.Count > 0 && limits.Count <= api.PostgresCopyArchivesPerAccountMax && limits.Bytes > 0 && limits.Bytes <= api.PostgresCopyArchiveBytesPerAccountMax

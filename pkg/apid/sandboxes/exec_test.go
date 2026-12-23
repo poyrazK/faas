@@ -52,9 +52,10 @@ func TestAdmitExecSession(t *testing.T) {
 	if len(f.store.sessions) != 0 {
 		t.Fatalf("a refused open created %d sessions", len(f.store.sessions))
 	}
-	// Free refuses on its own zero, the session lifetime.
+	// Free holds plain sessions (ADR-20261222150000) but not the exec tool:
+	// it refuses on the tool's own zero, the idle close.
 	if _, _, p := f.h.AdmitExecSession(ctx, state.Account{ID: account, Plan: api.PlanFree}, agentstore.ExecOpen{}, call); p == nil ||
-		!strings.Contains(p.Detail, "SandboxMaxLifetimeSec") {
+		!strings.Contains(p.Detail, "SandboxExecIdleCloseSec") {
 		t.Fatalf("free refusal = %+v", p)
 	}
 	sb, existing, p := f.h.AdmitExecSession(ctx, pro(), agentstore.ExecOpen{}, call)

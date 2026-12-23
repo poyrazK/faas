@@ -124,6 +124,8 @@ type Problem struct {
 	SuggestedStartCommand string `json:"suggested_start_command,omitempty"`
 	// ActiveOperationID identifies the running project rollback behind a conflict.
 	ActiveOperationID string `json:"active_operation_id,omitempty"`
+	// SyncConflicts lists a sandbox_sync_conflict's paths (ADR-20261218140941).
+	SyncConflicts []SandboxSyncConflict `json:"sync_conflicts,omitempty"`
 	// AgentApproval is the request behind approval_required: the link a
 	// person opens to approve it (ADR-20261104140058).
 	AgentApproval *AgentApprovalPendingInfo `json:"agent_approval,omitempty"`
@@ -175,8 +177,12 @@ type Problem struct {
 	// with older SDKs that only know the Paddle-specific field.
 	CheckoutURL string `json:"checkout_url,omitempty"`
 	// UpgradeURL opens the API's hosted upgrade page for the consumer that
-	// reached its plan's limit (ADR-20261124094745).
+	// reached its plan's limit (ADR-20261124094745), or the customer's plan
+	// page on a tenant refusal a bigger plan lifts.
 	UpgradeURL string `json:"upgrade_url,omitempty"`
+	// Feature is the plan feature the customer lacks, on
+	// tenant_feature_not_included (ADR-20261221215854).
+	Feature string `json:"feature,omitempty"`
 	// SetupURL opens the hosted credentials page and Credential names the
 	// missing field, on consumer_credential_required (ADR-20261206150000).
 	SetupURL   string `json:"setup_url,omitempty"`

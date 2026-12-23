@@ -120,6 +120,9 @@ func (s *server) pullRequestBranchesOn(ctx context.Context, project state.Projec
 	if s.capGate != nil && !s.capGate.Enabled(environmentBranchesCapability, subject) {
 		return "environment branches are not enabled for the account", true, nil
 	}
+	if !api.MustLimitsFor(acct.Plan).EnvironmentBranchPRPreviewsAllowed {
+		return "the plan previews pull requests as apps", true, nil
+	}
 	policies, ok := s.store.(state.GitHubDeployPolicyStore)
 	if !ok {
 		return "Branch previews are unavailable, so this pull request gets an app preview.", false, nil
@@ -183,7 +186,7 @@ func (s *server) ensurePullRequestBranch(ctx context.Context, req pullRequestBra
 func (s *server) createPullRequestBranch(ctx context.Context, store state.ProjectEnvironmentBranchStore, acct state.Account, project state.Project, req pullRequestBranchRequest) (*githubdpb.EnsurePullRequestBranchResponse, error) {
 	ttl := time.Until(req.expiresAt)
 	ttl = max(ttl, api.EnvironmentBranchMinTTL)
-	ttl = min(ttl, api.EnvironmentBranchMaxTTL)
+	ttl = min(ttl, api.MustLimitsFor(acct.Plan).EnvironmentBranchLifetime(false))
 	// No branch holds the pull request's scope, so bindings there to its
 	// empty databases are a deleted branch's leftovers (a branch deleted
 	// before 2026-11-29 never released them); they would reserve the scope.
