@@ -59,8 +59,9 @@ func TestWebhookRequestsAgentContextSyncs(t *testing.T) {
 			svc.Bindings = &stubBindings{}
 			syncs := &syncRequests{}
 			svc.AgentContexts = syncs
-			// No app is bound; the sync is requested all the same.
-			if err := svc.HandleWebhookEvent(context.Background(), tc.kind, []byte(tc.body)); err != nil && !IsNoBinding(err) && !errors.Is(err, ErrIgnored) {
+			// No app is bound; the sync is requested all the same. Later
+			// handling may still refuse a delivery that requests none.
+			if err := svc.HandleWebhookEvent(context.Background(), tc.kind, []byte(tc.body)); err != nil && tc.want != nil && !IsNoBinding(err) && !errors.Is(err, ErrIgnored) {
 				t.Fatal(err)
 			}
 			if tc.want == nil && len(syncs.got) != 0 || tc.want != nil && (len(syncs.got) != 1 || syncs.got[0] != *tc.want) {

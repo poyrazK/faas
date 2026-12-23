@@ -20,12 +20,16 @@ func (s *server) runAgentContextGitSync(ctx context.Context) {
 	st, ok := s.agentContexts.Store.(agentcontextsapi.GitWorkStore)
 	changes, ok1 := s.githubd.(githubdgrpc.CIChangedFilesService)
 	comments, ok2 := s.githubd.(githubdgrpc.IssueCommentService)
-	if !ok || !ok1 || !ok2 {
+	branches, ok3 := s.githubd.(interface {
+		GetBranchHead(context.Context, string, int64, string, string) (string, bool, error)
+	})
+	if !ok || !ok1 || !ok2 || !ok3 {
+		s.log.Warn("agent contexts: git sync is off; the store or the githubd client cannot serve it")
 		return
 	}
 	w := &agentcontextsapi.GitWorker{Store: st, Log: s.log, Allowed: s.agentContextsAllowed}
 	w.Repos = agentcontextsapi.GitRepositories{
-		Head:    s.githubd.GetBranchHead,
+		Head:    branches.GetBranchHead,
 		Archive: s.agentContextArchive,
 		Changes: func(ctx context.Context, accountID string, installationID int64, repository, base, head string) (agentcontextsapi.ChangedPaths, error) {
 			c, err := changes.GetCIChangedFiles(ctx, accountID, installationID, repository, base, head)
