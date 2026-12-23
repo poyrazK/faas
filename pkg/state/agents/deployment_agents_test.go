@@ -67,7 +67,7 @@ func setDeployment(t *testing.T, pool *pgxpool.Pool, id, status, rollout string,
 
 func admitVersion(t *testing.T, s *agents.Store, deploymentID string) int {
 	t.Helper()
-	return admit(t, s, agents.Admission{DeploymentID: deploymentID}).Version
+	return admit(t, s, agents.Admission{DeploymentID: deploymentID}).AgentVersion
 }
 
 // adr: 20261223120000 §2 — a run follows the app's release: it stays on the
