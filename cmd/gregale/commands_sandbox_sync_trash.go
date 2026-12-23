@@ -2,7 +2,7 @@ package main
 
 // The local trash of a workspace sync (ADR-20261218140941 amendment 3).
 // Before a pull replaces or deletes local files it keeps them under the
-// user cache directory for a week, so `gregale sandbox session sync-restore`
+// user cache directory for a week, so `gregale sandbox session undo`
 // can bring them back. Files are hard-linked where the filesystem allows
 // it, and copied where it does not.
 
@@ -26,7 +26,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
-const sandboxSyncRestoreUsage = "usage: gregale sandbox session sync-restore [local-directory] [--from ID|latest] [--path PATH] [--force]"
+const sandboxSyncRestoreUsage = "usage: gregale sandbox session undo [local-directory] [--from ID|latest] [--path PATH] [--force]"
 
 // Trash limits; tests shorten them.
 var (
@@ -221,7 +221,7 @@ func pruneSandboxSyncTrash(trash, keep string) {
 	}
 }
 
-// sandboxSyncTrashListed is one run as sync-restore lists it.
+// sandboxSyncTrashListed is one run as undo lists it.
 type sandboxSyncTrashListed struct {
 	ID        string    `json:"id"`
 	At        time.Time `json:"at"`
@@ -233,7 +233,7 @@ type sandboxSyncTrashListed struct {
 }
 
 func cmdSandboxSessionSyncRestore(args []string) int {
-	fset := newFlagSet("sandbox session sync-restore", flag.ContinueOnError)
+	fset := newFlagSet("sandbox session undo", flag.ContinueOnError)
 	from := fset.String("from", "", "restore the files this sync replaced or deleted: an ID from the list, or latest")
 	only := fset.String("path", "", "restore this file or directory only")
 	force := fset.Bool("force", false, "restore files that changed since that sync too; what they replace is kept as well")
@@ -275,7 +275,7 @@ func cmdSandboxSessionSyncRestore(args []string) int {
 			return restoreSandboxSyncTrash(localDir, r, *only, *force)
 		}
 	}
-	return printErr("Nothing to restore", fmt.Errorf("no sync of %s with ID %s is kept; run gregale sandbox session sync-restore to list them", localDir, *from))
+	return printErr("Nothing to restore", fmt.Errorf("no sync of %s with ID %s is kept; run gregale sandbox session undo to list them", localDir, *from))
 }
 
 func listSandboxSyncTrash(localDir string, runs []sandboxSyncTrashRun) int {

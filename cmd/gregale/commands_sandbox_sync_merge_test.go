@@ -50,7 +50,7 @@ func TestSandboxSessionSyncMerges(t *testing.T) {
 		t.Fatalf("after the merge %d: %s%s", code, stdout, stderr)
 	}
 	// One run holds what the pull and the merge replaced.
-	if code := main.Run([]string{"sandbox", "session", "sync-restore", local, "--from", "latest"}); code != 0 {
+	if code := main.Run([]string{"sandbox", "session", "undo", local, "--from", "latest"}); code != 0 {
 		t.Fatalf("restore: %s", stderr)
 	}
 	if a, b := textOf(t, local, "dir/a.txt"), textOf(t, local, "b.txt"); a != mine || b != "b" {
