@@ -60,11 +60,8 @@ func privateStoreProblem(err error) *api.Problem {
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxPrivateNameTaken, "Name taken",
 			"another session of the group uses this private.name; close it or pick another name")
 	case errors.As(err, &limit) && limit.Limit == "SandboxPrivateGroupMax":
-		problem := api.NewProblem(http.StatusConflict, api.CodeSandboxPrivateGroupFull, "Group full",
-			"the group has as many sessions as it can hold; close one first")
-		most, observed := int64(limit.Max), int64(limit.Observed)
-		problem.Limit, problem.Observed = &most, &observed
-		return problem
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxPrivateGroupFull, "Group full",
+			"the group has as many sessions as it can hold; close one first").WithLimit(int64(limit.Max), int64(limit.Observed))
 	}
 	return nil
 }
