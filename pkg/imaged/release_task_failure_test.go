@@ -23,18 +23,18 @@ func TestReleaseTaskFailureNamesWhoFailed(t *testing.T) {
 		message  string
 		exitCode *int
 		wantCode string
-		wantHint bool
+		wantHint string
 	}{
 		{name: "environment could not be prepared", status: state.AppTaskFailed, code: "restore_failed",
-			message: "app task environment could not be prepared", wantCode: api.CodeReleaseInfrastructure, wantHint: true},
+			message: "app task environment could not be prepared", wantCode: api.CodeReleaseInfrastructure, wantHint: "platform problem"},
 		{name: "no node had room after the capacity wait", status: state.AppTaskFailed, code: "capacity_unavailable",
-			message: "no compute node had room for the app task environment", wantCode: api.CodeReleaseInfrastructure, wantHint: true},
+			message: "no compute node had room for the app task environment", wantCode: api.CodeReleaseInfrastructure, wantHint: "platform problem"},
 		{name: "result channel closed", status: state.AppTaskFailed, code: "execution_transport_failed",
-			message: "app task result channel closed unexpectedly", wantCode: api.CodeReleaseInfrastructure, wantHint: true},
+			message: "app task result channel closed unexpectedly", wantCode: api.CodeReleaseInfrastructure, wantHint: "platform problem"},
 		{name: "command exited non-zero", status: state.AppTaskFailed, code: "command_failed",
-			message: "command exited unsuccessfully", exitCode: &exitOne, wantCode: api.CodeReleaseCommandFailed},
+			message: "command exited unsuccessfully", exitCode: &exitOne, wantCode: api.CodeReleaseCommandFailed, wantHint: "your release command exited"},
 		{name: "command timed out", status: state.AppTaskTimedOut, code: "timeout",
-			message: "app task command timed out", wantCode: api.CodeReleaseCommandFailed},
+			message: "app task command timed out", wantCode: api.CodeReleaseCommandFailed, wantHint: "your release command exited"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -68,8 +68,8 @@ func TestReleaseTaskFailureNamesWhoFailed(t *testing.T) {
 			if candidate.Status != state.DeployFailed || candidate.ErrorCode != tc.wantCode {
 				t.Fatalf("candidate = %s/%q, want failed/%q", candidate.Status, candidate.ErrorCode, tc.wantCode)
 			}
-			if hasHint := candidate.ErrorHint != ""; hasHint != tc.wantHint {
-				t.Fatalf("candidate hint = %q, want present=%v", candidate.ErrorHint, tc.wantHint)
+			if !strings.Contains(candidate.ErrorHint, tc.wantHint) {
+				t.Fatalf("candidate hint = %q, want it to name %q", candidate.ErrorHint, tc.wantHint)
 			}
 			// Hunt 32 H32-12: a failed command names its exit code and the
 			// task receipt that holds its output.

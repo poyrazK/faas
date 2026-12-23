@@ -17,6 +17,7 @@ import type { ReleaseRestorePoint } from './ReleaseRestorePoint.js';
 import type { RollbackCrossedRelease } from './RollbackCrossedRelease.js';
 import type { RunBudgetRefusal } from './RunBudgetRefusal.js';
 import type { SandboxJobRevisionSummary } from './SandboxJobRevisionSummary.js';
+import type { SandboxSyncConflict } from './SandboxSyncConflict.js';
 import type { SecretFinding } from './SecretFinding.js';
 import type { SourceConfigurationPreflight } from './SourceConfigurationPreflight.js';
 /**
@@ -126,6 +127,10 @@ export type Problem = {
    */
   restore_points?: Array<ReleaseRestorePoint>;
   /**
+   * sandbox_sync_conflict: each path a workspace sync refused; nothing was changed.
+   */
+  sync_conflicts?: Array<SandboxSyncConflict>;
+  /**
    * Review hash for a database restore awaiting confirmation.
    */
   restore_plan_hash?: string;
@@ -178,10 +183,17 @@ export type Problem = {
   checkout_url?: string;
   /**
    * On a `consumer_plan_limit_exceeded` 429, the API's hosted page
-   * where the consumer moves to another plan.
+   * where the consumer moves to another plan. On a platform tenant's
+   * request budget or missing feature refusal, the tenant's plan page.
    *
    */
   upgrade_url?: string;
+  /**
+   * On a `tenant_feature_not_included` 403, the key of the plan
+   * feature the platform tenant lacks.
+   *
+   */
+  feature?: string;
   billing_portal_url?: string;
   /**
    * Legacy Paddle-hosted checkout URL on a `payment_required`

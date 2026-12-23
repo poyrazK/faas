@@ -75,6 +75,7 @@ export {
   currentGregaleAsyncHop,
   currentGregaleRequestDeadline,
   currentGregaleCustomer,
+  tenantHasFeature,
   gregaleReleaseMetaTag,
   gregaleRequestTimeRemainingMs,
   withGregaleReleaseContext,
@@ -83,6 +84,8 @@ export {
   GREGALE_REVISION_HEADER,
   GREGALE_REQUEST_DEADLINE_HEADER,
   GREGALE_DEADLINE_MS_HEADER,
+  GREGALE_PLATFORM_TENANT_FEATURES_HEADER,
+  type GregaleRequestHeaders,
   GREGALE_ASYNC_HOP_HEADER,
 } from './release-context.js';
 // Server-side verification of incoming service-binding identity assertions.

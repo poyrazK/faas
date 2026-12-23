@@ -79,6 +79,40 @@ export function currentGregaleCustomer(): string | undefined {
   return customerContext.getStore();
 }
 
+/**
+ * Header Gregale stamps with the plan features of the request's verified
+ * customer: comma-separated keys, `*` for every feature or `-` for none.
+ * Clients cannot author it (ADR-20261221215854).
+ */
+export const GREGALE_PLATFORM_TENANT_FEATURES_HEADER = 'X-Faas-Platform-Tenant-Features';
+
+/** Request headers: a Web Headers or the plain object Node and Express give. */
+export type GregaleRequestHeaders = Headers | Record<string, string | string[] | undefined>;
+
+const TENANT_FEATURE_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+
+/**
+ * Whether the verified customer making this request has a plan feature.
+ * Pass the request (Web, Node or Express) or its headers. False when Gregale
+ * sent no feature list: no verified customer, API monetization off, or the
+ * features could not be read.
+ */
+export function tenantHasFeature(request: { headers: GregaleRequestHeaders } | GregaleRequestHeaders, feature: string): boolean {
+  if (!TENANT_FEATURE_PATTERN.test(feature)) return false;
+  const inner = request instanceof Headers ? undefined : request.headers;
+  const headers = (inner && typeof inner === 'object' && !Array.isArray(inner) ? inner : request) as GregaleRequestHeaders;
+  let value: string | null | undefined;
+  if (headers instanceof Headers) {
+    value = headers.get(GREGALE_PLATFORM_TENANT_FEATURES_HEADER);
+  } else {
+    const name = GREGALE_PLATFORM_TENANT_FEATURES_HEADER.toLowerCase();
+    const raw = Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1];
+    value = Array.isArray(raw) ? (raw.length === 1 ? raw[0] : undefined) : raw;
+  }
+  const features = value?.split(',').map((key) => key.trim()) ?? [];
+  return features.includes(feature) || (features.length === 1 && features[0] === '*');
+}
+
 /** A positive integer hop, or undefined; Gregale treats anything else as absent. */
 function cleanAsyncHop(value: string | null | undefined): string | undefined {
   const hop = value?.trim();

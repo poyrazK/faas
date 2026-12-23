@@ -21,7 +21,7 @@ push:
 
 | Tier | Workflow | Runs on | Contents |
 |---|---|---|---|
-| Light | `ci-light.yml` | every pull request push, every merge to `main` | about 10 minutes per job: golangci-lint (govet included; generated sqlc/protobuf-only packages skipped on pull requests) and tests without `-race` for changed packages (`scripts/ci/affected_packages.py`), the §6.2 invariant property tests when anything in their import tree changes, for `cmd/gregale`, `pkg/sched`, `pkg/state` and `pkg/apid/apidserver` only the tests related to the change, capped (`scripts/ci/select_package_tests.py`), boot-contract, generated-code drift, policy gates, version-skew checks against the previous release and the migration expand/contract lint ([release-compatibility.md](release-compatibility.md)), migration ID hygiene and static checks, plus apply/replay when migrations change, the daemon env-contract test when a `FAAS_*` line or its inputs change |
+| Light | `ci-light.yml` | every pull request push; once a day on `main` (`scripts/ci/warm_main_caches.py`) to save the caches pull requests restore | about 10 minutes per job: golangci-lint (govet included; generated sqlc/protobuf-only packages skipped on pull requests) and tests without `-race` for changed packages (`scripts/ci/affected_packages.py`), the §6.2 invariant property tests when anything in their import tree changes, for `cmd/gregale`, `pkg/sched`, `pkg/state` and `pkg/apid/apidserver` only the tests related to the change, capped (`scripts/ci/select_package_tests.py`), boot-contract, generated-code drift, policy gates, version-skew checks against the previous release and the migration expand/contract lint ([release-compatibility.md](release-compatibility.md)), migration ID hygiene and static checks, plus apply/replay when migrations change, the daemon env-contract test when a `FAAS_*` line or its inputs change |
 | Mega | `ci.yml` | nightly on `main`, `workflow_dispatch`, and from `release.yml` | the complete suite: every unit shard, e2e, migration history, container/UDP contracts, flags, load, SDK acceptance, ops/infra gates |
 
 `release.yml` calls `ci.yml` (`full-ci`) and every build/publish job depends
@@ -37,7 +37,13 @@ no rule requires run only when the pull request changes their own files
 `storage-node-starter.yml`, `data-api.yml`, and similar path-filtered
 workflows), or when it carries a label: `e2e-general` for the general-path
 and routes acceptance, `blast-radius` for the report below. `ci.yml` runs
-them all nightly; merges to `main` run none of them.
+them all nightly. Merges to `main` run no CI, only the workflows that ship or
+guard (`release-units.yml`, `images.yml`'s publishing jobs, `sdk-mirror.yml`,
+`mcp-registry-publish.yml`, `no-direct-push.yml`,
+`cancel-conflicted-pr-runs.yml`). `deploy-config.yml`,
+`guest-init-stability.yml` and `internal-hosting-worker.yml` do not run on
+pull requests at all; dispatch `deploy-config.yml` on a branch that changes
+`deploy/ansible`, the Prometheus rules or the nftables renderers.
 
 `blast-radius.yml` runs on pull requests labelled `blast-radius` and is
 report-only (never required): `scripts/ci/blast_radius.py` lists the release binaries whose

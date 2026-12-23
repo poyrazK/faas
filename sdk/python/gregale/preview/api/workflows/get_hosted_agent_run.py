@@ -78,7 +78,7 @@ def sync_detailed(
 ) -> Response[HostedAgentRun | Problem]:
     """Read a hosted run.
 
-     Available after the run finishes. Requires hosted agent access and read scope.
+     The run's state and what it has used so far. Requires hosted agent access and read scope.
 
     Args:
         id (UUID):
@@ -109,7 +109,7 @@ def sync(
 ) -> HostedAgentRun | Problem | None:
     """Read a hosted run.
 
-     Available after the run finishes. Requires hosted agent access and read scope.
+     The run's state and what it has used so far. Requires hosted agent access and read scope.
 
     Args:
         id (UUID):
@@ -135,7 +135,7 @@ async def asyncio_detailed(
 ) -> Response[HostedAgentRun | Problem]:
     """Read a hosted run.
 
-     Available after the run finishes. Requires hosted agent access and read scope.
+     The run's state and what it has used so far. Requires hosted agent access and read scope.
 
     Args:
         id (UUID):
@@ -164,7 +164,7 @@ async def asyncio(
 ) -> HostedAgentRun | Problem | None:
     """Read a hosted run.
 
-     Available after the run finishes. Requires hosted agent access and read scope.
+     The run's state and what it has used so far. Requires hosted agent access and read scope.
 
     Args:
         id (UUID):

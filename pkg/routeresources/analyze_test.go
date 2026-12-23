@@ -1,6 +1,7 @@
 package routeresources
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -111,4 +112,93 @@ func TestMergeMinuteKeepsFirstStart(t *testing.T) {
 	if got.MemStartMB != 100 || got.MemPeakMB != 300 || got.MemEndMB != 150 || got.CPUMS != 15 || got.Samples != 60 {
 		t.Fatalf("merge = %+v", got)
 	}
+}
+
+// Minutes are {minute, start, peak, end}; the wanted peaks are the minutes
+// counted. Every minute serves /report, so each peak is attributed.
+func TestAnalyzePeaksAcrossMinutes(t *testing.T) {
+	type m struct{ at, start, peak, end int }
+	plateau := []m{{0, 68, 700, 700}}
+	for i := 1; i < 12; i++ {
+		plateau = append(plateau, m{i, 700 - i%3, 703, 701})
+	}
+	for _, tc := range []struct {
+		name string
+		mins []m
+		want []int
+	}{
+		{"request before the first sample", []m{{0, 68, 70, 68}, {1, 680, 690, 69}, {2, 69, 70, 69}}, []int{1}},
+		// Production, 2026-12-22: only the first of four runs was counted.
+		{"requests that resume a paused instance", []m{{0, 68, 690, 69}, {1, 69, 70, 69}, {2, 680, 690, 69},
+			{6, 685, 690, 69}, {10, 681, 690, 68}}, []int{0, 2, 6, 10}},
+		{"held over a minute boundary", []m{{0, 68, 680, 680}, {1, 680, 685, 69}, {2, 69, 70, 69}}, []int{0}},
+		{"climbs over a minute boundary", []m{{0, 68, 300, 300}, {1, 680, 690, 69}, {2, 69, 70, 69}}, []int{0}},
+		{"climbs over two minute boundaries", []m{{0, 68, 300, 300}, {1, 480, 500, 500}, {2, 680, 690, 69}}, []int{0}},
+		{"starts just before the boundary", []m{{0, 68, 100, 100}, {1, 680, 690, 69}, {2, 69, 70, 69}}, []int{1}},
+		{"a new request each minute", []m{{0, 68, 690, 69}, {1, 680, 690, 70}, {2, 685, 690, 69}}, []int{0, 1, 2}},
+		{"memory never goes down", plateau, []int{0}},
+		{"memory never goes down, over a pause", []m{{0, 68, 700, 700}, {9, 700, 702, 701}}, []int{0}},
+		{"grows again after a plateau", []m{{0, 68, 400, 400}, {1, 400, 401, 400}, {2, 400, 800, 800}}, []int{0, 2}},
+		{"previous minute too old", []m{{0, 68, 690, 69}, {30, 680, 690, 69}}, []int{0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var res []InstanceMinute
+			for _, x := range tc.mins {
+				res = append(res, InstanceMinute{InstanceID: "i-1", Minute: minute(x.at), MemStartMB: x.start, MemPeakMB: x.peak, MemEndMB: x.end, Samples: 60})
+			}
+			slices.Reverse(res) // the store returns the newest first
+			rises, high := memoryRises(minuteMap(res), Options{}.withDefaults())
+			got := []int{}
+			for i := range 31 {
+				if rises[minuteKey{"i-1", minute(i).Unix()}] >= high {
+					got = append(got, i)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("peaks in minutes %v, want %v (threshold %d MB)", got, tc.want, high)
+			}
+			if rep := Analyze(res, nil, Options{}); rep.HighMemoryMinutes != len(tc.want) {
+				t.Fatalf("report counts %d peaks, want %d", rep.HighMemoryMinutes, len(tc.want))
+			}
+		})
+	}
+}
+
+// One instance's memory never sets where another one's minute started.
+func TestAnalyzeBaselineIsPerInstance(t *testing.T) {
+	rep := Analyze([]InstanceMinute{
+		{InstanceID: "i-1", Minute: minute(0), MemStartMB: 68, MemPeakMB: 70, MemEndMB: 68, Samples: 60},
+		{InstanceID: "i-2", Minute: minute(1), MemStartMB: 680, MemPeakMB: 690, MemEndMB: 685, Samples: 60},
+	}, nil, Options{})
+	if rep.HighMemoryMinutes != 0 {
+		t.Fatalf("peaks = %d", rep.HighMemoryMinutes)
+	}
+}
+
+// The four production runs of /report suggest the split they should have.
+func TestSuggestSplitFromRunsThatResumeTheInstance(t *testing.T) {
+	reports := map[int]int{2: 68, 4: 680, 8: 684, 12: 681} // minute: first sample
+	var res []InstanceMinute
+	var routes []RouteMinute
+	for i := range 16 {
+		m := InstanceMinute{InstanceID: "i-1", Minute: minute(i), MemStartMB: 66, MemPeakMB: 68, MemEndMB: 66, MemLimitMB: 1024, Samples: 60}
+		route := "GET /"
+		if start, ok := reports[i]; ok {
+			m.MemStartMB, m.MemPeakMB, route = start, 690, "GET /report"
+		}
+		res = append(res, m)
+		routes = append(routes, RouteMinute{InstanceID: "i-1", Minute: m.Minute, Route: route, Method: "GET", Requests: 1})
+	}
+	split := SuggestSplit(Analyze(res, routes, Options{}), 1024, 2048, SplitOptions{})
+	if split == nil || split.Route != "GET /report" || split.HighMemoryMinutes != 4 || split.MainRAMMB != 128 {
+		t.Fatalf("split = %+v", split)
+	}
+}
+
+func minuteMap(rows []InstanceMinute) map[minuteKey]InstanceMinute {
+	out := map[minuteKey]InstanceMinute{}
+	for _, m := range rows {
+		out[minuteKey{m.InstanceID, m.Minute.Unix()}] = m
+	}
+	return out
 }

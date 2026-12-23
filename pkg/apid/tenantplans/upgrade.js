@@ -8,6 +8,7 @@
   const token = new URLSearchParams(window.location.search).get("token") || "";
   const $ = (id) => document.getElementById(id);
   let current = "";
+  let listed = false; // whether any plan shown lists its features
 
   function show(id) {
     for (const view of ["form-view", "message-view"]) {
@@ -47,6 +48,13 @@
     }
   }
 
+  // features says what a plan includes. A plan without a list includes
+  // everything, which is worth saying only next to a plan that does not.
+  function features(plan) {
+    if (!plan.features) return listed ? "Includes every feature" : "";
+    return plan.features.length ? "Includes " + plan.features.map((f) => f.name).join(", ") : "";
+  }
+
   function terms(plan) {
     const lines = [];
     const unit = (plan.unit || "request").replace(/^app:/, "").replace(/_/g, " ");
@@ -66,11 +74,14 @@
     }
     if (plan.ai_customer_daily_token_limit) lines.push(plan.ai_customer_daily_token_limit.toLocaleString() + " AI tokens per day");
     if (plan.ai_customer_daily_cost_limit_millicents) lines.push(money("USD", plan.ai_customer_daily_cost_limit_millicents) + " of AI per day");
+    const included = features(plan);
+    if (included) lines.push(included);
     return lines;
   }
 
   function render(data) {
     current = data.current ? data.current.id : "";
+    listed = [data.current].concat(data.offered || []).some((plan) => plan && plan.features);
     $("title").textContent = data.current ? "Your plan: " + data.current.name : "Pick a plan";
     if (data.current) {
       $("current").textContent = terms(data.current).join(" · ");

@@ -4955,6 +4955,7 @@ var cliCommands = []cliCommand{
 				{Name: "ai-daily-cost-millicents", Short: "AI cost each customer on the plan may use per UTC day in every AI integration, or none; 100000 = 1.00 USD", Value: "N|none"},
 				{Name: "ai-markup-basis-points", Short: "AI gateway markup the assigned card bills (USD request plans); 2000 = 20%, or none", Value: "N|none"},
 				{Name: "self-serve-rank", Short: "offer the plan to tenants that change their own plan; 1-20, higher is bigger, or none", Value: "N|none"},
+				{Name: "features", Short: "feature keys the plan includes, comma-separated; none includes nothing, any does not restrict features. Applies to customers on the plan at once", Value: "KEYS|none|any"},
 			}, Examples: []string{"gregale api tenant plan create --name growth --currency EUR --price-millicents 20 --weight \"POST /generate=5\" --max-requests-per-minute 600 --max-requests-per-day 100000"}},
 			{Name: "plan-update", Short: "Change a tenant plan; omitted flags keep their value", Notes: []string{"Tenants get price and budget changes when the plan is assigned again; AI daily limits apply to them at once."}, Flags: []cliFlag{
 				{Name: "plan", Short: "plan to change", Value: "NAME", Req: true},
@@ -4975,12 +4976,44 @@ var cliCommands = []cliCommand{
 				{Name: "ai-daily-cost-millicents", Short: "AI cost each customer on the plan may use per UTC day in every AI integration, or none; 100000 = 1.00 USD", Value: "N|none"},
 				{Name: "ai-markup-basis-points", Short: "AI gateway markup the assigned card bills (USD request plans); 2000 = 20%, or none", Value: "N|none"},
 				{Name: "self-serve-rank", Short: "offer the plan to tenants that change their own plan; 1-20, higher is bigger, or none", Value: "N|none"},
+				{Name: "features", Short: "feature keys the plan includes, comma-separated; none includes nothing, any does not restrict features. Applies to customers on the plan at once", Value: "KEYS|none|any"},
 			}},
 			{Name: "set-plan", Short: "Move a tenant onto a plan", Notes: []string{"Its rate card applies from the next minute, with free cards for its other priced units and its request budget at once."}, Flags: []cliFlag{
 				platformTenantIDFlag,
 				{Name: "plan", Short: "tenant plan name", Value: "NAME", Req: true},
 			}},
 			{Name: "plan-history", Short: "List a tenant's plan assignments, newest first", Flags: []cliFlag{platformTenantIDFlag}},
+			{Name: "features", Short: "List the features tenant plans can include, and the plans that do"},
+			{Name: "feature-create", Short: "Add a named feature that tenant plans can include", Flags: []cliFlag{
+				{Name: "feature", Short: "feature key (lowercase letters, digits, - and _)", Value: "KEY", Req: true},
+				{Name: "name", Short: "display name", Value: "TEXT", Req: true},
+			}, Examples: []string{"gregale api tenant feature create --feature exports --name \"CSV exports\""}},
+			{Name: "feature-rename", Short: "Change a feature's display name", Notes: []string{"The key never changes."}, Flags: []cliFlag{
+				{Name: "feature", Short: "feature key (lowercase letters, digits, - and _)", Value: "KEY", Req: true},
+				{Name: "name", Short: "display name", Value: "TEXT", Req: true},
+			}},
+			{Name: "feature-delete", Short: "Delete a feature that no plan or route uses, and its grants", Flags: []cliFlag{{Name: "feature", Short: "feature key (lowercase letters, digits, - and _)", Value: "KEY", Req: true}}},
+			{Name: "feature-routes", Short: "List the paths of an app that need a feature", Flags: []cliFlag{{Name: "app", Short: "app slug", Value: "SLUG", Req: true}}},
+			{Name: "feature-route-create", Short: "Make an app's requests on a path need a feature", Notes: []string{"Customers without a plan, or on a plan without a feature list, have every feature; the command names those plans."}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "feature", Short: "feature key (lowercase letters, digits, - and _)", Value: "KEY", Req: true},
+				{Name: "path", Short: "path glob; a trailing /** covers everything below", Value: "GLOB", Req: true},
+				{Name: "method", Short: "HTTP method (default every method)", Value: "METHOD"},
+			}, Examples: []string{"gregale api tenant route create --app my-api --path '/exports/**' --feature exports"}},
+			{Name: "feature-route-delete", Short: "Stop a path of an app needing a feature", Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "route-id", Short: "feature route UUID", Value: "UUID", Req: true},
+			}},
+			{Name: "feature-show", Short: "Show which features a tenant has now, and why", Flags: []cliFlag{platformTenantIDFlag}},
+			{Name: "feature-grant", Short: "Give a tenant a feature outside its plan", Notes: []string{"The grant outlives plan changes."}, Flags: []cliFlag{
+				platformTenantIDFlag,
+				{Name: "feature", Short: "feature key (lowercase letters, digits, - and _)", Value: "KEY", Req: true},
+				{Name: "expires", Short: "when the grant ends (default never)", Value: "RFC3339"},
+			}, Examples: []string{"gregale api tenant feature grant --id TENANT_ID --feature exports --expires 2027-01-31T00:00:00Z"}},
+			{Name: "feature-revoke", Short: "Remove a tenant's grant of a feature", Flags: []cliFlag{
+				platformTenantIDFlag,
+				{Name: "feature", Short: "feature key (lowercase letters, digits, - and _)", Value: "KEY", Req: true},
+			}},
 			{Name: "upgrade-link", Short: "Mint a 24-hour link to the tenant's hosted plan page", Notes: []string{"Whoever holds the link picks among the plans you ranked with --self-serve-rank; upgrades apply at once, downgrades next UTC month."}, Flags: []cliFlag{platformTenantIDFlag}},
 			{Name: "trial", Short: "Show a tenant's free trial", Flags: []cliFlag{platformTenantIDFlag}},
 			{Name: "trial-set", Short: "Start a tenant's free trial, or move the end of a running one", Notes: []string{"A trial starts at the next minute; each tenant gets one."}, Flags: []cliFlag{
@@ -6393,6 +6426,17 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"The link carries a short-lived preview token: open it once in your browser and do not share it. While you are connected to the interactive view after the agent asked for help, the agent's input waits; close the tab or press the hand-back button to give it back."},
 				Flags:    []cliFlag{{Name: "view-only", Short: "the view without mouse and keyboard", Bool: true}},
 				Examples: []string{"gregale sandbox session watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"}},
+			{Name: "sync", Short: "Keep a local directory and a session's workspace directory in step", Positionals: []string{"<id>", "[local-directory]"},
+				Flags: []cliFlag{
+					{Name: "to", Short: "directory inside the sandbox workspace to sync with (default /workspace)", Value: "WORKSPACE_DIRECTORY"},
+					{Name: "direction", Short: "both (default), push (local to sandbox only) or pull (sandbox to local only)", Value: "DIRECTION", ClosedSet: []string{"both", "push", "pull"}},
+					{Name: "on-conflict", Short: "a path changed on both sides: fail (default), local, remote, or keep-both (the sandbox's version saved as NAME.remote-conflict)", Value: "POLICY", ClosedSet: []string{"fail", "local", "remote", "keep-both"}},
+					{Name: "dry-run", Short: "print what would change without changing anything", Bool: true},
+					{Name: "git", Short: "let the sandbox fetch a repository's commit from origin on a first sync and send only local changes, then move its HEAD to yours (default true; --git=false sends the whole tree)", Bool: true},
+					{Name: "watch", Short: "keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it)", Bool: true},
+				},
+				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory's .gitignore and .gregaleignore patterns are skipped. A path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it."},
+				Examples: []string{"gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app", "gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run"}},
 			{Name: "port-forward", Short: "Forward a local port to a TCP port inside a session", Positionals: []string{"<id>", "<port>"},
 				Notes: []string{"Each local connection opens a TCP tunnel authorized by the session token; a paused persistent session resumes on the first one."},
 				Flags: []cliFlag{
@@ -6400,6 +6444,162 @@ var cliCommands = []cliCommand{
 					{Name: "address", Short: "local address to listen on (default 127.0.0.1)", Value: "ADDR"},
 				}, Examples: []string{"gregale sandbox session port-forward 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 5432"}},
 			{Name: subRm, Short: "Close a session; its memory and workspace go with it", Positionals: []string{"<id>"}},
+		},
+	},
+	{
+		// ADR-20261027090019 (contexts) and ADR-20261218233807 (packages).
+		Name:    "agent-contexts",
+		DocSlug: "agent-contexts",
+		Short:   "Declare the code, dependencies and knowledge your agents work from",
+		Subcommands: []cliSub{
+			{Name: "create", Short: "Declare a context: a repository, its dependency install and context packages", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "git", Short: "repository and ref: OWNER/REPO@BRANCH or OWNER/REPO@SHA", Value: "OWNER/REPO@REF"},
+				{Name: "path", Short: "only this directory of the repository", Value: "DIR"},
+				{Name: "installation", Short: "GitHub installation ID (default: the account's most recent)", Value: "ID"},
+				{Name: "deps", Short: "dependency install command run over the repository", Value: "CMD"},
+				{Name: "lockfile", Short: "a lockfile that keys the dependency image (repeatable)", Value: "FILE"},
+				{Name: "package", Short: "a context package, NAME@VERSION or NAME@live (repeatable)", Value: "REF"},
+				{Name: "deliver", Short: "an allowed delivery, pr:PATTERN or branch:PATTERN (repeatable)", Value: "PATTERN"},
+				{Name: "file", Short: "a JSON declaration instead of the source flags; - reads stdin", Value: "SPEC.json"},
+				{Name: "refresh", Short: "push (rebuild when the branch moves, default) or manual", Value: "MODE"},
+				{Name: "description", Short: "what the context is for", Value: "TEXT"},
+			}, Examples: []string{"gregale agent context create shop --git acme/shop@main --deps 'npm ci' --lockfile package-lock.json --package shop-docs@live"}},
+			{Name: subList, Short: "List agent contexts and their newest versions"},
+			{Name: subGet, Short: "Show a context's sources, newest version and last build", Positionals: []string{"<name>"}},
+			{Name: "build", Short: "Resolve the context again: pin branches and packages to a version", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "no-wait", Short: "print the build request without waiting", Bool: true},
+			}},
+			{Name: "builds", Short: "List a context's recent builds", Positionals: []string{"<name>"}},
+			{Name: "versions", Short: "List a context's versions and what each pins", Positionals: []string{"<name>"}},
+			{Name: subRm, Short: "Delete a context", Positionals: []string{"<name>"}},
+			{Name: "package", Short: "Version what your agents read as context packages, read what they would see, and evaluate versions", Subcommands: []cliSub{
+				{Name: "push", Short: "Push a directory as the package's next version", Positionals: []string{"<dir>"}, Flags: []cliFlag{
+					{Name: "name", Short: "the package name (default: name in context.yaml, else the directory name)", Value: "NAME"},
+					{Name: "note", Short: "a note stored with the version", Value: "TEXT"},
+					{Name: "live", Short: "make the new version live (the first version always is)", Bool: true},
+				}, Examples: []string{"gregale agent package push ./context --note 'Dialog rule'"}},
+				{Name: subList, Short: "List packages, or one package's versions", Positionals: []string{"[<name>]"}},
+				{Name: subGet, Short: "Show a version and its files", Positionals: []string{"<name>"}, Flags: []cliFlag{
+					{Name: "version", Short: "version number, or live (default)", Value: "N"},
+				}},
+				{Name: "diff", Short: "Compare two versions by file", Positionals: []string{"<name>"}, Flags: []cliFlag{
+					{Name: "from", Short: "the older version", Value: "N", Req: true},
+					{Name: "to", Short: "the newer version, or live (default)", Value: "N"},
+				}, Examples: []string{"gregale agent package diff frontend --from 3"}},
+				{Name: "resolve", Short: "Pin a version and its dependencies to exact versions", Positionals: []string{"<name>"}, Flags: []cliFlag{
+					{Name: "version", Short: "version number, or live (default)", Value: "N"},
+				}},
+				{Name: "render", Short: "Print the INDEX.md an agent reads first", Positionals: []string{"<name>"}, Flags: []cliFlag{
+					{Name: "version", Short: "version number, or live (default)", Value: "N"},
+				}},
+				{Name: "read", Short: "Print one file of a version's resolution", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
+					{Name: "version", Short: "version number, or live (default)", Value: "N"},
+				}, Examples: []string{"gregale agent package read frontend instructions/ui.md"}},
+				{Name: "search", Short: "Keyword search over a version's resolution", Positionals: []string{"<name>", "<words...>"}, Flags: []cliFlag{
+					{Name: "version", Short: "version number, or live (default)", Value: "N"},
+					{Name: "limit", Short: "most hits to show", Value: "N"},
+				}, Examples: []string{"gregale agent package search frontend mobile navigation"}},
+				{Name: "promote", Short: "Make a version live", Positionals: []string{"<name>", "<version>"}},
+				{Name: "rollback", Short: "Put the previous live version back", Positionals: []string{"<name>"}},
+				{Name: subRm, Short: "Delete a package and all its versions", Positionals: []string{"<name>"}},
+				// ADR-20261218233807 §8.
+				{Name: "propose", Short: "Propose a correction to a package's live version as a draft version", Positionals: []string{"<name>"}, Flags: []cliFlag{
+					{Name: "correction", Short: "the correction", Value: "TEXT"},
+					{Name: "correction-file", Short: "a file holding the correction", Value: "FILE"},
+					{Name: "run", Short: "the context run the correction comes from", Value: "KEY"},
+					{Name: "path", Short: "the file to append it to (default instructions/corrections.md)", Value: "PATH"},
+					{Name: "draft-with", Short: "an AI integration ID whose model drafts the edit as a diff", Value: "INTEGRATION_ID"},
+					{Name: "model", Short: "the drafting model (with --draft-with)", Value: "MODEL"},
+					{Name: "no-wait", Short: "with --draft-with, do not wait for the draft", Bool: true},
+				}, Examples: []string{"gregale agent package proposals create frontend --run task-142 --correction 'Never use alert(); use Dialog.'"}},
+				{Name: "proposals", Short: "List, show, promote or discard a package's proposals", Subcommands: []cliSub{
+					{Name: subList, Short: "List a package's proposals, newest first", Positionals: []string{"<name>"}},
+					{Name: "show", Short: "Show a proposal and the runs of its base version", Positionals: []string{"<name>", "<id>"}},
+					{Name: "promote", Short: "Make a ready proposal's draft version live", Positionals: []string{"<name>", "<id>"}},
+					{Name: "discard", Short: "Discard a proposal", Positionals: []string{"<name>", "<id>"}},
+				}},
+				// ADR-20261218233807 §7.1–7.2.
+				{Name: "evaluate", Short: "Replay a candidate version on real injected turns and judge it against live", Positionals: []string{"<name>"}, Flags: []cliFlag{
+					{Name: "version", Short: "the candidate version", Value: "N"},
+					{Name: "proposal", Short: "a ready proposal whose draft version is the candidate", Value: "ID"},
+					{Name: "judge", Short: "the AI integration ID of the judge", Value: "INTEGRATION_ID", Req: true},
+					{Name: "judge-model", Short: "the judge model", Value: "MODEL", Req: true},
+					{Name: "sample-size", Short: "turns to replay (default 20, at most 50)", Value: "N"},
+					{Name: "max-loss-rate", Short: "losses and errors allowed, in percent (default 20)", Value: "PCT"},
+					{Name: "no-wait", Short: "do not wait for the result", Bool: true},
+				}, Notes: []string{"Only turns that had the live version injected and were captured whole can be replayed."},
+					Examples: []string{"gregale agent package evaluate support --version 4 --judge 6f1c... --judge-model gpt-4.1-mini"}},
+				{Name: "evaluations", Short: "List or show a package's replay evaluations", Subcommands: []cliSub{
+					{Name: subList, Short: "List a package's evaluations, newest first", Positionals: []string{"<name>"}},
+					{Name: "show", Short: "Show an evaluation and its replayed turns", Positionals: []string{"<name>", "<id>"}},
+				}},
+				// ADR-20261218233807 §7.3 (amendment 8).
+				{Name: "suite", Short: "Run tasks in sandbox sessions for live and a candidate version and compare how often each passes", Subcommands: []cliSub{
+					{Name: "run", Short: "Start a suite from a file of tasks", Positionals: []string{"<name>"}, Flags: []cliFlag{
+						{Name: "file", Short: "the suite file: checkpoint, run or agent, tasks", Value: "FILE", Req: true},
+						{Name: "version", Short: "the candidate version, when the file names none", Value: "N"},
+						{Name: "proposal", Short: "a ready proposal whose draft version is the candidate", Value: "ID"},
+						{Name: "no-wait", Short: "do not wait for the result", Bool: true},
+					}, Notes: []string{
+						"Each trial is a new sandbox session from the file's checkpoint, billed as any session.",
+						"The run command finds the context's files under $GREGALE_CONTEXT_DIR and the task in $GREGALE_TASK_PROMPT.",
+					}, Examples: []string{"gregale agent package suite run support --file suite.yaml --version 4"}},
+					{Name: subList, Short: "List a package's suites, newest first", Positionals: []string{"<name>"}},
+					{Name: "show", Short: "Show a suite, both versions' totals and its trials", Positionals: []string{"<name>", "<id>"}},
+					{Name: "cancel", Short: "Stop a pending or running suite", Positionals: []string{"<name>", "<id>"}},
+				}},
+				{Name: "canary", Short: "Send a share of new context runs to a candidate version, with automatic rollback", Subcommands: []cliSub{
+					{Name: "set", Short: "Start or replace a package canary", Positionals: []string{"<name>"}, Flags: []cliFlag{
+						{Name: "version", Short: "the candidate version", Value: "N", Req: true},
+						{Name: "percent", Short: "share of new runs, 1 to 50", Value: "PCT", Req: true},
+						{Name: "max-success-rate-drop", Short: "success-rate drop that rolls back, in points (default 10)", Value: "PTS"},
+						{Name: "max-tokens-increase", Short: "tokens-per-run increase that rolls back, in percent (default 25)", Value: "PCT"},
+						{Name: "max-cost-increase", Short: "cost-per-run increase that rolls back, in percent (default 25)", Value: "PCT"},
+						{Name: "min-runs", Short: "runs per arm before tokens and cost are judged (default 50)", Value: "N"},
+						{Name: "min-runs-with-outcome", Short: "runs with an outcome per arm before success rate is judged (default 20)", Value: "N"},
+					}, Examples: []string{"gregale agent package canary set support --version 4 --percent 10"}},
+					{Name: "show", Short: "Show the package's latest canary and both arms", Positionals: []string{"<name>"}},
+					{Name: "stop", Short: "Stop the package's active canary", Positionals: []string{"<name>"}},
+				}},
+			}},
+			// ADR-20261218233807 §3.
+			{Name: "bind", Short: "Inject a context into every call an app makes through an AI integration", Positionals: []string{"<name>@<version|live>"}, Flags: []cliFlag{
+				{Name: "app", Short: "the bound app's slug", Value: "SLUG", Req: true},
+				{Name: "integration", Short: "the AI integration's ID or name", Value: "ID|NAME", Req: true},
+			}, Examples: []string{"gregale agent context bind frontend@live --app web --integration openai"}},
+			{Name: "unbind", Short: "Stop injecting a context into an app's AI calls", Flags: []cliFlag{
+				{Name: "app", Short: "the bound app's slug", Value: "SLUG", Req: true},
+				{Name: "integration", Short: "the AI integration's ID or name", Value: "ID|NAME", Req: true},
+			}},
+			{Name: "bindings", Short: "List the contexts AI bindings inject"},
+			// ADR-20261218233807 §6.
+			{Name: "needs", Short: "See what agents said their context lacks, and answer it into a draft version", Subcommands: []cliSub{
+				{Name: subList, Short: "List needs grouped by topic", Flags: []cliFlag{
+					{Name: "status", Short: "open (default), answered, answered_by_search, dismissed or all", Value: "STATUS"},
+				}},
+				{Name: "answer", Short: "Answer a topic's open needs in a draft version of a package", Positionals: []string{"<topic>"}, Flags: []cliFlag{
+					{Name: "context", Short: "the package whose draft version gets the answer", Value: "NAME", Req: true},
+					{Name: "path", Short: "the file the answer is added to", Value: "PATH", Req: true},
+					{Name: "answer", Short: "the answer", Value: "TEXT"},
+					{Name: "answer-file", Short: "a file holding the answer", Value: "FILE"},
+				}, Examples: []string{"gregale agent context needs respond 'shipping times' --context support --path knowledge/shipping.md --answer 'US and Canada, 3-5 days'"}},
+				{Name: "dismiss", Short: "Close a topic's open needs without an answer", Positionals: []string{"<topic>"}},
+			}},
+			// ADR-20261218233807 §4–5.
+			{Name: "runs", Short: "Inspect context runs: what reached the model on each turn", Subcommands: []cliSub{
+				{Name: subList, Short: "List context runs, newest activity first", Flags: []cliFlag{
+					{Name: "limit", Short: "most runs to show", Value: "N"},
+					{Name: "before", Short: "the cursor a previous page printed", Value: "CURSOR"},
+				}},
+				{Name: "show", Short: "Show a run's timeline, or one turn's segments", Positionals: []string{"<key>"}, Flags: []cliFlag{
+					{Name: "turn", Short: "show this turn's segments", Value: "N"},
+				}, Examples: []string{"gregale agent context runs show task-142", "gregale agent context runs show task-142 --turn 7"}},
+				{Name: "diff", Short: "Compare two runs' totals and last turns", Positionals: []string{"<key>", "<other-key>"}},
+				{Name: "outcome", Short: "Record a run's result; a later one replaces it", Positionals: []string{"<key>", "<success|failure|abandoned>"}, Flags: []cliFlag{
+					{Name: "score", Short: "a score from 0 to 1", Value: "S"},
+					{Name: "note", Short: "a note stored with the outcome", Value: "TEXT"},
+				}, Examples: []string{"gregale agent context outcome set task-142 success --score 0.9"}},
+			}},
 		},
 	},
 	{
@@ -6473,6 +6673,11 @@ var cliCommands = []cliCommand{
 				Notes: []string{"Grantees owe the price for each succeeded call; failed calls and your own calls are free. A call keeps the price it was made at, and a grant's own --price wins.",
 					"The prices of a month's calls go on one statement per grantee that you export to your own Stripe, Paddle or Lago; Gregale never holds the money."},
 				Examples: []string{"gregale sandbox tool price set analyze-report 0.05", "gregale sandbox tool price set analyze-report@2 0"}},
+			{Name: "spend-cap-set", Short: "Cap what other accounts' calls of a tool may cost you a month", Positionals: []string{"<name>", "<usd>"},
+				Notes: []string{"Counts the calls' measured sandbox time at the overage rate, across every grant of the tool, per UTC month. Your own calls never count. A running call counts for the most it may use until it is measured, so the cap is reached a little early rather than passed.",
+					"`gregale sandbox tool get` shows the month so far."},
+				Examples: []string{"gregale sandbox tool spend-cap set analyze-report 20"}},
+			{Name: "spend-cap-delete", Short: "Remove a tool's monthly spend cap", Positionals: []string{"<name>"}},
 			{Name: "grant", Short: "Let another account or org call a tool; you pay for its calls", Positionals: []string{"<name>"},
 				Notes: []string{"A grantee calls the tool as OWNER.NAME, OWNER your personal org's slug, and sees only its own calls. Granting the same account or org again replaces its grant."},
 				Flags: []cliFlag{
@@ -6502,6 +6707,11 @@ var cliCommands = []cliCommand{
 					{Name: "customer", Short: "the grantee's customer in your billing provider", Value: "REF", Req: true},
 					{Name: "provider", Short: "your connected billing provider", Value: "NAME", ClosedSet: []string{"stripe", "paddle", "lago"}},
 				}, Examples: []string{"gregale sandbox tool statement export 7d1c2c9e-0a59-4d5e-9b37-3a6e2f1d8c40 --customer cus_Q1w2e3r4"}},
+			{Name: "billing-policy", Short: "Show the overdue-invoice rule and the grantees it refuses"},
+			{Name: "billing-policy-set", Short: "Refuse grantees with statement invoices overdue by some days", Notes: []string{"Counts days after the exported invoice's due date, for all your tools. A grantee may call again within 15 minutes of paying."}, Flags: []cliFlag{
+				{Name: "block-overdue-after-days", Short: "days past the due date before calls are refused (0 refuses at once)", Value: "N", Req: true},
+			}, Examples: []string{"gregale sandbox tool billing-policy set --block-overdue-after-days 14"}},
+			{Name: "billing-policy-delete", Short: "Stop refusing grantees for overdue invoices", Notes: []string{"Refused grantees may call again at once."}},
 		},
 	},
 	{
@@ -10200,10 +10410,10 @@ var cliCommands = []cliCommand{
 				{Name: "branch", Short: "Branch an environment; workloads start on first request", Notes: []string{
 					"Deleted at its TTL or with `environment delete`.",
 					"`--status`, `--extend` and `--reset` act on an existing branch named by the second slug.",
-					"A branch lives at most 30 days after its creation, 7 with database copies; `--reset` starts a new lifetime and gives its workloads new URLs.",
+					"A branch lives at most 30 days after its creation, 7 with database copies, 24 hours on the Free plan; `--reset` starts a new lifetime and gives its workloads new URLs.",
 				}, Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{
 					{Name: "from", Value: "ENV", Short: "parent environment (default production)"},
-					{Name: "ttl", Value: "DURATION", Short: "time to live, 1h to 720h (default 168h)"},
+					{Name: "ttl", Value: "DURATION", Short: "time to live, 1h to 720h (default 168h; 24h at most on the Free plan)"},
 					{Name: "list", Bool: true, Short: "list the parent's branches"},
 					{Name: "egress", Value: "MODE", Short: "live (default), contained or simulated"},
 					{Name: "private-networks", Value: "MODE", Short: "off (default) or join"},

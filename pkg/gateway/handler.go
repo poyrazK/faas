@@ -1087,6 +1087,9 @@ type Handler struct {
 	// Configured platform-customer admission is authoritative across apps.
 	// WithTenantRequestBudgetStore arms the gate; nil then fails closed.
 	tenantRequestBudgetStore TenantRequestBudgetStore
+	// tenantFeatures enforces feature routes (ADR-20261221215854); nil
+	// disables them.
+	tenantFeatures *TenantFeatures
 	// consumerPlanStore and its policy cache enforce consumer plans (ADR-953).
 	consumerPlanStore    ConsumerPlanStore
 	consumerPlanPolicies *consumerPlanPolicyCache

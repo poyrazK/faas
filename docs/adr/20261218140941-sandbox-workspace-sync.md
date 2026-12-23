@@ -1,0 +1,279 @@
+# ADR-20261218140941 · Sandbox workspace sync
+
+- **Status:** proposed (slices 1–4, 5a–5b and 6 built)
+- **Date:** 2026-12-18
+- **Amends:** ADR-20261027090013 §4 (sandbox data plane: two new guest ops
+  and two routes).
+
+## Context
+
+A coding agent that works on a large repository from a laptop, and runs
+builds and tests in a sandbox, has to move its tree there and keep it
+current. Today it can upload a whole directory (`workspace:hydrate`,
+`session import`), write files one at a time (`PUT files`), or check out a
+connected repository (`checkout`). None of them sends only what changed, so
+every round trip after an edit re-uploads everything or makes the agent
+track changes itself; and none notices that the sandbox changed a file the
+push is about to overwrite.
+
+## Decisions (owner, 2026-12-18)
+
+1. **Transfer.** Whole changed files first; content-defined chunking
+   (FastCDC, ~64 KiB average chunks) later, so an edit in a large file
+   sends only the chunks around it.
+2. **Conflicts.** A path changed on both sides since they last agreed stops
+   the sync and is reported; nothing is changed. `--on-conflict=local` keeps
+   the local version, `remote` the sandbox's, and `keep-both` (two-way only)
+   keeps the local version at the path and the sandbox's beside it as
+   `<name>.remote-conflict` on both sides. A path deleted on one side and
+   changed on the other keeps the change under `keep-both`.
+3. **`.git`.** Never synced. History reaches a sandbox through the git fast
+   path (slice 5): the sandbox checks out from the repository's origin, then
+   sync carries the working tree's changes and local commits as a bundle.
+4. **Continuous sync (`--watch`).** Does not keep the session from freezing
+   or pausing; a local change resumes it (implicit resume) and syncs.
+
+## Design
+
+### Shared core: `pkg/wsync`
+
+The CLI and guest-init run the same package, so both sides pick and hash
+files identically.
+
+- **Ignore rules.** `.gitignore` grammar (`!`, trailing `/`, leading or inner
+  `/` anchors, `*`, `?`, `[...]`, `**`), last match wins. A sync starts from
+  defaults (`node_modules/`, `.venv/`, `__pycache__/`, `.pytest_cache/`,
+  `.mypy_cache/`, `.DS_Store`), then the root's `.gitignore`, then its
+  `.gregaleignore`, then each nested `.gitignore` as the walk reaches it,
+  rewritten as root-anchored patterns (`*.o` in `pkg/` becomes
+  `/pkg/**/*.o`). `.git` and root-level `.gregale-sync-*` staging
+  directories are always skipped. The client sends the final pattern list
+  to the guest, so the sandbox's own ignore files never decide.
+- **Manifest.** Every file and symlink the rules keep: slash-separated path,
+  type, permission bits, size, and the SHA-256 of a file's contents or a
+  link's target. Links are never followed; special files and empty
+  directories are not synced. A file's *version* is `f:<sha256>` with `:x`
+  when executable, a link's `s:<sha256>`, and `-` is absent; two sides with
+  one version are in sync. Hashing runs on up to 8 workers, and a cache keyed
+  by (path, device, inode, size, mtime, ctime) lets a rescan read only what
+  changed; guest-init keeps up to 100,000 hashes per session.
+- **Three-way plan.** The client keeps the base, the manifest both sides
+  agreed on after the last sync of one local directory to one sandbox
+  directory, in the user cache directory
+  (`<UserCacheDir>/gregale/sync/<hash of session, local path, remote path>.json`),
+  out of the repository. For each path: equal versions are in sync; changed
+  only locally is sent (a put, or a delete when gone locally); changed only
+  in the sandbox is left (pull brings it, slice 2); changed on both sides to
+  different versions is a conflict. Before a first sync the base is empty, so
+  files both sides hold alike are in sync and files they hold differently are
+  conflicts. After a sync the new base is every path the sides now agree on,
+  and the old base for the rest, so a remote-only change or a conflict is
+  still seen next time.
+- **Apply stream.** A push is one gzip tar. Each entry carries PAX records:
+  `GREGALE.sync.op` (`put`/`delete`), `GREGALE.sync.base` (the version the op
+  expects to replace; left out by `--on-conflict=local`) and, for a file,
+  `GREGALE.sync.hash`. The receiver stages every file in a
+  `.gregale-sync-<uuid>` directory at the top of the synced directory (same
+  filesystem, so committing is one rename) and checks each hash. Then it
+  compares each op's base with what the directory holds *now*: any mismatch
+  is a conflict and nothing changes, which also catches a sandbox write made
+  after the client read the manifest. Otherwise each op commits in order: a
+  file by rename (a reader never sees half a file), a link by replace, a
+  delete by remove, pruning directories it empties. A write between the check
+  and the commit is not detected; that window is the commit's length.
+  Nothing is written through a symlinked directory, and a root-level sync
+  never reads or writes the image's template-state directory
+  (`/etc/faas/workspace-archive-exclude`).
+
+### Guest ops and routes
+
+| Guest op | Route | Answer |
+|---|---|---|
+| `file_manifest` (`path`, `ignore`, `max_entries`) | `POST /v1/sandboxes/{id}/files:manifest` `{path, ignore}` | `application/x-ndjson`: one entry per line, then `{"end":{"entries","bytes"}}`. A manifest without its end line was cut short. |
+| `file_apply` (`path`, `max_bytes`, `max_entries`; upload = apply stream) | `POST /v1/sandboxes/{id}/files:sync?path=` (gzip body) | `200 {applied, written, deleted, bytes}`, or `409 sandbox_sync_conflict` with `sync_conflicts: [{path, local, remote, base}]`. |
+| `file_fetch` (`path`, `max_bytes`, `max_entries`; upload = newline-separated paths, at most 64 MiB) | `POST /v1/sandboxes/{id}/files:fetch?path=` (text body) | `application/gzip`: an apply stream without bases, a put per file or link, a delete per path that no longer exists. A failure after the first byte aborts the response. |
+
+| `file_fetch` with `chunked` | `POST files:fetch?path=&chunked=true` | as above, but a file of 256 KiB or more is a chunk list (PAX `chunked=1`, `size`) instead of its bytes. |
+| `chunks_missing` (`path`; upload = `{hashes, sources}`) | `POST files:chunks-missing?path=` (JSON) | `{missing: [...]}`: the hashes neither the guest's chunk store nor the source files (indexed first) hold. At most 20,000 hashes and 10,000 sources. |
+| `chunks_put` (`path`, `max_bytes`; upload = chunk tar) | `POST files:chunks-put?path=` (gzip body) | `{stored, bytes}`. Each chunk is checked and stored as it arrives, so a put cut short keeps what came. At most 4,096 chunks. |
+| `chunks_get` (`path`; upload = newline-separated hashes) | `POST files:chunks-get?path=` (text body) | `application/gzip`: a chunk tar, each entry named by its hash. |
+
+Bounds: `SandboxArchiveEntriesMax` files per manifest and changes per push;
+a push unpacks to at most the token's `WorkspaceMaxBytes`; at most
+`wsync.MaxPatterns` (4,096) patterns of 1 KiB. Both routes are data-plane
+calls and resume a paused session like any other.
+
+### Pull (slice 2)
+
+The plan is three-way in both directions (`--direction both`, the default;
+`push` or `pull` is one way and reports the other side's changes as left).
+Pulls run before pushes, so a keep-both copy exists locally before the push
+sends it. The CLI fetches the files and links to pull with `file_fetch` and
+writes them with the same apply engine the sandbox uses for a push: staged,
+one rename per file, and each change expecting the local version the plan
+saw, so a local edit made during the sync is a conflict. Because the sandbox
+is not trusted, the pull also refuses any op it did not ask for, any file
+whose version differs from the manifest's ("the sandbox changed while
+syncing"), and any link whose target is absolute or leaves the directory.
+Local deletes go through the same engine. Pushes always carry bases, even
+for a conflict resolved as `local` (the base is the sandbox version the plan
+saw), so a sandbox write during the sync is never overwritten unseen.
+
+### Chunks (slice 3)
+
+A file of `wsync.ChunkThreshold` (256 KiB) or more travels as FastCDC
+content-defined chunks (min 16 KiB, average 64 KiB, max 256 KiB, normalized
+chunking), each named by its SHA-256, so an edit changes only the chunks
+around it. A push chunks the large files, asks `chunks_missing` (with the
+pushed paths the sandbox already has as sources, so its old copy supplies
+the unchanged chunks), uploads the missing ones in batches of at most 32 MiB,
+then sends the apply stream with chunk lists in place of those files. The
+guest assembles each file from its store and indexed files, checks the whole
+file's hash and removes the chunks it used. A chunk it no longer has fails
+the push with `409 sandbox_sync_missing_chunks` and nothing changes; the CLI
+re-sends the missing chunks once.
+
+A pull asks `file_fetch` for chunk lists, holds the stream in a temporary
+file, indexes the local files at those paths and fetches only the chunks
+neither they nor the local chunk store hold with `chunks_get`.
+
+Resumable: chunks persist where they land, in the guest's
+`/workspace/.gregale-sync-chunks` (reserved, never synced, unused chunks
+aged out after 24 hours and the store bounded by the token's
+`WorkspaceMaxBytes`) and the CLI's `<user cache>/gregale/sync/chunks` (7
+days). A transfer cut short is retried up to four times with backoff, each
+attempt asking again what is missing, and a later sync resumes the same way.
+A node from before slice 3 answers `sandbox_unsupported` to `chunks_missing`,
+and the CLI then sends whole files; an old guest ignores `chunked` on fetch.
+
+### Watch (slice 4)
+
+`--watch` syncs once, then again whenever either side changes, until
+interrupted. Following decision 4 it never keeps the session awake:
+
+- **Remote:** a *passive* `files:watch` (`?passive=true`, request field
+  `passive`). vmmd counts it as no call and marks no instance activity, so
+  the session freezes and pauses on its idle timers as if the watch were not
+  open; it never thaws a frozen VM for one (refused, `503`), refuses one
+  while a pause or handoff is under way, and a pause ends one that is open
+  (the VM and its connection go away). The gateway never resumes a paused
+  session for a passive watch. The CLI reopens a watch that ended or was
+  refused after the next sync or 15 s; a node from before slice 4 refuses
+  the field (vmmd decodes requests strictly), which the gateway answers as
+  `sandbox_unsupported`, and the CLI then syncs sandbox changes along with
+  each local change.
+- **Local:** fsnotify on the tree's directories (new ones added as they
+  appear, ignored ones skipped); where watches cannot be added it rescans
+  every 2 s instead.
+- **Resume:** a local change syncs even when the session is paused: the CLI
+  resumes it (`POST /resume`) and waits for it to be ready.
+- **Debounce and echoes:** changes settle for 300 ms before a sync. A local
+  event syncs only when a rescan (hashes cached by stat, so only changed
+  files are read) differs from the tree as the last sync left it, which
+  drops the sync's own writes and events that changed nothing. A remote
+  event for a path the last sync pushed is ignored for 3 s after it.
+  `dropped` events sync.
+
+A sync under `--watch` that stops on conflicts prints them and waits for the
+next change; one that fails ends the watch only when the session has ended.
+
+### Git fast path (slice 5a)
+
+On a first sync (no recorded base) of a directory that is a repository's
+top level into an empty sandbox directory, unless `--git=false`:
+
+1. The CLI picks the newest commit of HEAD origin is known to hold: its
+   merge base with the upstream, else with `origin/HEAD`.
+2. The sandbox runs, in the target directory, `git init`, `git remote add
+   origin URL` (GitHub in any form becomes `https://github.com/O/R.git`;
+   other URLs lose their credentials) and `git fetch --depth=1 origin
+   COMMIT`, then checks it out detached. A fetch it cannot make (a private
+   repository the sandbox holds no credentials for, no egress, no git)
+   removes the partial `.git`, and the sync sends the whole tree as usual.
+3. The sandbox's manifest right after the checkout becomes the base, so the
+   three-way plan sends only what differs from origin's commit: local
+   commits' changes and the working tree's, deletions included.
+
+After every sync of such a pair, the CLI moves the sandbox repository's HEAD
+to the local HEAD: local commits the sandbox lacks go as a `git bundle`
+(`HEAD --not <last HEAD>`, at most 32 MiB, written to a staging-named file
+and removed after), the branch ref (or a detached HEAD) is set without
+touching the working tree, and the index is reset to it, so `git status`
+and `git log` in the sandbox match the local ones. When the sandbox's HEAD
+is no longer the one the last sync left, the sandbox has commits of its own:
+its history is kept, the files still sync, and the report says so. The base
+file records that HEAD (`git_head`). `.git` itself is never synced.
+
+### Tool surfaces (slice 5b)
+
+`gregale_sync_sandbox_workspace` in the management MCP server runs the
+serving CLI's `sandbox session sync --json` (the local-CLI pattern of local
+deploys, ADR-20261026141841): listed only on local connections (not hosted
+or remote grants, whose files are not the caller's) with sandbox writes, in
+the `sandbox` toolset. Its `path` is an absolute local directory, not the
+filesystem root or the home directory. Conflicts are an answer, not an
+error: `applied: false` with `conflicts`. The `workspace_sync` journey in
+`tests/journeys` drives the CLI against a deployed session: first push with
+ignores, a chunked delta and a sandbox-side file in one two-way sync, a
+conflict and `keep-both`.
+
+### CLI
+
+`gregale sandbox session sync <id> [local-directory] [--to /workspace/DIR]
+[--direction both|push|pull] [--on-conflict fail|local|remote|keep-both]
+[--dry-run] [--watch]` (default: the current directory with `/workspace`,
+both ways).
+It prints what it wrote and deleted on each side, the paths it kept both
+versions of, and how many one-sided changes a one-way sync left; conflicts
+go to stderr (exit 1). For large files it also prints how many chunks there
+were, how many the other side already had and how many travelled (`chunks`
+in each side of the `--json` report). `--json` prints a report, or the
+conflict problem.
+
+## Compatibility
+
+Both ops are new. vmmd validates every request, so a node whose vmmd
+predates them refuses with "unknown op", as does a guest-init in an image or
+warm snapshot from before them. The routes answer that as `422
+sandbox_unsupported` ("start a new session"). Deploy order is the usual one:
+gateway and vmmd, then the runtime (guest-init in the base image).
+
+## Slices
+
+1. **Built:** `pkg/wsync`, guest `file_manifest` + `file_apply`, the two
+   routes, `sandbox session sync` (push).
+2. **Built:** pull (`file_fetch`, `files:fetch`), two-way sync and
+   `--direction`, `--on-conflict=remote|keep-both`.
+3. **Built:** resumable transfer and deltas: FastCDC chunks, guest chunk
+   store, `chunks_missing` / `chunks_put` / `chunks_get` and their routes,
+   chunked fetch, CLI chunk store and retries.
+4. **Built:** `--watch`: local fsnotify (rescan fallback) and a passive
+   remote `files:watch` (vmmd: not activity, no thaw, no pause fence),
+   debounced, echo suppression by hash locally and by pushed path remotely;
+   resumes a paused session on a local change.
+5. **Built (5a):** git fast path. **Built (5b):** the MCP tool and the
+   journey.
+6. **Built:** SDK sync in three languages. TypeScript `sandbox.sync()`
+   (`@gregale/sandbox-e2b`) and Python `Sandbox.sync()` /
+   `AsyncSandbox.sync()` (`gregale-sandbox-e2b`) are ports of the matcher,
+   manifest, plan and apply stream; Go `sandboxsync.Client.Sync`
+   (`sdk/go/sandboxsync`) uses `sdk/go/internal/wsync`, a byte copy of
+   `pkg/wsync` that `scripts/sync_wsync_sdk.py --check` keeps identical
+   (ci-light), behind a `go1.25` build constraint because `os.Root`'s
+   methods need it while the module still says Go 1.23. All three keep the
+   CLI's base file (same name and shape), so the CLI and an SDK can take
+   turns on one directory pair. They send whole files only, held in memory
+   up to 1 GiB each way in TypeScript and Python (`SYNC_MAX_TRANSFER_BYTES`);
+   no chunks, git fast path or watch: those stay in the CLI. Parity is
+   tested, not assumed: `pkg/wsync`'s `TestVectors` writes
+   `testdata/vectors.json` (ignore grammar, nested ignore files, versions,
+   every plan over four states, a scanned tree, a Go fetch stream) and
+   copies it into each SDK, whose tests replay it; each SDK writes a push
+   stream fixture that `TestVectorsPushStreamsFromSDKs` reads with the
+   guest's reader.
+
+## Not yet
+
+A persistent local hash cache (the CLI hashes the local tree on every run;
+the guest's cache lives in session memory), syncing paths outside
+`/workspace`, and empty directories.
