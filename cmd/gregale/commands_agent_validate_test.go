@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -12,7 +13,7 @@ import (
 // adr: 20261223120000 §1 — `gregale agent validate` checks the section and
 // its prompt files without deploying, and follows no link.
 func TestValidateAgentSource(t *testing.T) {
-	const manifest = "agents:\n  - name: triage\n    harness: { preset: codex }\n    prompt: agents/triage.md\n"
+	const manifest = "agents:\n  - name: triage\n    harness: { preset: codex }\n    prompt: agents/triage.md\n    triggers: [{ schedule: \"0 6 * * 1\" }]\n"
 	for _, tc := range []struct {
 		name, manifest string
 		prompt         func(t *testing.T, path string)
@@ -45,7 +46,8 @@ func TestValidateAgentSource(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || len(report.Agents) != 1 || report.Agents[0] != (validatedAgent{Name: "triage", Preset: "codex", Prompt: "agents/triage.md", PromptBytes: 6}) {
+			if err != nil || len(report.Agents) != 1 || !reflect.DeepEqual(report.Agents[0], validatedAgent{Name: "triage", Preset: "codex", Prompt: "agents/triage.md", PromptBytes: 6,
+				Workflows: []string{"gregale.agent.triage.schedule"}}) {
 				t.Fatalf("report %+v, %v", report, err)
 			}
 		})
