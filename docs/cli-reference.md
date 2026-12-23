@@ -5419,7 +5419,7 @@ A changed file blocks the batch. Check per-file results if rollback is partial.
 
 Queue one or more identical sessions as one all-or-nothing batch
 
-`gregale sandbox session create [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
+`gregale sandbox session create [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5448,6 +5448,7 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--mobile` | with --viewport: a mobile layout with touch |  |
 | `--user-agent <UA>` | the browser&#39;s user agent, over the device&#39;s; {chrome} is its version |  |
 | `--cli-app` | grant the guest CLI read-only access to this personal app |  |
+| `--identity <NAME>` | let processes in the session mint OIDC tokens for this identity name |  |
 | `--capture-bodies` | the browser also keeps response and request bodies in its network capture |  |
 | `--allow-payment-frames` | let agents type into payment providers&#39; frames (Stripe, Adyen, PayPal...); without it they only read them |  |
 | `--dialogs <POLICY>` | how the browser answers pages&#39; JavaScript dialogs (default: OK alerts, cancel questions) | one of `accept` · `dismiss` · `leave` |
@@ -5737,16 +5738,40 @@ Show one session
 
 `gregale sandbox session get <id>`
 
+#### sandbox session preview-token
+
+Mint a private port&#39;s preview token carrying your data about a user
+
+`gregale sandbox session preview-token [--user-data <JSON>] [--ttl <DURATION>] <id> <port>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--user-data <JSON>` | JSON object the port&#39;s app reads from the Gregale-Preview-User-Data header |  |
+| `--ttl <DURATION>` | how long the token lasts, at most 1h (default 1h) |  |
+
+Examples:
+
+```sh
+gregale sandbox session preview-token $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m
+```
+
 #### sandbox session usage
 
-Show a session&#39;s measured running, paused and memory use and cost
+Show a session&#39;s measured use and cost, or the account&#39;s sandbox use by label
 
-`gregale sandbox session usage <id>`
+`gregale sandbox session usage [--by <LABEL>] [--from <TIME>] [--to <TIME>] [id]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--by <LABEL>` | group the account&#39;s use by this label&#39;s values |  |
+| `--from <TIME>` | start, RFC 3339 or YYYY-MM-DD (default the start of this UTC month) |  |
+| `--to <TIME>` | end, RFC 3339 or YYYY-MM-DD, exclusive (default now) |  |
 
 Examples:
 
 ```sh
 gregale sandbox session usage $SANDBOX_ID --json
+gregale sandbox session usage --by team --from 2026-12-01
 ```
 
 Running time draws on your plan&#39;s included GB-hours first, then costs the GB-hour overage rate. Paused and frozen time cost nothing. The figures lag the session by up to a minute and add up across pauses and resumes.
@@ -5835,13 +5860,14 @@ The link carries a short-lived preview token: open it once in your browser and d
 
 Keep a local directory and a session&#39;s workspace directory in step
 
-`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--dry-run] [--git] [--watch] <id> [local-directory]`
+`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--git] [--watch] <id> [local-directory]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--to <WORKSPACE_DIRECTORY>` | directory inside the sandbox workspace to sync with (default /workspace) |  |
 | `--direction <DIRECTION>` | both (default), push (local to sandbox only) or pull (sandbox to local only) | one of `both` · `push` · `pull` |
 | `--on-conflict <POLICY>` | a path changed on both sides: fail (default), local, remote, or keep-both (the sandbox&#39;s version saved as NAME.remote-conflict) | one of `fail` · `local` · `remote` · `keep-both` |
+| `--allow-deletes` | delete any number of files; without it a sync that would lose more than 50 files on one side, or over a quarter of the synced files, stops |  |
 | `--dry-run` | print what would change without changing anything |  |
 | `--git` | let the sandbox fetch a repository&#39;s commit from origin on a first sync and send only local changes, then move its HEAD to yours (default true; --git=false sends the whole tree) |  |
 | `--watch` | keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it) |  |
@@ -5853,7 +5879,7 @@ gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /worksp
 gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run
 ```
 
-Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. A path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it.
+Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. A path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it.
 
 #### sandbox session port-forward
 
