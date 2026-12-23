@@ -201,13 +201,15 @@ jobs:
           # pkg/imaged. ci-light already runs those packages' tests (in full,
           # with -race) whenever they or anything they import changes, so
           # pull requests run this smoke only when the packages themselves,
-          # the Go toolchain/modules or this workflow change. Pushes and
-          # merge groups always run it.
+          # the Go toolchain/modules or this workflow change. Pushes to main
+          # publish images and test nothing a pull request already did
+          # (ADR-20261029121500, amendment 2). Merge groups always run it.
           source=true
           if [[ "$EVENT_NAME" == pull_request ]] \
             && ! grep -Eq '^(pkg/(rootfs|imaged)/|go\.(mod|sum)$|\.github/workflows/images\.yml$)' <<<"$changed"; then
             source=false
           fi
+          if [[ "$EVENT_NAME" == push ]]; then source=false; fi
 
           templates=false
           if grep -Eq '^(examples/sandbox-(dev|services)/|images/(agent-base\.Dockerfile|Dockerfile\.lock)$|scripts/ci/(fetch-release-asset|install-grype|update-grype-db|scan-oci-image)\.sh$|\.github/workflows/images\.yml$)' <<<"$changed"; then
