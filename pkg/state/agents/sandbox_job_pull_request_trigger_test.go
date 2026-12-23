@@ -45,7 +45,7 @@ func TestSandboxJobPullRequestTrigger(t *testing.T) {
 	wantErr("read from another account", err, agents.ErrNotFound)
 
 	// The cap counts new triggers, not replacements.
-	if err := put(account, "lint", api.SandboxJobPullRequestTrigger{Repository: "acme/api"}); err != nil {
+	if err := put(account, "lint", api.SandboxJobPullRequestTrigger{Repository: "acme/api", InstallationID: 7}); err != nil {
 		t.Fatal(err)
 	}
 	wantErr("third trigger", put(account, "docs", trigger), agents.ErrSandboxJobTriggerLimit)

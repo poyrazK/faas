@@ -21328,6 +21328,19 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_job_pull_request_triggers",
+    "columns": [
+      "account_id",
+      "base_branches",
+      "created_at",
+      "installation_id",
+      "name",
+      "repository",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_job_waiters",
     "columns": [
       "account_id",
