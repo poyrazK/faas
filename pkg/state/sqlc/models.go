@@ -22016,6 +22016,16 @@ type SandboxJobDefinitionPublication struct {
 	Gate        []byte
 }
 
+type SandboxJobPullRequestTrigger struct {
+	AccountID      pgtype.UUID
+	Name           string
+	Repository     string
+	InstallationID int64
+	BaseBranches   []string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type SandboxJobSecret struct {
 	ID            pgtype.UUID
 	EnvironmentID pgtype.UUID

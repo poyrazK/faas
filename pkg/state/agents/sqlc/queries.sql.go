@@ -6452,6 +6452,18 @@ func (q *Queries) CountSandboxJobDefinitionNames(ctx context.Context, db DBTX, a
 	return names, err
 }
 
+const countSandboxJobPullRequestTriggers = `-- name: CountSandboxJobPullRequestTriggers :one
+SELECT count(*)::int AS triggers FROM sandbox_job_pull_request_triggers
+WHERE account_id=$1::text::uuid
+`
+
+func (q *Queries) CountSandboxJobPullRequestTriggers(ctx context.Context, db DBTX, accountID string) (int32, error) {
+	row := db.QueryRow(ctx, countSandboxJobPullRequestTriggers, accountID)
+	var triggers int32
+	err := row.Scan(&triggers)
+	return triggers, err
+}
+
 const countSandboxJobSecrets = `-- name: CountSandboxJobSecrets :one
 SELECT count(*)::integer FROM sandbox_job_secrets s JOIN project_environments e ON e.id=s.environment_id
  WHERE e.account_id=$1::text::uuid AND e.id=$2::text::uuid
@@ -7002,6 +7014,24 @@ type DeleteSandboxJobDefinitionProtectionParams struct {
 func (q *Queries) DeleteSandboxJobDefinitionProtection(ctx context.Context, db DBTX, arg DeleteSandboxJobDefinitionProtectionParams) error {
 	_, err := db.Exec(ctx, deleteSandboxJobDefinitionProtection, arg.AccountID, arg.Name)
 	return err
+}
+
+const deleteSandboxJobPullRequestTrigger = `-- name: DeleteSandboxJobPullRequestTrigger :execrows
+DELETE FROM sandbox_job_pull_request_triggers
+WHERE account_id=$1::text::uuid AND name=$2
+`
+
+type DeleteSandboxJobPullRequestTriggerParams struct {
+	AccountID string
+	Name      string
+}
+
+func (q *Queries) DeleteSandboxJobPullRequestTrigger(ctx context.Context, db DBTX, arg DeleteSandboxJobPullRequestTriggerParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteSandboxJobPullRequestTrigger, arg.AccountID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteSandboxNamedVolume = `-- name: DeleteSandboxNamedVolume :exec
@@ -10474,6 +10504,34 @@ func (q *Queries) GetSandboxJobDefinitionProtection(ctx context.Context, db DBTX
 	row := db.QueryRow(ctx, getSandboxJobDefinitionProtection, arg.AccountID, arg.Name)
 	var i GetSandboxJobDefinitionProtectionRow
 	err := row.Scan(&i.Version, &i.Policy)
+	return i, err
+}
+
+const getSandboxJobPullRequestTrigger = `-- name: GetSandboxJobPullRequestTrigger :one
+SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id,0)::bigint AS installation_id,
+       COALESCE(t.base_branches,'{}')::text[] AS base_branches
+FROM sandbox_job_definitions d
+LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
+WHERE d.account_id=$1::text::uuid AND d.name=$2
+LIMIT 1
+`
+
+type GetSandboxJobPullRequestTriggerParams struct {
+	AccountID string
+	Name      string
+}
+
+type GetSandboxJobPullRequestTriggerRow struct {
+	Repository     string
+	InstallationID int64
+	BaseBranches   []string
+}
+
+// No row means no such definition. An empty repository means no trigger.
+func (q *Queries) GetSandboxJobPullRequestTrigger(ctx context.Context, db DBTX, arg GetSandboxJobPullRequestTriggerParams) (GetSandboxJobPullRequestTriggerRow, error) {
+	row := db.QueryRow(ctx, getSandboxJobPullRequestTrigger, arg.AccountID, arg.Name)
+	var i GetSandboxJobPullRequestTriggerRow
+	err := row.Scan(&i.Repository, &i.InstallationID, &i.BaseBranches)
 	return i, err
 }
 
@@ -21231,6 +21289,32 @@ func (q *Queries) PutSandboxJobDefinitionProtection(ctx context.Context, db DBTX
 	return err
 }
 
+const putSandboxJobPullRequestTrigger = `-- name: PutSandboxJobPullRequestTrigger :exec
+INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,installation_id,base_branches)
+VALUES ($1::text::uuid,$2,$3,$4,$5::text[])
+ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, installation_id=excluded.installation_id,
+    base_branches=excluded.base_branches, updated_at=now()
+`
+
+type PutSandboxJobPullRequestTriggerParams struct {
+	AccountID      string
+	Name           string
+	Repository     string
+	InstallationID int64
+	BaseBranches   []string
+}
+
+func (q *Queries) PutSandboxJobPullRequestTrigger(ctx context.Context, db DBTX, arg PutSandboxJobPullRequestTriggerParams) error {
+	_, err := db.Exec(ctx, putSandboxJobPullRequestTrigger,
+		arg.AccountID,
+		arg.Name,
+		arg.Repository,
+		arg.InstallationID,
+		arg.BaseBranches,
+	)
+	return err
+}
+
 const putSandboxJobSecret = `-- name: PutSandboxJobSecret :one
 INSERT INTO sandbox_job_secrets (environment_id,key,ciphertext)
 SELECT e.id, $1::text, $2::bytea
@@ -25151,6 +25235,9 @@ SELECT (EXISTS (
     WHERE j.account_id=$1::text::uuid AND j.request->'definition'->>'name'=$2::text
       AND j.state NOT IN ('succeeded','failed','cancelled')
 ) OR EXISTS (
+    SELECT 1 FROM sandbox_job_pull_request_triggers t
+    WHERE t.account_id=$1::text::uuid AND t.name=$2::text
+) OR EXISTS (
     SELECT 1 FROM stored_workflows w JOIN apps a ON a.id=w.app_id
     WHERE a.account_id=$1::text::uuid
       AND (jsonb_path_exists(w.draft, '$.**.sandbox.definition ? (@ == $name)', jsonb_build_object('name', $2::text))
@@ -25163,8 +25250,9 @@ type SandboxJobDefinitionInUseParams struct {
 	Name      string
 }
 
-// A definition is in use while an unfinished job runs it or a stored
-// workflow of the account (draft or published, at any depth) names it.
+// A definition is in use while an unfinished job runs it, a pull request
+// trigger names it, or a stored workflow of the account (draft or published,
+// at any depth) names it.
 func (q *Queries) SandboxJobDefinitionInUse(ctx context.Context, db DBTX, arg SandboxJobDefinitionInUseParams) (bool, error) {
 	row := db.QueryRow(ctx, sandboxJobDefinitionInUse, arg.AccountID, arg.Name)
 	var in_use bool
