@@ -97,7 +97,7 @@ func TestAnswersOfTokenEndpoints(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			client := &http.Client{Transport: answer(func(*http.Request) (int, string) { return tc.status, tc.body })}
 			got, err := refresh(t.Context(), client, preset(t, tc.provider), "client", "secret", Tokens{Refresh: "old"}, []string{tc.scope})
-			if !errors.Is(err, tc.want) || tc.want == errRejected && errors.Is(err, errGrantOver) {
+			if !errors.Is(err, tc.want) || errors.Is(err, errGrantOver) != errors.Is(tc.want, errGrantOver) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 			if err == nil && (got.Access == "" || got.Refresh == "" || got.ClientID != "client") {
