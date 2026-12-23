@@ -9,6 +9,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+// adr: 20261223190000
 func TestDocsFeedbackRetentionOnce(t *testing.T) {
 	ctx, store, now := context.Background(), state.NewMemStore(), time.Now().UTC()
 	acct, err := store.CreateAccount(ctx, "docs-retention@example.com", api.PlanFree)
