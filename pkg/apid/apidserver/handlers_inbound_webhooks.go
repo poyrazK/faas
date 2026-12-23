@@ -104,7 +104,9 @@ func (s *server) createInboundWebhookEndpoint(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	if !app.AcceptsRequestInvocations() {
+	// An agents-only app has no listener either, but its endpoints start
+	// agents (ADR-20261223120000 §9).
+	if !app.AcceptsRequestInvocations() && app.Type != state.AppTypeAgents {
 		api.WriteProblem(w, api.ErrInvocationWorkloadClass(string(app.WorkloadClass), app.Manifest.ExecutionMode))
 		return
 	}

@@ -1435,6 +1435,21 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			continue
 		}
 		buildDependencies = append(buildDependencies, pins...)
+		settled, agentProblem := settleAgentsOnlyApp(ctx, s.store, app, manifest)
+		var agentVersions json.RawMessage
+		if agentProblem == nil {
+			app = settled
+			agentVersions, agentProblem = s.deploymentAgents(ctx, acct, app, environment, manifest)
+		}
+		if agentProblem != nil {
+			_ = os.Remove(staged)
+			if rbErr := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), settings); rbErr != nil {
+				s.log.Warn("apid: roll back project service settings", "app_id", app.ID, "err", rbErr)
+			}
+			res.Error = agentProblem.Detail
+			out = append(out, res)
+			continue
+		}
 		readinessCheck, livenessCheck := projectReadinessOverrides(app.Manifest, acct.Plan)
 		enqParams := apidsource.EnqueueParams{
 			PrepareBuild:              s.prepareSourceBuild(acct, app, capture),
@@ -1481,6 +1496,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			ReleaseCommandShell: releaseCommand.shell,
 			ServiceRollout:      !safe && app.Manifest.ExecutionMode == api.ExecutionModeService,
 			Workflows:           marshalWorkflowDefinitions(workflowDefinitions),
+			AgentVersions:       agentVersions,
 		}
 		// A project apply into production gets the same default canary and
 		// first-wake rollback as a single-app deploy (ADR-1446 amendment 1).

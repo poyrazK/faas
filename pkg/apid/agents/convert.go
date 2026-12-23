@@ -9,7 +9,7 @@ import (
 
 func agentJSON(a agentstore.Agent, latest *agentstore.Version) api.Agent {
 	out := api.Agent{ID: a.ID, Name: a.Name, Description: a.Description, LatestVersion: a.LatestVersion,
-		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt}
+		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt, AppID: a.AppID}
 	if latest != nil {
 		v := versionJSON(*latest)
 		out.Version = &v

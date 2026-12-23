@@ -361,6 +361,9 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, rolloutProblem)
 		return
 	}
+	if req.ExpectedSource != nil || reviewedFirstGit != nil {
+		rollout.AgentVersions = nil // the reviewed source's manifest was not read
+	}
 	if production != nil && (!rollout.TrafficPercentExplicit || rollout.TrafficPercent != 0 || rollout.CanaryTotalSteps != 0) {
 		api.WriteProblem(w, api.ErrSourceRefStale("production staging requires explicit zero traffic"))
 		return
@@ -539,6 +542,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		ReleaseCommand:           releaseCommand.command,
 		ReleaseCommandShell:      releaseCommand.shell,
 		Workflows:                append(json.RawMessage(nil), rollout.Workflows...),
+		AgentVersions:            rollout.AgentVersions,
 		Sidecars:                 append(json.RawMessage(nil), rollout.Sidecars...),
 		OverrideHealthcheck:      append(json.RawMessage(nil), rollout.OverrideHealthcheck...),
 		OverrideReadinessProbe:   append(json.RawMessage(nil), rollout.OverrideReadinessProbe...),
