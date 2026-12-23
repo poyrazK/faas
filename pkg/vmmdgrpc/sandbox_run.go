@@ -245,6 +245,14 @@ func (a *sandboxActivity) tryBegin() bool {
 	return true
 }
 
+// acceptsPassive reports whether a passive call may reach the VM: no
+// pause or handoff is under way. It begins nothing.
+func (a *sandboxActivity) acceptsPassive() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !a.pausing && !a.handingOff && !a.handedOff.Load()
+}
+
 // tryHold fences a pause while vmmd reads the guest itself, unless one is
 // under way; it marks no activity. release ends the hold.
 func (a *sandboxActivity) tryHold() bool {

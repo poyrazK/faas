@@ -6393,6 +6393,17 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"The link carries a short-lived preview token: open it once in your browser and do not share it. While you are connected to the interactive view after the agent asked for help, the agent's input waits; close the tab or press the hand-back button to give it back."},
 				Flags:    []cliFlag{{Name: "view-only", Short: "the view without mouse and keyboard", Bool: true}},
 				Examples: []string{"gregale sandbox session watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"}},
+			{Name: "sync", Short: "Keep a local directory and a session's workspace directory in step", Positionals: []string{"<id>", "[local-directory]"},
+				Flags: []cliFlag{
+					{Name: "to", Short: "directory inside the sandbox workspace to sync with (default /workspace)", Value: "WORKSPACE_DIRECTORY"},
+					{Name: "direction", Short: "both (default), push (local to sandbox only) or pull (sandbox to local only)", Value: "DIRECTION", ClosedSet: []string{"both", "push", "pull"}},
+					{Name: "on-conflict", Short: "a path changed on both sides: fail (default), local, remote, or keep-both (the sandbox's version saved as NAME.remote-conflict)", Value: "POLICY", ClosedSet: []string{"fail", "local", "remote", "keep-both"}},
+					{Name: "dry-run", Short: "print what would change without changing anything", Bool: true},
+					{Name: "git", Short: "let the sandbox fetch a repository's commit from origin on a first sync and send only local changes, then move its HEAD to yours (default true; --git=false sends the whole tree)", Bool: true},
+					{Name: "watch", Short: "keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it)", Bool: true},
+				},
+				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory's .gitignore and .gregaleignore patterns are skipped. A path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it."},
+				Examples: []string{"gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app", "gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run"}},
 			{Name: "port-forward", Short: "Forward a local port to a TCP port inside a session", Positionals: []string{"<id>", "<port>"},
 				Notes: []string{"Each local connection opens a TCP tunnel authorized by the session token; a paused persistent session resumes on the first one."},
 				Flags: []cliFlag{

@@ -124,6 +124,8 @@ type Problem struct {
 	SuggestedStartCommand string `json:"suggested_start_command,omitempty"`
 	// ActiveOperationID identifies the running project rollback behind a conflict.
 	ActiveOperationID string `json:"active_operation_id,omitempty"`
+	// SyncConflicts lists a sandbox_sync_conflict's paths (ADR-20261218140941).
+	SyncConflicts []SandboxSyncConflict `json:"sync_conflicts,omitempty"`
 	// AgentApproval is the request behind approval_required: the link a
 	// person opens to approve it (ADR-20261104140058).
 	AgentApproval *AgentApprovalPendingInfo `json:"agent_approval,omitempty"`

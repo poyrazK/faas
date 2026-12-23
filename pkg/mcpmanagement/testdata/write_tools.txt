@@ -137,6 +137,7 @@ gregale_start_sandbox_stack
 gregale_stop_sandbox_service
 gregale_stop_sandbox_stack
 gregale_subscribe_rollout_outcomes
+gregale_sync_sandbox_workspace
 gregale_test_notification_channel
 gregale_test_tool
 gregale_track_first_git_production

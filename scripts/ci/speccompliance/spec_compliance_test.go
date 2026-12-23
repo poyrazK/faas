@@ -2955,6 +2955,17 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	if err != nil {
 		t.Fatalf("scan DTOs: %v", err)
 	}
+	// Problem.sync_conflicts (ADR-20261218140941) carries the sandbox sync
+	// conflict DTO, which lives beside the other sandbox types rather than
+	// in a scanned file. Check just that struct.
+	sandboxDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "sandboxes.go")})
+	if err != nil {
+		t.Fatalf("scan sandbox DTOs: %v", err)
+	}
+	if sandboxDTOs["SandboxSyncConflict"] == nil {
+		t.Fatalf("missing sandbox DTO SandboxSyncConflict")
+	}
+	dtos["SandboxSyncConflict"] = sandboxDTOs["SandboxSyncConflict"]
 	// Both scenario save handlers decode the same DTO, while the library
 	// endpoint always requires expected_revision and has a separate schema.
 	dtos["APISandboxLibraryScenarioSaveRequest"] = dtos["APISandboxScenarioSaveRequest"]
