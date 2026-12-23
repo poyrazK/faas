@@ -44,7 +44,7 @@ func TestSandboxDesktopRuns(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
 	j := &desktopRunsJourney{sandboxJourney: sandboxJourney{tg: tg, label: tg.slug("sbxrun"), top: t},
-		marker: "e2e-marker-" + randomHex(t, 6)}
+		marker: "e2e-marker-" + randomHex(t, 12)}
 	s := newStory(t)
 	if !s.step("open_desktop", j.openDesktop) {
 		return
@@ -347,7 +347,7 @@ func (j *desktopRunsJourney) realModel(t *testing.T) {
 	if model == "" {
 		model = "claude-sonnet-5-5"
 	}
-	value := randomHex(t, 4)
+	value := randomHex(t, 8)
 	j.mustRunIn(t, j.id, j.token, "echo "+value+" > /tmp/e2e-desktop-value")
 	res := j.tg.run(t, desktopRunWait, "sandbox", "desktop", "run", j.id, "--integration", integration, "--model", model,
 		"--max-steps", "12", "--goal", "In the open terminal window run: clear; cat /tmp/e2e-desktop-value . Then answer with the 8 characters it printed.")
