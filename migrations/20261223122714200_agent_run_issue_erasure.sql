@@ -1,4 +1,4 @@
--- filename: 20261223090000200_agent_run_issue_erasure.sql
+-- filename: 20261223122714200_agent_run_issue_erasure.sql
 -- migration-compat: expand
 
 -- +goose Up

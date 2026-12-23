@@ -30,7 +30,7 @@ func openIssues(t *testing.T) (*pgxpool.Pool, *agents.Store) {
 		INSERT INTO app_issues (id, app_id) VALUES ('`+issueOne+`', '`+issueApp+`'), ('`+issueTwo+`', '`+issueApp+`');`); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"20261223090000100_agent_run_issues.sql", "20261223090000200_agent_run_issue_erasure.sql"} {
+	for _, name := range []string{"20261223122714100_agent_run_issues.sql", "20261223122714200_agent_run_issue_erasure.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
