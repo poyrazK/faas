@@ -140,7 +140,11 @@ class BuildMemoryTest(unittest.TestCase):
     def test_tests_compile_one_package_at_a_time_and_end(self):
         runs = re.findall(r"^.*\bgo test\b.*$", self.build, re.M)
         commands = [r.strip() for r in runs if not r.strip().startswith(("#", "echo"))]
-        self.assertEqual(commands, ['timeout -k 30s 15m go test -p 1 -ldflags=-w -count=1 "$@" || rc=$?'])
+        self.assertEqual(commands, ['timeout -k 30s "$left" go test -p 1 -ldflags=-w -count=1 "$@" || rc=$?'])
+        # Inside the job's timeout, and never 0, which `timeout` reads as "no limit".
+        self.assertIn("left=$(( 1500 - SECONDS ))", self.build)
+        self.assertIn("(( left > 0 )) || left=1", self.build)
+        self.assertGreater(int(re.search(r"^    timeout-minutes: (\d+)$", self.build, re.M).group(1)) * 60, 1500)
 
     def test_heavy_test_packages_compile_bounded(self):
         flags = re.search(r"^ +GOFLAGS: '(.+)'$", self.build, re.M).group(1)

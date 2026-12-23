@@ -30,7 +30,7 @@ compiler processes running. Two mechanisms clear them:
    doesn't depend on a job. With no `Runner.Worker` running, it kills every Go
    tool process of the runner account that is older than a minute. With a job
    running, it kills only those older than 45 minutes, which is longer than
-   the build job's 35-minute timeout. It checks for a running job again just
+   the build job's 40-minute timeout. It checks for a running job again just
    before each kill, so a job that starts during a sweep keeps its first go
    command. It logs each kill to the journal.
 
@@ -54,9 +54,9 @@ ps -o pid,ppid,etime,rss,args -u faas-builder --sort=-rss | head
 
 ## Recovery
 
-- **`go test hit its 15-minute limit` in the build log:** a compile has
-  outgrown the limit. The largest is `pkg/apid/apidserver`'s tests (9.9 GB on
-  2026-12-23). Raise `faas_runner_memory_high` and `faas_runner_memory_max` in
+- **`the tests hit the step's 25-minute limit` in the build log:** a compile
+  has probably outgrown the memory limit. The largest is
+  `pkg/apid/apidserver`'s tests (9.9 GB on 2026-12-23). Raise `faas_runner_memory_high` and `faas_runner_memory_max` in
   `deploy/ansible/build_runner.yml` if the control plane has the memory free,
   or split the package.
 - **The reaper killed something and memory fell:** nothing to do. The next push

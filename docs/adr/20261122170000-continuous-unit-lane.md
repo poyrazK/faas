@@ -188,14 +188,16 @@ Budget, merge to new code serving on the control plane:
     | whole release build after a `pkg/api` change, `GOMEMLIMIT=3GiB`, `-p=2` | 3.8 GB |
     | tests of `pkg/state`, `pkg/sched`, `pkg/apid/apidserver`, `-p 2`, 6G limit | hung |
     | tests of `pkg/apid/apidserver` alone | 9.9 GB |
+    | tests of five packages, those three included, `-p 1`, 12G limit | 9.9 GB, 24 min |
 
-    No compiler flag brings the last one below 8.8 GB (tried: no DWARF, one
-    backend worker, no inlining, no optimisation), so the build job sets the
-    soft limits above, compiles one test package at a time, ends a test run
-    after 15 minutes, and the runner may use 12G. The control plane has 32
-    GB and had at least 15.9 GB available in the two weeks before, with the
-    runner at 6G. The package's source grew 30 % in the month before, so
-    12G lasts until about the end of January 2027 unless it is split.
+    No compiler flag brings the `pkg/apid/apidserver` tests below 8.8 GB
+    (tried: no DWARF, one backend worker, no inlining, no optimisation). So
+    the build job sets the soft limits above, compiles one test package at a
+    time and ends the test step after 25 minutes (the job after 40), and the
+    runner may use 12G. The control plane has 32 GB and had at least 15.9 GB
+    available in the two weeks before, with the runner at 6G. The package's
+    source grew 30 % in the month before, so 12G lasts until about the end
+    of January 2027 unless it is split.
   - **Switched by a variable.** `UNIT_RELEASE_BUILD_RUNNER` (its labels as
     JSON) moves the build job to it; unset, the job runs on a
     GitHub-hosted runner with the restored caches, as before. The runner

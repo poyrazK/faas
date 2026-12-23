@@ -97,7 +97,8 @@ jobs:
     if: github.event_name != 'schedule' || vars.UNIT_RELEASE_AUTODEPLOY_ENVIRONMENT != ''
     # The first run over a new base also builds the base's candidates
     # (about as long as the head build); later runs restore its digests.
-    timeout-minutes: 35
+    # The test step takes at most 25 of these minutes.
+    timeout-minutes: 40
     env:
       # The build runner on the control plane runs under a cgroup memory
       # limit. At that limit the kernel throttles every process of the job
@@ -428,12 +429,15 @@ jobs:
           status=0
           # A compile that outgrows the runner's memory limit crawls instead
           # of failing, and the job's own timeout does not end its processes:
-          # `timeout` does.
+          # `timeout` does. The step has 25 minutes in all; compiling every
+          # heavy package cold took 24 on a GitHub-hosted runner.
+          SECONDS=0
           bounded_test() {
-            local rc=0
-            timeout -k 30s 15m go test -p 1 -ldflags=-w -count=1 "$@" || rc=$?
+            local rc=0 left=$(( 1500 - SECONDS ))
+            (( left > 0 )) || left=1 # 0 would mean no limit
+            timeout -k 30s "$left" go test -p 1 -ldflags=-w -count=1 "$@" || rc=$?
             if (( rc == 124 || rc == 137 )); then
-              echo "::error::go test hit its 15-minute limit: check the build runner's memory (docs/runbooks/FaasBuildRunnerMemoryPinned.md)" >&2
+              echo "::error::the tests hit the step's 25-minute limit: check the build runner's memory (docs/runbooks/FaasBuildRunnerMemoryPinned.md)" >&2
             fi
             return "$rc"
           }
