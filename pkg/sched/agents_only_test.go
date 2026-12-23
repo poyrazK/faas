@@ -21,7 +21,7 @@ func agentsOnlyRelease(t *testing.T) (*state.MemStore, *fakeVMM, *fakeNotifier, 
 		t.Fatal(err)
 	}
 	app, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "agents", Type: state.AppTypeApp, Status: state.AppActive,
-		RAMMB: 256, MaxConcurrency: 2, NodeID: state.DefaultLocalNodeName})
+		RAMMB: 256, MaxConcurrency: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func agentsOnlyRelease(t *testing.T) (*state.MemStore, *fakeVMM, *fakeNotifier, 
 		t.Fatal(err)
 	}
 	dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending,
-		StageState: []byte(`{"current":"snapshot_prepare"}`)})
+		StageState: []byte(`{"current":"snapshot_prepare","current_started_at":"` + time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano) + `"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -266,16 +266,18 @@ type ActiveEnvironmentGitSource struct {
 
 // ADR-20261027090010 agent definitions; apid is the only writer. Deleted agents keep their versions and runs.
 type Agent struct {
-	ID            pgtype.UUID
-	AccountID     pgtype.UUID
-	Name          string
-	Description   string
-	State         string
-	LatestVersion int32
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
-	DeletedAt     pgtype.Timestamptz
-	AppID         pgtype.UUID
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	Name           string
+	Description    string
+	State          string
+	LatestVersion  int32
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	DeletedAt      pgtype.Timestamptz
+	AppID          pgtype.UUID
+	AdoptedVersion pgtype.Int4
+	AdoptedAt      pgtype.Timestamptz
 }
 
 type AgentActivity struct {
@@ -825,6 +827,15 @@ type AgentDependencyArtifact struct {
 	AccessID       interface{}
 }
 
+// ADR-20261223120000 §7: archives of working files for dev runs, removed 24 hours after their last use.
+type AgentDevSource struct {
+	AccountID  pgtype.UUID
+	Sha256     string
+	Bytes      int64
+	ReadyAt    pgtype.Timestamptz
+	LastUsedAt pgtype.Timestamptz
+}
+
 type AgentEligiblePool struct {
 	ID pgtype.UUID
 }
@@ -1326,6 +1337,8 @@ type AgentRun struct {
 	DeadlineCreditMaxSec int32
 	// ADR-20261027090016 amendment 5: the seller marked the run's input untrusted, so the run starts tainted.
 	InputUntrusted bool
+	SourceSha256   pgtype.Text
+	SourceBytes    pgtype.Int8
 }
 
 type AgentRunAiReservation struct {
@@ -1554,6 +1567,7 @@ type AgentVersion struct {
 	CapabilityPolicy []byte
 	SpecDigest       pgtype.Text
 	Triggers         []byte
+	Tests            []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -6453,6 +6467,24 @@ type Deployment struct {
 	ReleaseConfigCapture       bool
 	HistoryInsertXid           pgtype.Uint64
 	Agents                     []byte
+}
+
+type DeploymentAgentTest struct {
+	ID           pgtype.UUID
+	DeploymentID pgtype.UUID
+	AccountID    pgtype.UUID
+	AgentID      pgtype.UUID
+	AgentVersion int32
+	AgentName    string
+	CaseName     string
+	Advisory     bool
+	State        string
+	Attempt      int32
+	RunID        pgtype.UUID
+	Detail       pgtype.Text
+	NextCheckAt  pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	FinishedAt   pgtype.Timestamptz
 }
 
 type DeploymentAlias struct {

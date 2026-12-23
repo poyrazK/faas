@@ -43,6 +43,8 @@ type AgentConfig struct {
 	PauseDuringModelCalls *bool                 `yaml:"pause_during_model_calls,omitempty"`
 	// Triggers start the released version of the agent (§4).
 	Triggers []AgentTriggerConfig `yaml:"triggers,omitempty"`
+	// Tests run before a new version of the agent is released (§5).
+	Tests []AgentTestConfig `yaml:"tests,omitempty"`
 
 	// PromptText is the prompt file's content (ResolveAgents). Never parsed.
 	PromptText string `yaml:"-" json:"-"`
@@ -176,8 +178,10 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if err := a.validateDeliver(); err != nil {
 		return err
 	}
-	_, err = a.AgentTriggers()
-	return err
+	if _, err = a.AgentTriggers(); err != nil {
+		return err
+	}
+	return a.validateTests()
 }
 
 // AgentTriggers generates the workflow of each trigger. A webhook trigger
@@ -360,6 +364,11 @@ func (m *Manifest) AgentFiles() []string {
 		if !slices.Contains(files, a.Prompt) {
 			files = append(files, a.Prompt)
 		}
+		for i := range a.Tests {
+			if file, ok := a.Tests[i].inputsFile(); ok && !slices.Contains(files, file) {
+				files = append(files, file)
+			}
+		}
 	}
 	return files
 }
@@ -388,6 +397,9 @@ func (m *Manifest) ResolveAgents(read func(file string, limit int) ([]byte, erro
 			return fmt.Errorf("agents.%s: prompt %s must be UTF-8 text without NUL characters", a.Name, a.Prompt)
 		}
 		a.PromptText = string(b)
+		if err := a.resolveTests(read); err != nil {
+			return fmt.Errorf("agents.%s: %w", a.Name, err)
+		}
 	}
 	return nil
 }

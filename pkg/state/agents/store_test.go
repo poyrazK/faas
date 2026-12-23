@@ -220,7 +220,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
 		"20261222073826100_sandbox_browser_payment_frames.sql",
 		// ADR-20261223120000: agents released with an app.
-		"20261223164425200_agents_as_code.sql", "20261223164425300_agent_versions_spec_digest_idx.sql"} {
+		"20261223164425200_agents_as_code.sql", "20261223164425300_agent_versions_spec_digest_idx.sql",
+		"20261223170600100_agent_dev_runs.sql", "20261223170600200_agent_dev_run_checks.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

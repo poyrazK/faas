@@ -477,7 +477,14 @@ type Agent struct {
 	Version       *AgentVersion `json:"version,omitempty"`
 	CreatedAt     time.Time     `json:"created_at"`
 	UpdatedAt     time.Time     `json:"updated_at"`
+	// AppID is the app whose gregale.yaml manages the agent
+	// (ADR-20261223120000 §3).
+	AppID string `json:"app_id,omitempty"`
 }
+
+// IssueExplainerAgentPrefix names the agents the platform makes to explain
+// issues.
+const IssueExplainerAgentPrefix = "gregale-issue-explainer-"
 
 // AgentList is a page of agents by name; NextAfter continues it.
 type AgentList struct {

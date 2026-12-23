@@ -49,6 +49,9 @@ type Claim struct {
 	AIBudgetMillicents int64
 	// Checkout is the tree the run asked for, if any (ADR-20261027090010 §3).
 	Checkout *Checkout
+	// Source is a dev run's working files (ADR-20261223120000 §7). A run has
+	// these or a checkout.
+	Source *RunSource
 	// Context is the agent context the run names, if any
 	// (ADR-20261027090019 §3).
 	Context    *RunContext
@@ -474,6 +477,9 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls, CancelRequested: row.CancelRequested}
+	if row.SourceSha256.Valid {
+		c.Source = &RunSource{SHA256: row.SourceSha256.String, Bytes: row.SourceBytes.Int64}
+	}
 	if row.Prompt.Valid {
 		prompt := row.Prompt.String
 		c.Prompt = &prompt

@@ -130307,7 +130307,7 @@ components:
           description: "Opaque fingerprint of app identity, source ownership and service binding settings. Use as the atomic precondition for a reviewed service-only update."
         id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
         slug: { type: string, pattern: '^[a-z0-9]([a-z0-9-]{1,38})[a-z0-9]$', example: "hello-world" }
-        type: { type: string, enum: [app, function, agents] , example: "app"}
+        type: { type: string, enum: [app, function] , example: "app"}
         managed_kind:
           type: string
           enum: [auth]
@@ -174066,7 +174066,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         slug: { type: string }
-        type: { type: string, enum: [app, function, agents] }
+        type: { type: string, enum: [app, function] }
         runtime: { type: string, description: Runtime identifier for functions when configured. }
         project_id: { type: string, format: uuid, description: Parent project as a canonical hyphenated UUID. Omitted when the app is standalone. }
         status: { type: string }

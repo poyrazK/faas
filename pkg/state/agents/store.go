@@ -169,6 +169,9 @@ type VersionSpec struct {
 	// Triggers are the generated workflows that start the version while its
 	// app has it released (ADR-20261223120000 §4). Only a deploy sets them.
 	Triggers []api.AgentTrigger
+	// Tests run before a deployment that pins the version is released
+	// (ADR-20261223120000 §5). Only a deploy sets them.
+	Tests []api.AgentTest `json:",omitempty"`
 }
 
 // Agent is an agent definition.
@@ -258,6 +261,8 @@ type Admission struct {
 	Prompt       *string
 	Inputs       json.RawMessage
 	Checkout     *Checkout
+	// Source is a dev run's working files; only AdmitDevRun takes one.
+	Source *RunSource
 	// Context is the agent context whose drives the run's VM gets.
 	Context *RunContext
 	GitHub  *GitHubTarget
@@ -439,6 +444,12 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode triggers: %w", err)
 		}
 	}
+	tests := []byte("[]")
+	if len(spec.Tests) > 0 {
+		if tests, err = json.Marshal(spec.Tests); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode tests: %w", err)
+		}
+	}
 	run := spec.Harness.Run
 	if run == nil {
 		run = []string{}
@@ -449,7 +460,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		HarnessRun: run, HarnessModels: models, PromptTemplate: spec.PromptTemplate,
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
-		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, SpecDigest: optText(digest), Triggers: triggers,
+		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, SpecDigest: optText(digest), Triggers: triggers, Tests: tests,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -643,39 +654,46 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 				return err
 			}
 		}
-		version, err := s.version(ctx, tx, a.AccountID, agent.ID, number)
-		if err != nil {
-			return err
-		}
-		if err := s.checkAdmission(ctx, tx, a, version); err != nil {
-			return err
-		}
-		if a.Checkout != nil {
-			resolved, err := s.resolveCheckout(ctx, tx, a.AccountID, *a.Checkout)
-			if err != nil {
-				return err
-			}
-			a.Checkout = &resolved
-		}
-		if err := s.resolveDeliveryTargets(ctx, tx, &a, version); err != nil {
-			return err
-		}
-		if id, err = s.insertRun(ctx, tx, a, agent.ID, version); err != nil {
-			return err
-		}
-		if err := s.linkIssue(ctx, tx, a, id); err != nil {
-			return err
-		}
-		if err := s.linkContext(ctx, tx, a, id); err != nil {
-			return err
-		}
-		return s.linkCallback(ctx, tx, a, id)
+		id, err = s.admitVersion(ctx, tx, a, agent.ID, number)
+		return err
 	})
 	if err != nil {
 		return Run{}, false, err
 	}
 	run, err = s.Run(ctx, a.AccountID, id)
 	return run, existing, err
+}
+
+// admitVersion checks the run's limits and targets against the version and
+// inserts the run with its links.
+func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentID string, number int) (string, error) {
+	version, err := s.version(ctx, tx, a.AccountID, agentID, number)
+	if err != nil {
+		return "", err
+	}
+	if err := s.checkAdmission(ctx, tx, a, version); err != nil {
+		return "", err
+	}
+	if a.Checkout != nil {
+		resolved, err := s.resolveCheckout(ctx, tx, a.AccountID, *a.Checkout)
+		if err != nil {
+			return "", err
+		}
+		a.Checkout = &resolved
+	}
+	if err := s.resolveDeliveryTargets(ctx, tx, &a, version); err != nil {
+		return "", err
+	}
+	id, err := s.insertRun(ctx, tx, a, agentID, version)
+	if err != nil {
+		return "", err
+	}
+	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkContext, s.linkCallback} {
+		if err := link(ctx, tx, a, id); err != nil {
+			return "", err
+		}
+	}
+	return id, nil
 }
 
 // linkContext records the context a run names in the admitting
@@ -785,6 +803,9 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)
 		params.CheckoutInstallationID = optInt8(c.InstallationID)
+	}
+	if src := a.Source; src != nil {
+		params.SourceSha256, params.SourceBytes = optText(src.SHA256), optInt8(src.Bytes)
 	}
 	if g := a.GitHub; g != nil {
 		params.GithubRepository, params.GithubNumber = optText(g.Repository), optInt8(g.Number)

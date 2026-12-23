@@ -296,7 +296,7 @@ func (s *Store) defaultVersion(ctx context.Context, tx pgx.Tx, agent Agent, acco
 			return int(version), nil
 		}
 		if err == nil {
-			return 0, ErrNotReleased
+			return s.adoptedVersion(ctx, tx, agent, deploymentID)
 		}
 		// Another app's workflow runs the released version.
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -308,7 +308,49 @@ func (s *Store) defaultVersion(ctx context.Context, tx pgx.Tx, agent Agent, acco
 		return 0, fmt.Errorf("read released version: %w", err)
 	}
 	if version == 0 {
+		return s.adoptedVersion(ctx, tx, agent, "")
+	}
+	return int(version), nil
+}
+
+// adoptedVersion is the version an adopted agent runs until its app releases
+// a deployment made after the adoption (§7), so handing an agent to an app
+// breaks no caller before the app's next deploy.
+func (s *Store) adoptedVersion(ctx context.Context, tx pgx.Tx, agent Agent, deploymentID string) (int, error) {
+	version, err := s.q.AdoptedAgentVersion(ctx, tx, sqlc.AdoptedAgentVersionParams{AgentID: agent.ID, DeploymentID: optText(deploymentID)})
+	if err != nil {
+		return 0, fmt.Errorf("read adopted version: %w", err)
+	}
+	if version == 0 {
 		return 0, ErrNotReleased
 	}
 	return int(version), nil
+}
+
+// Adopt hands an agent made through the API to an app, whose gregale.yaml
+// manages it from the app's next deploy (§7). Doing it again changes nothing.
+func (s *Store) Adopt(ctx context.Context, accountID, name, appID string) (Agent, error) {
+	var agent Agent
+	err := s.locked(ctx, accountID, func(tx pgx.Tx) error {
+		var err error
+		if agent, err = s.activeAgent(ctx, tx, accountID, name); err != nil || agent.AppID == appID {
+			return err
+		}
+		slug, err := s.managingApp(ctx, tx, accountID, agent)
+		if err != nil {
+			return err
+		}
+		if slug != "" {
+			return &ManagedError{Agent: name, App: slug}
+		}
+		if agent.LatestVersion == 0 {
+			return ErrNotFound
+		}
+		if _, err := s.q.AdoptAgent(ctx, tx, sqlc.AdoptAgentParams{AppID: appID, AgentID: agent.ID, AccountID: accountID}); err != nil {
+			return fmt.Errorf("adopt agent: %w", err)
+		}
+		agent.AppID = appID
+		return nil
+	})
+	return agent, err
 }

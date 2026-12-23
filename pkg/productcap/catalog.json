@@ -109,6 +109,7 @@
       "routes": [
         "/v1/agent-callbacks",
         "/v1/agent-runs",
+        "/v1/agent-tests",
         "/v1/agent-tools",
         "/v1/agents",
         "/v1/apps/{}/agent-artifacts",

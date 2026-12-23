@@ -202,6 +202,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261222073826100_sandbox_browser_payment_frames.sql",
 		// ADR-20261223120000: agents released with an app.
 		"20261223164425200_agents_as_code.sql",
+		"20261223170600100_agent_dev_runs.sql", "20261223170600200_agent_dev_run_checks.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

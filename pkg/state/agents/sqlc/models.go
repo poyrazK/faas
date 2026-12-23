@@ -16,16 +16,18 @@ type Account struct {
 }
 
 type Agent struct {
-	ID            pgtype.UUID
-	AccountID     pgtype.UUID
-	Name          string
-	Description   string
-	State         string
-	LatestVersion int32
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
-	DeletedAt     pgtype.Timestamptz
-	AppID         pgtype.UUID
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	Name           string
+	Description    string
+	State          string
+	LatestVersion  int32
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	DeletedAt      pgtype.Timestamptz
+	AppID          pgtype.UUID
+	AdoptedVersion pgtype.Int4
+	AdoptedAt      pgtype.Timestamptz
 }
 
 type AgentArtifact struct {
@@ -132,6 +134,14 @@ type AgentDependencyArtifact struct {
 	ExpiresAt      pgtype.Timestamptz
 	Receipt        []byte
 	AccessID       string
+}
+
+type AgentDevSource struct {
+	AccountID  pgtype.UUID
+	Sha256     string
+	Bytes      int64
+	ReadyAt    pgtype.Timestamptz
+	LastUsedAt pgtype.Timestamptz
 }
 
 type AgentEventSubscription struct {
@@ -460,6 +470,8 @@ type AgentRun struct {
 	WorkflowStep           pgtype.Text
 	WorkflowEvent          pgtype.Text
 	InputUntrusted         bool
+	SourceSha256           pgtype.Text
+	SourceBytes            pgtype.Int8
 }
 
 type AgentRunAiSpend struct {
@@ -632,6 +644,7 @@ type AgentVersion struct {
 	CapabilityPolicy      []byte
 	SpecDigest            pgtype.Text
 	Triggers              []byte
+	Tests                 []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -691,6 +704,24 @@ type Deployment struct {
 	DeletedAt pgtype.Timestamptz
 	CreatedAt pgtype.Timestamptz
 	Agents    []byte
+}
+
+type DeploymentAgentTest struct {
+	ID           pgtype.UUID
+	DeploymentID pgtype.UUID
+	AccountID    pgtype.UUID
+	AgentID      pgtype.UUID
+	AgentVersion int32
+	AgentName    string
+	CaseName     string
+	Advisory     bool
+	State        string
+	Attempt      int32
+	RunID        pgtype.UUID
+	Detail       pgtype.Text
+	NextCheckAt  pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	FinishedAt   pgtype.Timestamptz
 }
 
 type GithubInstallation struct {

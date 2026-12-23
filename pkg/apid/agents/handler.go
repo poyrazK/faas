@@ -59,7 +59,12 @@ type Handler struct {
 	PresetDefaultTools []string
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
-	Files       storage.StorageBackend
+	Files storage.StorageBackend
+	// AppBySlug reads the app a dev run names (dev_runs.go).
+	AppBySlug func(ctx context.Context, slug string) (state.App, error)
+	// Account reads the account whose plan bounds a release's test runs
+	// (release_tests.go).
+	Account     func(ctx context.Context, id string) (state.Account, error)
 	Audit       func(ctx context.Context, action, accountID string, fields map[string]any)
 	Log         *slog.Logger
 	ToolMetrics *ToolMetrics

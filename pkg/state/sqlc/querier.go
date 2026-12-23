@@ -1935,6 +1935,9 @@ type Querier interface {
 	// ADR-566: immutable retained evidence, bounded snapshot paging, and prices.
 	DeletedAppIDsInBillingWindow(ctx context.Context, db DBTX, arg DeletedAppIDsInBillingWindowParams) ([]pgtype.UUID, error)
 	DeploymentActivationServingMatches(ctx context.Context, db DBTX, arg DeploymentActivationServingMatchesParams) (bool, error)
+	// A release that waits for a required test case of its hosted agents
+	// (ADR-20261223120000 §5).
+	DeploymentAgentTestsPending(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (bool, error)
 	// The hostname label uses the app's immutable UUID so aliases remain stable
 	// across app slug renames. Keep the deployment join app-scoped and hide
 	// soft-deleted owners/targets.

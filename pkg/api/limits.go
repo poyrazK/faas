@@ -13180,6 +13180,24 @@ var (
 	// declares; each also counts toward the app's WorkflowMaxPerApp.
 	AgentTriggersPerAgent = 5
 
+	// AgentTestsPerAgent caps the test cases one agent declares, and
+	// AgentTestExpectMax the checks of one case (ADR-20261223120000 §5).
+	AgentTestsPerAgent = 10
+	AgentTestExpectMax = 20
+	// AgentTestAttempts is how often a case that could not run is started
+	// before it is reported as unavailable.
+	AgentTestAttempts = 3
+	// AgentTestGateMaxSec bounds how long a deployment waits for its cases,
+	// which also wait their turn under the plan's concurrent runs.
+	AgentTestGateMaxSec = 3 * 60 * 60
+	// AgentTestBatch bounds the cases one worker pass handles.
+	AgentTestBatch = 20
+
+	// AgentDevSourceBytesPerAccount caps the working files kept for dev runs
+	// (ADR-20261223120000 §7). An upload over it removes the account's files
+	// that no unfinished run needs.
+	AgentDevSourceBytesPerAccount = [4]int64{0, 1 << 30, 5 << 30, 10 << 30}
+
 	// OAuthClientsPerAccount caps the providers' OAuth clients an account
 	// registers for its tenants' connections (ADR-20261027090017).
 	OAuthClientsPerAccount = [4]int{0, 5, 25, 100}
@@ -14179,6 +14197,11 @@ const (
 	AgentRunTimeoutDefaultSec = 600
 	// AgentListPageMax bounds one page of agents or agent runs.
 	AgentListPageMax = 100
+	// AgentDevRunRequestMaxBytes bounds a dev run's request, which holds a
+	// gregale.yaml, a prompt and inputs (ADR-20261223120000 §7).
+	AgentDevRunRequestMaxBytes = SourceManifestMaxBytes + 2*AgentPromptTemplateMaxBytes + 2*AgentRunInputsMaxBytes
+	// AgentDevSourceSweepBatch bounds one pass over old working files.
+	AgentDevSourceSweepBatch = 50
 	// AgentRequestMaxBytes bounds an agent API request body.
 	AgentRequestMaxBytes = 512 << 10
 

@@ -541,6 +541,11 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent input respond", "agents inputs respond"},
 	{"agent mcp generate", "agents mcp-generate"},
 	{"agent validate", "agents validate"},
+	{"agent dev", "agents dev"},
+	{"agent test", "agents test"},
+	{"agent tests", "agents tests"},
+	{"agent pull", "agents pull"},
+	{"agent adopt", "agents adopt"},
 	// What a seller's customers connected (ADR-20261027090017).
 	{"agent oauth client list", "agents oauth-clients list"},
 	{"agent oauth client create", "agents oauth-clients create"},

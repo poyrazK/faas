@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
 type agentValidation struct {
@@ -19,6 +20,7 @@ type validatedAgent struct {
 	Preset      string `json:"preset"`
 	Prompt      string `json:"prompt"`
 	PromptBytes int    `json:"prompt_bytes"`
+	Tests       int    `json:"tests,omitempty"`
 	// Workflows are the workflows the agent's triggers generate.
 	Workflows []string `json:"workflows,omitempty"`
 }
@@ -53,6 +55,23 @@ func cmdAgentValidate(args []string) int {
 	return 0
 }
 
+// resolveLocalAgents loads the files the agents section names. The deploy's
+// archive holds no links, so this follows none either.
+func resolveLocalAgents(dir string, manifest *gregalemanifest.Manifest) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("open source directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	return manifest.ResolveAgents(func(file string, limit int) ([]byte, error) {
+		body, err := readCustomerOperationSourceFile(root, file, int64(limit))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return body, err
+	})
+}
+
 func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
 	if _, ok := api.LimitsFor(plan); !ok {
 		return agentValidation{}, errors.New("--plan must be free, hobby, pro or scale")
@@ -72,15 +91,7 @@ func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
 	if err := manifest.ValidateForPlan(plan); err != nil {
 		return agentValidation{}, err
 	}
-	// The deploy's archive holds no links, so the check follows none either.
-	err = manifest.ResolveAgents(func(file string, limit int) ([]byte, error) {
-		body, err := readCustomerOperationSourceFile(root, file, int64(limit))
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return body, err
-	})
-	if err != nil {
+	if err := resolveLocalAgents(dir, manifest); err != nil {
 		return agentValidation{}, err
 	}
 	report := agentValidation{Plan: plan, Agents: make([]validatedAgent, 0, len(manifest.Agents))}
@@ -90,7 +101,7 @@ func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
 		if err != nil {
 			return agentValidation{}, fmt.Errorf("agents.%s: %w", a.Name, err)
 		}
-		validated := validatedAgent{Name: a.Name, Preset: a.Harness.Preset, Prompt: a.Prompt, PromptBytes: len(a.PromptText)}
+		validated := validatedAgent{Name: a.Name, Preset: a.Harness.Preset, Prompt: a.Prompt, PromptBytes: len(a.PromptText), Tests: len(a.Tests)}
 		for _, t := range triggers {
 			validated.Workflows = append(validated.Workflows, t.Workflow.Name)
 		}

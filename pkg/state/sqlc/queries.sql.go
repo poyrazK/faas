@@ -17520,6 +17520,20 @@ func (q *Queries) DeleteWebhookWorkflowBinding(ctx context.Context, db DBTX, arg
 	return result.RowsAffected(), nil
 }
 
+const deploymentAgentTestsPending = `-- name: DeploymentAgentTestsPending :one
+SELECT EXISTS (SELECT 1 FROM deployment_agent_tests
+ WHERE deployment_id = $1::uuid AND NOT advisory AND finished_at IS NULL)::boolean AS pending
+`
+
+// A release that waits for a required test case of its hosted agents
+// (ADR-20261223120000 §5).
+func (q *Queries) DeploymentAgentTestsPending(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (bool, error) {
+	row := db.QueryRow(ctx, deploymentAgentTestsPending, deploymentID)
+	var pending bool
+	err := row.Scan(&pending)
+	return pending, err
+}
+
 const deploymentAliasByHostLabel = `-- name: DeploymentAliasByHostLabel :many
 SELECT a.app_id, a.name, a.deployment_id, d.revision, a.created_at, a.updated_at
   FROM deployment_aliases a
@@ -92850,7 +92864,9 @@ SELECT (jsonb_build_object(
     'project_deploy_rollback_members_deployment_id_fkey', (SELECT count(*) FROM project_deploy_rollback_members WHERE deployment_id = $1::uuid),
     -- Verification leases (ADR-20261122220000 amendment 2) hold a deployment
     -- only while unexpired; an expired one opens no secrets.
-    'deployment_verification_leases_deployment_id_fkey', (SELECT count(*) FROM deployment_verification_leases WHERE deployment_id = $1::uuid AND expires_at > now())
+    'deployment_verification_leases_deployment_id_fkey', (SELECT count(*) FROM deployment_verification_leases WHERE deployment_id = $1::uuid AND expires_at > now()),
+    -- Agent test cases (ADR-20261223120000 §5) hold a deployment until they finish.
+    'deployment_agent_tests_deployment_id_fkey', (SELECT count(*) FROM deployment_agent_tests WHERE deployment_id = $1::uuid AND finished_at IS NULL)
 ) || jsonb_build_object(
     'api_sandbox_release_admissions_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_release_admissions WHERE deployment_id = $1::uuid),
     'api_sandbox_runs_source_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_runs WHERE source_deployment_id = $1::uuid),

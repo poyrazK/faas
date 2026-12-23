@@ -41139,6 +41139,28 @@ CREATE VIEW public.agent_dependency_artifacts AS
 
 
 --
+-- Name: agent_dev_sources; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_dev_sources (
+    account_id uuid NOT NULL,
+    sha256 text NOT NULL,
+    bytes bigint NOT NULL,
+    ready_at timestamp with time zone,
+    last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_dev_sources_bytes_check CHECK ((bytes >= 1)),
+    CONSTRAINT agent_dev_sources_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: TABLE agent_dev_sources; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_dev_sources IS 'ADR-20261223120000 §7: archives of working files for dev runs, removed 24 hours after their last use.';
+
+
+--
 -- Name: agent_worker_pools; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42522,6 +42544,8 @@ CREATE TABLE public.agent_runs (
     workflow_event text,
     deadline_credit_max_sec integer DEFAULT 0 NOT NULL,
     input_untrusted boolean DEFAULT false NOT NULL,
+    source_sha256 text,
+    source_bytes bigint,
     CONSTRAINT agent_runs_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_runs_attempt_check CHECK ((attempt >= 1)),
     CONSTRAINT agent_runs_boot_ms_check CHECK (((boot_ms IS NULL) OR (boot_ms >= 0))),
@@ -42546,9 +42570,10 @@ CREATE TABLE public.agent_runs (
     CONSTRAINT agent_runs_prompt_check CHECK (((prompt IS NULL) OR (octet_length(prompt) <= 65536))),
     CONSTRAINT agent_runs_ram_mb_check CHECK (((ram_mb IS NULL) OR (((ram_mb >= 512) AND (ram_mb <= 4096)) AND ((ram_mb % 512) = 0)))),
     CONSTRAINT agent_runs_signal_check CHECK (((signal IS NULL) OR ((signal >= 0) AND (signal <= 128)))),
+    CONSTRAINT agent_runs_source_check CHECK ((((source_sha256 IS NULL) AND (source_bytes IS NULL)) OR ((source_sha256 IS NOT NULL) AND (source_bytes IS NOT NULL) AND (checkout_repository IS NULL) AND (source_sha256 ~ '^[0-9a-f]{64}$'::text) AND (source_bytes >= 1)))),
     CONSTRAINT agent_runs_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'starting'::text, 'running'::text, 'delivering'::text, 'succeeded'::text, 'failed'::text, 'timed_out'::text, 'out_of_memory'::text, 'cancelled'::text]))),
     CONSTRAINT agent_runs_timeout_sec_check CHECK (((timeout_sec >= 1) AND (timeout_sec <= 3600))),
-    CONSTRAINT agent_runs_trigger_check CHECK ((trigger = ANY (ARRAY['api'::text, 'stored_workflow'::text, 'workflow'::text, 'trigger'::text]))),
+    CONSTRAINT agent_runs_trigger_v2_check CHECK ((trigger = ANY (ARRAY['api'::text, 'stored_workflow'::text, 'workflow'::text, 'trigger'::text, 'dev'::text]))),
     CONSTRAINT agent_runs_workflow_complete_chk CHECK ((((workflow_run_id IS NULL) = (workflow_step IS NULL)) AND ((workflow_run_id IS NULL) = (workflow_event IS NULL)) AND ((workflow_run_id IS NULL) OR (trigger = 'workflow'::text)))),
     CONSTRAINT agent_runs_workflow_event_check CHECK (((workflow_event IS NULL) OR (workflow_event ~ '^workflow\.agent\.[0-9a-f-]{36}$'::text))),
     CONSTRAINT agent_runs_workflow_step_check CHECK (((workflow_step IS NULL) OR ((char_length(workflow_step) >= 1) AND (char_length(workflow_step) <= 256))))
@@ -42820,7 +42845,7 @@ CREATE TABLE public.agents (
     CONSTRAINT agents_description_check CHECK ((char_length(description) <= 1024)),
     CONSTRAINT agents_latest_version_check CHECK ((latest_version >= 0)),
     CONSTRAINT agents_name_check CHECK ((name ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
-    CONSTRAINT agents_state_check CHECK ((state = ANY (ARRAY['active'::text, 'deleted'::text])))
+    CONSTRAINT agents_state_v2_check CHECK ((state = ANY (ARRAY['active'::text, 'deleted'::text, 'dev'::text])))
 );
 
 
@@ -84597,6 +84622,14 @@ ALTER TABLE ONLY public.agent_deliveries
 
 
 --
+-- Name: agent_dev_sources agent_dev_sources_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_dev_sources
+    ADD CONSTRAINT agent_dev_sources_pkey PRIMARY KEY (account_id, sha256);
+
+
+--
 -- Name: agent_event_subscriptions agent_event_subscriptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -104058,6 +104091,13 @@ CREATE UNIQUE INDEX agent_deliveries_sending_key_idx ON public.agent_deliveries 
 
 
 --
+-- Name: agent_dev_sources_used_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_dev_sources_used_idx ON public.agent_dev_sources USING btree (last_used_at);
+
+
+--
 -- Name: agent_event_subscriptions_match_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -104632,6 +104672,13 @@ CREATE INDEX agent_runs_queue_idx ON public.agent_runs USING btree (queued_at, i
 
 
 --
+-- Name: agent_runs_source_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_runs_source_idx ON public.agent_runs USING btree (account_id, source_sha256) WHERE ((source_sha256 IS NOT NULL) AND (finished_at IS NULL));
+
+
+--
 -- Name: agent_runs_workflow_finished_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -104769,6 +104816,13 @@ CREATE INDEX agent_worker_pools_due_idx ON public.agent_worker_pools USING btree
 --
 
 CREATE UNIQUE INDEX agents_account_name_active_idx ON public.agents USING btree (account_id, name) WHERE (state = 'active'::text);
+
+
+--
+-- Name: agents_account_name_dev_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agents_account_name_dev_idx ON public.agents USING btree (account_id, name) WHERE (state = 'dev'::text);
 
 
 --

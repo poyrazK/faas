@@ -14,6 +14,43 @@ INSERT INTO agents (account_id,name,description,app_id)
 SELECT id::text AS id,name,description,state,latest_version,created_at,updated_at,coalesce(app_id::text,'')::text AS app_id FROM agents
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text AND state='active';
 
+-- name: UpsertDevAgent :one
+-- The hidden agent that dev runs of a name belong to (ADR-20261223120000 §7).
+INSERT INTO agents (account_id,name,state) VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name)::text,'dev')
+ ON CONFLICT (account_id,name) WHERE state='dev' DO UPDATE SET updated_at=now()
+ RETURNING id::text AS id,name,description,state,latest_version,created_at,updated_at,coalesce(app_id::text,'')::text AS app_id;
+
+-- name: ReserveAgentDevSource :one
+-- Records an upload, or the reuse of a stored archive.
+INSERT INTO agent_dev_sources (account_id,sha256,bytes) VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(sha256)::text,sqlc.arg(bytes)::bigint)
+ ON CONFLICT (account_id,sha256) DO UPDATE SET last_used_at=now()
+ RETURNING (ready_at IS NOT NULL)::boolean AS ready;
+
+-- name: CompleteAgentDevSource :execrows
+UPDATE agent_dev_sources SET ready_at=coalesce(ready_at,now()), last_used_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND sha256=sqlc.arg(sha256)::text;
+
+-- name: UseAgentDevSource :one
+UPDATE agent_dev_sources SET last_used_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND sha256=sqlc.arg(sha256)::text AND ready_at IS NOT NULL
+ RETURNING bytes;
+
+-- name: AgentDevSourceBytes :one
+SELECT coalesce(sum(bytes),0)::bigint FROM agent_dev_sources WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: IdleAgentDevSource :one
+-- The least recently used archive that no unfinished run needs. An upload
+-- that is still being stored is kept for an hour, whatever the cutoff.
+SELECT d.account_id::text AS account_id,d.sha256 FROM agent_dev_sources d
+ WHERE (sqlc.narg(account_id)::text::uuid IS NULL OR d.account_id=sqlc.narg(account_id)::text::uuid)
+ AND d.last_used_at<sqlc.arg(unused_since)::timestamptz
+ AND (d.ready_at IS NOT NULL OR d.last_used_at<now()-interval '1 hour')
+ AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.account_id=d.account_id AND r.source_sha256=d.sha256 AND r.finished_at IS NULL)
+ ORDER BY d.last_used_at LIMIT 1 FOR UPDATE OF d SKIP LOCKED;
+
+-- name: DeleteAgentDevSource :exec
+DELETE FROM agent_dev_sources WHERE account_id=sqlc.arg(account_id)::text::uuid AND sha256=sqlc.arg(sha256)::text;
+
 -- name: ListActiveAgents :many
 SELECT id::text AS id,name,description,state,latest_version,created_at,updated_at,coalesce(app_id::text,'')::text AS app_id FROM agents
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND state='active' AND name>sqlc.arg(after)::text
@@ -21,7 +58,7 @@ SELECT id::text AS id,name,description,state,latest_version,created_at,updated_a
 
 -- name: BumpAgentVersion :one
 UPDATE agents SET latest_version=latest_version+1, updated_at=now()
- WHERE id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND state='active'
+ WHERE id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND state IN ('active','dev')
  RETURNING latest_version;
 
 -- name: MarkAgentDeleted :execrows
@@ -30,12 +67,12 @@ UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
 
 -- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,spec_digest,triggers)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,spec_digest,triggers,tests)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,
   sqlc.narg(harness_preset)::text,sqlc.narg(harness_image)::text,sqlc.arg(harness_run)::text[],sqlc.arg(harness_models)::jsonb,
   sqlc.arg(prompt_template)::text,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.arg(model_integrations)::jsonb,sqlc.narg(ai_budget_millicents)::bigint,sqlc.arg(deliveries)::jsonb,
-  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb)
+  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb,sqlc.arg(tests)::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
   model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy;
 
@@ -51,9 +88,85 @@ SELECT version FROM agent_versions
 -- name: ClaimAgentForApp :execrows
 -- Gives a managed agent to an app and refreshes its description
 -- (ADR-20261223120000 §3).
-UPDATE agents SET app_id=sqlc.arg(app_id)::text::uuid, description=sqlc.arg(description)::text, updated_at=now()
+UPDATE agents SET adopted_version=CASE WHEN app_id=sqlc.arg(app_id)::text::uuid THEN adopted_version END,
+  adopted_at=CASE WHEN app_id=sqlc.arg(app_id)::text::uuid THEN adopted_at END,
+  app_id=sqlc.arg(app_id)::text::uuid, description=sqlc.arg(description)::text, updated_at=now()
  WHERE id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND state='active'
   AND app_id IS NOT NULL;
+
+-- name: AdoptAgent :execrows
+-- Hands an agent made through the API to an app (ADR-20261223120000 §7).
+UPDATE agents SET app_id=sqlc.arg(app_id)::text::uuid, adopted_version=latest_version, adopted_at=now(), updated_at=now()
+ WHERE id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND state='active' AND latest_version>0;
+
+-- name: AdoptedAgentVersion :one
+-- The version an adopted agent keeps while the deployment that would name its
+-- version, or the app's released one, was made before the adoption.
+SELECT coalesce(max(a.adopted_version),0)::integer AS version FROM agents a
+ WHERE a.id=sqlc.arg(agent_id)::text::uuid AND NOT EXISTS (SELECT 1 FROM deployments d
+  WHERE d.id=coalesce(sqlc.narg(deployment_id)::text::uuid,app_released_deployment(a.app_id,'default')) AND d.created_at>=a.adopted_at);
+
+-- name: QueueDeploymentAgentTests :exec
+-- Queues the test cases of the versions a deployment pins
+-- (ADR-20261223120000 §5). A case that passed for the same version is not
+-- run again, nor is an advisory one that failed.
+INSERT INTO deployment_agent_tests (deployment_id,account_id,agent_id,agent_version,agent_name,case_name,advisory)
+ SELECT d.id,g.account_id,g.id,v.version,g.name,c.value->>'name',coalesce((c.value->>'advisory')::boolean,false)
+ FROM deployments d JOIN apps a ON a.id=d.app_id
+ CROSS JOIN LATERAL jsonb_each_text(coalesce(d.agents,'{}'::jsonb)) pin
+ JOIN agents g ON g.account_id=a.account_id AND g.name=pin.key AND g.state='active'
+ JOIN agent_versions v ON v.agent_id=g.id AND v.version=pin.value::integer
+ CROSS JOIN LATERAL jsonb_array_elements(v.tests) c
+ WHERE d.id=sqlc.arg(deployment_id)::text::uuid
+  AND NOT EXISTS (SELECT 1 FROM deployment_agent_tests p WHERE p.agent_id=g.id AND p.agent_version=v.version
+   AND p.case_name=c.value->>'name' AND p.deployment_id<>d.id
+   AND (p.state='passed' OR p.state='failed' AND p.advisory))
+ ON CONFLICT (deployment_id,agent_id,case_name) DO NOTHING;
+
+-- name: ListDeploymentAgentTests :many
+SELECT t.agent_name,t.agent_version,t.case_name,t.advisory,t.state,t.attempt,coalesce(t.run_id::text,'')::text AS run_id,
+  coalesce(t.detail,'')::text AS detail,t.created_at,t.finished_at,
+  coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=t.run_id),0)::bigint AS spent_millicents
+ FROM deployment_agent_tests t WHERE t.deployment_id=sqlc.arg(deployment_id)::text::uuid
+ ORDER BY t.agent_name,t.case_name;
+
+-- name: ClaimDueAgentTests :many
+-- Takes due cases until next_check_at; a worker that dies leaves them due again.
+UPDATE deployment_agent_tests t SET next_check_at=now()+make_interval(secs=>sqlc.arg(lease_seconds)::integer)
+ FROM deployments d
+ WHERE d.id=t.deployment_id AND t.id IN (SELECT q.id FROM deployment_agent_tests q
+  WHERE q.state IN ('pending','running') AND q.next_check_at<=now() ORDER BY q.next_check_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
+ RETURNING t.id::text AS id,t.deployment_id::text AS deployment_id,t.account_id::text AS account_id,t.agent_id::text AS agent_id,
+  t.agent_version,t.agent_name,t.case_name,t.state,t.attempt,coalesce(t.run_id::text,'')::text AS run_id,t.created_at,
+  (d.deleted_at IS NULL AND d.status IN ('pending','building','imaging','snapshot_prepare','snapshotting'))::boolean AS wanted;
+
+-- name: LockPendingAgentTest :one
+SELECT attempt FROM deployment_agent_tests WHERE id=sqlc.arg(id)::text::uuid AND state='pending' FOR UPDATE;
+
+-- name: StartAgentTest :exec
+UPDATE deployment_agent_tests SET state='running',attempt=attempt+1,run_id=sqlc.arg(run_id)::text::uuid,detail=NULL
+ WHERE id=sqlc.arg(id)::text::uuid AND state='pending';
+
+-- name: WaitAgentTest :exec
+-- Looks at a running case's run again after a delay.
+UPDATE deployment_agent_tests SET next_check_at=now()+make_interval(secs=>sqlc.arg(delay_seconds)::integer)
+ WHERE id=sqlc.arg(id)::text::uuid AND state='running';
+
+-- name: RetryAgentTest :exec
+UPDATE deployment_agent_tests SET state='pending',detail=sqlc.narg(detail)::text,
+  next_check_at=now()+make_interval(secs=>sqlc.arg(delay_seconds)::integer)
+ WHERE id=sqlc.arg(id)::text::uuid AND state IN ('pending','running');
+
+-- name: FinishAgentTest :exec
+UPDATE deployment_agent_tests SET state=sqlc.arg(state)::text,detail=sqlc.narg(detail)::text,finished_at=now()
+ WHERE id=sqlc.arg(id)::text::uuid AND state IN ('pending','running');
+
+-- name: AgentVersionTests :one
+SELECT tests FROM agent_versions
+ WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND version=sqlc.arg(version)::integer;
+
+-- name: AgentRunResult :one
+SELECT result FROM agent_run_outputs WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: AgentManagingApp :one
 -- The app that manages an agent, unless it was deleted.
@@ -140,13 +253,13 @@ SELECT count(*)::integer FROM agent_runs WHERE account_id=sqlc.arg(account_id)::
 -- name: InsertAgentRun :one
 INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedupe_key,prompt,inputs,ram_mb,timeout_sec,
   checkout_repository,checkout_commit,checkout_installation_id,github_repository,github_number,github_installation_id,
-  workflow_run_id,workflow_step,workflow_event,input_untrusted)
+  workflow_run_id,workflow_step,workflow_event,input_untrusted,source_sha256,source_bytes)
  VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(agent_id)::text::uuid,sqlc.arg(agent_version)::integer,sqlc.narg(tenant_id)::text::uuid,
   sqlc.arg(trigger)::text,sqlc.narg(dedupe_key)::text,sqlc.narg(prompt)::text,sqlc.arg(inputs)::jsonb,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.narg(checkout_repository)::text,sqlc.narg(checkout_commit)::text,sqlc.narg(checkout_installation_id)::bigint,
   sqlc.narg(github_repository)::text,sqlc.narg(github_number)::bigint,sqlc.narg(github_installation_id)::bigint,
   sqlc.narg(workflow_run_id)::text::uuid,sqlc.narg(workflow_step)::text,sqlc.narg(workflow_event)::text,
-  sqlc.arg(input_untrusted)::boolean)
+  sqlc.arg(input_untrusted)::boolean,sqlc.narg(source_sha256)::text,sqlc.narg(source_bytes)::bigint)
  RETURNING id::text AS id;
 
 -- name: ResolveGitHubInstallation :one
@@ -248,7 +361,7 @@ UPDATE agent_runs SET state='starting', lease_token=sqlc.arg(lease_token)::text,
 SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::text AS agent_id, ag.name AS agent_name,
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
-  r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.queued_at, v.pause_during_model_calls,
+  r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
   v.capability_policy, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested
  FROM agent_runs r JOIN accounts a ON a.id=r.account_id JOIN agents ag ON ag.id=r.agent_id
   JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
@@ -315,7 +428,7 @@ SELECT count(*)::integer AS runs,
           FROM agent_run_usage u JOIN agent_runs r ON r.id = u.run_id
          WHERE u.account_id = sqlc.arg(account_id)::text::uuid AND r.agent_id = sqlc.arg(agent_id)::text::uuid
            AND r.agent_version = sqlc.arg(agent_version)::integer
-           AND (r.checkout_repository IS NOT NULL) = sqlc.arg(checkout)::boolean
+           AND (r.checkout_repository IS NOT NULL OR r.source_sha256 IS NOT NULL) = sqlc.arg(checkout)::boolean
            AND u.samples::bigint * 100 >= u.expected_samples::bigint * (100 - sqlc.arg(max_gap_percent)::integer)
          ORDER BY u.recorded_at DESC
          LIMIT sqlc.arg(window_runs)::integer) h;

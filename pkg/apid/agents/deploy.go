@@ -95,6 +95,9 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	if spec.Triggers, err = a.AgentTriggers(); err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}
+	if spec.Tests, err = a.AgentTests(); err != nil {
+		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
+	}
 	for i, d := range a.Deliver {
 		spec.Deliveries[i].Bucket = d.Bucket
 	}
@@ -134,9 +137,12 @@ func deployProblem(err error) *api.Problem {
 			fmt.Sprintf("agent %q is managed by the gregale.yaml of app %q; change it there and deploy that app", managed.Agent, managed.App))
 	case errors.As(err, &unmanaged):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentNameTaken, "Agent name taken",
-			fmt.Sprintf("agent %q was made through the API; use another name in gregale.yaml, or delete that agent first", unmanaged.Agent))
+			fmt.Sprintf("agent %q was made through the API; run `gregale agent adopt %s --app <app>` to let this app manage it, or use another name in gregale.yaml", unmanaged.Agent, unmanaged.Agent))
 	case errors.As(err, &reference):
 		return referenceProblem(reference)
+	case errors.Is(err, agentstore.ErrDevSourceMissing):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentDevSourceMissing, "Working files missing",
+			"the working files are not uploaded, or were removed; upload them and start the run again")
 	case errors.Is(err, agentstore.ErrNotReleased):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentNotReleased, "Agent not released",
 			"no live release of the agent's app includes it; deploy the app, or name a version to run")
