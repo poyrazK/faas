@@ -251,9 +251,6 @@
       "parent": "ai-gateway",
       "routes": [
         "/v1/outbound/ai-routes/{}/comparisons"
-      ],
-      "cli": [
-        "ai routes compare"
       ]
     },
     {
