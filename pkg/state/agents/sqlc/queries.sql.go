@@ -10197,7 +10197,10 @@ func (q *Queries) InsertSandboxToolVersion(ctx context.Context, db DBTX, arg Ins
 
 const keepAgentRunWorkspace = `-- name: KeepAgentRunWorkspace :execrows
 UPDATE agent_run_workspaces SET status='kept', sha256=$1::text, size_bytes=$2::bigint,
-  has_session=$3::boolean
+  has_session=$3::boolean AND (
+    EXISTS (SELECT 1 FROM agent_run_ai_spend s WHERE s.run_id=$4::text::uuid AND s.calls > 0)
+    OR EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_run_workspaces f ON f.run_id=c.from_run_id
+      WHERE c.run_id=$4::text::uuid AND f.has_session))
  WHERE run_id=$4::text::uuid AND account_id=$5::text::uuid AND status='saving'
 `
 
@@ -10209,6 +10212,9 @@ type KeepAgentRunWorkspaceParams struct {
 	AccountID  string
 }
 
+// Session files alone are not a conversation: a harness that failed to start
+// may leave an empty database. There is one once a model was called, or when
+// the run itself resumed one.
 func (q *Queries) KeepAgentRunWorkspace(ctx context.Context, db DBTX, arg KeepAgentRunWorkspaceParams) (int64, error) {
 	result, err := db.Exec(ctx, keepAgentRunWorkspace,
 		arg.Sha256,

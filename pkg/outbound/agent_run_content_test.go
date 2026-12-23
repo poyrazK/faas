@@ -51,19 +51,60 @@ data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"let me 
 data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"look"}}
 data: {"type":"content_block_start","content_block":{"type":"tool_use","name":"ls","input":{}}}
 data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\"p\":"}}
-data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"1}"}}`, "let me look\n[ls] {\"p\":1}"},
+data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"1}"}}`, "let me look\n[ls({\"p\":1})]"},
 		"responses": {jsonType, `{"output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]},{"type":"function_call","name":"ls","arguments":"{}"}]}`,
 			"ok\n[ls({})]"},
 		"responses stream": {sse, `data: {"type":"response.output_text.delta","delta":"ok"}
 data: {"type":"response.output_item.done","item":{"type":"function_call","name":"ls","arguments":"{}"}}`, "ok\n[ls({})]"},
+		"responses stream says it once": {sse, `data: {"type":"response.reasoning_summary_text.done","text":"hm"}
+data: {"type":"response.output_text.delta","delta":"o"}
+data: {"type":"response.output_text.delta","delta":"k"}
+data: {"type":"response.output_text.done","text":"ok"}
+data: {"type":"response.failed","response":{"instructions":"rules","error":{"code":"x"}}}`, "ok\n{\"error\":{\"code\":\"x\"}}"},
+		"only reasoning": {jsonType, `{"error":null,"output":[{"type":"reasoning","content":[{"type":"reasoning_text","text":"hm"}]}]}`, ""},
+		"unknown shape":  {jsonType, `{"analysis":"hm"}`, ""},
+		"images":         {jsonType, `{"data":[{"b64_json":"QUJD"}]}`, "[1 images]"},
+		"chat tool call": {jsonType, `{"choices":[{"message":{"content":null,"tool_calls":[{"function":{"name":"ls","arguments":"{\"p\":1}"}}]}}]}`, `[ls({"p":1})]`},
+		"chat stream tool calls": {sse, `data: {"choices":[{"delta":{"content":"look"}}]}
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"ls","arguments":""}},{"index":1,"function":{"name":"cat","arguments":"{}"}}]}}]}
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"p\":1}"}}]}}]}`, "look\n[ls({\"p\":1})]\n[cat({})]"},
+		"gemini": {jsonType, `{"candidates":[{"content":{"parts":[{"text":"hm","thought":true},{"text":"ok"},{"functionCall":{"name":"ls","args":{}}}]}}]}`, "ok\n[ls({})]"},
+		"gemini stream": {sse, `data: {"candidates":[{"content":{"parts":[{"text":"hm","thought":true},{"text":"o"}]}}]}
+data: {"candidates":[{"content":{"parts":[{"text":"k"},{"functionCall":{"name":"ls","args":{}}}]}}]}`, "ok\n[ls({})]"},
 		"chat":           {jsonType, `{"choices":[{"message":{"content":"ok"}}]}`, "ok"},
 		"chat stream":    {sse, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\ndata: [DONE]", "ok"},
 		"provider error": {jsonType, `{"error":{"message":"overloaded"}}`, `{"error":{"message":"overloaded"}}`},
 		"audio":          {"audio/mpeg", "ID3", ""},
 	} {
-		if got := modelAnswer([]byte(tc.body), tc.contentType); got != tc.want {
+		if got := modelAnswer([]byte(tc.body), tc.contentType, false); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
 		}
+	}
+}
+
+// A secret is found wherever a call or a message puts it: beside an escape,
+// under a secret-named key, or split over stream events.
+func TestModelTextIsRedacted(t *testing.T) {
+	const jsonType, sse = "application/json", "text/event-stream"
+	arguments := `{\"content\":\"x\\nPASSWORD=hunter2xyz\",\"dbPassword\":[\"hunter2xyz\"]}`
+	for name, got := range map[string]string{
+		"anthropic": modelAnswer([]byte(`{"content":[{"type":"tool_use","name":"Write","input":{"content":"x\nPASSWORD=hunter2xyz"}}]}`), jsonType, false),
+		"anthropic stream": modelAnswer([]byte(`data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"Write"}}
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"content\":\"x\\nPASSWORD=hunt"}}
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"er2xyz\"}"}}`), sse, false),
+		"responses": modelAnswer([]byte(`{"output":[{"type":"function_call","name":"Write","arguments":"`+arguments+`"}]}`), jsonType, false),
+		"chat":      modelAnswer([]byte(`{"choices":[{"message":{"tool_calls":[{"function":{"name":"Write","arguments":"`+arguments+`"}}]}}]}`), jsonType, false),
+		"cut call": modelAnswer([]byte(`data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"Write"}}
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"content\":\"x\\nPASSWORD=hunter2xyz\", \"b\": \"AKIAhunter2"}}`), sse, true),
+		"tool result": newModelMessages([]byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"see"},{"type":"tool_result","content":"{\"a\":\"x\\nPASSWORD=hunter2xyz\"}"}]}]}`)),
+	} {
+		if strings.Contains(got, "hunter2") || !strings.Contains(got, "[REDACTED:secret_value]") {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	image := []byte(`{"data":[{"b64_json":"` + strings.Repeat("QUJD", 100))
+	if got := modelAnswer(image, jsonType, true); got != "" {
+		t.Errorf("a cut response was kept raw: %q", got)
 	}
 }
 

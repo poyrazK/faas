@@ -156,6 +156,9 @@ func withOptionalFeatures(ctx context.Context, getenv func(string) string, repli
 	if workspaces {
 		replica.WithWorkspaces(&agentd.Workspaces{Store: f.store, Storage: backend})
 		log.Info("agentd: run workspaces enabled")
+	} else {
+		// Those kept before the switch went off still expire.
+		replica.WithWorkspaceCleanup(f.store, storage.BackendFromEnvContext)
 	}
 	if deliveries {
 		deliverer := agentd.NewDeliverer(f.store, github, agentd.DeliveryConfig{}, log).WithMetrics(f.metrics)

@@ -112,7 +112,9 @@ type Agentd struct {
 	deliverer  *Deliverer
 	outputs    *OutputFiles
 	workspaces *Workspaces
-	metrics    *Metrics
+	// workspaceCleanup deletes expired workspaces.
+	workspaceCleanup *workspaceCleanup
+	metrics          *Metrics
 
 	mu           sync.Mutex
 	backoffUntil time.Time

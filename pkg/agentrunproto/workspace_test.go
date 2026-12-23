@@ -91,7 +91,14 @@ func TestWorkspaceRoundTrip(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(to.Work, "output"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := agentrunproto.ExtractWorkspace(&archive, to, keepOwner, extractLimits(archive.Bytes())); err != nil {
+	// So has the image: a link the archive holds too, and a file the earlier
+	// run deleted.
+	put(t, to.Work, "deleted/by-run", "image", 0o644)
+	if err := os.Symlink("elsewhere", filepath.Join(to.Work, "plan")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, to.Home, ".codex/sessions/old.jsonl", "{}", 0o600)
+	if err := agentrunproto.ExtractWorkspace(&archive, to, keepOwner, extractLimits(archive.Bytes()), time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	for p, want := range map[string]string{
@@ -104,7 +111,7 @@ func TestWorkspaceRoundTrip(t *testing.T) {
 			t.Errorf("%s: %q %v", p, got, err)
 		}
 	}
-	for _, p := range []string{filepath.Join(to.Work, "output/result.json"), filepath.Join(to.Home, ".codex/plugins")} {
+	for _, p := range []string{filepath.Join(to.Work, "output/result.json"), filepath.Join(to.Home, ".codex/plugins"), filepath.Join(to.Work, "deleted")} {
 		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s was kept: %v", p, err)
 		}
@@ -143,10 +150,48 @@ func TestWorkspaceLimits(t *testing.T) {
 	if session, err := agentrunproto.WriteWorkspace(&archive, from, keep(), nil, time.Now().Add(time.Minute)); err != nil || session {
 		t.Fatalf("a run without session files: %v %v", session, err)
 	}
+	if err := agentrunproto.ExtractWorkspace(bytes.NewReader(archive.Bytes()), workspaceDirs(t), keepOwner, extractLimits(archive.Bytes()),
+		time.Now().Add(-time.Second)); !errors.Is(err, agentrunproto.ErrWorkspaceTimeout) {
+		t.Errorf("extract past the deadline: %v", err)
+	}
 	small := extractLimits(archive.Bytes())
 	small.MaxExtractedBytes = 9
-	if err := agentrunproto.ExtractWorkspace(&archive, workspaceDirs(t), keepOwner, small); !errors.Is(err, agentrunproto.ErrWorkspaceTooLarge) {
+	if err := agentrunproto.ExtractWorkspace(&archive, workspaceDirs(t), keepOwner, small, time.Now().Add(time.Minute)); !errors.Is(err, agentrunproto.ErrWorkspaceTooLarge) {
 		t.Errorf("extract past the limit: %v", err)
+	}
+}
+
+// A name that is not UTF-8 costs only that file, on the way out and, from an
+// older guest's archive, on the way in.
+func TestWorkspaceSkipsNamesThatAreNotUTF8(t *testing.T) {
+	const bad = "caf\xe9"
+	from := workspaceDirs(t)
+	put(t, from.Work, "kept", "x", 0o644)
+	if err := os.WriteFile(filepath.Join(from.Work, bad+".txt"), nil, 0o600); err != nil {
+		t.Logf("this file system refuses the name: %v", err)
+	} else if err := os.Mkdir(filepath.Join(from.Work, bad), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var written, old bytes.Buffer
+	if _, err := agentrunproto.WriteWorkspace(&written, from, keep(), nil, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(&old)
+	tw := tar.NewWriter(gz)
+	for _, name := range []string{"work/" + bad, "work/kept"} {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Format: tar.FormatPAX}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _ = tw.Close(), gz.Close()
+	for _, archive := range [][]byte{written.Bytes(), old.Bytes()} {
+		to := workspaceDirs(t)
+		if err := agentrunproto.ExtractWorkspace(bytes.NewReader(archive), to, keepOwner, extractLimits(archive), time.Now().Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if left, err := os.ReadDir(to.Work); err != nil || len(left) != 1 || left[0].Name() != "kept" {
+			t.Errorf("restored %v %v", left, err)
+		}
 	}
 }
 
@@ -168,7 +213,7 @@ func TestWorkspaceStaysInsideItsDirectories(t *testing.T) {
 		}
 		_, _ = tw.Close(), gz.Close()
 		to := workspaceDirs(t)
-		if err := agentrunproto.ExtractWorkspace(&archive, to, keepOwner, extractLimits(archive.Bytes())); err == nil {
+		if err := agentrunproto.ExtractWorkspace(&archive, to, keepOwner, extractLimits(archive.Bytes()), time.Now().Add(time.Minute)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 		if _, err := os.Lstat(filepath.Join(filepath.Dir(to.Work), "evil")); err == nil {

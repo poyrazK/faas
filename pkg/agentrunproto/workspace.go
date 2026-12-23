@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // A run's workspace (ADR-20261223080000) is what a follow-up run continues
@@ -120,7 +121,8 @@ func (d WorkspaceDirs) at(top string) string {
 
 // WriteWorkspace writes the archive to w: regular files, directories and
 // symlinks, with their permissions and times. skip names paths of the
-// archive to leave out. It reports whether any session file was written. It
+// archive to leave out. A name that is not UTF-8 is left out too, as in a
+// checkout. It reports whether any session file was written. It
 // stops at the limits in k and at deadline.
 func WriteWorkspace(w io.Writer, dirs WorkspaceDirs, k KeepWorkspace, skip map[string]bool, deadline time.Time) (session bool, err error) {
 	gz, err := gzip.NewWriterLevel(w, gzip.BestSpeed)
@@ -179,7 +181,7 @@ func (a *workspaceWriter) tree(dir, top, start string) (files int, err error) {
 		if name == "." {
 			return nil
 		}
-		if a.skip[full] {
+		if a.skip[full] || !utf8.ValidString(name) {
 			if entry.IsDir() {
 				return fs.SkipDir
 			}
@@ -264,12 +266,19 @@ func (d *deadlineReader) Read(p []byte) (int, error) {
 }
 
 // ExtractWorkspace unpacks a workspace archive into dirs, giving everything
-// it creates to uid. Writes stay inside each directory (os.Root); entry
-// count and unpacked bytes are bounded by c.
-func ExtractWorkspace(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout) error {
-	gz, err := gzip.NewReader(archive)
+// it creates to uid. It replaces the working directory and the checkout: what
+// the image ships there and the earlier run deleted stays deleted. Writes stay
+// inside each directory (os.Root); entry count and unpacked bytes are bounded
+// by c. It stops at deadline.
+func ExtractWorkspace(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout, deadline time.Time) error {
+	gz, err := gzip.NewReader(&deadlineReader{archive, deadline})
 	if err != nil {
 		return fmt.Errorf("agentrunproto: workspace is not gzip: %w", err)
+	}
+	for _, dir := range []string{dirs.Work, dirs.Repo} {
+		if err := emptyDir(dir); err != nil {
+			return fmt.Errorf("agentrunproto: empty %s: %w", dir, err)
+		}
 	}
 	defer func() { _ = gz.Close() }()
 	x := &workspaceReader{tr: tar.NewReader(gz), dirs: dirs, uid: uid, roots: map[string]*os.Root{}, limits: c}
@@ -289,6 +298,33 @@ func ExtractWorkspace(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout
 			return fmt.Errorf("agentrunproto: restore workspace: %w", err)
 		}
 	}
+}
+
+// emptyDir removes what dir holds, and not dir itself. A missing dir is empty.
+func emptyDir(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	d, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	names, err := d.Readdirnames(-1)
+	_ = d.Close()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := root.RemoveAll(name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type workspaceReader struct {
@@ -338,6 +374,9 @@ func (x *workspaceReader) root(top string) (*os.Root, error) {
 }
 
 func (x *workspaceReader) entry(hdr *tar.Header) error {
+	if !utf8.ValidString(hdr.Name) {
+		return nil // an older guest archived it; nothing can open it by name here
+	}
 	top, name, _ := strings.Cut(strings.TrimSuffix(hdr.Name, "/"), "/")
 	if name == "" || !fs.ValidPath(name) {
 		return fmt.Errorf("invalid path %q", hdr.Name)
@@ -354,6 +393,9 @@ func (x *workspaceReader) entry(hdr *tar.Header) error {
 		x.made = append(x.made, madeDir{root, name, hdr})
 		return x.mkdirAll(root, name)
 	case tar.TypeSymlink:
+		if err := root.RemoveAll(name); err != nil { // the image may ship one
+			return err
+		}
 		if err := root.Symlink(hdr.Linkname, name); err != nil {
 			return err
 		}
@@ -368,7 +410,10 @@ func (x *workspaceReader) file(root *os.Root, name string, hdr *tar.Header) erro
 	if x.bytes += hdr.Size; hdr.Size < 0 || x.bytes > x.limits.MaxExtractedBytes {
 		return fmt.Errorf("%w: more than %d bytes", ErrWorkspaceTooLarge, x.limits.MaxExtractedBytes)
 	}
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err := root.RemoveAll(name); err != nil { // never write through what the image ships
+		return err
+	}
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}

@@ -25,8 +25,8 @@ const (
 )
 
 // outputTextMax is how much output text waits for the next note: one part,
-// and slack so a secret cut at the front is dropped with the slack.
-const outputTextMax = api.AgentRunContentPartMaxBytes + 4<<10
+// and what is dropped where the text was cut.
+const outputTextMax = api.AgentRunContentPartMaxBytes + agentcontent.CutSlackBytes
 
 // outputNote is the output a run wrote since its last timeline event. text
 // is only kept for a version that records content.
@@ -54,13 +54,22 @@ func (r *run) noteOutput(ctx context.Context, chunk []byte) {
 }
 
 // flushOutput records the output not recorded yet. Unless last, a line still
-// being written waits for the next note, so a secret on it is seen whole. A
-// failed write only costs the timeline that event.
+// being written waits for the next note, so a secret on it is seen whole: all
+// of it, or its last word when it is long. A last word too long to wait, such as
+// file data, is counted and not recorded. A failed write only costs the
+// timeline that event.
 func (r *run) flushOutput(ctx context.Context, last bool) {
 	var held []byte
-	text := r.output.text
-	if end := bytes.LastIndexByte(text, '\n') + 1; !last && end < len(text) && len(text)-end < outputTextMax/2 {
-		text, held = text[:end], bytes.Clone(text[end:])
+	text, cutNext := r.output.text, false
+	if !last {
+		end := bytes.LastIndexByte(text, '\n') + 1
+		if len(text)-end >= outputTextMax/2 {
+			end = bytes.LastIndexAny(text, agentcontent.WordEnds) + 1
+		}
+		if cutNext = len(text)-end >= outputTextMax/2; !cutNext {
+			held = bytes.Clone(text[end:])
+		}
+		text = text[:end]
 	}
 	n := r.output.bytes - int64(len(held))
 	if n <= 0 {
@@ -69,8 +78,9 @@ func (r *run) flushOutput(ctx context.Context, last bool) {
 	var part agentcontent.Part
 	if len(text) > 0 {
 		part = agentcontent.Tail(string(text), r.output.cut)
+		part.Truncated = part.Truncated || cutNext
 	}
-	r.output = outputNote{bytes: int64(len(held)), text: held, notedAt: time.Now()}
+	r.output = outputNote{bytes: int64(len(held)), text: held, cut: cutNext, notedAt: time.Now()}
 	ctx, cancel := context.WithTimeout(ctx, outputNoteTimeout)
 	defer cancel()
 	if err := r.a.store.RecordOutput(ctx, r.claim.AccountID, r.claim.RunID, r.claim.LeaseToken, n, part); err != nil {

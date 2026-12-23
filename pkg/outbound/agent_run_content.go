@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"mime"
+	"slices"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/agentcontent"
@@ -48,15 +49,16 @@ func (c *runModelCapture) content() RunEventContent {
 	if c == nil {
 		return RunEventContent{}
 	}
-	out := RunEventContent{Input: agentcontent.Text(newModelMessages(c.request)), Output: agentcontent.Text(modelAnswer(c.response, c.contentType))}
-	out.Output.Truncated = out.Output.Truncated || c.cut
-	return out
+	return RunEventContent{Input: agentcontent.Bound(newModelMessages(c.request), false),
+		Output: agentcontent.Bound(modelAnswer(c.response, c.contentType, c.cut), c.cut)}
 }
 
 // newModelMessages renders the messages a request adds since the model's last
 // answer. A harness sends its whole conversation with every call, so the
 // earlier ones are on the run's earlier events. The system prompt and the
 // tool declarations are left out. A body in another shape renders nothing.
+// The text is already redacted, message by message: what surrounds a JSON
+// message would hide that it is one.
 func newModelMessages(body []byte) string {
 	var request struct {
 		Messages json.RawMessage `json:"messages"`
@@ -72,7 +74,7 @@ func newModelMessages(body []byte) string {
 		}
 		var prompt string
 		if json.Unmarshal(raw, &prompt) == nil {
-			return prompt
+			return agentcontent.Clean(prompt)
 		}
 		var items []map[string]any
 		if json.Unmarshal(raw, &items) != nil {
@@ -109,8 +111,8 @@ func fromModel(item map[string]any) bool {
 	return kind != "" && !strings.HasSuffix(kind, "_output")
 }
 
-// writeContent renders a message, a part or a tool result as text, one part
-// to a line. Media becomes its kind, and a tool call "[name(arguments)]".
+// writeContent renders a message, a part or a tool result as redacted text,
+// one part to a line. Media becomes its kind, and a tool call "[name(arguments)]".
 func writeContent(text *strings.Builder, v any) {
 	switch v := v.(type) {
 	case string:
@@ -118,7 +120,7 @@ func writeContent(text *strings.Builder, v any) {
 			v = agentcontent.Blob(v)
 		}
 		if v != "" {
-			text.WriteString(v + "\n")
+			text.WriteString(agentcontent.Clean(v) + "\n")
 		}
 	case []any:
 		for _, part := range v {
@@ -130,6 +132,9 @@ func writeContent(text *strings.Builder, v any) {
 }
 
 func writeContentPart(text *strings.Builder, part map[string]any) {
+	if thought, _ := part["thought"].(bool); thought {
+		return // Gemini's reasoning
+	}
 	kind, _ := part["type"].(string)
 	switch kind {
 	case "thinking", "redacted_thinking", "reasoning":
@@ -139,7 +144,7 @@ func writeContentPart(text *strings.Builder, part map[string]any) {
 		return
 	}
 	if name, arguments, ok := toolCall(part); ok {
-		text.WriteString("[" + name + "(" + arguments + ")]\n")
+		text.WriteString(toolCallText(name, arguments) + "\n")
 		return
 	}
 	for _, key := range []string{"text", "content", "output", "parts", "tool_calls", "message", "refusal"} {
@@ -151,8 +156,14 @@ func writeContentPart(text *strings.Builder, part map[string]any) {
 		text.WriteString("[inline data]\n")
 	}
 	if result, ok := part["functionResponse"].(map[string]any); ok {
-		text.WriteString(jsonText(result["response"]) + "\n")
+		text.WriteString(agentcontent.Clean(jsonText(result["response"])) + "\n")
 	}
+}
+
+// toolCallText renders a tool call. The arguments are redacted on their own:
+// inside the brackets they would no longer be a JSON document.
+func toolCallText(name, arguments string) string {
+	return "[" + agentcontent.Clean(name) + "(" + agentcontent.Clean(arguments) + ")]"
 }
 
 // toolCall reads a tool call part in the Anthropic, Responses, chat or Gemini
@@ -187,74 +198,247 @@ func jsonText(v any) string {
 }
 
 // modelAnswer is the text and tool calls of a model's response, streamed or
-// not. A JSON response with neither, such as a provider's error, is returned
-// as it is; any other media type has no answer.
-func modelAnswer(body []byte, contentType string) string {
+// not, already redacted. A JSON response with neither has only its error, if
+// it reports one: the rest may be reasoning or file data. cut says the end of
+// the response is missing.
+func modelAnswer(body []byte, contentType string, cut bool) string {
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
 		return ""
 	}
-	var text strings.Builder
 	switch {
 	case mediaType == "text/event-stream":
+		var stream answerStream
 		for line := range bytes.SplitSeq(body, []byte("\n")) {
 			if payload, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); ok {
-				appendAnswerEvent(&text, bytes.TrimSpace(payload))
+				stream.add(bytes.TrimSpace(payload))
 			}
 		}
+		return stream.text(cut)
 	case mediaType == "application/json" || strings.HasSuffix(mediaType, "+json"):
-		var answer struct {
-			Content []any `json:"content"`
-			Output  any   `json:"output"`
-		}
-		if json.Unmarshal(body, &answer) == nil {
-			writeContent(&text, answer.Content)
-			writeContent(&text, answer.Output)
-		}
-		if text.Len() == 0 {
-			appendOutputText(&text, body)
-		}
-		if text.Len() == 0 {
-			text.Write(body)
-		}
+		return jsonAnswer(body)
+	}
+	return ""
+}
+
+func jsonAnswer(body []byte) string {
+	var answer struct {
+		Content    []any `json:"content"`
+		Output     any   `json:"output"`
+		Choices    []any `json:"choices"`
+		Candidates []any `json:"candidates"`
+	}
+	var text strings.Builder
+	if json.Unmarshal(body, &answer) != nil {
+		return ""
+	}
+	for _, v := range []any{answer.Content, answer.Output, answer.Choices, answer.Candidates} {
+		writeContent(&text, v)
+	}
+	if answer.Content == nil && answer.Output == nil && answer.Choices == nil && answer.Candidates == nil {
+		// Transcriptions, and a count of images or embeddings.
+		var other strings.Builder
+		appendOutputText(&other, body)
+		text.WriteString(agentcontent.Clean(other.String()))
+	}
+	if text.Len() == 0 {
+		text.WriteString(answerError(body))
 	}
 	return strings.TrimSpace(text.String())
 }
 
-// appendAnswerEvent adds one stream event. Anthropic and Responses streams
-// carry tool calls in events of their own; the rest is output text.
-func appendAnswerEvent(text *strings.Builder, payload []byte) {
+// answerError is the error a provider or the gateway answered with.
+func answerError(body []byte) string {
+	var fields map[string]any
+	if json.Unmarshal(body, &fields) != nil {
+		return ""
+	}
+	out := map[string]any{}
+	for _, key := range []string{"error", "code", "title", "detail", "message"} {
+		if fields[key] != nil {
+			out[key] = fields[key]
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return agentcontent.Clean(jsonText(out))
+}
+
+// answerStream collects a streamed answer. Text and tool calls arrive in
+// pieces, so each is redacted once it is whole.
+type answerStream struct {
+	done  strings.Builder
+	prose strings.Builder
+	calls []*streamedCall
+}
+
+type streamedCall struct {
+	index     int
+	name      string
+	arguments strings.Builder
+}
+
+// call starts a tool call, or adds to the one at index when name is empty.
+func (s *answerStream) call(index int, name, arguments string) {
+	if name == "" {
+		for _, c := range slices.Backward(s.calls) {
+			if c.index == index {
+				c.arguments.WriteString(arguments)
+				return
+			}
+		}
+		return
+	}
+	s.flushProse()
+	c := &streamedCall{index: index, name: name}
+	c.arguments.WriteString(arguments)
+	s.calls = append(s.calls, c)
+}
+
+func (s *answerStream) say(text string) {
+	if text != "" {
+		s.flushCalls()
+		s.prose.WriteString(text)
+	}
+}
+
+func (s *answerStream) flushProse() {
+	if s.prose.Len() > 0 {
+		s.done.WriteString(agentcontent.Clean(s.prose.String()) + "\n")
+		s.prose.Reset()
+	}
+}
+
+func (s *answerStream) flushCalls() {
+	for _, c := range s.calls {
+		s.done.WriteString(toolCallText(c.name, c.arguments.String()) + "\n")
+	}
+	s.calls = nil
+}
+
+// text is the whole answer. When the stream was cut, what was still arriving
+// ends at its last word: half a secret would not be recognized.
+func (s *answerStream) text(cut bool) string {
+	if cut {
+		trimLastWord(&s.prose)
+		if n := len(s.calls); n > 0 {
+			trimLastWord(&s.calls[n-1].arguments)
+		}
+	}
+	s.flushProse()
+	s.flushCalls()
+	return strings.TrimSpace(s.done.String())
+}
+
+func trimLastWord(b *strings.Builder) {
+	text := b.String()
+	b.Reset()
+	b.WriteString(text[:strings.LastIndexAny(text, agentcontent.WordEnds)+1])
+}
+
+// add takes one stream event of the Anthropic, Responses, chat or Gemini
+// format. Reasoning is left out.
+func (s *answerStream) add(payload []byte) {
 	var event struct {
 		Type         string          `json:"type"`
+		Index        int             `json:"index"`
 		ContentBlock map[string]any  `json:"content_block"`
 		Item         map[string]any  `json:"item"`
 		Delta        json.RawMessage `json:"delta"`
+		Response     json.RawMessage `json:"response"`
+		Choices      []streamChoice  `json:"choices"`
+		Candidates   []struct {
+			Content struct {
+				Parts []map[string]any `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
 	}
 	if json.Unmarshal(payload, &event) != nil {
 		return
 	}
-	switch event.Type {
-	case "content_block_start":
+	switch {
+	case event.Type == "content_block_start":
 		if name, _ := event.ContentBlock["name"].(string); name != "" {
-			text.WriteString("\n[" + name + "] ")
+			s.call(event.Index, name, "")
 		}
-	case "content_block_delta":
+	case event.Type == "content_block_delta":
 		var delta struct {
-			Type        string `json:"type"`
+			Text        string `json:"text"`
 			PartialJSON string `json:"partial_json"`
 		}
-		if json.Unmarshal(event.Delta, &delta) == nil && delta.Type == "input_json_delta" {
-			text.WriteString(delta.PartialJSON)
-			return
+		if json.Unmarshal(event.Delta, &delta) == nil {
+			s.say(delta.Text)
+			s.call(event.Index, "", delta.PartialJSON)
 		}
-		appendOutputText(text, payload)
-	case "response.output_item.done":
+	case event.Type == "error":
+		s.fail(payload)
+	case event.Type == "response.failed":
+		s.fail(event.Response)
+	case event.Type == "response.output_text.delta", event.Type == "response.refusal.delta":
+		var delta string
+		if json.Unmarshal(event.Delta, &delta) == nil {
+			s.say(delta)
+		}
+	case event.Type == "response.output_item.done":
 		if name, arguments, ok := toolCall(event.Item); ok {
-			text.WriteString("\n[" + name + "(" + arguments + ")]\n")
+			s.call(event.Index, name, arguments)
 		}
-	case "error", "response.failed":
-		text.Write(payload)
+	case strings.HasPrefix(event.Type, "response."):
+		// The other events repeat the text, or carry reasoning.
+	case len(event.Choices) > 0:
+		for _, choice := range event.Choices {
+			choice.addTo(s)
+		}
+	case len(event.Candidates) > 0:
+		for _, candidate := range event.Candidates {
+			for _, part := range candidate.Content.Parts {
+				s.geminiPart(part)
+			}
+		}
 	default:
-		appendOutputText(text, payload)
+		var text strings.Builder
+		appendOutputText(&text, payload)
+		s.say(text.String())
+	}
+}
+
+func (s *answerStream) fail(payload []byte) {
+	s.flushProse()
+	s.flushCalls()
+	s.done.WriteString(answerError(payload) + "\n")
+}
+
+func (s *answerStream) geminiPart(part map[string]any) {
+	if thought, _ := part["thought"].(bool); thought {
+		return
+	}
+	if name, arguments, ok := toolCall(part); ok {
+		s.call(0, name, arguments)
+		return
+	}
+	text, _ := part["text"].(string)
+	s.say(text)
+}
+
+type streamChoice struct {
+	Text  string `json:"text"`
+	Delta struct {
+		Content   string `json:"content"`
+		Refusal   string `json:"refusal"`
+		ToolCalls []struct {
+			Index    int `json:"index"`
+			Function struct {
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			} `json:"function"`
+		} `json:"tool_calls"`
+	} `json:"delta"`
+}
+
+func (c streamChoice) addTo(s *answerStream) {
+	s.say(c.Text + c.Delta.Content + c.Delta.Refusal)
+	for _, call := range c.Delta.ToolCalls {
+		s.call(call.Index, call.Function.Name, call.Function.Arguments)
 	}
 }

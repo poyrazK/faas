@@ -27,6 +27,16 @@ func TestText(t *testing.T) {
 		"header keeps the rest": {`{"a":"Authorization: Basic abc\nnext","z":"kept"}`, `{"a":"Authorization: [REDACTED:authorization]\nnext","z":"kept"}`},
 		"token count is kept":   {`{"max_tokens":5,"html":"<b>"}`, `{"html":"<b>","max_tokens":5}`},
 		"card as a number":      {`{"pan":4111111111111111}`, `{"pan":"[REDACTED:payment_card]"}`},
+		"numbers and lists":     {`{"password":12345678,"tokens":7,"accessToken":["a","b"],"apiKeys":{"x":"y"}}`, `{"accessToken":"[REDACTED:secret_value]","apiKeys":"[REDACTED:secret_value]","password":"[REDACTED:secret_value]","tokens":7}`},
+		"AWS credentials":       {`{"SecretAccessKey":"wJalr","SessionToken":"FwoG","aws_secret_access_key":"wJalr","Region":"us-east-1"}`, `{"Region":"us-east-1","SecretAccessKey":"[REDACTED:secret_value]","SessionToken":"[REDACTED:secret_value]","aws_secret_access_key":"[REDACTED:secret_value]"}`},
+		"flags and empty":       {`{"dbPassword":"","has_secret":true,"password":null}`, `{"dbPassword":"","has_secret":true,"password":null}`},
+		"named pair":            {`[{"name":"DB_PASSWORD","value":"plain"},{"name":"MODE","value":"plain"}]`, `[{"name":"DB_PASSWORD","value":"[REDACTED:secret_value]"},{"name":"MODE","value":"plain"}]`},
+		"emails as keys":        {`{"al@example.com":1,"jo@example.com":2}`, `{"[REDACTED:email]":1,"[REDACTED:email] (2)":2}`},
+		"JSON in a string":      {`{"out":"{\"a\":\"x\\nPASSWORD=hunter2\"}"}`, `{"out":"{\"a\":\"x\\nPASSWORD=[REDACTED:secret_value]\"}"}`},
+		"JSON line":             {"done\n" + `{"a":"x\nPASSWORD=hunter2"}` + "\nbye", "done\n" + `{"a":"x\nPASSWORD=[REDACTED:secret_value]"}` + "\nbye"},
+		"JSON fragment":         {`{"a":"x\nPASSWORD=hunter2`, "{\"a\":\"x\nPASSWORD=[REDACTED:secret_value]"},
+		"escapes are kept":      {`printf "a\nb" C:\new`, `printf "a\nb" C:\new`},
+		"two documents":         {`[1]]`, `[1]]`},
 		"unstorable bytes":      {"a\x00b\xff", "ab"},
 	} {
 		if got := agentcontent.Text(tc.in); got.Text != tc.want || got.Truncated {
@@ -51,8 +61,17 @@ func TestBounds(t *testing.T) {
 	if !got.Truncated || len(got.Text) > api.AgentRunContentPartMaxBytes || !strings.HasSuffix(got.Text, "the end") {
 		t.Errorf("tail: %d bytes, truncated=%v", len(got.Text), got.Truncated)
 	}
-	if got := agentcontent.Tail("short", true); !got.Truncated || got.Text != "short" {
-		t.Errorf("a tail after a cut: %+v", got)
+	// What a cut leaves of a secret has no shape to recognize.
+	long := strings.Repeat("x", agentcontent.CutSlackBytes)
+	for name, tc := range map[string]struct{ in, want string }{
+		"line":     {"QQQQ half\nnext", "next"},
+		"word":     {long + "QQQQ next", "next"},
+		"nothing":  {"QQQQ", ""},
+		"key file": {"QQQQ\nMIIE\n-----END RSA PRIVATE KEY-----\nnext", "next"},
+	} {
+		if got := agentcontent.Tail(tc.in, true); !got.Truncated || got.Text != tc.want {
+			t.Errorf("a tail after a cut %s: %+v", name, got)
+		}
 	}
 }
 

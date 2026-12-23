@@ -193,6 +193,7 @@ checkout as the earlier run left them. With a preset harness and its own command
 it also resumes the conversation, and your prompt is sent as the next message. With an
 image or a command of your own it starts a new conversation on the same files, with the
 version's prompt template; `GREGALE_CONTINUED_FROM` holds the earlier run's ID.
+The same happens with a preset when the earlier run ended before it called a model.
 
 - `continue_from` needs a `prompt`. The version, tenant, checkout and GitHub
   target come from the earlier run, and so do its inputs unless you send new ones.
@@ -201,7 +202,9 @@ version's prompt template; `GREGALE_CONTINUED_FROM` holds the earlier run's ID.
 - If the earlier run had read untrusted content, the new one starts tainted.
 - Files left in `output/` are returned and delivered again.
 - Anything outside those directories is lost: installed system packages,
-  running processes and caches.
+  running processes and caches. So are files whose names are not valid UTF-8.
+- Removing the GitHub App afterwards does not delete kept files, and the run can
+  still be continued until they expire.
 
 `GET /v1/agent-runs/{id}` shows `continued_from`, and `workspace` once the run has
 ended: `kept` with its size and `expires_at`, `expired`, or `not_kept` with a

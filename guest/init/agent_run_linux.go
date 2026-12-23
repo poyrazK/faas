@@ -260,6 +260,7 @@ func openAgentInputDrive() (*os.File, error) {
 // puts the workspace the run continues from back where it was
 // (ADR-20261223080000).
 func restoreAgentWorkspace(c agentrunproto.Checkout, dirs agentrunproto.WorkspaceDirs) error {
+	deadline := time.Now().Add(api.AgentRunWorkspaceRestoreSec * time.Second)
 	drive, err := openAgentInputDrive()
 	if err != nil {
 		return err
@@ -269,7 +270,16 @@ func restoreAgentWorkspace(c agentrunproto.Checkout, dirs agentrunproto.Workspac
 	if err != nil {
 		return err
 	}
-	return agentrunproto.ExtractWorkspace(archive, dirs, agentUID, c)
+	if err := agentrunproto.ExtractWorkspace(archive, dirs, agentUID, c, deadline); err != nil {
+		return err
+	}
+	// The earlier run may have removed or replaced the output directory.
+	if info, err := os.Lstat(agentOutputDir); err != nil || !info.IsDir() {
+		if err := errors.Join(os.RemoveAll(agentOutputDir), os.Mkdir(agentOutputDir, 0o755)); err != nil {
+			return fmt.Errorf("create %s: %w", agentOutputDir, err)
+		}
+	}
+	return os.Chown(agentOutputDir, agentUID, agentUID)
 }
 
 // saveAgentWorkspace archives what a follow-up run continues from, after

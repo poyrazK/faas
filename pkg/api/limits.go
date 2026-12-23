@@ -14202,10 +14202,12 @@ const (
 	AgentRunOutputFilesMax      = 64
 	AgentRunOutputFilesMaxBytes = 16 << 20
 	// AgentRunWorkspaceSaveSec bounds how long a finished run's VM spends
-	// saving its workspace, AgentRunWorkspaceRetentionDays how long a kept
-	// one can be continued, and AgentRunWorkspacePruneBatch how many are
+	// saving its workspace, AgentRunWorkspaceRestoreSec how long a follow-up
+	// run's VM spends unpacking it, AgentRunWorkspaceRetentionDays how long a
+	// kept one can be continued, and AgentRunWorkspacePruneBatch how many are
 	// deleted at once (ADR-20261223080000).
 	AgentRunWorkspaceSaveSec       = 20
+	AgentRunWorkspaceRestoreSec    = 60
 	AgentRunWorkspaceRetentionDays = 7
 	AgentRunWorkspacePruneBatch    = 100
 	// AgentRunStopGraceSec is how long a timed-out or cancelled harness has

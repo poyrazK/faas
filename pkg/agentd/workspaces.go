@@ -55,7 +55,38 @@ type Workspaces struct {
 // with workspace_unavailable.
 func (a *Agentd) WithWorkspaces(w *Workspaces) *Agentd {
 	a.workspaces = w
+	return a.WithWorkspaceCleanup(w.Store, func(context.Context) (storage.StorageBackend, error) { return w.Storage, nil })
+}
+
+// WithWorkspaceCleanup only deletes expired workspaces. A replica that keeps
+// none still owes that to those kept before: they are not redacted. open is
+// called when there is an object to delete.
+func (a *Agentd) WithWorkspaceCleanup(store WorkspaceStore, open func(context.Context) (storage.StorageBackend, error)) *Agentd {
+	a.workspaceCleanup = &workspaceCleanup{store: store, open: open}
 	return a
+}
+
+type workspaceCleanup struct {
+	store   WorkspaceStore
+	open    func(context.Context) (storage.StorageBackend, error)
+	backend storage.StorageBackend
+}
+
+// remove deletes one workspace: the object first, then its record, so a
+// failure is retried and never leaves an unnamed object.
+func (c *workspaceCleanup) remove(ctx context.Context, w agentstore.ExpiredWorkspace) error {
+	if w.Key != "" {
+		if c.backend == nil {
+			var err error
+			if c.backend, err = c.open(ctx); err != nil {
+				return fmt.Errorf("open the artifact store: %w", err)
+			}
+		}
+		if err := c.backend.Delete(ctx, w.Key); err != nil && !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("delete workspace of run %s: %w", w.RunID, err)
+		}
+	}
+	return c.store.DeleteWorkspace(ctx, w.RunID)
 }
 
 // wireWorkspace asks for the run's workspace when its version keeps it, and
@@ -174,34 +205,38 @@ func putInputImage(ctx context.Context, backend storage.StorageBackend, key stri
 	return nil
 }
 
-// PruneWorkspacesOnce deletes expired workspaces: the object first, then
-// its record, so a failure is retried and never leaves an unnamed object.
+// PruneWorkspacesOnce deletes expired workspaces. One that cannot be deleted
+// is tried again next time, and does not hold up the others; it
+// gives up when a whole batch fails.
 func (a *Agentd) PruneWorkspacesOnce(ctx context.Context) error {
-	if a.workspaces == nil {
+	c := a.workspaceCleanup
+	if c == nil {
 		return nil
 	}
-	deleted := 0
+	total := 0
 	defer func() {
-		if deleted > 0 {
-			a.log.Info("agentd: deleted expired run workspaces", "count", deleted)
+		if total > 0 {
+			a.log.Info("agentd: deleted expired run workspaces", "count", total)
 		}
 	}()
+	var firstErr error
 	for range pruneBatches {
-		batch, err := a.workspaces.Store.ExpiredWorkspaces(ctx)
-		if err != nil || len(batch) == 0 {
-			return err
+		batch, err := c.store.ExpiredWorkspaces(ctx)
+		if err != nil {
+			return errors.Join(firstErr, err)
 		}
+		deleted := 0
 		for _, w := range batch {
-			if w.Key != "" {
-				if err := a.workspaces.Storage.Delete(ctx, w.Key); err != nil && !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
-					return fmt.Errorf("delete workspace of run %s: %w", w.RunID, err)
-				}
+			if err := c.remove(ctx, w); err == nil {
+				deleted++
+			} else if firstErr == nil {
+				firstErr = err
 			}
-			if err := a.workspaces.Store.DeleteWorkspace(ctx, w.RunID); err != nil {
-				return err
-			}
-			deleted++
+		}
+		total += deleted
+		if deleted == 0 {
+			break
 		}
 	}
-	return nil
+	return firstErr
 }

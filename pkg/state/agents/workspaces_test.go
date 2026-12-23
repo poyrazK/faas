@@ -73,6 +73,7 @@ func TestContinueRun(t *testing.T) {
 	if err := try(next); !errors.Is(err, agents.ErrNotFinished) {
 		t.Fatalf("continued an unfinished run: %v", err)
 	}
+	exec(`INSERT INTO agent_run_ai_spend (run_id, account_id, calls) VALUES ($1, $2, 1)`, run.ID, account)
 	finish(&agents.SavedWorkspace{SHA256: digest, Bytes: 42, Session: true})
 	got, err := s.Run(ctx, account, run.ID)
 	if err != nil || got.Workspace == nil || !got.Workspace.Kept || got.Workspace.Bytes != 42 || !got.Workspace.Session {
@@ -141,5 +142,63 @@ func TestContinueRun(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE account_id=$1), count(*) FILTER (WHERE account_id<>$1)
 		FROM agent_run_workspaces WHERE status='kept' AND expires_at > now()`, account).Scan(&mine, &theirs); err != nil || mine != limit || theirs != limit {
 		t.Errorf("kept %d and %d of %d: %v", mine, theirs, limit, err)
+	}
+}
+
+// A follow-up run needs no GitHub installation: its checkout is in the
+// workspace. Its session is one only if a model ever answered.
+func TestContinueRunCheckoutAndSession(t *testing.T) {
+	pool := open(t)
+	s := agents.New(pool)
+	ctx := context.Background()
+	account, prompt, digest := uuid.NewString(), "go on", strings.Repeat("ab", 32)
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, plan) VALUES ($1, 'hobby')`, account); err != nil {
+		t.Fatal(err)
+	}
+	version := spec()
+	version.KeepWorkspace = true
+	if _, _, err := s.CreateAgent(ctx, account, "triage", "", version, 10); err != nil {
+		t.Fatal(err)
+	}
+	from := ""
+	// The second run calls a model; the third resumes it and calls none.
+	for i, want := range []bool{false, true, true} {
+		a := agents.Admission{AccountID: account, Agent: "triage", Trigger: "api", Limits: roomy, ContinueFrom: from}
+		if from != "" {
+			a.Prompt = &prompt
+		}
+		run := admit(t, s, a)
+		if i == 0 {
+			if _, err := pool.Exec(ctx, `UPDATE agent_runs SET checkout_repository='o/r', checkout_commit=$2, checkout_installation_id=7 WHERE id=$1`,
+				run.ID, strings.Repeat("a", 40)); err != nil {
+				t.Fatal(err)
+			}
+		} else if run.Checkout == nil || run.Checkout.InstallationID != 7 {
+			t.Fatalf("run %d lost its checkout: %+v", i, run.Checkout)
+		}
+		if i == 1 {
+			if _, err := pool.Exec(ctx, `INSERT INTO agent_run_ai_spend (run_id, account_id, calls) VALUES ($1, $2, 1)`, run.ID, account); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lease := uuid.NewString()
+		if _, found, err := s.ClaimRun(ctx, "agentd-1", lease, time.Minute, func(string) int { return 5 }); err != nil || !found {
+			t.Fatalf("claim %v %v", found, err)
+		}
+		if err := s.MarkRunning(ctx, run.ID, lease, "agents-1", "agent-"+run.ID, 1000); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ReserveWorkspace(ctx, account, run.ID, lease, "k/"+run.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishRun(ctx, account, run.ID, lease, agents.Finish{State: agents.StateFailed,
+			Workspace: &agents.SavedWorkspace{SHA256: digest, Bytes: 1, Session: true}}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Run(ctx, account, run.ID)
+		if err != nil || got.Workspace == nil || got.Workspace.Session != want {
+			t.Errorf("run %d: workspace %+v, want session %v: %v", i, got.Workspace, want, err)
+		}
+		from = run.ID
 	}
 }

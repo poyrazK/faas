@@ -6174,8 +6174,14 @@ SELECT r.id, r.account_id, 'saving', sqlc.arg(storage_key)::text, now() + make_i
 ON CONFLICT (run_id) DO NOTHING;
 
 -- name: KeepAgentRunWorkspace :execrows
+-- Session files alone are not a conversation: a harness that failed to start
+-- may leave an empty database. There is one once a model was called, or when
+-- the run itself resumed one.
 UPDATE agent_run_workspaces SET status='kept', sha256=sqlc.arg(sha256)::text, size_bytes=sqlc.arg(size_bytes)::bigint,
-  has_session=sqlc.arg(has_session)::boolean
+  has_session=sqlc.arg(has_session)::boolean AND (
+    EXISTS (SELECT 1 FROM agent_run_ai_spend s WHERE s.run_id=sqlc.arg(run_id)::text::uuid AND s.calls > 0)
+    OR EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_run_workspaces f ON f.run_id=c.from_run_id
+      WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND f.has_session))
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND status='saving';
 
 -- name: RefuseAgentRunWorkspace :exec

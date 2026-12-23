@@ -25,7 +25,10 @@ because they need persistent disks, reattach and longer caps.
 3. **The preset resumes its own conversation.** `presets.json` gains `continue`, the
    harness's resume command, and `session_paths`. Gregale still builds no agent
    loop. A seller's own command or image gets the files and
-   `GREGALE_CONTINUED_FROM`.
+   `GREGALE_CONTINUED_FROM`. Session files alone are not a conversation (OpenCode
+   creates its database before any session), so the preset resumes one only if the
+   earlier run called a model or had itself resumed one. Otherwise the follow-up
+   gets the prompt template again.
 4. **The existing path carries it.** The archive is a new guest frame, relayed by
    vmmd and schedd as an output stream named `workspace`, spooled and
    checked by agentd, and stored as an input image. The follow-up gets it on the input
@@ -33,11 +36,17 @@ because they need persistent disks, reattach and longer caps.
    message changes. Nothing outside a VM opens the archive.
 5. **The follow-up inherits** version, tenant, checkout and GitHub target, so a
    request cannot move one tenant's files to another. It inherits taint too: the
-   workspace may repeat what an outsider wrote.
+   workspace may repeat what an outsider wrote. The repository is not fetched
+   again, so a GitHub installation removed since does not stop the follow-up from
+   starting; a GitHub delivery target still needs one.
 6. **Kept for 7 days**, up to a count per plan, oldest expired first. agentd deletes
    the object and then its row. A workspace that a queued or running follow-up
    needs is not deleted. The row has no foreign key, so removing an account
-   cannot leave an object nobody knows about.
+   cannot leave an object nobody knows about. Turning the switch off stops
+   saving and restoring, not deleting.
+7. **The workspace replaces what the image ships** in `/work` and the checkout, so a
+   file the earlier run deleted stays deleted. Files whose names are not UTF-8 are
+   left out, as in a checkout.
 
 | Limit (`pkg/api/limits.go`) | Free / Hobby / Pro / Scale |
 |---|---|
@@ -45,6 +54,7 @@ because they need persistent disks, reattach and longer caps.
 | `AgentRunWorkspacesKept` | 0 / 10 / 50 / 200 |
 | `AgentRunWorkspaceRetentionDays` | 7 |
 | `AgentRunWorkspaceSaveSec` | 20 |
+| `AgentRunWorkspaceRestoreSec` | 60 |
 
 ## Rollout
 
@@ -56,7 +66,8 @@ an older guest refuses the request, which is why agentd has its own switch.
 ## Consequences
 
 - The run finishes after its workspace is stored, which adds up to 20 s of
-  archiving and 60 s of upload at the limits.
+  archiving and 60 s of upload at the limits. vmmd allows that time, and 60 s for
+  a restore, on top of the run's own.
 - The archive crosses schedd on the control plane, at most 128 MiB a run.
 - An agent node that ran a follow-up may hold the archive in its artifact cache
   after the store's copy is deleted, until the cache evicts it, as for checkouts.

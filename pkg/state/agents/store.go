@@ -610,7 +610,9 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 		if err := s.checkAdmission(ctx, tx, a, version); err != nil {
 			return err
 		}
-		if a.Checkout != nil {
+		// A follow-up run gets the checkout with the workspace and fetches
+		// nothing, so it needs no installation.
+		if a.Checkout != nil && a.ContinueFrom == "" {
 			resolved, err := s.resolveCheckout(ctx, tx, a.AccountID, *a.Checkout)
 			if err != nil {
 				return err
