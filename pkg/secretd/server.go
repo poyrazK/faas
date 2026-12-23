@@ -289,7 +289,7 @@ func (s *Server) caller(ctx context.Context, rpc string) (string, string, error)
 	// These identities are purpose-bound even if their name is registered as
 	// a node.
 	if name == pki.ApidPostgresVerifierClient || name == pki.ApidDeveloperExecClient || name == pki.ApidRegistryCheckClient ||
-		name == pki.ApidSandboxCredentialsClient {
+		name == pki.ApidSandboxCredentialsClient || name == pki.ApidA2ACredentialsClient {
 		s.metrics.refuse(rpc, ReasonNotAuthorized)
 		return "", "", rpcErr(codes.PermissionDenied, "secretd refused: this identity is purpose-bound")
 	}
