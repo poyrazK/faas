@@ -104,7 +104,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261119101645200_sandbox_sessions_placed_node.sql", "20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql",
-		"20261223074632200_agent_offers.sql", "20261223075200100_platform_tenant_model_keys.sql"} {
+		"20261223101301200_agent_offers.sql", "20261223101301300_platform_tenant_model_keys.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

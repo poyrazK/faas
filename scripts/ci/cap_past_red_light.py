@@ -9,6 +9,11 @@ commit inside the window would hold the lane until a full release. Units
 releases are cumulative, so the release moves forward to the first later
 commit whose light tier did not fail (it carries the fix as well).
 
+Main runs no light tier after a merge (ADR-20261029121500, amendment 2), so
+a commit whose release failed its own tests is red too: release-units
+uploads the artifact `shipped-tree-failed-<commit>` when `Test the shipped
+tree` fails.
+
 Arguments: the capped commit, then the later first-parent commits up to
 the uncapped target, oldest first. Prints the commit to release: the first
 argument whose light tier did not fail, or the capped commit when all
@@ -33,10 +38,19 @@ sys.modules[_spec.name] = dp
 _spec.loader.exec_module(dp)
 
 
+FAILED_MARKER = "shipped-tree-failed-"
+
+
+def shipped_tree_failed(gh, sha: str) -> bool:
+    """A release-units run on main tested this commit's tree and it failed."""
+    artifacts = gh.get("actions/artifacts", {"name": f"{FAILED_MARKER}{sha}", "per_page": 10}).get("artifacts", [])
+    return any(not a.get("expired") and (a.get("workflow_run") or {}).get("head_branch") == "main" for a in artifacts)
+
+
 def past_red_light(gh, commits: list[str]) -> str:
     """The first commit whose light tier did not fail; commits[0] if none."""
     for sha in commits:
-        if not any(dp.light_run_failed(r) for r in dp.light_runs(gh, sha)):
+        if not any(dp.light_run_failed(r) for r in dp.light_runs(gh, sha)) and not shipped_tree_failed(gh, sha):
             return sha
     return commits[0]
 

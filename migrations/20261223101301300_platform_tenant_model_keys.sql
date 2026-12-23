@@ -1,4 +1,4 @@
--- filename: 20261223075200100_platform_tenant_model_keys.sql
+-- filename: 20261223101301300_platform_tenant_model_keys.sql
 -- migration-compat: expand
 -- ADR-20261222164500 slice 3: a platform tenant's own provider key, used for
 -- its runs of agents offered with model_key customer. apid seals it to the

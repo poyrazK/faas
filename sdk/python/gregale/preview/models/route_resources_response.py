@@ -40,7 +40,8 @@ class RouteResourcesResponse:
     mem_limit_mb: int
     """The app's memory limit; 0 when unknown."""
     high_memory_rise_mb: int
-    """Rise above the minute's starting memory that counted as a memory peak in this window."""
+    """Rise above the minute's starting memory (or the previous minute's last, when lower) that counted as a memory
+    peak in this window."""
     high_memory_minutes: int
     unattributed_high_memory_minutes: int
     """Memory peaks with no request in flight, such as background work."""

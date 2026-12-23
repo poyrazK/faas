@@ -25,7 +25,7 @@ and dead-letter redrive preserve this ID and never submit another Run.
 Delivery remains at least once. Subscribe before the Run finishes; historical
 receipts are not backfilled. Disabling new Run writers preserves pending delivery
 obligations and receiver reads. Runs-only keys cannot administer account receivers.
-See [Run callbacks](executions.md#durable-completion-callbacks) for the payload
+See [Run callbacks](run-extensions.md#durable-completion-callbacks) for the payload
 contract and scoped receipt retrieval.
 
 ## Sandbox events

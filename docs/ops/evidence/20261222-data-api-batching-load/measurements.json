@@ -1,0 +1,169 @@
+{
+  "api": "https://api.gregale.dev",
+  "started": "2026-12-22T17:38:48.030808Z",
+  "settings": {
+    "burst": 20,
+    "pool": 4,
+    "rate_per_second": 10
+  },
+  "phases": {
+    "capacity_batching_off_16_callers": {
+      "requests": 554,
+      "seconds": 10.255353917,
+      "statuses": {
+        "200": 554
+      },
+      "refusals_without_retry_after": 0,
+      "p50_ms": 284,
+      "p95_ms": 386,
+      "p99_ms": 497,
+      "live_instances_after": 1
+    },
+    "capacity_batching_off_32_callers": {
+      "requests": 579,
+      "seconds": 10.5558105,
+      "statuses": {
+        "200": 579
+      },
+      "refusals_without_retry_after": 0,
+      "p50_ms": 674,
+      "p95_ms": 797,
+      "p99_ms": 863,
+      "live_instances_after": 1
+    },
+    "capacity_batching_off_4_callers": {
+      "requests": 182,
+      "seconds": 10.211564375,
+      "statuses": {
+        "200": 182
+      },
+      "refusals_without_retry_after": 0,
+      "p50_ms": 217,
+      "p95_ms": 226,
+      "p99_ms": 386,
+      "live_instances_after": 1
+    },
+    "capacity_batching_off_8_callers": {
+      "requests": 362,
+      "seconds": 10.2267675,
+      "statuses": {
+        "200": 362
+      },
+      "refusals_without_retry_after": 0,
+      "p50_ms": 219,
+      "p95_ms": 236,
+      "p99_ms": 367,
+      "live_instances_after": 1
+    },
+    "capacity_batching_on_16_callers": {
+      "requests": 848,
+      "seconds": 10.161573666,
+      "statuses": {
+        "200": 848
+      },
+      "refusals_without_retry_after": 0,
+      "p50_ms": 174,
+      "p95_ms": 321,
+      "p99_ms": 379,
+      "live_instances_after": 1
+    },
+    "capacity_batching_on_32_callers": {
+      "requests": 1507,
+      "seconds": 10.350988833,
+      "statuses": {
+        "200": 1507
+      },
+      "refusals_without_retry_after": 0,
+      "p50_ms": 193,
+      "p95_ms": 322,
+      "p99_ms": 370,
+      "live_instances_after": 1
+    },
+    "capacity_batching_on_4_callers": {
+      "requests": 209,
+      "seconds": 10.166955625,
+      "statuses": {
+        "200": 209
+      },
+      "refusals_without_retry_after": 0,
+      "p50_ms": 172,
+      "p95_ms": 231,
+      "p99_ms": 811,
+      "live_instances_after": 1
+    },
+    "capacity_batching_on_8_callers": {
+      "requests": 456,
+      "seconds": 10.157855458,
+      "statuses": {
+        "200": 456
+      },
+      "refusals_without_retry_after": 0,
+      "p50_ms": 171,
+      "p95_ms": 189,
+      "p99_ms": 322,
+      "live_instances_after": 1
+    },
+    "over_rate_limit": {
+      "requests": 900,
+      "seconds": 30.160359917,
+      "statuses": {
+        "200": 319,
+        "429": 581
+      },
+      "codes": {
+        "data_api_rate_limited": 581
+      },
+      "refusals_without_retry_after": 0,
+      "p50_ms": 171,
+      "p95_ms": 333,
+      "p99_ms": 397,
+      "live_instances_after": 1
+    },
+    "pool_saturation": {
+      "requests": 191,
+      "seconds": 67.536411375,
+      "statuses": {
+        "200": 88,
+        "503": 103
+      },
+      "codes": {
+        "data_api_overloaded": 103
+      },
+      "refusals_without_retry_after": 0,
+      "p50_ms": 7862,
+      "p95_ms": 10096,
+      "p99_ms": 10302,
+      "live_instances_after": 1
+    },
+    "sustained": {
+      "requests": 4800,
+      "seconds": 120.200011625,
+      "statuses": {
+        "200": 3840,
+        "201": 960
+      },
+      "refusals_without_retry_after": 0,
+      "p50_ms": 190,
+      "p95_ms": 295,
+      "p99_ms": 459,
+      "live_instances_after": 1
+    }
+  },
+  "writes_accepted": 960,
+  "writes_stored": 960,
+  "rate_phase_admitted": 319,
+  "rate_phase_bound": 330,
+  "pool_recovery_seconds": 0.174346666,
+  "import_rows": 1000000,
+  "import_seconds": 150.340876208,
+  "import_summary": "1000000:499500000",
+  "usage_expected": {
+    "user_requests": 4248,
+    "anonymous_requests": 961,
+    "server_requests": 5,
+    "rejected_requests": 581,
+    "error_requests": 103
+  },
+  "health_before": "healthy",
+  "health_after": "healthy"
+}

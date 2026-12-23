@@ -77062,6 +77062,7 @@ CREATE TABLE public.route_splits (
     lease_until timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    undo_requested_at timestamp with time zone,
     CONSTRAINT route_splits_error_check CHECK ((char_length(error) <= 1024)),
     CONSTRAINT route_splits_kind_check CHECK ((kind = ANY (ARRAY['memory'::text, 'cpu'::text]))),
     CONSTRAINT route_splits_main_ram_mb_check CHECK ((main_ram_mb > 0)),
@@ -80045,6 +80046,55 @@ CREATE TABLE public.sandbox_volumes (
     CONSTRAINT sandbox_volumes_node_id_check CHECK ((node_id <> ''::text)),
     CONSTRAINT sandbox_volumes_size_gb_check CHECK ((size_gb > 0))
 );
+
+
+--
+-- Name: sandbox_warm_snapshots; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_warm_snapshots (
+    capture_id text NOT NULL,
+    slot_id text NOT NULL,
+    state text NOT NULL,
+    node_id uuid NOT NULL,
+    account_id uuid,
+    base_key text NOT NULL,
+    drive_id text NOT NULL,
+    drive_key text NOT NULL,
+    vcpu integer NOT NULL,
+    ram_mb integer NOT NULL,
+    cpu_millicores integer NOT NULL,
+    network text NOT NULL,
+    browser boolean NOT NULL,
+    cpu_platform text NOT NULL,
+    storage_key text NOT NULL,
+    vmstate_storage_key text NOT NULL,
+    fc_version text DEFAULT ''::text NOT NULL,
+    mem_bytes bigint DEFAULT 0 NOT NULL,
+    changed_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_warm_snapshots_base_key_check CHECK ((base_key <> ''::text)),
+    CONSTRAINT sandbox_warm_snapshots_capture_id_check CHECK ((capture_id ~ '^[0-9a-f]{32}$'::text)),
+    CONSTRAINT sandbox_warm_snapshots_check CHECK (((state <> 'ready'::text) OR ((fc_version <> ''::text) AND (mem_bytes > 0)))),
+    CONSTRAINT sandbox_warm_snapshots_cpu_millicores_check CHECK ((cpu_millicores > 0)),
+    CONSTRAINT sandbox_warm_snapshots_drive_id_check CHECK ((drive_id <> ''::text)),
+    CONSTRAINT sandbox_warm_snapshots_drive_key_check CHECK ((drive_key <> ''::text)),
+    CONSTRAINT sandbox_warm_snapshots_mem_bytes_check CHECK ((mem_bytes >= 0)),
+    CONSTRAINT sandbox_warm_snapshots_network_check CHECK ((network = ANY (ARRAY['none'::text, 'registries'::text, 'web'::text]))),
+    CONSTRAINT sandbox_warm_snapshots_ram_mb_check CHECK ((ram_mb > 0)),
+    CONSTRAINT sandbox_warm_snapshots_slot_id_check CHECK ((slot_id ~ '^[0-9a-f]{32}$'::text)),
+    CONSTRAINT sandbox_warm_snapshots_state_check CHECK ((state = ANY (ARRAY['capturing'::text, 'ready'::text, 'deleting'::text]))),
+    CONSTRAINT sandbox_warm_snapshots_storage_key_check CHECK ((storage_key <> ''::text)),
+    CONSTRAINT sandbox_warm_snapshots_vcpu_check CHECK ((vcpu > 0)),
+    CONSTRAINT sandbox_warm_snapshots_vmstate_storage_key_check CHECK ((vmstate_storage_key <> ''::text))
+);
+
+
+--
+-- Name: TABLE sandbox_warm_snapshots; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_warm_snapshots IS 'ADR-20261128180407 amendment 3 warm sandbox snapshots, written by schedd and checked with the node before use.';
 
 
 --
@@ -101549,6 +101599,14 @@ ALTER TABLE ONLY public.sandbox_volumes
 
 
 --
+-- Name: sandbox_warm_snapshots sandbox_warm_snapshots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_warm_snapshots
+    ADD CONSTRAINT sandbox_warm_snapshots_pkey PRIMARY KEY (capture_id);
+
+
+--
 -- Name: sandbox_workflow_stages sandbox_workflow_stages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -117756,6 +117814,13 @@ CREATE UNIQUE INDEX sandbox_tools_name ON public.sandbox_tools USING btree (acco
 --
 
 CREATE INDEX sandbox_volume_backups_session ON public.sandbox_volume_backups USING btree (session_id, created_at) WHERE (state <> 'deleted'::text);
+
+
+--
+-- Name: sandbox_warm_snapshots_live_slot; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_warm_snapshots_live_slot ON public.sandbox_warm_snapshots USING btree (slot_id) WHERE (state = ANY (ARRAY['capturing'::text, 'ready'::text]));
 
 
 --
