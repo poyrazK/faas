@@ -176,6 +176,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261211191342100_sandbox_actions_kind_v12.sql", "20261211191342200_sandbox_actions_kind_v12_validate.sql",
 		// ADR-20261124075005 amendment 27: desktop_request_help, desktop_type_secret (kind CHECK v13).
 		"20261211195818100_sandbox_desktop_help_type_secret.sql", "20261211195818200_sandbox_desktop_help_type_secret_validate.sql",
+		"20261211195818300_sandbox_desktop_help_challenges.sql", "20261211195818400_sandbox_desktop_help_challenges_validate.sql",
 		// ADR-20261211201414: drag and check (kind CHECK v14).
 		"20261213211424100_sandbox_browser_form_actions.sql", "20261213211424200_sandbox_browser_form_actions_validate.sql",
 		// ADR-20261214102716: browser request rules (kind CHECK v15).

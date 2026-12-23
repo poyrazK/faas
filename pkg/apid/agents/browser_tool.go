@@ -298,6 +298,10 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 		text, _ := json.Marshal(out)
 		return h.answerTool(ctx, grant, inv, string(text))
 	}
+	if args.Action == api.SandboxBrowserActionRequestHelp && api.SandboxLiveViewersMax[caller.Account.Plan.PlanIndex()] < 1 {
+		// Nobody could open the live view to help.
+		return h.answerTool(ctx, grant, inv, toolBrowser+": request_help needs a plan with the browser live view (SandboxLiveViewersMax)")
+	}
 	if api.IsSandboxBrowserCaptureKind(args.Action) {
 		// ADR-20261206083500 amendment 1: capture reads have their own cap.
 		if limit := api.SandboxBrowserCaptureReadsMax[caller.Account.Plan.PlanIndex()]; th.CaptureReads >= limit {
@@ -315,10 +319,6 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 		// ADR-20261210083758 §5: extract actions have their own cap.
 		return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: the session ran its %d extracts (SandboxBrowserExtractsPerSessionMax); open a new one",
 			toolBrowser, api.SandboxBrowserExtractsPerSessionMax))
-	}
-	if args.Action == api.SandboxBrowserActionRequestHelp && api.SandboxLiveViewersMax[caller.Account.Plan.PlanIndex()] < 1 {
-		// Nobody could open the live view to help.
-		return h.answerTool(ctx, grant, inv, toolBrowser+": request_help needs a plan with the browser live view (SandboxLiveViewersMax)")
 	}
 	if args.Action == api.SandboxBrowserActionExtract {
 		if refusal, err := h.extractRefusal(ctx, caller.Account.ID, act.Extract); err != nil {
