@@ -461,6 +461,14 @@ The API takes `credentials` on `POST /v1/sandboxes`:
 - **Templates.** A template's start and ready commands, code-interpreter kernels and every command see the placeholders, on a cold boot too.
 - **Plain HTTP.** The proxy never sends a credential over plain HTTP.
 
+## Use a cloud role without a key
+
+Create the session with `--identity NAME` and run
+`gregale identity-token --audience AUD` in it to get a five-minute OIDC token
+that AWS, GCP and others accept. See
+[sandbox identities](workload-identity.md#sandbox-sessions) for the subject to
+trust and the key scope it needs.
+
 ## Change a running session's network
 
 A session's domain rules and brokered credentials can change while it lives (ADR-20261210094342). Its network mode and egress proxy cannot; start a new session for those.

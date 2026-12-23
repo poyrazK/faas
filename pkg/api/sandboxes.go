@@ -23,6 +23,10 @@ import (
 // SandboxCLIAppGrantsKey controls admission and use of sandbox app grants.
 const SandboxCLIAppGrantsKey = "sandbox_cli_app_grants_enabled"
 
+// SandboxIdentityKey is the operator's switch for sandbox OIDC identities:
+// creating sessions with one, and minting their tokens (ADR-20261223213000).
+const SandboxIdentityKey = "sandbox_identity_enabled"
+
 // Sandbox session kinds and network modes (ADR-20261027090013 §1, §6).
 const (
 	SandboxKindEphemeral     = "ephemeral"
@@ -399,7 +403,12 @@ type CreateSandboxRequest struct {
 	RAMMB  int    `json:"ram_mb,omitempty"`
 	Tenant string `json:"tenant,omitempty"`
 	// CLIApp grants the session read-only CLI access to one personal app.
-	CLIApp       string            `json:"cli_app,omitempty"`
+	CLIApp string `json:"cli_app,omitempty"`
+	// Identity names the OIDC identity processes in the session can mint
+	// tokens for (ADR-20261223213000): 3-40 lowercase letters, digits and
+	// hyphens. It needs the sandboxes:identity scope and an ephemeral
+	// session, as does every later call that enters the session.
+	Identity     string            `json:"identity,omitempty"`
 	Network      *SandboxNetwork   `json:"network,omitempty"`
 	IdleTimeoutS int               `json:"idle_timeout_s,omitempty"`
 	LifetimeS    int               `json:"lifetime_s,omitempty"`
@@ -1184,6 +1193,8 @@ type Sandbox struct {
 	ClosedAt         *time.Time `json:"closed_at,omitempty"`
 	Token            string     `json:"token,omitempty"`
 	TokenExpiresAt   *time.Time `json:"token_expires_at,omitempty"`
+	// Identity is the OIDC identity the session can mint tokens for.
+	Identity string `json:"identity,omitempty"`
 	// SnapshotID is the persisted workspace the session started from.
 	SnapshotID string `json:"snapshot_id,omitempty"`
 	// Image is the normalized seller image the session boots, if any.

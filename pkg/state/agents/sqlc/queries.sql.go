@@ -6936,7 +6936,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
-  record, coalesce(max_actions, 0)::integer AS max_actions,
+  record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
@@ -7012,6 +7012,7 @@ type GetSandboxSessionRow struct {
 	StaticEgress                string
 	Record                      bool
 	MaxActions                  int32
+	IdentityName                string
 	EgressProxy                 string
 	StoredBytes                 int64
 }
@@ -7079,6 +7080,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.StaticEgress,
 		&i.Record,
 		&i.MaxActions,
+		&i.IdentityName,
 		&i.EgressProxy,
 		&i.StoredBytes,
 	)
@@ -9591,7 +9593,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,identity_name)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
@@ -9611,7 +9613,7 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $48::text::uuid,$49::text,
   $50::text,$51::integer,
   $52::bytea,$53::text::uuid,$54::jsonb,
-  $55::text::uuid,$56::text::uuid)
+  $55::text::uuid,$56::text::uuid,$57::text)
 RETURNING id::text AS id
 `
 
@@ -9672,6 +9674,7 @@ type InsertSandboxSessionParams struct {
 	Credentials                 []byte
 	CreatedByKeyID              pgtype.Text
 	CreatedByRunTokenID         pgtype.Text
+	IdentityName                pgtype.Text
 }
 
 func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertSandboxSessionParams) (string, error) {
@@ -9732,6 +9735,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.Credentials,
 		arg.CreatedByKeyID,
 		arg.CreatedByRunTokenID,
+		arg.IdentityName,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -12183,7 +12187,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
-  record, coalesce(max_actions, 0)::integer AS max_actions,
+  record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
@@ -12268,6 +12272,7 @@ type ListSandboxSessionsRow struct {
 	StaticEgress                string
 	Record                      bool
 	MaxActions                  int32
+	IdentityName                string
 	EgressProxy                 string
 	StoredBytes                 int64
 }
@@ -12349,6 +12354,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.StaticEgress,
 			&i.Record,
 			&i.MaxActions,
+			&i.IdentityName,
 			&i.EgressProxy,
 			&i.StoredBytes,
 		); err != nil {
@@ -17756,6 +17762,43 @@ func (q *Queries) ResolveSandboxCLI(ctx context.Context, db DBTX, arg ResolveSan
 	return i, err
 }
 
+const resolveSandboxIdentity = `-- name: ResolveSandboxIdentity :one
+SELECT sb.identity_name::text AS identity_name
+  FROM sandbox_sessions sb JOIN accounts owner ON owner.id=sb.account_id
+ WHERE sb.id=$1::text::uuid AND sb.account_id=$2::text::uuid
+   AND sb.identity_name IS NOT NULL
+   AND ((sb.state IN ('ready', 'frozen') AND sb.node_id=$3::text AND sb.instance_id=$4::text)
+     OR (sb.state='starting' AND sb.placed_node_id=$3::text AND sb.placed_instance_id=$4::text))
+   AND sb.close_requested_at IS NULL AND sb.expires_at>now() AND sb.lease_expires_at>now()
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND EXISTS (
+       SELECT 1 FROM runtime_config_entries
+       WHERE config_key='sandbox_identity_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
+   )
+`
+
+type ResolveSandboxIdentityParams struct {
+	SessionID  string
+	AccountID  string
+	NodeID     string
+	InstanceID string
+}
+
+// ADR-20261223213000: the identity a live session may mint tokens for, while
+// the platform allows it and the owner is in good standing. The placement
+// predicate is ResolveSandboxCLI's; only ephemeral sessions have an identity.
+func (q *Queries) ResolveSandboxIdentity(ctx context.Context, db DBTX, arg ResolveSandboxIdentityParams) (string, error) {
+	row := db.QueryRow(ctx, resolveSandboxIdentity,
+		arg.SessionID,
+		arg.AccountID,
+		arg.NodeID,
+		arg.InstanceID,
+	)
+	var identity_name string
+	err := row.Scan(&identity_name)
+	return identity_name, err
+}
+
 const resumeSandboxDesktopRun = `-- name: ResumeSandboxDesktopRun :execrows
 UPDATE sandbox_desktop_runs SET state = 'acting', updated_at = now()
  WHERE id = $1::text::uuid AND state = 'waiting_for_person' AND steps = $2::integer
@@ -18923,6 +18966,20 @@ func (q *Queries) SandboxExtractionsToEnd(ctx context.Context, db DBTX, arg Sand
 		return nil, err
 	}
 	return items, nil
+}
+
+const sandboxIdentityEnabled = `-- name: SandboxIdentityEnabled :one
+SELECT EXISTS (
+    SELECT 1 FROM runtime_config_entries
+    WHERE config_key='sandbox_identity_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
+) AS enabled
+`
+
+func (q *Queries) SandboxIdentityEnabled(ctx context.Context, db DBTX) (bool, error) {
+	row := db.QueryRow(ctx, sandboxIdentityEnabled)
+	var enabled bool
+	err := row.Scan(&enabled)
+	return enabled, err
 }
 
 const sandboxJobDefinitionHistory = `-- name: SandboxJobDefinitionHistory :many

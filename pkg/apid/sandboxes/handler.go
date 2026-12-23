@@ -452,6 +452,9 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 			admission.CLIAppIssuerKeyID = key.ID
 		}
 	}
+	if prob == nil {
+		prob = h.identity(r, acct, body, &admission)
+	}
 	if prob == nil && body.Template != "" {
 		t, templateProblem := h.readyTemplate(ctx, acct, body.Template)
 		prob = templateProblem
@@ -632,15 +635,15 @@ func linkedAppAccessDenied() *api.Problem {
 }
 
 // executionSandbox protects routes that grant entry to, or expose data
-// from, a sandbox whose guest processes can use the linked app.
+// from, a sandbox whose guest processes can use the linked app or identity.
 func (h *Handler) executionSandbox(w http.ResponseWriter, r *http.Request, acct state.Account, operation string) (agentstore.Sandbox, bool) {
 	sb, err := h.Store.Sandbox(r.Context(), acct.ID, r.PathValue("id"))
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, operation, err))
 		return agentstore.Sandbox{}, false
 	}
-	if sb.RequiresAppRead && !CanAccessLinkedApp(r, acct) {
-		api.WriteProblem(w, linkedAppAccessDenied())
+	if prob := sessionAccess(r, acct, sb); prob != nil {
+		api.WriteProblem(w, prob)
 		return agentstore.Sandbox{}, false
 	}
 	return sb, true
@@ -843,7 +846,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,
 		PausedAt: sb.PausedAt, Durability: sb.Durability, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, CheckpointID: sb.CheckpointID,
-		StoredBytes: sb.StoredBytes, CreatedByKeyID: sb.CreatedByKeyID}
+		StoredBytes: sb.StoredBytes, CreatedByKeyID: sb.CreatedByKeyID, Identity: sb.Identity}
 	out.Locale, out.Timezone, out.Geolocation = localeView(sb.Locale)
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
 	out.CaptureBodies = sb.CaptureBodies

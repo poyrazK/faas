@@ -5429,6 +5429,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/outbound/ai-routes/{route}/comparisons/{comparison}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAIContentReadSurface...)(s.aiGateway(s.outboundAI.GetComparison)))))
 	mux.HandleFunc("POST /v1/outbound/ai-routes/{route}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.outboundAI.CreateEvaluation)))))
 	mux.HandleFunc("GET /v1/outbound/ai-routes/{route}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.ListEvaluations)))))
+	// ADR-20261223220000: repeated evaluations of a route target.
+	mux.HandleFunc("GET /v1/outbound/ai-routes/{route}/evaluation-schedules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.ListEvaluationSchedules)))))
+	mux.HandleFunc("PUT /v1/outbound/ai-routes/{route}/evaluation-schedules/{target}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.outboundAI.PutEvaluationSchedule)))))
+	mux.HandleFunc("DELETE /v1/outbound/ai-routes/{route}/evaluation-schedules/{target}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.outboundAI.DeleteEvaluationSchedule)))))
 	mux.HandleFunc("GET /v1/outbound/ai-evaluations/{evaluation}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.GetEvaluation)))))
 	// ADR 20261114180740: managed prompts.
 	mux.HandleFunc("GET /v1/outbound/ai-prompts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.ListPrompts)))))
@@ -8084,6 +8088,11 @@ func (s *server) idempotentWithInEnvironment(environmentID string, next accountH
 		sandboxCreate := r.Method == http.MethodPost && (r.URL.Path == "/v1/sandboxes" || r.URL.Path == "/v1/sandboxes:batch_create")
 		if sandboxCreate && !sandboxes.CanAccessLinkedApp(r, acct) {
 			key = "sandbox without app reads\n" + key
+		}
+		// A stored creation response carries the session's token, which a
+		// key that may not use identities must not get by replaying it.
+		if sandboxCreate && !sandboxes.CanUseIdentity(r, acct) {
+			key = "sandbox without identities\n" + key
 		}
 		if strings.HasPrefix(r.URL.Path, "/v1/executions") || strings.HasPrefix(r.URL.Path, "/v1/execution-workflows") || strings.HasPrefix(r.URL.Path, "/v1/execution-pipelines") || strings.HasPrefix(r.URL.Path, "/v2/execution-pipelines") || strings.HasPrefix(r.URL.Path, "/v1/run-tasks") || strings.HasPrefix(r.URL.Path, "/v1/execution-artifact-grants/") {
 			access, problem := executionAccessForRequest(r)
