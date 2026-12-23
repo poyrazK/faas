@@ -211,8 +211,9 @@ apply to it.
 A Free session is a plain one: an ephemeral session from a Gregale preset,
 with the package registries as its network. The browser, the desktop, `web`
 network mode, Docker, brokered credentials, templates, your own images,
-saved workspaces, checkpoints, volumes and persistent sessions start on
-Hobby. Starting a session needs a verified email address.
+saved workspaces, checkpoints, volumes, persistent sessions and
+[sandbox jobs](#run-a-sandbox-job) start on Hobby.
+Starting a session needs a verified email address.
 
 A Free session's running time counts against the plan's included
 GB-hours, together with your apps. When the month's included GB-hours are
