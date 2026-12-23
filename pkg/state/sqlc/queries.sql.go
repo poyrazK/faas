@@ -111254,6 +111254,7 @@ WITH filtered AS (
             WHEN 'referrer_host' THEN referrer_host
             WHEN 'ua_family' THEN ua_family
             WHEN 'status' THEN status::text
+            WHEN 'status_class' THEN (status / 100)::text || 'xx'
             WHEN 'consumer_id' THEN COALESCE(consumer_id::text, '__anonymous__')
             ELSE route
         END::text AS dimension,
@@ -112129,6 +112130,7 @@ WITH buckets AS (
                WHEN 'referrer_host' THEN referrer_host
                WHEN 'ua_family' THEN ua_family
                WHEN 'status' THEN status::text
+               WHEN 'status_class' THEN (status / 100)::text || 'xx'
                WHEN 'consumer_id' THEN COALESCE(consumer_id::text, '__anonymous__')
                ELSE route
            END::text AS dimension,

@@ -824,7 +824,7 @@ WITH filtered AS NOT MATERIALIZED (
     FROM request_analytics_minutes AS rm
     WHERE rm.app_id = $1
       AND rm.account_id = $2
-      AND rm.dimension_kind = CASE WHEN $3::text = 'status' THEN 'route' ELSE $3::text END
+      AND rm.dimension_kind = CASE WHEN $3::text IN ('status', 'status_class') THEN 'route' ELSE $3::text END
       AND ($4::int = 0 OR rm.status BETWEEN $5::int AND $4::int)
       AND ((rm.bucket_start >= $6::timestamptz AND rm.bucket_start < $7::timestamptz)
         OR (rm.bucket_start >= $8::timestamptz AND rm.bucket_start < $9::timestamptz))
@@ -834,14 +834,15 @@ WITH filtered AS NOT MATERIALIZED (
     FROM request_analytics_hours AS rh
     WHERE rh.app_id = $1
       AND rh.account_id = $2
-      AND rh.dimension_kind = CASE WHEN $3::text = 'status' THEN 'route' ELSE $3::text END
+      AND rh.dimension_kind = CASE WHEN $3::text IN ('status', 'status_class') THEN 'route' ELSE $3::text END
       AND ($4::int = 0 OR rh.status BETWEEN $5::int AND $4::int)
       AND rh.bucket_start >= $7::timestamptz
       AND rh.bucket_start <  $8::timestamptz
 ), grouped AS NOT MATERIALIZED (
     SELECT CASE WHEN $10::bool THEN date_bin(make_interval(mins => COALESCE(NULLIF($11::int, 0), 60)), bucket_start, 'epoch'::timestamptz)
                 ELSE 'epoch'::timestamptz END AS bucket,
-           CASE WHEN $3::text = 'status' THEN status::text ELSE dimension END AS dimension,
+           CASE $3::text WHEN 'status' THEN status::text
+                WHEN 'status_class' THEN (status / 100)::text || 'xx' ELSE dimension END AS dimension,
            CASE WHEN $3::text = 'route' THEN request_analytics_method(method) ELSE '' END AS method,
            requests, error_requests, cold_boots, request_time_ms, latency_max_ms, latency_hist, latency_hist_int4
     FROM filtered
@@ -920,9 +921,10 @@ type RequestAnalyticsRollupGroupsRow struct {
 // hour range to read minutes only. Groups are (dimension, method) over the
 // window, top sqlc.arg(group_limit) by requests, the rest folded into one
 // __other__ group; with hourly they are also split by UTC bucket (callers
-// zero-fill). group_by 'status' groups the route rows by HTTP status. The
-// route/method filter applies to route rows only, so callers pass group_by
-// 'route' or 'status' with it. So does the status filter (status_min to
+// zero-fill). group_by 'status' groups the route rows by HTTP status and
+// 'status_class' by its class (2xx, 5xx). The route/method filter applies to
+// route rows only, so callers pass group_by 'route', 'status' or
+// 'status_class' with it. So does the status filter (status_min to
 // status_max, both 0 for none): only route rows carry a status, the other
 // kinds are written with status 0. A bucket counts when it starts inside the
 // window. latency_hist is the groups' merged histogram, summed bucket by

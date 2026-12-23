@@ -4717,8 +4717,20 @@ uses the native 24-hour default. Optional `until` is an exclusive RFC3339 end at
 or before now. Time inputs are bounded to 64 bytes. Timestamp offsets are
 normalized to UTC; duration-only performance tools still require lookbacks.
 
+`status` counts only requests answered with one HTTP status code (`404`) or class
+(`5xx`); `status_filter` echoes it. `compare_previous: true` adds the window of the
+same length just before this one: its totals in `previous`, and each route's
+counts in `routes[].previous`. `previous_status: unavailable` means the plan's
+retention or the stored counts do not reach that window. A route without
+`previous` is unknown there, not new.
+
+```json
+{"app":"alpha","since":"24h","status":"5xx","compare_previous":true}
+```
+
 Report native effective `from`, `until`, `since`, query-time `as_of` and
-`window_clamped`. The native retention cap limits the duration ending at the
+`window_clamped`. An end more than about two days old is widened to its whole UTC
+hour, so `from` can be up to an hour earlier than requested. The native retention cap limits the duration ending at the
 selected `until`; a historical selection does not guarantee retained data.
 `source_completeness` and `freshness` remain `unknown`. Retained requests can be
 collapsed: counts and latency percentiles use represented request weights,
@@ -4783,6 +4795,9 @@ app-wide series, or supply an exact pair from an unchanged
 ```json
 {"app":"alpha","since":"24h","until":"2026-10-16T13:15:03Z","route":"GET /orders","method":"GET","limit":48}
 ```
+
+Add `status` (`404`, `5xx`) to count only matching requests, for example to see
+when server errors started.
 
 Route labels are exact native data. Preserve a native method prefix such as
 `GET /orders` and supply the separate method; do not strip or reconstruct it.
