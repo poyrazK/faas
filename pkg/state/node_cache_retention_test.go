@@ -142,3 +142,53 @@ func TestPgStoreNodeCacheRetentionWarmSandboxSnapshots(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261122132055 §2 — a paused sandbox's capture stays on its node, so
+// a resume needs no download: only cache pressure may drop it, never the
+// sweep's age limit. A consumed one goes first.
+func TestPgStoreNodeCacheRetentionSandboxSessionCaptures(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	store := state.NewPgStore(pool)
+	acct, err := store.CreateAccount(ctx, "paused@retention.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var session string
+	if err := pool.QueryRow(ctx, `INSERT INTO sandbox_sessions (account_id, preset, ram_mb, idle_timeout_sec, expires_at)
+		VALUES ($1, 'codex', 1024, 60, now()+interval '1 hour') RETURNING id::text`, acct.ID).Scan(&session); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]state.CaptureUse{}
+	for _, c := range []struct {
+		purpose, state string
+		use            state.CaptureUse
+	}{{"pause", "live", state.CaptureOther}, {"fork", "live", state.CaptureOther}, {"pause", "consumed", state.CaptureStale}} {
+		var key string
+		if err := pool.QueryRow(ctx, `INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key,
+			vmstate_storage_key, fc_version, mem_bytes, purpose, state, consumed_at)
+			SELECT id, $1::uuid, $2::uuid, 'node-1', prefix || 'mem', prefix || 'vmstate', '1.17.0', 1, $3::text, $4::text,
+			  CASE WHEN $4::text = 'consumed' THEN now() END
+			  FROM (SELECT id, 'snap/sandbox-session-' || $2::text || '/captures/' || id || '/v2/' AS prefix
+			          FROM (SELECT gen_random_uuid() AS id) ids) keys
+			RETURNING storage_key`, session, acct.ID, c.purpose, c.state).Scan(&key); err != nil {
+			t.Fatal(err)
+		}
+		want[state.SnapshotCapturePrefix(key)] = c.use
+	}
+	got, err := store.NodeCacheRetention(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want) != 3 {
+		t.Fatalf("captures share a prefix: %v", want)
+	}
+	for prefix, use := range want {
+		if got.Captures[prefix] != use {
+			t.Errorf("captures[%s] = %v, want %v", prefix, got.Captures[prefix], use)
+		}
+	}
+}
