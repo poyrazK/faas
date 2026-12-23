@@ -92,7 +92,7 @@ func TestPullAgents(t *testing.T) {
 // A setting the file cannot express is refused by name and nothing is written.
 func TestPullRefusesWhatTheFileCannotSay(t *testing.T) {
 	for want, change := range map[string]func(*api.Agent){
-		"harness.image": func(a *api.Agent) { a.Version.Harness = api.AgentHarness{Image: "x@sha256:1"} },
+		"harness.build": func(a *api.Agent) { a.Version.Harness = api.AgentHarness{Image: "x@sha256:1"} },
 		"taint_mode":    func(a *api.Agent) { a.Version.CapabilityPolicy.TaintMode = "deny" },
 		"data":          func(a *api.Agent) { a.Version.CapabilityPolicy.Data = &api.AgentCapabilityData{} },
 		"int-9":         func(a *api.Agent) { a.Version.Integrations["openai"] = "int-9" },
