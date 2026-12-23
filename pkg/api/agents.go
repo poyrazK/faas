@@ -62,6 +62,9 @@ const (
 	// CodeAgentCheckoutUnavailable: a run asks for a checkout, but the
 	// account has no such GitHub installation.
 	CodeAgentCheckoutUnavailable = "agent_checkout_unavailable"
+	// CodeAgentRunContextUnavailable: a run names an agent context the
+	// account does not have (ADR-20261027090019 §3).
+	CodeAgentRunContextUnavailable = "agent_run_context_unavailable"
 	// CodeAgentGitHubUnavailable: a run names a GitHub delivery target, but
 	// the account has no such GitHub installation.
 	CodeAgentGitHubUnavailable = "agent_github_unavailable"
@@ -472,13 +475,18 @@ type AgentList struct {
 // Version 0 runs the latest version. Tenant is a platform tenant ID. GitHub
 // is where the version's github_comment deliveries go.
 type CreateAgentRunRequest struct {
-	Tenant    string             `json:"tenant,omitempty"`
-	Version   int                `json:"version,omitempty"`
-	Prompt    *string            `json:"prompt,omitempty"`
-	Inputs    json.RawMessage    `json:"inputs,omitempty"`
-	DedupeKey string             `json:"dedupe_key,omitempty"`
-	Checkout  *AgentCheckout     `json:"checkout,omitempty"`
-	GitHub    *AgentGitHubTarget `json:"github,omitempty"`
+	Tenant    string          `json:"tenant,omitempty"`
+	Version   int             `json:"version,omitempty"`
+	Prompt    *string         `json:"prompt,omitempty"`
+	Inputs    json.RawMessage `json:"inputs,omitempty"`
+	DedupeKey string          `json:"dedupe_key,omitempty"`
+	Checkout  *AgentCheckout  `json:"checkout,omitempty"`
+	// Context names an agent context, "name" or "name@version", whose
+	// source and dependencies the run finds in its working directory
+	// (ADR-20261027090019 §3). Without a version the run gets the newest
+	// ready one. A run takes a context or a checkout, not both.
+	Context string             `json:"context,omitempty"`
+	GitHub  *AgentGitHubTarget `json:"github,omitempty"`
 	// InputUntrusted marks the prompt and inputs as text an outsider may
 	// have written: the run starts tainted (ADR-20261027090016 amendment 5).
 	InputUntrusted bool `json:"input_untrusted,omitempty"`
@@ -538,6 +546,7 @@ type AgentRun struct {
 	Trigger           string             `json:"trigger"`
 	DedupeKey         string             `json:"dedupe_key,omitempty"`
 	Checkout          *AgentCheckout     `json:"checkout,omitempty"`
+	Context           string             `json:"context,omitempty"`
 	GitHub            *AgentGitHubTarget `json:"github,omitempty"`
 	State             string             `json:"state"`
 	RAMMB             int                `json:"ram_mb,omitempty"`
@@ -549,6 +558,65 @@ type AgentRun struct {
 	StartedAt         *time.Time         `json:"started_at,omitempty"`
 	RunningAt         *time.Time         `json:"running_at,omitempty"`
 	FinishedAt        *time.Time         `json:"finished_at,omitempty"`
+	// Usage is what the run has used so far; only reading one run sets it.
+	Usage *AgentRunUsage `json:"usage,omitempty"`
+}
+
+// AgentRunUsage is what a run has used so far (ADR-20261222121500).
+type AgentRunUsage struct {
+	ModelSpendMillicents int64 `json:"model_spend_millicents"`
+	// ModelBudgetMillicents is the run's model spend cap, once it is running.
+	ModelBudgetMillicents int64 `json:"model_budget_millicents,omitempty"`
+	ModelCalls            int64 `json:"model_calls"`
+	ToolCalls             int   `json:"tool_calls"`
+	RefusedToolCalls      int   `json:"refused_tool_calls"`
+	BootMS                *int  `json:"boot_ms,omitempty"`
+	// PeakMemoryMB is set once the run's VM has stopped.
+	PeakMemoryMB *int64 `json:"peak_memory_mb,omitempty"`
+}
+
+// Types of a run's timeline events (ADR-20261222121500). The database's
+// CHECK on agent_run_events.type lists the same ones.
+const (
+	AgentRunEventState             = "state"
+	AgentRunEventBoot              = "boot"
+	AgentRunEventCancelRequested   = "cancel_requested"
+	AgentRunEventOutput            = "output"
+	AgentRunEventToolStarted       = "tool_started"
+	AgentRunEventToolFinished      = "tool_finished"
+	AgentRunEventToolRefused       = "tool_refused"
+	AgentRunEventApprovalRequested = "approval_requested"
+	AgentRunEventApprovalClosed    = "approval_closed"
+	AgentRunEventTainted           = "tainted"
+	AgentRunEventModelCall         = "model_call"
+)
+
+// AgentRunEvent is one entry of a run's timeline. Data is metadata: it never
+// holds a prompt, a tool's arguments or result, or output text.
+type AgentRunEvent struct {
+	Seq  int64           `json:"seq"`
+	Type string          `json:"type"`
+	At   time.Time       `json:"at"`
+	Data json.RawMessage `json:"data"`
+}
+
+// AgentRunEventList is a page of a run's timeline, oldest first. NextAfter
+// is the cursor of the next page. Finished: the run has ended and this page
+// reaches the end of its timeline. Dropped counts events left out because
+// the timeline was full.
+type AgentRunEventList struct {
+	Items     []AgentRunEvent `json:"items"`
+	NextAfter int64           `json:"next_after"`
+	Dropped   int64           `json:"dropped"`
+	Finished  bool            `json:"finished"`
+}
+
+// ErrAgentRunEventStreams refuses following one more run live.
+func ErrAgentRunEventStreams(plan Plan, max int) *Problem {
+	return NewProblem(http.StatusTooManyRequests, CodeAgentLimit, "Too many followed runs",
+		fmt.Sprintf("The %s plan follows %d agent runs live at once (AgentRunEventStreamsPerAccount). Close one, or read the events as pages.", plan, max)).
+		WithLimit(int64(max), int64(max+1)).
+		WithDocs(docsBase + "/plans")
 }
 
 // AgentRunList is a page of runs, newest first; NextBefore continues it.
@@ -561,7 +629,7 @@ type AgentRunList struct {
 // limit names the pkg/api/limits.go entry.
 func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 	status := http.StatusForbidden
-	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" {
+	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" {
 		status = http.StatusTooManyRequests
 	}
 	return NewProblem(status, CodeAgentLimit, "Agent limit reached",

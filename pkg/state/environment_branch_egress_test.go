@@ -99,6 +99,16 @@ func containedEnvironmentBranchRefusesObjectStorage(t *testing.T, s contractTest
 	if err := create("pr-3", state.EnvironmentBranchEgressLive, false); err != nil {
 		t.Fatalf("live branch with object storage: %v", err)
 	}
+	// A plan whose branches carry no data refuses the parent.
+	_, _, _, err := s.CreateProjectEnvironmentBranch(ctx, state.ProjectEnvironmentBranchCreate{
+		AccountID: acct.ID, ProjectID: project.ID, ParentSlug: "production", Slug: "pr-5",
+		ExpiresAt: time.Now().Add(time.Hour), EgressMode: state.EnvironmentBranchEgressLive,
+		MaxDepth: api.EnvironmentBranchMaxDepth, MaxBranches: limits.EnvironmentBranches, RefuseManagedData: true,
+	}, limits)
+	var managed *state.ProjectEnvironmentCloneManagedBindingsError
+	if !errors.As(err, &managed) || managed.ManagedSecretCount != 1 {
+		t.Fatalf("branch without data of a parent with object storage: %v", err)
+	}
 	if err := create("pr-4", state.EnvironmentBranchEgressContained, true); err != nil {
 		t.Fatalf("contained branch through the object relay: %v", err)
 	}

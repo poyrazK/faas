@@ -33,6 +33,14 @@ func (h tenantPlansHost) TenantByPath(w http.ResponseWriter, r *http.Request, ac
 	return h.s.platformTenantByPath(w, r, acct, tenants)
 }
 
+func (h tenantPlansHost) LoadApp(w http.ResponseWriter, r *http.Request, acct state.Account, slug string) (state.App, bool) {
+	return h.s.loadApp(w, r, acct, slug)
+}
+
+func (h tenantPlansHost) Actor(r *http.Request, accountID string, fields map[string]any) string {
+	return requestAuditActor(r, accountID, fields)
+}
+
 func (h tenantPlansHost) CreateTenantRateCard(ctx context.Context, acct state.Account, tenantID string,
 	req api.CreatePlatformTenantRateCardRequest) (state.PlatformTenantRateCard, *api.Problem) {
 	store, ok := h.s.store.(state.PlatformTenantRateCardStore)

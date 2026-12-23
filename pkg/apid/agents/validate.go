@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -243,6 +244,10 @@ func withPresetDefaults(h agentstore.Harness) agentstore.Harness {
 	return h
 }
 
+// runContextRef is an agent context name with an optional version
+// (ADR-20261027090019 §3).
+var runContextRef = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(?:@([1-9][0-9]{0,8}))?$`)
+
 // runRequest validates a run admission's caller-supplied fields.
 func runRequest(in api.CreateAgentRunRequest) (agentstore.Admission, *api.Problem) {
 	a := agentstore.Admission{Version: in.Version, DedupeKey: in.DedupeKey, Prompt: in.Prompt, Trigger: "api",
@@ -271,6 +276,19 @@ func runRequest(in api.CreateAgentRunRequest) (agentstore.Admission, *api.Proble
 			return a, prob
 		}
 		a.Checkout = &checkout
+	}
+	if in.Context != "" {
+		if in.Checkout != nil {
+			return a, api.ErrValidation("a run takes a context or a checkout, not both")
+		}
+		m := runContextRef.FindStringSubmatch(in.Context)
+		if m == nil {
+			return a, api.ErrValidation("context must be an agent context name, or name@version")
+		}
+		a.Context = &agentstore.RunContext{Name: m[1]}
+		if m[3] != "" {
+			a.Context.Version, _ = strconv.Atoi(m[3])
+		}
 	}
 	if in.GitHub != nil {
 		target, prob := validGitHubTarget(*in.GitHub)

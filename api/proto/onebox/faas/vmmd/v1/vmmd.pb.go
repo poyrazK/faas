@@ -11376,7 +11376,17 @@ type RunAgentStart struct {
 	// timeout_sec, which is then the guest's ceiling: vmmd stops the run at
 	// deadline_sec plus the credit RunAgentExtend grants (ADR-20261027090016
 	// amendment 3). 0 (an older schedd): the request's timeout_sec.
-	DeadlineSec   int32 `protobuf:"varint,14,opt,name=deadline_sec,json=deadlineSec,proto3" json:"deadline_sec,omitempty"`
+	DeadlineSec int32 `protobuf:"varint,14,opt,name=deadline_sec,json=deadlineSec,proto3" json:"deadline_sec,omitempty"`
+	// context_src_key and context_deps_key are the storage keys of the run's
+	// agent context images (ADR-20261027090019 §3): read-only drives after
+	// the input drive. Empty (or an older schedd): none. They are refused
+	// together with a snapshot: a context run cold boots.
+	ContextSrcKey  string `protobuf:"bytes,15,opt,name=context_src_key,json=contextSrcKey,proto3" json:"context_src_key,omitempty"`
+	ContextDepsKey string `protobuf:"bytes,16,opt,name=context_deps_key,json=contextDepsKey,proto3" json:"context_deps_key,omitempty"`
+	// context_pkg_key is the storage key of the context's package image
+	// (ADR-20261218233807 §2): a read-only drive after the others. Empty (or
+	// an older schedd): none. It needs context_src_key.
+	ContextPkgKey string `protobuf:"bytes,17,opt,name=context_pkg_key,json=contextPkgKey,proto3" json:"context_pkg_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11507,6 +11517,27 @@ func (x *RunAgentStart) GetDeadlineSec() int32 {
 		return x.DeadlineSec
 	}
 	return 0
+}
+
+func (x *RunAgentStart) GetContextSrcKey() string {
+	if x != nil {
+		return x.ContextSrcKey
+	}
+	return ""
+}
+
+func (x *RunAgentStart) GetContextDepsKey() string {
+	if x != nil {
+		return x.ContextDepsKey
+	}
+	return ""
+}
+
+func (x *RunAgentStart) GetContextPkgKey() string {
+	if x != nil {
+		return x.ContextPkgKey
+	}
+	return ""
 }
 
 // AgentRunSnapshot locates a preset snapshot CaptureAgentSnapshot made.
@@ -29416,7 +29447,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x06extend\x18\x03 \x01(\v2#.onebox.faas.vmmd.v1.RunAgentExtendH\x00R\x06extendB\a\n" +
 	"\x05frame\"-\n" +
 	"\x0eRunAgentExtend\x12\x1b\n" +
-	"\tcredit_ms\x18\x01 \x01(\x03R\bcreditMs\"\x87\x04\n" +
+	"\tcredit_ms\x18\x01 \x01(\x03R\bcreditMs\"\x81\x05\n" +
 	"\rRunAgentStart\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -29435,7 +29466,10 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\tinput_key\x18\v \x01(\tR\binputKey\x12A\n" +
 	"\bsnapshot\x18\f \x01(\v2%.onebox.faas.vmmd.v1.AgentRunSnapshotR\bsnapshot\x128\n" +
 	"\x19model_wait_pause_after_ms\x18\r \x01(\x05R\x15modelWaitPauseAfterMs\x12!\n" +
-	"\fdeadline_sec\x18\x0e \x01(\x05R\vdeadlineSec\"\x9f\x01\n" +
+	"\fdeadline_sec\x18\x0e \x01(\x05R\vdeadlineSec\x12&\n" +
+	"\x0fcontext_src_key\x18\x0f \x01(\tR\rcontextSrcKey\x12(\n" +
+	"\x10context_deps_key\x18\x10 \x01(\tR\x0econtextDepsKey\x12&\n" +
+	"\x0fcontext_pkg_key\x18\x11 \x01(\tR\rcontextPkgKey\"\x9f\x01\n" +
 	"\x10AgentRunSnapshot\x12\x1f\n" +
 	"\vstorage_key\x18\x01 \x01(\tR\n" +
 	"storageKey\x12.\n" +

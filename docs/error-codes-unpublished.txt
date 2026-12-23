@@ -232,3 +232,6 @@ postgres_database_not_ready
 postgres_database_task_unsupported
 plan_limit_secret_syncs
 secret_sync_*
+
+# AI task studies and canaries (dark, ADR-20261217234800).
+outbound_ai_tasks_unavailable

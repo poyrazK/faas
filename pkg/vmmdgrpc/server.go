@@ -44,6 +44,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	pkgtrace "github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/vmmdmount"
+	"github.com/onebox-faas/faas/pkg/whycopy"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"github.com/onebox-faas/faas/pkg/workloadidentity"
 	"go.opentelemetry.io/otel/attribute"
@@ -1228,7 +1229,8 @@ func (s *Server) PauseAndSnapshot(ctx context.Context, req *vmmdpb.PauseAndSnaps
 	info, err := s.vmm.Park(ctx, req.GetInstance(), spec)
 	s.ops.Observe(op, time.Since(start), err)
 	if err != nil {
-		return nil, grpcerr.ToStatus(toProblem(err))
+		s.log.Error("vmmd: snapshot failed", "instance", req.GetInstance(), "err", err.Error())
+		return nil, grpcerr.ToStatus(storageSafeProblem(err))
 	}
 	s.forgetForwarding(ctx, req.GetInstance())
 	return &vmmdpb.SnapshotResponse{
@@ -1327,7 +1329,8 @@ func (s *Server) WarmSnapshot(ctx context.Context, req *vmmdpb.WarmSnapshotReque
 	info, err := s.vmm.WarmSnapshot(ctx, req.GetInstance(), spec)
 	s.ops.Observe(op, time.Since(start), err)
 	if err != nil {
-		return nil, grpcerr.ToStatus(toProblem(err))
+		s.log.Error("vmmd: warm snapshot failed", "instance", req.GetInstance(), "err", err.Error())
+		return nil, grpcerr.ToStatus(storageSafeProblem(err))
 	}
 	return &vmmdpb.SnapshotResponse{
 		MemBytes:     info.MemBytes,
@@ -2675,9 +2678,20 @@ func ParseSeccompLines(r io.Reader) (string, int32, error) {
 // unchanged.
 func wakeStatus(err error) error {
 	if errors.Is(err, fcvm.ErrWakeNotStarted) {
-		return grpcerr.ToStatusWithMetadata(toProblem(err), map[string]string{grpcerr.MetadataWakeStage: grpcerr.WakeStagePreStart})
+		return grpcerr.ToStatusWithMetadata(storageSafeProblem(err), map[string]string{grpcerr.MetadataWakeStage: grpcerr.WakeStagePreStart})
 	}
-	return grpcerr.ToStatus(toProblem(err))
+	return grpcerr.ToStatus(storageSafeProblem(err))
+}
+
+// storageSafeProblem is toProblem without an object store's own error text,
+// which schedd stores on the deployment the customer reads. The code stays
+// the catch-all one, so schedd retries and places as before; callers log err.
+func storageSafeProblem(err error) *api.Problem {
+	p := toProblem(err)
+	if p != nil && p.Code == "internal" && storage.IsBackendError(err) {
+		return api.NewProblem(p.Status, p.Code, p.Title, whycopy.ArtifactStorageFailedDetail)
+	}
+	return p
 }
 
 // toProblem lifts a plain error to *api.Problem if it isn't one already.

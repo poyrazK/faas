@@ -1526,6 +1526,11 @@ type MemStore struct {
 	// platformTenantPlanChanges logs tenants' own plan changes
 	// (ADR-20261219084814).
 	platformTenantPlanChanges []PlatformTenantPlanChange
+	// platformTenantFeatures, their routes (by ID) and customers' grants
+	// back plan features (ADR-20261221215854).
+	platformTenantFeatures      map[platformTenantFeatureKey]PlatformTenantFeature
+	platformTenantFeatureRoutes map[string]PlatformTenantFeatureRoute
+	platformTenantFeatureGrants map[platformTenantFeatureKey]PlatformTenantFeatureGrant
 	// platformTenantHealth (by tenant) and platformTenantHealthDays keep
 	// tenants' health scores (ADR-20261220191127).
 	platformTenantHealth     map[string]PlatformTenantHealth
@@ -4705,6 +4710,9 @@ func (m *MemStore) UpdateProjectEnvironmentProtectionSettings(ctx context.Contex
 			warn, ok := update.backupWarningSettings(env)
 			if !ok {
 				return ProjectEnvironment{}, ErrProjectEnvironmentBackupWarning
+			}
+			if _, branch := m.projectEnvironmentBranches[id]; branch && update.Protected != nil && *update.Protected {
+				return ProjectEnvironment{}, ErrProjectEnvironmentBranchProtected
 			}
 			if update.Protected != nil && *update.Protected || update.BackupMaxAgeSeconds != nil && *update.BackupMaxAgeSeconds > 0 {
 				for _, op := range m.projectEnvironmentCloneOperations {
@@ -8831,6 +8839,7 @@ func (m *MemStore) DeleteAppPermanently(ctx context.Context, id string) error {
 		m.holdSlugLocked(purged.Slug, purged.AccountID)
 	}
 	delete(m.apps, id)
+	m.purgeFeatureRoutesLocked(func(r PlatformTenantFeatureRoute) bool { return r.AppID == id })
 	delete(m.applicationStandardEnrollments, id)
 	m.eraseStandardAppExceptionsLocked(id)
 	m.deleteStandardMaterializationControlsLocked(id)
@@ -13407,6 +13416,7 @@ func (m *MemStore) setDeploymentFailedLocked(id, code, message string) (Deployme
 		return Deployment{}, err
 	}
 	d.ErrorCode = code
+	m.explainDeploymentFailureLocked(&d, code, message, "", "", "")
 	m.failDeploymentLocked(d, message)
 	d = m.deployments[id]
 	m.markDeploymentSnapshotsStaleLocked(id)
@@ -13465,9 +13475,7 @@ func (m *MemStore) SetDeploymentFailedEx(
 		return Deployment{}, err
 	}
 	d.ErrorCode = code
-	d.ErrorHint = hint
-	d.ErrorWhy = why
-	d.ErrorFix = fix
+	m.explainDeploymentFailureLocked(&d, code, message, hint, why, fix)
 	d.ErrorRelevantLogs = logs
 	m.failDeploymentLocked(d, message)
 	d = m.deployments[id]
@@ -13643,9 +13651,11 @@ func (m *MemStore) FailSourceDeployment(_ context.Context, id, message string) e
 	if err := m.checkBindingReleaseFailureLocked(d); err != nil {
 		return err
 	}
-	if err := m.enqueueDeploymentOutcomeActivityLocked(id, "failed", ""); err != nil {
+	if err := m.enqueueDeploymentOutcomeActivityLocked(id, "failed", api.CodeDeployFailed); err != nil {
 		return err
 	}
+	d.ErrorCode = api.CodeDeployFailed
+	m.explainDeploymentFailureLocked(&d, d.ErrorCode, message, "", "", "")
 	m.failDeploymentLocked(d, message)
 	m.markDeploymentSnapshotsStaleLocked(id)
 	return nil
@@ -13814,6 +13824,7 @@ func (m *MemStore) SweepStuckRunningBuildsWithIDs(_ context.Context, threshold t
 				d.Status = DeployFailed
 				d.Error = "build timed out"
 				d.ErrorCode = api.CodeBuildTimeout
+				m.explainDeploymentFailureLocked(&d, d.ErrorCode, d.Error, "", "", "")
 				m.putDeploymentLocked(b.DeploymentID, d)
 				m.enqueueDeploymentLifecycleWebhooksLocked(d)
 			}
@@ -25772,6 +25783,7 @@ func (m *MemStore) DeleteAccount(ctx context.Context, id string) error {
 			delete(m.platformTenantConsumerPolicies, tid)
 		}
 	}
+	m.purgeAccountFeaturesLocked(id)
 	for surfaceID, tenantID := range m.platformTenantBySurface {
 		if _, exists := m.platformTenants[tenantID]; !exists {
 			delete(m.platformTenantBySurface, surfaceID)

@@ -53,7 +53,7 @@ type flow struct {
 func newFlow(t *testing.T) *flow {
 	t.Helper()
 	pool := pgtest.Open(t)
-	raw, err := migrations.FS.ReadFile("20261222190000100_tenant_connections.sql")
+	raw, err := migrations.FS.ReadFile("20261223080832100_tenant_connections.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
