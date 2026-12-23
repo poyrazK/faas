@@ -39,6 +39,7 @@ type fake struct {
 	audits  []string
 	sealed  string
 	keyed   string
+	status  state.AccountStatus // the seller's account
 }
 
 func (s fakeStore) PutOffer(_ context.Context, _, name string, spec agentstore.OfferSpec, _ int) (agentstore.Offer, agentstore.Version, error) {
@@ -73,6 +74,11 @@ func (f *fake) TenantsAllowed(http.ResponseWriter, state.Account) bool { return 
 func (f *fake) Audit(_ context.Context, event, _ string, fields map[string]any) {
 	f.audits = append(f.audits, fmt.Sprint(event, fields))
 }
+func (f *fake) AccountByID(context.Context, string) (state.Account, error) {
+	return state.Account{ID: "acct", Plan: api.PlanPro, Status: f.status}, f.err
+}
+func (f *fake) PublicOrigin() string                               { return "https://api.example" }
+func (f *fake) ClientIP(*http.Request) string                      { return "192.0.2.1" }
 func (f *fake) UpgradeLink(context.Context, string, string) string { return "https://up.example" }
 func (f *fake) ServeRunFile(w http.ResponseWriter, _ *http.Request, runID, name string, _ []agentstore.OutputFile) {
 	_, _ = fmt.Fprint(w, runID, "/", name)

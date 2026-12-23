@@ -214,7 +214,7 @@ func TestCustomerAgentPageJourney(t *testing.T) {
 	}
 	gone("suspended", stranger)
 	seller(http.MethodPost, "/v1/account/platform-tenants/"+globex+"/agents-link", api.AgentPageLinkRequest{}, http.StatusConflict)
-	seller(http.MethodPost, "/v1/account/platform-tenants/"+acme+"/agents-link", api.AgentPageLinkRequest{Scopes: []string{"admin"}}, http.StatusUnprocessableEntity)
+	seller(http.MethodPost, "/v1/account/platform-tenants/"+acme+"/agents-link", api.AgentPageLinkRequest{Scopes: []string{"admin"}}, http.StatusBadRequest)
 }
 
 // An agent writes what the page shows, so the page must never parse it as
