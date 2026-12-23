@@ -207,7 +207,7 @@ The customer changes its plan in one of two ways:
 
 - **Its own API.** A tenant token with `platform_tenant:plan:read` calls
   `GET /v1/platform-tenant-self/plan` for its plan, any pending change and the
-  offered plans. With `platform_tenant:plan:manage` it calls
+  offered plans with their [features](api-monetization.md#plan-features). With `platform_tenant:plan:manage` it calls
   `POST /v1/platform-tenant-self/plan-changes` with `{"plan_id":"…"}`.
 - **A hosted page.** `gregale api tenant plan link --id TENANT_ID` mints a
   24-hour link to a Gregale page listing the offered plans. Send it in an
@@ -594,7 +594,7 @@ There is no tenant delete. A tenant you no longer serve ends in the offboarded (
 
 On requests authenticated with a linked consumer key, or anonymous requests routed through a verified tenant-surface hostname, Gregale sends `X-Faas-Platform-Tenant-Id` to the guest and records `platform_tenant.id` on its request/forward traces. This is the stable account-level customer ID across apps and key rotations. It is distinct from `X-Faas-Tenant-Id`, which remains the app owner's account ID. Anonymous traffic on other domains receives no claim; incoming copies of the header are stripped. A consumer key presented on a hostname bound to a different platform tenant, including an unlinked key, is rejected with the same non-enumerating invalid-key response. Suspension is checked on cached hostname routes as well as cache misses; a custom-domain request may fail closed if the tenant guard's database read is unavailable.
 
-When API monetization is on, the same requests carry `X-Faas-Platform-Tenant-Features`, the customer's [plan features](api-monetization.md#plan-features).
+When API monetization is on, the same requests carry `X-Faas-Platform-Tenant-Features`, the customer's [plan features](api-monetization.md#plan-features). The SDKs' `tenantHasFeature` reads it.
 
 ## Require customer identity on an app
 
