@@ -687,7 +687,7 @@ func (q *Queries) AgentA2AConsumerActive(ctx context.Context, db DBTX, arg Agent
 const agentA2AContextMission = `-- name: AgentA2AContextMission :one
 SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id FROM agent_missions WHERE root_endpoint = $1 AND a2a_consumer_id = $2
  AND a2a_context_id = $3 AND state = 'open'
- FOR UPDATE
+ FOR NO KEY UPDATE
 `
 
 type AgentA2AContextMissionParams struct {
@@ -1069,6 +1069,18 @@ func (q *Queries) AgentArtifactCopy(ctx context.Context, db DBTX, id pgtype.UUID
 		&i.ExpiresAt,
 	)
 	return i, err
+}
+
+const agentArtifactCopyRemoving = `-- name: AgentArtifactCopyRemoving :one
+SELECT EXISTS (SELECT 1 FROM agent_artifacts WHERE id = $1 AND copy_of IS NOT NULL AND deleted_at IS NOT NULL)
+`
+
+// Whether the cleanup is removing this copy; a new one can be made after.
+func (q *Queries) AgentArtifactCopyRemoving(ctx context.Context, db DBTX, id pgtype.UUID) (bool, error) {
+	row := db.QueryRow(ctx, agentArtifactCopyRemoving, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const agentArtifactDownload = `-- name: AgentArtifactDownload :one
@@ -2189,7 +2201,7 @@ func (q *Queries) AgentMissionEvents(ctx context.Context, db DBTX, arg AgentMiss
 
 const agentMissionJobByRef = `-- name: AgentMissionJobByRef :one
 SELECT w.id, w.mission_id, w.kind, w.endpoint_id, w.thread_id, w.call_id, w.app_id, w.app, w.depth, w.lineage, w.units, w.queue, w.refs, w.issued_at, w.issuer_org, w.issuer_account, w.issuer_revision, w.state, w.created_at, w.cancel_attempt_at, w.cancelled_at FROM agent_mission_work w JOIN agent_missions m ON m.id = w.mission_id
- WHERE w.kind = 'job' AND w.state = 'started' AND w.refs @> ARRAY[$1::text]
+ WHERE w.kind = 'job' AND w.state <> 'released' AND w.refs @> ARRAY[$1::text]
  AND m.account_id = $2
  LIMIT 1
 `
@@ -2199,7 +2211,9 @@ type AgentMissionJobByRefParams struct {
 	AccountID pgtype.UUID
 }
 
-// A claimed job's mission, through the enqueue that created it.
+// A claimed job's mission, through the enqueue that created it. The enqueue
+// records the job in its own transaction, so a claim right after it finds
+// the job even while the call is still settling.
 func (q *Queries) AgentMissionJobByRef(ctx context.Context, db DBTX, arg AgentMissionJobByRefParams) (AgentMissionWork, error) {
 	row := db.QueryRow(ctx, agentMissionJobByRef, arg.Ref, arg.AccountID)
 	var i AgentMissionWork
@@ -2333,8 +2347,9 @@ SELECT (coalesce((SELECT sum(h.price_cents) FROM agent_handoffs h
    JOIN agent_mission_threads t ON t.handoff_id = h.id
    JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside AND h.a2a_consumer_id IS NULL
    WHERE t.mission_id = $1 AND h.price_cents > 0
-     AND ((h.finished_at IS NULL AND h.expires_at > $2::timestamptz)
-       OR (h.a2a_remote_id IS NOT NULL AND h.accepted_at IS NOT NULL))), 0)
+     AND h.finished_at IS NULL AND h.expires_at > $2::timestamptz
+     AND NOT (h.a2a_remote_id IS NOT NULL AND h.accepted_at IS NOT NULL)), 0)
+ + coalesce((SELECT sum(e.estimate_cents) FROM agent_mission_estimates e WHERE e.mission_id = $1), 0)
  + coalesce((SELECT sum(c.price_cents) FROM agent_task_charges c WHERE c.mission_id = $1), 0))::bigint AS cents
 `
 
@@ -2345,7 +2360,8 @@ type AgentMissionPriceCentsParams struct {
 
 // Prices of handoffs to other accounts that the mission's own threads sent:
 // reserved while open, charged once completed. An outside A2A agent's
-// estimate (slice 5c) stays counted once that agent took the task. An outside member's own
+// estimate (slice 5c) stays counted once that agent took the task, from
+// agent_mission_estimates: the handoff itself is deleted a day after it ends. An outside member's own
 // paid handoffs are its account's, not the mission's.
 func (q *Queries) AgentMissionPriceCents(ctx context.Context, db DBTX, arg AgentMissionPriceCentsParams) (int64, error) {
 	row := db.QueryRow(ctx, agentMissionPriceCents, arg.MissionID, arg.AsOf)
@@ -2360,8 +2376,10 @@ SELECT app, sum(cents)::bigint AS cents FROM (
    JOIN agent_mission_threads t ON t.handoff_id = h.id
    JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside AND h.a2a_consumer_id IS NULL
    WHERE t.mission_id = $1 AND h.price_cents > 0
-     AND ((h.finished_at IS NULL AND h.expires_at > $2::timestamptz)
-       OR (h.a2a_remote_id IS NOT NULL AND h.accepted_at IS NOT NULL))
+     AND h.finished_at IS NULL AND h.expires_at > $2::timestamptz
+     AND NOT (h.a2a_remote_id IS NOT NULL AND h.accepted_at IS NOT NULL)
+  UNION ALL
+  SELECT e.app, e.estimate_cents FROM agent_mission_estimates e WHERE e.mission_id = $1
   UNION ALL
   SELECT a.slug, c.price_cents FROM agent_task_charges c JOIN apps a ON a.id = c.app_id WHERE c.mission_id = $1
 ) x GROUP BY app ORDER BY app
@@ -2738,6 +2756,25 @@ func (q *Queries) AgentPlatformTarget(ctx context.Context, db DBTX, arg AgentPla
 		&i.OrgID,
 		&i.InboxAppID,
 	)
+	return i, err
+}
+
+const agentRunContextName = `-- name: AgentRunContextName :one
+SELECT c.name, coalesce(rc.requested_version, 0)::integer AS requested_version
+ FROM agent_run_contexts rc JOIN agent_contexts c ON c.id=rc.context_id
+ WHERE rc.run_id=$1::text::uuid
+`
+
+type AgentRunContextNameRow struct {
+	Name             string
+	RequestedVersion int32
+}
+
+// The context a run names and the version it asked for (0: the newest ready).
+func (q *Queries) AgentRunContextName(ctx context.Context, db DBTX, runID string) (AgentRunContextNameRow, error) {
+	row := db.QueryRow(ctx, agentRunContextName, runID)
+	var i AgentRunContextNameRow
+	err := row.Scan(&i.Name, &i.RequestedVersion)
 	return i, err
 }
 
@@ -3898,24 +3935,25 @@ func (q *Queries) CheckSandboxWorkflowStage(ctx context.Context, db DBTX, arg Ch
 
 const claimAgentA2AOutboundPolls = `-- name: ClaimAgentA2AOutboundPolls :many
 WITH due AS (
- SELECT h.id FROM agent_handoffs h WHERE h.a2a_poll_at <= $1::timestamptz AND h.state = 'accepted'
- AND h.a2a_remote_id IS NOT NULL AND h.expires_at > $1
- ORDER BY h.a2a_poll_at, h.id LIMIT $2::integer FOR UPDATE SKIP LOCKED
+ SELECT h.id FROM agent_handoffs h WHERE h.a2a_poll_at <= $2::timestamptz AND h.state = 'accepted'
+ AND h.a2a_remote_id IS NOT NULL AND h.expires_at > $2
+ ORDER BY h.a2a_poll_at, h.id LIMIT $3::integer FOR UPDATE SKIP LOCKED
 )
-UPDATE agent_handoffs SET a2a_poll_at = $1::timestamptz + interval '60 seconds'
+UPDATE agent_handoffs SET a2a_poll_at = $1::timestamptz
  WHERE id IN (SELECT due.id FROM due)
 RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type ClaimAgentA2AOutboundPollsParams struct {
-	AsOf    pgtype.Timestamptz
-	MaxRows int32
+	LeaseUntil pgtype.Timestamptz
+	AsOf       pgtype.Timestamptz
+	MaxRows    int32
 }
 
 // Open outbound tasks due for a status check; the lease keeps other apids
 // off them while one asks.
 func (q *Queries) ClaimAgentA2AOutboundPolls(ctx context.Context, db DBTX, arg ClaimAgentA2AOutboundPollsParams) ([]AgentHandoff, error) {
-	rows, err := db.Query(ctx, claimAgentA2AOutboundPolls, arg.AsOf, arg.MaxRows)
+	rows, err := db.Query(ctx, claimAgentA2AOutboundPolls, arg.LeaseUntil, arg.AsOf, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -4154,22 +4192,34 @@ func (q *Queries) ClaimAgentDeliveries(ctx context.Context, db DBTX, arg ClaimAg
 
 const claimAgentHandoffs = `-- name: ClaimAgentHandoffs :many
 WITH due AS (
- SELECT h.id FROM agent_handoffs h WHERE h.next_attempt_at <= $1::timestamptz
- AND (h.finished_at IS NOT NULL OR h.expires_at > $1)
- ORDER BY h.next_attempt_at, h.id LIMIT $2::integer FOR UPDATE SKIP LOCKED
+ SELECT h.id FROM agent_handoffs h WHERE h.next_attempt_at <= $2::timestamptz
+ AND (h.finished_at IS NOT NULL OR h.expires_at > $2)
+ AND (h.a2a_remote_id IS NOT NULL) = $3::boolean
+ AND NOT (h.a2a_consumer_id IS NOT NULL AND h.finished_at IS NULL AND EXISTS (SELECT 1 FROM agent_artifacts f
+   WHERE f.copy_handoff_id = h.id AND f.copy_of IS NULL AND f.copied_at IS NULL AND f.deleted_at IS NULL))
+ ORDER BY h.next_attempt_at, h.id LIMIT $4::integer FOR UPDATE SKIP LOCKED
 )
-UPDATE agent_handoffs SET next_attempt_at = $1::timestamptz + interval '30 seconds'
+UPDATE agent_handoffs SET next_attempt_at = $1::timestamptz
  WHERE id IN (SELECT due.id FROM due)
  RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type ClaimAgentHandoffsParams struct {
-	AsOf    pgtype.Timestamptz
-	MaxRows int32
+	LeaseUntil pgtype.Timestamptz
+	AsOf       pgtype.Timestamptz
+	Outside    bool
+	MaxRows    int32
 }
 
+// Tasks to outside A2A agents (outside) are claimed by their own worker. An
+// inbound A2A message is delivered once all its file parts are stored.
 func (q *Queries) ClaimAgentHandoffs(ctx context.Context, db DBTX, arg ClaimAgentHandoffsParams) ([]AgentHandoff, error) {
-	rows, err := db.Query(ctx, claimAgentHandoffs, arg.AsOf, arg.MaxRows)
+	rows, err := db.Query(ctx, claimAgentHandoffs,
+		arg.LeaseUntil,
+		arg.AsOf,
+		arg.Outside,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -4430,12 +4480,12 @@ func (q *Queries) ClaimAgentMissionCancellations(ctx context.Context, db DBTX, a
 }
 
 const claimAgentMissionParkedCalls = `-- name: ClaimAgentMissionParkedCalls :many
-UPDATE agent_mission_parked_calls p SET lease_until = $1::timestamptz, lease_token = gen_random_uuid()
+UPDATE agent_mission_parked_calls p SET lease_until = $1::timestamptz, lease_token = gen_random_uuid(), attempts = p.attempts + 1
  WHERE p.id IN (SELECT c.id FROM agent_mission_parked_calls c JOIN agent_missions m ON m.id = c.mission_id
    WHERE (c.lease_until IS NULL OR c.lease_until < $2::timestamptz)
    AND (m.state <> 'open' OR m.deadline_at <= $2 OR m.budget_cents > c.park_budget_cents)
    ORDER BY c.parked_at LIMIT $3::integer FOR UPDATE OF c SKIP LOCKED)
-RETURNING p.id, p.mission_id, p.account_id, p.endpoint_id, p.thread_id, p.call_id, p.operation, p.invocation, p.park_budget_cents, p.parked_at, p.lease_until, p.lease_token
+RETURNING p.id, p.mission_id, p.account_id, p.endpoint_id, p.thread_id, p.call_id, p.operation, p.invocation, p.park_budget_cents, p.parked_at, p.lease_until, p.lease_token, p.attempts
 `
 
 type ClaimAgentMissionParkedCallsParams struct {
@@ -4468,6 +4518,7 @@ func (q *Queries) ClaimAgentMissionParkedCalls(ctx context.Context, db DBTX, arg
 			&i.ParkedAt,
 			&i.LeaseUntil,
 			&i.LeaseToken,
+			&i.Attempts,
 		); err != nil {
 			return nil, err
 		}
@@ -5630,6 +5681,26 @@ func (q *Queries) ConsumeSpentSandboxForkCaptures(ctx context.Context, db DBTX) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const copyAgentCard = `-- name: CopyAgentCard :exec
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, c.app_id, c.account_id, c.card, c.search FROM agent_cards c JOIN deployments d ON d.app_id = c.app_id
+ WHERE c.deployment_id = $1 AND d.id = $2
+ON CONFLICT (deployment_id) DO NOTHING
+`
+
+type CopyAgentCardParams struct {
+	FromDeployment pgtype.UUID
+	ToDeployment   pgtype.UUID
+}
+
+// Slice 2 (ADR-20261218143724 §2). A production deployment's card, stored
+// when its build is prepared. A retried prepare rewrites the same row.
+// A retried deployment serves the card of the deployment it retries.
+func (q *Queries) CopyAgentCard(ctx context.Context, db DBTX, arg CopyAgentCardParams) error {
+	_, err := db.Exec(ctx, copyAgentCard, arg.FromDeployment, arg.ToDeployment)
+	return err
 }
 
 const copySandboxSessionVolumeAttachments = `-- name: CopySandboxSessionVolumeAttachments :execrows
@@ -11106,18 +11177,21 @@ SELECT m.id FROM agent_missions m
  AND NOT EXISTS (SELECT 1 FROM agent_mission_threads t JOIN agent_handoffs h ON h.sender_endpoint = t.endpoint_id AND h.sender_thread = t.thread_id
    WHERE t.mission_id = m.id AND h.finished_at IS NULL AND h.expires_at > $2)
  AND NOT EXISTS (SELECT 1 FROM agent_mission_work w WHERE w.mission_id = m.id AND w.created_at > $1)
+ -- One mission, to recheck it under its lock.
+ AND ($3::uuid IS NULL OR m.id = $3)
  ORDER BY m.created_at LIMIT 32
 `
 
 type IdleAgentA2AMissionsParams struct {
-	Cutoff pgtype.Timestamptz
-	AsOf   pgtype.Timestamptz
+	Cutoff    pgtype.Timestamptz
+	AsOf      pgtype.Timestamptz
+	MissionID pgtype.UUID
 }
 
 // Open inbound missions with nothing open and nothing finished or started
 // since the cutoff.
 func (q *Queries) IdleAgentA2AMissions(ctx context.Context, db DBTX, arg IdleAgentA2AMissionsParams) ([]pgtype.UUID, error) {
-	rows, err := db.Query(ctx, idleAgentA2AMissions, arg.Cutoff, arg.AsOf)
+	rows, err := db.Query(ctx, idleAgentA2AMissions, arg.Cutoff, arg.AsOf, arg.MissionID)
 	if err != nil {
 		return nil, err
 	}
@@ -11654,7 +11728,9 @@ INSERT INTO agent_artifacts (id,account_id,org_id,app_id,endpoint_id,thread_id,i
 VALUES ($1,$2,$3,$4,$5,$6,
   $7,$8,$9,$10,
   $11,$11,$12,$13,$14)
-ON CONFLICT (id) DO NOTHING
+ON CONFLICT (id) DO UPDATE SET expires_at = EXCLUDED.expires_at, sweep_after = EXCLUDED.sweep_after, copied_at = NULL, copy_receipt = NULL
+ WHERE agent_artifacts.deleted_at IS NULL AND agent_artifacts.expires_at <= now() AND agent_artifacts.copy_of = EXCLUDED.copy_of
+ AND agent_artifacts.copy_handoff_id = EXCLUDED.copy_handoff_id AND agent_artifacts.copied_by_account = EXCLUDED.copied_by_account
 `
 
 type InsertAgentArtifactCopyParams struct {
@@ -11674,6 +11750,8 @@ type InsertAgentArtifactCopyParams struct {
 	CopiedByAccount pgtype.UUID
 }
 
+// A copy that expired before its handoff is renewed and stored again. One
+// the cleanup already took (deleted_at) is not: its bytes may still go.
 func (q *Queries) InsertAgentArtifactCopy(ctx context.Context, db DBTX, arg InsertAgentArtifactCopyParams) error {
 	_, err := db.Exec(ctx, insertAgentArtifactCopy,
 		arg.ID,
@@ -12144,6 +12222,21 @@ func (q *Queries) InsertAgentMission(ctx context.Context, db DBTX, arg InsertAge
 	return i, err
 }
 
+const insertAgentMissionEstimate = `-- name: InsertAgentMissionEstimate :exec
+INSERT INTO agent_mission_estimates (handoff_id, mission_id, app, estimate_cents)
+SELECT h.id, t.mission_id, h.recipient_app, h.price_cents FROM agent_handoffs h
+ JOIN agent_mission_threads t ON t.handoff_id = h.id
+ JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside
+ WHERE h.id = $1 AND h.a2a_remote_id IS NOT NULL AND h.accepted_at IS NOT NULL AND h.price_cents > 0
+ON CONFLICT (handoff_id) DO NOTHING
+`
+
+// Keep an accepted outside task's estimate for the mission's life.
+func (q *Queries) InsertAgentMissionEstimate(ctx context.Context, db DBTX, handoffID pgtype.UUID) error {
+	_, err := db.Exec(ctx, insertAgentMissionEstimate, handoffID)
+	return err
+}
+
 const insertAgentMissionEvent = `-- name: InsertAgentMissionEvent :exec
 INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, reason, ref, outside)
 VALUES ($1, $2, $3, $4, $5, $6,
@@ -12611,6 +12704,35 @@ func (q *Queries) InsertAgentRunCallback(ctx context.Context, db DBTX, arg Inser
 		arg.IssuedAt,
 	)
 	return err
+}
+
+const insertAgentRunContext = `-- name: InsertAgentRunContext :execrows
+INSERT INTO agent_run_contexts (run_id, account_id, context_id, requested_version)
+SELECT $1::text::uuid, c.account_id, c.id, $2::integer
+ FROM agent_contexts c
+ WHERE c.account_id=$3::text::uuid AND c.name=$4::text AND c.deleted_at IS NULL
+`
+
+type InsertAgentRunContextParams struct {
+	RunID            string
+	RequestedVersion pgtype.Int4
+	AccountID        string
+	Name             string
+}
+
+// ADR-20261027090019 §3: the run names one of the account's live contexts.
+// No row inserted: the account has no such context.
+func (q *Queries) InsertAgentRunContext(ctx context.Context, db DBTX, arg InsertAgentRunContextParams) (int64, error) {
+	result, err := db.Exec(ctx, insertAgentRunContext,
+		arg.RunID,
+		arg.RequestedVersion,
+		arg.AccountID,
+		arg.Name,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertAgentRunFinishedDeliveries = `-- name: InsertAgentRunFinishedDeliveries :execrows
@@ -17907,7 +18029,7 @@ func (q *Queries) LiveObjectImportReservation(ctx context.Context, db DBTX, arg 
 }
 
 const lockAccountAgentMission = `-- name: LockAccountAgentMission :one
-SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id FROM agent_missions WHERE id = $1 AND account_id = $2 FOR UPDATE
+SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id FROM agent_missions WHERE id = $1 AND account_id = $2 FOR NO KEY UPDATE
 `
 
 type LockAccountAgentMissionParams struct {
@@ -18077,9 +18199,12 @@ func (q *Queries) LockAgentHandoffs(ctx context.Context, db DBTX, accountID stri
 }
 
 const lockAgentMission = `-- name: LockAgentMission :one
-SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id FROM agent_missions WHERE id = $1 FOR UPDATE
+SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id FROM agent_missions WHERE id = $1 FOR NO KEY UPDATE
 `
 
+// NO KEY: a handoff transition holds its handoff row while its timeline
+// entry takes a key-share lock here. FOR UPDATE would deadlock with a close,
+// which takes this lock first and then the handoff rows.
 func (q *Queries) LockAgentMission(ctx context.Context, db DBTX, id pgtype.UUID) (AgentMission, error) {
 	row := db.QueryRow(ctx, lockAgentMission, id)
 	var i AgentMission
@@ -18521,18 +18646,22 @@ func (q *Queries) MarkAgentDeleted(ctx context.Context, db DBTX, arg MarkAgentDe
 }
 
 const markAgentHandoffDelivered = `-- name: MarkAgentHandoffDelivered :exec
-UPDATE agent_handoffs SET next_attempt_at = NULL WHERE id = $1 AND state = $2 AND a2a_delivered = a2a_answered
+UPDATE agent_handoffs SET next_attempt_at = NULL WHERE id = $1 AND state = $2
+ AND next_attempt_at = $3::timestamptz AND a2a_delivered = a2a_answered
 `
 
 type MarkAgentHandoffDeliveredParams struct {
 	ID    pgtype.UUID
 	State string
+	Lease pgtype.Timestamptz
 }
 
 // A delayed offer acknowledgement must never swallow a later state.
 // Nor an A2A answer not yet delivered to the receiving thread (slice 5b).
+// Anything scheduled during the delivery (another question, an answer)
+// replaced the lease and stays due.
 func (q *Queries) MarkAgentHandoffDelivered(ctx context.Context, db DBTX, arg MarkAgentHandoffDeliveredParams) error {
-	_, err := db.Exec(ctx, markAgentHandoffDelivered, arg.ID, arg.State)
+	_, err := db.Exec(ctx, markAgentHandoffDelivered, arg.ID, arg.State, arg.Lease)
 	return err
 }
 
@@ -19546,6 +19675,29 @@ func (q *Queries) ObjectImportBatchForThread(ctx context.Context, db DBTX, arg O
 	return i, err
 }
 
+const openSandboxByLabel = `-- name: OpenSandboxByLabel :one
+SELECT id::text FROM sandbox_sessions
+WHERE account_id = $1::text::uuid AND closed_at IS NULL AND labels ->> $2::text = $3::text
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type OpenSandboxByLabelParams struct {
+	AccountID  string
+	LabelKey   string
+	LabelValue string
+}
+
+// ADR-20261218233807 amendment 9: the open session a suite trial started,
+// found by the label it was started with, so a worker that stopped before
+// recording the session's ID adopts it instead of starting a second one.
+func (q *Queries) OpenSandboxByLabel(ctx context.Context, db DBTX, arg OpenSandboxByLabelParams) (string, error) {
+	row := db.QueryRow(ctx, openSandboxByLabel, arg.AccountID, arg.LabelKey, arg.LabelValue)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const orgAgentA2ARemote = `-- name: OrgAgentA2ARemote :one
 SELECT id, account_id, org_id, name, card_url, endpoint_url, card, card_digest, skills, approval, first_approved_at, estimate_cents, auth_scheme, auth_header, token_url, client_id, scopes, credential, secret_account, secret_group, secret_key, changed_digest, changed_at, created_by, created_at, revoked_at FROM agent_a2a_remotes WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL
 `
@@ -19600,7 +19752,7 @@ SELECT m.id, m.account_id, $1, $2, $3, $4,
       AND NOT (p.endpoint_id = $1 AND p.thread_id = $2 AND p.call_id = $3)) < $8::integer
 ON CONFLICT (endpoint_id, thread_id, call_id) DO UPDATE SET mission_id = EXCLUDED.mission_id, invocation = EXCLUDED.invocation,
  operation = EXCLUDED.operation, park_budget_cents = EXCLUDED.park_budget_cents, parked_at = EXCLUDED.parked_at,
- lease_until = NULL, lease_token = NULL
+ lease_until = NULL, lease_token = NULL, attempts = 0
 RETURNING id
 `
 
@@ -21605,7 +21757,7 @@ func (q *Queries) ReleaseAgentLock(ctx context.Context, db DBTX, arg ReleaseAgen
 }
 
 const releaseAgentMissionWork = `-- name: ReleaseAgentMissionWork :exec
-UPDATE agent_mission_work SET state = 'released' WHERE id = $1 AND state = 'reserved'
+UPDATE agent_mission_work SET state = 'released' WHERE id = $1 AND state = 'reserved' AND cardinality(refs) = 0
 `
 
 func (q *Queries) ReleaseAgentMissionWork(ctx context.Context, db DBTX, id pgtype.UUID) error {
@@ -21679,14 +21831,14 @@ func (q *Queries) ReleaseSandboxJob(ctx context.Context, db DBTX, arg ReleaseSan
 }
 
 const releaseStaleAgentMissionWork = `-- name: ReleaseStaleAgentMissionWork :exec
-UPDATE agent_mission_work w SET state = 'released' FROM agent_missions m
+UPDATE agent_mission_work w SET state = CASE WHEN cardinality(w.refs) > 0 THEN 'started' ELSE 'released' END FROM agent_missions m
  WHERE m.id = w.mission_id AND w.state = 'reserved'
  AND (w.created_at <= $1::timestamptz - interval '1 hour' OR m.state <> 'open')
 `
 
 // A call that crashed between reserving and starting holds units until a
 // retry settles it. Release reservations an hour old, and every reservation
-// of an ended mission.
+// of an ended mission. One that recorded its jobs did start them.
 func (q *Queries) ReleaseStaleAgentMissionWork(ctx context.Context, db DBTX, asOf pgtype.Timestamptz) error {
 	_, err := db.Exec(ctx, releaseStaleAgentMissionWork, asOf)
 	return err
@@ -22593,6 +22745,38 @@ type RetireSandboxBrowserProfileGenerationParams struct {
 // The generation a save replaces becomes an old save the sweep deletes.
 func (q *Queries) RetireSandboxBrowserProfileGeneration(ctx context.Context, db DBTX, arg RetireSandboxBrowserProfileGenerationParams) error {
 	_, err := db.Exec(ctx, retireSandboxBrowserProfileGeneration, arg.SandboxID, arg.ProfileID)
+	return err
+}
+
+const retryAgentA2AOutboundPoll = `-- name: RetryAgentA2AOutboundPoll :exec
+UPDATE agent_handoffs SET a2a_poll_at = $1::timestamptz
+ WHERE id = $2 AND a2a_poll_at = $3::timestamptz
+`
+
+type RetryAgentA2AOutboundPollParams struct {
+	RetryAt pgtype.Timestamptz
+	ID      pgtype.UUID
+	Lease   pgtype.Timestamptz
+}
+
+func (q *Queries) RetryAgentA2AOutboundPoll(ctx context.Context, db DBTX, arg RetryAgentA2AOutboundPollParams) error {
+	_, err := db.Exec(ctx, retryAgentA2AOutboundPoll, arg.RetryAt, arg.ID, arg.Lease)
+	return err
+}
+
+const retryAgentHandoffDelivery = `-- name: RetryAgentHandoffDelivery :exec
+UPDATE agent_handoffs SET next_attempt_at = $1::timestamptz
+ WHERE id = $2 AND next_attempt_at = $3::timestamptz
+`
+
+type RetryAgentHandoffDeliveryParams struct {
+	RetryAt pgtype.Timestamptz
+	ID      pgtype.UUID
+	Lease   pgtype.Timestamptz
+}
+
+func (q *Queries) RetryAgentHandoffDelivery(ctx context.Context, db DBTX, arg RetryAgentHandoffDeliveryParams) error {
+	_, err := db.Exec(ctx, retryAgentHandoffDelivery, arg.RetryAt, arg.ID, arg.Lease)
 	return err
 }
 
@@ -25100,8 +25284,6 @@ type SaveAgentCardParams struct {
 	AccountID    pgtype.UUID
 }
 
-// Slice 2 (ADR-20261218143724 §2). A production deployment's card, stored
-// when its build is prepared. A retried prepare rewrites the same row.
 func (q *Queries) SaveAgentCard(ctx context.Context, db DBTX, arg SaveAgentCardParams) (int64, error) {
 	result, err := db.Exec(ctx, saveAgentCard,
 		arg.Card,
@@ -26257,15 +26439,18 @@ func (q *Queries) SupersededSandboxNamedVolumeVersions(ctx context.Context, db D
 
 const sweepAgentHandoffs = `-- name: SweepAgentHandoffs :exec
 WITH due AS (
- SELECT h.id, h.expires_at, h.sender_app, h.recipient_app FROM agent_handoffs h WHERE h.finished_at IS NULL AND h.expires_at <= $2::timestamptz
+ SELECT h.id, h.expires_at, h.sender_app, h.recipient_app, h.listing_id FROM agent_handoffs h WHERE h.finished_at IS NULL AND h.expires_at <= $2::timestamptz
  ORDER BY h.expires_at LIMIT 200 FOR UPDATE SKIP LOCKED
 ), expired AS (
  UPDATE agent_handoffs h SET state = 'expired', finished_at = h.expires_at, next_attempt_at = $2
  FROM due d WHERE h.id = d.id AND d.expires_at > $1::timestamptz
 ), mission_expired AS (
  -- ADR-20261218143724: an expiry of a mission thread's handoff joins its timeline.
- INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app)
- SELECT t.mission_id, d.expires_at, 'handoff_expired', d.sender_app, t.thread_id, t.depth, d.id, d.recipient_app
+ -- As in InsertAgentMissionHandoffEvent, another account's own handoffs stay
+ -- hidden from the owner.
+ INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, outside)
+ SELECT t.mission_id, d.expires_at, 'handoff_expired', d.sender_app, t.thread_id, t.depth, d.id, d.recipient_app,
+  t.outside AND d.listing_id IS NULL
  FROM due d JOIN agent_mission_threads t ON t.handoff_id = d.id
  JOIN agent_missions m ON m.id = t.mission_id AND m.state = 'open'
  WHERE d.expires_at > $1::timestamptz

@@ -37,7 +37,7 @@ type ParkedCall struct {
 	ParkedAt                                                          time.Time
 	// Attempts counts resumes since it parked, this one included.
 	Attempts   int
-	leaseToken                                                        string
+	leaseToken string
 }
 
 const parkedField = "mission-parked-call"

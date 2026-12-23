@@ -84,7 +84,7 @@ func TestA2AServer(t *testing.T) {
 	ctx := t.Context()
 	deliver := func() {
 		t.Helper()
-		if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+		if _, err := deliverAll(ctx, f.h); err != nil {
 			t.Fatal(err)
 		}
 	}

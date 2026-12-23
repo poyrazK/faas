@@ -171,4 +171,6 @@ func (h *Handler) resumeParkedCall(ctx context.Context, c agentstore.ParkedCall)
 	return nil
 }
 
-func retryableProblem(p *api.Problem) bool { return p.Status >= 500 || p.Status == http.StatusTooManyRequests }
+func retryableProblem(p *api.Problem) bool {
+	return p.Status >= 500 || p.Status == http.StatusTooManyRequests
+}

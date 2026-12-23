@@ -594,6 +594,8 @@ There is no tenant delete. A tenant you no longer serve ends in the offboarded (
 
 On requests authenticated with a linked consumer key, or anonymous requests routed through a verified tenant-surface hostname, Gregale sends `X-Faas-Platform-Tenant-Id` to the guest and records `platform_tenant.id` on its request/forward traces. This is the stable account-level customer ID across apps and key rotations. It is distinct from `X-Faas-Tenant-Id`, which remains the app owner's account ID. Anonymous traffic on other domains receives no claim; incoming copies of the header are stripped. A consumer key presented on a hostname bound to a different platform tenant, including an unlinked key, is rejected with the same non-enumerating invalid-key response. Suspension is checked on cached hostname routes as well as cache misses; a custom-domain request may fail closed if the tenant guard's database read is unavailable.
 
+When API monetization is on, the same requests carry `X-Faas-Platform-Tenant-Features`, the customer's [plan features](api-monetization.md#plan-features).
+
 ## Require customer identity on an app
 
 Enable the app ingress policy when creating or deploying the app, so it is active from the first request:

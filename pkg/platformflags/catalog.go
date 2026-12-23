@@ -47,6 +47,11 @@ const (
 	AIGatewaySimulatedToolTrials = "ai_gateway_simulated_tool_trials"
 	AIGatewayFallbackAnalysis    = "ai_gateway_fallback_analysis"
 
+	// AgentRunContexts admits agent runs that name an agent context
+	// (ADR-20261027090019 amendment 5). Off until every agentd, schedd and
+	// vmmd runs a release that attaches context drives.
+	AgentRunContexts = "agent_run_contexts"
+
 	CustomerFlags        = "customer_flags"
 	ApplicationAuth      = "application_auth"
 	LiveQueries          = "live_queries"
@@ -303,6 +308,15 @@ type Spec struct {
 }
 
 var catalog = []Spec{
+	{
+		Key:   AgentRunContexts,
+		Label: "Agent runs with contexts",
+		Description: "Admit agent runs, and hosted-agent suites, that name an agent context. Turn it on only after every agentd, schedd and vmmd runs a " +
+			"release that attaches context drives: an older one starts the run without them.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261027090019",
+		Default:   Definition{Enabled: false, Default: false},
+	},
 	{
 		Key:         AIGatewayModelComparisons,
 		Label:       "AI gateway model comparisons",

@@ -73,7 +73,7 @@
   "gregale_get_work_validation_errors": {"claim_id": {"type": "string"}, "queue": {"type": "string"}},
   "gregale_get_worker_pool": {"pool_id": {"type": "string"}},
   "gregale_github_subscribe": {"events": {"items": {"type": "string"}, "type": "array"}, "repository": {"type": "string"}, "until": {"type": "string"}},
-  "gregale_handoff": {"agent": {"type": "string"}, "context": {"type": "object"}, "expires_in": {"type": "string"}, "files": {"items": {"type": "string"}, "type": "array"}, "required_artifacts": {"items": {"type": "string"}, "type": "array"}, "result_schema": {}, "skill": {"type": "string"}, "task": {"type": "string"}},
+  "gregale_handoff": {"agent": {"type": "string"}, "context": {"type": "object"}, "expires_in": {"type": "string"}, "files": {"items": {"type": "string"}, "type": "array"}, "required_artifacts": {"items": {"type": "string"}, "type": "array"}, "result_schema": {}, "share_topics": {"items": {"type": "string"}, "type": "array"}, "skill": {"type": "string"}, "task": {"type": "string"}},
   "gregale_import_dependency_artifact": {"claim_id": {"type": "string"}, "path": {"type": "string"}, "publication_id": {"type": "string"}, "queue": {"type": "string"}, "session_id": {"type": "string"}},
   "gregale_import_object": {"app": {"type": "string"}, "bucket_id": {"type": "string"}, "key": {"type": "string"}, "path": {"type": "string"}, "session_id": {"type": "string"}, "version_id": {"type": "string"}},
   "gregale_import_objects": {"app": {"type": "string"}, "bucket_id": {"type": "string"}, "items": {"items": {"additionalProperties": false, "properties": {"key": {"type": "string"}, "path": {"type": "string"}, "version_id": {"type": "string"}}, "type": "object"}, "type": "array"}, "session_id": {"type": "string"}},

@@ -115,6 +115,23 @@ func TestCrossAccountFiles(t *testing.T) {
 	if got := readObject(t, f, partnerAccount, copyID); !bytes.Equal(got, data) {
 		t.Fatalf("copy bytes: %q", got)
 	}
+	// Once the copy's own time is up, sharing again stores it again. While
+	// the cleanup is still removing it, the caller is told to wait.
+	f.sql(t, `UPDATE agent_artifacts SET expires_at = now() - interval '1 minute' WHERE id = $1`, copyID)
+	if err := files.Delete(ctx, agentartifacts.Key(partnerAccount, copyID)); err != nil {
+		t.Fatal(err)
+	}
+	if text := f.call(t, "worker", "share_artifact", "renew", share); !strings.Contains(text, `"shared_as":"`+copyID+`"`) {
+		t.Fatalf("share after expiry: %s", text)
+	}
+	if got := readObject(t, f, partnerAccount, copyID); !bytes.Equal(got, data) {
+		t.Fatalf("renewed copy bytes: %q", got)
+	}
+	f.sql(t, `UPDATE agent_artifacts SET deleted_at = now() WHERE id = $1`, copyID)
+	if text := f.call(t, "worker", "share_artifact", "removing", share); !strings.Contains(text, "is being removed") {
+		t.Fatalf("share during cleanup: %s", text)
+	}
+	f.sql(t, `UPDATE agent_artifacts SET deleted_at = NULL WHERE id = $1`, copyID)
 	list := f.partnerCall(t, thread, "list_artifacts", "list", map[string]any{})
 	if !strings.Contains(list, copyID) || !strings.Contains(list, `"owned":false`) || strings.Contains(list, input) {
 		t.Fatalf("receiver list: %s", list)

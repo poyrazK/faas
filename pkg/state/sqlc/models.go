@@ -507,6 +507,342 @@ type AgentConnectionPause struct {
 	NotifiedAt  pgtype.Timestamptz
 }
 
+// ADR-20261027090019 §1 declared agent contexts (sources, permissions, refresh); apid only.
+type AgentContext struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	Name        string
+	Description string
+	Sources     []byte
+	Permissions []byte
+	Refresh     string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	DeletedAt   pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §3 the context an AI binding injects (version 0 is live); apid writes, outboundd reads.
+type AgentContextBinding struct {
+	AppID         pgtype.UUID
+	IntegrationID pgtype.UUID
+	AccountID     pgtype.UUID
+	Package       string
+	Version       int32
+	Inject        string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §1 content-addressed package file bytes per account; plain text, never sealed; apid only.
+type AgentContextBlob struct {
+	AccountID pgtype.UUID
+	Sha256    string
+	Body      []byte
+	Size      int32
+	CreatedAt pgtype.Timestamptz
+}
+
+// ADR-20261027090019 §2 build requests: apid inserts, agentd claims and resolves.
+type AgentContextBuild struct {
+	ID          pgtype.UUID
+	ContextID   pgtype.UUID
+	AccountID   pgtype.UUID
+	Reason      string
+	State       string
+	Owner       string
+	LeaseUntil  pgtype.Timestamptz
+	VersionID   pgtype.UUID
+	Reused      bool
+	ErrorCode   string
+	Error       string
+	RequestedAt pgtype.Timestamptz
+	FinishedAt  pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §7.2 package canaries over new context runs; apid writes and judges, outboundd reads.
+type AgentContextCanary struct {
+	ID                       pgtype.UUID
+	AccountID                pgtype.UUID
+	PackageID                pgtype.UUID
+	BaseVersion              int32
+	Version                  int32
+	Percent                  int32
+	MaxSuccessRateDrop       int32
+	MaxTokensIncreasePercent int32
+	MaxCostIncreasePercent   int32
+	MinRuns                  int32
+	MinRunsWithOutcome       int32
+	State                    string
+	Reason                   string
+	StartedAt                pgtype.Timestamptz
+	DecidedAt                pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §5 per-account HMAC key for segment digests; never returned by the API.
+type AgentContextDigestKey struct {
+	AccountID pgtype.UUID
+	Key       []byte
+	CreatedAt pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §7.1 replay evaluations of a candidate version against live; apid creates, outboundd runs.
+type AgentContextEvaluation struct {
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	PackageID          pgtype.UUID
+	BaseVersion        int32
+	CandidateVersion   int32
+	JudgeIntegrationID pgtype.UUID
+	JudgeModel         string
+	SampleSize         int32
+	MaxLossRate        int32
+	State              string
+	Pass               pgtype.Bool
+	Wins               int32
+	Ties               int32
+	Losses             int32
+	CandidateErrors    int32
+	JudgeErrors        int32
+	Skipped            int32
+	ErrorCode          string
+	CreatedAt          pgtype.Timestamptz
+	StartedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+}
+
+type AgentContextEvaluationItem struct {
+	EvaluationID            pgtype.UUID
+	N                       int32
+	RunKey                  string
+	Turn                    int32
+	Verdict                 string
+	CandidateStatus         int32
+	BaseCostMillicents      int64
+	CandidateCostMillicents int64
+}
+
+// ADR-20261027090019 §2 context images builderd published, reused by key; builderd only.
+type AgentContextImage struct {
+	AccountID  pgtype.UUID
+	Kind       string
+	Key        string
+	StorageKey string
+	Bytes      int64
+	CreatedAt  pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §6 needs agents record and owners answer into draft versions; apid only.
+type AgentContextNeed struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	RunID         pgtype.UUID
+	RunKey        string
+	ResolutionID  pgtype.UUID
+	Topic         string
+	TopicKey      string
+	Question      string
+	Reason        string
+	Status        string
+	Hits          []byte
+	AnswerPackage string
+	AnswerVersion int32
+	AnswerPath    string
+	AnsweredAt    pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §1 agent context packages; apid only.
+type AgentContextPackage struct {
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	Name                string
+	Description         string
+	LiveVersion         pgtype.Int4
+	PreviousLiveVersion pgtype.Int4
+	NextVersion         int32
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+}
+
+type AgentContextPackageVersion struct {
+	PackageID   pgtype.UUID
+	Version     int32
+	AccountID   pgtype.UUID
+	Digest      string
+	Manifest    []byte
+	Warnings    []byte
+	FileCount   int32
+	TotalBytes  int64
+	TotalTokens int32
+	Note        string
+	CreatedAt   pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §8 proposed corrections as draft versions; apid writes, outboundd stores a draft_with diff.
+type AgentContextProposal struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	PackageID    pgtype.UUID
+	BaseVersion  int32
+	Version      pgtype.Int4
+	Status       string
+	RunKey       string
+	Correction   string
+	Path         string
+	DraftWith    pgtype.UUID
+	Model        string
+	DraftDiff    string
+	ErrorCode    string
+	ClaimedUntil pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
+type AgentContextResolution struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Digest        string
+	RootPackageID pgtype.UUID
+	RootVersion   int32
+	Body          []byte
+	CreatedAt     pgtype.Timestamptz
+}
+
+type AgentContextRun struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	RunKey            string
+	Source            string
+	ResolutionID      pgtype.UUID
+	TurnCount         int32
+	EventCount        int32
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+	CostMillicents    int64
+	ContextChanges    int32
+	CreatedAt         pgtype.Timestamptz
+	LastAt            pgtype.Timestamptz
+}
+
+type AgentContextRunEvent struct {
+	RunID        pgtype.UUID
+	Seq          int32
+	CreatedAt    pgtype.Timestamptz
+	Kind         string
+	ResolutionID pgtype.UUID
+	Package      string
+	Version      int32
+	Path         string
+}
+
+type AgentContextRunOutcome struct {
+	RunID      pgtype.UUID
+	Result     string
+	Score      pgtype.Float8
+	Note       string
+	RecordedAt pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §7.3 suite evaluations of a candidate package version against live; apid only.
+type AgentContextSuite struct {
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	PackageID          pgtype.UUID
+	BaseVersion        int32
+	CandidateVersion   int32
+	Checkpoint         string
+	Runner             string
+	Spec               []byte
+	Trials             int32
+	TimeoutSeconds     int32
+	MaxSuccessRateDrop int32
+	State              string
+	Pass               pgtype.Bool
+	ErrorCode          string
+	CancelRequested    bool
+	CreatedAt          pgtype.Timestamptz
+	StartedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §7.3 one trial of a suite task in its own sandbox session; apid only.
+type AgentContextSuiteTrial struct {
+	SuiteID        pgtype.UUID
+	N              int32
+	Task           int32
+	Arm            string
+	Version        int32
+	State          string
+	Phase          string
+	Outcome        string
+	SandboxID      pgtype.UUID
+	Handle         string
+	RunKey         string
+	RunExit        pgtype.Int4
+	CheckExit      pgtype.Int4
+	InputTokens    int64
+	CostMillicents int64
+	Error          string
+	Owner          string
+	LeaseUntil     pgtype.Timestamptz
+	StartedAt      pgtype.Timestamptz
+	FinishedAt     pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §5 one model call of a context run: sizes, token shares and keyed digests, never text; outboundd only.
+type AgentContextTurn struct {
+	RunID             pgtype.UUID
+	N                 int32
+	CreatedAt         pgtype.Timestamptz
+	IntegrationID     pgtype.UUID
+	CallID            string
+	Model             string
+	UsageKnown        bool
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+	CostMillicents    int64
+	ContentKept       bool
+	Segments          []byte
+}
+
+// ADR-20261027090019 §2 immutable context versions keyed by digest; agentd inserts, builderd builds their images.
+type AgentContextVersion struct {
+	ID              pgtype.UUID
+	ContextID       pgtype.UUID
+	AccountID       pgtype.UUID
+	Version         int32
+	Digest          string
+	BaseImage       string
+	Revisions       []byte
+	Status          string
+	SrcImageKey     string
+	DepsImageKey    string
+	PkgImageKey     string
+	SrcBytes        int64
+	DepsBytes       int64
+	PkgBytes        int64
+	ErrorCode       string
+	BuildOwner      string
+	BuildLeaseUntil pgtype.Timestamptz
+	BuildAttempts   int32
+	CreatedAt       pgtype.Timestamptz
+	ReadyAt         pgtype.Timestamptz
+}
+
+type AgentContextVersionFile struct {
+	PackageID   pgtype.UUID
+	Version     int32
+	AccountID   pgtype.UUID
+	Path        string
+	Sha256      string
+	Size        int32
+	Tokens      int32
+	Title       string
+	Description string
+}
+
 // ADR-20261027090010 §8 deliveries of succeeded agent runs; agentd's delivery worker (ADR-20261027090014) is the only writer.
 type AgentDelivery struct {
 	ID             pgtype.UUID
@@ -909,6 +1245,13 @@ type AgentMissionBudgetNotice struct {
 	FinishedAt         pgtype.Timestamptz
 }
 
+type AgentMissionEstimate struct {
+	HandoffID     pgtype.UUID
+	MissionID     pgtype.UUID
+	App           string
+	EstimateCents int64
+}
+
 type AgentMissionEvent struct {
 	ID        int64
 	MissionID pgtype.UUID
@@ -937,6 +1280,7 @@ type AgentMissionParkedCall struct {
 	ParkedAt        pgtype.Timestamptz
 	LeaseUntil      pgtype.Timestamptz
 	LeaseToken      pgtype.UUID
+	Attempts        int32
 }
 
 type AgentMissionPost struct {
@@ -1335,6 +1679,17 @@ type AgentRunCapabilitySummary struct {
 	TaintedAt    pgtype.Timestamptz
 	// ADR-20261027090016 amendment 5: the tool whose result first tainted the run; null while no result has.
 	TaintSource pgtype.Text
+}
+
+// ADR-20261027090019 §3 the context a run names: apid inserts, agentd pins the version at start.
+type AgentRunContext struct {
+	RunID            pgtype.UUID
+	AccountID        pgtype.UUID
+	ContextID        pgtype.UUID
+	RequestedVersion pgtype.Int4
+	VersionID        pgtype.UUID
+	PinnedAt         pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
 }
 
 // ADR-20261222121500: append-only metadata of an agent run; never a prompt, tool arguments, a result or output text.
@@ -16295,6 +16650,33 @@ type PlatformTenantCreditGrant struct {
 	CreatedAt           pgtype.Timestamptz
 }
 
+type PlatformTenantFeature struct {
+	AccountID pgtype.UUID
+	Key       string
+	Name      string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type PlatformTenantFeatureGrant struct {
+	TenantID   pgtype.UUID
+	FeatureKey string
+	AccountID  pgtype.UUID
+	GrantedBy  string
+	ExpiresAt  pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+}
+
+type PlatformTenantFeatureRoute struct {
+	ID         pgtype.UUID
+	AccountID  pgtype.UUID
+	AppID      pgtype.UUID
+	Method     string
+	Path       string
+	FeatureKey string
+	CreatedAt  pgtype.Timestamptz
+}
+
 type PlatformTenantHealth struct {
 	TenantID      pgtype.UUID
 	AccountID     pgtype.UUID
@@ -16380,6 +16762,7 @@ type PlatformTenantPlan struct {
 	AiCustomerDailyCostLimitMillicents pgtype.Int8
 	AiMarkupBasisPoints                pgtype.Int8
 	SelfServeRank                      pgtype.Int4
+	Features                           []string
 }
 
 type PlatformTenantPlanAssignment struct {

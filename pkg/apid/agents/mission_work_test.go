@@ -75,6 +75,114 @@ func TestMissionJobsJoinLimitAndCancel(t *testing.T) {
 	}
 }
 
+// claimAfterEnqueue runs then once, after an enqueue committed and before
+// the caller learns its result.
+type claimAfterEnqueue struct {
+	agents.WorkQueueStore
+	then func()
+}
+
+func (q *claimAfterEnqueue) AgentQueue(ctx context.Context, in state.AgentQueueRequest) (state.AgentQueueResult, error) {
+	out, err := q.WorkQueueStore.AgentQueue(ctx, in)
+	if then := q.then; in.Operation == state.AgentEnqueue && err == nil && then != nil {
+		q.then = nil
+		then()
+	}
+	return out, err
+}
+
+// adr: 20261218143724 slice 1b — a worker that claims a job before its
+// enqueue returned still joins the mission.
+func TestMissionFastClaimJoins(t *testing.T) {
+	f := newMissionFixture(t)
+	bindAgentTestQueue(t, f)
+	m := mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"budget_cents": 500, "title": "Fast"}), "open")
+	q := &claimAfterEnqueue{WorkQueueStore: f.h.WorkQueues}
+	q.then = func() {
+		queueResult(t, f.call(t, "worker", "claim_work", "claim", map[string]string{"queue": "jobs"}), "claimed")
+	}
+	f.h.WorkQueues = q
+	queueResult(t, f.call(t, "root", "enqueue", "one", map[string]any{"queue": "jobs", "payload": map[string]any{"n": 1}}), "queued")
+	if w := mission(t, f.call(t, "worker", "get_mission", "look", map[string]any{}), "open"); w.ID != m.ID || w.Depth != 1 {
+		t.Fatalf("the worker did not join: %+v", w)
+	}
+	var state string
+	if err := f.pool.QueryRow(t.Context(), `SELECT state FROM agent_mission_work WHERE mission_id = $1`, m.ID).Scan(&state); err != nil || state != "started" {
+		t.Fatalf("work %q %v", state, err)
+	}
+}
+
+// adr: 20261218143724 slice 1a — a handoff transition holds its handoff row
+// while it writes the mission timeline; closing the mission at that moment
+// waits instead of deadlocking.
+func TestMissionCloseDuringTransition(t *testing.T) {
+	f := newMissionFixture(t)
+	ctx := t.Context()
+	m := mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"budget_cents": 500, "title": "Race"}), "open")
+	id := handoffID(t, f.call(t, "root", "handoff", "one", map[string]any{"agent": "other-app", "task": "a"}), "pending")
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := tx.Exec(ctx, `UPDATE agent_handoffs SET state = state WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "/", nil)
+	r.SetPathValue("id", m.ID)
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { defer close(done); f.h.CancelMission(w, r, f.caller.Account) }()
+	waitForLockWait(t, f)
+	if _, err := tx.Exec(ctx, `INSERT INTO agent_mission_events (mission_id, at, kind) VALUES ($1, now(), 'handoff_accepted')`, m.ID); err != nil {
+		t.Fatalf("timeline entry during the close: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if w.Code != http.StatusOK {
+		t.Fatalf("cancel: %d %s", w.Code, w.Body)
+	}
+}
+
+// waitForLockWait returns once another session of this database waits for a
+// row lock.
+func waitForLockWait(t *testing.T, f *eventFixture) {
+	t.Helper()
+	for range 500 {
+		var n int
+		if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("nothing waits for a lock")
+}
+
+// adr: 20261218143724 — a failing sweep does not hold up deliveries, and an
+// outside member's own handoff that expires stays hidden from the owner.
+func TestMissionSweepFailureAndHiddenExpiry(t *testing.T) {
+	f := newMissionFixture(t)
+	mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"budget_cents": 500, "title": "Sweep"}), "open")
+	id := handoffID(t, f.call(t, "root", "handoff", "one", map[string]any{"agent": "other-app", "task": "a"}), "pending")
+	f.sql(t, `ALTER TABLE agent_mission_work RENAME TO agent_mission_work_away`)
+	f.deliverHandoff(t, 1)
+	f.sql(t, `ALTER TABLE agent_mission_work_away RENAME TO agent_mission_work`)
+	f.sql(t, `UPDATE agent_mission_threads SET outside = true WHERE handoff_id = $1`, id)
+	f.now = f.now.Add(api.AgentHandoffDefaultSeconds*time.Second + time.Minute)
+	if _, err := f.h.DeliverHandoffs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var outside bool
+	if err := f.pool.QueryRow(t.Context(), `SELECT outside FROM agent_mission_events WHERE handoff_id = $1 AND kind = 'handoff_expired'`, id).Scan(&outside); err != nil || !outside {
+		t.Fatalf("expiry of an outside member's handoff: outside=%v %v", outside, err)
+	}
+}
+
 func TestMissionOwnerRoutes(t *testing.T) {
 	f := newMissionFixture(t)
 	acct := f.caller.Account
@@ -218,7 +326,20 @@ func TestMissionBudget(t *testing.T) {
 		read.BudgetReached || read.BudgetCents != 200 {
 		t.Fatalf("raise: %d %s", w.Code, w.Body)
 	}
-	// Raised, the waiting calls run and are answered as usual.
+	// Raised, a call that cannot run just now keeps waiting.
+	resume := f.h.ResumeCaller
+	f.h.ResumeCaller = func(context.Context, string, string) (*agents.CallbackCaller, error) {
+		return nil, errors.New("database away")
+	}
+	if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if text := f.resultFor(t, "over"); text != "" {
+		t.Fatalf("answered although it never ran: %s", text)
+	}
+	f.h.ResumeCaller = resume
+	f.now = f.now.Add((api.AgentMissionParkedLeaseSeconds + 1) * time.Second)
+	// Then the waiting calls run and are answered as usual.
 	if _, err := f.h.DeliverHandoffs(ctx); err != nil {
 		t.Fatal(err)
 	}

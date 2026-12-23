@@ -4,17 +4,27 @@ package agents_test
 // Postgres.
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/agentcard"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
+	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
+
+// failingPuts is a storage backend that is down for writes.
+type failingPuts struct{ storage.StorageBackend }
+
+func (failingPuts) Put(context.Context, string, io.Reader) error { return errors.New("storage down") }
 
 func TestA2AFiles(t *testing.T) {
 	f, _ := newCrossAccountFixture(t)
@@ -42,7 +52,7 @@ func TestA2AFiles(t *testing.T) {
 	caller := a2aClient{t: t, f: f, caller: agentstore.A2ACaller{Account: callbackAccount}}
 	deliver := func() {
 		t.Helper()
-		if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+		if _, err := deliverAll(ctx, f.h); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -80,6 +90,32 @@ func TestA2AFiles(t *testing.T) {
 	var counted int
 	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM agent_artifacts f JOIN sandbox_actions a ON a.id = f.id WHERE f.id = $1`, fileID).Scan(&counted); err != nil || counted != 0 {
 		t.Fatalf("an input file counts against the quota: %d %v", counted, err)
+	}
+
+	// A task whose file could not be stored is not offered until the caller
+	// resends the message and the file is there.
+	f.h.Files = failingPuts{files}
+	if _, code := send("m2", part); code != -32603 {
+		t.Fatalf("send with failing storage: %d", code)
+	}
+	var late string
+	if err := f.pool.QueryRow(ctx, `SELECT id::text FROM agent_handoffs WHERE a2a_consumer_id IS NOT NULL AND id <> $1`, id).Scan(&late); err != nil {
+		t.Fatal(err)
+	}
+	offered := func() bool {
+		return slices.ContainsFunc(f.inbox.messages, func(m state.ManagedRealtimeChannelMessage) bool { return strings.Contains(string(m.Data), late) })
+	}
+	deliver()
+	if offered() {
+		t.Fatal("offered before its file was stored")
+	}
+	f.h.Files = files
+	if _, code := send("m2", part); code != 0 {
+		t.Fatalf("resend: %d", code)
+	}
+	deliver()
+	if !offered() {
+		t.Fatal("not offered once its file was stored")
 	}
 
 	// The accepting thread sees and lists it; it cannot delete it.

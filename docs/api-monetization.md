@@ -1580,6 +1580,75 @@ gregale platform-tenants plan-history --id TENANT_ID
   UTC month. See
   [Let downstream customers change their own plan](platform-tenants.md#let-downstream-customers-change-their-own-plan).
 
+### Plan features
+
+Say what each tenant plan includes. Name your features, list them on plans,
+and say which paths of an app need them:
+
+```bash
+gregale api tenant feature create --feature exports --name "CSV exports"
+gregale api tenant plan update --plan growth --features exports
+gregale api tenant plan update --plan starter --features none
+gregale api tenant route create --app my-api --path '/exports/**' --feature exports
+```
+
+A customer whose plan lacks the feature gets this before the request reaches
+your app. It is not billed and uses no plan or budget units:
+
+```json
+{"status": 403, "code": "tenant_feature_not_included", "feature": "exports",
+ "detail": "the customer's plan does not include \"exports\"",
+ "upgrade_url": "https://…/v1/platform-tenant-upgrade?token=…"}
+```
+
+`upgrade_url` is there only when the customer can move itself to a bigger plan
+that includes the feature.
+
+- **Not authentication.** A request without a verified customer is not
+  refused. Turn on `platform_tenant_required` if every request needs one.
+- **Matching.** Every route that covers a request must be satisfied. Paths
+  match like edge rule gates: before and after a rewrite, normalized, and
+  without regard to case. `GET` also covers `HEAD`. A pull request preview
+  also follows its production app's routes.
+- **Browsers on another origin.** On a customer's own hostname, a CORS
+  preflight to a refused route is refused too, so the page sees a CORS error.
+  Add a CORS edge rule for the path to let the page read the refusal.
+- **What your app sees.** Requests of a verified customer carry
+  `X-Faas-Platform-Tenant-Features`: `exports,sso`, `*` for every feature, or
+  `-` for none. Clients cannot set it. It is absent when the features could
+  not be read, so treat a missing header as "no". Asynchronous runs carry it
+  too; calls between your own apps do not.
+- **Asynchronous requests** are checked when they are accepted, not when they
+  run. WebSockets and streams are checked when they open. Calls between your
+  own apps are not checked.
+- **Timing.** New routes, plan edits and revoked grants take up to 30 seconds
+  to reach every gateway. An upgrade unlocks within 5 seconds of taking effect.
+- **Outages.** If features cannot be read, the gateway uses the last answer
+  for up to 10 minutes, then answers `503 tenant_features_unavailable` on
+  routes that need a feature. A gateway that has no list of an app's feature
+  routes, for example just after a restart, answers it on every route of that
+  app for verified customers until a read succeeds.
+- **Before you rely on it.** Keep your own checks until you have seen a
+  refusal: enforcement starts once every gateway runs a version that has it.
+
+- **On a plan.** `--features` takes a comma-separated list, `none`, or `any`.
+  A plan you never gave a list is `any`: its customers have every feature, and
+  so do customers without a plan. `route create` names those plans.
+- **Plan edits** apply to every customer on the plan. When a customer
+  changes plan, its features change when the new plan takes effect.
+- **One customer.** `gregale api tenant feature grant --id TENANT_ID --feature
+  exports --expires 2027-01-31T00:00:00Z` gives a feature outside the plan.
+  Leave out `--expires` for a grant that does not end. It outlives plan
+  changes; `feature revoke` removes it.
+- **What a customer has.** `gregale api tenant feature get --id TENANT_ID`
+  lists each feature, whether the customer has it, and why.
+- **Deleting.** A feature that a plan or route uses cannot be deleted
+  (`409 platform_tenant_feature_in_use`). A deleted app keeps its routes until
+  it is purged.
+- **Limits.** 50 features per account and 100 feature routes per app.
+
+See [ADR-20261221215854](adr/20261221215854-tenant-plan-features.md).
+
 ## Company apps
 
 Billing connections and billing runs belong to your account, so a company

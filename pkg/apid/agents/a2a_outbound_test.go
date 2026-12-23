@@ -46,6 +46,10 @@ type outsideAgent struct {
 	// the completed task.
 	streaming, returnFile bool
 	subscribed            int
+	// onSend runs while a new task is being sent; tokenStatus is the token
+	// endpoint's answer.
+	onSend      func()
+	tokenStatus int
 }
 
 func newOutsideAgent(t *testing.T) *outsideAgent {
@@ -69,6 +73,11 @@ func (a *outsideAgent) card(path string) map[string]any {
 	if path == "/gregale-card.json" {
 		card["supportedInterfaces"] = []map[string]any{{"url": "https://api.example.test/v1/a2a/agents/research", "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}}
 	}
+	if path == "/oauth-card.json" {
+		card["securitySchemes"] = map[string]any{"cc": map[string]any{"oauth2SecurityScheme": map[string]any{"flows": map[string]any{
+			"clientCredentials": map[string]any{"tokenUrl": a.srv.URL + "/token", "scopes": map[string]any{}}}}}}
+		card["securityRequirements"] = []map[string]any{{"schemes": map[string]any{"cc": map[string]any{"list": []string{}}}}}
+	}
 	if path == "/oidc-card.json" {
 		card["securitySchemes"] = map[string]any{"oidc": map[string]any{"openIdConnectSecurityScheme": map[string]any{"openIdConnectUrl": a.srv.URL}}}
 		card["securityRequirements"] = []map[string]any{{"schemes": map[string]any{"oidc": map[string]any{"list": []string{}}}}}
@@ -90,6 +99,17 @@ func (a *outsideAgent) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if r.URL.Path == "/token" {
+		if a.tokenStatus != http.StatusOK {
+			w.WriteHeader(a.tokenStatus)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok-1", "token_type": "Bearer", "expires_in": 3600})
+		return
+	}
+	if r.Header.Get("Authorization") == "Bearer tok-1" {
+		r.Header.Set("X-Api-Key", "k-1")
+	}
 	if r.Method == http.MethodGet {
 		_ = json.NewEncoder(w).Encode(a.card(r.URL.Path))
 		return
@@ -122,6 +142,9 @@ func (a *outsideAgent) serve(w http.ResponseWriter, r *http.Request) {
 			task["id"], task["status"] = p.Message.TaskID, status()
 			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"task": task}})
 			return
+		}
+		if a.onSend != nil {
+			a.onSend()
 		}
 		a.sent = append(a.sent, req.Params)
 		task["id"] = "t-" + strconv.Itoa(len(a.sent))
@@ -213,7 +236,7 @@ func TestA2AOutbound(t *testing.T) {
 	owner := state.Account{ID: callbackAccount}
 	deliver := func() {
 		t.Helper()
-		if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+		if _, err := deliverAll(ctx, f.h); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -420,7 +443,7 @@ func TestA2AOutboundSecretCredential(t *testing.T) {
 	}
 	task := map[string]any{"agent": "a2a:research", "task": "Find papers"}
 	first := handoffID(t, f.call(t, "worker", "handoff", "first", task), "pending")
-	if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+	if _, err := deliverAll(ctx, f.h); err != nil {
 		t.Fatal(err)
 	}
 	if _, keys, _, _ := agent.seen(); len(keys) != 1 || keys[0] != "k-1|1.0" {
@@ -438,7 +461,7 @@ func TestA2AOutboundSecretCredential(t *testing.T) {
 	refuse = "the account has no such secret group value"
 	mu.Unlock()
 	second := handoffID(t, f.call(t, "worker", "handoff", "second", task), "pending")
-	if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+	if _, err := deliverAll(ctx, f.h); err != nil {
 		t.Fatal(err)
 	}
 	got := f.call(t, "worker", "get_handoff", "g2", map[string]string{"handoff_id": second})
@@ -469,7 +492,7 @@ func TestA2AOutboundInputRequired(t *testing.T) {
 	owner := state.Account{ID: callbackAccount}
 	deliver := func() {
 		t.Helper()
-		if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+		if _, err := deliverAll(ctx, f.h); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -602,7 +625,7 @@ func TestA2AOutboundFilesAndStreaming(t *testing.T) {
 		t.Fatalf("unknown file: %s", text)
 	}
 	withFile := handoffID(t, f.call(t, "worker", "handoff", "file", task(map[string]any{"files": []string{id}})), "pending")
-	if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+	if _, err := deliverAll(ctx, f.h); err != nil {
 		t.Fatal(err)
 	}
 	_, _, _, sent := agent.seen()
@@ -652,5 +675,145 @@ func TestA2AOutboundFilesAndStreaming(t *testing.T) {
 	}
 	if listed := f.call(t, "worker", "list_artifacts", "list", map[string]any{}); !strings.Contains(listed, "report.txt") {
 		t.Fatalf("the sending thread cannot see the returned file: %s", listed)
+	}
+}
+
+// newOutboundFixture allows one outside agent, "research", for the worker's
+// organization.
+func newOutboundFixture(t *testing.T, card string, body map[string]any) (*eventFixture, *outsideAgent) {
+	t.Helper()
+	f, org := newCrossAccountFixture(t)
+	agent := newOutsideAgent(t)
+	f.h.A2AClient = agent.srv.Client()
+	f.h.A2AOutboundReleased = func(context.Context, state.Account, string) bool { return true }
+	body["name"], body["card_url"], body["approval"] = "research", agent.srv.URL+card, "never"
+	w := ownerCall(t, func(w http.ResponseWriter, r *http.Request) {
+		f.h.CreateA2ARemote(w, r, state.Account{ID: callbackAccount}, org)
+	}, "", body)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("allow: %d %s", w.Code, w.Body.String())
+	}
+	return f, agent
+}
+
+var findPapers = map[string]any{"agent": "a2a:research", "task": "Find papers"}
+
+// adr: 20261218143724 slice 5c-2 — a question that arrives while an earlier
+// notice is being delivered is still delivered.
+func TestA2AOutboundQuestionDuringDelivery(t *testing.T) {
+	f, _ := newOutboundFixture(t, "", map[string]any{"estimate_cents": 0, "credential": "k-1"})
+	ctx := t.Context()
+	id := handoffID(t, f.call(t, "worker", "handoff", "send", findPapers), "pending")
+	if err := f.h.DeliverA2AOutside(ctx); err != nil { // sends it
+		t.Fatal(err)
+	}
+	lease := f.now.Add(time.Minute)
+	claimed, err := f.store.ClaimA2AOutbound(ctx, f.now, lease, 8) // the news that it was accepted
+	if err != nil || len(claimed) != 1 || claimed[0].ID != id {
+		t.Fatalf("claim: %+v %v", claimed, err)
+	}
+	if _, err := f.store.AskA2AOutbound(ctx, claimed[0], "t-1", "TASK_STATE_INPUT_REQUIRED", "q-1", []byte("Which year?"), lease, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.MarkHandoffDelivered(ctx, claimed[0]); err != nil {
+		t.Fatal(err)
+	}
+	due, err := f.store.ClaimA2AOutbound(ctx, f.now, lease, 8)
+	if err != nil || len(due) != 1 || due[0].InputTurns != 1 {
+		t.Fatalf("the question is not due: %+v %v", due, err)
+	}
+	// Outside tasks are never the shared worker's.
+	if err := f.store.RetryHandoffDelivery(ctx, due[0], f.now); err != nil {
+		t.Fatal(err)
+	}
+	if shared, err := f.store.ClaimHandoffs(ctx, f.now, 8); err != nil || len(shared) != 0 {
+		t.Fatalf("the shared worker claimed %+v %v", shared, err)
+	}
+}
+
+// adr: 20261218143724 slice 5c — a handoff cancelled while its task is being
+// sent cancels the outside task its answer names.
+func TestA2AOutboundCancelDuringSend(t *testing.T) {
+	f, agent := newOutboundFixture(t, "", map[string]any{"estimate_cents": 0, "credential": "k-1"})
+	id := handoffID(t, f.call(t, "worker", "handoff", "send", findPapers), "pending")
+	var cancelErr error
+	agent.set(func() {
+		agent.onSend = func() {
+			_, cancelErr = f.pool.Exec(context.Background(), `UPDATE agent_handoffs SET state = 'cancelled', finished_at = $2, next_attempt_at = $2 WHERE id = $1`, id, f.now)
+		}
+	})
+	if err := f.h.DeliverA2AOutside(t.Context()); err != nil || cancelErr != nil {
+		t.Fatal(err, cancelErr)
+	}
+	if _, _, cancels, _ := agent.seen(); len(cancels) != 1 || cancels[0] != "t-1" {
+		t.Fatalf("outside cancels: %v", cancels)
+	}
+}
+
+// adr: 20261218143724 slice 5c — an overloaded token endpoint delays the
+// task; only a refusal of the credentials ends it.
+func TestA2AOutboundTokenRetry(t *testing.T) {
+	f, agent := newOutboundFixture(t, "/oauth-card.json", map[string]any{"estimate_cents": 0, "client_id": "app", "credential": "s3cret"})
+	state := func(id string) string {
+		t.Helper()
+		var s string
+		if err := f.pool.QueryRow(t.Context(), `SELECT state FROM agent_handoffs WHERE id = $1`, id).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	id := handoffID(t, f.call(t, "worker", "handoff", "send", findPapers), "pending")
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusTooManyRequests} {
+		agent.set(func() { agent.tokenStatus = status })
+		if err := f.h.DeliverA2AOutside(t.Context()); err == nil || state(id) != "pending" {
+			t.Fatalf("HTTP %d: %v, state %s", status, err, state(id))
+		}
+		f.now = f.now.Add((api.AgentA2AOutsideRetrySeconds + 1) * time.Second)
+	}
+	agent.set(func() { agent.tokenStatus = http.StatusUnauthorized })
+	if err := f.h.DeliverA2AOutside(t.Context()); err != nil || state(id) != "declined" {
+		t.Fatalf("refused credentials: %v, state %s", err, state(id))
+	}
+	agent.set(func() { agent.tokenStatus = http.StatusOK })
+	again := handoffID(t, f.call(t, "worker", "handoff", "again", findPapers), "pending")
+	if err := f.h.DeliverA2AOutside(t.Context()); err != nil || state(again) != "accepted" {
+		t.Fatalf("with a token: %v, state %s", err, state(again))
+	}
+}
+
+// adr: 20261218143724 slice 5c — the estimate of a task an outside agent took
+// counts against the mission after the handoff itself is gone.
+func TestA2AOutboundEstimateOutlivesHandoff(t *testing.T) {
+	f, agent := newOutboundFixture(t, "", map[string]any{"estimate_cents": 60, "credential": "k-1"})
+	f.h.MissionsReleased = func(context.Context, state.Account, string) bool { return true }
+	f.store.WithA2AChainHash(f.h.Callbacks.A2AChainHash)
+	m := mission(t, f.call(t, "worker", "start_mission", "start", map[string]any{"budget_cents": 100, "title": "Papers"}), "open")
+	id := handoffID(t, f.call(t, "worker", "handoff", "send", findPapers), "pending")
+	cost := func() int64 {
+		t.Helper()
+		var read api.AgentMission
+		r := httptest.NewRequest("GET", "/", nil)
+		r.SetPathValue("id", m.ID)
+		w := httptest.NewRecorder()
+		f.h.GetMission(w, r, state.Account{ID: callbackAccount})
+		if err := json.Unmarshal(w.Body.Bytes(), &read); err != nil || read.Cost == nil {
+			t.Fatalf("read: %d %s", w.Code, w.Body)
+		}
+		return read.Cost.TotalMillicents
+	}
+	const want = 60 * api.MillicentsPerCent
+	if got := cost(); got != want {
+		t.Fatalf("reserved %d", got)
+	}
+	agent.set(func() { agent.state = "TASK_STATE_COMPLETED" })
+	if err := f.h.DeliverA2AOutside(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := cost(); got != want {
+		t.Fatalf("taken: %d", got)
+	}
+	f.sql(t, `DELETE FROM agent_handoffs WHERE id = $1`, id)
+	if got := cost(); got != want {
+		t.Fatalf("after the handoff is gone: %d", got)
 	}
 }

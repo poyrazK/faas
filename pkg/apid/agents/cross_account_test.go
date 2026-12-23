@@ -444,9 +444,12 @@ func TestCrossAccountPaidSkills(t *testing.T) {
 	pg := state.NewPgStore(f.pool)
 	start := time.Date(f.now.Year(), f.now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 1, 0)
-	tasks, err := pg.ListAPIConsumerAgentTaskCharges(ctx, partnerAccount, partnerApp, consumer, start, end)
+	tasks, err := pg.ListAPIConsumerAgentTaskCharges(ctx, partnerAccount, partnerApp, consumer, start, end, nil)
 	if err != nil || len(tasks) != 1 || tasks[0].HandoffID != hid || tasks[0].Skill != "review" || tasks[0].AmountMillicents != 500*api.MillicentsPerCent {
 		t.Fatalf("statement tasks: %+v %v", tasks, err)
+	}
+	if left, err := pg.ListAPIConsumerAgentTaskCharges(ctx, partnerAccount, partnerApp, consumer, start, end, []string{hid}); err != nil || len(left) != 0 {
+		t.Fatalf("a billed charge is listed again: %+v %v", left, err)
 	}
 	statement, created, err := pg.CreateAPIConsumerUsageStatement(ctx, state.APIConsumerUsageStatementInput{AccountID: partnerAccount, AppID: partnerApp,
 		ConsumerID: consumer, PeriodStart: start, PeriodEnd: end, Revision: 1, Currency: "USD", AmountMillicents: 500 * api.MillicentsPerCent,

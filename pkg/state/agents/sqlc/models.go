@@ -146,6 +146,13 @@ type AgentCard struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type AgentContext struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	DeletedAt pgtype.Timestamptz
+}
+
 type AgentDelivery struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -452,6 +459,13 @@ type AgentMissionBudgetNotice struct {
 	FinishedAt         pgtype.Timestamptz
 }
 
+type AgentMissionEstimate struct {
+	HandoffID     pgtype.UUID
+	MissionID     pgtype.UUID
+	App           string
+	EstimateCents int64
+}
+
 type AgentMissionEvent struct {
 	ID        int64
 	MissionID pgtype.UUID
@@ -480,6 +494,7 @@ type AgentMissionParkedCall struct {
 	ParkedAt        pgtype.Timestamptz
 	LeaseUntil      pgtype.Timestamptz
 	LeaseToken      pgtype.UUID
+	Attempts        int32
 }
 
 type AgentMissionPost struct {
@@ -778,6 +793,16 @@ type AgentRunCapabilitySummary struct {
 	LastCallAt   pgtype.Timestamptz
 	TaintedAt    pgtype.Timestamptz
 	TaintSource  pgtype.Text
+}
+
+type AgentRunContext struct {
+	RunID            pgtype.UUID
+	AccountID        pgtype.UUID
+	ContextID        pgtype.UUID
+	RequestedVersion pgtype.Int4
+	VersionID        pgtype.UUID
+	PinnedAt         pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
 }
 
 type AgentRunEvent struct {

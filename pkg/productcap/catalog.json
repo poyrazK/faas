@@ -70,6 +70,31 @@
       ]
     },
     {
+      "id": "agent-contexts",
+      "name": "Agent context packages",
+      "category": "runtime",
+      "description": "Version the instructions, knowledge, examples and skills an agent reads as packages with dependencies, and serve a pinned resolution to agents as an index, files and keyword search.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261218233807-agent-context-packages-inspector-evals",
+      "acceptance_test": "pkg/apid/agentcontexts/handler_test.go::TestHandlerLifecycle",
+      "parent": "agents",
+      "routes": [
+        "/v1/agent-context-bindings",
+        "/v1/agent-context-needs",
+        "/v1/agent-context-packages",
+        "/v1/agent-context-resolutions",
+        "/v1/agent-context-runs",
+        "/v1/agent-contexts"
+      ],
+      "cli": [
+        "agent-contexts"
+      ],
+      "consumers": [
+        "outboundd"
+      ]
+    },
+    {
       "id": "agents",
       "name": "Agents",
       "category": "runtime",
@@ -2440,6 +2465,7 @@
       "description": "Branch a project environment in one step: configuration is copied and each workload reuses the parent's build, activating on its first request.",
       "maturity": "beta",
       "plans": [
+        "free",
         "hobby",
         "pro",
         "scale"
@@ -4764,8 +4790,10 @@
       "routes": [
         "/v1/account/platform-tenant-billing-policy",
         "/v1/account/platform-tenant-overdue-holds",
+        "/v1/account/platform-tenant-features",
         "/v1/account/platform-tenant-plans",
         "/v1/account/platform-tenants",
+        "/v1/apps/{}/tenant-feature-routes",
         "/v1/platform-tenant-self",
         "=/v1/account/platform-tenants/apply",
         "=/v1/platform-tenant-upgrade",

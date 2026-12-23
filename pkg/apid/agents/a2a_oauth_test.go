@@ -33,7 +33,7 @@ func TestA2AOAuth(t *testing.T) {
 	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
-			_ = json.NewEncoder(w).Encode(map[string]string{"issuer": srv.URL, "jwks_uri": srv.URL + "/jwks"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"issuer": srv.URL + "/", "jwks_uri": srv.URL + "/jwks"})
 		case "/jwks":
 			_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "k1", Algorithm: "ES256", Use: "sig"}}})
 		default:
@@ -71,25 +71,33 @@ func TestA2AOAuth(t *testing.T) {
 	if _, err := verifier.Discover(ctx, srv.URL+"/other"); err == nil {
 		t.Fatal("discovery of an issuer without metadata")
 	}
-	jwks, err := verifier.Discover(ctx, srv.URL)
-	if err != nil || jwks != srv.URL+"/jwks" {
-		t.Fatalf("discover: %q %v", jwks, err)
+	// Some issuers end in a slash, and so do their tokens' iss claims: the
+	// listing keeps the issuer as its metadata writes it.
+	issuer := srv.URL + "/"
+	found, err := verifier.Discover(ctx, srv.URL)
+	if err != nil || found.JWKSURL != srv.URL+"/jwks" || found.Issuer != issuer {
+		t.Fatalf("discover: %+v %v", found, err)
 	}
 	// A listing may name only an issuer: no Gregale account is listed.
-	l, err := f.store.CreateListing(ctx, agentstore.ListingIn{AccountID: partnerAccount, App: "partner", MaxConcurrent: 4, OAuthIssuer: srv.URL, OAuthJWKSURL: jwks})
-	if err != nil || l.OAuthIssuer != srv.URL {
+	l, err := f.store.CreateListing(ctx, agentstore.ListingIn{AccountID: partnerAccount, App: "partner", MaxConcurrent: 4, OAuthIssuer: found.Issuer, OAuthAudience: audience, OAuthJWKSURL: found.JWKSURL, MissionBudgetCents: 700})
+	if err != nil || l.OAuthIssuer != issuer {
 		t.Fatalf("listing: %+v %v", l, err)
 	}
 
-	one, handled, err := f.h.A2AOAuthCaller(ctx, "partner", token(srv.URL, "user-1", audience, soon))
+	if rows, err := f.store.Listings(ctx, partnerAccount); err != nil || len(rows) != 1 || rows[0].OAuthIssuer != issuer ||
+		rows[0].OAuthAudience != audience || rows[0].MissionBudgetCents != 700 {
+		t.Fatalf("listed: %+v %v", rows, err)
+	}
+
+	one, handled, err := f.h.A2AOAuthCaller(ctx, "partner", token(issuer, "user-1", audience, soon))
 	if !handled || err != nil || one.Consumer == "" {
 		t.Fatalf("a valid token: %+v %v %v", one, handled, err)
 	}
-	again, _, err := f.h.A2AOAuthCaller(ctx, "partner", token(srv.URL, "user-1", audience, soon))
+	again, _, err := f.h.A2AOAuthCaller(ctx, "partner", token(issuer, "user-1", audience, soon))
 	if err != nil || again.Consumer != one.Consumer {
 		t.Fatalf("the same subject got another consumer: %+v %v", again, err)
 	}
-	two, _, err := f.h.A2AOAuthCaller(ctx, "partner", token(srv.URL, "user-2", audience, soon))
+	two, _, err := f.h.A2AOAuthCaller(ctx, "partner", token(issuer, "user-2", audience, soon))
 	if err != nil || two.Consumer == "" || two.Consumer == one.Consumer {
 		t.Fatalf("a second subject: %+v %v", two, err)
 	}
@@ -98,10 +106,10 @@ func TestA2AOAuth(t *testing.T) {
 		t.Fatalf("consumer ref: %q %v", ref, err)
 	}
 	for name, bad := range map[string]string{
-		"wrong audience": token(srv.URL, "user-1", "https://elsewhere.example", soon),
-		"expired":        token(srv.URL, "user-1", audience, time.Now().Add(-time.Hour)),
-		"no subject":     token(srv.URL, "", audience, soon),
-		"tampered":       token(srv.URL, "user-1", audience, soon) + "x",
+		"wrong audience": token(issuer, "user-1", "https://elsewhere.example", soon),
+		"expired":        token(issuer, "user-1", audience, time.Now().Add(-time.Hour)),
+		"no subject":     token(issuer, "", audience, soon),
+		"tampered":       token(issuer, "user-1", audience, soon) + "x",
 	} {
 		if _, handled, err := f.h.A2AOAuthCaller(ctx, "partner", bad); !handled || !agents.IsA2AOAuthRefusal(err) {
 			t.Fatalf("%s: handled=%v err=%v", name, handled, err)
@@ -129,7 +137,7 @@ func TestA2AOAuth(t *testing.T) {
 
 	// A revoked consumer's tokens stop working.
 	f.sql(t, `UPDATE api_consumers SET status = 'revoked', revoked_at = now() WHERE id = $1`, one.Consumer)
-	if _, handled, err := f.h.A2AOAuthCaller(ctx, "partner", token(srv.URL, "user-1", audience, soon)); !handled || !agents.IsA2AOAuthRefusal(err) {
+	if _, handled, err := f.h.A2AOAuthCaller(ctx, "partner", token(issuer, "user-1", audience, soon)); !handled || !agents.IsA2AOAuthRefusal(err) {
 		t.Fatalf("a revoked consumer: handled=%v err=%v", handled, err)
 	}
 }

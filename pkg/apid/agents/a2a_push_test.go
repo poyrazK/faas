@@ -42,7 +42,7 @@ func TestA2APush(t *testing.T) {
 	}
 	deliver := func() {
 		t.Helper()
-		if _, err := f.h.DeliverHandoffs(ctx); err != nil && !strings.Contains(err.Error(), "a2a push") {
+		if _, err := deliverAll(ctx, f.h); err != nil && !strings.Contains(err.Error(), "a2a push") {
 			t.Fatal(err)
 		}
 	}

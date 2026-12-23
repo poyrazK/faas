@@ -486,6 +486,8 @@ jobs:
         run: make generate-check
       - name: sdk-check
         run: make sdk-check
+      - name: wsync SDK copy check
+        run: make check-wsync-sdk-sync
       # The parts of service-binding-contract.yml that api/openapi.yaml and
       # pkg/api/limits.go can break: seconds, no SDK install.
       - name: service-binding schema snapshot and SDK limits

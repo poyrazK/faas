@@ -185,12 +185,95 @@ func TestA2AInboundMissions(t *testing.T) {
 	}
 }
 
+// adr: 20261218143724 slice 5d — a task that lands while the idle sweep waits
+// for the mission keeps the mission open.
+func TestA2AMissionIdleRecheck(t *testing.T) {
+	f, caller := newA2AMissionFixture(t, agentstore.ListingIn{MissionBudgetCents: 500})
+	f.h.A2AMissions = func(context.Context, string) bool { return true }
+	ctx := t.Context()
+	msg := a2aInContext("m1", "ctx-1", "")
+	msg["configuration"] = map[string]any{"returnImmediately": true}
+	res, code := caller.rpc("SendMessage", msg)
+	if code != 0 {
+		t.Fatalf("send: %d", code)
+	}
+	id, _ := taskOf(t, res)
+	if _, code := caller.rpc("CancelTask", map[string]any{"id": id}); code != 0 {
+		t.Fatalf("cancel: %d", code)
+	}
+	f.now = f.now.Add((api.AgentA2AMissionIdleSeconds + 60) * time.Second)
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	var mission string
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM agent_missions WHERE a2a_context_id = 'ctx-1' AND state = 'open' FOR UPDATE`).Scan(&mission); err != nil {
+		t.Fatal(err)
+	}
+	swept := make(chan error, 1)
+	go func() { swept <- f.store.SweepMissions(ctx, f.now) }()
+	waitForLockWait(t, f)
+	if _, err := tx.Exec(ctx, `UPDATE agent_handoffs SET finished_at = $2 WHERE id = $1`, id, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-swept; err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	if err := f.pool.QueryRow(ctx, `SELECT state FROM agent_missions WHERE id = $1`, mission).Scan(&state); err != nil || state != "open" {
+		t.Fatalf("mission %q %v", state, err)
+	}
+}
+
+// adr: 20261218143724 slice 5a — an A2A message is held to its skill's input
+// schema, and the served card declares both of Gregale's extensions.
+func TestA2ASkillInput(t *testing.T) {
+	f, caller := newA2AMissionFixture(t, agentstore.ListingIn{})
+	card, err := agentcard.Validate(api.AgentCard{Name: "Partner reviewer", Description: "Reviews contracts for another company.", Accepts: []string{"handoffs", "a2a"},
+		Skills: []api.AgentCardSkill{{ID: "review", Description: "Review a contract.",
+			InputSchema: json.RawMessage(`{"type":"object","required":["party"],"properties":{"party":{"type":"string"}}}`)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SaveAgentCard(t.Context(), partnerAccount, partnerApp, partnerDeploy, card); err != nil {
+		t.Fatal(err)
+	}
+	send := func(id string, data any) int {
+		parts := []map[string]any{{"text": "Review the NDA"}}
+		if data != nil {
+			parts = append(parts, map[string]any{"data": data})
+		}
+		_, code := caller.rpc("SendMessage", map[string]any{"message": map[string]any{"messageId": id, "role": "ROLE_USER", "parts": parts},
+			"configuration": map[string]any{"returnImmediately": true}})
+		return code
+	}
+	if code := send("none", nil); code != -32602 {
+		t.Fatalf("no data part: %d", code)
+	}
+	if code := send("wrong", map[string]any{"party": 7}); code != -32602 {
+		t.Fatalf("wrong type: %d", code)
+	}
+	if code := send("ok", map[string]any{"party": "Acme"}); code != 0 {
+		t.Fatalf("matching input: %d", code)
+	}
+	body := caller.do("GET", "/.well-known/agent-card.json", nil, false).Body.String()
+	for _, uri := range []string{agentcard.ExtensionURI, agents.A2AChainExtension} {
+		if !strings.Contains(body, `"uri":"`+uri+`"`) {
+			t.Fatalf("the card does not declare %s: %s", uri, body)
+		}
+	}
+}
+
 func TestA2AManualAccept(t *testing.T) {
 	f, caller := newA2AMissionFixture(t, agentstore.ListingIn{ManualAccept: true})
 	ctx := t.Context()
 	deliver := func() {
 		t.Helper()
-		if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+		if _, err := deliverAll(ctx, f.h); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -261,7 +344,7 @@ func TestA2AOutboundChain(t *testing.T) {
 	sendOne := func(call, remote string) json.RawMessage {
 		t.Helper()
 		handoffID(t, f.call(t, "worker", "handoff", call, map[string]any{"agent": "a2a:" + remote, "task": "Find papers"}), "pending")
-		if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+		if _, err := deliverAll(ctx, f.h); err != nil {
 			t.Fatal(err)
 		}
 		_, _, _, sent := agent.seen()
