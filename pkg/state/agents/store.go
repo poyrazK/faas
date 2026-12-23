@@ -571,7 +571,7 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 				return fmt.Errorf("find deduped run: %w", err)
 			}
 		}
-		offerRevision, number, err := s.admissionOffer(ctx, tx, a, agent)
+		offer, number, err := s.admissionOffer(ctx, tx, a, agent)
 		if err != nil {
 			return err
 		}
@@ -582,8 +582,8 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 		if err := s.checkAdmission(ctx, tx, a, version); err != nil {
 			return err
 		}
-		if offerRevision != 0 {
-			if err := s.checkOffer(ctx, tx, a, version); err != nil {
+		if offer.Revision != 0 {
+			if err := s.checkOffer(ctx, tx, a, offer, version); err != nil {
 				return err
 			}
 		}
@@ -597,7 +597,7 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 		if err := s.resolveDeliveryTargets(ctx, tx, &a, version); err != nil {
 			return err
 		}
-		if id, err = s.insertRun(ctx, tx, a, agent.ID, version, offerRevision); err != nil {
+		if id, err = s.insertRun(ctx, tx, a, agent.ID, version, offer.Revision); err != nil {
 			return err
 		}
 		if err := s.linkContext(ctx, tx, a, id); err != nil {

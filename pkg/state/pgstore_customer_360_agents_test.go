@@ -74,6 +74,19 @@ func TestPgCustomer360AgentRuns(t *testing.T) {
 		totals[other] != (state.Customer360AgentTotals{Runs: 1, AICostMillicents: 7}) {
 		t.Fatalf("account agent runs = %+v, %v", totals, err)
 	}
+	// adr: 20261222164500 — a run on the customer's own key costs the
+	// seller nothing, so it counts as a run without model cost.
+	exec(`INSERT INTO agent_offers (agent_id, account_id) VALUES ($1, $2)`, report, account.ID)
+	exec(`INSERT INTO agent_offer_revisions (agent_id, revision, title, pricing_model, price_millicents, model_key) VALUES ($1, 1, 'R', 'per_run', 1, 'customer')`, report)
+	exec(`UPDATE agent_runs SET offer_revision = 1 WHERE agent_id = $1`, report)
+	runs, err = s.Customer360TenantAgentRuns(ctx, account.ID, tenant, start, end)
+	if err != nil || len(runs) != 2 || runs[1].AgentID != report || runs[1].Runs != 1 || runs[1].ModelCalls != 2 || runs[1].AICostMillicents != 0 {
+		t.Fatalf("customer key runs = %+v, %v", runs, err)
+	}
+	totals, err = s.Customer360AccountAgentRuns(ctx, account.ID, start, end)
+	if err != nil || totals[tenant] != (state.Customer360AgentTotals{Runs: 4, AICostMillicents: 140}) {
+		t.Fatalf("account totals with customer keys = %+v, %v", totals, err)
+	}
 	if _, err := s.Customer360TenantAgentRuns(ctx, account.ID, tenant, end, start); err == nil {
 		t.Fatal("inverted window accepted")
 	}

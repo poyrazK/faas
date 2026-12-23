@@ -17366,6 +17366,24 @@
     }
   },
   {
+    "table": "platform_tenant_model_keys",
+    "columns": [
+      "account_id",
+      "authorization_sealed",
+      "created_at",
+      "id",
+      "provider",
+      "tenant_id",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
     "table": "outbound_integration_credentials",
     "columns": [
       "account_id",
@@ -25938,6 +25956,7 @@
       "agent_version",
       "created_at",
       "description",
+      "model_key",
       "price_millicents",
       "pricing_model",
       "revision",

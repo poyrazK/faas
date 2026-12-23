@@ -41,3 +41,7 @@ func (h agentOffersHost) TenantByPath(w http.ResponseWriter, r *http.Request, ac
 func (h agentOffersHost) Audit(ctx context.Context, event, accountID string, fields map[string]any) {
 	h.s.audit.Emit(ctx, event, &accountID, fields)
 }
+
+func (h agentOffersHost) SealCredential(w http.ResponseWriter, authorization string) ([]byte, bool) {
+	return sealOutboundCredential(w, authorization)
+}

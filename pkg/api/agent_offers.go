@@ -1,6 +1,10 @@
 package api
 
-import "time"
+import (
+	"net/url"
+	"strings"
+	"time"
+)
 
 // Agent offers (ADR-20261222164500 slice 2). The routes belong to the
 // internal agent-offers capability and stay out of the public OpenAPI spec
@@ -8,6 +12,28 @@ import "time"
 
 // AgentPricingPerRun charges a fixed price for each run that succeeds.
 const AgentPricingPerRun = "per_run"
+
+// Whose provider key a tenant's run of an offered agent calls models with.
+const (
+	AgentModelKeySeller   = "seller"
+	AgentModelKeyCustomer = "customer"
+)
+
+// agentModelHosts are the providers' own API hosts.
+var agentModelHosts = map[string]string{AgentModelOpenAI: "api.openai.com", AgentModelAnthropic: "api.anthropic.com"}
+
+// AgentModelOfficialOrigin reports whether an integration's origin is the
+// provider's own API. A customer's key goes nowhere else: the seller chooses
+// the origin, and any other host would receive the key.
+func AgentModelOfficialOrigin(provider, origin string) bool {
+	host, known := agentModelHosts[provider]
+	u, err := url.Parse(origin)
+	if !known || err != nil {
+		return false
+	}
+	path := strings.TrimSuffix(u.EscapedPath(), "/")
+	return u.Scheme == "https" && u.User == nil && strings.EqualFold(u.Host, host) && (path == "" || path == "/v1")
+}
 
 // Agent offer problem and warning codes.
 const (
@@ -20,6 +46,13 @@ const (
 	// AgentWarningPriceBelowAICap: one run may spend more on models than
 	// the customer pays for it.
 	AgentWarningPriceBelowAICap = "agent_price_below_ai_cap"
+	// CodeAgentCustomerKeyRequired: the tenant has not stored its own key
+	// for a provider the agent calls.
+	CodeAgentCustomerKeyRequired = "agent_customer_key_required"
+	// CodeAgentCustomerKeyIntegration: the agent version cannot run on a
+	// customer's key.
+	CodeAgentCustomerKeyIntegration = "agent_customer_key_integration"
+	CodeAgentModelKeyNotFound       = "agent_model_key_not_found"
 )
 
 // AgentOfferPricing is what a customer pays, in USD millicents.
@@ -35,6 +68,9 @@ type AgentOfferRequest struct {
 	// Version pins an agent version; absent runs the latest.
 	Version *int              `json:"version,omitempty"`
 	Pricing AgentOfferPricing `json:"pricing"`
+	// ModelKey is seller (the default) or customer: whose provider key a
+	// tenant's run uses.
+	ModelKey string `json:"model_key,omitempty"`
 }
 
 // AgentOffer is an agent offered to the account's platform tenants. Every
@@ -46,6 +82,7 @@ type AgentOffer struct {
 	Description string              `json:"description,omitempty"`
 	Version     *int                `json:"version,omitempty"`
 	Pricing     AgentOfferPricing   `json:"pricing"`
+	ModelKey    string              `json:"model_key"`
 	Revision    int                 `json:"revision"`
 	CreatedAt   time.Time           `json:"created_at"`
 	RevisedAt   time.Time           `json:"revised_at"`
@@ -113,4 +150,22 @@ type AgentRunChargeList struct {
 // POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/waive.
 type WaiveAgentRunChargeRequest struct {
 	Reason string `json:"reason"`
+}
+
+// PutAgentModelKeyRequest is the body of
+// PUT /v1/platform-tenant-self/agent-model-keys/{provider}.
+type PutAgentModelKeyRequest struct {
+	Key string `json:"key"`
+}
+
+// AgentModelKey is a tenant's stored provider key. No response carries the
+// key itself.
+type AgentModelKey struct {
+	Provider  string    `json:"provider"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type AgentModelKeyList struct {
+	Items []AgentModelKey `json:"items"`
 }

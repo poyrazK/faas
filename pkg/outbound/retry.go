@@ -291,6 +291,9 @@ func cloneForRetry(ctx context.Context, req *http.Request) (*http.Request, error
 }
 
 func (h *Handler) recordProviderCooldown(ctx context.Context, integrationID, metricIntegrationID string, policyRevision int64, delay time.Duration) {
+	if isCustomerKeyCall(ctx) {
+		return
+	}
 	backend, ok := h.Backend.(ProviderCooldownBackend)
 	if !ok {
 		h.Metrics.ObserveProviderCooldown(metricIntegrationID, "unavailable")

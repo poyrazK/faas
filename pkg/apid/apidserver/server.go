@@ -3103,6 +3103,12 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.DeletePlanAgent))))
 	mux.HandleFunc("GET /v1/account/platform-tenants/{id}/agent-charges", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListCharges))))
 	mux.HandleFunc("POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/waive", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.WaiveCharge))))
+	// Slice 3: a tenant's own model keys. Only the tenant can store one.
+	mux.HandleFunc("GET /v1/account/platform-tenants/{id}/agent-model-keys", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListModelKeys))))
+	mux.HandleFunc("DELETE /v1/account/platform-tenants/{id}/agent-model-keys/{provider}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.DeleteModelKey))))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-model-keys", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentKeysManage)(s.agentOffers.ListSelfModelKeys)))
+	mux.HandleFunc("PUT /v1/platform-tenant-self/agent-model-keys/{provider}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentKeysManage)(s.agentOffers.PutSelfModelKey)))
+	mux.HandleFunc("DELETE /v1/platform-tenant-self/agent-model-keys/{provider}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentKeysManage)(s.agentOffers.DeleteSelfModelKey)))
 	mux.HandleFunc("GET /v1/account/customers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.customers.List))))
 	mux.HandleFunc("GET /v1/account/customers/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.customers.Get))))
 	mux.HandleFunc("GET /v1/apps/{slug}/auth-customers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.authCustomers.Get))))

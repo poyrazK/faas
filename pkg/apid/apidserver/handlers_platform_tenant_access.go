@@ -97,7 +97,7 @@ func (s *server) createPlatformTenantAccessToken(w http.ResponseWriter, r *http.
 			scope != api.ScopePlatformTenantEventsRead && scope != api.ScopePlatformTenantEventsManage &&
 			scope != api.ScopePlatformTenantStoredWorkflowsRead && scope != api.ScopePlatformTenantStoredWorkflowsManage &&
 			scope != api.ScopePlatformTenantPlanRead && scope != api.ScopePlatformTenantPlanManage &&
-			scope != api.ScopePlatformTenantHealthRead) || seen[scope] {
+			scope != api.ScopePlatformTenantHealthRead && scope != api.ScopePlatformTenantAgentKeysManage) || seen[scope] {
 			api.WriteProblem(w, api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
 				"Invalid platform tenant token scopes", "scopes may contain the supported platform_tenant:* self-service scopes"))
 			return

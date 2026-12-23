@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -523,6 +524,7 @@ func (h *Handler) runContextProblem(acct state.Account, a agentstore.Admission) 
 // problem maps a store error to the customer's problem.
 func (h *Handler) problem(acct state.Account, operation string, err error) *api.Problem {
 	var limit *agentstore.LimitError
+	var customerKey *agentstore.CustomerKeyError
 	var integration *agentstore.IntegrationError
 	switch {
 	case errors.As(err, &limit):
@@ -544,6 +546,12 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrPresetNotOfferable):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentPresetNotOfferable, "Preset cannot be offered",
 			"the agent is offered to platform tenants, but this version uses the claude-code preset, which cannot be sold on your model key")
+	case errors.As(err, &customerKey):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyRequired, "Customer model key required",
+			"the agent runs on the customer's own model key, and the tenant has stored none for "+strings.Join(customerKey.Providers, ", "))
+	case errors.Is(err, agentstore.ErrCustomerKeyIntegration):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyIntegration, "Agent cannot use customer keys",
+			"the agent is offered on the customer's own model key, but this version names no model integration, or one that is not on the provider's own API")
 	case errors.Is(err, agentstore.ErrTenantCurrency):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentTenantCurrency, "Tenant not billed in USD",
 			"the agent's offer is priced in USD, but the tenant's rate card is in another currency, so the run could not be billed")

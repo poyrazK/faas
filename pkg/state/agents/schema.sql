@@ -1675,7 +1675,18 @@ CREATE TABLE agent_offer_revisions (
  agent_version integer,
  pricing_model text NOT NULL,
  price_millicents bigint NOT NULL,
+ model_key text NOT NULL DEFAULT 'seller',
  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE platform_tenant_model_keys (
+ id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ tenant_id uuid NOT NULL,
+ provider text NOT NULL,
+ authorization_sealed bytea NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (tenant_id, provider)
 );
 CREATE TABLE agent_run_charge_queue (
  run_id uuid PRIMARY KEY

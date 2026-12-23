@@ -1118,6 +1118,7 @@ type AgentOfferRevision struct {
 	AgentVersion    pgtype.Int4
 	PricingModel    string
 	PriceMillicents int64
+	ModelKey        string
 	CreatedAt       pgtype.Timestamptz
 }
 
@@ -16475,6 +16476,16 @@ type PlatformTenantMeterUsageMinute struct {
 	WindowStart      pgtype.Timestamptz
 	Units            int64
 	UpdatedAt        pgtype.Timestamptz
+}
+
+type PlatformTenantModelKey struct {
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	TenantID            pgtype.UUID
+	Provider            string
+	AuthorizationSealed []byte
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
 }
 
 type PlatformTenantOffboardingReceipt struct {

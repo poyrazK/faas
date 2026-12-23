@@ -34,6 +34,9 @@ type OfferSpec struct {
 	Version         int
 	PricingModel    string
 	PriceMillicents int64
+	// ModelKey is whose provider key a tenant's run uses: the seller's or
+	// the customer's own.
+	ModelKey string
 }
 
 // Offer is an agent's offer at its latest revision.
@@ -56,6 +59,9 @@ type PlanAgent struct {
 // PutOffer offers an agent, or revises its offer. An offer equal to the
 // current one keeps its revision. It returns the version the offer runs.
 func (s *Store) PutOffer(ctx context.Context, accountID, agentName string, spec OfferSpec, maxOffers int) (offer Offer, version Version, err error) {
+	if spec.ModelKey == "" {
+		spec.ModelKey = api.AgentModelKeySeller
+	}
 	err = s.locked(ctx, accountID, func(tx pgx.Tx) error {
 		agent, err := s.activeAgent(ctx, tx, accountID, agentName)
 		if err != nil {
@@ -66,6 +72,11 @@ func (s *Store) PutOffer(ctx context.Context, accountID, agentName string, spec 
 		}
 		if version.Harness.Preset == api.AgentPresetClaudeCode {
 			return ErrPresetNotOfferable
+		}
+		if spec.ModelKey == api.AgentModelKeyCustomer {
+			if _, err := s.missingCustomerKeys(ctx, tx, accountID, "", agent.ID, version.Version); err != nil {
+				return err
+			}
 		}
 		current, active, err := s.offer(ctx, tx, accountID, agent.ID)
 		if err != nil && !errors.Is(err, ErrOfferNotFound) {
@@ -88,7 +99,7 @@ func (s *Store) PutOffer(ctx context.Context, accountID, agentName string, spec 
 		}
 		if err := s.q.InsertAgentOfferRevision(ctx, tx, sqlc.InsertAgentOfferRevisionParams{AgentID: agent.ID, Revision: revision, Title: spec.Title,
 			Description: spec.Description, AgentVersion: optInt(spec.Version), PricingModel: spec.PricingModel,
-			PriceMillicents: spec.PriceMillicents}); err != nil {
+			PriceMillicents: spec.PriceMillicents, ModelKey: spec.ModelKey}); err != nil {
 			return fmt.Errorf("save agent offer revision: %w", err)
 		}
 		offer, _, err = s.offer(ctx, tx, accountID, agent.ID)
@@ -167,18 +178,18 @@ func (s *Store) WithdrawOffer(ctx context.Context, accountID, agentName string) 
 	})
 }
 
-// admissionOffer is the offer revision a tenant's run is admitted under and
-// the version it runs; a revision of 0 means nothing is charged. A version
-// the caller names wins over the offer's.
-func (s *Store) admissionOffer(ctx context.Context, tx pgx.Tx, a Admission, agent Agent) (revision, version int, err error) {
+// admissionOffer is the offer a tenant's run is admitted under and the
+// version it runs; a revision of 0 means nothing is charged. A version the
+// caller names wins over the offer's.
+func (s *Store) admissionOffer(ctx context.Context, tx pgx.Tx, a Admission, agent Agent) (under Offer, version int, err error) {
 	version = a.Version
 	if a.TenantID != "" {
 		offer, active, err := s.offer(ctx, tx, a.AccountID, agent.ID)
 		if err != nil && !errors.Is(err, ErrOfferNotFound) {
-			return 0, 0, err
+			return Offer{}, 0, err
 		}
 		if active {
-			revision = offer.Revision
+			under = offer
 			if version == 0 {
 				version = offer.Version
 			}
@@ -187,13 +198,14 @@ func (s *Store) admissionOffer(ctx context.Context, tx pgx.Tx, a Admission, agen
 	if version == 0 {
 		version = agent.LatestVersion
 	}
-	return revision, version, nil
+	return under, version, nil
 }
 
 // checkOffer refuses a tenant's run under an offer that could not be
 // billed: a preset that cannot be offered, which a newer version may have
-// brought, or a tenant billed in another currency.
-func (s *Store) checkOffer(ctx context.Context, tx pgx.Tx, a Admission, v Version) error {
+// brought, or a tenant billed in another currency. An offer on the
+// customer's own keys also needs one for each provider the version names.
+func (s *Store) checkOffer(ctx context.Context, tx pgx.Tx, a Admission, offer Offer, v Version) error {
 	if v.Harness.Preset == api.AgentPresetClaudeCode {
 		return ErrPresetNotOfferable
 	}
@@ -203,6 +215,16 @@ func (s *Store) checkOffer(ctx context.Context, tx pgx.Tx, a Admission, v Versio
 	}
 	if foreign {
 		return ErrTenantCurrency
+	}
+	if offer.ModelKey != api.AgentModelKeyCustomer {
+		return nil
+	}
+	missing, err := s.missingCustomerKeys(ctx, tx, a.AccountID, a.TenantID, offer.AgentID, v.Version)
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		return &CustomerKeyError{Providers: missing}
 	}
 	return nil
 }
@@ -281,6 +303,6 @@ func (s *Store) planCurrency(ctx context.Context, db sqlc.DBTX, accountID, planI
 
 func offerFrom(row sqlc.GetAgentOfferRow) Offer {
 	return Offer{OfferSpec: OfferSpec{Title: row.Title, Description: row.Description, Version: int(row.AgentVersion),
-		PricingModel: row.PricingModel, PriceMillicents: row.PriceMillicents},
+		PricingModel: row.PricingModel, PriceMillicents: row.PriceMillicents, ModelKey: row.ModelKey},
 		AgentID: row.AgentID, AgentName: row.AgentName, Revision: int(row.Revision), CreatedAt: row.CreatedAt.Time, RevisedAt: row.RevisedAt.Time}
 }

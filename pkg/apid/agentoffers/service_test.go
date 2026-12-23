@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agentoffers"
+	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -35,6 +37,8 @@ type fake struct {
 	filter  state.AgentRunChargeFilter
 	charges []state.AgentRunCharge
 	audits  []string
+	sealed  string
+	keyed   string
 }
 
 func (s fakeStore) PutOffer(_ context.Context, _, name string, spec agentstore.OfferSpec, _ int) (agentstore.Offer, agentstore.Version, error) {
@@ -52,12 +56,22 @@ func (f *fake) WaiveAgentRunCharge(_ context.Context, _, _, run, reason string) 
 	return state.AgentRunCharge{RunID: run, AmountMillicents: 5, Waiver: &state.AgentRunChargeWaiver{Reason: reason}}, true, f.err
 }
 
+func (f *fake) SealCredential(_ http.ResponseWriter, authorization string) ([]byte, bool) {
+	f.sealed = authorization
+	return []byte("sealed"), true
+}
+
+func (s fakeStore) PutTenantModelKey(_ context.Context, _, tenant, provider string, _ []byte) (agentstore.ModelKey, error) {
+	s.f.keyed = tenant + "/" + provider
+	return agentstore.ModelKey{Provider: provider}, s.f.err
+}
+
 func (f *fake) Log() *slog.Logger                                      { return slog.New(slog.DiscardHandler) }
 func (f *fake) Offers() agentoffers.Store                              { return fakeStore{f: f} }
 func (f *fake) Charges() (state.AgentChargeStore, bool)                { return f, true }
 func (f *fake) TenantsAllowed(http.ResponseWriter, state.Account) bool { return true }
-func (f *fake) Audit(_ context.Context, event, _ string, _ map[string]any) {
-	f.audits = append(f.audits, event)
+func (f *fake) Audit(_ context.Context, event, _ string, fields map[string]any) {
+	f.audits = append(f.audits, fmt.Sprint(event, fields))
 }
 func (f *fake) TenantByPath(http.ResponseWriter, *http.Request, state.Account) (state.PlatformTenant, bool) {
 	return state.PlatformTenant{ID: "t"}, true
@@ -85,7 +99,9 @@ func TestPutOffer(t *testing.T) {
 		"too expensive": {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":1000000001}}`, "price_millicents"},
 		"usage pricing": {`{"title":"Triage","pricing":{"model":"usage","price_millicents":1}}`, "pricing.model"},
 		"version zero":  {`{"title":"Triage","version":0,"pricing":{"model":"per_run","price_millicents":1}}`, "version"},
-		"unknown field": {`{"title":"Triage","model_key":"customer","pricing":{"model":"per_run","price_millicents":1}}`, "model_key"},
+		"customer key":  {`{"title":"Triage","model_key":"customer","pricing":{"model":"per_run","price_millicents":1}}`, ""},
+		"other key":     {`{"title":"Triage","model_key":"mine","pricing":{"model":"per_run","price_millicents":1}}`, "model_key"},
+		"unknown field": {`{"title":"Triage","customer_start":true,"pricing":{"model":"per_run","price_millicents":1}}`, "customer_start"},
 	} {
 		f := &fake{}
 		rec := call((&agentoffers.Service{Host: f}).PutOffer, "/", tc.body)
@@ -110,6 +126,13 @@ func TestPutOfferWarnsBelowTheAIBudget(t *testing.T) {
 	}
 }
 
+func TestCustomerKeyOfferHasNoAIBudgetWarning(t *testing.T) {
+	rec := call((&agentoffers.Service{Host: &fake{budget: 50_000}}).PutOffer, "/", `{"title":"T","model_key":"customer","pricing":{"model":"per_run","price_millicents":1}}`)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "warnings") || !strings.Contains(rec.Body.String(), `"model_key":"customer"`) {
+		t.Fatalf("offer = %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		err    error
@@ -122,6 +145,9 @@ func TestRefusals(t *testing.T) {
 		{agentstore.ErrPlanNotFound, http.StatusNotFound, api.CodeAgentPlanNotFound},
 		{agentstore.ErrPresetNotOfferable, http.StatusConflict, api.CodeAgentPresetNotOfferable},
 		{agentstore.ErrTenantCurrency, http.StatusConflict, api.CodeAgentTenantCurrency},
+		{agentstore.ErrCustomerKeyIntegration, http.StatusConflict, api.CodeAgentCustomerKeyIntegration},
+		{agentstore.ErrModelKeyNotFound, http.StatusNotFound, api.CodeAgentModelKeyNotFound},
+		{agentstore.ErrTenantInactive, http.StatusConflict, api.CodeConflict},
 		{state.ErrNotFound, http.StatusNotFound, api.CodeAgentChargeNotFound},
 		{state.ErrAgentRunChargeFree, http.StatusConflict, api.CodeAgentChargeFree},
 		{state.ErrConflict, http.StatusConflict, api.CodeConflict},
@@ -167,5 +193,53 @@ func TestListChargesPages(t *testing.T) {
 		if rec := call(s.ListCharges, "/?"+query, ""); rec.Code < 400 || rec.Code >= 500 {
 			t.Errorf("%s: %d", query, rec.Code)
 		}
+	}
+}
+
+func TestPutSelfModelKey(t *testing.T) {
+	openAI, anthropic := "sk-proj-"+strings.Repeat("a", 40), "sk-ant-api03-"+strings.Repeat("b", 40)
+	for name, tc := range map[string]struct {
+		provider, key string
+		sealed        string // empty when the key is refused
+	}{
+		"openai":              {"openai", openAI, "Bearer " + openAI},
+		"trimmed":             {"openai", " " + openAI + "\n", "Bearer " + openAI},
+		"anthropic":           {"anthropic", anthropic, anthropic},
+		"wrong provider":      {"openai", anthropic, ""},
+		"claude subscription": {"anthropic", "sk-ant-oat01-" + strings.Repeat("c", 40), ""},
+		"header injection":    {"openai", openAI + "\r\nX-Evil: 1", ""},
+		"too short":           {"openai", "sk-1", ""},
+		"unknown provider":    {"gemini", openAI, ""},
+	} {
+		f := &fake{}
+		body, err := json.Marshal(api.PutAgentModelKeyRequest{Key: tc.key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPut, "/", strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		req.SetPathValue("provider", tc.provider)
+		req = req.WithContext(authmw.WithPrincipal(req.Context(), state.Account{ID: "a"}, &state.APIKey{PlatformTenantID: "tenant-1"}, nil))
+		(&agentoffers.Service{Host: f}).PutSelfModelKey(rec, req, state.Account{ID: "a", Plan: api.PlanPro})
+		if tc.sealed == "" {
+			if rec.Code < 400 || rec.Code >= 500 || f.sealed != "" || f.keyed != "" || strings.Contains(rec.Body.String(), tc.key) {
+				t.Errorf("%s: %d %s, sealed %q", name, rec.Code, rec.Body, f.sealed)
+			}
+			continue
+		}
+		if rec.Code != http.StatusOK || f.sealed != tc.sealed || f.keyed != "tenant-1/"+tc.provider || len(f.audits) != 1 {
+			t.Errorf("%s: %d %s, sealed %q for %q", name, rec.Code, rec.Body, f.sealed, f.keyed)
+		}
+		if secret := strings.TrimSpace(tc.key); strings.Contains(rec.Body.String()+f.audits[0], secret) {
+			t.Errorf("%s: the key left the request", name)
+		}
+	}
+}
+
+func TestModelKeyNeedsATenantToken(t *testing.T) {
+	f := &fake{}
+	if rec := call((&agentoffers.Service{Host: f}).PutSelfModelKey, "/", `{"key":"sk-aaaaaaaaaaaaaaaaaaaaaaaa"}`); rec.Code != http.StatusForbidden || f.sealed != "" {
+		t.Fatalf("the seller stored a customer's key: %d %s", rec.Code, rec.Body)
 	}
 }

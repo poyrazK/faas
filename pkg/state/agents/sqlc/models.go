@@ -326,6 +326,7 @@ type AgentOfferRevision struct {
 	AgentVersion    pgtype.Int4
 	PricingModel    string
 	PriceMillicents int64
+	ModelKey        string
 	CreatedAt       pgtype.Timestamptz
 }
 
@@ -802,6 +803,16 @@ type PlatformTenant struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
 	Status    string
+}
+
+type PlatformTenantModelKey struct {
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	TenantID            pgtype.UUID
+	Provider            string
+	AuthorizationSealed []byte
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
 }
 
 type PlatformTenantPlan struct {

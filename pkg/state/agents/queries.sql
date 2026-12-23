@@ -5927,13 +5927,13 @@ UPDATE sandbox_tool_statements SET handoff_invoice_id=sqlc.arg(invoice_id)::text
 -- name: GetAgentOffer :one
 -- The agent's offer, withdrawn or not, at its latest revision (ADR-20261222164500 §1).
 SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model,r.price_millicents,o.created_at,r.created_at AS revised_at
+  r.pricing_model,r.price_millicents,r.model_key,o.created_at,r.created_at AS revised_at
  FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
  WHERE o.agent_id=sqlc.arg(agent_id)::text::uuid AND o.account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListAgentOffers :many
 SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model,r.price_millicents,o.created_at,r.created_at AS revised_at
+  r.pricing_model,r.price_millicents,r.model_key,o.created_at,r.created_at AS revised_at
  FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
  WHERE o.account_id=sqlc.arg(account_id)::text::uuid AND o.state='active' AND a.state='active'
  ORDER BY a.name;
@@ -5948,9 +5948,9 @@ INSERT INTO agent_offers (agent_id,account_id) VALUES (sqlc.arg(agent_id)::text:
  RETURNING latest_revision;
 
 -- name: InsertAgentOfferRevision :exec
-INSERT INTO agent_offer_revisions (agent_id,revision,title,description,agent_version,pricing_model,price_millicents)
+INSERT INTO agent_offer_revisions (agent_id,revision,title,description,agent_version,pricing_model,price_millicents,model_key)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(revision)::integer,sqlc.arg(title)::text,sqlc.arg(description)::text,
-  sqlc.narg(agent_version)::integer,sqlc.arg(pricing_model)::text,sqlc.arg(price_millicents)::bigint);
+  sqlc.narg(agent_version)::integer,sqlc.arg(pricing_model)::text,sqlc.arg(price_millicents)::bigint,sqlc.arg(model_key)::text);
 
 -- name: WithdrawAgentOffer :execrows
 UPDATE agent_offers SET state='withdrawn', updated_at=now()
@@ -5962,6 +5962,31 @@ SELECT EXISTS (SELECT 1 FROM (
   SELECT DISTINCT ON (unit) currency FROM platform_tenant_rate_cards
    WHERE platform_tenant_id=sqlc.arg(tenant_id)::text::uuid AND effective_from<=now()
    ORDER BY unit, effective_from DESC) card WHERE card.currency<>'USD')::boolean;
+
+-- name: VersionModelOrigins :many
+-- Where each provider a version names is called, and whether the tenant
+-- stored its own key for it (ADR-20261222164500 slice 3).
+SELECT named.key::text AS provider, coalesce(i.origin, '')::text AS origin,
+  EXISTS (SELECT 1 FROM platform_tenant_model_keys k WHERE k.account_id=v.account_id AND k.tenant_id=sqlc.narg(tenant_id)::text::uuid AND k.provider=named.key)::boolean AS has_key
+ FROM agent_versions v CROSS JOIN LATERAL jsonb_each_text(v.model_integrations) named
+ LEFT JOIN outbound_integrations i ON i.id=named.value::uuid AND i.account_id=v.account_id
+ WHERE v.account_id=sqlc.arg(account_id)::text::uuid AND v.agent_id=sqlc.arg(agent_id)::text::uuid AND v.version=sqlc.arg(version)::integer
+ ORDER BY 1;
+
+-- name: PutTenantModelKey :one
+INSERT INTO platform_tenant_model_keys (account_id,tenant_id,provider,authorization_sealed)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(tenant_id)::text::uuid,sqlc.arg(provider)::text,sqlc.arg(authorization_sealed)::bytea)
+ ON CONFLICT (tenant_id,provider) DO UPDATE SET authorization_sealed=EXCLUDED.authorization_sealed, updated_at=now()
+ RETURNING provider,created_at,updated_at;
+
+-- name: ListTenantModelKeys :many
+-- Never the sealed value: only outboundd reads it.
+SELECT provider,created_at,updated_at FROM platform_tenant_model_keys
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND tenant_id=sqlc.arg(tenant_id)::text::uuid ORDER BY provider;
+
+-- name: DeleteTenantModelKey :execrows
+DELETE FROM platform_tenant_model_keys
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND tenant_id=sqlc.arg(tenant_id)::text::uuid AND provider=sqlc.arg(provider)::text;
 
 -- name: QueueAgentRunCharge :exec
 INSERT INTO agent_run_charge_queue (run_id) VALUES (sqlc.arg(run_id)::text::uuid);

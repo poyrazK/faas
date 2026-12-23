@@ -41769,8 +41769,10 @@ CREATE TABLE public.agent_offer_revisions (
     agent_version integer,
     pricing_model text NOT NULL,
     price_millicents bigint NOT NULL,
+    model_key text DEFAULT 'seller'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT agent_offer_revisions_description_check CHECK ((char_length(description) <= 2000)),
+    CONSTRAINT agent_offer_revisions_model_key_check CHECK ((model_key = ANY (ARRAY['seller'::text, 'customer'::text]))),
     CONSTRAINT agent_offer_revisions_price_millicents_check CHECK (((price_millicents >= 0) AND (price_millicents <= 1000000000))),
     CONSTRAINT agent_offer_revisions_pricing_model_check CHECK ((pricing_model = 'per_run'::text)),
     CONSTRAINT agent_offer_revisions_revision_check CHECK ((revision >= 1)),
@@ -68873,7 +68875,7 @@ CREATE TABLE public.platform_tenant_access_tokens (
     CONSTRAINT platform_tenant_access_tokens_credhash_chk CHECK ((octet_length(token_hash) = ANY (ARRAY[32, 33]))),
     CONSTRAINT platform_tenant_access_tokens_name_check CHECK (((length(name) >= 1) AND (length(name) <= 64))),
     CONSTRAINT platform_tenant_access_tokens_prefix_check CHECK ((prefix ~ '^fp_tenant_[0-9a-f]{8}$'::text)),
-    CONSTRAINT platform_tenant_access_tokens_scopes_v3_chk CHECK (((cardinality(scopes) > 0) AND (scopes <@ ARRAY['platform_tenant:usage:read'::text, 'platform_tenant:statements:read'::text, 'platform_tenant:activation:read'::text, 'platform_tenant:hostnames:manage'::text, 'platform_tenant:credentials:read'::text, 'platform_tenant:credentials:manage'::text, 'platform_tenant:consumers:manage'::text, 'platform_tenant:invocations:read'::text, 'platform_tenant:invocations:manage'::text, 'platform_tenant:operations:read'::text, 'platform_tenant:operations:manage'::text, 'platform_tenant:events:read'::text, 'platform_tenant:events:manage'::text, 'platform_tenant:stored_workflows:read'::text, 'platform_tenant:stored_workflows:manage'::text, 'platform_tenant:plan:read'::text, 'platform_tenant:plan:manage'::text, 'platform_tenant:health:read'::text])))
+    CONSTRAINT platform_tenant_access_tokens_scopes_v4_chk CHECK (((cardinality(scopes) > 0) AND (scopes <@ ARRAY['platform_tenant:usage:read'::text, 'platform_tenant:statements:read'::text, 'platform_tenant:activation:read'::text, 'platform_tenant:hostnames:manage'::text, 'platform_tenant:credentials:read'::text, 'platform_tenant:credentials:manage'::text, 'platform_tenant:consumers:manage'::text, 'platform_tenant:invocations:read'::text, 'platform_tenant:invocations:manage'::text, 'platform_tenant:operations:read'::text, 'platform_tenant:operations:manage'::text, 'platform_tenant:events:read'::text, 'platform_tenant:events:manage'::text, 'platform_tenant:stored_workflows:read'::text, 'platform_tenant:stored_workflows:manage'::text, 'platform_tenant:plan:read'::text, 'platform_tenant:plan:manage'::text, 'platform_tenant:health:read'::text, 'platform_tenant:agents:keys'::text])))
 );
 
 
@@ -69137,6 +69139,23 @@ CREATE TABLE public.platform_tenant_meter_usage_minutes (
 --
 
 COMMENT ON TABLE public.platform_tenant_meter_usage_minutes IS 'Units an app reported per platform tenant subject, meter and UTC minute for billable requests (ADR-1319).';
+
+
+--
+-- Name: platform_tenant_model_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_model_keys (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    provider text NOT NULL,
+    authorization_sealed bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_tenant_model_keys_authorization_sealed_check CHECK ((octet_length(authorization_sealed) > 0)),
+    CONSTRAINT platform_tenant_model_keys_provider_check CHECK ((provider = ANY (ARRAY['openai'::text, 'anthropic'::text])))
+);
 
 
 --
@@ -96799,6 +96818,22 @@ ALTER TABLE ONLY public.platform_tenant_hostname_policies
 
 ALTER TABLE ONLY public.platform_tenant_meter_usage_minutes
     ADD CONSTRAINT platform_tenant_meter_usage_minutes_pkey PRIMARY KEY (account_id, platform_tenant_id, app_id, source_kind, subject_key, meter, window_start);
+
+
+--
+-- Name: platform_tenant_model_keys platform_tenant_model_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_model_keys
+    ADD CONSTRAINT platform_tenant_model_keys_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: platform_tenant_model_keys platform_tenant_model_keys_tenant_provider_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_model_keys
+    ADD CONSTRAINT platform_tenant_model_keys_tenant_provider_key UNIQUE (tenant_id, provider);
 
 
 --
@@ -143816,6 +143851,22 @@ ALTER TABLE ONLY public.platform_tenant_hostname_policies
 
 ALTER TABLE ONLY public.platform_tenant_meter_usage_minutes
     ADD CONSTRAINT platform_tenant_meter_usage_minutes_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_model_keys platform_tenant_model_keys_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_model_keys
+    ADD CONSTRAINT platform_tenant_model_keys_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_model_keys platform_tenant_model_keys_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_model_keys
+    ADD CONSTRAINT platform_tenant_model_keys_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
 
 
 --

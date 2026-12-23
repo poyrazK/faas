@@ -107,7 +107,9 @@
       "routes": [
         "/v1/agent-offers",
         "/v1/account/platform-tenant-plans/{}/agents",
-        "/v1/account/platform-tenants/{}/agent-charges"
+        "/v1/account/platform-tenants/{}/agent-charges",
+        "/v1/account/platform-tenants/{}/agent-model-keys",
+        "/v1/platform-tenant-self/agent-model-keys"
       ]
     },
     {

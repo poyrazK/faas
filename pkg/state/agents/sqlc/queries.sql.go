@@ -4071,6 +4071,25 @@ func (q *Queries) DeleteSandboxVolume(ctx context.Context, db DBTX, sessionID st
 	return result.RowsAffected(), nil
 }
 
+const deleteTenantModelKey = `-- name: DeleteTenantModelKey :execrows
+DELETE FROM platform_tenant_model_keys
+ WHERE account_id=$1::text::uuid AND tenant_id=$2::text::uuid AND provider=$3::text
+`
+
+type DeleteTenantModelKeyParams struct {
+	AccountID string
+	TenantID  string
+	Provider  string
+}
+
+func (q *Queries) DeleteTenantModelKey(ctx context.Context, db DBTX, arg DeleteTenantModelKeyParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteTenantModelKey, arg.AccountID, arg.TenantID, arg.Provider)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteTenantPlanAgent = `-- name: DeleteTenantPlanAgent :execrows
 DELETE FROM platform_tenant_plan_agents
  WHERE plan_id=$1::text::uuid AND agent_id=$2::text::uuid AND account_id=$3::text::uuid
@@ -5951,7 +5970,7 @@ func (q *Queries) GetActiveAgent(ctx context.Context, db DBTX, arg GetActiveAgen
 
 const getAgentOffer = `-- name: GetAgentOffer :one
 SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model,r.price_millicents,o.created_at,r.created_at AS revised_at
+  r.pricing_model,r.price_millicents,r.model_key,o.created_at,r.created_at AS revised_at
  FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
  WHERE o.agent_id=$1::text::uuid AND o.account_id=$2::text::uuid
 `
@@ -5971,6 +5990,7 @@ type GetAgentOfferRow struct {
 	AgentVersion    int32
 	PricingModel    string
 	PriceMillicents int64
+	ModelKey        string
 	CreatedAt       pgtype.Timestamptz
 	RevisedAt       pgtype.Timestamptz
 }
@@ -5989,6 +6009,7 @@ func (q *Queries) GetAgentOffer(ctx context.Context, db DBTX, arg GetAgentOfferP
 		&i.AgentVersion,
 		&i.PricingModel,
 		&i.PriceMillicents,
+		&i.ModelKey,
 		&i.CreatedAt,
 		&i.RevisedAt,
 	)
@@ -8308,9 +8329,9 @@ func (q *Queries) InsertAgentHandoff(ctx context.Context, db DBTX, arg InsertAge
 }
 
 const insertAgentOfferRevision = `-- name: InsertAgentOfferRevision :exec
-INSERT INTO agent_offer_revisions (agent_id,revision,title,description,agent_version,pricing_model,price_millicents)
+INSERT INTO agent_offer_revisions (agent_id,revision,title,description,agent_version,pricing_model,price_millicents,model_key)
  VALUES ($1::text::uuid,$2::integer,$3::text,$4::text,
-  $5::integer,$6::text,$7::bigint)
+  $5::integer,$6::text,$7::bigint,$8::text)
 `
 
 type InsertAgentOfferRevisionParams struct {
@@ -8321,6 +8342,7 @@ type InsertAgentOfferRevisionParams struct {
 	AgentVersion    pgtype.Int4
 	PricingModel    string
 	PriceMillicents int64
+	ModelKey        string
 }
 
 func (q *Queries) InsertAgentOfferRevision(ctx context.Context, db DBTX, arg InsertAgentOfferRevisionParams) error {
@@ -8332,6 +8354,7 @@ func (q *Queries) InsertAgentOfferRevision(ctx context.Context, db DBTX, arg Ins
 		arg.AgentVersion,
 		arg.PricingModel,
 		arg.PriceMillicents,
+		arg.ModelKey,
 	)
 	return err
 }
@@ -10286,7 +10309,7 @@ func (q *Queries) ListAgentModelIntegrations(ctx context.Context, db DBTX, arg L
 
 const listAgentOffers = `-- name: ListAgentOffers :many
 SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model,r.price_millicents,o.created_at,r.created_at AS revised_at
+  r.pricing_model,r.price_millicents,r.model_key,o.created_at,r.created_at AS revised_at
  FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
  WHERE o.account_id=$1::text::uuid AND o.state='active' AND a.state='active'
  ORDER BY a.name
@@ -10302,6 +10325,7 @@ type ListAgentOffersRow struct {
 	AgentVersion    int32
 	PricingModel    string
 	PriceMillicents int64
+	ModelKey        string
 	CreatedAt       pgtype.Timestamptz
 	RevisedAt       pgtype.Timestamptz
 }
@@ -10325,6 +10349,7 @@ func (q *Queries) ListAgentOffers(ctx context.Context, db DBTX, accountID string
 			&i.AgentVersion,
 			&i.PricingModel,
 			&i.PriceMillicents,
+			&i.ModelKey,
 			&i.CreatedAt,
 			&i.RevisedAt,
 		); err != nil {
@@ -13088,6 +13113,43 @@ func (q *Queries) ListSweepableSandboxSnapshots(ctx context.Context, db DBTX, ar
 	return items, nil
 }
 
+const listTenantModelKeys = `-- name: ListTenantModelKeys :many
+SELECT provider,created_at,updated_at FROM platform_tenant_model_keys
+ WHERE account_id=$1::text::uuid AND tenant_id=$2::text::uuid ORDER BY provider
+`
+
+type ListTenantModelKeysParams struct {
+	AccountID string
+	TenantID  string
+}
+
+type ListTenantModelKeysRow struct {
+	Provider  string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+// Never the sealed value: only outboundd reads it.
+func (q *Queries) ListTenantModelKeys(ctx context.Context, db DBTX, arg ListTenantModelKeysParams) ([]ListTenantModelKeysRow, error) {
+	rows, err := db.Query(ctx, listTenantModelKeys, arg.AccountID, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTenantModelKeysRow{}
+	for rows.Next() {
+		var i ListTenantModelKeysRow
+		if err := rows.Scan(&i.Provider, &i.CreatedAt, &i.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTenantPlanAgents = `-- name: ListTenantPlanAgents :many
 SELECT a.name AS agent_name,p.included_runs_per_month,p.updated_at
  FROM platform_tenant_plan_agents p JOIN agents a ON a.id=p.agent_id
@@ -15455,6 +15517,38 @@ type PutSandboxWorkspaceCancellationParams struct {
 func (q *Queries) PutSandboxWorkspaceCancellation(ctx context.Context, db DBTX, arg PutSandboxWorkspaceCancellationParams) error {
 	_, err := db.Exec(ctx, putSandboxWorkspaceCancellation, arg.CancellationKey, arg.AccountID)
 	return err
+}
+
+const putTenantModelKey = `-- name: PutTenantModelKey :one
+INSERT INTO platform_tenant_model_keys (account_id,tenant_id,provider,authorization_sealed)
+ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::bytea)
+ ON CONFLICT (tenant_id,provider) DO UPDATE SET authorization_sealed=EXCLUDED.authorization_sealed, updated_at=now()
+ RETURNING provider,created_at,updated_at
+`
+
+type PutTenantModelKeyParams struct {
+	AccountID           string
+	TenantID            string
+	Provider            string
+	AuthorizationSealed []byte
+}
+
+type PutTenantModelKeyRow struct {
+	Provider  string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) PutTenantModelKey(ctx context.Context, db DBTX, arg PutTenantModelKeyParams) (PutTenantModelKeyRow, error) {
+	row := db.QueryRow(ctx, putTenantModelKey,
+		arg.AccountID,
+		arg.TenantID,
+		arg.Provider,
+		arg.AuthorizationSealed,
+	)
+	var i PutTenantModelKeyRow
+	err := row.Scan(&i.Provider, &i.CreatedAt, &i.UpdatedAt)
+	return i, err
 }
 
 const putTenantPlanAgent = `-- name: PutTenantPlanAgent :exec
@@ -21410,6 +21504,55 @@ func (q *Queries) UpsertSandboxPort(ctx context.Context, db DBTX, arg UpsertSand
 		&i.TcpPublicPort,
 	)
 	return i, err
+}
+
+const versionModelOrigins = `-- name: VersionModelOrigins :many
+SELECT named.key::text AS provider, coalesce(i.origin, '')::text AS origin,
+  EXISTS (SELECT 1 FROM platform_tenant_model_keys k WHERE k.account_id=v.account_id AND k.tenant_id=$1::text::uuid AND k.provider=named.key)::boolean AS has_key
+ FROM agent_versions v CROSS JOIN LATERAL jsonb_each_text(v.model_integrations) named
+ LEFT JOIN outbound_integrations i ON i.id=named.value::uuid AND i.account_id=v.account_id
+ WHERE v.account_id=$2::text::uuid AND v.agent_id=$3::text::uuid AND v.version=$4::integer
+ ORDER BY 1
+`
+
+type VersionModelOriginsParams struct {
+	TenantID  pgtype.Text
+	AccountID string
+	AgentID   string
+	Version   int32
+}
+
+type VersionModelOriginsRow struct {
+	Provider string
+	Origin   string
+	HasKey   bool
+}
+
+// Where each provider a version names is called, and whether the tenant
+// stored its own key for it (ADR-20261222164500 slice 3).
+func (q *Queries) VersionModelOrigins(ctx context.Context, db DBTX, arg VersionModelOriginsParams) ([]VersionModelOriginsRow, error) {
+	rows, err := db.Query(ctx, versionModelOrigins,
+		arg.TenantID,
+		arg.AccountID,
+		arg.AgentID,
+		arg.Version,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []VersionModelOriginsRow{}
+	for rows.Next() {
+		var i VersionModelOriginsRow
+		if err := rows.Scan(&i.Provider, &i.Origin, &i.HasKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const waitSandboxDesktopRun = `-- name: WaitSandboxDesktopRun :execrows

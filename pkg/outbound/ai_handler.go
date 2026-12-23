@@ -349,6 +349,13 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	h.Metrics.ObserveAIUsage(metricIntegrationID, outcome, usage, timeToFirstByte)
 	h.settleAgentRunSpend(ctx, settlement.leaseID, cost, metricIntegrationID)
 	h.noteModelCall(ctx, integration, usage, outcome, cost)
+	promptCacheSaved := promptCacheSavedMillicents(integration, usage, cost)
+	if isCustomerKeyCall(ctx) {
+		// The customer pays its provider: the run's own ledger above has the
+		// cost, and the seller's records count tokens only.
+		exact, cost, settledCost, promptCacheSaved = aiExactCost{}, 0, 0, 0
+		settled.cost = exact
+	}
 	span.SetAttributes(aiSpanAttributes(integration.AIProvider, outcome, usage, timeToFirstByte)...)
 	if settlement.response != nil && settlement.response.result != "" {
 		span.SetAttributes(attribute.String("gregale.ai.response_check", settlement.response.result))
@@ -388,7 +395,7 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 		EndUser:      settlement.endUser, Tags: settlement.tags, LeaseID: settlement.leaseID,
 		PlatformTenantID:           settlement.customer,
 		AgentRun:                   isAgentRun,
-		PromptCacheSavedMillicents: promptCacheSavedMillicents(integration, usage, cost),
+		PromptCacheSavedMillicents: promptCacheSaved,
 		TraceID:                    settlement.traceID, ToolCalls: settled.toolCalls, ToolSignature: settled.toolSignature,
 		CallID: settlement.callID, QualityFlags: settled.qualityFlags, InstanceID: instanceID,
 		settledCost: &settledCost,
@@ -446,6 +453,9 @@ func (h *Handler) settleAICacheHit(ctx context.Context, integration Integration,
 	observer *aiUsageObserver, span oteltrace.Span, metricIntegrationID string) {
 	usage := observer.Finish()
 	saved := aiCallCostMillicents(integration, usage)
+	if isCustomerKeyCall(ctx) {
+		saved = 0
+	}
 	span.SetAttributes(attribute.Int64("gregale.ai.cache_saved_millicents", saved))
 	h.Metrics.ObserveAIResponseCacheSaved(metricIntegrationID, saved)
 	recorder, ok := h.Backend.(AIUsageBackend)

@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS agent_offer_revisions (
     agent_version    integer,
     pricing_model    text NOT NULL CHECK (pricing_model IN ('per_run')),
     price_millicents bigint NOT NULL CHECK (price_millicents BETWEEN 0 AND 1000000000),
+    -- Whose provider key a tenant's run calls models with (slice 3).
+    model_key        text NOT NULL DEFAULT 'seller' CHECK (model_key IN ('seller', 'customer')),
     created_at       timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (agent_id, revision),
     CONSTRAINT agent_offer_revisions_version_fkey FOREIGN KEY (agent_id, agent_version) REFERENCES agent_versions(agent_id, version) ON DELETE CASCADE

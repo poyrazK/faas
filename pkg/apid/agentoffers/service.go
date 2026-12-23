@@ -42,6 +42,9 @@ type Store interface {
 	PutPlanAgent(ctx context.Context, accountID, planID, agentName string, included int64) error
 	DeletePlanAgent(ctx context.Context, accountID, planID, agentName string) error
 	PlanAgents(ctx context.Context, accountID, planID string) ([]agentstore.PlanAgent, error)
+	PutTenantModelKey(ctx context.Context, accountID, tenantID, provider string, sealed []byte) (agentstore.ModelKey, error)
+	TenantModelKeys(ctx context.Context, accountID, tenantID string) ([]agentstore.ModelKey, error)
+	DeleteTenantModelKey(ctx context.Context, accountID, tenantID, provider string) error
 }
 
 var _ Store = (*agentstore.Store)(nil)
@@ -58,6 +61,9 @@ type Host interface {
 	// TenantByPath resolves the {id} tenant; on false it has written the
 	// problem.
 	TenantByPath(w http.ResponseWriter, r *http.Request, acct state.Account) (state.PlatformTenant, bool)
+	// SealCredential seals a provider credential for outboundd only; on
+	// false it has written the problem.
+	SealCredential(w http.ResponseWriter, authorization string) ([]byte, bool)
 	Audit(ctx context.Context, event, accountID string, fields map[string]any)
 }
 
@@ -99,7 +105,7 @@ func (s *Service) PutOffer(w http.ResponseWriter, r *http.Request, acct state.Ac
 		return
 	}
 	s.Host.Audit(r.Context(), "agent_offer.saved", acct.ID, map[string]any{"agent_id": offer.AgentID, "revision": offer.Revision,
-		"price_millicents": offer.PriceMillicents})
+		"price_millicents": offer.PriceMillicents, "model_key": offer.ModelKey})
 	out := offerJSON(offer)
 	out.Warnings = priceWarnings(offer, version, acct.Plan)
 	httpkit.WriteJSON(w, http.StatusOK, out)
@@ -127,11 +133,23 @@ func offerSpec(body api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) 
 		return spec, api.ErrValidation(fmt.Sprintf("pricing.price_millicents must be 0 to %d", api.AgentOfferPriceMaxMillicents))
 	}
 	spec.PriceMillicents = *price
+	switch body.ModelKey {
+	case "", api.AgentModelKeySeller:
+		spec.ModelKey = api.AgentModelKeySeller
+	case api.AgentModelKeyCustomer:
+		spec.ModelKey = api.AgentModelKeyCustomer
+	default:
+		return spec, api.ErrValidation("model_key must be seller or customer")
+	}
 	return spec, nil
 }
 
-// priceWarnings warns when one costly run could lose the seller money.
+// priceWarnings warns when one costly run could lose the seller money. On
+// the customer's own key the seller pays for no model call.
 func priceWarnings(offer agentstore.Offer, version agentstore.Version, plan api.Plan) []api.AgentOfferWarning {
+	if offer.ModelKey == api.AgentModelKeyCustomer {
+		return nil
+	}
 	budget := version.AIBudgetMillicents
 	if budget == 0 {
 		budget = api.AgentRunAIBudgetDefaultMillicents[plan.PlanIndex()]
@@ -362,6 +380,13 @@ func (s *Service) problem(acct state.Account, operation string, err error) *api.
 		return presetProblem()
 	case errors.Is(err, agentstore.ErrTenantCurrency):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentTenantCurrency, "Plan not in USD", "agent offers are priced in USD, so only a USD tenant plan can include runs")
+	case errors.Is(err, agentstore.ErrCustomerKeyIntegration):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyIntegration, "Agent cannot use customer keys",
+			"model_key customer needs a version that names a model integration, each on the provider's own API (https://api.openai.com or https://api.anthropic.com)")
+	case errors.Is(err, agentstore.ErrModelKeyNotFound):
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentModelKeyNotFound, "Model key not found", "the tenant has no key for that provider")
+	case errors.Is(err, agentstore.ErrTenantInactive), errors.Is(err, agentstore.ErrTenantNotFound):
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Tenant not active", "only an active platform tenant can store a model key")
 	case errors.Is(err, state.ErrAgentRunChargeFree):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentChargeFree, "Nothing to waive", "the run charged nothing")
 	case errors.Is(err, state.ErrNotFound):
@@ -383,7 +408,7 @@ func presetProblem() *api.Problem {
 func offerJSON(o agentstore.Offer) api.AgentOffer {
 	price := o.PriceMillicents
 	out := api.AgentOffer{Agent: o.AgentName, Title: o.Title, Description: o.Description,
-		Pricing: api.AgentOfferPricing{Model: o.PricingModel, PriceMillicents: &price}, Revision: o.Revision, CreatedAt: o.CreatedAt, RevisedAt: o.RevisedAt}
+		Pricing: api.AgentOfferPricing{Model: o.PricingModel, PriceMillicents: &price}, ModelKey: o.ModelKey, Revision: o.Revision, CreatedAt: o.CreatedAt, RevisedAt: o.RevisedAt}
 	if o.Version != 0 {
 		version := o.Version
 		out.Version = &version

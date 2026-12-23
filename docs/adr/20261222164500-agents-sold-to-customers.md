@@ -1,7 +1,7 @@
 # ADR-20261222164500 · A seller offers hosted agents to its own customers
 
-- **Status:** accepted (owner, 2026-12-22); slices 1 and 2 built, see
-  Amendments 1 and 2
+- **Status:** accepted (owner, 2026-12-22); slices 1 to 3 built, see
+  Amendments 1 to 3
 - **Date:** 2026-12-22
 - **Builds:** ADR-20261027090010 §11 and rollout step 14 (tenant attribution,
   meters, seller API), which are not built
@@ -352,3 +352,41 @@ Slice 1 is useful alone: sellers see what each customer's runs cost.
 - **Not counted:** a tenant's spend cap does not include agent charges yet.
   Slice 4 needs that for customer-started runs.
 - **No CLI yet.** Offers, plan agents, charges and waivers are API only.
+
+## Amendment 3 (2026-12-23): slice 3 as built
+
+- **Offer.** `model_key` is `seller` (default) or `customer`, part of the
+  revision. A run uses the key its revision named, whatever the offer says
+  later.
+- **Storing keys.** A tenant token with the new scope
+  `platform_tenant:agents:keys` stores, lists and deletes keys at
+  `/v1/platform-tenant-self/agent-model-keys`. The seller can list and delete
+  them, but not store one. Lists name the provider and dates only. Anthropic
+  subscription tokens (`sk-ant-oat`) are refused: only API keys are accepted.
+  The other agent scopes come with slice 4.
+- **Where a key goes.** The seller chooses an integration's origin and allowed
+  paths, so either could be used to take the key or read the customer's
+  provider account. On a customer's key outboundd therefore checks every call:
+  - the origin must be `https://api.openai.com` or `https://api.anthropic.com`
+    (`outbound_agent_run_customer_key_origin`). Offers and admission check it
+    too (`agent_customer_key_integration`);
+  - only model calls, token counting and the model list pass
+    (`outbound_agent_run_customer_key_endpoint`). Files, stored responses,
+    batches and realtime sessions are refused.
+- **Admission** needs a key for every provider the version names, or answers
+  `409 agent_customer_key_required`. Deleting a key, or suspending the tenant,
+  stops a running agent at its next model call.
+- **Cost.** The run's own ledger and spend cap count the real cost. Usage
+  rollups, request logs and Customer 360 record the tokens at zero cost, and
+  the integration's cost caps do not apply. Its request, token and rate limits
+  still do.
+- **Shared health.** A customer's provider rate limit does not start the
+  integration's cooldown, trip its circuit breaker or use its retry budget, so
+  one customer cannot stop the others.
+- **Still on the seller's integrations:** Gregale's own tools (web search,
+  browse extraction, hosted desktop) and the content moderation check. The
+  integration also still needs a credential of the seller's.
+- **Claude Code** stays refused for every offer. `agent_offers_claude_code` is
+  not built until Anthropic confirms in writing (question 3).
+- **Fixed from slice 2:** a stored workflow step whose agent the tenant cannot
+  buy now fails with the reason. Before, it retried without end.

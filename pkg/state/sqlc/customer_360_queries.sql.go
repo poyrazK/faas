@@ -56,9 +56,10 @@ func (q *Queries) Customer360AccountAIUsage(ctx context.Context, db DBTX, arg Cu
 
 const customer360AccountAgentRuns = `-- name: Customer360AccountAgentRuns :many
 SELECT r.tenant_id::uuid AS platform_tenant_id, count(*)::bigint AS runs,
-       COALESCE(sum(s.spent_millicents), 0)::bigint AS ai_cost_millicents
+       COALESCE(sum(s.spent_millicents) FILTER (WHERE o.model_key IS DISTINCT FROM 'customer'), 0)::bigint AS ai_cost_millicents
 FROM agent_runs r
 LEFT JOIN agent_run_ai_spend s ON s.run_id = r.id
+LEFT JOIN agent_offer_revisions o ON o.agent_id = r.agent_id AND o.revision = r.offer_revision
 WHERE r.account_id = $1 AND r.tenant_id IS NOT NULL
   AND r.finished_at >= $2::timestamptz AND r.finished_at < $3::timestamptz
 GROUP BY r.tenant_id
@@ -617,8 +618,8 @@ SELECT r.agent_id, a.name AS agent_name, count(*)::bigint AS runs,
        (count(*) FILTER (WHERE r.state = 'succeeded'))::bigint AS succeeded,
        (count(*) FILTER (WHERE r.state = 'cancelled'))::bigint AS cancelled,
        COALESCE(sum(s.calls), 0)::bigint AS model_calls,
-       COALESCE(sum(s.spent_millicents), 0)::bigint AS ai_cost_millicents,
-       COALESCE(sum(s.spent_millicents) FILTER (WHERE r.state <> 'succeeded'), 0)::bigint AS unsuccessful_ai_cost_millicents,
+       COALESCE(sum(s.spent_millicents) FILTER (WHERE o.model_key IS DISTINCT FROM 'customer'), 0)::bigint AS ai_cost_millicents,
+       COALESCE(sum(s.spent_millicents) FILTER (WHERE r.state <> 'succeeded' AND o.model_key IS DISTINCT FROM 'customer'), 0)::bigint AS unsuccessful_ai_cost_millicents,
        COALESCE(sum(u.billable_mb_ms), 0)::bigint AS billable_mb_ms,
        COALESCE(sum(c.amount_millicents) FILTER (WHERE w.run_id IS NULL), 0)::bigint AS charged_millicents
 FROM agent_runs r
@@ -627,10 +628,11 @@ LEFT JOIN agent_run_ai_spend s ON s.run_id = r.id
 LEFT JOIN agent_run_usage u ON u.run_id = r.id
 LEFT JOIN agent_run_charges c ON c.run_id = r.id
 LEFT JOIN agent_run_charge_waivers w ON w.run_id = r.id
+LEFT JOIN agent_offer_revisions o ON o.agent_id = r.agent_id AND o.revision = r.offer_revision
 WHERE r.account_id = $1 AND r.tenant_id = $2::uuid
   AND r.finished_at >= $3::timestamptz AND r.finished_at < $4::timestamptz
 GROUP BY r.agent_id, a.name
-ORDER BY COALESCE(sum(s.spent_millicents), 0) DESC, r.agent_id
+ORDER BY ai_cost_millicents DESC, r.agent_id
 `
 
 type Customer360TenantAgentRunsParams struct {
@@ -655,7 +657,8 @@ type Customer360TenantAgentRunsRow struct {
 
 // The tenant's hosted agent runs that finished in the window, per agent
 // (ADR-20261222164500). A run's cost counts when it finishes. Model spend is
-// the run's own ledger, which platform_tenant_ai_usage_minutes leaves out.
+// the run's own ledger, which platform_tenant_ai_usage_minutes leaves out;
+// a run on the customer's own model key costs the seller nothing.
 func (q *Queries) Customer360TenantAgentRuns(ctx context.Context, db DBTX, arg Customer360TenantAgentRunsParams) ([]Customer360TenantAgentRunsRow, error) {
 	rows, err := db.Query(ctx, customer360TenantAgentRuns,
 		arg.AccountID,
