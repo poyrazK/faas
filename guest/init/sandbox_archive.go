@@ -71,7 +71,7 @@ func refuseWorkspaceSymlinks(root *os.Root, name, operation string) error {
 }
 
 // archiveGzipLevel trades a slightly larger archive for speed: on CSV text
-// level 3 is about three times as fast as the default and 6% larger
+// level 3 is about twice as fast as the default in a guest and 6% larger
 // (ADR-20261218142233, as built slice 2).
 const archiveGzipLevel = 3
 
