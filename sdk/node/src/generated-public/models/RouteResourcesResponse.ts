@@ -41,7 +41,7 @@ export type RouteResourcesResponse = {
    */
   mem_limit_mb: number;
   /**
-   * Rise above the minute's starting memory that counted as a memory peak in this window.
+   * Rise above the minute's starting memory (or the previous minute's last, when lower) that counted as a memory peak in this window.
    */
   high_memory_rise_mb: number;
   high_memory_minutes: number;
