@@ -17312,7 +17312,9 @@
     "columns": [
       "created_at",
       "event",
+      "from_plan",
       "integration_id",
+      "last_refused_at",
       "limit_kind",
       "percent",
       "platform_tenant_id",
@@ -18080,9 +18082,10 @@
     "columns": [
       "account_id",
       "day",
-      "feature",
+      "features",
       "kind",
       "last_refused_at",
+      "plan_from",
       "refusals",
       "tenant_id"
     ],
@@ -18227,6 +18230,7 @@
     "columns": [
       "account_id",
       "published_at",
+      "refused_through",
       "tenant_id"
     ],
     "kind": "operational"

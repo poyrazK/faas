@@ -4288,9 +4288,10 @@ const (
 	// OutboundAICustomerThresholdPercent is the share of a customer's daily
 	// limit whose first crossing publishes ai.customer_limit_threshold;
 	// the once-a-day markers behind both customer limit events are kept
-	// OutboundAICustomerLimitEventRetentionDays.
+	// OutboundAICustomerLimitEventRetentionDays, so upgrade signals and
+	// customer health read their whole window.
 	OutboundAICustomerThresholdPercent        = 80
-	OutboundAICustomerLimitEventRetentionDays = 2
+	OutboundAICustomerLimitEventRetentionDays = UpgradeSignalWindowDays
 	// PlatformTenantAIMarkupMaxBasisPoints caps a tenant rate card's
 	// ai_markup_basis_points (ADR-20261212122309 slice 6): 100,000 basis
 	// points bills AI gateway cost at 11 times cost; 0 bills it at cost.

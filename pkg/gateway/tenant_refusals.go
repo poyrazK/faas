@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,7 +18,8 @@ type TenantRefusalStore interface {
 
 // TenantRefusals counts the requests this gateway refused because a
 // customer reached what it bought (ADR-20261223120000 §2), per customer,
-// UTC day, kind and feature. Counting never waits for the store. The counts
+// minute, kind and missing features: plans start on the minute, so no count
+// spans a plan change. Counting never waits for the store. The counts
 // inform the owner and are not billing: a crash loses up to one interval,
 // and a write whose answer was lost counts twice.
 type TenantRefusals struct {
@@ -35,8 +37,9 @@ type TenantRefusals struct {
 }
 
 type tenantRefusalKey struct {
-	accountID, tenantID, kind, feature string
-	day                                time.Time
+	accountID, tenantID, kind string
+	features                  string // comma-joined
+	minute                    time.Time
 }
 
 type tenantRefusalCount struct {
@@ -53,17 +56,17 @@ func NewTenantRefusals(store TenantRefusalStore, log *slog.Logger) *TenantRefusa
 		counts: map[tenantRefusalKey]tenantRefusalCount{}}
 }
 
-// record counts one refusal; feature is empty unless kind is a feature
-// refusal. A nil receiver counts nothing.
-func (t *TenantRefusals) record(accountID, tenantID, kind, feature string) {
+// record counts one refusal; features is every key the request lacked, for a
+// feature refusal only. A nil receiver counts nothing.
+func (t *TenantRefusals) record(accountID, tenantID, kind string, features ...string) {
 	if t == nil || accountID == "" || tenantID == "" {
 		return
 	}
 	now := t.now().UTC()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.addLocked(tenantRefusalKey{accountID: accountID, tenantID: tenantID, kind: kind, feature: feature,
-		day: now.Truncate(24 * time.Hour)}, tenantRefusalCount{refusals: 1, last: now})
+	t.addLocked(tenantRefusalKey{accountID: accountID, tenantID: tenantID, kind: kind,
+		features: strings.Join(features, ","), minute: now.Truncate(time.Minute)}, tenantRefusalCount{refusals: 1, last: now})
 }
 
 func (t *TenantRefusals) addLocked(key tenantRefusalKey, add tenantRefusalCount) {
@@ -96,8 +99,12 @@ func (t *TenantRefusals) Flush(ctx context.Context) error {
 	}
 	rows := make([]state.PlatformTenantRefusal, 0, len(batch))
 	for key, c := range batch {
-		rows = append(rows, state.PlatformTenantRefusal{AccountID: key.accountID, TenantID: key.tenantID, Day: key.day,
-			Kind: key.kind, Feature: key.feature, Refusals: c.refusals, LastRefusedAt: c.last})
+		row := state.PlatformTenantRefusal{AccountID: key.accountID, TenantID: key.tenantID, Day: key.minute.Truncate(24 * time.Hour),
+			Kind: key.kind, Refusals: c.refusals, LastRefusedAt: c.last}
+		if key.features != "" {
+			row.Features = strings.Split(key.features, ",")
+		}
+		rows = append(rows, row)
 	}
 	writeCtx, cancel := context.WithTimeout(ctx, api.PlatformTenantRefusalFlushTimeout)
 	defer cancel()

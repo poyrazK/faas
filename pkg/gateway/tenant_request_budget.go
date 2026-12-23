@@ -87,7 +87,7 @@ func (h *Handler) enforceTenantRequestBudget(w http.ResponseWriter, r *http.Requ
 		return false
 	}
 	if decision.Scope == TenantBudgetScopeSpendCap {
-		h.tenantRefusals.record(app.AccountID, tenantID, state.PlatformTenantRefusalSpendCap, "")
+		h.tenantRefusals.record(app.AccountID, tenantID, state.PlatformTenantRefusalSpendCap)
 		h.denyTenantSpendCap(w, r, rec, app, decision)
 		return false
 	}
@@ -95,7 +95,7 @@ func (h *Handler) enforceTenantRequestBudget(w http.ResponseWriter, r *http.Requ
 	if decision.Scope == TenantBudgetScopeDay {
 		kind = state.PlatformTenantRefusalRequestsDay
 	}
-	h.tenantRefusals.record(app.AccountID, tenantID, kind, "")
+	h.tenantRefusals.record(app.AccountID, tenantID, kind)
 	if decision.RetryAfterSeconds < 1 {
 		decision.RetryAfterSeconds = 1
 	}

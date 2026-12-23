@@ -3,6 +3,7 @@ package apidserver_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,7 +45,7 @@ func TestCustomerUpgradeSignal(t *testing.T) {
 	refuse := func(kind, feature string, n int64) {
 		t.Helper()
 		if err := store.AddPlatformTenantRefusals(ctx, []state.PlatformTenantRefusal{{AccountID: acct.ID, TenantID: keen, Day: at,
-			Kind: kind, Feature: feature, Refusals: n, LastRefusedAt: at}}); err != nil {
+			Kind: kind, Features: strings.Fields(feature), Refusals: n, LastRefusedAt: at}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -75,7 +76,7 @@ func TestCustomerUpgradeSignal(t *testing.T) {
 		t.Fatalf("ranking = %+v", list.Customers)
 	}
 
-	signals := func() map[string]time.Time {
+	signals := func() map[string]state.PlatformTenantUpgradeMark {
 		t.Helper()
 		(*e.S()).CheckCustomerHealthForTest(ctx, at)
 		out, err := store.PlatformTenantUpgradeSignals(ctx, acct.ID)
@@ -84,12 +85,12 @@ func TestCustomerUpgradeSignal(t *testing.T) {
 		}
 		return out
 	}
-	if got := signals(); len(got) != 1 || !got[keen].Equal(at) {
+	if got := signals(); len(got) != 1 || !got[keen].PublishedAt.Equal(at) || !got[keen].RefusedThrough.Equal(at) {
 		t.Fatalf("published = %v", got)
 	}
 	first := at
 	at = at.Add(time.Hour)
-	if got := signals(); !got[keen].Equal(first) {
+	if got := signals(); !got[keen].PublishedAt.Equal(first) {
 		t.Fatalf("published again without a new refusal: %v", got)
 	}
 

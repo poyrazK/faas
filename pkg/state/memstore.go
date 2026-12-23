@@ -1540,7 +1540,7 @@ type MemStore struct {
 	platformTenantRefusals map[memTenantRefusalKey]PlatformTenantRefusal
 	// platformTenantUpgradeSignals is when each tenant's upgrade signal was
 	// last published.
-	platformTenantUpgradeSignals map[string]time.Time
+	platformTenantUpgradeSignals map[string]PlatformTenantUpgradeMark
 	// customerHealthLocked is the health pass lock.
 	customerHealthLocked bool
 	// apiConsumerUsageStatements is keyed by statement ID. statement keys

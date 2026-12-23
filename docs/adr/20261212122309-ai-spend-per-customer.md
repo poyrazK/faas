@@ -229,7 +229,8 @@ Each slice ships dark behind the AI gateway's existing release gate and the
    share used when it was first crossed, so a call that jumps past the limit
    reports more than 100. The reached marker is written by the refusing
    admission, also when calls in flight hold the rest. Markers are kept
-   `OutboundAICustomerLimitEventRetentionDays` (2). `gregale.ai` joins the
+   `OutboundAICustomerLimitEventRetentionDays` (2; 7 since
+   ADR-20261223120000, which also records each marker's last refusal). `gregale.ai` joins the
    sources kept only when received. Account webhooks do not carry these
    events.
 6. **2026-12-14, slice 6.** The markup is taken from the tenant's

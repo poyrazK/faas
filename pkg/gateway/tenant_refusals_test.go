@@ -55,9 +55,10 @@ func TestTenantRefusalKinds(t *testing.T) {
 		budgetErr  error
 		status     int
 		kind       string
-		feature    string
+		features   []string
 	}{
-		{name: "locked feature", path: "/exports/1", status: http.StatusForbidden, kind: state.PlatformTenantRefusalFeature, feature: "exports"},
+		{name: "locked feature", path: "/exports/1", status: http.StatusForbidden, kind: state.PlatformTenantRefusalFeature, features: []string{"exports"}},
+		{name: "two locked features", path: "/both", status: http.StatusForbidden, kind: state.PlatformTenantRefusalFeature, features: []string{"exports", "sso"}},
 		{name: "minute budget", path: "/", decision: TenantRequestBudgetDecision{Scope: "minute"}, status: http.StatusTooManyRequests, kind: state.PlatformTenantRefusalRequestsMinute},
 		{name: "day budget", path: "/", decision: TenantRequestBudgetDecision{Scope: TenantBudgetScopeDay}, status: http.StatusTooManyRequests, kind: state.PlatformTenantRefusalRequestsDay},
 		{name: "spend cap", path: "/", decision: TenantRequestBudgetDecision{Scope: TenantBudgetScopeSpendCap}, status: http.StatusPaymentRequired, kind: state.PlatformTenantRefusalSpendCap},
@@ -66,7 +67,8 @@ func TestTenantRefusalKinds(t *testing.T) {
 		{name: "served", path: "/", decision: TenantRequestBudgetDecision{Allowed: true}, status: http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			g := newFeatureGateway(t, tenantID, &fakeTenantFeatures{routes: exportsRoute(), set: TenantFeatureSet{Restricted: true}})
+			g := newFeatureGateway(t, tenantID, &fakeTenantFeatures{routes: append(exportsRoute(),
+				TenantFeatureRoute{Path: "/both", Feature: "sso"}, TenantFeatureRoute{Path: "/both", Feature: "exports"}), set: TenantFeatureSet{Restricted: true}})
 			store := &fakeRefusalStore{}
 			refusals := NewTenantRefusals(store, nil)
 			g.h.WithTenantRequestBudgetStore(&scopedBudgetStore{tc.decision, tc.budgetErr}).WithTenantRefusals(refusals)
@@ -80,7 +82,7 @@ func TestTenantRefusalKinds(t *testing.T) {
 				}
 				return
 			}
-			if len(rows) != 1 || rows[0].Kind != tc.kind || rows[0].Feature != tc.feature || rows[0].TenantID != tenantID ||
+			if len(rows) != 1 || rows[0].Kind != tc.kind || !slices.Equal(rows[0].Features, tc.features) || rows[0].TenantID != tenantID ||
 				rows[0].AccountID == "" || rows[0].Refusals != 1 {
 				t.Fatalf("rows = %+v", rows)
 			}
@@ -88,25 +90,25 @@ func TestTenantRefusalKinds(t *testing.T) {
 	}
 }
 
-// adr: 20261223120000 — counts add up between writes, split at the UTC day,
-// survive a failed write and stay bounded.
+// adr: 20261223120000 — counts add up between writes, split at the minute (a
+// plan may start there) and so at the UTC day, survive a failed write and stay bounded.
 func TestTenantRefusalsFlush(t *testing.T) {
 	store := &fakeRefusalStore{}
 	r := NewTenantRefusals(store, nil)
 	r.max = 2
 	now := time.Date(2026, 12, 23, 23, 59, 59, 0, time.UTC)
 	r.now = func() time.Time { return now }
-	r.record("a", "t", state.PlatformTenantRefusalSpendCap, "")
-	r.record("a", "t", state.PlatformTenantRefusalSpendCap, "")
+	r.record("a", "t", state.PlatformTenantRefusalSpendCap)
+	r.record("a", "t", state.PlatformTenantRefusalSpendCap)
 	store.err = errors.New("down")
 	if err := r.Flush(context.Background()); err == nil {
 		t.Fatal("a failed write reported success")
 	}
 	store.err = nil
-	r.record("a", "t", state.PlatformTenantRefusalSpendCap, "")
+	r.record("a", "t", state.PlatformTenantRefusalSpendCap)
 	now = now.Add(2 * time.Second)
-	r.record("a", "t", state.PlatformTenantRefusalSpendCap, "")
-	r.record("a", "beyond the buffer", state.PlatformTenantRefusalSpendCap, "")
+	r.record("a", "t", state.PlatformTenantRefusalSpendCap)
+	r.record("a", "beyond the buffer", state.PlatformTenantRefusalSpendCap)
 	rows := store.take(t, r)
 	slices.SortFunc(rows, func(a, b state.PlatformTenantRefusal) int { return a.Day.Compare(b.Day) })
 	if len(rows) != 2 || rows[0].Refusals != 3 || rows[1].Refusals != 1 ||
@@ -116,5 +118,5 @@ func TestTenantRefusalsFlush(t *testing.T) {
 	if rows := store.take(t, r); len(rows) != 0 {
 		t.Fatalf("a second flush wrote %+v", rows)
 	}
-	(*TenantRefusals)(nil).record("a", "t", state.PlatformTenantRefusalSpendCap, "")
+	(*TenantRefusals)(nil).record("a", "t", state.PlatformTenantRefusalSpendCap)
 }

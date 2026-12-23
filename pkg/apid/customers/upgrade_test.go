@@ -13,7 +13,11 @@ import (
 
 func refusal(day int, kind, feature string, n int64) state.PlatformTenantRefusal {
 	at := time.Date(2026, 12, day, 9, 0, 0, 0, time.UTC)
-	return state.PlatformTenantRefusal{Day: at.Truncate(24 * time.Hour), Kind: kind, Feature: feature, Refusals: n, LastRefusedAt: at}
+	row := state.PlatformTenantRefusal{Day: at.Truncate(24 * time.Hour), Kind: kind, Refusals: n, LastRefusedAt: at}
+	if feature != "" {
+		row.Features = strings.Split(feature, ",")
+	}
+	return row
 }
 
 // adr: 20261223120000 — §3: refused on two days, or 20 times in one.
@@ -35,6 +39,8 @@ func TestUpgradeSignal(t *testing.T) {
 			rows: []state.PlatformTenantRefusal{refusal(20, "spend_cap", "", 1), refusal(22, "ai_tokens", "", 1)}},
 		{name: "a reason adds up over days", signal: true, days: 2, total: 9, reasons: "feature/exports feature/sso",
 			rows: []state.PlatformTenantRefusal{refusal(20, "feature", "exports", 3), refusal(20, "feature", "sso", 4), refusal(22, "feature", "exports", 2)}},
+		{name: "a request lacking two features counts once", days: 1, total: 19, reasons: "feature/exports feature/sso",
+			rows: []state.PlatformTenantRefusal{refusal(23, "feature", "exports,sso", 19)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := customers.UpgradeSignal(tc.rows)
@@ -48,31 +54,53 @@ func TestUpgradeSignal(t *testing.T) {
 		})
 	}
 	got := customers.UpgradeSignal([]state.PlatformTenantRefusal{refusal(22, "feature", "a", 2), refusal(20, "feature", "a", 3)})
-	if got.Reasons[0].Days != 2 || got.Reasons[0].Refusals != 5 || got.LastRefusedAt.Day() != 22 {
+	if len(got.Reasons) != 1 || got.Reasons[0].Days != 2 || got.Reasons[0].Refusals != 5 || got.LastRefusedAt.Day() != 22 {
 		t.Fatalf("one reason over two days = %+v, last %v", got.Reasons, got.LastRefusedAt)
 	}
 }
 
-// adr: 20261223120000 — §5: once per UTC day, and only after a new refusal.
+// adr: 20261223120000 — a reason's days are distinct days, and one AI limit
+// that the plan did not set keeps the plan from being the fix.
+func TestUpgradeSignalReasons(t *testing.T) {
+	plan, own := refusal(22, "ai_tokens", "", 1), refusal(23, "ai_tokens", "", 1)
+	plan.PlanLimit, plan.DefaultLimit, own.DefaultLimit = true, 500, 200
+	got := customers.UpgradeSignal([]state.PlatformTenantRefusal{refusal(22, "feature", "sso", 1), refusal(22, "feature", "exports,sso", 1), plan})
+	for _, r := range got.Reasons {
+		if r.Days != 1 || r.Feature == "sso" && r.Refusals != 2 || r.Kind == "ai_tokens" && (!r.PlanLimit || r.DefaultLimit != 500) {
+			t.Errorf("reason = %+v", r)
+		}
+	}
+	if got = customers.UpgradeSignal([]state.PlatformTenantRefusal{plan, own}); got.Reasons[0].PlanLimit || got.Reasons[0].DefaultLimit != 200 {
+		t.Errorf("mixed limits = %+v", got.Reasons)
+	}
+}
+
+// adr: 20261223120000 — §5: once per UTC day, and only after a refusal the
+// last signal did not count. The refusals here end on the 22nd at 09:00.
 func TestUpgradeSignalDue(t *testing.T) {
 	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
 	signal := customers.UpgradeSignal([]state.PlatformTenantRefusal{refusal(20, "feature", "a", 1), refusal(22, "feature", "a", 1)})
+	at := func(day, hour int) time.Time { return time.Date(2026, 12, day, hour, 0, 0, 0, time.UTC) }
+	mark := func(published, refused time.Time) state.PlatformTenantUpgradeMark {
+		return state.PlatformTenantUpgradeMark{PublishedAt: published, RefusedThrough: refused}
+	}
 	for name, tc := range map[string]struct {
-		published time.Time
-		due       bool
+		last state.PlatformTenantUpgradeMark
+		due  bool
 	}{
 		"never published":              {due: true},
-		"refused again since":          {published: time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC), due: true},
-		"not refused since":            {published: time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)},
-		"already published today":      {published: now.Add(-9 * time.Hour)},
-		"published today, before more": {published: time.Date(2026, 12, 23, 0, 0, 1, 0, time.UTC)},
+		"refused again since":          {last: mark(at(22, 8), at(22, 7)), due: true},
+		"not refused since":            {last: mark(at(22, 10), at(22, 9))},
+		"counted after the pass began": {last: mark(at(22, 8), at(22, 9))},
+		"already published today":      {last: mark(at(23, 1), at(22, 8))},
+		"published today, before more": {last: mark(at(23, 0), at(20, 9))},
 	} {
-		if got := customers.UpgradeDue(signal, tc.published, now); got != tc.due {
+		if got := customers.UpgradeDue(signal, tc.last, now); got != tc.due {
 			t.Errorf("%s: due = %v", name, got)
 		}
 	}
 	stray := customers.UpgradeSignal([]state.PlatformTenantRefusal{refusal(22, "feature", "a", 1)})
-	if customers.UpgradeDue(stray, time.Time{}, now) {
+	if customers.UpgradeDue(stray, state.PlatformTenantUpgradeMark{}, now) {
 		t.Error("a stray refusal is due")
 	}
 }

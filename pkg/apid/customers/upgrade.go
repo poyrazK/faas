@@ -20,6 +20,7 @@ func UpgradeSignal(rows []state.PlatformTenantRefusal) api.CustomerUpgradeSignal
 	perDay := map[time.Time]int64{}
 	type limit struct{ kind, feature string }
 	at := map[limit]int{}
+	var reasonDays []map[time.Time]bool // by index in Reasons
 	for _, r := range rows {
 		out.Refusals += r.Refusals
 		perDay[r.Day] += r.Refusals
@@ -27,15 +28,29 @@ func UpgradeSignal(rows []state.PlatformTenantRefusal) api.CustomerUpgradeSignal
 			last := r.LastRefusedAt
 			out.LastRefusedAt = &last
 		}
-		key := limit{r.Kind, r.Feature}
-		i, ok := at[key]
-		if !ok {
-			i = len(out.Reasons)
-			at[key] = i
-			out.Reasons = append(out.Reasons, api.CustomerUpgradeReason{Kind: r.Kind, Feature: r.Feature})
+		features := r.Features
+		if len(features) == 0 {
+			features = []string{""}
 		}
-		out.Reasons[i].Refusals += r.Refusals
-		out.Reasons[i].Days++ // one row per day, kind and feature
+		for _, feature := range features {
+			key := limit{r.Kind, feature}
+			i, ok := at[key]
+			if !ok {
+				i = len(out.Reasons)
+				at[key] = i
+				out.Reasons = append(out.Reasons, api.CustomerUpgradeReason{Kind: r.Kind, Feature: feature,
+					PlanLimit: r.PlanLimit, DefaultLimit: r.DefaultLimit})
+				reasonDays = append(reasonDays, map[time.Time]bool{})
+			}
+			reason := &out.Reasons[i]
+			reason.Refusals += r.Refusals
+			reasonDays[i][r.Day] = true
+			reason.Days = len(reasonDays[i])
+			reason.PlanLimit = reason.PlanLimit && r.PlanLimit
+			if r.DefaultLimit > 0 && (reason.DefaultLimit == 0 || r.DefaultLimit < reason.DefaultLimit) {
+				reason.DefaultLimit = r.DefaultLimit
+			}
+		}
 	}
 	out.Days = len(perDay)
 	out.Signal = out.Days >= api.UpgradeSignalMinDays
@@ -54,13 +69,13 @@ func upgradeSince(now time.Time) time.Time {
 }
 
 // upgradeDue reports whether a signal publishes at now: at most once per UTC
-// day, and only after a refusal newer than the last one published (§5).
-func upgradeDue(s api.CustomerUpgradeSignal, published, now time.Time) bool {
+// day, and only after a refusal the last one did not count (§5).
+func upgradeDue(s api.CustomerUpgradeSignal, last state.PlatformTenantUpgradeMark, now time.Time) bool {
 	if !s.Signal || s.LastRefusedAt == nil {
 		return false
 	}
-	return published.IsZero() ||
-		published.UTC().Format(time.DateOnly) < now.UTC().Format(time.DateOnly) && s.LastRefusedAt.After(published)
+	return last.PublishedAt.IsZero() ||
+		last.PublishedAt.UTC().Format(time.DateOnly) < now.UTC().Format(time.DateOnly) && s.LastRefusedAt.After(last.RefusedThrough)
 }
 
 func upgradeEvent(tenantID string, s api.CustomerUpgradeSignal) api.CustomerUpgradeSignalEvent {
@@ -103,7 +118,8 @@ func (s *Service) PublishUpgradeSignals(ctx context.Context, acct state.Account,
 			continue
 		}
 		if signal.SuggestedPlan, err = s.Host.SuggestPlan(ctx, acct, id, signal.Reasons); err == nil {
-			err = store.PublishPlatformTenantUpgradeSignal(ctx, acct.ID, now, upgradeEvent(id, signal))
+			err = store.PublishPlatformTenantUpgradeSignal(ctx, acct.ID,
+				state.PlatformTenantUpgradeMark{PublishedAt: now, RefusedThrough: *signal.LastRefusedAt}, upgradeEvent(id, signal))
 		}
 		switch {
 		case err == nil:

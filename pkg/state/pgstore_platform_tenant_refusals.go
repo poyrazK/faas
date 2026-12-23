@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,7 +27,7 @@ func (s *PgStore) AddPlatformTenantRefusals(ctx context.Context, rows []Platform
 		p.AccountIds = append(p.AccountIds, account)
 		p.Days = append(p.Days, healthDate(&r.Day))
 		p.Kinds = append(p.Kinds, r.Kind)
-		p.Features = append(p.Features, r.Feature)
+		p.Features = append(p.Features, strings.Join(r.Features, ","))
 		p.Refusals = append(p.Refusals, r.Refusals)
 		p.LastRefusedAts = append(p.LastRefusedAts, issueTime(r.LastRefusedAt.UTC()))
 	}
@@ -48,7 +49,7 @@ func (s *PgStore) AccountPlatformTenantRefusals(ctx context.Context, accountID s
 	}
 	for _, r := range rows {
 		out[r.TenantID] = append(out[r.TenantID], PlatformTenantRefusal{AccountID: accountID, TenantID: r.TenantID,
-			Day: healthDay(r.Day.Time), Kind: r.Kind, Feature: r.Feature, Refusals: r.Refusals, LastRefusedAt: r.LastRefusedAt.Time.UTC()})
+			Day: healthDay(r.Day.Time), Kind: r.Kind, Features: r.Features, Refusals: r.Refusals, LastRefusedAt: r.LastRefusedAt.Time.UTC()})
 	}
 	return out, nil
 }
@@ -69,13 +70,14 @@ func (s *PgStore) PlatformTenantUpgradeRefusals(ctx context.Context, accountID, 
 	}
 	for _, r := range rows {
 		out[r.TenantID] = append(out[r.TenantID], PlatformTenantRefusal{AccountID: accountID, TenantID: r.TenantID,
-			Day: healthDay(r.Day.Time), Kind: r.Kind, Feature: r.Feature, Refusals: r.Refusals, LastRefusedAt: r.LastRefusedAt.Time.UTC()})
+			Day: healthDay(r.Day.Time), Kind: r.Kind, Features: r.Features, Refusals: r.Refusals, LastRefusedAt: r.LastRefusedAt.Time.UTC(),
+			PlanLimit: r.PlanLimit, DefaultLimit: r.DefaultLimit})
 	}
 	return out, nil
 }
 
-func (s *PgStore) PlatformTenantUpgradeSignals(ctx context.Context, accountID string) (map[string]time.Time, error) {
-	out := map[string]time.Time{}
+func (s *PgStore) PlatformTenantUpgradeSignals(ctx context.Context, accountID string) (map[string]PlatformTenantUpgradeMark, error) {
+	out := map[string]PlatformTenantUpgradeMark{}
 	if !issueUUID(accountID).Valid {
 		return out, nil
 	}
@@ -84,12 +86,12 @@ func (s *PgStore) PlatformTenantUpgradeSignals(ctx context.Context, accountID st
 		return nil, fmt.Errorf("platform tenant upgrade signals: %w", err)
 	}
 	for _, r := range rows {
-		out[r.TenantID] = r.PublishedAt.Time.UTC()
+		out[r.TenantID] = PlatformTenantUpgradeMark{PublishedAt: r.PublishedAt.Time.UTC(), RefusedThrough: r.RefusedThrough.Time.UTC()}
 	}
 	return out, nil
 }
 
-func (s *PgStore) PublishPlatformTenantUpgradeSignal(ctx context.Context, accountID string, at time.Time, event api.CustomerUpgradeSignalEvent) error {
+func (s *PgStore) PublishPlatformTenantUpgradeSignal(ctx context.Context, accountID string, mark PlatformTenantUpgradeMark, event api.CustomerUpgradeSignalEvent) error {
 	account, tenant := issueUUID(accountID), issueUUID(event.TenantID)
 	if !account.Valid || !tenant.Valid {
 		return ErrInvalidArgument
@@ -101,7 +103,8 @@ func (s *PgStore) PublishPlatformTenantUpgradeSignal(ctx context.Context, accoun
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := sqlc.New()
 		n, err := q.UpsertPlatformTenantUpgradeSignal(ctx, tx, sqlc.UpsertPlatformTenantUpgradeSignalParams{
-			TenantID: tenant, AccountID: account, PublishedAt: issueTime(at.UTC())})
+			TenantID: tenant, AccountID: account, PublishedAt: issueTime(mark.PublishedAt.UTC()),
+			RefusedThrough: issueTime(mark.RefusedThrough.UTC())})
 		if err != nil {
 			return fmt.Errorf("mark customer upgrade signal: %w", err)
 		}

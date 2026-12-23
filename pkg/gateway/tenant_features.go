@@ -302,7 +302,7 @@ func missingTenantFeatures(set TenantFeatureSet, needed []string) []string {
 // bigger plan the tenant can pick includes all of them, its plan page.
 func (h *Handler) denyTenantFeature(w http.ResponseWriter, r *http.Request, rec *statusRecorder, app App, tenantID string, missing []string) {
 	recordTrafficRefusal(r.Context(), "authorization")
-	h.tenantRefusals.record(app.AccountID, tenantID, state.PlatformTenantRefusalFeature, missing[0])
+	h.tenantRefusals.record(app.AccountID, tenantID, state.PlatformTenantRefusalFeature, missing...)
 	suppressFinancialUsage(r)
 	detail := fmt.Sprintf("the customer's plan does not include %q", missing[0])
 	if len(missing) > 1 {

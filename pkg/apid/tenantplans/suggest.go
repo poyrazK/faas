@@ -64,8 +64,7 @@ func (v selfServe) suggest(reasons []api.CustomerUpgradeReason, budget state.Pla
 }
 
 // allows reports whether p lifts the limit behind r. A plan that leaves a
-// limit alone does not lift it, and an AI limit the current plan does not
-// set is not lifted by another plan's.
+// request budget alone does not lift it.
 func (v selfServe) allows(p *state.PlatformTenantPlan, r api.CustomerUpgradeReason, budget state.PlatformTenantRequestBudget) bool {
 	switch r.Kind {
 	case api.CustomerUpgradeFeature:
@@ -75,9 +74,9 @@ func (v selfServe) allows(p *state.PlatformTenantPlan, r api.CustomerUpgradeReas
 	case api.CustomerUpgradeRequestsDay:
 		return raisesBudget(p.MaxRequestsPerDay, budget.MaxRequestsPerDay)
 	case api.CustomerUpgradeAITokens:
-		return v.current != nil && raises(p.AICustomerDailyTokenLimit, v.current.AICustomerDailyTokenLimit)
+		return v.current != nil && raisesAI(p.AICustomerDailyTokenLimit, v.current.AICustomerDailyTokenLimit, r)
 	case api.CustomerUpgradeAICost:
-		return v.current != nil && raises(p.AICustomerDailyCostLimitMillicents, v.current.AICustomerDailyCostLimitMillicents)
+		return v.current != nil && raisesAI(p.AICustomerDailyCostLimitMillicents, v.current.AICustomerDailyCostLimitMillicents, r)
 	}
 	return false
 }
@@ -88,4 +87,15 @@ func raisesBudget(plan *int64, now int64) bool {
 	return plan != nil && (*plan == 0 || now > 0 && *plan > now)
 }
 
-func raises(plan, now *int64) bool { return plan != nil && now != nil && *plan > *now }
+// raisesAI: only a limit the current plan set moves with the plan; the
+// customer's own and an integration's stay. A plan without a limit leaves the
+// integration's default, or none.
+func raisesAI(plan, now *int64, r api.CustomerUpgradeReason) bool {
+	if !r.PlanLimit || now == nil {
+		return false
+	}
+	if plan == nil {
+		return r.DefaultLimit == 0 || r.DefaultLimit > *now
+	}
+	return *plan > *now
+}

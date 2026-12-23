@@ -30,7 +30,8 @@ type CustomerUpgradeSummary struct {
 }
 
 // CustomerUpgradeReason is one limit the customer reached. An AI limit
-// counts once per integration and day.
+// counts once per integration and day. A request that lacked several
+// features counts once in the summary and under each feature here.
 type CustomerUpgradeReason struct {
 	Kind string `json:"kind"`
 	// Feature is the key of the locked feature when Kind is
@@ -38,6 +39,10 @@ type CustomerUpgradeReason struct {
 	Feature  string `json:"feature,omitempty"`
 	Refusals int64  `json:"refusals"`
 	Days     int    `json:"days"`
+	// PlanLimit and DefaultLimit describe an AI limit for the plan
+	// suggestion (state.PlatformTenantRefusal); not part of the response.
+	PlanLimit    bool  `json:"-"`
+	DefaultLimit int64 `json:"-"`
 }
 
 // CustomerUpgradePlan is the smallest self-serve plan that would have

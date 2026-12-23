@@ -129,7 +129,26 @@ func TestPostgresAICustomerDailyLimits(t *testing.T) {
 		*decision.AICustomerLimit != (outbound.AICustomerLimitRefusal{Kind: "tokens", Limit: 60, Observed: 60}) {
 		t.Fatalf("acme past its day = %+v (%+v)", decision, decision.AICustomerLimit)
 	}
+	// A later refusal moves the marker, so an upgrade signal sees which plan
+	// refused it (ADR-20261223120000).
+	marker := func() (last time.Time, fromPlan bool) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT last_refused_at, from_plan FROM outbound_ai_customer_limit_events
+			WHERE platform_tenant_id = $1 AND event = 'reached'`, acme.ID).Scan(&last, &fromPlan); err != nil {
+			t.Fatal(err)
+		}
+		return last, fromPlan
+	}
+	if _, fromPlan := marker(); fromPlan {
+		t.Fatal("an integration's limit was marked as the plan's")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE outbound_ai_customer_limit_events SET last_refused_at = now() - interval '2 minutes' WHERE event = 'reached'`); err != nil {
+		t.Fatal(err)
+	}
 	_ = admit(acme.ID, 1)
+	if last, _ := marker(); time.Since(last) > time.Minute {
+		t.Fatalf("a later refusal left the marker at %v", last)
+	}
 	// The day crossed 80% of 60 once (threshold, 100%) and was refused twice
 	// (reached once): each published one gregale.ai event.
 	works := state.Store(store).(state.PublishedEventWorkStore)

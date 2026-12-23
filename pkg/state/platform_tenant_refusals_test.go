@@ -3,7 +3,10 @@ package state_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,7 +45,7 @@ func platformTenantRefusals(t *testing.T, st state.Store, ctx context.Context) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	yesterday := now.AddDate(0, 0, -1)
 	row := func(at time.Time, kind, feature string, n int64) state.PlatformTenantRefusal {
-		return state.PlatformTenantRefusal{AccountID: acct.ID, TenantID: tenant.ID, Day: at, Kind: kind, Feature: feature,
+		return state.PlatformTenantRefusal{AccountID: acct.ID, TenantID: tenant.ID, Day: at, Kind: kind, Features: strings.Fields(feature),
 			Refusals: n, LastRefusedAt: at}
 	}
 	gone, foreign := row(now, state.PlatformTenantRefusalSpendCap, "", 9), row(now, state.PlatformTenantRefusalSpendCap, "", 9)
@@ -81,7 +84,10 @@ func platformTenantRefusals(t *testing.T, st state.Store, ctx context.Context) {
 		t.Fatalf("rows = %+v", rows)
 	}
 	for i := range want {
-		if rows[i] != want[i] {
+		if len(rows[i].Features) == 0 {
+			rows[i].Features = []string{} // as strings.Fields
+		}
+		if !reflect.DeepEqual(rows[i], want[i]) {
 			t.Errorf("row %d = %+v, want %+v", i, rows[i], want[i])
 		}
 	}
@@ -120,22 +126,29 @@ func TestPlatformTenantUpgradeRefusalsPG(t *testing.T) {
 		'customer_sealed','customer','openai')`, integration, f.account); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"tokens", "cost"} {
-		if _, err := pool.Exec(ctx, `INSERT INTO outbound_ai_customer_limit_events
-			(integration_id, platform_tenant_id, usage_date, limit_kind, event, created_at) VALUES ($1, $2, $3, $4, 'reached', $5)`,
-			integration, f.tenant, day, kind, now); err != nil {
-			t.Fatal(err)
-		}
+	// The next plan has started. Tokens: refused under it by the limit it
+	// set. Cost: marked by an outboundd that does not record these.
+	at := now.Add(3 * time.Minute)
+	if _, err := pool.Exec(ctx, `INSERT INTO outbound_ai_customer_limit_events
+		(integration_id, platform_tenant_id, usage_date, limit_kind, event, created_at, last_refused_at, from_plan)
+		VALUES ($1, $2, $3, 'tokens', 'reached', $4, $5, true), ($1, $2, $3, 'cost', 'reached', $5, NULL, NULL)`,
+		integration, f.tenant, day, now, at); err != nil {
+		t.Fatal(err)
 	}
-	got, err := s.PlatformTenantUpgradeRefusals(ctx, f.account, f.tenant, now, now.Add(time.Minute))
+	if _, err := pool.Exec(ctx, `UPDATE outbound_integrations SET ai_customer_daily_token_limit = 70 WHERE id = $1`, integration); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.PlatformTenantUpgradeRefusals(ctx, f.account, f.tenant, now, at)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ai := map[string]int64{}
+	ai := map[string]state.PlatformTenantRefusal{}
 	for _, r := range got[f.tenant] {
-		ai[r.Kind] = r.Refusals
+		ai[r.Kind] = r
 	}
-	if ai[state.PlatformTenantRefusalAITokens] != 1 || ai[state.PlatformTenantRefusalAICost] != 1 {
+	tokens, cost := ai[state.PlatformTenantRefusalAITokens], ai[state.PlatformTenantRefusalAICost]
+	if len(ai) != 2 || tokens.Refusals != 1 || !tokens.PlanLimit || tokens.DefaultLimit != 70 || !tokens.LastRefusedAt.Equal(at) ||
+		cost.Refusals != 1 || cost.PlanLimit || cost.DefaultLimit != 0 {
 		t.Errorf("AI limits = %+v", got[f.tenant])
 	}
 }
@@ -151,7 +164,7 @@ func platformTenantUpgradeRefusals(t *testing.T, st state.Store, ctx context.Con
 	add := func(at time.Time, kind, feature string) {
 		t.Helper()
 		if err := rs.AddPlatformTenantRefusals(ctx, []state.PlatformTenantRefusal{{AccountID: f.account, TenantID: f.tenant, Day: at,
-			Kind: kind, Feature: feature, Refusals: 1, LastRefusedAt: at}}); err != nil {
+			Kind: kind, Features: strings.Fields(feature), Refusals: 1, LastRefusedAt: at}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -167,7 +180,7 @@ func platformTenantUpgradeRefusals(t *testing.T, st state.Store, ctx context.Con
 		}
 		out := []string{}
 		for _, r := range all[f.tenant] {
-			out = append(out, r.Kind+"/"+r.Feature)
+			out = append(out, fmt.Sprintf("%s/%s=%d", r.Kind, strings.Join(r.Features, "+"), r.Refusals))
 		}
 		return out
 	}
@@ -178,28 +191,39 @@ func platformTenantUpgradeRefusals(t *testing.T, st state.Store, ctx context.Con
 		}
 	}
 	add(now, state.PlatformTenantRefusalSpendCap, "")
-	want("without a plan", "spend_cap/")
-	f.assign(t, f.plan(t, "small", []string{"sso"}).ID, started)
+	add(started.Add(-time.Second), state.PlatformTenantRefusalSpendCap, "")
+	want("without a plan", "spend_cap/=2")
+	small := f.plan(t, "small", []string{"sso"}).ID
+	f.assign(t, small, started)
 	add(started.Add(-48*time.Hour), state.PlatformTenantRefusalRequestsDay, "")
 	add(now, state.PlatformTenantRefusalFeature, "exports")
 	add(now, state.PlatformTenantRefusalFeature, "sso") // since added to the plan
-	want("on the small plan", "feature/exports", "spend_cap/")
+	add(now, state.PlatformTenantRefusalFeature, "exports sso")
+	// Counts written before this plan existed stay with the old one, so a
+	// refusal under it does not bring them back.
+	want("counted before the plan", "feature/exports=2")
+	add(started.Add(-time.Second), state.PlatformTenantRefusalSpendCap, "")
+	add(started, state.PlatformTenantRefusalSpendCap, "")
+	want("on the small plan", "feature/exports=2", "spend_cap/=1")
 
 	if _, err := f.features.GrantPlatformTenantFeature(ctx, state.PlatformTenantFeatureGrant{AccountID: f.account, TenantID: f.tenant,
 		FeatureKey: "exports", GrantedBy: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	want("granted the feature", "spend_cap/")
+	want("granted the feature", "spend_cap/=1")
+	add(now, state.PlatformTenantRefusalFeature, "exports reports")
+	want("lacking one of two features", "feature/reports=1", "spend_cap/=1")
 
 	app := json.RawMessage(`{}`)
 	if _, _, err := st.(state.EventSubscriptionStore).UpsertEventSubscription(ctx, f.account, f.app, api.CustomerEventSource, "customer.*", app); err != nil {
 		t.Fatal(err)
 	}
 	event := api.CustomerUpgradeSignalEvent{TenantID: f.tenant, Refusals: 1, Days: 1, Kinds: []string{"spend_cap"}, Features: []string{}}
-	if err := rs.PublishPlatformTenantUpgradeSignal(ctx, f.account, now, event); err != nil {
+	mark := state.PlatformTenantUpgradeMark{PublishedAt: now, RefusedThrough: now.Add(30 * time.Second)}
+	if err := rs.PublishPlatformTenantUpgradeSignal(ctx, f.account, mark, event); err != nil {
 		t.Fatal(err)
 	}
-	if at, err := rs.PlatformTenantUpgradeSignals(ctx, f.account); err != nil || !at[f.tenant].Equal(now) {
+	if at, err := rs.PlatformTenantUpgradeSignals(ctx, f.account); err != nil || at[f.tenant] != mark {
 		t.Errorf("published = %v, %v", at, err)
 	}
 	got := drainPlatformEvents(ctx, t, st)
@@ -207,7 +231,7 @@ func platformTenantUpgradeRefusals(t *testing.T, st state.Store, ctx context.Con
 		t.Errorf("events = %+v", got)
 	}
 	event.TenantID = uuid.NewString()
-	wantErr(t, "publish for a deleted customer", rs.PublishPlatformTenantUpgradeSignal(ctx, f.account, now, event), state.ErrNotFound)
+	wantErr(t, "publish for a deleted customer", rs.PublishPlatformTenantUpgradeSignal(ctx, f.account, mark, event), state.ErrNotFound)
 
 	tenants := st.(state.PlatformTenantStore)
 	if _, err := tenants.SetPlatformTenantStatus(ctx, f.account, f.tenant, state.PlatformTenantSuspended); err != nil {
@@ -217,5 +241,8 @@ func platformTenantUpgradeRefusals(t *testing.T, st state.Store, ctx context.Con
 	if _, err := tenants.SetPlatformTenantStatus(ctx, f.account, f.tenant, state.PlatformTenantActive); err != nil {
 		t.Fatal(err)
 	}
+	// PlatformTenantUpgradeRefusals reads at now plus a minute.
+	f.assign(t, small, now.Add(2*time.Minute))
+	want("about to change plan")
 	return f, now
 }
