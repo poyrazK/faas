@@ -76,7 +76,7 @@ func (l *Loop) recoverPrimeCandidate(ctx context.Context, deploymentID string, c
 	if err != nil {
 		return err
 	}
-	if dep.EnvironmentWorkloadHeld() || dep.Status != state.DeploySnapshotting || dep.RootfsKey == "" || len(dep.StageState) == 0 {
+	if dep.EnvironmentWorkloadHeld() || dep.Status != state.DeploySnapshotting || len(dep.StageState) == 0 {
 		return nil
 	}
 	if allowed, err := l.engine.releaseAllowsPrime(ctx, dep); err != nil || !allowed {
@@ -100,12 +100,27 @@ func (l *Loop) recoverPrimeCandidate(ctx context.Context, deploymentID string, c
 		}
 		return nil
 	}
+	if tests, ok := l.engine.store.(state.AgentTestsPendingStore); ok {
+		// imaged has the candidate and holds it for its agents' test cases
+		// (ADR-20261223120000 §5), so its handoff is not lost either.
+		pending, err := tests.DeploymentAgentTestsPending(ctx, dep.ID)
+		if err != nil {
+			return err
+		}
+		if pending {
+			outcome = "agent_tests"
+			return nil
+		}
+	}
 	app, err := l.engine.store.AppByID(ctx, dep.AppID)
 	if errors.Is(err, state.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if dep.RootfsKey == "" && app.Type != state.AppTypeAgents {
+		return nil // nothing to boot yet
 	}
 	if app.Status == state.AppDeleted || !l.engine.ownsAppDecision(app) {
 		if app.Status != state.AppDeleted {

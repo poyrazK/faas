@@ -2680,6 +2680,8 @@ func StatusForCode(code string) int {
 		CodeExecutionModeConflict,
 		CodeDeploymentSmokeFailed,
 		CodeDeploymentVerificationContractFailed,
+		CodeAgentTestsFailed,
+		CodeAgentTestsUnavailable,
 		CodeMCPContractBreaking,
 		CodeMCPToolScanBlocked,
 		CodeMCPBehaviorFailed,

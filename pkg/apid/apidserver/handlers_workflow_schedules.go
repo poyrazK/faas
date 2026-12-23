@@ -1,6 +1,7 @@
 package apidserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -50,12 +51,37 @@ func (s *server) listWorkflowSchedules(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, api.ErrCapacity("deployed workflow schedules are invalid"))
 		return
 	}
+	agentSchedules, err := s.agentScheduleResponses(r.Context(), app.ID, cursors)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("failed to read agent schedules"))
+		return
+	}
+	response.Schedules = append(response.Schedules, agentSchedules...)
 	if response.UnavailableReason != "" {
 		for i := range response.Schedules {
 			response.Schedules[i].NextFireAt = ""
 		}
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+// agentTriggers returns the released deployment with the generated workflows
+// of its agents' triggers in place of its own (ADR-20261223120000 §4).
+func (s *server) agentTriggers(ctx context.Context, appID string) (state.Deployment, error) {
+	store, ok := s.store.(state.AgentTriggerStore)
+	if !ok {
+		return state.Deployment{}, nil
+	}
+	id, workflows, err := store.AppAgentTriggers(ctx, appID)
+	return state.Deployment{ID: id, Workflows: workflows}, err
+}
+
+func (s *server) agentScheduleResponses(ctx context.Context, appID string, cursors []state.WorkflowScheduleCursor) ([]api.WorkflowScheduleResponse, error) {
+	deployment, err := s.agentTriggers(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
+	return workflowScheduleResponses(deployment, cursors, time.Now().UTC())
 }
 
 func workflowScheduleUnavailableReason(runtimeEnabled bool, app state.App, account state.Account) string {

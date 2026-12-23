@@ -81,6 +81,12 @@ type AppType string
 const (
 	AppTypeApp      AppType = "app"
 	AppTypeFunction AppType = "function"
+	// AppTypeAgents is an app that only releases hosted agents
+	// (ADR-20261223120000 §9): no VM, no URL, and no rootfs, so invariant
+	// §6.2-3 does not apply to it. It keeps the job execution mode and
+	// workload class, which already refuse requests and skip the boot at
+	// release. SettleAgentsOnlyApp is the only writer.
+	AppTypeAgents AppType = "agents"
 )
 
 // AppStatus is the app's lifecycle (distinct from an instance's State).
@@ -3382,6 +3388,11 @@ type Deployment struct {
 	// credential. apid records it at creation and the column never changes;
 	// nil means not recorded. Written only; secretd reads the column.
 	BuildRegistryScope []string `json:"-"`
+	// AgentVersions maps each agent of the source's gregale.yaml to the
+	// version this deployment pins (ADR-20261223120000 §2). It is set at
+	// creation and never changes; nil carries forward the released pins.
+	// Written only; the agent store reads the column.
+	AgentVersions json.RawMessage `json:"-"`
 	// ReleaseCommand is immutable pre-activation intent captured from the
 	// exact source version (gregale.yaml release.command or Procfile release:).
 	// The orchestrator converts it into the deployment's unique release task;

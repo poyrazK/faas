@@ -30,6 +30,7 @@ const defaultPageSize = 50
 // Store is the state the handlers need; *agentstore.Store implements it.
 type Store interface {
 	CreateAgent(ctx context.Context, accountID, name, description string, spec agentstore.VersionSpec, maxAgents int) (agentstore.Agent, agentstore.Version, error)
+	ResolveDeployment(ctx context.Context, target agentstore.DeployTarget, declared []agentstore.DeployedAgent, maxAgents int) (map[string]int, error)
 	AddVersion(ctx context.Context, accountID, name string, spec agentstore.VersionSpec, maxVersions int) (agentstore.Agent, agentstore.Version, error)
 	Agent(ctx context.Context, accountID, name string) (agentstore.Agent, agentstore.Version, error)
 	Version(ctx context.Context, accountID, name string, version int) (agentstore.Version, error)
@@ -58,7 +59,12 @@ type Handler struct {
 	PresetDefaultTools []string
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
-	Files       storage.StorageBackend
+	Files storage.StorageBackend
+	// AppBySlug reads the app a dev run names (dev_runs.go).
+	AppBySlug func(ctx context.Context, slug string) (state.App, error)
+	// Account reads the account whose plan bounds a release's test runs
+	// (release_tests.go).
+	Account     func(ctx context.Context, id string) (state.Account, error)
 	Audit       func(ctx context.Context, action, accountID string, fields map[string]any)
 	Log         *slog.Logger
 	ToolMetrics *ToolMetrics
@@ -527,6 +533,9 @@ func (h *Handler) runContextProblem(acct state.Account, a agentstore.Admission) 
 func (h *Handler) problem(acct state.Account, operation string, err error) *api.Problem {
 	var limit *agentstore.LimitError
 	var integration *agentstore.IntegrationError
+	if p := deployProblem(err); p != nil {
+		return p
+	}
 	switch {
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
