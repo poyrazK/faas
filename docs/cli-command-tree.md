@@ -200,6 +200,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |
+| `gregale agents validate` | `gregale agent validate` |
 | `gregale ai app-limit` | `gregale ai app-limit get` |
 | `gregale ai app-limit` | `gregale ai app-limit set` |
 | `gregale ai content-policy` | `gregale ai content-policy get` |

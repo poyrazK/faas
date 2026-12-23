@@ -74,6 +74,12 @@ const (
 	// CodeAgentBucketNotFound: a bucket delivery names a bucket the account
 	// does not have.
 	CodeAgentBucketNotFound = "agent_bucket_not_found"
+	// CodeAgentManaged: an app's gregale.yaml manages the agent, so only a
+	// deploy of that app changes it (ADR-20261223120000 §3).
+	CodeAgentManaged = "agent_managed"
+	// CodeAgentNotReleased: a run names no version, and no live release of
+	// the agent's app includes the agent.
+	CodeAgentNotReleased = "agent_not_released"
 )
 
 // Agent delivery destinations (ADR-20261027090010 §8).

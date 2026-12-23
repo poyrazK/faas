@@ -275,6 +275,7 @@ type Agent struct {
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+	AppID         pgtype.UUID
 }
 
 type AgentActivity struct {
@@ -1541,6 +1542,7 @@ type AgentVersion struct {
 	PauseDuringModelCalls bool
 	// ADR-20261027090016 amendment 1: the tools a run of this version may call over the capability gateway, and its per-run tool-call budget. Written by apid; read by outboundd.
 	CapabilityPolicy []byte
+	SpecDigest       pgtype.Text
 }
 
 type AgentWebhookReceipt struct {
@@ -6439,6 +6441,7 @@ type Deployment struct {
 	RouteProductionServingGaps pgtype.Multirange[pgtype.Range[pgtype.Timestamptz]]
 	ReleaseConfigCapture       bool
 	HistoryInsertXid           pgtype.Uint64
+	Agents                     []byte
 }
 
 type DeploymentAlias struct {

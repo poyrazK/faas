@@ -7,14 +7,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/oci"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -188,20 +186,16 @@ func validIntegrations(in, models map[string]string) (map[string]string, *api.Pr
 
 func validHarness(in api.AgentHarness) (agentstore.Harness, *api.Problem) {
 	switch {
-	case (in.Preset == "") == (in.Image == ""):
-		return agentstore.Harness{}, api.ErrValidation("harness needs exactly one of preset and image")
-	case in.Preset != "" && !isPreset(in.Preset):
+	case in.Image != "":
+		// Runs start from the preset base only: refuse the image rather than
+		// run its command without it (ADR-20261223120000 §6).
+		return agentstore.Harness{}, api.ErrValidation("harness.image is not supported yet; use harness.preset")
+	case in.Preset == "":
+		return agentstore.Harness{}, api.ErrValidation("harness.preset is required")
+	case !isPreset(in.Preset):
 		return agentstore.Harness{}, api.ErrValidation(fmt.Sprintf("harness.preset %q is not one of %s", in.Preset, strings.Join(agentpresets.Names(), ", ")))
-	case in.Image != "" && len(in.Run) == 0:
-		return agentstore.Harness{}, api.ErrValidation("harness.run is required for an image")
 	case len(in.Run) > api.AgentHarnessArgsMax:
 		return agentstore.Harness{}, api.ErrValidation(fmt.Sprintf("harness.run has %d entries; at most %d are allowed", len(in.Run), api.AgentHarnessArgsMax))
-	}
-	if in.Image != "" {
-		_, err := oci.ParseReference(in.Image)
-		if err != nil || len(in.Image) > api.AgentImageRefMaxBytes || strings.ContainsFunc(in.Image, unicode.IsSpace) {
-			return agentstore.Harness{}, api.ErrValidation(fmt.Sprintf("harness.image %q is not a valid image reference", in.Image))
-		}
 	}
 	for i, arg := range in.Run {
 		if arg == "" {
@@ -219,7 +213,7 @@ func validHarness(in api.AgentHarness) (agentstore.Harness, *api.Problem) {
 			return agentstore.Harness{}, api.ErrValidation(fmt.Sprintf("harness.models.%s must name an environment variable outside FAAS_ and GREGALE_", provider))
 		}
 	}
-	return withPresetDefaults(agentstore.Harness{Preset: in.Preset, Image: in.Image, Run: in.Run, Models: in.Models}), nil
+	return withPresetDefaults(agentstore.Harness{Preset: in.Preset, Run: in.Run, Models: in.Models}), nil
 }
 
 func isPreset(name string) bool {
