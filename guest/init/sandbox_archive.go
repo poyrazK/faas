@@ -70,6 +70,11 @@ func refuseWorkspaceSymlinks(root *os.Root, name, operation string) error {
 	return nil
 }
 
+// archiveGzipLevel trades a slightly larger archive for speed: on CSV text
+// level 3 is about three times as fast as the default and 6% larger
+// (ADR-20261218142233, as built slice 2).
+const archiveGzipLevel = 3
+
 // archiveCreate streams rel as a tar.gz of at most req.MaxBytes.
 func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 	root, rel, err := s.openArea(req)
@@ -84,7 +89,10 @@ func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxpro
 	}
 	sum := sha256.New()
 	out := &cappedWriter{w: io.MultiWriter(call.Data(), sum), max: req.MaxBytes}
-	gz := gzip.NewWriter(out)
+	gz, err := gzip.NewWriterLevel(out, archiveGzipLevel)
+	if err != nil {
+		return nil, err
+	}
 	tw := tar.NewWriter(gz)
 	entries := 0
 	var unpackedBytes int64

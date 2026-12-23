@@ -1,6 +1,6 @@
 //go:build metal
 
-// adr: 20261218142233 §7 — how fast a session's files are archived, which
+// adr: 20261218142233, as built slice 2 (files) — how fast a session's files are archived, which
 // bounds what a tool call can return inside api.SandboxToolCallFilesSec.
 package fcvm
 
