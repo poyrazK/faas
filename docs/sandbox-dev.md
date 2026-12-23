@@ -73,8 +73,8 @@ directory does not empty the other one.
 Files on your computer that a sync replaced or deleted are kept for 7 days:
 
 ```sh
-gregale sandbox session sync-restore .                 # list
-gregale sandbox session sync-restore . --from latest   # bring back
+gregale sandbox session undo .                 # list
+gregale sandbox session undo . --from latest   # bring back
 ```
 
 ## Options

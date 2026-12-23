@@ -6438,14 +6438,14 @@ var cliCommands = []cliCommand{
 				},
 				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory's .gitignore and .gregaleignore patterns are skipped. A path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it."},
 				Examples: []string{"gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app", "gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run"}},
-			{Name: "sync-restore", Short: "List or bring back local files a workspace sync replaced or deleted", Positionals: []string{"[local-directory]"},
+			{Name: "undo", Short: "List or bring back local files a workspace sync replaced or deleted", Positionals: []string{"[local-directory]"},
 				Flags: []cliFlag{
 					{Name: "from", Short: "restore the files this sync replaced or deleted: an ID from the list, or latest", Value: "ID"},
 					{Name: "path", Short: "restore this file or directory only", Value: "PATH"},
 					{Name: "force", Short: "restore files that changed since that sync too; what they replace is kept as well", Bool: true},
 				},
 				Notes:    []string{"A sync keeps the local files it replaces or deletes for 7 days on this computer, up to 2 GiB in all (the oldest go first). Without --from this lists them. A restore checks that each file is still as the sync left it and changes nothing when one is not. The next sync sends the restored files to the sandbox. Files a sync replaced or deleted in the sandbox are not kept, and neither are those the SDKs' sync replaces."},
-				Examples: []string{"gregale sandbox session sync-restore .", "gregale sandbox session sync-restore . --from latest --path src/main.go"}},
+				Examples: []string{"gregale sandbox session undo .", "gregale sandbox session undo . --from latest --path src/main.go"}},
 			{Name: "port-forward", Short: "Forward a local port to a TCP port inside a session", Positionals: []string{"<id>", "<port>"},
 				Notes: []string{"Each local connection opens a TCP tunnel authorized by the session token; a paused persistent session resumes on the first one."},
 				Flags: []cliFlag{
