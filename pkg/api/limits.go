@@ -13185,6 +13185,10 @@ var (
 	// UTC day.
 	AgentRunsPerDay = [4]int{0, 500, 10_000, 100_000}
 
+	// IssueExplanationsPerDay bounds the issue explanations an account starts
+	// per UTC day (ADR-20261223090000). Each also counts as an agent run.
+	IssueExplanationsPerDay = [4]int{0, 20, 100, 500}
+
 	// AgentRunTimeoutMaxSec caps a run's wall clock. Matches
 	// JobTaskTimeoutSec.
 	AgentRunTimeoutMaxSec = [4]int{0, 300, 1800, 3600}
@@ -14770,17 +14774,22 @@ const (
 
 	// One-shot execution defaults and hard bounds. Per-plan maxima live in the
 	// arrays above or reuse the plan's existing RAM/disk source of truth.
-	ExecutionTimeoutDefaultMS       = 5_000
-	ExecutionTimeoutMinMS           = 100
-	ExecutionTimeoutHardMaxMS       = 30_000
-	ExecutionExtendedTimeoutMaxMS   = 300_000
-	ExecutionMemoryDefaultMB        = 128
-	ExecutionCPUMillicoresDefault   = 250
-	ExecutionCPUMillicoresMax       = DefaultAppCPUMillicores
-	ExecutionEphemeralDiskDefaultMB = 64
-	ExecutionOutputDefaultBytes     = 256 << 10
-	ExecutionOutputMinBytes         = 1 << 10
-	ExecutionOutputHardMaxBytes     = 16 << 20
+	ExecutionTimeoutDefaultMS = 5_000
+	// python-data-v1 spends about 2 s of CPU importing NumPy and pandas
+	// before the caller's code runs. On the standard quarter-CPU, 5 s default
+	// a Run that sets no limits would time out in the import.
+	ExecutionPythonDataTimeoutDefaultMS     = 15_000
+	ExecutionPythonDataCPUMillicoresDefault = 1000
+	ExecutionTimeoutMinMS                   = 100
+	ExecutionTimeoutHardMaxMS               = 30_000
+	ExecutionExtendedTimeoutMaxMS           = 300_000
+	ExecutionMemoryDefaultMB                = 128
+	ExecutionCPUMillicoresDefault           = 250
+	ExecutionCPUMillicoresMax               = DefaultAppCPUMillicores
+	ExecutionEphemeralDiskDefaultMB         = 64
+	ExecutionOutputDefaultBytes             = 256 << 10
+	ExecutionOutputMinBytes                 = 1 << 10
+	ExecutionOutputHardMaxBytes             = 16 << 20
 	// Artifact metadata and base64 content share the existing output budget.
 	ExecutionArtifactMaxFiles       = 8
 	ExecutionArtifactMaxPathBytes   = 256
@@ -18956,6 +18965,21 @@ const (
 	// IssueRuntimeLogDeadline is when an occurrence stops waiting and
 	// records that no lines were archived.
 	IssueRuntimeLogDeadline = 15 * time.Minute
+)
+
+// Issue explanations (ADR-20261223090000): one capped agent run per request.
+const (
+	// IssueExplanationAIBudgetMillicents caps one run's model spend at $0.50,
+	// billed by the customer's own model provider.
+	IssueExplanationAIBudgetMillicents = 50_000
+	// IssueExplanationTimeoutSec fits every paid plan's AgentRunTimeoutMaxSec.
+	IssueExplanationTimeoutSec = 300
+	// IssueExplanationListMax is how many explanations an issue shows.
+	IssueExplanationListMax = 10
+	// IssueExplanationIntegrationsMax bounds the integrations considered when
+	// a request names none.
+	IssueExplanationIntegrationsMax = 100
+	IssueExplanationRequestMaxBytes = 4 << 10
 )
 
 // Offline grouping evaluation and reviewed partition snapshots (ADR-1744).
