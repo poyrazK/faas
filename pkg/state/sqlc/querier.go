@@ -1886,6 +1886,10 @@ type Querier interface {
 	// A customer deletes one capture of a live app; its profiles cascade.
 	DeleteProfileCapture(ctx context.Context, db DBTX, arg DeleteProfileCaptureParams) (int64, error)
 	DeleteProfileInvestigation(ctx context.Context, db DBTX, arg DeleteProfileInvestigationParams) (int64, error)
+	// The receipt restricts deleting its clone operation so cleanup can read it.
+	// Callers hold the project lock and have checked that no clone is unfinished
+	// and no stage is left, so nothing reads it again.
+	DeleteProjectCloneConfigurationOwnership(ctx context.Context, db DBTX, arg DeleteProjectCloneConfigurationOwnershipParams) error
 	DeleteProjectEnvironmentCloneTargetPolicies(ctx context.Context, db DBTX, arg DeleteProjectEnvironmentCloneTargetPoliciesParams) error
 	DeleteProjectEnvironmentSecret(ctx context.Context, db DBTX, arg DeleteProjectEnvironmentSecretParams) (int64, error)
 	DeleteProjectRegistryCredential(ctx context.Context, db DBTX, arg DeleteProjectRegistryCredentialParams) (int64, error)
