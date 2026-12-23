@@ -73,7 +73,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`audit`](#audit) | Search your account&#39;s audit log |
 | [`alert`](#alert) | Manage alert rules, channels, incidents, SLOs and checks |
 | [`mcp`](#mcp) | Connect agents, host MCP servers, or call MCP tools |
-| [`agent`](#agent) | Put an agent on your website or in your app, and manage hosted agents |
+| [`agent`](#agent) | Put an agent on your site, configure hosted MCP and manage missions |
 | [`account`](#account) | Manage your account, MFA and data exports |
 | [`org`](#org) | Manage orgs, members and invitations |
 | [`key`](#key) | Manage your account&#39;s API keys |
@@ -20696,7 +20696,7 @@ Read observer configuration and heartbeat freshness
 
 ## agent
 
-Put an agent on your website or in your app, and manage hosted agents
+Put an agent on your site, configure hosted MCP and manage missions
 
 `gregale agent [<subcommand>]`
 

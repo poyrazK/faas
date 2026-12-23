@@ -14454,6 +14454,80 @@ const (
 	// escaping so a complete record fits in one RAP tool result.
 	AgentHandoffBodyMaxBytes = 1280
 	AgentHandoffMaxArtifacts = 8
+	// AgentHandoffDeclineReasonBytes bounds gregale_decline_handoff's reason
+	// (ADR-20261218143724 §2.3).
+	AgentHandoffDeclineReasonBytes = 500
+	// AgentA2AInputTurns bounds how often a receiving agent may ask an A2A
+	// caller for more input on one task (input-required, ADR-20261218143724
+	// slice 5b); AgentA2AQuestionMaxBytes bounds each question. Answers are
+	// bounded like a handoff request (AgentHandoffBodyMaxBytes).
+	AgentA2AInputTurns       = 8
+	AgentA2AQuestionMaxBytes = 1000
+	// AgentA2AMissionIdleSeconds is how long an inbound A2A mission
+	// (ADR-20261218143724 slice 5d) stays open with nothing open in it
+	// before it finishes; the context's next task starts a new one.
+	// AgentA2AChainTokenSeconds is how long a signed chain extension is
+	// accepted after apid signs it for an outbound send.
+	AgentA2AMissionIdleSeconds = 3600
+	// AgentA2AMissionDefaultBudgetCents is an inbound mission's budget when
+	// the listing names none (at most AgentMissionMaxBudgetCents).
+	AgentA2AMissionDefaultBudgetCents = 1000
+	AgentA2AChainTokenSeconds         = 600
+	// AgentA2AFilesPerTask bounds the file parts an A2A task's caller
+	// sends over the task's messages (slice 5b-2). Each is at most
+	// AgentArtifactMaxBytes, lives with the task record and is not counted
+	// in AgentArtifactsPerAccount. AgentA2ARequestMaxBytes bounds one A2A
+	// request body, so a message carries about one full-size file.
+	AgentA2AFilesPerTask    = 8
+	AgentA2ARequestMaxBytes = 12 << 20
+	// AgentA2APushConfigsPerTask bounds the push notification webhooks a
+	// caller registers on one A2A task (slice 5b-3); AgentA2APushAttempts
+	// bounds deliveries of one task change to one webhook.
+	AgentA2APushConfigsPerTask = 4
+	AgentA2APushAttempts       = 5
+	// AgentA2AOAuthConsumersPerDay bounds the new API consumers an app
+	// gains in 24 hours from token subjects of its listing's external
+	// OAuth issuer (slice 5a-2).
+	AgentA2AOAuthConsumersPerDay = 200
+	// Outbound A2A (slice 5c). AgentA2ARemotesPerOrg bounds the outside
+	// agents one organization allows at a time; AgentA2AOutboundOpenPerRemote
+	// the open tasks its agents have with one of them. An allowance's
+	// per-task estimate is at most AgentA2AEstimateMaxCents; the outside
+	// agent's card at most AgentA2ACardMaxBytes; its credential (API key,
+	// bearer token or client secret) at most AgentA2ACredentialMaxBytes.
+	// apid asks for an open task's state every AgentA2AOutboundPollFastSeconds
+	// for its first AgentA2AOutboundPollFastWindowSeconds, then every
+	// AgentA2AOutboundPollSlowSeconds. One outside answer is read up to
+	// AgentA2AResponseMaxBytes, so a completed task can carry file parts.
+	// The files an agent sends with one task total at most
+	// AgentA2AOutboundFilesMaxBytes (slice 5c-2); files an outside agent
+	// returns are at most AgentA2AFilesPerTask, each AgentArtifactMaxBytes.
+	AgentA2ARemotesPerOrg                 = 50
+	AgentA2AOutboundOpenPerRemote         = 16
+	AgentA2AEstimateMaxCents              = 100_000
+	AgentA2ACardMaxBytes                  = 64 << 10
+	AgentA2ACredentialMaxBytes            = 4096
+	AgentA2AOutboundPollFastSeconds       = 5
+	AgentA2AOutboundPollFastWindowSeconds = 120
+	AgentA2AOutboundPollSlowSeconds       = 30
+	AgentA2AResponseMaxBytes              = 12 << 20
+	AgentA2AOutboundFilesMaxBytes         = 8 << 20
+	// An outside agent whose card offers streaming is followed over
+	// SubscribeToTask for up to AgentA2AOutboundStreamSeconds after a send
+	// or answer, by at most AgentA2AOutboundStreams tasks per apid; each
+	// event refreshes the task at once, and polling covers the rest.
+	AgentA2AOutboundStreams       = 64
+	AgentA2AOutboundStreamSeconds = 600
+	// Calls to outside agents and push webhooks run apart from the other
+	// deliveries: per apid, at most AgentA2AOutsideWorkers sends,
+	// AgentA2AOutsideWorkers status checks and AgentA2AOutsideWorkers
+	// pushes at a time, each up to AgentA2AOutsideTaskSeconds. A task is
+	// leased AgentA2AOutsideLeaseSeconds, longer than one attempt; a failed
+	// one is due again after AgentA2AOutsideRetrySeconds.
+	AgentA2AOutsideWorkers      = 16
+	AgentA2AOutsideTaskSeconds  = 120
+	AgentA2AOutsideLeaseSeconds = 150
+	AgentA2AOutsideRetrySeconds = 30
 	// Agent artifact transfers are bounded independently of inbox messages.
 	AgentArtifactMaxBytes            = 8 << 20
 	AgentArtifactMaxNameBytes        = 128
@@ -14467,6 +14541,89 @@ const (
 	AgentHandoffDefaultSeconds       = 2 * 3600
 	AgentHandoffRetentionSeconds     = 24 * 3600
 	AgentHandoffsPerAccountPerDay    = 1024
+
+	// Missions (ADR-20261218143724). Defaults apply when gregale_start_mission
+	// omits a limit; the maxima bound what it may ask for.
+	AgentMissionTitleMaxBytes     = 200
+	AgentMissionDefaultDepth      = 4
+	AgentMissionMaxDepth          = 8
+	AgentMissionDefaultThreads    = 32
+	AgentMissionMaxThreads        = 128
+	AgentMissionDefaultHandoffs   = 128
+	AgentMissionMaxHandoffs       = 1024
+	AgentMissionHandoffsPerMinute = 60
+	AgentMissionDefaultSeconds    = 3 * 24 * 3600
+	AgentMissionMaxSeconds        = 30 * 24 * 3600
+	AgentMissionRetentionSeconds  = 30 * 24 * 3600
+	AgentMissionsOpenPerAccount   = 64
+	AgentMissionEventsMax         = 10000
+	AgentMissionTimelinePageSize  = 10
+	// Work a member thread starts outside handoffs (slice 1b): one unit per
+	// queued job, Run task, pipeline or sandbox session.
+	AgentMissionDefaultJobs   = 512
+	AgentMissionMaxJobs       = 4096
+	AgentMissionWorkPerMinute = 120
+	AgentMissionWorkUnitsMax  = 16
+	AgentMissionCancelBatch   = 32
+	// Calls waiting for a mission budget decision (slice 1d): at most
+	// AgentMissionParkedCallsMax per mission; more are refused at once.
+	// The callback worker resumes AgentMissionParkedResumeBatch per pass,
+	// each leased for AgentMissionParkedLeaseSeconds. A resume that fails is
+	// tried again after the lease, up to AgentMissionParkedAttempts times;
+	// then the call is answered with an error.
+	AgentMissionParkedCallsMax     = 64
+	AgentMissionParkedResumeBatch  = 32
+	AgentMissionParkedLeaseSeconds = 60
+	AgentMissionParkedAttempts     = 10
+	// The owner's GET /v1/agent-missions/{id}/events page.
+	AgentMissionOwnerEventsPage = 100
+	// Mission budgets (slice 1c), in cents, required at start. Threads act
+	// with workload tokens, not agent keys, so a platform maximum bounds
+	// them instead of a key's budget headroom. The callback worker refreshes
+	// the recorded spend of up to AgentMissionSpendBatch open missions not
+	// refreshed for AgentMissionSpendRefreshSeconds on each pass.
+	AgentMissionMaxBudgetCents      = 100_000 // $1,000
+	AgentMissionSpendRefreshSeconds = 30
+	AgentMissionSpendBatch          = 32
+	AgentMissionAITagKey            = "mission"
+
+	// Mission channel (ADR-20261218143724 §4). A post's body is bounded
+	// after RAP text escaping, so one post always fits a 4 KiB tool result.
+	AgentMissionTopicsMax     = 32
+	AgentMissionPostsMax      = 10000
+	AgentMissionPostBodyBytes = 2048
+	AgentMissionPostArtifacts = 4
+	AgentMissionPostsPageSize = 10
+	AgentMissionWakeupBatch   = 64
+
+	// Agents in other accounts (ADR-20261218143724 §3.1).
+	AgentListingMaxAccounts       = 100
+	AgentListingDefaultConcurrent = 4
+	AgentListingMaxConcurrent     = 64
+	// A mission handoff to another account shares at most this many
+	// "members" topics with the receiving thread (slice 3b, §4).
+	AgentHandoffShareTopicsMax = 8
+
+	// Agent cards and the directory (ADR-20261218143724 §2, slice 2). A card
+	// is declared under agent.card in gregale.yaml and served from the app's
+	// live production release. gregale_find_agent pages summaries small
+	// enough for one RAP tool result.
+	AgentCardMaxBytes            = 64 * 1024
+	AgentCardMaxSkills           = 32
+	AgentCardNameMaxBytes        = 100
+	AgentCardDescriptionMaxBytes = 1000
+	AgentSkillIDMaxBytes         = 64
+	AgentSkillTagsMax            = 8
+	AgentSkillTagMaxBytes        = 32
+	AgentSkillMaxPriceCents      = 100_000
+	// AgentAllowanceMaxMonthlyCents caps an allowance's monthly limit for
+	// paid skills of agents in other accounts (slice 3c); the default 0
+	// allows free skills only.
+	AgentAllowanceMaxMonthlyCents = 10_000_000
+	AgentDirectoryQueryMaxBytes   = 200
+	AgentDirectoryPageSize        = 10
+	AgentDirectoryOwnerPageSize   = 50
+	AgentDirectorySummaryBytes    = 240
 
 	// ADR-20261214104700. The question and response must fit together
 	// in a 4096-byte RAP envelope, including escaping and provider IDs.
