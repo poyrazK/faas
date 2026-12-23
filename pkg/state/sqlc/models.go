@@ -22306,6 +22306,7 @@ type SandboxSession struct {
 	// ADR-20261218142233 §5: an agentd that checks disk-only starts saw this session boot its disk only; an older one never sets it.
 	CheckpointDiskOnlyBooted bool
 	BrowserPaymentFrames     bool
+	LifetimeSec              pgtype.Int4
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
