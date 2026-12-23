@@ -116,6 +116,9 @@ func aiBudgetLimitsFromSpec(spec AdmissionSpec) aiBudgetLimits {
 }
 
 func aiReservationFromSpec(spec AdmissionSpec) aiReservation {
+	if spec.CustomerKey {
+		return aiReservation{tokens: max(spec.AIReservedTokens, 0)}
+	}
 	return aiReservation{tokens: max(spec.AIReservedTokens, 0), cost: max(spec.AIReservedCostMillicents, 0)}
 }
 

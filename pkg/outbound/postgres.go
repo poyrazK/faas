@@ -102,6 +102,9 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	if err != nil {
 		return Decision{}, err
 	}
+	if spec.CustomerKey {
+		policy.traceLimits.cost = 0
+	}
 	if policy.notAttached {
 		return Decision{Reason: ReasonAppNotAttached}, nil
 	}
@@ -630,6 +633,9 @@ func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec Admissi
 	}
 	if spec.AICustomer != "" {
 		state.customer.applyCustomer(&budget, &ai)
+	}
+	if spec.CustomerKey {
+		ai.dropCosts(&budget)
 	}
 	if reason, retry, left, limited := aiBudgetFit(utcNow, budget, ai, reserve); limited {
 		return reason, retry, left, aiCustomerRefusal(reason, budget, ai)
