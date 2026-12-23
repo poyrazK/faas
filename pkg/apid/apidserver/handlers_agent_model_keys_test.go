@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"filippo.io/age"
 	"github.com/google/uuid"
@@ -39,16 +38,16 @@ func TestCustomerModelKeyJourney(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := outbound.NewIntegration(uuid.NewString(), "https://api.openai.com", "unused", nil, 10, 10, 10, time.Second)
+	offer, err := store.CreateOutboundIntegration(ctx, state.OutboundIntegrationOffer{
+		ID: uuid.NewString(), AccountID: account, Name: "llm", Origin: "https://api.openai.com", AllowedMethods: []string{http.MethodPost},
+		AllowedPathPrefixes: []string{"/v1"}, Enabled: true, OwnerKind: "customer", CredentialSource: "customer_sealed"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy.ProviderAuthMode, policy.CredentialSource = outbound.ProviderAuthManaged, outbound.CredentialSourceCustomerSealed
-	policy.AllowedMethods, policy.AllowedPathPrefixes = []string{http.MethodPost}, []string{"/v1"}
-	if err := outbound.EnsureIntegration(ctx, pool, outbound.IntegrationRecord{AccountID: uuid.MustParse(account), Name: "llm", Policy: policy}); err != nil {
+	integration := offer.ID
+	if err := store.SetOutboundAIPolicy(ctx, account, integration, state.OutboundAIPolicy{Provider: api.OutboundAIProviderOpenAI}); err != nil {
 		t.Fatal(err)
 	}
-	integration := policy.ID
 	if _, _, err := runs.CreateAgent(ctx, account, "triage", "", agents.VersionSpec{Harness: agents.Harness{Preset: "codex"},
 		PromptTemplate: "go", TimeoutSec: 60, Integrations: map[string]string{"openai": integration}}, 5); err != nil {
 		t.Fatal(err)

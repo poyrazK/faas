@@ -936,6 +936,13 @@ func platformTenantSelfPathAllowed(method, path string) bool {
 	if suffix == "health" {
 		return method == http.MethodGet
 	}
+	// ADR-20261222164500: a customer keeps its own model provider keys.
+	if suffix == "agent-model-keys" {
+		return method == http.MethodGet
+	}
+	if provider, ok := strings.CutPrefix(suffix, "agent-model-keys/"); ok {
+		return provider != "" && !strings.Contains(provider, "/") && (method == http.MethodPut || method == http.MethodDelete)
+	}
 	if suffix == "product/start" || suffix == "product/submissions/lookup" {
 		return method == http.MethodPost
 	}
