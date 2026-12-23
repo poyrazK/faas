@@ -1,0 +1,85 @@
+name: sandbox-isolation
+
+# Boots real sandbox sessions on a hosted runner's KVM and proves root inside
+# one reaches no host service and no other session (ADR-20261027090013 §10).
+# The guest kernel and Firecracker are built from the release's own pinned
+# inputs. A release tag runs it too, as evidence: releases do not wait for CI
+# (ADR-20261018104452).
+on:
+  push:
+    tags: ["v*.*.*"]
+  pull_request:
+    paths:
+      - ".github/workflows/sandbox-isolation.yml"
+      - "scripts/test-sandbox-isolation.sh"
+      - "scripts/build-firecracker*.sh"
+      - "deploy/firecracker/patches/**"
+      - "deploy/ansible/roles/firecracker/defaults/main.yml"
+      - "pkg/netns/**"
+      - "!pkg/netns/**/*_test.go"
+      - "pkg/fcvm/sandbox_isolation_metal_test.go"
+      - "pkg/fcvm/sandbox_root_metal_test.go"
+  workflow_dispatch:
+
+concurrency:
+  group: sandbox-isolation-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  isolation:
+    name: sandbox isolation (real VMs)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BIN: ${{ github.workspace }}/.isolation/bin
+      VMM: ${{ github.workspace }}/.isolation/vmm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+      - name: Cache the pinned guest kernel and Firecracker
+        id: vmm
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.VMM }}
+          key: sandbox-isolation-vmm-${{ hashFiles('deploy/ansible/roles/firecracker/defaults/main.yml', 'scripts/build-firecracker*.sh', 'deploy/firecracker/patches/**') }}
+      - name: Build the pinned guest kernel and Firecracker
+        if: steps.vmm.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            bc bison build-essential cpio flex file kmod libelf-dev libssl-dev xz-utils \
+            musl-tools linux-libc-dev libseccomp-dev
+          mkdir -p "$VMM"
+          scripts/build-firecracker-kernel.sh --output "$VMM/vmlinux"
+          scripts/build-firecracker.sh --output "$VMM/firecracker"
+          # The jailer is upstream's, as on a node.
+          defaults=deploy/ansible/roles/firecracker/defaults/main.yml
+          release=$(sed -n 's/^fc_release: "\(.*\)"$/\1/p' "$defaults")
+          sha=$(sed -n 's/^fc_release_sha256: "\(.*\)"$/\1/p' "$defaults")
+          tgz="$RUNNER_TEMP/firecracker.tgz"
+          curl -fsSL -o "$tgz" "https://github.com/firecracker-microvm/firecracker/releases/download/$release/firecracker-$release-x86_64.tgz"
+          echo "$sha  $tgz" | sha256sum -c -
+          tar -xzOf "$tgz" "release-$release-x86_64/jailer-$release-x86_64" > "$VMM/jailer"
+          chmod 0755 "$VMM/firecracker" "$VMM/jailer"
+      - name: Build this checkout's vmmd, guest-init and tests
+        run: |
+          set -euo pipefail
+          make sandbox-isolation-binaries BIN="$BIN"
+          cp "$VMM"/{vmlinux,firecracker,jailer} "$BIN/"
+      - name: Prepare the host as a node
+        run: |
+          set -euo pipefail
+          sudo ip link add br-tenants type bridge
+          sudo ip addr add 10.100.0.1/16 dev br-tenants
+          sudo ip link set br-tenants up
+          sudo sysctl -qw net.ipv4.ip_forward=1
+          # Docker's own table drops forwarded traffic; a node has no Docker.
+          sudo iptables -P FORWARD ACCEPT
+      - name: Prove the isolation
+        run: sudo scripts/test-sandbox-isolation.sh --bin "$BIN" --work /mnt/sandbox-isolation

@@ -91,3 +91,6 @@ deploy/cloudflare/*/wrangler.toml
 
 # make sandbox-sdk-pack output
 /dist/sandbox-sdk/
+
+# Local output of `make sandbox-isolation-binaries`.
+/.isolation/
