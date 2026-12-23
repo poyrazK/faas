@@ -37,7 +37,7 @@ export type ProcessInfo = { pid: number; tag?: string; cmd: string; args: string
 export type { CommandResult };
 
 type ExecResponse = { stdout: string; stderr: string; exit_code: number; timed_out?: boolean; killed?: boolean; output_truncated?: boolean; wall_time_s: number };
-type GuestCommand = { handle: string; argv: string[]; running: boolean; tty?: boolean; exit_code?: number; signal?: number };
+type GuestCommand = { handle: string; argv: string[]; running: boolean; tty?: boolean; exit_code?: number; signal?: number; timed_out?: boolean };
 
 /** A terminal's size. */
 export type PtySize = { cols: number; rows: number };
@@ -56,9 +56,13 @@ export type PtyCreateOpts = CommandRequestOpts &
 type InputBody = { data?: string; eof?: boolean; rows?: number; cols?: number };
 
 const base64 = (data: string | Uint8Array) => Buffer.from(data).toString('base64');
-type ExecOutput = GuestCommand & { stdout: string | null; stderr: string | null; stdout_offset: number; stderr_offset: number };
+type ExecOutput = GuestCommand & { stdout: string | null; stderr: string | null; stdout_offset: number; stderr_offset: number; skipped_output?: boolean };
 
 const POLL_MS = 200;
+
+// A poll can end in the middle of a character, so each stream keeps the cut
+// bytes for its next chunk.
+const utf8 = () => new TextDecoder('utf-8', { ignoreBOM: true });
 
 function runAs(user: Username | undefined): string | undefined {
   if (user === undefined || user === 'user' || user === 'app') return undefined;
@@ -81,9 +85,13 @@ export class CommandHandle {
   readonly #onData?: PtyCreateOpts['onData'];
   #stdout = '';
   #stderr = '';
+  readonly #stdoutText = utf8();
+  readonly #stderrText = utf8();
+  #truncated = false;
   #stdoutOffset = 0;
   #stderrOffset = 0;
   #exitCode?: number;
+  #error?: string;
   #signal?: number;
   #disconnected = false;
   #wait?: Promise<CommandResult>;
@@ -121,13 +129,22 @@ export class CommandHandle {
     return this.#exitCode;
   }
 
+  /** Set when the command ended at its timeout. */
   get error(): string | undefined {
-    return undefined;
+    return this.#error;
   }
 
   /** Gregale only: the signal that ended the command, once it has ended by one. */
   get signal(): number | undefined {
     return this.#signal;
+  }
+
+  /**
+   * Gregale only: whether output was dropped because the command wrote more
+   * than the session keeps between two polls (the plan's output cap).
+   */
+  get truncated(): boolean {
+    return this.#truncated;
   }
 
   /** Waits for the command to end. A non-zero exit throws CommandExitError. */
@@ -164,10 +181,12 @@ export class CommandHandle {
         query: { stdout_offset: this.#stdoutOffset, stderr_offset: this.#stderrOffset },
       });
       const raw = out.stdout ? Buffer.from(out.stdout, 'base64') : undefined;
+      if (out.skipped_output) this.#truncated = true;
       if (raw && this.#onData) await this.#onData(new Uint8Array(raw));
-      const stdout = raw ? raw.toString('utf8') : '';
-      const stderr = out.stderr ? Buffer.from(out.stderr, 'base64').toString('utf8') : '';
       const progressed = out.stdout_offset !== this.#stdoutOffset || out.stderr_offset !== this.#stderrOffset;
+      const ended = !out.running && !progressed;
+      const stdout = this.#stdoutText.decode(raw, { stream: !ended });
+      const stderr = this.#stderrText.decode(out.stderr ? Buffer.from(out.stderr, 'base64') : undefined, { stream: !ended });
       this.#stdoutOffset = out.stdout_offset;
       this.#stderrOffset = out.stderr_offset;
       if (stdout) {
@@ -178,12 +197,13 @@ export class CommandHandle {
         this.#stderr += stderr;
         await this.#onStderr?.(stderr);
       }
-      if (!out.running && !progressed) {
+      if (ended) {
         if (out.signal) this.#signal = out.signal;
         // A finished command always carries exit_code; without one, report
         // the signal's code rather than a success.
+        if (out.timed_out) this.#error = 'the command timed out';
         this.#exitCode = out.exit_code ?? (out.signal ? 128 + out.signal : -1);
-        return { exitCode: this.#exitCode, stdout: this.#stdout, stderr: this.#stderr };
+        return { exitCode: this.#exitCode, stdout: this.#stdout, stderr: this.#stderr, ...(this.#error ? { error: this.#error } : {}), ...(this.#truncated ? { truncated: true } : {}) };
       }
       if (this.#disconnected) return { exitCode: -1, stdout: this.#stdout, stderr: this.#stderr, error: 'disconnected' };
       if (out.running) await sleep(POLL_MS);
@@ -224,12 +244,13 @@ export class Commands {
   /**
    * Runs a shell command. In the foreground it answers the result, and a
    * non-zero exit throws CommandExitError; with `background: true` it
-   * answers a handle at once.
+   * answers a handle at once. An argument list (Gregale only) runs as it is,
+   * without the login shell, whose profile can reset an image's PATH.
    */
-  run(cmd: string, opts: CommandStartOpts & { background: true }): Promise<CommandHandle>;
-  run(cmd: string, opts?: CommandStartOpts & { background?: false }): Promise<CommandResult>;
-  run(cmd: string, opts?: CommandStartOpts): Promise<CommandHandle | CommandResult>;
-  async run(cmd: string, opts: CommandStartOpts = {}): Promise<CommandHandle | CommandResult> {
+  run(cmd: string | string[], opts: CommandStartOpts & { background: true }): Promise<CommandHandle>;
+  run(cmd: string | string[], opts?: CommandStartOpts & { background?: false }): Promise<CommandResult>;
+  run(cmd: string | string[], opts?: CommandStartOpts): Promise<CommandHandle | CommandResult>;
+  async run(cmd: string | string[], opts: CommandStartOpts = {}): Promise<CommandHandle | CommandResult> {
     if (opts.stdin && !opts.background) {
       throw new UnsupportedError('commands.run({ stdin: true })', 'only background commands take input; run it with background: true and use sendStdin');
     }
@@ -238,7 +259,7 @@ export class Commands {
     }
     const envs = { ...this.#conn.envs, ...opts.envs };
     const body = {
-      cmd: ['/bin/bash', '-l', '-c', cmd],
+      cmd: typeof cmd === 'string' ? ['/bin/bash', '-l', '-c', cmd] : cmd,
       workdir: opts.cwd,
       env: Object.keys(envs).length > 0 ? envs : undefined,
       run_as: runAs(opts.user),

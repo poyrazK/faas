@@ -11,6 +11,8 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | Coding agents: clone, install, edit, test, open a PR | Agent runs, or sandbox sessions | Available at launch |
 | A tool sandbox for a harness running elsewhere (OpenAI Agents SDK) | Sandbox sessions and `@gregale/agents-sandbox` (TypeScript) or `openai-agents-gregale` (Python) | Available at launch |
 | A LangChain Deep Agents (LangGraph) or Mastra agent's sandbox | `langchain-gregale` and `@gregale/deepagents-sandbox` (Deep Agents backends for Python and TypeScript) and `@gregale/mastra-sandbox` (a Mastra workspace sandbox) | Available at launch |
+| A coding agent driven over the Agent Client Protocol (ACP) | `@gregale/acp-sandbox` (TypeScript) and `acp-gregale` (Python) | Available at launch |
+| Harbor evals (Terminal-Bench) | `harbor-gregale`, a Harbor environment | Available at launch |
 | Code written against the E2B SDK | E2B-compatible clients: `@gregale/sandbox-e2b` (TypeScript) and `gregale-sandbox-e2b` (Python) | Available at launch |
 | OS package installs at run time (`apk`, `apt`, `sudo`) | Root inside the guest, in `registries` network mode | Available at launch |
 | Dev servers and previews | Exposed ports with preview URLs, private behind a token by default | Available at launch |
@@ -141,6 +143,18 @@ const agent = new Agent({ name: 'coder', instructions: '…', model, workspace }
 ```
 
 The agent gets Mastra's execute-command, background-process and file tools; with `template: 'desktop'` (Pro and Scale) it also gets the computer-use tools. Preview URLs come from `networking.getPortUrl`. A background process ends at the plan's command time cap like any Gregale command; set `processTimeoutMs` up to that cap for dev servers. `sandbox.instance` is the `@gregale/sandbox-e2b` session for the rest (the browser, checkpoints, forks).
+
+## Move an ACP agent or a Harbor eval
+
+An agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) runs in a session as one background command. `ACPAgent` from `@gregale/acp-sandbox` (Python: `AsyncACPAgent` from `gregale_acp`) starts it and connects your ACP client. The agent gets no access to your client's files or terminal.
+
+[Harbor](https://www.harborframework.com) runs a dataset's trials in sessions when you pass the environment class:
+
+```sh
+harbor run -d terminal-bench@2.0 -a claude-code -m anthropic/claude-opus-5-6 --env harbor_gregale:GregaleEnvironment
+```
+
+A task needs a prebuilt image, or a template built from its `Dockerfile`. In both packages the agent is one command, so the plan's command time cap applies (300 s on Hobby, 1,800 s on Pro, 3,600 s on Scale).
 
 ## Batch create
 

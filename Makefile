@@ -1638,7 +1638,7 @@ sqlc-check: sqlc ## CI gate: verify checked-in sqlc output matches what would be
 	  cp pkg/mcpmanagement/statepg/queries.sql pkg/mcpmanagement/statepg/schema.sql "$$tmp/pkg/mcpmanagement/statepg/"; \
 	  mkdir -p "$$tmp/pkg/ci/db"; \
 	  cp pkg/ci/db/*.sql "$$tmp/pkg/ci/db/"; \
-	  for source_package in pkg/state/toolpublicationdb pkg/referrals pkg/apid/support pkg/edgecert/certpg pkg/signd/signpg pkg/secretd/secretpg pkg/neond/neondpg pkg/releasehistory pkg/state/accountrisk pkg/state/signupfacts pkg/state/abusestrikes pkg/state/supportgrants pkg/state/realtimettl pkg/state/realtimebulk pkg/state/livekeys pkg/state/agents pkg/state/tenantconnections pkg/state/agentcontexts pkg/state/dataapiusage pkg/state/dataapimcp pkg/state/dataapibudget pkg/state/orgaccess pkg/state/resourceownership pkg/state/orgmoves pkg/state/envchanges pkg/state/appquota pkg/state/applabels pkg/state/resourcelabels pkg/state/scenariopg pkg/state/scenariopgfault pkg/state/scenarioobj pkg/rehearsalpg/runtime pkg/managedpostgres/credentialprobe pkg/tasktoolbinding/probedb; do \
+	  for source_package in pkg/state/toolpublicationdb pkg/referrals pkg/apid/support pkg/edgecert/certpg pkg/signd/signpg pkg/secretd/secretpg pkg/neond/neondpg pkg/releasehistory pkg/state/accountrisk pkg/state/signupfacts pkg/state/docsfeedback pkg/state/abusestrikes pkg/state/supportgrants pkg/state/realtimettl pkg/state/realtimebulk pkg/state/livekeys pkg/state/agents pkg/state/tenantconnections pkg/state/agentcontexts pkg/state/dataapiusage pkg/state/dataapimcp pkg/state/dataapibudget pkg/state/orgaccess pkg/state/resourceownership pkg/state/orgmoves pkg/state/envchanges pkg/state/appquota pkg/state/applabels pkg/state/resourcelabels pkg/state/scenariopg pkg/state/scenariopgfault pkg/state/scenarioobj pkg/rehearsalpg/runtime pkg/managedpostgres/credentialprobe pkg/tasktoolbinding/probedb; do \
 	    mkdir -p "$$tmp/$$source_package"; \
 	    cp "$$source_package/queries.sql" "$$source_package/schema.sql" "$$tmp/$$source_package/"; \
 	  done; \
@@ -1659,7 +1659,7 @@ sqlc-check: sqlc ## CI gate: verify checked-in sqlc output matches what would be
 	  mkdir -p "$$tmp/pkg/managedpostgres/connectioncapacity"; \
 	  cp pkg/managedpostgres/connectioncapacity/queries.sql pkg/managedpostgres/connectioncapacity/schema.sql "$$tmp/pkg/managedpostgres/connectioncapacity/"; \
 	  (cd "$$tmp" && $(SQLC) generate); \
-	  for package in pkg/agentmcp/mcpdb pkg/s3replication/backfilldb pkg/s3replication/qualificationdb pkg/s3replication/metricsdb pkg/s3replication/workdb pkg/state/toolpublicationdb pkg/state/responsecachepublicationdb pkg/state/postgresdatabasetaskdb pkg/referrals/sqlc pkg/state/accountrisk/sqlc pkg/state/signupfacts/sqlc pkg/state/abusestrikes/sqlc pkg/state/supportgrants/sqlc pkg/apid/support/sqlc pkg/edgecert/certpg/sqlc pkg/signd/signpg/sqlc pkg/secretd/secretpg/sqlc pkg/apid/mailoutbox/sqlc pkg/releasehistory/sqlc pkg/internalmail/sqlc pkg/productemail/sqlc pkg/mcpmanagement/statepg/sqlc pkg/ci/db/sqlc pkg/state/realtimettl/sqlc pkg/state/realtimebulk/sqlc pkg/state/livekeys/sqlc pkg/state/agents/sqlc pkg/state/tenantconnections/sqlc pkg/state/agentcontexts/sqlc pkg/state/dataapibudget/sqlc pkg/state/orgaccess/sqlc pkg/state/envchanges/sqlc pkg/state/resourceownership/sqlc pkg/state/appquota/sqlc pkg/state/scenariopg/sqlc pkg/state/scenariopgfault/sqlc pkg/state/scenarioobj/sqlc pkg/rehearsalpg/runtime/sqlc pkg/state/sqlc pkg/db/migrationsqlc pkg/managedpostgres/connectionfence/sqlc pkg/managedpostgres/copyinventory/sqlc pkg/managedpostgres/copyroles/sqlc pkg/managedpostgres/copydatabases/sqlc pkg/managedpostgres/copycontents/sqlc pkg/managedpostgres/credentialdelivery/sqlc pkg/managedpostgres/credentialprobe/sqlc pkg/tasktoolbinding/probedb pkg/managedpostgres/connectioncapacity/sqlc pkg/connectioncapacity/sqlc pkg/datapipeline/sqlc pkg/e2etest/migrationprobe/sqlc; do \
+	  for package in pkg/agentmcp/mcpdb pkg/s3replication/backfilldb pkg/s3replication/qualificationdb pkg/s3replication/metricsdb pkg/s3replication/workdb pkg/state/toolpublicationdb pkg/state/responsecachepublicationdb pkg/state/postgresdatabasetaskdb pkg/referrals/sqlc pkg/state/accountrisk/sqlc pkg/state/signupfacts/sqlc pkg/state/docsfeedback/sqlc pkg/state/abusestrikes/sqlc pkg/state/supportgrants/sqlc pkg/apid/support/sqlc pkg/edgecert/certpg/sqlc pkg/signd/signpg/sqlc pkg/secretd/secretpg/sqlc pkg/apid/mailoutbox/sqlc pkg/releasehistory/sqlc pkg/internalmail/sqlc pkg/productemail/sqlc pkg/mcpmanagement/statepg/sqlc pkg/ci/db/sqlc pkg/state/realtimettl/sqlc pkg/state/realtimebulk/sqlc pkg/state/livekeys/sqlc pkg/state/agents/sqlc pkg/state/tenantconnections/sqlc pkg/state/agentcontexts/sqlc pkg/state/dataapibudget/sqlc pkg/state/orgaccess/sqlc pkg/state/envchanges/sqlc pkg/state/resourceownership/sqlc pkg/state/appquota/sqlc pkg/state/scenariopg/sqlc pkg/state/scenariopgfault/sqlc pkg/state/scenarioobj/sqlc pkg/rehearsalpg/runtime/sqlc pkg/state/sqlc pkg/db/migrationsqlc pkg/managedpostgres/connectionfence/sqlc pkg/managedpostgres/copyinventory/sqlc pkg/managedpostgres/copyroles/sqlc pkg/managedpostgres/copydatabases/sqlc pkg/managedpostgres/copycontents/sqlc pkg/managedpostgres/credentialdelivery/sqlc pkg/managedpostgres/credentialprobe/sqlc pkg/tasktoolbinding/probedb pkg/managedpostgres/connectioncapacity/sqlc pkg/connectioncapacity/sqlc pkg/datapipeline/sqlc pkg/e2etest/migrationprobe/sqlc; do \
 	    diff -r "$$package" "$$tmp/$$package" || \
 	      { echo "sqlc-check: generated $$package is out of sync; run 'make sqlc-generate' and commit the diff"; exit 1; }; \
 	  done
@@ -2009,7 +2009,24 @@ test-mastra-sandbox: ## @gregale/mastra-sandbox (Mastra workspace sandbox, ADR-2
 	@cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null
 	@cd sdk/mastra-sandbox && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
 
-SANDBOX_SMOKE_ADAPTERS ?= langchain-gregale openai-agents-gregale deepagents-sandbox mastra-sandbox
+.PHONY: test-acp-gregale
+test-acp-gregale: ## acp-gregale (Agent Client Protocol agents in a session, ADR-20261027090013 §12) unit tests against the pinned agent-client-protocol; needs Python 3.12+ and network for pip
+	@cd sdk/acp-gregale && { [ -x .venv/bin/python ] || python3 -m venv .venv; } && \
+	  .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
+	  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python -m unittest discover -s tests
+
+.PHONY: test-harbor-gregale
+test-harbor-gregale: ## harbor-gregale (Harbor eval environment, ADR-20261027090013 §12) unit tests against the pinned Harbor; needs Python 3.12+ and network for pip
+	@cd sdk/harbor-gregale && { [ -x .venv/bin/python ] || python3 -m venv .venv; } && \
+	  .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
+	  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python -m unittest discover -s tests
+
+.PHONY: test-acp-sandbox
+test-acp-sandbox: ## @gregale/acp-sandbox (Agent Client Protocol agents in a session, ADR-20261027090013 §12) unit tests against the pinned @agentclientprotocol/sdk; needs Node 22.13+ and npm
+	@cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null
+	@cd sdk/acp-sandbox && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
+
+SANDBOX_SMOKE_ADAPTERS ?= langchain-gregale openai-agents-gregale acp-gregale harbor-gregale deepagents-sandbox mastra-sandbox acp-sandbox
 
 SANDBOX_SDK_OUT ?= dist/sandbox-sdk
 
@@ -2026,11 +2043,11 @@ sandbox-adapters-smoke: ## Live smoke of the sandbox framework adapters against 
 	@set -e; for a in $(or $(ADAPTERS),$(SANDBOX_SMOKE_ADAPTERS)); do \
 	  echo "== $$a"; \
 	  case $$a in \
-	  langchain-gregale|openai-agents-gregale) \
+	  langchain-gregale|openai-agents-gregale|acp-gregale|harbor-gregale) \
 	    ( cd sdk/$$a && { [ -x .venv/bin/python ] || python3 -m venv .venv; } && \
 	      .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
 	      PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python smoke/live.py ) || exit 1 ;; \
-	  deepagents-sandbox|mastra-sandbox) \
+	  deepagents-sandbox|mastra-sandbox|acp-sandbox) \
 	    ( cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null ) || exit 1; \
 	    ( cd sdk/$$a && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run -s test:build && \
 	      node dist-test/test/live-smoke.js ) || exit 1 ;; \

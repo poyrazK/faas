@@ -598,6 +598,38 @@ test('background commands take stdin and its end', async () => {
   await assert.rejects(sbx.commands.sendStdin(42, 'x'), NotFoundError);
 });
 
+// A poll reads whatever the command has written, so it can end inside a character.
+test('background output keeps characters that two polls cut, and says when some was dropped', async () => {
+  const { opts } = setup();
+  const text = Buffer.from('é🎉\n');
+  const polls = [text.subarray(0, 1), text.subarray(1, 4), text.subarray(4), Buffer.alloc(0)];
+  let offset = 0;
+  const cut = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    if ((init.method ?? 'GET') !== 'GET' || !/\/exec\/c1$/.test(new URL(String(input)).pathname)) return opts.fetch(input, init);
+    const chunk = polls.shift()!;
+    offset += chunk.length;
+    const body = { handle: 'c1', running: polls.length > 1, exit_code: 0, stdout: chunk.toString('base64'), stderr: chunk.toString('base64'), stdout_offset: offset, stderr_offset: offset };
+    return new Response(JSON.stringify(polls.length === 0 ? { ...body, skipped_output: true } : body), { status: 200 });
+  };
+  const sbx = await Sandbox.create({ ...opts, fetch: cut });
+  const seen: string[] = [];
+  const cmd = await sbx.commands.run('worker', { background: true, onStdout: (d) => void seen.push(d) });
+  assert.equal(cmd.truncated, false);
+  assert.deepEqual(await cmd.wait(), { exitCode: 0, stdout: 'é🎉\n', stderr: 'é🎉\n', truncated: true });
+  assert.deepEqual(seen, ['é', '🎉\n']);
+  assert.equal(cmd.truncated, true);
+});
+
+test('an image, domain rules and an argument list pass through', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create({ ...opts, image: 'ghcr.io/acme/task:1', allow: ['pypi.org'], deny: ['*.evil.test'] });
+  assert.deepEqual(fake.created, { image: 'ghcr.io/acme/task:1', network: { mode: 'web', allow: ['pypi.org'], deny: ['*.evil.test'] } });
+  await sbx.commands.run(['printenv', 'PATH']);
+  assert.deepEqual(fake.execs.at(-1)!.cmd, ['printenv', 'PATH']);
+  await assert.rejects(Sandbox.create('mine', { ...opts, image: 'x' }), InvalidArgumentError);
+  await assert.rejects(Sandbox.create({ ...opts, network: 'none', allow: ['pypi.org'] }), InvalidArgumentError);
+});
+
 // adr: 20261122132055 §3 — a background command may ask for SIGUSR2 in forks.
 test('background commands may ask to reseed in forks', async () => {
   const { fake, opts } = setup();

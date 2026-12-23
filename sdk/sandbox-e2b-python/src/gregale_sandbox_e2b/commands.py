@@ -10,11 +10,12 @@ POST .../exec/{handle}/input.
 from __future__ import annotations
 
 import base64
+import codecs
 import json
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 from .connection import Connection
 from .errors import CommandExitException, CommandResult, NotFoundException, UnsupportedException
@@ -62,10 +63,6 @@ def _result_of(res: Dict[str, Any], stdout: Optional[str] = None, stderr: Option
     )
 
 
-def _decode(b64: Optional[str]) -> str:
-    return base64.b64decode(b64).decode("utf-8", "replace") if b64 else ""
-
-
 class CommandHandle:
     """A background command, polled for its output.
 
@@ -90,6 +87,12 @@ class CommandHandle:
         self._on_stderr = on_stderr
         self._stdout = ""
         self._stderr = ""
+        # A poll can end in the middle of a character, so each stream keeps
+        # the cut bytes for its next chunk.
+        self._stdout_text = codecs.getincrementaldecoder("utf-8")("replace")
+        self._stderr_text = codecs.getincrementaldecoder("utf-8")("replace")
+        self._truncated = False
+        self._error: Optional[str] = None
         self._offsets = (0, 0)
         self._exit_code: Optional[int] = None
         self._disconnected = False
@@ -108,7 +111,14 @@ class CommandHandle:
 
     @property
     def error(self) -> Optional[str]:
-        return None
+        """Set when the command ended at its timeout."""
+        return self._error
+
+    @property
+    def truncated(self) -> bool:
+        """Gregale only: whether output was dropped because the command wrote
+        more than the session keeps between two polls (the plan's output cap)."""
+        return self._truncated
 
     def __iter__(self) -> Iterator[Tuple[Optional[str], Optional[str], Optional[bytes]]]:
         """Yields (stdout, stderr, pty) chunks until the command ends.
@@ -118,10 +128,13 @@ class CommandHandle:
         while True:
             out = self._conn.json("GET", f"/exec/{self._handle}", query={"stdout_offset": self._offsets[0], "stderr_offset": self._offsets[1]})
             raw = base64.b64decode(out["stdout"]) if out.get("stdout") else b""
-            stdout, stderr = raw.decode("utf-8", "replace"), _decode(out.get("stderr"))
             offsets = (int(out.get("stdout_offset", 0)), int(out.get("stderr_offset", 0)))
             progressed = offsets != self._offsets
             self._offsets = offsets
+            self._truncated = self._truncated or bool(out.get("skipped_output"))
+            ended = not out.get("running") and not progressed
+            stdout = self._stdout_text.decode(raw, ended)
+            stderr = self._stderr_text.decode(base64.b64decode(out.get("stderr") or ""), ended)
             if raw and self._tty:
                 self._stdout += stdout
                 yield None, None, raw
@@ -131,8 +144,12 @@ class CommandHandle:
             if stderr:
                 self._stderr += stderr
                 yield None, stderr, None
-            if not out.get("running") and not progressed:
-                self._exit_code = int(out.get("exit_code") or 0)
+            if ended:
+                # A finished command always carries exit_code; without one,
+                # report the signal's code rather than a success.
+                code, signal = out.get("exit_code"), int(out.get("signal") or 0)
+                self._exit_code = int(code) if code is not None else 128 + signal if signal else -1
+                self._error = "the command timed out" if out.get("timed_out") else None
                 return
             if self._disconnected:
                 return
@@ -157,7 +174,7 @@ class CommandHandle:
                 on_stderr(stderr)
         if self._exit_code is None:
             return CommandResult(self._stdout, self._stderr, -1, "disconnected")
-        result = CommandResult(self._stdout, self._stderr, self._exit_code)
+        result = CommandResult(self._stdout, self._stderr, self._exit_code, self._error, truncated=self._truncated)
         if result.exit_code != 0:
             raise CommandExitException(result)
         return result
@@ -210,7 +227,7 @@ class Commands:
 
     def run(
         self,
-        cmd: str,
+        cmd: Union[str, List[str]],
         background: bool = False,
         envs: Optional[Dict[str, str]] = None,
         user: Optional[str] = None,
@@ -222,7 +239,8 @@ class Commands:
         request_timeout: Optional[float] = None,
         reseed_on_fork: bool = False,
     ) -> Any:
-        """Runs a shell command.
+        """Runs a shell command, or (Gregale only) an argument list as it is,
+        without the login shell, whose profile can reset an image's PATH.
 
         In the foreground it answers a CommandResult, and a non-zero exit
         raises CommandExitException; with background=True it answers a
@@ -237,7 +255,7 @@ class Commands:
             raise UnsupportedException("commands.run(reseed_on_fork=True)", "only a background command runs on in a fork; run it with background=True")
         merged = {**self._conn.envs, **(envs or {})}
         body = {
-            "cmd": ["/bin/bash", "-l", "-c", cmd],
+            "cmd": ["/bin/bash", "-l", "-c", cmd] if isinstance(cmd, str) else list(cmd),
             "workdir": cwd,
             "env": merged or None,
             "run_as": _run_as(user),

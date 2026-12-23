@@ -979,6 +979,55 @@ class ShimTest(unittest.TestCase):
         with self.assertRaises(NotFoundException):
             sbx.commands.send_stdin(42, "x")
 
+    # A poll reads whatever the command has written, so it can end inside a character.
+    def test_background_output_keeps_characters_that_two_polls_cut(self) -> None:
+        text = "é🎉\n".encode()
+        polls = [text[:1], text[1:4], text[4:], b""]
+        offset = 0
+        inner = self.opts["transport"]
+
+        def cut(method: str, url: str, *args: Any) -> Any:
+            nonlocal offset
+            if method != "GET" or not urlsplit(url).path.endswith("/exec/c1"):
+                return inner(method, url, *args)
+            chunk = polls.pop(0)
+            offset += len(chunk)
+            data = base64.b64encode(chunk).decode()
+            return js(200, {"handle": "c1", "running": len(polls) > 1, "exit_code": 0, "stdout": data, "stderr": data,
+                            "stdout_offset": offset, "stderr_offset": offset, "skipped_output": not polls})
+
+        sbx = Sandbox.create(**{**self.opts, "transport": cut})
+        cmd = sbx.commands.run("worker", background=True)
+        seen: List[str] = []
+        self.assertFalse(cmd.truncated)
+        result = cmd.wait(on_stdout=seen.append)
+        self.assertEqual((result.stdout, result.stderr, result.truncated), ("é🎉\n", "é🎉\n", True))
+        self.assertEqual(seen, ["é", "🎉\n"])
+
+    def test_a_background_command_that_was_stopped_is_not_a_success(self) -> None:
+        inner = self.opts["transport"]
+        for end, code, error in (({"signal": 9}, 137, None), ({"exit_code": -1, "signal": 9, "timed_out": True}, -1, "the command timed out")):
+
+            def stopped(method: str, url: str, *args: Any) -> Any:
+                if method != "GET" or "/exec/" not in urlsplit(url).path:
+                    return inner(method, url, *args)
+                return js(200, {"handle": "c1", "running": False, "stdout_offset": 0, "stderr_offset": 0, **end})
+
+            sbx = Sandbox.create(**{**self.opts, "transport": stopped})
+            with self.assertRaises(CommandExitException) as raised:
+                sbx.commands.run("worker", background=True).wait()
+            self.assertEqual((raised.exception.exit_code, raised.exception.error), (code, error))
+
+    def test_an_image_domain_rules_and_an_argument_list_pass_through(self) -> None:
+        sbx = Sandbox.create(**self.opts, image="ghcr.io/acme/task:1", allow=["pypi.org"], deny=["*.evil.test"])
+        self.assertEqual(self.fake.created, {"image": "ghcr.io/acme/task:1", "network": {"mode": "web", "allow": ["pypi.org"], "deny": ["*.evil.test"]}})
+        sbx.commands.run(["printenv", "PATH"])
+        self.assertEqual(self.fake.execs[-1]["cmd"], ["printenv", "PATH"])
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("mine", **self.opts, image="x")
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create(**self.opts, network="none", allow=["pypi.org"])
+
     # adr: 20261122132055 §3 — a background command may ask for SIGUSR2 in forks.
     def test_background_commands_may_ask_to_reseed_in_forks(self) -> None:
         sbx = Sandbox.create(**self.opts)

@@ -46,6 +46,9 @@ frozen time is free.
 | LangChain Deep Agents (Python) | `langchain-gregale` | A `GregaleSandbox` as the agent's backend |
 | LangChain Deep Agents (TypeScript) | `@gregale/deepagents-sandbox` | A `GregaleSandbox` as the agent's backend |
 | Mastra | `@gregale/mastra-sandbox` | A `GregaleSandbox` as the workspace sandbox |
+| An Agent Client Protocol client (TypeScript) | `@gregale/acp-sandbox` | `new ACPAgent(sandbox, "opencode acp", client)` |
+| An Agent Client Protocol client (Python) | `acp-gregale` | `AsyncACPAgent(sandbox, "opencode acp", client)` |
+| Harbor (Terminal-Bench) | `harbor-gregale` | `harbor run … --env harbor_gregale:GregaleEnvironment` |
 | Plain HTTP | none | [Sandbox API](api-sandboxes.md) |
 
 Each package's README has a full example. Every client reads

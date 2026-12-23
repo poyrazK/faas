@@ -44,6 +44,14 @@ export type SandboxOpts = ConnectionOpts & {
    * or the name of a template built with `gregale sandbox template publish`.
    */
   template?: string;
+  /**
+   * Gregale only: boot an OCI image in place of a template. Its first pull can
+   * take minutes, so raise `readyTimeoutMs`.
+   */
+  image?: string;
+  /** Gregale only: domain rules for the `web` network, in force from the start. */
+  allow?: string[];
+  deny?: string[];
   /** Labels on the session. */
   metadata?: Record<string, string>;
   /**
@@ -941,8 +949,11 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
   checkBrowserOpts(opts);
   const template = opts.template ?? 'base';
   // A name that is not a preset is one of the account's templates.
+  if (opts.image && opts.template) throw new InvalidArgumentError('give a template or an image, not both');
   const source = opts.checkpoint
     ? { checkpoint: opts.checkpoint }
+    : opts.image
+    ? { image: opts.image }
     : PRESETS.has(template)
       ? { preset: template }
       : DEFAULT_TEMPLATES.has(template)
@@ -959,10 +970,14 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     if (network === 'none') throw new InvalidArgumentError("credentials need network 'web' or 'registries'");
     network ??= 'web';
   }
+  if (opts.allow?.length || opts.deny?.length) {
+    if (network !== undefined && network !== 'web') throw new InvalidArgumentError("allow and deny need network 'web'");
+    network = 'web';
+  }
   return {
     ...source,
     ram_mb: opts.ramMb,
-    network: network ? { mode: network, egress_proxy: opts.egressProxy || undefined } : undefined,
+    network: network ? { mode: network, egress_proxy: opts.egressProxy || undefined, allow: opts.allow?.length ? opts.allow : undefined, deny: opts.deny?.length ? opts.deny : undefined } : undefined,
     idle_timeout_s: opts.timeoutMs ? Math.ceil(opts.timeoutMs / 1000) : undefined,
     lifetime_s: opts.lifetimeMs ? Math.ceil(opts.lifetimeMs / 1000) : undefined,
     labels: opts.metadata,
