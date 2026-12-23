@@ -28734,6 +28734,7 @@
       "target_app_id",
       "target_deployment_id",
       "target_slug",
+      "undo_requested_at",
       "updated_at",
       "warning"
     ],
