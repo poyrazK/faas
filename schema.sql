@@ -34282,7 +34282,7 @@ WITH scope AS (
   lead(h.delivered_until) OVER history AS next_delivery
  FROM participating_nodes n CROSS JOIN admissions a
  JOIN request_analytics_clean_drains h ON h.node_name=n.node_name
- WHERE a.until<p_window_until::timestamptz AND NOT p_rollups::boolean
+ WHERE (p_rollups::boolean OR a.until<p_window_until::timestamptz)
   AND h.drained_at<p_window_until::timestamptz
   AND (h.resumed_at IS NULL OR h.resumed_at>p_window_from::timestamptz)
  WINDOW history AS (PARTITION BY h.node_name ORDER BY h.drained_at)
@@ -34303,19 +34303,24 @@ WITH scope AS (
 ), serving_periods AS (
  -- Start at the first possible admission unless a verified drain was already
  -- in effect. Require delivery through the terminal heartbeat of each period.
- SELECT n.node_name,n.required_from,
+ SELECT n.node_name,n.required_from,n.required_from AS covered_by,
   least(p_window_until::timestamptz,d.delivered_until) AS required_until
  FROM serving_starts n LEFT JOIN drains d ON d.node_name=n.node_name AND d.drain_order=1
  WHERE d.drained_at IS NULL OR d.drained_at>n.required_from
  UNION ALL
- SELECT d.node_name,d.resumed_at,least(p_window_until::timestamptz,d.next_delivery)
+ -- A node resumes just before its new gateway's first heartbeat. Analytics
+ -- windows allow the 30 s silence grace record_telemetry_coverage gives a
+ -- clean restart; release cohorts still need proof from the resume itself.
+ SELECT d.node_name,d.resumed_at,
+  CASE WHEN p_rollups::boolean THEN least(d.resumed_at+interval '30 seconds',p_window_until::timestamptz) ELSE d.resumed_at END,
+  least(p_window_until::timestamptz,d.next_delivery)
  FROM drains d CROSS JOIN admissions a WHERE d.resumed_at<a.until
 ), evidence AS (
  SELECT p.node_name, CASE WHEN p_rollups::boolean AND EXISTS(
  SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=p.node_name AND i.source_kind='analytics'
- AND i.covered_since<=p.required_from AND i.covered_until>=p.required_until
+ AND i.covered_since<=p.covered_by AND i.covered_until>=p.required_until
  ) THEN 'analytics' ELSE 'raw' END::text AS source_kind,
- p.required_from,p.required_until FROM serving_periods p
+ p.required_from,p.covered_by,p.required_until FROM serving_periods p
 ), pending_app_gaps AS (
  SELECT node_name,'raw'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_telemetry_app_gaps WHERE pending_count>0
  UNION ALL
@@ -34328,7 +34333,7 @@ WITH scope AS (
  WHERE g.app_id=scope.app_id AND g.history_incomplete AND g.gap_from>p_window_from::timestamptz)
  OR EXISTS(SELECT 1 FROM evidence e WHERE NOT EXISTS(
  SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=e.node_name AND i.source_kind=e.source_kind
- AND i.covered_since<=e.required_from AND i.covered_until>=e.required_until))
+ AND i.covered_since<=e.covered_by AND i.covered_until>=e.required_until))
  UNION
  SELECT scope.app_id, 'telemetry_window_incomplete'::text FROM scope WHERE EXISTS(
  SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)

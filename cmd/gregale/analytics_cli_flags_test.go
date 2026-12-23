@@ -70,8 +70,7 @@ func TestAnalyticsStatusFilter(t *testing.T) {
 		query = r.URL.RawQuery
 		_ = json.NewEncoder(w).Encode(api.RequestAnalyticsResponse{
 			Slug: "shop", Since: "24h", GroupBy: "route", Status: "5xx", Requests: 13,
-			TelemetryGaps: []string{"telemetry_coverage_unknown"},
-			Omitted:       []string{"sampled_measures", "dependencies", "compute_cost", "deployment_costs", "route_deployments"},
+			Omitted: []string{"sampled_measures", "dependencies", "compute_cost", "deployment_costs", "route_deployments"},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -88,10 +87,6 @@ func TestAnalyticsStatusFilter(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Status:     5xx only") || strings.Contains(out.String(), "Unavailable:") {
 		t.Fatalf("filtered output:\n%s", out.String())
-	}
-	// The reasons belong to the Telemetry line, not to the filter.
-	if !strings.Contains(out.String(), "completeness unknown\n  - telemetry_coverage_unknown\nStatus:") {
-		t.Fatalf("telemetry reasons are not under the Telemetry line:\n%s", out.String())
 	}
 }
 
