@@ -20731,7 +20731,7 @@ The app is public: visitors have no Gregale key. The caps and the starter&#39;s 
 
 The Anthropic key comes from ANTHROPIC_API_KEY, a key flag or a hidden prompt. It goes to the AI gateway, not into the app.
 
-If it stops halfway, run the same command again. The AI gateway needs a Hobby, Pro or Scale plan.
+If it stops halfway, run the same command again.
 
 
 ## account

@@ -434,7 +434,7 @@ func (p *webAgentPlan) setupGateway(ctx context.Context, client *api.Client, res
 		return err
 	}
 	result.IntegrationID = applied.IntegrationID
-	offer, err := findOutboundIntegration(client, applied.IntegrationID)
+	offer, err := findOutboundIntegration(ctx, client, applied.IntegrationID)
 	if err != nil {
 		return fmt.Errorf("read the integration's caps: %w", err)
 	}

@@ -144,8 +144,8 @@ func parseTokenCount(value string) (int64, error) {
 
 // findOutboundIntegration loads one integration's current settings so a
 // partial `ai policy` change keeps the values it does not mention.
-func findOutboundIntegration(client *api.Client, integrationID string) (api.OutboundIntegrationOffer, error) {
-	offers, err := client.ListOutboundIntegrationOffers(context.Background())
+func findOutboundIntegration(ctx context.Context, client *api.Client, integrationID string) (api.OutboundIntegrationOffer, error) {
+	offers, err := client.ListOutboundIntegrationOffers(ctx)
 	if err != nil {
 		return api.OutboundIntegrationOffer{}, err
 	}
@@ -213,7 +213,7 @@ func cmdAIPolicy(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	current, err := findOutboundIntegration(client, fs.Arg(0))
+	current, err := findOutboundIntegration(context.Background(), client, fs.Arg(0))
 	if err != nil {
 		return printErr("Could not read integration", err)
 	}
