@@ -28,6 +28,7 @@ var guestRefusals = map[string]struct {
 	CodePortClosed:       {http.StatusBadGateway, api.CodeSandboxPortClosed},
 	CodeCommandEnded:     {http.StatusConflict, api.CodeSandboxCommandEnded},
 	CodeInputStalled:     {http.StatusConflict, api.CodeSandboxInputStalled},
+	CodeMissingChunks:    {http.StatusConflict, api.CodeSandboxSyncMissingChunks},
 }
 
 // Problem maps a guest's error frame to the platform's problem. A guest
