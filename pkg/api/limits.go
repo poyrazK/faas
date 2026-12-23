@@ -1194,13 +1194,16 @@ const (
 	// Customer API keys (ADR-20261216185411): live keys per workspace, name
 	// bytes, lifetime in days (default and maximum), the keys a list shows
 	// and how often a key's last use is recorded.
-	ProductControlMaxKeysPerWorkspace    = 20
-	ProductControlKeyNameMaxBytes        = 64
-	ProductControlKeyDefaultDays         = 90
-	ProductControlKeyMaxDays             = 365
-	ProductControlKeyListMax             = 100
-	ProductControlKeyLastUsedEverySecond = 60
-	ProductControlKeyBodyMaxBytes        = 4 << 10
+	ProductControlMaxKeysPerWorkspace = 20
+	// ProductControlMCPIdempotencyKeyMaxBytes bounds the idempotency_key a
+	// customer MCP start tool takes (ADR-20261223083954).
+	ProductControlMCPIdempotencyKeyMaxBytes = 128
+	ProductControlKeyNameMaxBytes           = 64
+	ProductControlKeyDefaultDays            = 90
+	ProductControlKeyMaxDays                = 365
+	ProductControlKeyListMax                = 100
+	ProductControlKeyLastUsedEverySecond    = 60
+	ProductControlKeyBodyMaxBytes           = 4 << 10
 	// ProductControlMaxUnitNameBytes bounds a usage feature's unit name.
 	ProductControlMaxUnitNameBytes = 32
 	// ProductControlMaxTrialDays bounds a plan's trial and how far an owner

@@ -2024,6 +2024,12 @@ the account the journeys sign in as.
 Leave `product_control_signup_enabled` off: self-serve signup with a card stays
 internal until a live provider is qualified (see Provider qualification).
 
+Leave `product_control_customer_mcp_enabled` off until every apid replica
+runs a release with ADR-20261223083954: an older replica drops a catalog's
+`mcp` block when it republishes the catalog. While it is off, a catalog with
+the block is refused (`product_customer_mcp_unavailable`) and the customer
+MCP route answers as missing.
+
 **Turning it off.** `gregalectl flags revoke --key product_control --account-id <owner>`
 returns the owner account to 404s; set either pricing setting to `false` to
 refuse catalogs that use it again. Nothing is deleted.

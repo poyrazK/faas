@@ -158,6 +158,37 @@ see the same totals when they list their own keys, but `amount_millicents` is
 left out for a member whose role lacks `billing:view`. Runs a signed-in
 member starts belong to no key.
 
+### Let your customers' AI agents use the product (MCP)
+
+Add `"mcp": {}` to the catalog and publish it. The product then serves an MCP
+server at:
+
+```text
+https://api.gregale.dev/v1/product-control/customer/<app>/mcp
+```
+
+A customer connects an MCP client to it with a customer API key as the bearer
+token. The agent sees:
+
+- `start_<feature>` for each feature of the workspace's plan the key may
+  start. Its `input` is the Operation's input, and its description shows the
+  price of the next run and the starts left this month.
+- `get_product`, `get_run`, `list_runs` and `cancel_run`.
+
+Every start needs `max_price_millicents`, the most the run may charge. The
+run starts only if its highest possible charge is at or below that; otherwise
+nothing starts and the answer names the charge. A usage-priced feature also
+needs `max_units`. Passing the same `idempotency_key` again returns the same
+run and charges nothing twice.
+
+The key's permissions, feature list and monthly caps apply as they do on the
+customer API: a key without `work:run` sees no start tools.
+
+The operator's `product_control_customer_mcp_enabled` setting releases this;
+while it is off, a catalog with an `mcp` block is refused with
+`product_customer_mcp_unavailable`. Sign-in without a key and an address on
+your own domain are planned (ADR-20261223083954).
+
 ## 4. Close the month
 
 Usage is provisional until the UTC month ends. Then review it and finalize

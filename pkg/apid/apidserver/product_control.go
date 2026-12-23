@@ -185,6 +185,12 @@ func (s *server) registerProductCustomers(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/product-control/customer/{slug}/signup", limited(p.CustomerSignup))
 	mux.HandleFunc("GET /v1/product-control/customer/{slug}/product", limited(p.CustomerOrKey("", p.CustomerPortal)))
 	mux.HandleFunc("GET /v1/product-control/customer/{slug}/guidance", limited(p.CustomerOrKey("", p.CustomerGuidance)))
+	// The customer MCP server (ADR-20261223083954) calls the customer routes
+	// of this router for its tools.
+	p.Dispatch = mux
+	for _, method := range []string{"POST", "GET", "DELETE"} {
+		mux.HandleFunc(method+" /v1/product-control/customer/{slug}/mcp", limited(p.CustomerOrKey("", p.CustomerMCP)))
+	}
 	mux.HandleFunc("GET /v1/product-control/customer/{slug}/email-preferences", limited(p.Customer("", p.CustomerEmailPreferences)))
 	mux.HandleFunc("PUT /v1/product-control/customer/{slug}/email-preferences", limited(p.Customer("", p.CustomerEmailUpdate)))
 	mux.HandleFunc("POST /v1/product-control/customer/{slug}/email-recovery", limited(p.Customer("", p.CustomerEmailRecover)))
