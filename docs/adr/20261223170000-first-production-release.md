@@ -1,7 +1,7 @@
 # ADR-20261223170000: Start a project's first production release
 
 Date: 2026-12-23
-Status: Proposed
+Status: Accepted (2026-12-23); slice 1 built, dark behind `project_release_start_enabled`
 
 ## Context
 
@@ -44,38 +44,85 @@ deployment does not see values the customer saved without `--env`; they are in
    release set. This is the work a full environment clone (ADR-590) already
    does for a stage, with production as the target.
 
-## Decision (proposed)
+Checked and rejected while building it:
+
+- Relabeling the running deployments from `default` to `production`. Accepted
+  invocations and receipts record the scope and cannot change.
+- Reading `default` values underneath `production`. Dozens of readers, and the
+  database proofs that a running app has the latest value, match one scope.
+
+## Decision
 
 Option 3, as `gregale environment release-sets start <project>`:
 
+- An explicit command. The first `--atomic` deploy does not run it by itself.
 - It prints a plan first: the apps, their live deployments, and the names (not
-  the values) of the variables and secrets it copies.
+  the values) of the variables and secrets it copies. `--plan` stops there. The
+  request to start carries the plan's hash, and any change to an app, a value
+  or a deployment makes that hash stale.
 - A value that already exists in `production` with a different content stops
-  the plan and is listed. Nothing is overwritten.
+  the plan and is listed. No deployment reads such a value before the first
+  release, and `gregale env` cannot reach it, so
+  `--replace-production-values` replaces the listed ones.
 - Customer traffic stays on the `default` deployments until every copy is
-  ready. The switch is one transaction, and a failure before it changes
-  nothing.
+  ready: each public web app must answer its health path without a server
+  error. Workers and internal services cannot be probed; the plan names them.
+- The switch is one transaction that checks the plan again. A failure before
+  it retires the copies and removes the copied values. Values removed by
+  `--replace-production-values` do not come back.
 - After the switch, a value saved without `--env` for one of these apps is
   saved to `production`, so a later deploy does not miss it.
+- Old `default` values stay for the release's retention time and are then
+  removed. Until then they count toward the plan's limits, so the plan checks
+  that the copies fit.
+- A database, bucket or secret group bound in `default` gets a new binding to
+  the same resource in `production`. Data is never copied.
+- It cannot be undone. Deactivating a release set needs an older weighted
+  `production` deployment, which the first release does not have. The command
+  says so before it starts.
 - A plain project deploy to a project with an active release keeps today's
   behavior. Changing it is out of scope.
-- Until this ships, the 409 from publishing says that the deployment is not a
-  production-environment deployment, instead of listing every possible cause.
+- The 409 from publishing a `default` deployment names this command.
 
-## Questions to decide
+## Slices
 
-1. Is an explicit command right, or should the first `--atomic` deploy run
-   these steps itself after showing the plan?
-2. Should `default` values be deleted after the switch, or kept for a
-   rollback to the state before releases? Recommended: kept for the release's
-   retention time, then removed.
-3. Do databases, buckets and queues bound in `default` move to `production`
-   (same resource, new binding) or stay until the customer rebinds them?
-   Recommended: move the binding, never copy the data.
+1. Variables and customer secrets (built, switch off). An app with a managed
+   Postgres binding, a bucket credential, a secret group or sync, operations,
+   an MCP readiness policy or an enforced binding policy stops the plan.
+2. Move those bindings.
+3. Remove the old `default` values after the retention time.
 
 ## Consequences
 
 - Atomic deploys, verified promotion and pending members become reachable for
   ordinary projects.
-- It touches customer secrets and live traffic, so it needs a journey and a
-  metal run before release, and a runtime switch that starts off.
+- It touches customer secrets and live traffic, so the switch stays off until
+  `TestProjectAddApp` passes with it on production and a metal run is green.
+
+## Customer guide
+
+Add this section to docs/service-release-graphs.md when the switch goes on:
+
+A project deploy does not create a release set. Start the first one from the
+deployments that serve production now:
+
+```sh
+gregale environment release-sets start shop --plan
+gregale environment release-sets start shop --yes
+```
+
+The plan lists each app's running deployment and the names of its variables
+and secrets. Starting copies them to a production release without a build,
+waits until the copy of every public web app answers its health path (or `/`)
+without a server error, and then moves production to all copies at once.
+Workers and internal services are not checked. If a step fails before the
+switch, production keeps serving as before and the copies are removed.
+
+Every app needs a [revision pin window](../service-release-graphs.md#keep-client-and-service-revisions-consistent), for example
+`gregale app shop-api --revision-pin-ttl 1h`. An app that uses managed
+Postgres, a bucket credential, a secret group, a secret sync or operations
+cannot start releases yet; the plan names it.
+
+After the start, a variable or secret saved without `--env` goes to
+production. The old copies in `default` stay and count toward the plan's
+limits. A project cannot go back to separate production deployments.

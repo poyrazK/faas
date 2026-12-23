@@ -1,0 +1,318 @@
+// Package releasestart starts a project's first production release set from the
+// deployments that serve its production now (ADR-20261223170000).
+package releasestart
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/routeprobe"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+const (
+	// readyTimeout bounds the wait for the copies to answer; a cold boot is a
+	// few seconds. It stays below apid's request write timeout.
+	readyTimeout   = 2 * time.Minute
+	cleanupTimeout = 30 * time.Second
+	checkParallel  = 4
+)
+
+// Store is what a start reads and writes besides the start's own store.
+type Store interface {
+	AppByID(context.Context, string) (state.App, error)
+	DeploymentByID(context.Context, string) (state.Deployment, error)
+	MarkDeploymentSuperseded(context.Context, string) error
+}
+
+// Steps are apid's deployment operations.
+type Steps struct {
+	// Copy creates a live deployment of the source's artifact in production
+	// that takes no traffic.
+	Copy func(ctx context.Context, source state.Deployment) (state.Deployment, error)
+	// Guard applies the checks a published release's members must pass.
+	Guard func(ctx context.Context, members []state.ProjectReleaseMember) *api.Problem
+	// Challenge authorizes one deployment's probe and returns its token.
+	Challenge func(ctx context.Context, appID, deploymentID string) (string, error)
+	Probe     func(ctx context.Context, slug, deploymentID, token, method, path string) (routeprobe.Outcome, error)
+	// ChallengeDelay lets every gateway receive a challenge.
+	ChallengeDelay time.Duration
+	Warn           func(msg string, args ...any)
+}
+
+type Service struct {
+	Store  Store
+	Starts state.ProjectReleaseStartStore
+	Active state.ProjectReleaseSetReader
+	Steps  Steps
+}
+
+// Preview is a plan with what applying it needs.
+type Preview struct {
+	Plan    api.ProjectReleaseStartPlan
+	Start   state.ProjectReleaseStart
+	Replace bool
+	apps    map[string]state.App
+}
+
+func (s Service) Preview(ctx context.Context, project state.Project, limits api.Limits, replace bool) (Preview, error) {
+	start, err := s.Starts.ProjectReleaseStart(ctx, project.AccountID, project.ID)
+	if err != nil {
+		return Preview{}, err
+	}
+	out := Preview{Start: start, Replace: replace, apps: map[string]state.App{}}
+	out.Plan = api.ProjectReleaseStartPlan{ProjectSlug: project.Slug, Environment: "production", PlanHash: start.Hash,
+		Apps: []api.ProjectReleaseStartApp{}, Blockers: blockers(start, limits, replace)}
+	out.Plan.Ready = len(out.Plan.Blockers) == 0
+	for i, item := range start.Apps {
+		app, err := s.Store.AppByID(ctx, item.AppID)
+		if err != nil {
+			return Preview{}, fmt.Errorf("read app %s: %w", item.Slug, err)
+		}
+		out.apps[app.ID] = app
+		if i == 0 || item.RetentionSeconds < out.Plan.TTLSeconds {
+			out.Plan.TTLSeconds = item.RetentionSeconds
+		}
+		view := api.ProjectReleaseStartApp{App: item.Slug, DeploymentID: item.SourceDeploymentID, Checked: checkable(app),
+			Variables: append([]string{}, item.Variables...), Secrets: append([]string{}, item.Secrets...)}
+		if replace {
+			view.ReplacedVariables, view.ReplacedSecrets = item.ChangedVariables, item.ChangedSecrets
+		}
+		out.Plan.Apps = append(out.Plan.Apps, view)
+	}
+	return out, nil
+}
+
+// checkable reports whether a probe can reach the app through the gateway.
+func checkable(app state.App) bool {
+	return app.Manifest.ExecutionMode != api.ExecutionModeWorker && app.Visibility != api.AppVisibilityInternal
+}
+
+var connectionNames = map[string]string{
+	"postgres": "a managed Postgres database", "object_storage": "an object storage bucket", "managed_secret": "a managed secret",
+	"secret_group": "a secret group", "secret_sync": "a secret sync", "operations": "operations",
+	"mcp_readiness": "an MCP readiness policy", "binding_policy": "an enforced binding policy",
+}
+
+func blockers(start state.ProjectReleaseStart, limits api.Limits, replace bool) []api.ProjectReleaseStartBlocker {
+	out := []api.ProjectReleaseStartBlocker{}
+	add := func(code, app, format string, args ...any) {
+		out = append(out, api.ProjectReleaseStartBlocker{Code: code, App: app, Message: fmt.Sprintf(format, args...)})
+	}
+	if start.ActiveReleaseID != "" {
+		add("already_started", "", "the project already has an active production release; deploy the next one with gregale deploy --project --atomic")
+		return out
+	}
+	if len(start.Apps) == 0 {
+		add("no_apps", "", "the project has no apps in production")
+	}
+	if len(start.Apps) > api.ProjectReleaseSetMaxMembers {
+		add("too_many_apps", "", "a release holds at most %d apps; the project has %d", api.ProjectReleaseSetMaxMembers, len(start.Apps))
+	}
+	for _, app := range start.Apps {
+		appBlockers(app, limits, replace, add)
+	}
+	return out
+}
+
+func appBlockers(app state.ProjectReleaseStartApp, limits api.Limits, replace bool, add func(code, app, format string, args ...any)) {
+	switch {
+	case app.ProductionServing:
+		add("production_serving", app.Slug, "a deployment made with --env production already serves the app; publish it with POST /v1/projects/{slug}/environments/production/release-sets")
+	case app.RoutedDeployments == 0:
+		add("not_deployed", app.Slug, "the app has no running production deployment; deploy it first")
+	case app.SourceDeploymentID == "":
+		add("rollout_in_progress", app.Slug, "production traffic is split between deployments; finish or abort the rollout first")
+	}
+	if app.RetentionSeconds <= 0 {
+		add("retention_required", app.Slug, "a release keeps the previous version for a while; set how long with gregale app %s --revision-pin-ttl 1h", app.Slug)
+	}
+	for _, kind := range app.Connections {
+		name := connectionNames[kind]
+		if name == "" {
+			name = kind
+		}
+		add("connection_not_supported", app.Slug, "the app uses %s, which a release start cannot move yet", name)
+	}
+	if changed := append(append([]string{}, app.ChangedVariables...), app.ChangedSecrets...); len(changed) > 0 && !replace {
+		add("production_values_differ", app.Slug, "production has other values for %s, which no deployment reads today; replace them with --replace-production-values", strings.Join(changed, ", "))
+	}
+	if app.VariableCount > limits.EnvVarsMax {
+		add("variable_limit", app.Slug, "the copy needs room for %d variables and the plan allows %d", app.VariableCount, limits.EnvVarsMax)
+	}
+	if app.SecretCount > limits.SecretCountMax {
+		add("secret_limit", app.Slug, "the copy needs room for %d secrets and the plan allows %d", app.SecretCount, limits.SecretCountMax)
+	}
+}
+
+func changedProblem() *api.Problem {
+	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Production changed",
+		"an app, value or deployment changed after the plan; production still serves as before. Plan again")
+}
+
+// Apply runs a ready preview. Until the final transaction production keeps
+// serving the default lane, and a failure removes what the start created.
+func (s Service) Apply(ctx context.Context, project state.Project, preview Preview) (state.ProjectReleaseSet, *api.Problem) {
+	copied, err := s.Starts.CopyProjectReleaseStartValues(ctx, project.AccountID, project.ID, preview.Start.Hash, preview.Replace)
+	if errors.Is(err, state.ErrConflict) {
+		return state.ProjectReleaseSet{}, changedProblem()
+	}
+	if err != nil {
+		return state.ProjectReleaseSet{}, s.unavailable("copy production values", err)
+	}
+	members, problem := s.prepare(ctx, preview)
+	if problem == nil {
+		var release state.ProjectReleaseSet
+		release, err = s.Starts.PublishFirstProjectRelease(ctx, project.AccountID, project.ID, preview.Start.Hash, preview.Plan.TTLSeconds, members)
+		if err == nil {
+			return release, nil
+		}
+		if problem = changedProblem(); !errors.Is(err, state.ErrConflict) {
+			problem = s.unavailable("publish the release", err)
+		}
+	}
+	return s.settle(ctx, project, copied, members, problem)
+}
+
+func (s Service) unavailable(step string, err error) *api.Problem {
+	s.Steps.Warn("project release start failed", "step", step, "err", err)
+	return api.ErrCapacity("could not " + step + "; production still serves as before, retry")
+}
+
+// settle removes a failed start's copies. When the publication's result was
+// lost but it did commit, the release is active and nothing is removed.
+func (s Service) settle(ctx context.Context, project state.Project, copied state.ProjectReleaseStartCopy, members []state.ProjectReleaseMember, problem *api.Problem) (state.ProjectReleaseSet, *api.Problem) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	active, err := s.Active.ActiveProjectReleaseSet(ctx, project.AccountID, project.ID, "production")
+	if err == nil {
+		if sameMembers(active.Members, members) {
+			return active, nil
+		}
+	} else if !errors.Is(err, state.ErrNotFound) {
+		s.Steps.Warn("project release start cleanup skipped", "project_id", project.ID, "err", err)
+		return state.ProjectReleaseSet{}, problem
+	}
+	for _, member := range members {
+		if err := s.Store.MarkDeploymentSuperseded(ctx, member.DeploymentID); err != nil {
+			s.Steps.Warn("project release start could not retire a copy", "deployment_id", member.DeploymentID, "err", err)
+		}
+	}
+	if err := s.Starts.DiscardProjectReleaseStartValues(ctx, project.AccountID, project.ID, copied); err != nil && !errors.Is(err, state.ErrConflict) {
+		s.Steps.Warn("project release start could not remove copied values", "project_id", project.ID, "err", err)
+	}
+	return state.ProjectReleaseSet{}, problem
+}
+
+func sameMembers(a, b []state.ProjectReleaseMember) bool {
+	if len(a) != len(b) || len(a) == 0 {
+		return false
+	}
+	want := map[state.ProjectReleaseMember]bool{}
+	for _, member := range a {
+		want[member] = true
+	}
+	for _, member := range b {
+		if !want[member] {
+			return false
+		}
+	}
+	return true
+}
+
+// prepare copies every deployment and waits until each checkable copy answers.
+// It returns the copies made so far with any problem, so they can be retired.
+func (s Service) prepare(ctx context.Context, preview Preview) ([]state.ProjectReleaseMember, *api.Problem) {
+	members := make([]state.ProjectReleaseMember, 0, len(preview.Start.Apps))
+	for _, app := range preview.Start.Apps {
+		source, err := s.Store.DeploymentByID(ctx, app.SourceDeploymentID)
+		if err != nil {
+			return members, s.unavailable("read the deployment of "+app.Slug, err)
+		}
+		created, err := s.Steps.Copy(ctx, source)
+		if created.ID != "" {
+			members = append(members, state.ProjectReleaseMember{AppID: app.AppID, DeploymentID: created.ID})
+		}
+		if err != nil {
+			return members, s.unavailable("copy the deployment of "+app.Slug, err)
+		}
+	}
+	if problem := s.Steps.Guard(ctx, members); problem != nil {
+		return members, problem
+	}
+	if failed := s.check(ctx, preview, members); len(failed) > 0 {
+		return members, api.NewProblem(http.StatusConflict, api.CodeConflict, "Release copy is not ready",
+			"the production copy of "+strings.Join(failed, ", ")+" did not answer without a server error; production still serves as before")
+	}
+	return members, nil
+}
+
+// check returns the slugs whose copy did not answer in time.
+func (s Service) check(ctx context.Context, preview Preview, members []state.ProjectReleaseMember) []string {
+	ctx, cancel := context.WithTimeout(ctx, readyTimeout)
+	defer cancel()
+	results := make([]string, len(members))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, checkParallel)
+	for i, member := range members {
+		app := preview.apps[member.AppID]
+		if !checkable(app) {
+			continue
+		}
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			if !s.answers(ctx, app, member.DeploymentID) {
+				results[i] = app.Slug
+			}
+		})
+	}
+	wg.Wait()
+	var failed []string
+	for _, slug := range results {
+		if slug != "" {
+			failed = append(failed, slug)
+		}
+	}
+	return failed
+}
+
+func (s Service) answers(ctx context.Context, app state.App, deploymentID string) bool {
+	path := app.Manifest.HealthPath
+	if path == "" {
+		path = "/"
+	}
+	for ctx.Err() == nil {
+		// A challenge is short-lived, so every attempt gets its own.
+		token, err := s.Steps.Challenge(ctx, app.ID, deploymentID)
+		if err != nil {
+			s.Steps.Warn("project release start probe", "deployment_id", deploymentID, "err", err)
+		}
+		if !sleep(ctx, s.Steps.ChallengeDelay) {
+			return false
+		}
+		if err != nil {
+			continue
+		}
+		outcome, err := s.Steps.Probe(ctx, app.Slug, deploymentID, token, http.MethodGet, path)
+		if err == nil && outcome != routeprobe.Unattributed && outcome != routeprobe.ServerError {
+			return true
+		}
+	}
+	return false
+}
+
+func sleep(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}

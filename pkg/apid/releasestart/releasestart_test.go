@@ -1,0 +1,48 @@
+package releasestart
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// adr: 20261223170000
+func TestBlockers(t *testing.T) {
+	limits := api.Limits{EnvVarsMax: 2, SecretCountMax: 2}
+	ready := func(change func(*state.ProjectReleaseStartApp)) state.ProjectReleaseStart {
+		app := state.ProjectReleaseStartApp{AppID: "a", Slug: "api", SourceDeploymentID: "d", RoutedDeployments: 1, RetentionSeconds: 60, VariableCount: 2, SecretCount: 2}
+		change(&app)
+		return state.ProjectReleaseStart{Apps: []state.ProjectReleaseStartApp{app}}
+	}
+	for _, tc := range []struct {
+		name    string
+		start   state.ProjectReleaseStart
+		replace bool
+		want    []string
+	}{
+		{name: "ready", start: ready(func(*state.ProjectReleaseStartApp) {})},
+		{name: "active release", start: state.ProjectReleaseStart{ActiveReleaseID: "r"}, want: []string{"already_started"}},
+		{name: "no apps", want: []string{"no_apps"}},
+		{name: "too many apps", start: state.ProjectReleaseStart{Apps: slices.Repeat(ready(func(*state.ProjectReleaseStartApp) {}).Apps, api.ProjectReleaseSetMaxMembers+1)}, want: []string{"too_many_apps"}},
+		{name: "production serves", start: ready(func(a *state.ProjectReleaseStartApp) { a.ProductionServing = true }), want: []string{"production_serving"}},
+		{name: "not deployed", start: ready(func(a *state.ProjectReleaseStartApp) { a.SourceDeploymentID, a.RoutedDeployments = "", 0 }), want: []string{"not_deployed"}},
+		{name: "split traffic", start: ready(func(a *state.ProjectReleaseStartApp) { a.SourceDeploymentID, a.RoutedDeployments = "", 2 }), want: []string{"rollout_in_progress"}},
+		{name: "no pin window", start: ready(func(a *state.ProjectReleaseStartApp) { a.RetentionSeconds = 0 }), want: []string{"retention_required"}},
+		{name: "managed connections", start: ready(func(a *state.ProjectReleaseStartApp) { a.Connections = []string{"postgres", "secret_group"} }), want: []string{"connection_not_supported", "connection_not_supported"}},
+		{name: "other production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), want: []string{"production_values_differ"}},
+		{name: "replaced production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), replace: true},
+		{name: "no room for copies", start: ready(func(a *state.ProjectReleaseStartApp) { a.VariableCount, a.SecretCount = 3, 3 }), want: []string{"variable_limit", "secret_limit"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, b := range blockers(tc.start, limits, tc.replace) {
+				got = append(got, b.Code)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("blockers = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"time"
 
@@ -111,8 +112,30 @@ func (s *server) appScopeFromQuery(r *http.Request, app state.App, allowAll bool
 	if prob != nil || isAll {
 		return scope, isAll, prob
 	}
+	if r.URL.Query().Get(scopeQueryParam) == "" && s.appInProductionRelease(r.Context(), app) {
+		return "production", false, nil
+	}
 	scope, prob = s.appValueScope(r.Context(), app, scope)
 	return scope, false, prob
+}
+
+// appInProductionRelease reports whether the app serves from its project's
+// active production release. Its deployments read the production scope only, so
+// a value saved without a scope belongs there (ADR-20261223170000); in default
+// it would never be delivered.
+func (s *server) appInProductionRelease(ctx context.Context, app state.App) bool {
+	reader, ok := s.store.(state.ProjectReleaseSetReader)
+	if !ok || app.ProjectID == "" {
+		return false
+	}
+	release, err := reader.ActiveProjectReleaseSet(ctx, app.AccountID, app.ProjectID, "production")
+	if err != nil {
+		if !errors.Is(err, state.ErrNotFound) {
+			s.log.WarnContext(ctx, "apid: resolve production release for value scope", "app_id", app.ID, "err", err)
+		}
+		return false
+	}
+	return slices.ContainsFunc(release.Members, func(m state.ProjectReleaseMember) bool { return m.AppID == app.ID })
 }
 
 // appValueScope resolves a value scope named by a request (query or body)

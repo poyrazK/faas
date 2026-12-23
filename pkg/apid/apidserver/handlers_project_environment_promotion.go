@@ -1838,6 +1838,12 @@ func promotionDefaultRollbackOn5xx(ctx context.Context, store state.Store, appID
 }
 
 func promoteProjectEnvironmentDeploymentWithTraffic(ctx context.Context, store state.Store, source state.Deployment, targetEnvironment, promotionID string, dark bool, configuration ...state.ProjectEnvironmentPromotionWorkloadSpecInput) (state.Deployment, error) {
+	return copyProjectEnvironmentDeployment(ctx, store, source, targetEnvironment, projectEnvironmentPromotionDeploymentReason(promotionID), dark, configuration...)
+}
+
+// copyProjectEnvironmentDeployment makes a live deployment of source's built
+// artifact in another environment, without a build.
+func copyProjectEnvironmentDeployment(ctx context.Context, store state.Store, source state.Deployment, targetEnvironment, reason string, dark bool, configuration ...state.ProjectEnvironmentPromotionWorkloadSpecInput) (state.Deployment, error) {
 	if err := durable.TransferPromotionValidator(ctx, source, ""); err != nil {
 		return state.Deployment{}, err
 	}
@@ -1884,7 +1890,7 @@ func promoteProjectEnvironmentDeploymentWithTraffic(ctx context.Context, store s
 		candidate.DeployedByUserID = grant.Actor.ID
 		candidate.DeployedFromIP = ""
 	}
-	candidate.Reason = projectEnvironmentPromotionDeploymentReason(promotionID)
+	candidate.Reason = reason
 
 	var created state.Deployment
 	var err error
