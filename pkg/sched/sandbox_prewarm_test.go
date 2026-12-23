@@ -127,7 +127,7 @@ func TestSandboxPrewarmBrowser(t *testing.T) {
 			browsers++
 		}
 	}
-	if browsers != 2 || len(instances) != 2 || len(ids) != 2 {
+	if browsers != 2 || len(instances) != 2 || len(ids) != 4 {
 		t.Fatalf("%d browser captures, instances %v, capture IDs %v", browsers, instances, ids)
 	}
 	for _, want := range []bool{true, false} {
